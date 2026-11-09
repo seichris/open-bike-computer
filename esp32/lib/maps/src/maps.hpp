@@ -156,6 +156,7 @@ private:
     map_contour_block::Block contourData;
 #if FIRMWARE_DIAGNOSTICS
     std::vector<map_terrain::Grid, PsramAllocator<map_terrain::Grid>> terrain;
+    std::vector<map_terrain::ShadeGrid, PsramAllocator<map_terrain::ShadeGrid>> fineShade;
 #endif
 
     // Spatial grid for polygon culling: grid[cellIndex] = list of polygon

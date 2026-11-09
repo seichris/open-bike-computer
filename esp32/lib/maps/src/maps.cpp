@@ -10,6 +10,7 @@
  */
 
 #include "maps.hpp"
+#include <type_traits>
 #include <esp_memory_utils.h>
 #include "mapBlockFormat.hpp"
 #include "mapByteOrder.hpp"
@@ -1379,38 +1380,41 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       blockOwner.reset(readMapBlockBinary(file, fileSize));
       mblock = blockOwner.get();
 #if FIRMWARE_DIAGNOSTICS
-      // Optional signed terrain sidecar. Legacy maps have no such file.
-      try {
-        const std::string terrainPath = std::string(fileName.c_str()) + ".fme";
-        const int terrainFD = ::open(terrainPath.c_str(), O_RDONLY);
-        if (terrainFD >= 0) {
-          struct TerrainFileGuard {
+      // Optional terrain rasters use separate bounded PSRAM allocations.
+      // The fine shade file is local SD data; FME1 is the signed-pack format.
+      const auto loadTerrainRaster = [&](const char *extension, auto &raster) {
+        using Raster = typename std::decay_t<decltype(raster)>::value_type;
+        try {
+          const std::string path = std::string(fileName.c_str()) + extension;
+          const int fd = ::open(path.c_str(), O_RDONLY);
+          if (fd < 0)
+            return false;
+          struct FileGuard {
             int fd;
-            ~TerrainFileGuard() { ::close(fd); }
-          } terrainFileGuard{terrainFD};
-          struct stat terrainStat{};
-          std::vector<uint8_t, PsramAllocator<uint8_t>> bytes;
-          if (::fstat(terrainFD, &terrainStat) == 0 &&
-              terrainStat.st_size == map_terrain::BYTES) {
-            bytes.resize(map_terrain::BYTES);
-            mblock->terrain.resize(1);
-            const auto loaded = map_terrain::loadGrid(bytes.data(), mblock->terrain[0],
-                [&](uint8_t *destination, size_t count) {
-                  return ::read(terrainFD, destination, count);
-                }, [] { return shouldCancelMapRenderWork(); });
-            if (loaded != map_terrain::LoadResult::Complete)
-              mblock->terrain.clear();
-            if (loaded == map_terrain::LoadResult::Cancelled) {
-              fileOwner.reset();
-              Maps::isMapFound = false;
-              return blockOwner.release();
-            }
-          }
+            ~FileGuard() { ::close(fd); }
+          } guard{fd};
+          struct stat info{};
+          if (::fstat(fd, &info) != 0 || info.st_size != Raster::wireBytes)
+            return false;
+          std::vector<uint8_t, PsramAllocator<uint8_t>> bytes(Raster::wireBytes);
+          raster.resize(1);
+          if (map_terrain::loadGrid(bytes.data(), raster.front(),
+                  [&](uint8_t *out, size_t count) { return ::read(fd, out, count); },
+                  [] { return shouldCancelMapRenderWork(); }) ==
+              map_terrain::LoadResult::Complete)
+            return true;
+        } catch (const std::bad_alloc &) {
+          // Keep the usable map and any already decoded coarse terrain.
         }
-      } catch (const std::bad_alloc &) {
-        // Optional terrain must not leak the decoded map or its raw buffer,
-        // nor prevent a usable flat map when PSRAM is under pressure.
-        mblock->terrain.clear();
+        std::decay_t<decltype(raster)>{}.swap(raster);
+        return false;
+      };
+      if (mblock && loadTerrainRaster(".fme", mblock->terrain) &&
+          loadTerrainRaster(".fmh", mblock->fineShade)) {
+        const auto &coarse = mblock->terrain.front();
+        const auto &fine = mblock->fineShade.front();
+        if (fine.bx != coarse.bx || fine.by != coarse.by)
+          decltype(mblock->fineShade){}.swap(mblock->fineShade);
       }
 #endif
       if (shouldCancelMapRenderWork()) {
@@ -2933,22 +2937,19 @@ bool Maps::readVectorMap(
                 valid = false;
                 break;
               }
-              const auto p = projection.projectWorld(
-                  {double(grid.bx) * 4096 + xs[i] * 128,
-                   double(grid.by) * 4096 + ys[i] * 128});
-              if (!p.valid) {
+              const map_transform::WorldPoint world{
+                  double(grid.bx) * 4096 + xs[i] * map_terrain::STEP,
+                  double(grid.by) * 4096 + ys[i] * map_terrain::STEP};
+              const auto ground = projection.projectWorld(world);
+              const auto raised = map_terrain::projectHeight(
+                  ground, (n.height - origin.height) * heightScale * .76);
+              if (!raised.valid || std::abs(raised.x) > 16000 ||
+                  std::abs(raised.y) > 16000) {
                 valid = false;
                 break;
               }
-              depth += p.y;
-              const double py = projection.anchorY() +
-                                (p.y - projection.anchorY()) * .65 -
-                                (n.height - origin.height) * heightScale * .76;
-              if (std::abs(p.x) > 16000 || std::abs(py) > 16000) {
-                valid = false;
-                break;
-              }
-              face.points[i] = Point16(int16_t(p.x), int16_t(py));
+              depth += ground.y;
+              face.points[i] = Point16(int16_t(raised.x), int16_t(raised.y));
             }
             if (!valid)
               continue;
@@ -3163,6 +3164,9 @@ bool Maps::readVectorMap(
         for (const auto *block : memCache.blocks)
           if (block && !block->terrain.empty() &&
               block->terrain[0].sample(world.x, world.y, node)) {
+            if ((style.visibilityMask & map_terrain::HILLSHADE) &&
+                !block->fineShade.empty())
+              block->fineShade.front().sample(world.x, world.y, node.shade);
             found = true;
             break;
           }
@@ -4298,6 +4302,26 @@ Maps::RenderContext Maps::captureRenderContext(uint32_t nowMs) {
       isMapGuidanceScreenActive());
 }
 
+static bool terrainHeightEnabled([[maybe_unused]] uint32_t visibilityMask) {
+#if FIRMWARE_DIAGNOSTICS
+  return (visibilityMask & map_terrain::HEIGHT) != 0;
+#else
+  return false;
+#endif
+}
+
+static bool mapUsesBirdsEye(bool guidanceScreen, uint32_t visibilityMask) {
+  return navigation_content_mode::usesMapBirdsEye(
+      guidanceScreen, mapRenderSettings.mapNavigationBirdsEyeEnabled,
+      terrainHeightEnabled(visibilityMask));
+}
+
+static uint8_t mapBirdsEyePerspective(bool guidanceScreen, uint32_t visibilityMask) {
+  if (!guidanceScreen && terrainHeightEnabled(visibilityMask))
+    return map_profile_protocol::MAP_NAVIGATION_DEFAULT_BIRDS_EYE_PERSPECTIVE;
+  return mapRenderSettings.mapNavigationBirdsEyePerspective;
+}
+
 Maps::RenderContext Maps::captureRenderContextForScreen(
     uint32_t nowMs, bool mapVisible, bool guidanceScreenActive) {
   RenderContext context;
@@ -4328,7 +4352,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
   context.markerScale = static_cast<uint8_t>(std::min(
       std::max(static_cast<int>(context.style.positionMarkerScale), 1), 5));
   context.birdsEyePerspective =
-      mapRenderSettings.mapNavigationBirdsEyePerspective;
+      mapBirdsEyePerspective(guidanceScreenActive, context.style.visibilityMask);
   return context;
 }
 
@@ -4557,12 +4581,10 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
 
   const uint16_t viewportHeight =
       mapSet.mapFullScreen ? mapScrFull : mapScrHeight;
-  const bool birdsEye = navigation_content_mode::usesMapGuidanceBirdsEye(
-      guidanceScreenActive,
-      mapRenderSettings.mapNavigationBirdsEyeEnabled);
+  const bool birdsEye = mapUsesBirdsEye(guidanceScreenActive, style.visibilityMask);
   const uint64_t currentProjection = projectionSignature(
       requestedZoom, mapScrWidth, viewportHeight, birdsEye,
-      mapRenderSettings.mapNavigationBirdsEyePerspective);
+      mapBirdsEyePerspective(guidanceScreenActive, style.visibilityMask));
   if (lastProjectionSignature == 0) {
     lastProjectionSignature = currentProjection;
   } else if (lastProjectionSignature != currentProjection) {
@@ -4750,11 +4772,10 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   request.zoom = requestedZoom;
   request.viewportWidth = mapScrWidth;
   request.viewportHeight = viewportHeight;
-  request.birdsEye = navigation_content_mode::usesMapGuidanceBirdsEye(
-      guidanceScreenActive,
-      mapRenderSettings.mapNavigationBirdsEyeEnabled);
   request.context = captureRenderContextForScreen(
       nowMs, mapVisible, guidanceScreenActive);
+  request.birdsEye = mapUsesBirdsEye(
+      guidanceScreenActive, request.context.style.visibilityMask);
   captureRequestProvenance(request);
   request.styleSignature = styleSignature(request.context.style);
   request.navigationSignature =
@@ -4974,10 +4995,8 @@ bool Maps::renderRequestStillCurrent(const RenderRequest &request) const {
              navigationSignatureForScreen(guidanceScreenActive) &&
          request.projectionSignature == projectionSignature(
              request.zoom, request.viewportWidth, request.viewportHeight,
-             navigation_content_mode::usesMapGuidanceBirdsEye(
-                 guidanceScreenActive,
-                 mapRenderSettings.mapNavigationBirdsEyeEnabled),
-             mapRenderSettings.mapNavigationBirdsEyePerspective);
+             mapUsesBirdsEye(guidanceScreenActive, style.visibilityMask),
+             mapBirdsEyePerspective(guidanceScreenActive, style.visibilityMask));
 }
 
 bool Maps::renderResultStillCurrent(const RenderResult &result) const {

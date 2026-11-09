@@ -1,3 +1,4 @@
+#include "../../lib/gui/src/navigationContentMode.hpp"
 #include "../../lib/maps/src/mapContourLabels.hpp"
 #include "../../lib/maps/src/mapTerrain.hpp"
 #include <cassert>
@@ -57,6 +58,41 @@ int main() {
   }, [] { return false; }) == LoadResult::Complete);
   data.back() = 91;
   assert(!grid.decode(data.data(), data.size()));
+  // Fine data is independent of the mesh and only replaces a valid shade.
+  std::vector<uint8_t> fine(ShadeGrid::wireBytes, 0);
+  std::memcpy(fine.data(), "FMH1", 4);
+  fine[17] = 254;
+  fine[16 + ShadeGrid::side + 1] = ShadeGrid::missing;
+  uint32_t fineCrc = 0xffffffffu;
+  for (size_t i = 16; i < fine.size(); ++i) {
+    fineCrc ^= fine[i];
+    for (int b = 0; b < 8; ++b)
+      fineCrc = (fineCrc >> 1) ^ (0xedb88320u & (0u - (fineCrc & 1u)));
+  }
+  for (int i = 0; i < 4; ++i)
+    fine[12 + i] = uint8_t((fineCrc ^ 0xffffffffu) >> (i * 8));
+  ShadeGrid highResolution;
+  assert(highResolution.decode(fine.data(), fine.size()));
+  uint8_t shade = 17;
+  assert(highResolution.sample(16, 0, shade) && shade == 128);
+  assert(!highResolution.sample(16, 16, shade) && shade == 128);
+  assert(highResolution.sample(4096, 4096, shade) && shade == 0);
+  assert(!highResolution.sample(4097, 0, shade));
+  fine.back() ^= 1;
+  assert(!highResolution.decode(fine.data(), fine.size()));
+  assert(!highResolution.decode(fine.data(), fine.size() - 1));
+
+  using navigation_content_mode::usesMapBirdsEye;
+  static_assert(!usesMapBirdsEye(false, true, false));
+  static_assert(usesMapBirdsEye(false, false, true));
+  static_assert(!usesMapBirdsEye(true, false, true));
+  static_assert(usesMapBirdsEye(true, true, false));
+  const map_projection::ProjectedPoint near{100, 80, 1.0, true};
+  const map_projection::ProjectedPoint far{100, 30, 0.5, true};
+  assert(projectHeight(near, -20).y == 100);
+  assert(projectHeight(far, 20).y == 20);
+  assert(!projectHeight({}, 20).valid);
+
   using namespace map_contour_labels;
   // A short visible contour between the old 256 m grid lines got no label
   // candidate. The screen-scaled lattice supplies opportunities at close zoom.

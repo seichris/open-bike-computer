@@ -33,6 +33,15 @@ constexpr bool usesMapGuidanceBirdsEye(bool isMapGuidanceScreen,
   return isMapGuidanceScreen && birdsEyeEnabled;
 }
 
+// 3D terrain on Map uses the same projection as bird's-eye navigation.
+// Guidance keeps its own screen preference. Neither path chooses heading.
+constexpr bool usesMapBirdsEye(bool isMapGuidanceScreen, bool birdsEyeEnabled,
+                               bool terrainHeightEnabled) {
+  return isMapGuidanceScreen
+      ? usesMapGuidanceBirdsEye(true, birdsEyeEnabled)
+      : terrainHeightEnabled;
+}
+
 constexpr bool extrudesMapGuidanceBuildings(bool buildingsVisible,
                                             bool isMapGuidanceScreen,
                                             bool birdsEyeProjection,

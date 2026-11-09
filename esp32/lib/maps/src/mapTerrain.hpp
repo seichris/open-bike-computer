@@ -69,6 +69,7 @@ public:
 };
 
 struct Grid {
+  static constexpr size_t wireBytes = BYTES;
   int32_t bx = 0, by = 0;
   std::array<Node, SIDE * SIDE> nodes{};
   bool decode(const uint8_t *data, size_t size) {
@@ -112,21 +113,86 @@ struct Grid {
     return true;
   }
 };
+// Optional fine relief plane for developer SD maps. The FME1 height/slope
+// grid stays independent so a flat style never increases the mesh size.
+struct ShadeGrid {
+  static constexpr size_t step = 32, side = 129, wireBytes = 16 + side * side;
+  static constexpr uint8_t missing = 255;
+  int32_t bx = 0, by = 0;
+  std::array<uint8_t, side * side> shades{};
+
+  bool decode(const uint8_t *data, size_t size) {
+    if (!data || size != wireBytes || std::memcmp(data, "FMH1", 4) != 0)
+      return false;
+    const auto u32 = [&](size_t p) {
+      return uint32_t(data[p]) | uint32_t(data[p + 1]) << 8 |
+             uint32_t(data[p + 2]) << 16 | uint32_t(data[p + 3]) << 24;
+    };
+    const auto x = int32_t(u32(4)), y = int32_t(u32(8));
+    if (x < -4892 || x > 4891 || y < -4892 || y > 4891)
+      return false;
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 16; i < wireBytes; ++i) {
+      crc ^= data[i];
+      for (int bit = 0; bit < 8; ++bit)
+        crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    if ((crc ^ 0xffffffffu) != u32(12))
+      return false;
+    bx = x;
+    by = y;
+    std::memcpy(shades.data(), data + 16, shades.size());
+    return true;
+  }
+
+  bool sample(double worldX, double worldY, uint8_t &shade) const {
+    const double x = (worldX - double(bx) * 4096) / step;
+    const double y = (worldY - double(by) * 4096) / step;
+    if (!(x >= 0 && x <= side - 1 && y >= 0 && y <= side - 1))
+      return false;
+    const size_t ix = std::min(side - 2, size_t(x));
+    const size_t iy = std::min(side - 2, size_t(y));
+    const float fx = float(x - ix), fy = float(y - iy);
+    const size_t p = iy * side + ix;
+    const uint8_t values[] = {shades[p], shades[p + 1],
+                              shades[p + side], shades[p + side + 1]};
+    const float weights[] = {(1 - fx) * (1 - fy), fx * (1 - fy),
+                             (1 - fx) * fy, fx * fy};
+    float value = 0;
+    for (size_t i = 0; i < 4; ++i) {
+      if (weights[i] > 0 && values[i] == missing)
+        return false;
+      value += values[i] * weights[i];
+    }
+    shade = uint8_t(std::lround(value * (255.f / 254.f)));
+    return true;
+  }
+};
+
+// Reuse the screen's ground camera. Elevations are relative to the camera
+// origin, so valleys below it must project down, and distant relief shrinks.
+inline map_projection::ProjectedPoint projectHeight(
+    map_projection::ProjectedPoint point, double relativeHeightPixels) {
+  if (point.valid)
+    point.y -= relativeHeightPixels * point.depthScale;
+  return point;
+}
+
 // A superseded render must discard the whole block, including a fully read
 // sidecar cancelled during decoding. The caller owns the bounded PSRAM buffer.
 enum class LoadResult { Complete, Unavailable, Cancelled };
-template <typename Read, typename Cancel>
-LoadResult loadGrid(uint8_t *bytes, Grid &grid, Read read, Cancel cancelled) {
+template <typename Raster, typename Read, typename Cancel>
+LoadResult loadGrid(uint8_t *bytes, Raster &grid, Read read, Cancel cancelled) {
   size_t received = 0;
-  while (received < BYTES) {
+  while (received < Raster::wireBytes) {
     if (cancelled()) return LoadResult::Cancelled;
-    const auto n = read(bytes + received, BYTES - received);
-    if (n <= 0 || size_t(n) > BYTES - received)
+    const auto n = read(bytes + received, Raster::wireBytes - received);
+    if (n <= 0 || size_t(n) > Raster::wireBytes - received)
       return cancelled() ? LoadResult::Cancelled : LoadResult::Unavailable;
     received += size_t(n);
   }
   if (cancelled()) return LoadResult::Cancelled;
-  const bool valid = grid.decode(bytes, BYTES);
+  const bool valid = grid.decode(bytes, Raster::wireBytes);
   if (cancelled()) return LoadResult::Cancelled;
   return valid ? LoadResult::Complete : LoadResult::Unavailable;
 }
