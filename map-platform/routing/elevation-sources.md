@@ -121,6 +121,14 @@ as the third source of the list after 3DEP and MRDEM-30.
     barrancos on Tenerife, the Galamus gorge, river valleys in Catalonia
     and Ticino. One partly blended pit beside the road to Ciudad Real is
     99 m deep, just under the rule, and stays.
+  - Two samples, marked report only, put legs along the roads that stored
+    walls: `Limousin` (D 44 and three roads over the row at 46.307° N) and
+    `Albacete hills` (AB-5003 both ways). Both ran through the build chain
+    with the five built sources on 2026-11-29. The terrain scan found no
+    public road with a false step in either cell, where x6 found five;
+    every leg kept its ungraded route. D 44 has no 60 m section at 6% or
+    more; AB-5003's steepest 60 m reads 8.1%, against 7.4% on opened
+    Copernicus alone and 567% on the tile as Sonny made it.
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a
