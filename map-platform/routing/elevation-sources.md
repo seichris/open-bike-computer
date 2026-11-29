@@ -87,12 +87,40 @@ as the third source of the list after 3DEP and MRDEM-30.
   harbour basins and fairways that the Belgian and Dutch models include
   (the Scheldt at Antwerp down to −24 m, the IJ at Amsterdam to −13 m).
   They are dropped and filled from opened Copernicus, as MRDEM-30's are. No
-  post is above 7,000 m. Shallower hollows stay: the North American lidar
-  puts false steps under 61 public-road ways at stream crossings, culverts
-  and narrow valleys (see the
-  [hybrid planet gate](refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)),
-  and Europe's lidar will do the same in places. Nobody has scanned Sonny's
-  tiles for them.
+  post is above 7,000 m.
+- **Holes.** The first planet build with Sonny's tiles, x6 of 2026-11-28,
+  found holes inside those heights, left where a national model had no
+  data: posts at 0 m, alone or in small patches, in ground 20 to 580 m
+  high (a row across Limousin at 46.307° N, Auvergne, Brittany, Normandy,
+  Porto, Ireland, Poland, the Baltic states), and posts hundreds
+  of metres under flat ground within a post or two, the remains of a blend
+  over no data (La Mancha, Valencia, Galicia). They stored 76% walls on D 44
+  near Bellac, three more roads in Limousin and AB-5003 near Albacete.
+  Since 2026-11-29 the reader drops a post as a hole when every post of a
+  square ring around it, at most 8 posts out, stands 100 m higher, or 20 m
+  higher where the post is 0 m, with the posts within two of it, and fills
+  the dropped posts from the tile's posts around them: each takes the mean
+  of the posts beside it, a thousand times over, so a hole takes the smooth
+  surface its rim spans. A valley drains through its rings and is never
+  closed in. Over the 848 tiles the rule finds 555 posts in 51 tiles, 337 of
+  them at 0 m in 22 tiles, and fills 4,375 posts with their margins. It
+  also fills a few real hollows that deep and that narrow, all off roads:
+  the Albersweiler quarry in the Palatinate, the marble quarries of
+  Estremoz, a high basin in the Écrins and a glacial trough in Jotunheimen.
+  - The fill comes from Sonny's posts, not from opened Copernicus. The
+    hybrid's blend carries the difference between the two surfaces in from
+    each edge, and across a hole a few posts wide the differences from
+    opposite edges meet in a step: 3 m over 30 m on D 44 in a first
+    Limousin rehearsal, where the fill from Sonny's posts reads 3.4% at
+    most.
+  - Of the 98 public-road ways the x6 terrain scan found with a false step
+    on Sonny's tiles, the rule fixes 9, the 8 over holes at 0 m and
+    AB-5003, and 7 of the 16 that stored 40% or more. The rest are real
+    landforms, as in North America (see the
+    [hybrid planet gate](refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)):
+    barrancos on Tenerife, the Galamus gorge, river valleys in Catalonia
+    and Ticino. One partly blended pit beside the road to Ciudad Real is
+    99 m deep, just under the rule, and stays.
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a
