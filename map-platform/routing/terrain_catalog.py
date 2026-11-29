@@ -850,7 +850,7 @@ def main():
     kept.add_argument("--out", required=True, type=Path, help="A new catalog file")
     args = parser.parse_args()
     if args.command == "mirror":
-        found = [source for source in load_terrain_sources(args.sources) if source.id == args.source]
+        found = [source for source in load_terrain_sources(args.sources, held=True) if source.id == args.source]
         if not found or found[0].mirror is None:
             parser.error(f"{args.sources.name} lists no source {args.source} with a mirror")
         source = found[0]

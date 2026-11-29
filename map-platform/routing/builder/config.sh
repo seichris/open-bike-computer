@@ -89,8 +89,8 @@ BICINO_CROSSING_JOBS=${BICINO_CROSSING_JOBS:-6}
 # Empty builds only the ungraded planet, the graph production serves today.
 BICINO_OPENING_RADIUS=${BICINO_OPENING_RADIUS:-}
 # The terrain sources of elevation-sources.json to put over the opened tiles:
-# every id of that list in its order, joined by commas, such as
-# usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127. Empty grades with opened Copernicus alone.
+# every id of that list it does not hold back, in its order, joined by commas, such as
+# usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020. Empty grades with opened Copernicus alone.
 BICINO_TERRAIN=${BICINO_TERRAIN:-}
 # A record under releases/ of elevation tiles kept in a bucket, such as
 # elevation-cache-2026-11-26.json. The elevation stage restores the record's
@@ -138,8 +138,9 @@ bicino_uses_cache() {
   [ -n "$BICINO_ELEVATION_CACHE" ]
 }
 
-# The ids of the terrain sources of elevation-sources.json, joined by commas.
-# Loading the list checks that each is approved, with the catalog and the
+# The ids of the terrain sources of elevation-sources.json that builds use,
+# those it does not hold back, joined by commas. Loading the list checks
+# that each source, a held one too, is approved, with the catalog and the
 # area it pins.
 bicino_listed_terrain() {
   python3 - "$BICINO_ROUTING" <<'PY'

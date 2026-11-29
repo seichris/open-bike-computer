@@ -296,5 +296,31 @@
       {"name": "Station Square over the Monongahela to Market Square", "origin": [40.4336, -80.0045], "destination": [40.4406, -80.0024]},
       {"name": "South Side Works over the Hot Metal Bridge", "origin": [40.4277, -79.9660], "destination": [40.4345, -79.9660]}
     ]
+  },
+  {
+    "city": "Limousin",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [1.17, 46.27, 1.38, 46.34],
+    "extract": "europe/france/limousin",
+    "adminRelations": [2202162],
+    "legs": [
+      {"name": "D 44 over the row of 0 m posts", "origin": [46.306852, 1.349036], "destination": [46.309919, 1.351149]},
+      {"name": "Road at 1.271 E over the row of 0 m posts", "origin": [46.300050, 1.269082], "destination": [46.312402, 1.275248]},
+      {"name": "Road at 1.297 E over the row of 0 m posts", "origin": [46.310190, 1.300003], "destination": [46.306353, 1.297213]},
+      {"name": "Road C at 1.206 E over the row of 0 m posts", "origin": [46.302661, 1.208361], "destination": [46.306119, 1.206056]}
+    ]
+  },
+  {
+    "city": "Albacete hills",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [-2.12, 38.63, -2.03, 38.69],
+    "extract": "europe/spain/castilla-la-mancha",
+    "adminRelations": [1311341],
+    "legs": [
+      {"name": "AB-5003 eastbound over the low spikes", "origin": [38.668727, -2.091877], "destination": [38.654814, -2.055332]},
+      {"name": "AB-5003 westbound over the low spikes", "origin": [38.654814, -2.055332], "destination": [38.668727, -2.091877]}
+    ]
   }
 ]
