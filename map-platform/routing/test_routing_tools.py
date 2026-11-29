@@ -32,6 +32,10 @@ import sample_elevation
 import terrain_catalog
 
 
+# The rule by which a Sonny tile's holes are dropped, as a receipt pins it.
+SONNY_HOLES = {"within": 8, "deeper": 100, "zeroDeeper": 20, "postsAround": 2, "fillSteps": 1000}
+
+
 def write_archive(path, offset=1536):
     tile_name = "2/000/145.gph"
     with tarfile.open(path, "w") as stream:
@@ -1277,10 +1281,12 @@ class ElevationHybridTests(ElevationOpeningTests):
         pitted = heights.copy()
         pitted[20, 20] = -30
         pitted[0, 40] = 7500
-        pitted[30, 10] = -9
+        # A trench across the cell at -9 m is open at both ends, so it is no hole either.
+        pitted[30, :] = -9
         posts, read = build_elevation.sonny_posts(self.sonny_zip("N47E008.hgt", pitted), cell)
         self.assertEqual(read["rejectedHeights"], [-30.0, 7500.0])
         self.assertEqual(read["rejectedPixels"], (2 * margin + 1) ** 2 + (margin + 1) ** 2)
+        self.assertEqual((read["holePosts"], read["holeDroppedPosts"]), (0, 0))
         self.assertTrue(np.isnan(posts[20 - margin:21 + margin, 20 - margin:21 + margin]).all())
         self.assertFalse(np.isnan(posts[20 - margin - 1, 20]))
         self.assertEqual(float(posts[30, 10]), -9.0)
@@ -1291,6 +1297,94 @@ class ElevationHybridTests(ElevationOpeningTests):
             with self.subTest(members=[name for name, _ in members]), \
                     self.assertRaisesRegex(ValueError, "not Sonny's tile of N47E008"):
                 build_elevation.sonny_posts(self.sonny_zip("", None, members), cell)
+
+    def test_a_ring_depth_is_how_far_the_highest_closed_ring_stands_above_a_post(self):
+        import numpy as np
+
+        heights = np.full((9, 9), 50.0, dtype="float32")
+        heights[4, 4] = 0
+        heights[2, 6] = 20
+        depth = build_elevation.ring_depth(heights, 2)
+        # The ring one post out is the lowest that closes the pit at the centre; the 20 m post shuts in nothing
+        # around it but itself.
+        self.assertEqual(float(depth[4, 4]), 50)
+        self.assertEqual(float(depth[2, 6]), 30)
+        self.assertEqual(float(depth[3, 5]), 0)
+        # A ring that leaves the array, or meets no data, closes nothing.
+        self.assertTrue(np.isnan(depth[0, 4]))
+        self.assertEqual(float(build_elevation.ring_depth(heights, 1)[1, 1]), 0)
+        heights[3, 3] = np.nan
+        self.assertTrue(np.isnan(build_elevation.ring_depth(heights, 1)[4, 4]))
+        self.assertEqual(float(build_elevation.ring_depth(heights, 2)[4, 4]), 20)
+        heights[2, 2] = np.nan
+        self.assertTrue(np.isnan(build_elevation.ring_depth(heights, 2)[4, 4]))
+
+    def test_sonnys_holes_go_with_the_posts_around_them_and_valleys_stay(self):
+        import numpy as np
+
+        cell = (1, 46)
+        holes = build_elevation.SONNY_HOLES
+        margin, radius = holes["postsAround"], holes["within"]
+        self.assertEqual((margin, radius), (2, 8))
+        # Limousin: gentle ground near 270 m, with a row of five posts at 0 m that no national model covered.
+        heights = (np.add.outer(np.arange(self.POSTS) // 10, np.arange(self.POSTS) // 10) + 270).astype("int16")
+        heights[10, 10:15] = 0
+        # La Mancha: a post 200 m under the ground around it goes, a dip of 80 m stays.
+        heights[10, 30] = heights[10, 31] - 200
+        heights[20, 30] = heights[20, 31] - 80
+        # A gorge 250 m deep across the whole cell drains at both ends: it is a valley, not a hole.
+        heights[:, 36:39] -= 250
+        # A patch at 0 m as wide as the rings stays, since every ring around one of its posts holds another.
+        heights[22:22 + 2 * radius + 1, 2:2 + 2 * radius + 1] = 0
+        # A hole on the cell's edge has no ring around it.
+        heights[0, 25] = 0
+        posts, read = build_elevation.sonny_posts(self.sonny_zip("N46E001.hgt", heights), cell)
+        self.assertEqual((read["holePosts"], read["rejectedHeights"]), (5 + 1, None))
+        dropped = (1 + 2 * margin) * (5 + 2 * margin) + (1 + 2 * margin) ** 2
+        self.assertEqual((read["holeDroppedPosts"], read["holeFilledPosts"], read["rejectedPixels"]), (dropped, dropped, 0))
+        # The holes and the posts around them take the ground their rims span: here 271 to 273 m.
+        for rows, columns in ((slice(10 - margin, 11 + margin), slice(10 - margin, 15 + margin)),
+                              (slice(10 - margin, 11 + margin), slice(30 - margin, 31 + margin))):
+            filled = posts[rows, columns]
+            ground = heights[rows.start - 1:rows.stop + 1, columns.start - 1:columns.stop + 1].astype("float32")
+            rim = np.concatenate([ground[0], ground[-1], ground[:, 0], ground[:, -1]])
+            self.assertTrue((filled >= rim.min()).all() and (filled <= rim.max()).all(), filled)
+        for row, column in ((20, 30), (15, 37), (22, 2), (30, 10), (38, 18), (0, 25), (10 - margin - 1, 12)):
+            with self.subTest(post=(row, column)):
+                self.assertEqual(float(posts[row, column]), float(heights[row, column]))
+        # A post at 0 m goes where ground 20 m high shuts it in, and stays in ground 19 m high.
+        for ground, found in ((20, 1), (19, 0)):
+            low = np.full((self.POSTS, self.POSTS), ground, dtype="int16")
+            low[20, 20] = 0
+            posts, read = build_elevation.sonny_posts(self.sonny_zip("N46E001.hgt", low), cell)
+            with self.subTest(ground=ground):
+                self.assertEqual((read["holePosts"], read["holeFilledPosts"], read["rejectedPixels"]),
+                                 (found, found * (1 + 2 * margin) ** 2, 0))
+                self.assertEqual(float(posts[20, 20]), 20.0 if found else 0.0)
+
+    def test_posts_filled_from_around_take_the_surface_their_rim_spans(self):
+        import numpy as np
+
+        # A plane is its own smooth surface, so a patch in it comes back as the plane, also across a block's edge.
+        plane = np.add.outer(np.arange(40, dtype="float32") * 2, np.arange(40, dtype="float32") * 3) + 100
+        unknown = np.zeros(plane.shape, dtype=bool)
+        unknown[5:12, 6:20] = True
+        for block, frame in ((64, 32), (8, 16)):
+            heights, valid = plane.copy(), ~unknown
+            heights[unknown] = -999
+            with self.subTest(block=block):
+                self.assertEqual(build_elevation.fill_from_around(heights, valid, unknown, 1000, block, frame),
+                                 int(unknown.sum()))
+                np.testing.assert_allclose(heights, plane, atol=0.01)
+                self.assertTrue(valid.all())
+        # A post that no valid post reaches keeps no height and stays invalid.
+        heights, valid = plane.copy(), np.ones(plane.shape, dtype=bool)
+        valid[20:25, 20:25] = False
+        heights[20:25, 20:25] = np.nan
+        unknown = np.zeros(plane.shape, dtype=bool)
+        unknown[22, 22] = True
+        self.assertEqual(build_elevation.fill_from_around(heights, valid, unknown, 50), 0)
+        self.assertFalse(valid[22, 22])
 
     def sonny_source(self, tiles, area=None):
         return build_elevation.TerrainSource(
@@ -1316,7 +1410,7 @@ class ElevationHybridTests(ElevationOpeningTests):
         # The receipt pins the zip's size and SHA-256, in the place of an ETag, and the rule for not ground.
         self.assertEqual(source.pin(cell), {
             "source": "sonny-dtm-europe-1s-v25", "url": source.tile_url(*cell), "bytes": len(data), "etag": sha256,
-            "areaSha256": "a" * 64, "rejects": {"below": -10, "above": 7000, "pixelsAround": 4}})
+            "areaSha256": "a" * 64, "rejects": {"below": -10, "above": 7000, "pixelsAround": 4, "holes": SONNY_HOLES}})
         fetched = []
 
         def fetch(url):
@@ -1711,7 +1805,10 @@ class TerrainSourceTests(unittest.TestCase):
 
     def test_the_checked_in_source_list_pins_its_catalog_and_its_approval(self):
         source, canada, europe, zealand, hong_kong, japan = build_elevation.load_terrain_sources(
-            self.ROUTING / "elevation-sources.json")
+            self.ROUTING / "elevation-sources.json", held=True)
+        # Builds leave Japan's source out: the list holds it back, and says why.
+        self.assertEqual([found.id for found in build_elevation.load_terrain_sources(
+            self.ROUTING / "elevation-sources.json")], [source.id, canada.id, europe.id, zealand.id, hong_kong.id])
         self.assertEqual((source.id, len(source.tiles), source.origin_object), ("usgs-3dep-13", 955, None))
         self.assertEqual(source.tile_url(-74, 40), "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/"
                                                    "historical/n41w074/USGS_13_n41w074_20260917.tif")
@@ -1766,7 +1863,7 @@ class TerrainSourceTests(unittest.TestCase):
         self.assertEqual(europe.pin((-10, 38)), {
             "source": "sonny-dtm-europe-1s-v25", "url": europe.tile_url(-10, 38), "bytes": 1914899,
             "etag": "c30fd24b6ae4a4d13b99e0891c3b034bab3d25d7c662941205cbacb74bc0c8be", "areaSha256": europe.area_sha256,
-            "rejects": {"below": -10, "above": 7000, "pixelsAround": 4}})
+            "rejects": {"below": -10, "above": 7000, "pixelsAround": 4, "holes": SONNY_HOLES}})
         europe_area = build_elevation.load_area(europe.area, europe.area_sha256)
         self.assertEqual(europe.area.name, "sonny-europe-osm-20261127.geojson.gz")
         self.assertTrue(all(terrain_catalog.touches_area(cell, europe_area) for cell in europe.tiles))
@@ -1848,10 +1945,22 @@ class TerrainSourceTests(unittest.TestCase):
                     (root / name).write_bytes(data)
                 (root / document["terrain"][0]["catalog"]).write_text(catalog_text)
                 (root / document["terrain"][0]["area"]).write_bytes(area)
-                return build_elevation.load_terrain_sources(root / "elevation-sources.json")
+                return build_elevation.load_terrain_sources(root / "elevation-sources.json", held=True)
 
             self.assertEqual([found.tiles for found in load(lambda value: None)],
                              [source.tiles, canada.tiles, europe.tiles, zealand.tiles, hong_kong.tiles, japan.tiles])
+            # A held source is checked like the others, must say why it is held, and one source must be left.
+            for change, message in ((lambda value: value.update(heldBack=""), "must say why"),
+                                    (lambda value: value.update(heldBack=True), "must say why")):
+                with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                    load(change, index=5)
+            everything = json.loads(json.dumps(document))
+            for value in everything["terrain"]:
+                value["heldBack"] = "test"
+            (root / "elevation-sources.json").write_text(json.dumps(everything))
+            with self.assertRaisesRegex(ValueError, "holds every terrain source back"):
+                build_elevation.load_terrain_sources(root / "elevation-sources.json")
+            self.assertEqual(len(build_elevation.load_terrain_sources(root / "elevation-sources.json", held=True)), 6)
             for change, message in (
                 (lambda value: value.update(approvedForRouting=False), "not approved"),
                 (lambda value: value.update(approvedForRouting="yes"), "not approved"),

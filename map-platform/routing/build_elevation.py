@@ -130,6 +130,28 @@ MIRROR = re.compile(r"gs://([a-z0-9][a-z0-9._-]{1,61}[a-z0-9])/((?:[A-Za-z0-9_-]
 # the datum and the Alps reach 4,808 m. Such posts are dropped with the posts within SONNY_REJECT_MARGIN of them.
 SONNY_HEIGHTS = (-10, 7000)
 SONNY_REJECT_MARGIN = 4
+# Sonny's tiles also hold holes inside those heights, left where a national model had no data: patches of a few
+# posts at 0 m in ground hundreds of metres high (a row of them across Limousin at 46.307°N, Auvergne, Brittany),
+# and posts that fall by hundreds of metres from flat ground within a post or two (La Mancha). A post is such a
+# hole when every post of a square ring around it, at most SONNY_HOLE_RADIUS posts out, stands SONNY_HOLE_DEPTH
+# higher than it, or SONNY_ZERO_DEPTH higher where the post is 0 m. A valley drains through every ring around its
+# floor, so it is never closed in; a closed hollow that deep and that narrow is a quarry, a doline or a glacial
+# basin, off any road. The posts within SONNY_HOLE_MARGIN of a hole go with it, since the blend that made it left
+# them partly lowered. A ring that leaves the cell or holds no data does not close a hole. The posts dropped are
+# filled from Sonny's posts around them (fill_from_around, SONNY_FILL_STEPS steps), not from opened Copernicus:
+# the hybrid's blend carries the difference between the two surfaces in from each edge, and across a hole a few
+# posts wide the differences from opposite edges meet in a step of several metres.
+SONNY_HOLE_RADIUS = 8
+SONNY_HOLE_DEPTH = 100
+SONNY_ZERO_DEPTH = 20
+SONNY_HOLE_MARGIN = 2
+SONNY_FILL_STEPS = 1000
+SONNY_HOLES = {"within": SONNY_HOLE_RADIUS, "deeper": SONNY_HOLE_DEPTH, "zeroDeeper": SONNY_ZERO_DEPTH,
+               "postsAround": SONNY_HOLE_MARGIN, "fillSteps": SONNY_FILL_STEPS}
+# fill_from_around works on blocks of FILL_BLOCK posts with FILL_FRAME posts around them. A hole with its margin
+# is at most 2 * (SONNY_HOLE_RADIUS + SONNY_HOLE_MARGIN) - 1 posts wide, so the frame holds it and its rim.
+FILL_BLOCK = 64
+FILL_FRAME = 32
 # Toitu Te Whenua LINZ's national 1 m lidar DEM of New Zealand: cloud-optimised GeoTIFF sheets of the Topo50 grid
 # in NZTM2000, heights in NZVD2016, in a public bucket that keeps every version. A cell reads the sheets under it
 # at their third overview, 8 m pixels, each sheet pinned by version, size and ETag.
@@ -480,7 +502,8 @@ class TerrainSource:
         if self.adapter == MRDEM_ADAPTER:
             rejects = {"below": MRDEM_HEIGHTS[0], "above": MRDEM_HEIGHTS[1], "pixelsAround": MRDEM_REJECT_MARGIN}
         elif self.adapter == SONNY_ADAPTER:
-            rejects = {"below": SONNY_HEIGHTS[0], "above": SONNY_HEIGHTS[1], "pixelsAround": SONNY_REJECT_MARGIN}
+            rejects = {"below": SONNY_HEIGHTS[0], "above": SONNY_HEIGHTS[1], "pixelsAround": SONNY_REJECT_MARGIN,
+                       "holes": SONNY_HOLES}
         elif self.adapter == LINZ_ADAPTER:
             rejects = {"below": LINZ_HEIGHTS[0], "above": LINZ_HEIGHTS[1], "pixelsAround": LINZ_REJECT_MARGIN}
         elif self.adapter in KEPT_RULES:
@@ -512,8 +535,12 @@ class TerrainSource:
         return identity
 
 
-def load_terrain_sources(path):
-    """The terrain sources of elevation-sources.json in its order, each catalog and area checked against its pin."""
+def load_terrain_sources(path, held=False):
+    """The terrain sources of elevation-sources.json in its order, each catalog and area checked against its pin.
+
+    A source whose `heldBack` says why builds leave it out is checked like
+    the others and left out, unless `held` asks for every source.
+    """
     document = json.loads(path.read_text())
     values = document.get("terrain") if isinstance(document, dict) else None
     if not isinstance(values, list) or not values or document.get("schemaVersion") != 2:
@@ -521,7 +548,10 @@ def load_terrain_sources(path):
     sources = [_terrain_source(path, value) for value in values]
     if len({source.id for source in sources}) != len(sources):
         raise ValueError("the elevation source list names a terrain source twice")
-    return tuple(sources)
+    built = tuple(source for source, value in zip(sources, values) if held or "heldBack" not in value)
+    if not built:
+        raise ValueError("the elevation source list holds every terrain source back")
+    return built
 
 
 def _terrain_source(path, value):
@@ -530,8 +560,10 @@ def _terrain_source(path, value):
     if adapter is None:
         raise ValueError("unsupported terrain source adapter")
     origin, crs, further, parse_catalog = adapter
-    if set(value) != TERRAIN_FIELDS | further:
+    if set(value) - {"heldBack"} != TERRAIN_FIELDS | further:
         raise ValueError("invalid terrain source fields")
+    if "heldBack" in value and (not isinstance(value["heldBack"], str) or not value["heldBack"].strip()):
+        raise ValueError(f"{value['id']} must say why builds hold it back")
     if (value["origin"] != origin or value["surfaceModel"] != "dtm" or value["horizontalCrs"] != crs
             or value["verticalUnits"] != "m"
             or not isinstance(value["id"], str) or re.fullmatch(r"[a-z][a-z0-9-]{2,63}", value["id"]) is None):
@@ -896,16 +928,97 @@ def drop_beyond(array, valid, heights, margin):
     return read
 
 
+def moved(array, rows, columns):
+    """The array moved by `rows` down and `columns` right, NaN where nothing moved in."""
+    import numpy as np
+
+    moved = np.full_like(array, np.nan)
+    height, width = array.shape
+    if abs(rows) < height and abs(columns) < width:
+        moved[max(rows, 0):height + min(rows, 0), max(columns, 0):width + min(columns, 0)] = \
+            array[max(-rows, 0):height + min(-rows, 0), max(-columns, 0):width + min(-columns, 0)]
+    return moved
+
+
+def ring_depth(array, radius):
+    """For each post, how far the lowest post of a square ring around it stands above it, for the ring that
+    stands highest of those at most `radius` posts out; NaN where every ring leaves the array or meets NaN."""
+    import numpy as np
+
+    depth = np.full_like(array, np.nan)
+    across = array.copy()  # the lowest post within r columns of each post, along its row
+    along = array.copy()  # the same within r rows, along its column
+    for r in range(1, radius + 1):
+        for step in (-r, r):
+            np.minimum(across, moved(array, 0, step), out=across)
+            np.minimum(along, moved(array, step, 0), out=along)
+        ring = np.minimum(np.minimum(moved(across, r, 0), moved(across, -r, 0)),
+                          np.minimum(moved(along, 0, r), moved(along, 0, -r)))
+        np.fmax(depth, ring - array, out=depth)
+    return depth
+
+
+def fill_from_around(array, valid, unknown, steps, block=FILL_BLOCK, frame=FILL_FRAME):
+    """Give the `unknown` posts heights from the valid posts around them, and mark them valid; how many got one.
+
+    Every step sets each unknown post to the mean of the posts beside it that
+    have a height, so the first steps reach in from the rim and the rest
+    relax the patch to the smooth surface its rim spans. The work is done on
+    blocks of `block` posts with `frame` posts around them, which hold a
+    patch and its rim whole as long as it is no wider than the frame. A post
+    no valid post reaches keeps none.
+    """
+    import numpy as np
+
+    height, width = array.shape
+    rows, columns = np.nonzero(unknown)
+    found = np.zeros(array.shape, dtype=bool)
+    blocks = {(r // block * block, c // block * block) for r, c in zip(rows.tolist(), columns.tolist())}
+    for top, left in sorted(blocks):
+        r0, c0 = max(top - frame, 0), max(left - frame, 0)
+        r1, c1 = min(top + block + frame, height), min(left + block + frame, width)
+        heights = np.where(valid[r0:r1, c0:c1], array[r0:r1, c0:c1], np.nan)
+        patch = unknown[r0:r1, c0:c1]
+        for _ in range(steps):
+            padded = np.pad(heights, 1, constant_values=np.nan)
+            beside = np.stack([padded[:-2, 1:-1], padded[2:, 1:-1], padded[1:-1, :-2], padded[1:-1, 2:]])
+            known = np.isfinite(beside)
+            count = known.sum(axis=0)
+            mean = np.where(known, beside, 0).sum(axis=0) / np.maximum(count, 1)
+            heights = np.where(patch & (count > 0), mean, heights)
+        inner = (slice(top - r0, min(top + block, height) - r0), slice(left - c0, min(left + block, width) - c0))
+        done = patch[inner] & np.isfinite(heights[inner])
+        array[top:top + block, left:left + block][done] = heights[inner][done]
+        found[top:top + block, left:left + block] |= done
+    valid |= found
+    return int(found.sum())
+
+
+def drop_holes(array, valid, holes):
+    """Drop the posts that `holes` (SONNY_HOLES) calls holes and those around them, then fill them from the posts
+    around; how many were found, dropped and filled. A dropped post left without a height is no longer valid."""
+    import numpy as np
+
+    with np.errstate(invalid="ignore"):
+        depth = ring_depth(np.where(valid, array, np.nan), holes["within"])
+        found = valid & ((depth >= holes["deeper"]) | ((array == 0) & (depth >= holes["zeroDeeper"])))
+    dropped = spread(found, holes["postsAround"]) & valid
+    valid &= ~dropped
+    filled = fill_from_around(array, valid, dropped, holes["fillSteps"])
+    return {"holePosts": int(found.sum()), "holeDroppedPosts": int(dropped.sum()), "holeFilledPosts": filled}
+
+
 def sonny_posts(data, cell):
     """A cell's posts from Sonny's zip of its HGT file, and what its posts were.
 
     The zip must hold the cell's HGT file and nothing else: 3601 x 3601
     big-endian int16 posts on the cell's own grid, -32768 for no data.
     Posts outside SONNY_HEIGHTS are not ground; they are dropped with the
-    posts around them, and the hybrid fills them from opened Copernicus. A
-    pit within SONNY_REJECT_MARGIN posts of a cell's edge drops posts on one
-    side of the edge only, so the two cells can give the shared posts
-    different heights there.
+    posts around them, and the hybrid fills them from opened Copernicus. The
+    holes of SONNY_HOLES are dropped with the posts around them too, and
+    filled from the tile's posts around them. A pit or a hole within the
+    margin of a cell's edge drops posts on one side of the edge only, so the
+    two cells can give the shared posts different heights there.
     """
     import numpy as np
 
@@ -918,6 +1031,8 @@ def sonny_posts(data, cell):
     array = np.frombuffer(raw, dtype=">i2").reshape(POSTS, POSTS).astype("float32")
     valid = array != NO_DATA
     read = {"invalidPixels": int((~valid).sum()), **drop_beyond(array, valid, SONNY_HEIGHTS, SONNY_REJECT_MARGIN)}
+    holes = drop_holes(array, valid, SONNY_HOLES)
+    read.update(holes, rejectedPixels=read["rejectedPixels"] + holes["holeDroppedPosts"] - holes["holeFilledPosts"])
     array[~valid] = np.nan
     return array, read
 
@@ -942,10 +1057,15 @@ def read_sonny_cell(source, cell, out):
         raise ValueError(f"{url} gave {len(data)} bytes with SHA-256 {found}, not the catalog's {size} bytes "
                          f"with SHA-256 {sha256}")
     heights, read = sonny_posts(data, cell)
-    if read["rejectedPixels"]:
+    if read["rejectedHeights"] is not None:
         low, high = read["rejectedHeights"]
-        print(f"{hgt_name(*cell)}: dropped {read['rejectedPixels']} posts of Sonny's tile at and around heights "
-              f"from {low:.0f} to {high:.0f} m, which are not ground", flush=True)
+        beyond = read["rejectedPixels"] - read["holeDroppedPosts"] + read["holeFilledPosts"]
+        print(f"{hgt_name(*cell)}: dropped {beyond} posts of Sonny's tile at and around heights from {low:.0f} "
+              f"to {high:.0f} m, which are not ground", flush=True)
+    if read["holePosts"]:
+        print(f"{hgt_name(*cell)}: dropped {read['holeDroppedPosts']} posts of Sonny's tile at and around "
+              f"{read['holePosts']} posts in holes and filled {read['holeFilledPosts']} from the posts around",
+              flush=True)
     return heights, {"sha256": found, "readBytes": size, "tileDate": date, "via": via, **read}
 
 

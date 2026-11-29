@@ -28,7 +28,8 @@ passes city samples through that reader before a planet is built with it.
 All four are in the list (see [Sonny's tiles](#sonnys-tiles-in-the-build),
 [LINZ's lidar](#linzs-lidar-in-the-build),
 [CEDD's lidar](#cedds-lidar-in-the-build) and
-[GSI's tiles](#gsis-tiles-in-the-build)).
+[GSI's tiles](#gsis-tiles-in-the-build)); builds hold GSI's back since
+2026-11-29.
 
 | Source | Approved area | Licence and credit | State |
 |---|---|---|---|
@@ -86,12 +87,48 @@ as the third source of the list after 3DEP and MRDEM-30.
   harbour basins and fairways that the Belgian and Dutch models include
   (the Scheldt at Antwerp down to −24 m, the IJ at Amsterdam to −13 m).
   They are dropped and filled from opened Copernicus, as MRDEM-30's are. No
-  post is above 7,000 m. Shallower hollows stay: the North American lidar
-  puts false steps under 61 public-road ways at stream crossings, culverts
-  and narrow valleys (see the
-  [hybrid planet gate](refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)),
-  and Europe's lidar will do the same in places. Nobody has scanned Sonny's
-  tiles for them.
+  post is above 7,000 m.
+- **Holes.** The first planet build with Sonny's tiles, x6 of 2026-11-28,
+  found holes inside those heights, left where a national model had no
+  data: posts at 0 m, alone or in small patches, in ground 20 to 580 m
+  high (a row across Limousin at 46.307° N, Auvergne, Brittany, Normandy,
+  Porto, Ireland, Poland, the Baltic states), and posts hundreds
+  of metres under flat ground within a post or two, the remains of a blend
+  over no data (La Mancha, Valencia, Galicia). They stored 76% walls on D 44
+  near Bellac, three more roads in Limousin and AB-5003 near Albacete.
+  Since 2026-11-29 the reader drops a post as a hole when every post of a
+  square ring around it, at most 8 posts out, stands 100 m higher, or 20 m
+  higher where the post is 0 m, with the posts within two of it, and fills
+  the dropped posts from the tile's posts around them: each takes the mean
+  of the posts beside it, a thousand times over, so a hole takes the smooth
+  surface its rim spans. A valley drains through its rings and is never
+  closed in. Over the 848 tiles the rule finds 555 posts in 51 tiles, 337 of
+  them at 0 m in 22 tiles, and fills 4,375 posts with their margins. It
+  also fills a few real hollows that deep and that narrow, all off roads:
+  the Albersweiler quarry in the Palatinate, the marble quarries of
+  Estremoz, a high basin in the Écrins and a glacial trough in Jotunheimen.
+  - The fill comes from Sonny's posts, not from opened Copernicus. The
+    hybrid's blend carries the difference between the two surfaces in from
+    each edge, and across a hole a few posts wide the differences from
+    opposite edges meet in a step: 3 m over 30 m on D 44 in a first
+    Limousin rehearsal, where the fill from Sonny's posts reads 3.4% at
+    most.
+  - Of the 98 public-road ways the x6 terrain scan found with a false step
+    on Sonny's tiles, the rule fixes 9, the 8 over holes at 0 m and
+    AB-5003, and 7 of the 16 that stored 40% or more. The rest are real
+    landforms, as in North America (see the
+    [hybrid planet gate](refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)):
+    barrancos on Tenerife, the Galamus gorge, river valleys in Catalonia
+    and Ticino. One partly blended pit beside the road to Ciudad Real is
+    99 m deep, just under the rule, and stays.
+  - Two samples, marked report only, put legs along the roads that stored
+    walls: `Limousin` (D 44 and three roads over the row at 46.307° N) and
+    `Albacete hills` (AB-5003 both ways). Both ran through the build chain
+    with the five built sources on 2026-11-29. The terrain scan found no
+    public road with a false step in either cell, where x6 found five;
+    every leg kept its ungraded route. D 44 has no 60 m section at 6% or
+    more; AB-5003's steepest 60 m reads 8.1%, against 7.4% on opened
+    Copernicus alone and 567% on the tile as Sonny made it.
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a
@@ -225,6 +262,17 @@ inside the build is covered.
 since 2026-11-28, as the sixth source of the list: DEM5A, from airborne lidar,
 where it has data, and DEM10B, from 1:25,000 contours, elsewhere, as Chris
 approved. DEM5B and DEM5C, from photogrammetry, are not read.
+
+- **Held back since 2026-11-29.** The first planet build with GSI's tiles,
+  x6 (graph `89dc6968…`), gave 352 public-road ways in Japan a false step:
+  the fine ground beside a road in a narrow valley lies tens of metres under
+  the road, and the bilinear lookup pulls the road down into it. These are
+  real valleys, not faults in the data, and no rule that drops posts tells
+  them from the ground they stand in. The source keeps its entry, catalog,
+  area and kept tiles; `heldBack` says why builds leave it out, the loader
+  checks it like the others, and `--terrain` no longer names it. Japan is
+  graded from opened Copernicus alone, as before x6. Bringing it back needs
+  a fix for roads along narrow valleys first.
 
 - **Kept tiles.** GSI publishes the heights as a pyramid of PNG tiles
   (`cyberjapandata.gsi.go.jp/xyz/dem5a_png` and `dem_png`); a bulk file
