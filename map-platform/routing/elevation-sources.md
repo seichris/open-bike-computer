@@ -28,7 +28,8 @@ passes city samples through that reader before a planet is built with it.
 All four are in the list (see [Sonny's tiles](#sonnys-tiles-in-the-build),
 [LINZ's lidar](#linzs-lidar-in-the-build),
 [CEDD's lidar](#cedds-lidar-in-the-build) and
-[GSI's tiles](#gsis-tiles-in-the-build)).
+[GSI's tiles](#gsis-tiles-in-the-build)); builds hold GSI's back since
+2026-11-29.
 
 | Source | Approved area | Licence and credit | State |
 |---|---|---|---|
@@ -225,6 +226,17 @@ inside the build is covered.
 since 2026-11-28, as the sixth source of the list: DEM5A, from airborne lidar,
 where it has data, and DEM10B, from 1:25,000 contours, elsewhere, as Chris
 approved. DEM5B and DEM5C, from photogrammetry, are not read.
+
+- **Held back since 2026-11-29.** The first planet build with GSI's tiles,
+  x6 (graph `89dc6968…`), gave 352 public-road ways in Japan a false step:
+  the fine ground beside a road in a narrow valley lies tens of metres under
+  the road, and the bilinear lookup pulls the road down into it. These are
+  real valleys, not faults in the data, and no rule that drops posts tells
+  them from the ground they stand in. The source keeps its entry, catalog,
+  area and kept tiles; `heldBack` says why builds leave it out, the loader
+  checks it like the others, and `--terrain` no longer names it. Japan is
+  graded from opened Copernicus alone, as before x6. Bringing it back needs
+  a fix for roads along narrow valleys first.
 
 - **Kept tiles.** GSI publishes the heights as a pyramid of PNG tiles
   (`cyberjapandata.gsi.go.jp/xyz/dem5a_png` and `dem_png`); a bulk file

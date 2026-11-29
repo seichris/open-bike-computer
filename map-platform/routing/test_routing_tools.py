@@ -33,7 +33,7 @@ import terrain_catalog
 
 
 # The rule by which a Sonny tile's holes are dropped, as a receipt pins it.
-SONNY_HOLES = {"within": 8, "deeper": 100, "zeroDeeper": 20, "postsAround": 2}
+SONNY_HOLES = {"within": 8, "deeper": 100, "zeroDeeper": 20, "postsAround": 2, "fillSteps": 1000}
 
 
 def write_archive(path, offset=1536):
@@ -1340,12 +1340,16 @@ class ElevationHybridTests(ElevationOpeningTests):
         heights[0, 25] = 0
         posts, read = build_elevation.sonny_posts(self.sonny_zip("N46E001.hgt", heights), cell)
         self.assertEqual((read["holePosts"], read["rejectedHeights"]), (5 + 1, None))
-        self.assertEqual(read["holeDroppedPosts"], (1 + 2 * margin) * (5 + 2 * margin) + (1 + 2 * margin) ** 2)
-        self.assertEqual(read["rejectedPixels"], read["holeDroppedPosts"])
-        self.assertTrue(np.isnan(posts[10 - margin:11 + margin, 10 - margin:15 + margin]).all())
-        self.assertTrue(np.isnan(posts[10 - margin:11 + margin, 30 - margin:31 + margin]).all())
-        self.assertFalse(np.isnan(posts[10 - margin - 1, 12]))
-        for row, column in ((20, 30), (15, 37), (22, 2), (30, 10), (38, 18), (0, 25)):
+        dropped = (1 + 2 * margin) * (5 + 2 * margin) + (1 + 2 * margin) ** 2
+        self.assertEqual((read["holeDroppedPosts"], read["holeFilledPosts"], read["rejectedPixels"]), (dropped, dropped, 0))
+        # The holes and the posts around them take the ground their rims span: here 271 to 273 m.
+        for rows, columns in ((slice(10 - margin, 11 + margin), slice(10 - margin, 15 + margin)),
+                              (slice(10 - margin, 11 + margin), slice(30 - margin, 31 + margin))):
+            filled = posts[rows, columns]
+            ground = heights[rows.start - 1:rows.stop + 1, columns.start - 1:columns.stop + 1].astype("float32")
+            rim = np.concatenate([ground[0], ground[-1], ground[:, 0], ground[:, -1]])
+            self.assertTrue((filled >= rim.min()).all() and (filled <= rim.max()).all(), filled)
+        for row, column in ((20, 30), (15, 37), (22, 2), (30, 10), (38, 18), (0, 25), (10 - margin - 1, 12)):
             with self.subTest(post=(row, column)):
                 self.assertEqual(float(posts[row, column]), float(heights[row, column]))
         # A post at 0 m goes where ground 20 m high shuts it in, and stays in ground 19 m high.
@@ -1354,8 +1358,33 @@ class ElevationHybridTests(ElevationOpeningTests):
             low[20, 20] = 0
             posts, read = build_elevation.sonny_posts(self.sonny_zip("N46E001.hgt", low), cell)
             with self.subTest(ground=ground):
-                self.assertEqual((read["holePosts"], read["rejectedPixels"]), (found, found * (1 + 2 * margin) ** 2))
-                self.assertEqual(np.isnan(posts[20, 20]), bool(found))
+                self.assertEqual((read["holePosts"], read["holeFilledPosts"], read["rejectedPixels"]),
+                                 (found, found * (1 + 2 * margin) ** 2, 0))
+                self.assertEqual(float(posts[20, 20]), 20.0 if found else 0.0)
+
+    def test_posts_filled_from_around_take_the_surface_their_rim_spans(self):
+        import numpy as np
+
+        # A plane is its own smooth surface, so a patch in it comes back as the plane, also across a block's edge.
+        plane = np.add.outer(np.arange(40, dtype="float32") * 2, np.arange(40, dtype="float32") * 3) + 100
+        unknown = np.zeros(plane.shape, dtype=bool)
+        unknown[5:12, 6:20] = True
+        for block, frame in ((64, 32), (8, 16)):
+            heights, valid = plane.copy(), ~unknown
+            heights[unknown] = -999
+            with self.subTest(block=block):
+                self.assertEqual(build_elevation.fill_from_around(heights, valid, unknown, 1000, block, frame),
+                                 int(unknown.sum()))
+                np.testing.assert_allclose(heights, plane, atol=0.01)
+                self.assertTrue(valid.all())
+        # A post that no valid post reaches keeps no height and stays invalid.
+        heights, valid = plane.copy(), np.ones(plane.shape, dtype=bool)
+        valid[20:25, 20:25] = False
+        heights[20:25, 20:25] = np.nan
+        unknown = np.zeros(plane.shape, dtype=bool)
+        unknown[22, 22] = True
+        self.assertEqual(build_elevation.fill_from_around(heights, valid, unknown, 50), 0)
+        self.assertFalse(valid[22, 22])
 
     def sonny_source(self, tiles, area=None):
         return build_elevation.TerrainSource(
