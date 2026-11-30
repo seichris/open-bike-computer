@@ -48,12 +48,13 @@ services:
     security_opt:
       - no-new-privileges:true
     volumes:
-      # Whole planet graded with elevation (USGS 3DEP and NRCan MRDEM-30 over
-      # Copernicus opened at 400 m), built from OSM planet-261116
-      # (map-platform/routing/releases/2026-11-27.json). The API credits its
+      # Whole planet graded with elevation (USGS 3DEP, NRCan MRDEM-30, Sonny's
+      # LiDAR DTMs of Europe, LINZ and CEDD over Copernicus opened at 400 m),
+      # built from OSM planet-261116 with stream crossings graded
+      # (map-platform/routing/releases/2026-11-30.json). The API credits its
       # elevation sources through MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES.
       - type: bind
-        source: /var/lib/bicino-valhalla-production/graphs/4e8a22e5817fefbaa7dc460aca5e49a5a1b1fb13d898ce6997eed4125dfb5480
+        source: /var/lib/bicino-valhalla-production/graphs/045cb3e4d0c1eedec459b07ec3a0b8d86cdb244457c85e398629256c79e4730a
         target: /graph
         read_only: true
         bind:
@@ -140,7 +141,7 @@ services:
       # The terrain models the mounted graph was graded with, from its release
       # record; answers credit them beside the OpenStreetMap attribution.
       # Change it with the graph bind; see docs/bicycle-routes.md.
-      MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES: usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021
+      MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES: usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,copernicus-glo30-public-2021,copernicus-glo90-2021
       MAP_PLATFORM_BICYCLE_DETOUR_REQUIRE_APP_ATTEST: '1'
       # General bicycle routes (Create a Route legs with the road, gravel or
       # everyday profile) share the Valhalla upstream above but have their own
