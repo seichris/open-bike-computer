@@ -2485,10 +2485,10 @@ the app lists them in Settings. Both locks name the graph's four sources.
   Unattested route and detour requests get 401. Valhalla uses 620 MiB of
   its 2 GiB.
 
-Roll production back by restoring the `abe5e72e…` bind in the
-[production lock](../deploy/compose.yaml) and deleting its
-`MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES` line in the same PR (the
-lock test requires both). The ungraded archive stays in the production root.
+Production served this graph until 2026-11-30 (see
+[Production since 2026-11-30](#production-since-2026-11-30)); the ungraded
+archive `abe5e72e…` it could roll back to was deleted for space on
+2026-11-29.
 
 ### False steps at crossings
 
@@ -2843,6 +2843,45 @@ docker network connect --alias bicino-valhalla-dev-acceptance "$net" bicino-valh
 
 and set the development lock's sources back to
 `usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021`.
+
+#### Production since 2026-11-30
+
+- **Phone test on development.** Bicino Dev on the iPhone (enrolled, App
+  Attest required) replayed the Dubai saved route with a missed turn on x7,
+  with traces and connectors made again from x7: MapKit cycling
+  `MKDirectionsErrorCode` 8 → `maps-dev.8o.vc` 200 → `bicino.valhalla`
+  detour (6 steps, 384 m, "Rejoin saved route") → rejoin confirmed at
+  1,276 m → saved guidance resumed. The phone then dropped off the Mac, so
+  the Buenos Aires and Amsterdam replays did not run; development's detour
+  answers for both were ready through the API. The answers carry twelve
+  credit lines (the app keeps up to 16) with the OpenStreetMap provider
+  unchanged.
+- **Staging.** The archive was hard-linked into the production root (same
+  inode as development's copy, 2 links, mode 0444, manifest copied). A
+  temporary Valhalla on that exact path passed smoke 17/17 and cross-border
+  4/4.
+- **Switch.** [#969](https://github.com/seichris/open-bike-computer/pull/969)
+  (merge `47be4a78`) moved the Valhalla bind to `045cb3e4…`, listed the
+  graph's seven elevation sources and added
+  [releases/2026-11-30.json](releases/2026-11-30.json), the graph's
+  manifest. Images, worker and promotion ID were unchanged; the API image
+  `626e3637…` already knew every source. Production answered 503 for about
+  2.5 minutes (17:54:24Z to about 17:57Z).
+- **Checks on production.** The live sidecar mounts the archive read-only
+  and passed smoke 17/17, cross-border 4/4 and the profile probes (no
+  failures). Inside the API container, `api_check.py` passed 31 of 31 (28
+  legs and 3 detours; the 140 km Munich–Salzburg Road leg took 4.8 s), and
+  `create_detour` for Dubai and Buenos Aires was ready with the
+  `bicino.valhalla` provider and twelve credit lines. Unauthenticated route
+  and detour requests get 401. Valhalla uses 458 MiB of its 2 GiB.
+
+Roll production back by restoring the `4e8a22e5…` bind in the
+[production lock](../deploy/compose.yaml) and setting its
+`MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES` to
+`usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021`
+in the same PR (the lock test checks both against
+[releases/2026-11-27.json](releases/2026-11-27.json)). That archive stays in
+the production root and development keeps its sidecar running, detached.
 
 ## Pull, assemble, and install on Coolify
 
