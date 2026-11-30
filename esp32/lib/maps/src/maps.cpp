@@ -1394,7 +1394,8 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
             ~FileGuard() { ::close(fd); }
           } guard{fd};
           struct stat info{};
-          if (::fstat(fd, &info) != 0 || info.st_size != Raster::wireBytes)
+          if (::fstat(fd, &info) != 0 ||
+              info.st_size != static_cast<off_t>(Raster::wireBytes))
             return false;
           std::vector<uint8_t, PsramAllocator<uint8_t>> bytes(Raster::wireBytes);
           raster.resize(1);

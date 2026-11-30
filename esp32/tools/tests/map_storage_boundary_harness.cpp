@@ -20,9 +20,11 @@
 #include <new>
 #include <string>
 #include <sys/stat.h>
+#include <type_traits>
 #include <unistd.h>
 #include <vector>
 #include "../../lib/maps/src/mapProbeDiagnostics.hpp"
+#include "../../lib/maps/src/mapTerrain.hpp"
 
 #define CHECK(condition)                                                       \
   do {                                                                         \
@@ -114,15 +116,6 @@ void notePhase(Role, Phase, uint32_t) {}
 namespace map_block_format {
 constexpr size_t kMaximumBlockBytes = 2 * 1024 * 1024;
 }
-namespace map_terrain {
-struct Grid {};
-enum class LoadResult { Complete, Cancelled };
-constexpr off_t BYTES = 8;
-template <class Read, class Cancel>
-LoadResult loadGrid(uint8_t *, Grid &, Read, Cancel) {
-  return LoadResult::Complete;
-}
-} // namespace map_terrain
 namespace map_render_job {
 enum class State { Idle, Ready };
 }
@@ -259,6 +252,7 @@ public:
     uint8_t formatVersion = 1;
     LabelData labelData;
     std::vector<map_terrain::Grid> terrain;
+    std::vector<map_terrain::ShadeGrid> fineShade;
     std::vector<Polygon> polygons;
     std::vector<Polyline> polylines;
   };
@@ -398,6 +392,10 @@ Outcome exercise(const std::string &root, bool mapStorage) {
   std::unique_ptr<Maps::MapBlock> block(
       maps.readMapBlock(String((tree + "/+000+000/0_0").c_str())));
   outcome.blockFound = block != nullptr && maps.isMapFound.load();
+  if (outcome.blockFound && mapStorage) {
+    CHECK(block->terrain.size() == 1);
+    CHECK(block->fineShade.size() == 1);
+  }
   std::unique_ptr<Maps::MapBlock> missing(
       maps.readMapBlock(String((tree + "/+000+000/9_9").c_str())));
   outcome.missingFound = maps.isMapFound.load();
