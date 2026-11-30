@@ -66,14 +66,18 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
       if (y <= a.y || y > b.y)
         continue;
       const float t = float(y - a.y) / (b.y - a.y);
-      intersections[count++] = {
+      const Intersection hit{
           lerp(a.x, b.x, t),
           lerp(uCoordinates[lower] * a.depthScale, uCoordinates[upper] * b.depthScale, t),
           lerp(vCoordinates[lower] * a.depthScale, vCoordinates[upper] * b.depthScale, t),
           lerp(a.depthScale, b.depthScale, t)};
+      size_t index = count++;
+      while (index > 0 && hit.x < intersections[index - 1].x) {
+        intersections[index] = intersections[index - 1];
+        --index;
+      }
+      intersections[index] = hit;
     }
-    std::sort(intersections.begin(), intersections.begin() + count,
-              [](auto a, auto b) { return a.x < b.x; });
 
     // Shade the original polygon spans so adjacent lighting samples cannot
     // open gaps in the geometry when vertices round to screen pixels.
