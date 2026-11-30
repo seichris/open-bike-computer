@@ -51,7 +51,8 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
                     (tint & 31) * light / 255);
   };
 
-  for (int y = std::max(0, minY + 1); y <= std::min(surface.height - 1, maxY); ++y) {
+  const int lastRow = std::min<int>(surface.height - 1, maxY);
+  for (int y = std::max(0, minY + 1); y <= lastRow; ++y) {
     if ((y & 15) == 0 && cancelled())
       return false;
     std::array<Intersection, 4> intersections;
@@ -81,7 +82,7 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
       const auto &left = intersections[i];
       const auto &right = intersections[i + 1];
       const int start = std::max(0, int(left.x));
-      const int end = std::min(surface.width, int(right.x));
+      const int end = std::min<int>(surface.width, int(right.x));
       if (start >= end)
         continue;
       const float inverseWidth = 1 / (right.x - left.x);
