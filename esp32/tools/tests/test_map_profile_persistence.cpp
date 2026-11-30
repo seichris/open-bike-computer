@@ -122,9 +122,15 @@ int main() {
   assert(loadedNavigation.labelTextSize == DEFAULT_LABEL_TEXT_SIZE);
   assert(loadedNavigation.labelOrientation == DEFAULT_LABEL_ORIENTATION);
 
-  freshStore.putUInt("navVis", (1u << 17) | map_profile_protocol::VISIBILITY_EXTENDED_MARKER);
+  freshStore.putUInt("visMask", VISIBILITY_EXTENDED_MARKER | TERRAIN_EXPERIMENT_MASK);
   map_profile_persistence::load(freshStore, loadedMap, loadedNavigation);
-  assert((loadedNavigation.visibilityMask & map_profile_protocol::TERRAIN_EXPERIMENT_MASK) == 0);
+  assert((loadedMap.visibilityMask & TERRAIN_EXPERIMENT_MASK) == VISIBILITY_TERRAIN);
+  assert((loadedNavigation.visibilityMask & TERRAIN_EXPERIMENT_MASK) == 0);
+
+  freshStore.putUInt("navVis", VISIBILITY_EXTENDED_MARKER | TERRAIN_EXPERIMENT_MASK);
+  map_profile_persistence::load(freshStore, loadedMap, loadedNavigation);
+  assert((loadedNavigation.visibilityMask & TERRAIN_EXPERIMENT_MASK) ==
+         (FIRMWARE_DIAGNOSTICS ? 1u << 17 : 0u));
 
   FakeStore legacyStore;
   const TestProfile legacyMap = profile(1, VISIBILITY_LEGACY_FEATURE_MASK);
