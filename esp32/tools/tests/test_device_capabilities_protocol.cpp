@@ -146,7 +146,7 @@ int main() {
   static_assert(ride_ble_protocol_generated::EXTENDED_FRIEND_MARKER_SCALE_V1_MINIMUM_CLIENT_VERSION == 31);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE == 4);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_MINIMUM_CLIENT_VERSION == 32);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 37);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 38);
   // The two-line detour display is extended bit 7; it needs room for a
   // useful RTK1 track in one protected write.
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_REFERENCE_TRACK_V1_FEATURE == 128);

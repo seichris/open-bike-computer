@@ -11,7 +11,8 @@ from .topography_grid import contour_grid, processing_region, region_resolution
 from .topography_pipeline import CONTOUR_ALGORITHM, MAX_GRID_PIXELS, canonical_bytes
 from .topography_sources import TopographySourcePolicy, plan_elevation
 
-def topography_input_identity(policy: TopographySourcePolicy, cache, bounds: list[float], *, terrain: bool = False) -> dict[str, Any]:
+def topography_input_identity(policy: TopographySourcePolicy, cache, bounds: list[float], *, terrain: bool = False,
+                              fine_hillshade: bool = False) -> dict[str, Any]:
     """Stage and rehash every selected DEM tile without sampling contours."""
     import contourpy
     import numpy as np
@@ -51,18 +52,21 @@ def topography_input_identity(policy: TopographySourcePolicy, cache, bounds: lis
     if terrain:
         from .terrain import ALGORITHM
         body["terrainAlgorithm"] = ALGORITHM
+    if fine_hillshade:
+        from .fine_hillshade import ALGORITHM
+        body["hillshadeAlgorithm"] = ALGORITHM
     return {**body, "identitySha256": hashlib.sha256(canonical_bytes(body)).hexdigest()}
 
 
 def sample_matches_input_identity(sample: dict[str, Any], identity: dict[str, Any]) -> bool:
     return all(sample.get(field) == identity.get(field) for field in (
         "sourcePolicySha256", "processingGrid", "gridSize", "qualityMode",
-        "inputs", "algorithm", "runtime", "terrainAlgorithm",
+        "inputs", "algorithm", "runtime", "terrainAlgorithm", "hillshadeAlgorithm",
     ))
 
 
 def valid_input_identity(identity: Any) -> bool:
-    if not isinstance(identity, dict) or set(identity) - {"terrainAlgorithm"} != {
+    if not isinstance(identity, dict) or set(identity) - {"terrainAlgorithm", "hillshadeAlgorithm"} != {
         "schemaVersion", "sourcePolicySha256", "processingGrid", "gridSize",
         "qualityMode", "inputs", "algorithm", "runtime",
         "topographyProfileVersion", "identitySha256",

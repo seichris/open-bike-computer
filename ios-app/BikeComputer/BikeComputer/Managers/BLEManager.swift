@@ -1128,6 +1128,7 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var friendMarkerScale: FriendMarkerScale = .normal
     var onSocialAcknowledgement: ((Data) -> Void)?
     @Published private(set) var supportsTerrainExperiments = false
+    @Published private(set) var supportsFineHillshade = false
     @Published private(set) var supportsTopographicContours = false
     @Published private(set) var supportsExplicitInvalidGPSHeading: Bool = false
     @Published private(set) var supportsScopedWatchController: Bool = false
@@ -5965,6 +5966,7 @@ class BLEManager: NSObject, ObservableObject {
         supportsMapPois = false
         supportsMapNavigationOrientation = false
         supportsTerrainExperiments = false
+        supportsFineHillshade = false
         supportsTopographicContours = false
         supportsGroupRiders = false
         supportsFriendMarkerScale = false
@@ -7644,6 +7646,7 @@ class BLEManager: NSObject, ObservableObject {
         supportsMapPois = false
         supportsMapNavigationOrientation = false
         supportsTerrainExperiments = false
+        supportsFineHillshade = false
         supportsTopographicContours = false
         supportsGroupRiders = false
         supportsFriendMarkerScale = false
@@ -11215,6 +11218,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsMapPois = false
         supportsMapNavigationOrientation = false
         supportsTerrainExperiments = false
+        supportsFineHillshade = false
         supportsTopographicContours = false
         supportsGroupRiders = false
         supportsFriendMarkerScale = false
@@ -11579,6 +11583,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsMapNavigationOrientation = flags &
             RideBLEGeneratedProtocolV1.mapNavigationOrientationFeature != 0
         supportsTerrainExperiments = flags & RideBLEGeneratedProtocolV1.terrainExperimentsFeature != 0
+        supportsFineHillshade = supportsTerrainExperiments &&
+            extendedFeatureFlags & RideBLEGeneratedProtocolV1.extendedFineHillshadeFeature != 0
         supportsTopographicContours = hasTopographicContours
         supportsRideAutomation = hasRideAutomation
         supportsExplicitInvalidGPSHeading = hasExplicitInvalidGPSHeading

@@ -43,6 +43,33 @@ def encode_grid(bx: int, by: int, nodes) -> bytes:
     return data
 
 
+def sample_block_halo(mosaic, grid, bx: int, by: int, step: int, side: int):
+    import numpy as np
+    from rasterio.warp import transform
+
+    height, width = mosaic.shape
+    wx, wy = np.meshgrid(bx * BLOCK + np.arange(-1, side + 1) * step,
+                         by * BLOCK + np.arange(-1, side + 1) * step)
+    px, py = transform("EPSG:3857", grid.crs, wx.ravel().tolist(), wy.ravel().tolist())
+    # contour_grid sample positions are pixel centres (see extract_contours).
+    cols = (np.asarray(px) - grid.left) / grid.resolution - 0.5
+    rows = (grid.top - np.asarray(py)) / grid.resolution - 0.5
+    c0, r0 = np.floor(cols).astype(int), np.floor(rows).astype(int)
+    valid = (c0 >= 0) & (r0 >= 0) & (c0 + 1 < width) & (r0 + 1 < height)
+    sampled = np.full(cols.shape, np.nan)
+    indices = np.flatnonzero(valid)
+    c, r = c0[indices], r0[indices]
+    dx, dy = cols[indices] - c, rows[indices] - r
+    values = np.zeros(len(indices)); present = np.ones(len(indices), dtype=bool)
+    for rr, cc, weight in ((r, c, (1-dx)*(1-dy)), (r, c+1, dx*(1-dy)),
+                           (r+1, c, (1-dx)*dy), (r+1, c+1, dx*dy)):
+        v = mosaic[rr, cc]
+        present &= (weight == 0) | np.isfinite(v)
+        values += np.where(np.isfinite(v), v, 0) * weight
+    sampled[indices[present]] = values[present]
+    return sampled.reshape((side + 2, side + 2))
+
+
 def grids_from_mosaic(mosaic, grid, bounds, cancel=lambda: None, *, selection=None) -> list[str]:
     """Sample globally aligned nodes and a one-node derivative halo per block.
 
@@ -57,31 +84,11 @@ def grids_from_mosaic(mosaic, grid, bounds, cancel=lambda: None, *, selection=No
     ykeys = range(math.floor(ys[0] / BLOCK), math.floor(ys[1] / BLOCK) + 1)
     if selection is None and len(xkeys) * len(ykeys) > MAX_BLOCKS:
         raise ValueError("terrain exceeds 256 block budget")
-    height, width = mosaic.shape
     outputs = []
     region = prepare_selection(selection) if selection is not None else None
     for bx, by in selected_block_keys(xkeys, ykeys, region, cancel):
         cancel()
-        wx, wy = np.meshgrid(bx * BLOCK + np.arange(-1, SIDE + 1) * STEP,
-                             by * BLOCK + np.arange(-1, SIDE + 1) * STEP)
-        px, py = transform("EPSG:3857", grid.crs, wx.ravel().tolist(), wy.ravel().tolist())
-        # contour_grid sample positions are pixel centres (see extract_contours).
-        cols = (np.asarray(px) - grid.left) / grid.resolution - 0.5
-        rows = (grid.top - np.asarray(py)) / grid.resolution - 0.5
-        c0, r0 = np.floor(cols).astype(int), np.floor(rows).astype(int)
-        valid = (c0 >= 0) & (r0 >= 0) & (c0 + 1 < width) & (r0 + 1 < height)
-        sampled = np.full(cols.shape, np.nan)
-        indices = np.flatnonzero(valid)
-        c, r = c0[indices], r0[indices]
-        dx, dy = cols[indices] - c, rows[indices] - r
-        values = np.zeros(len(indices)); present = np.ones(len(indices), dtype=bool)
-        for rr, cc, weight in ((r, c, (1-dx)*(1-dy)), (r, c+1, dx*(1-dy)),
-                               (r+1, c, (1-dx)*dy), (r+1, c+1, dx*dy)):
-            v = mosaic[rr, cc]
-            present &= (weight == 0) | np.isfinite(v)
-            values += np.where(np.isfinite(v), v, 0) * weight
-        sampled[indices[present]] = values[present]
-        sampled = sampled.reshape((SIDE + 2, SIDE + 2))
+        sampled = sample_block_halo(mosaic, grid, bx, by, STEP, SIDE)
         nodes = []
         for y in range(SIDE):
             cancel()

@@ -1381,7 +1381,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       mblock = blockOwner.get();
 #if FIRMWARE_DIAGNOSTICS
       // Optional terrain rasters use separate bounded PSRAM allocations.
-      // The fine shade file is local SD data; FME1 is the signed-pack format.
+      // Terrain profile 1 maps contain only the coarse FME1 grid.
       const auto loadTerrainRaster = [&](const char *extension, auto &raster) {
         using Raster = typename std::decay_t<decltype(raster)>::value_type;
         try {

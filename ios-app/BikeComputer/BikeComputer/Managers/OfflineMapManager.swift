@@ -2647,7 +2647,8 @@ final class OfflineMapManager: ObservableObject {
         createJobAndDownload(
             request: OfflineMapJobRequest
                 .customBBox(selectedMapBounds)
-                .withTopography(includeTopographyInNewMaps, terrain: bleManager.supportsTerrainExperiments),
+                .withTopography(includeTopographyInNewMaps, terrain: bleManager.supportsTerrainExperiments)
+                .withFineHillshade(bleManager.supportsFineHillshade),
             deviceSupportsMapPois: bleManager.supportsMapPois
         )
     }
@@ -2737,6 +2738,7 @@ final class OfflineMapManager: ObservableObject {
                 OfflineMapJobRequest
                     .customBBox(bounds)
                     .withTopography(includeContours, terrain: bleManager.supportsTerrainExperiments)
+                    .withFineHillshade(bleManager.supportsFineHillshade)
                     .forDevice(
                         firmwareVersion: bleManager.firmwareVersion
                     )
@@ -5213,8 +5215,11 @@ final class OfflineMapManager: ObservableObject {
             // never selected; the create endpoint remains authoritative.
             capabilities = nil
         }
+        let terrainRequest = base.target?.terrainProfileVersion == 2 &&
+            capabilities?.supportsFineHillshade != true
+            ? base.withFineHillshade(false) : base
         let request = try OfflineMapPoiRequestPolicy.request(
-            base,
+            terrainRequest,
             deviceSupportsMapPois: deviceSupportsMapPois,
             capabilities: capabilities,
             requirement: poiRequirement

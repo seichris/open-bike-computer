@@ -71,6 +71,10 @@ int main() {
   }
   for (int i = 0; i < 4; ++i)
     fine[12 + i] = uint8_t((fineCrc ^ 0xffffffffu) >> (i * 8));
+  StreamValidator shadeStream(true);
+  for (uint8_t byte : fine)
+    assert(shadeStream.feed(&byte, 1));
+  assert(shadeStream.finish());
   ShadeGrid highResolution;
   assert(highResolution.decode(fine.data(), fine.size()));
   uint8_t shade = 17;
@@ -79,6 +83,9 @@ int main() {
   assert(highResolution.sample(4096, 4096, shade) && shade == 0);
   assert(!highResolution.sample(4097, 0, shade));
   fine.back() ^= 1;
+  StreamValidator corruptShadeStream(true);
+  assert(!corruptShadeStream.feed(fine.data(), fine.size()) ||
+         !corruptShadeStream.finish());
   assert(!highResolution.decode(fine.data(), fine.size()));
   assert(!highResolution.decode(fine.data(), fine.size() - 1));
 

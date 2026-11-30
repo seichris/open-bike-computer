@@ -79,7 +79,7 @@ static bool isMapBlockPath(std::string_view path) {
     return false;
   const auto extension = path.substr(path.size() - 4);
 // Terrain sidecars remain authenticated on production, which ignores their rendering.
-  return extension == ".fme" || extension == ".fmb" || extension == ".fmp";
+  return extension == ".fme" || extension == ".fmh" || extension == ".fmb" || extension == ".fmp";
 }
 
 static bool isFontAssetPath(const std::string &path,
@@ -1389,6 +1389,10 @@ MapTransferInstaller::validateManifestText(const std::string &manifestText,
         file.path.compare(file.path.size() - 4, 4, ".fme") == 0 &&
         (manifest.formatVersion != 4 || file.bytes != map_terrain::BYTES))
       return fail("manifest_terrain", "terrain requires renderer 4 and a complete grid");
+    if (file.path.size() >= 4 &&
+        file.path.compare(file.path.size() - 4, 4, ".fmh") == 0 &&
+        (manifest.formatVersion != 4 || file.bytes != map_terrain::SHADE_BYTES))
+      return fail("manifest_terrain", "fine hillshade requires renderer 4 and a complete grid");
     const bool isBlock = isMapBlockPath(file.path);
     if (!isBlock && !isFontAsset && !isPoiIndex)
       return fail("manifest_path", "manifest contains an unsupported map file");

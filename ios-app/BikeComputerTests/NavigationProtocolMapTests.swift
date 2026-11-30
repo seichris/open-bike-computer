@@ -4282,6 +4282,14 @@ extension NavigationProtocolTests {
                     nil, "custom cutouts must not assume a diagnostics peer")
         assertEqual(try? manager.makeCustomBBoxRequest(supportsTerrainExperiments: true).target?.terrainProfileVersion,
                     1, "terrain requires an explicit compatible-peer choice")
+        let coarseRequest = try? manager.makeCustomBBoxRequest(supportsTerrainExperiments: true)
+        let fineRequest = coarseRequest?.withFineHillshade(true)
+        assertEqual(fineRequest?.target?.terrainProfileVersion, 2,
+                    "fine hillshade upgrades the terrain request")
+        assertEqual(fineRequest?.withFineHillshade(false).target?.terrainProfileVersion, 1,
+                    "an older service can use the same request with coarse terrain")
+        assertEqual(try? manager.makeCustomBBoxRequest().withFineHillshade(true).target?.terrainProfileVersion,
+                    nil, "fine hillshade preserves contour-only downloads")
         let restored = OfflineMapManager(defaults: defaults)
         assert(restored.includeTopographyInNewMaps,
                "topographic map detail remains selected on the supported production server")

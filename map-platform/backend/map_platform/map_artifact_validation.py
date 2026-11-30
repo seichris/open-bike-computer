@@ -607,19 +607,30 @@ def validate_renderer_artifacts(
 ) -> bool:
     dense_buildings = False
     paths = [entry["path"] for entry in files]
-    from .terrain import validate_grid
+    path_set = set(paths)
+    from .terrain import SIZE as TERRAIN_BYTES, validate_grid
+    from .fine_hillshade import WIRE_BYTES as SHADE_BYTES, validate_shade
+    from .reuse import block_from_pack_path
     for relative in paths:
-        if relative.endswith(".fme"):
+        if relative.endswith(".fmh"):
+            stem = relative[:-4]
+            key = block_from_pack_path(stem + ".fmb")
+            shade_path = map_root / relative
+            if (format_version != 4 or stem + ".fme" not in path_set
+                    or shade_path.stat().st_size != SHADE_BYTES
+                    or key is None
+                    or validate_shade(shade_path.read_bytes()) != (key.x, key.y)):
+                raise ValueError("fine hillshade sidecar differs from its terrain block")
+        elif relative.endswith(".fme"):
             if format_version != 4:
                 raise ValueError("terrain requires renderer target 4")
             terrain_path = map_root / relative
-            if terrain_path.stat().st_size != 4372:
+            if terrain_path.stat().st_size != TERRAIN_BYTES:
                 raise ValueError("invalid terrain file length")
-            from .reuse import block_from_pack_path
             key = block_from_pack_path(relative[:-4] + ".fmb")
             if key is None or validate_grid(terrain_path.read_bytes()) != (key.x, key.y):
                 raise ValueError("terrain sidecar identity differs from block path")
-            if relative[:-4] + ".fmb" not in paths:
+            if relative[:-4] + ".fmb" not in path_set:
                 raise ValueError("terrain sidecar has no map block")
     fmb_paths = [path for path in paths if path.endswith(".fmb")]
     fmp_paths = [path for path in paths if path.endswith(".fmp")]

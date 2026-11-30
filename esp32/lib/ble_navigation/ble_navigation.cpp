@@ -5480,6 +5480,9 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
     if (map_profile_protocol::VISIBILITY_TERRAIN != 0 && clientVersion >=
         ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_MINIMUM_CLIENT_VERSION)
       featureFlags |= ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE;
+    if ((featureFlags & ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE) &&
+        clientVersion >= ride_ble_protocol_generated::EXTENDED_FINE_HILLSHADE_MINIMUM_CLIENT_VERSION)
+      extendedFeatureFlags |= ride_ble_protocol_generated::EXTENDED_FINE_HILLSHADE_FEATURE;
     if (device_capabilities_protocol::supportsMapPois(
             clientVersion, map_profile_protocol::POIS_RUNTIME_ENABLED,
             (featureFlags & device_capabilities_protocol::

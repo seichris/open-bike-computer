@@ -108,7 +108,8 @@ def extract_contours(mosaic, grid, minor: int, index: int, cancel=lambda: None):
 
 def contour_sample(policy: TopographySourcePolicy, cache: ElevationCache,
                    bounds: list[float], *, maximum_tiles: int = 8, terrain: bool = False,
-                   terrain_selection: dict | None = None, corridor_width_m: float = 0) -> dict[str, Any]:
+                   terrain_selection: dict | None = None, corridor_width_m: float = 0,
+                   fine_hillshade: bool = False) -> dict[str, Any]:
     # Import optional native libraries only for this explicit operator command.
     import contourpy
     import numpy as np
@@ -163,6 +164,11 @@ def contour_sample(policy: TopographySourcePolicy, cache: ElevationCache,
             selection = transform(lambda x, y, z=None: warp(crs, "EPSG:3857", x, y), selected).__geo_interface__
         terrain_fields = {"terrainAlgorithm": ALGORITHM, "terrainGrids": grids_from_mosaic(
             mosaic, grid, bounds, cache.cancel, selection=selection)}
+        if fine_hillshade:
+            from .fine_hillshade import ALGORITHM as SHADE_ALGORITHM, grids_from_terrain
+            terrain_fields["hillshadeAlgorithm"] = SHADE_ALGORITHM
+            terrain_fields["hillshadeGrids"] = list(grids_from_terrain(
+                mosaic, grid, terrain_fields["terrainGrids"], cache.cancel))
     return {
         **terrain_fields,
         "schemaVersion": 1, "kind": "bicino-contour-evidence-v1", "access": "free",

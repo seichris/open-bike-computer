@@ -4,7 +4,7 @@ import zlib
 
 import numpy as np
 
-from map_platform.terrain_preview import NO_SHADE, SIDE, encode_shade, shade_from_halo
+from map_platform.fine_hillshade import NO_SHADE, SIDE, encode_shade, shade_from_halo
 
 
 class TerrainPreviewTests(unittest.TestCase):

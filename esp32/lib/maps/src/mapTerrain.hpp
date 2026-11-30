@@ -8,6 +8,8 @@
 
 namespace map_terrain {
 constexpr size_t SIDE = 33, STEP = 128, BYTES = 16 + SIDE * SIDE * 4;
+constexpr size_t SHADE_STEP = 32, SHADE_SIDE = 4096 / SHADE_STEP + 1,
+                 SHADE_BYTES = 16 + SHADE_SIDE * SHADE_SIDE;
 constexpr int16_t NO_DATA = -32768;
 constexpr uint32_t HILLSHADE = 1u << 14, TINT = 1u << 15, SLOPE = 1u << 16,
                    HEIGHT = 1u << 17;
@@ -24,17 +26,21 @@ class StreamValidator {
   std::array<uint8_t, 16> header_{};
   std::array<uint8_t, 4> node_{};
   bool bad_ = false;
+  bool fineShade_;
 
 public:
+  explicit StreamValidator(bool fineShade = false) : fineShade_(fineShade) {}
+  size_t bytes() const { return fineShade_ ? SHADE_BYTES : BYTES; }
+
   bool feed(const uint8_t *data, size_t length) {
-    if (bad_ || (!data && length) || length > BYTES - count_)
+    if (bad_ || (!data && length) || length > bytes() - count_)
       return !(bad_ = true);
     for (size_t i = 0; i < length; ++i, ++count_) {
       const uint8_t v = data[i];
       if (count_ < 16) {
         header_[count_] = v;
         if (count_ == 15) {
-          if (memcmp(header_.data(), "FME1", 4))
+          if (memcmp(header_.data(), fineShade_ ? "FMH1" : "FME1", 4))
             return !(bad_ = true);
           const auto u32 = [&](size_t p) {
             return uint32_t(header_[p]) | uint32_t(header_[p + 1]) << 8 |
@@ -50,8 +56,9 @@ public:
         crc_ ^= v;
         for (int bit = 0; bit < 8; ++bit)
           crc_ = (crc_ >> 1) ^ (0xedb88320u & (0u - (crc_ & 1u)));
-        node_[(count_ - 16) % 4] = v;
-        if ((count_ - 16) % 4 == 3) {
+        if (!fineShade_)
+          node_[(count_ - 16) % 4] = v;
+        if (!fineShade_ && (count_ - 16) % 4 == 3) {
           const int16_t h =
               int16_t(uint16_t(node_[0]) | uint16_t(node_[1]) << 8);
           if (h == NO_DATA ? node_[2] || node_[3]
@@ -63,7 +70,7 @@ public:
     return true;
   }
   bool finish() {
-    return !bad_ && count_ == BYTES && (crc_ ^ 0xffffffffu) == expected_;
+    return !bad_ && count_ == bytes() && (crc_ ^ 0xffffffffu) == expected_;
   }
   bool failed() const { return bad_; }
 };
@@ -113,34 +120,24 @@ struct Grid {
     return true;
   }
 };
-// Optional fine relief plane for developer SD maps. The FME1 height/slope
+// Optional fine relief plane in terrain profile 2. The FME1 height/slope
 // grid stays independent so a flat style never increases the mesh size.
 struct ShadeGrid {
-  static constexpr size_t step = 32, side = 129, wireBytes = 16 + side * side;
+  static constexpr size_t step = SHADE_STEP, side = SHADE_SIDE, wireBytes = SHADE_BYTES;
   static constexpr uint8_t missing = 255;
   int32_t bx = 0, by = 0;
   std::array<uint8_t, side * side> shades{};
 
   bool decode(const uint8_t *data, size_t size) {
-    if (!data || size != wireBytes || std::memcmp(data, "FMH1", 4) != 0)
+    StreamValidator check(/*fineShade=*/true);
+    if (!check.feed(data, size) || !check.finish())
       return false;
-    const auto u32 = [&](size_t p) {
-      return uint32_t(data[p]) | uint32_t(data[p + 1]) << 8 |
-             uint32_t(data[p + 2]) << 16 | uint32_t(data[p + 3]) << 24;
+    const auto coordinate = [&](size_t p) {
+      return int32_t(uint32_t(data[p]) | uint32_t(data[p + 1]) << 8 |
+                     uint32_t(data[p + 2]) << 16 | uint32_t(data[p + 3]) << 24);
     };
-    const auto x = int32_t(u32(4)), y = int32_t(u32(8));
-    if (x < -4892 || x > 4891 || y < -4892 || y > 4891)
-      return false;
-    uint32_t crc = 0xffffffffu;
-    for (size_t i = 16; i < wireBytes; ++i) {
-      crc ^= data[i];
-      for (int bit = 0; bit < 8; ++bit)
-        crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-    }
-    if ((crc ^ 0xffffffffu) != u32(12))
-      return false;
-    bx = x;
-    by = y;
+    bx = coordinate(4);
+    by = coordinate(8);
     std::memcpy(shades.data(), data + 16, shades.size());
     return true;
   }

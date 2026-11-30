@@ -178,16 +178,15 @@ validated signed FME1 sidecars for map compatibility while keeping all terrain
 rendering and controls disabled; a local screen-layout migration strips only
 unsupported terrain bits without resetting the layout or revision.
 
-The diagnostic renderer can use a separate fine hillshade plane on a developer
-SD image. Generate it beside the existing FME1 blocks with
+The diagnostic renderer uses a separate fine hillshade plane on downloaded
+terrain profile 2 maps. For developer SD images, generate loose sidecars with
 `PYTHONPATH=map-platform/backend python -m map_platform.terrain_preview DEM.tif RENDERER_DIRECTORY`
 using the backend's topography dependencies. Each optional `.fmh` file starts
 with `FMH1`, two little-endian signed block coordinates and the IEEE CRC-32
 of its payload. The payload is a 129 × 129 byte grid at 32 Web Mercator metres,
 east along rows and north between rows; 0–254 encode relief and 255 means
-missing. The renderer falls back to FME1 shade at missing samples and keeps
-FME1 heights for the mesh. The existing signed map format and delivery path
-remain FME1; FMH1 is not an accepted transfer artifact.
+missing. The renderer falls back to FME1 shade at missing samples and uses
+FME1 heights for the mesh. Downloaded FMH1 sidecars are signed with the map.
 
 3D Terrain on Map defaults to the same bird's-eye perspective as Map +
 Navigation. Elevation is projected relative to the camera origin and scales

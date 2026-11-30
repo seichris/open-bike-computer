@@ -545,6 +545,10 @@ def promote_catalog_map(
                 contract.require_publishable(profile, "production")
         except MapCompatibilityError as exc:
             raise CatalogPromotionError(str(exc)) from exc
+        reader_features = features
+        if any(entry["path"].endswith(".fmh") for entry in stream_manifest["files"]):
+            from .fine_hillshade import READER_FEATURE
+            reader_features = sorted([*features, READER_FEATURE])
         stream_path = temporary_root / f"{map_id}.bmap"
         stream = write_map_stream_artifact(
             pack_root,
@@ -661,7 +665,7 @@ def promote_catalog_map(
                         "manifestSchemaVersion": 1,
                         "renderer": map_value.get("renderer"),
                         "rendererFormatVersion": format_version,
-                        "requiredFeatures": features,
+                        "requiredFeatures": reader_features,
                     },
                     **delivery,
                     "deliveryTier": "production",

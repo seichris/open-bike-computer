@@ -635,7 +635,7 @@ nonisolated enum BikeMapStreamArtifactValidator {
     private static let lowercaseSHA256Pattern = "^[0-9a-f]{64}$"
     private static let safeMapIDPattern = "^[A-Za-z0-9._-]+$"
     private static let mapPathPattern =
-        "^VECTMAP/[A-Za-z0-9._-]+/(?:[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\\.fm[bpe]|assets/(?:street-labels\\.fma|nearby-pois\\.fpi))$"
+        "^VECTMAP/[A-Za-z0-9._-]+/(?:[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\\.fm[bpeh]|assets/(?:street-labels\\.fma|nearby-pois\\.fpi))$"
 
     struct Manifest: Decodable {
         struct Producer: Decodable {
@@ -907,7 +907,7 @@ nonisolated enum BikeMapStreamArtifactValidator {
                 "producer identity does not match artifact metadata"
             )
         }
-        let manifestFeatures: Set<String>
+        var manifestFeatures: Set<String>
         switch manifest.target.formatVersion {
         case 1:
             manifestFeatures = []
@@ -921,6 +921,9 @@ nonisolated enum BikeMapStreamArtifactValidator {
             manifestFeatures = Set(manifest.target.requestedFeatures ?? [])
         default:
             manifestFeatures = []
+        }
+        if manifest.files.contains(where: { $0.path.hasSuffix(".fmh") }) {
+            manifestFeatures.insert("fine-hillshade")
         }
         let derivedReaderRequirements = OfflineMapReaderRequirements(
             schemaVersion: 1,
@@ -1140,6 +1143,7 @@ nonisolated enum BikeMapStreamArtifactValidator {
         var poiIndexCount = 0
         var legacyTextBlockCount = 0
         var previousPath: String?
+        let paths = Set(manifest.files.map(\.path))
         for file in manifest.files {
             guard isSafeMapPath(file.path, mapID: manifest.mapId) else {
                 throw BikeMapStreamFormatError.invalidManifest("map file path is unsafe")
@@ -1156,6 +1160,13 @@ nonisolated enum BikeMapStreamArtifactValidator {
                   file.bytes <= Int64(isFontAsset ? maximumFontAssetBytes :
                     (isPOIIndex ? maximumPOIIndexBytes : maximumBlockBytes)) else {
                 throw BikeMapStreamFormatError.invalidManifest("map file size is invalid")
+            }
+            if file.path.hasSuffix(".fmh") {
+                let stem = String(file.path.dropLast(4))
+                guard manifest.target.formatVersion == 4, file.bytes == 16657,
+                      paths.contains(stem + ".fme"), paths.contains(stem + ".fmb") else {
+                    throw BikeMapStreamFormatError.invalidManifest("fine hillshade requires a matching terrain block")
+                }
             }
             if isFontAsset { fontAssetCount += 1 }
             if isPOIIndex { poiIndexCount += 1 }
@@ -1377,7 +1388,11 @@ nonisolated enum BikeMapStreamArtifactValidator {
         path: String,
         rendererFormatVersion: Int
     ) throws {
-        if path.hasSuffix(".fme") {
+        if path.hasSuffix(".fmh") {
+            guard rendererFormatVersion == 4, prefix == Data("FMH1".utf8) else {
+                throw BikeMapStreamFormatError.invalidManifest("fine hillshade header does not match its target")
+            }
+        } else if path.hasSuffix(".fme") {
             guard rendererFormatVersion == 4, prefix == Data("FME1".utf8) else {
                 throw BikeMapStreamFormatError.invalidManifest("terrain header does not match its target")
             }

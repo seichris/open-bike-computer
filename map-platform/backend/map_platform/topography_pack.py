@@ -69,6 +69,7 @@ def assemble_topographic_pack(vector_root: Path, output: Path, map_id: str,
     if output_blocks is not None and not set(blocks).issubset(output_blocks):
         raise ValueError("vector blocks lie outside the target-5 output blocks")
     terrain_grids = {}
+    terrain_keys = set()
     encoded_grids = sample.get("terrainGrids", [])
     if not isinstance(encoded_grids, list) or len(encoded_grids) > MAX_BLOCKS:
         raise ValueError("terrain grid count exceeds bound")
@@ -81,11 +82,34 @@ def assemble_topographic_pack(vector_root: Path, output: Path, map_id: str,
             raise ValueError("terrain grid encoding exceeds bound")
         data = base64.b64decode(encoded, validate=True)
         key = validate_grid(data)
-        if key in terrain_grids:
+        if key in terrain_keys:
             raise ValueError("duplicate terrain grid")
+        terrain_keys.add(key)
         clipped = clip_grid(data, terrain_selection, cancel) if terrain_selection is not None else data
         if any(height != -32768 for height, _, _ in struct.iter_unpack("<hBB", clipped[16:])):
             terrain_grids[key] = clipped
+    fine_shade = {}
+    if "hillshadeGrids" in sample or "hillshadeAlgorithm" in sample:
+        from .fine_hillshade import ALGORITHM as SHADE_ALGORITHM, BASE64_BYTES, clip_shade, validate_shade
+        encoded_shades = sample.get("hillshadeGrids")
+        if (combined or sample.get("hillshadeAlgorithm") != SHADE_ALGORITHM
+                or not isinstance(encoded_shades, list) or len(encoded_shades) > MAX_BLOCKS):
+            raise ValueError("unsupported fine hillshade grids")
+        shade_keys = set()
+        for encoded in encoded_shades:
+            cancel()
+            if not isinstance(encoded, str) or len(encoded) > BASE64_BYTES:
+                raise ValueError("fine hillshade grid encoding exceeds bound")
+            data = base64.b64decode(encoded, validate=True)
+            key = validate_shade(data)
+            if key in shade_keys or key not in terrain_keys:
+                raise ValueError("fine hillshade requires a unique matching terrain grid")
+            shade_keys.add(key)
+            if key not in terrain_grids:
+                continue
+            fine_shade[key] = clip_shade(data, terrain_selection, cancel) if terrain_selection is not None else data
+        if not fine_shade or fine_shade.keys() != terrain_grids.keys():
+            raise ValueError("fine hillshade requires terrain coverage")
     # Device coverage is clipped by the same selection as vector/contour data.
     keys = sorted(set(blocks) | set(compiled.sections) | set(terrain_grids))
     if output_blocks is not None:
@@ -120,6 +144,12 @@ def assemble_topographic_pack(vector_root: Path, output: Path, map_id: str,
                 terrain_relative = relative[:-4] + ".fme"
                 (device / terrain_relative).write_bytes(terrain_data)
                 files.append({"path": terrain_relative, "bytes": len(terrain_data), "sha256": hashlib.sha256(terrain_data).hexdigest()})
+            if (bx, by) in fine_shade:
+                shade_data = fine_shade[bx, by]
+                shade_relative = relative[:-4] + ".fmh"
+                destination.with_suffix(".fmh").write_bytes(shade_data)
+                files.append({"path": shade_relative, "bytes": len(shade_data),
+                              "sha256": hashlib.sha256(shade_data).hexdigest()})
             metadata = (validate_fmb6 if combined else validate_fmb5)(destination)
             if (metadata.profile_fingerprint != profile.profile_fingerprint
                     or metadata.maximum_glyph_id > profile.glyph_count

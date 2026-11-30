@@ -498,8 +498,12 @@ export function validatePublication(
       (requirements.streamFormat !== artifact.format ||
         requirements.renderer !== value.renderer ||
         requirements.rendererFormatVersion !== value.rendererFormatVersion ||
-        requirements.requiredFeatures.join("\u0000") !==
-          (value.features as string[]).join("\u0000"))
+        requirements.requiredFeatures
+          .filter(
+            (feature) =>
+              value.rendererFormatVersion !== 4 || feature !== "fine-hillshade",
+          )
+          .join("\u0000") !== (value.features as string[]).join("\u0000"))
     ) {
       throw new HttpError(
         400,

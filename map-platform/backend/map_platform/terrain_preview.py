@@ -2,46 +2,15 @@
 
 Run with the backend's topography dependencies:
   python -m map_platform.terrain_preview DEM.tif RENDERER_DIRECTORY
-The FMH1 sidecars are for developer SD images, outside the signed map format.
+This command writes loose FMH1 sidecars for developer SD images.
 """
 from __future__ import annotations
 
 import argparse
-import struct
-import zlib
 from pathlib import Path
 
+from .fine_hillshade import NO_SHADE, SIDE, STEP, encode_shade, shade_from_halo
 from .terrain import BLOCK, MAX_BLOCKS, validate_grid
-
-STEP = 32
-SIDE = BLOCK // STEP + 1
-NO_SHADE = 255
-
-
-def encode_shade(bx: int, by: int, shade: bytes) -> bytes:
-    if not (-4892 <= bx <= 4891 and -4892 <= by <= 4891) or len(shade) != SIDE * SIDE:
-        raise ValueError("invalid fine hillshade grid")
-    return b"FMH1" + struct.pack("<iiI", bx, by, zlib.crc32(shade)) + shade
-
-
-def shade_from_halo(height, by: int):
-    """Horn illumination from NW at 45 degrees, in south-to-north row order."""
-    import numpy as np
-
-    if height.shape != (SIDE + 2, SIDE + 2):
-        raise ValueError("fine hillshade requires a one-sample halo")
-    latitude = np.arctan(np.sinh((by * BLOCK + np.arange(SIDE) * STEP) / 6378137))
-    spacing = 8 * STEP * np.cos(latitude)[:, None]
-    gx = ((height[:-2, 2:] + 2 * height[1:-1, 2:] + height[2:, 2:])
-          - (height[:-2, :-2] + 2 * height[1:-1, :-2] + height[2:, :-2])) / spacing
-    gy = ((height[2:, :-2] + 2 * height[2:, 1:-1] + height[2:, 2:])
-          - (height[:-2, :-2] + 2 * height[:-2, 1:-1] + height[:-2, 2:])) / spacing
-    valid = np.isfinite(gx) & np.isfinite(gy) & np.isfinite(height[1:-1, 1:-1])
-    out = np.full((SIDE, SIDE), NO_SHADE, dtype=np.uint8)
-    shade = (gx[valid] * .5 - gy[valid] * .5 + np.sqrt(.5)) / np.sqrt(1 + gx[valid] ** 2 + gy[valid] ** 2)
-    out[valid] = np.rint(np.clip(shade, 0, 1) * 254).astype(np.uint8)
-    return out
-
 
 def write_preview_shade(dem: Path, renderer: Path) -> int:
     import numpy as np
