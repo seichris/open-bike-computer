@@ -73,7 +73,8 @@ class BicycleRouteComposeTests(unittest.TestCase):
         match = re.search(rf"^      {variable}: \$\{{{variable}:-([^}}]*)\}}\n", development, re.MULTILINE)
         self.assertIsNotNone(match)
         sources = match.group(1).split(",")
-        self.assertEqual(sources, ["usgs-3dep-13", "nrcan-mrdem-30",
+        self.assertEqual(sources, ["usgs-3dep-13", "nrcan-mrdem-30", "sonny-dtm-europe-1s-v25",
+                                   "linz-nz-lidar-1m-dem", "cedd-hk-lidar-dtm-2020",
                                    "copernicus-glo30-public-2021", "copernicus-glo90-2021"])
         self.assertTrue(routing_graph_elevation_credits(sources))
         production = self._service(self._PRODUCTION, "map-platform-api")

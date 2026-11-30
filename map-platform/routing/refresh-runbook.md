@@ -2772,6 +2772,78 @@ file, and the scripts that drove them, with the prototype of fix (a)
 (`prototypes/`). The extracts, the site files (1.2 GB; the scripts write
 them again in about 40 minutes) and the samples' graphs were not kept.
 
+
+### Planet build of 2026-11-30
+
+The first planet build with the `crossings` stage and the regional terrain
+models (job `x6-261116`, 2026-11-28, tools `358231ca`, all six sources) met
+the gate but was not shipped. Its terrain scan found 493 public-road ways
+with a false step: 352 in Japan, where GSI's fine ground beside roads in
+narrow valleys stands below the road, and 98 in Europe, among them Sonny's
+nodata defects (posts of 0 m and isolated deep posts; D 44 in Limousin and
+AB-5003 near Albacete stored 76%). [#966](https://github.com/seichris/open-bike-computer/pull/966)
+drops and refills Sonny's holes from the posts around them and holds GSI back
+from builds (see [elevation sources](elevation-sources.md)).
+
+The next build (job `x7-261116`, tools `e909b485`, planet 261116, opening
+radius 400 m, kept tiles of `elevation-cache-2026-11-26.json`, terrain
+`usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020`)
+ran on 2026-11-30 in 10 hours 11 minutes:
+
+- **Gate met** in every city, with Limousin and Albacete (report only)
+  exactly as on their rehearsals; qualification 17/17, 4/4, 281/298 and 5/5
+  on both archives.
+- **Graded archive** `045cb3e4d0c1eedec459b07ec3a0b8d86cdb244457c85e398629256c79e4730a`,
+  107,642,808,320 bytes. The ungraded archive was not kept.
+- **Terrain scan:** 133 public-road ways with a false step (x6: 493). By
+  source: Sonny 89 (98), 3DEP 38 (38), LINZ 4 (4), MRDEM-30 3 (3), GSI none
+  (352). Matched by where the dip lies (the crossing stage's way ids differ
+  between builds), exactly the nine targeted Sonny ways are gone, the eight
+  at posts of 0 m and AB-5003, and no new one appears. Nine of Sonny's still
+  store 40% or more, the worst TF-28 on Tenerife (68%, a hollow 56 m deep and
+  58 m wide); the scan reads them as ravines and valleys, not data defects.
+- **Times:** elevation 2 h 11 min, crossings 3 h 3 min, the ungraded build
+  4 h 13 min, the graded build 4 h 28 min, the terrain scan 29 min. Scratch
+  peaked at 1,217 GB and memory at 180 GB.
+
+The first builder for this job idled 11 hours while the map VPS's Tailscale
+SSH waited for a sign-in check; with 13 of its 24 hours left, too few for the
+build and the transfer, it was deleted and created again. When the VPS can't
+be reached, the builder's serial console still shows the chain: it carries
+the journal, so `gcloud compute instances get-serial-port-output --start=N`
+lists each `bicino-planet-*` unit as it starts, finishes or fails.
+
+#### Development since 2026-11-30
+
+- **Transfer:** x6's unserved graph was deleted for room;
+  `stage_graph.py --compress-transfer` installed
+  `/var/lib/bicino-valhalla/graphs/045cb3e4…/` after its checksum in 2 hours
+  35 minutes (about 19 MB/s). The builder was deleted with
+  `teardown.sh --delete` and its keys removed.
+- **Sidecar:** a second development Valhalla on the archive, with the same
+  image, limits and read-only mounts, passed smoke 17/17, cross-border 4/4
+  and the profile probe with no failures, and the development API's own
+  route service routed all 28 legs and the three detours through it. The
+  switch at 17:24:18Z gave it the name and alias
+  `bicino-valhalla-dev-acceptance`; the `4e8a22e5…` sidecar keeps running,
+  off the network, as `bicino-valhalla-dev-h400-261127`. The same checks
+  passed again through the live alias (the 140 km Munich–Salzburg Road leg
+  10.4 s cold, 3.7 s warm). Valhalla uses about 1 GiB of its 2 GiB.
+  Unauthenticated route and detour requests get 401.
+- **Credits:** the [development lock](../deploy/compose.development.yaml)
+  names the graph's seven sources, so answers carry twelve credit lines.
+
+Roll development back by moving the alias:
+
+```sh
+net=msvncw7r45jfrz8dbvh0yp7p
+docker network disconnect "$net" bicino-valhalla-dev-acceptance
+docker network connect --alias bicino-valhalla-dev-acceptance "$net" bicino-valhalla-dev-h400-261127
+```
+
+and set the development lock's sources back to
+`usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021`.
+
 ## Pull, assemble, and install on Coolify
 
 Expose the approved immutable archive and receipt through a dedicated
