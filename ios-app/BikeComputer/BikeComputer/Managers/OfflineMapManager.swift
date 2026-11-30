@@ -8211,6 +8211,25 @@ final class OfflineMapManager: ObservableObject {
     }
 
 #if canImport(UIKit) && canImport(MapKit)
+    func load3DTerrain() async throws -> [TerrainGrid] {
+        switch topographyCompanionSelection {
+        case .none:
+            return []
+        case .unavailable:
+            throw TopographyCompanionError.receipt
+        case .ready(_, let url, let association):
+            let overlay: BicinoTopographyTileOverlay
+            if let current = topographyOverlay as? BicinoTopographyTileOverlay,
+               current.receipt == association.receipt {
+                overlay = current
+            } else {
+                overlay = try await BicinoTopographyTileOverlay.open(url: url, receipt: association.receipt)
+            }
+            guard overlay.hasTerrainFeatures else { return [] }
+            return try await overlay.terrain(near: overlay.coordinate)
+        }
+    }
+
     private func reloadTopographyOverlay() {
         topographyOverlayGeneration = UUID()
         let generation = topographyOverlayGeneration

@@ -431,7 +431,7 @@ final class BicinoContourLabelAnnotation: NSObject, MKAnnotation {
 
 struct Bicino3DTerrainView: View {
   @Environment(\.dismiss) private var dismiss
-  let overlay: BicinoTopographyTileOverlay
+  let loadTerrain: () async throws -> [TerrainGrid]
   @State private var grids: [TerrainGrid] = []
   @State private var loading = true
   @State private var failure = false
@@ -461,7 +461,7 @@ struct Bicino3DTerrainView: View {
       }
     }.task {
       do {
-        grids = try await overlay.terrain(near: overlay.coordinate)
+        grids = try await loadTerrain()
       } catch is CancellationError {
         return
       } catch {

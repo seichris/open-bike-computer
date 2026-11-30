@@ -158,6 +158,9 @@ struct OfflineMapContourOverlayTests {
             shown.topographyOverlayStatus == "Topographic contours are turned off.",
             "turning contours off is explicit"
         )
+        let terrain = try! await shown.load3DTerrain()
+        check(terrain.isEmpty && shown.topographyOverlay == nil,
+              "the 3D preview reads a contour-only map without turning its overlay on")
         shown.topographicMapsEnabled = true
         let reopened = await waitUntil { shown.topographyOverlay != nil }
         check(reopened, "turning contours on reopens the downloaded companion")

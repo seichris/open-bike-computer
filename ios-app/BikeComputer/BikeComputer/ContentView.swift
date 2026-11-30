@@ -2068,15 +2068,12 @@ struct ContentView: View {
             }
 
             Section {
-                if let overlay = offlineMapManager.topographyOverlay as? BicinoTopographyTileOverlay,
-                   overlay.hasTerrainFeatures {
-                    Button {
-                        showsOfflineTerrain = true
-                    } label: {
-                        Label("3D Terrain", systemImage: "mountain.2.fill")
-                    }
-                    .accessibilityIdentifier("map-offline-terrain-3d")
+                Button {
+                    showsOfflineTerrain = true
+                } label: {
+                    Label("3D Terrain", systemImage: "mountain.2.fill")
                 }
+                .accessibilityIdentifier("map-offline-terrain-3d")
                 Toggle(isOn: $offlineMapManager.topographicMapsEnabled) {
                     Label("Topographic Contours", systemImage: "mountain.2")
                 }
@@ -2117,9 +2114,7 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showsOfflineTerrain) {
-            if let overlay = offlineMapManager.topographyOverlay as? BicinoTopographyTileOverlay {
-                Bicino3DTerrainView(overlay: overlay)
-            }
+            Bicino3DTerrainView(loadTerrain: offlineMapManager.load3DTerrain)
         }
         .accessibilityLabel("Layers")
         .accessibilityValue(
