@@ -165,7 +165,9 @@ func testDeviceScreenConfigurationCodecAndValidation() {
     let originalProfile = profile
     profile.shows3DTerrain = true
     assert(profile.isValid(for: .map))
-    assert(!profile.isValid(for: .mapPlusNavigation), "terrain must not hide navigation overlays")
+    assert(profile.isValid(for: .mapPlusNavigation), "navigation accepts 3D terrain")
+    profile.visibilityMask |= 1 << 16
+    assert(!profile.isValid(for: .mapPlusNavigation), "navigation rejects other terrain styles")
     profile.shows3DTerrain = false
     assertEqual(profile, originalProfile, "3D round trip preserves layers and labels")
     let document = DeviceScreenConfigurationDocument.legacyDefault
@@ -416,6 +418,14 @@ func testDeviceScreenConfigurationController() {
         assertEqual(terrainController.draft?.instances.last?.mapProfile?.shows3DTerrain, true,
                     "the terrain preset enables the 3D renderer")
         assert(terrainController.canSave, "the 3D Terrain screen is a valid Map instance")
+        try! terrainController.add3DTerrainScreen(type: .mapPlusNavigation)
+        let terrainNavigation = terrainController.draft?.instances.last
+        assertEqual(terrainNavigation?.name, "3D Terrain + Navigation", "navigation preset name")
+        assertEqual(terrainNavigation?.type, .mapPlusNavigation, "navigation preset retains its screen type")
+        assertEqual(terrainNavigation?.mapProfile?.shows3DTerrain, true, "navigation preset enables terrain")
+        assertEqual(terrainNavigation?.mapProfile?.rotationMode, DeviceScreenMapProfile.mapPlusNavigationDefault.rotationMode, "navigation preset preserves default rotation")
+        assertEqual(terrainNavigation?.mapProfile?.birdsEyeEnabled, true, "navigation preset starts in bird’s-eye view")
+        assert(terrainController.canSave, "the 3D Terrain screen is a valid navigation instance")
         terrainController.disconnect(deviceID: "terrain-legacy", generation: 1)
     }
 

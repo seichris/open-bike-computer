@@ -209,16 +209,13 @@ struct AddDeviceScreenSheet: View {
                     Text(errorMessage).foregroundStyle(.red)
                 }
                 if bleManager.supportsTerrainExperiments {
-                    Button("3D Terrain") {
-                        do {
-                            try controller.add3DTerrainScreen()
-                            dismiss()
-                        } catch {
-                            errorMessage = String(describing: error)
-                        }
-                    }
-                    .disabled(controller.draft == nil)
-                    .accessibilityIdentifier("device-screen-add-terrain-3d")
+                    terrainButton("3D Terrain", type: .map)
+                        .accessibilityIdentifier("device-screen-add-terrain-3d")
+                }
+                if bleManager.supportsNavigation3DTerrain,
+                   controller.capabilities?.supports(.mapPlusNavigation) == true {
+                    terrainButton("3D Terrain + Navigation", type: .mapPlusNavigation)
+                        .accessibilityIdentifier("device-screen-add-terrain-3d-navigation")
                 }
                 ForEach(supportedScreenTypes) { type in
                     Button(type.title) {
@@ -243,6 +240,18 @@ struct AddDeviceScreenSheet: View {
                 }
             }
         }
+    }
+
+    private func terrainButton(_ title: LocalizedStringKey, type: ConfiguredDeviceScreenType) -> some View {
+        Button(title) {
+            do {
+                try controller.add3DTerrainScreen(type: type)
+                dismiss()
+            } catch {
+                errorMessage = String(describing: error)
+            }
+        }
+        .disabled(controller.draft == nil)
     }
 
     private var supportedScreenTypes: [ConfiguredDeviceScreenType] {
@@ -302,7 +311,9 @@ private struct DeviceScreenInstanceEditorView: View {
                     supportsContinuousCamera: bleManager.supportsContinuousCamera,
                     topographicContoursAvailable:
                         bleManager.topographicContoursAvailable,
-                    supportsTerrainExperiments: bleManager.supportsTerrainExperiments,
+                    supports3DTerrain: instance.type == .map
+                        ? bleManager.supportsTerrainExperiments
+                        : instance.type == .mapPlusNavigation && bleManager.supportsNavigation3DTerrain,
                     supportsMapPois: bleManager.supportsMapPois,
                     poisAvailable: bleManager.supportsMapPois &&
                         bleManager.activeMapRendererFormat == 5 &&
@@ -396,7 +407,7 @@ private struct DeviceScreenMapProfileEditor: View {
     let supportsNavigationOrientation: Bool
     let supportsContinuousCamera: Bool
     let topographicContoursAvailable: Bool
-    let supportsTerrainExperiments: Bool
+    let supports3DTerrain: Bool
     let supportsMapPois: Bool
     let poisAvailable: Bool
 
@@ -474,7 +485,7 @@ private struct DeviceScreenMapProfileEditor: View {
             }
         }
 
-        if supportsTerrainExperiments && type == .map {
+        if supports3DTerrain {
             Section {
                 Toggle("3D Terrain", isOn: $profile.shows3DTerrain)
                 Text("Download a topographic map to see elevation colors and shaded relief.")

@@ -270,8 +270,14 @@ void drawRouteSnapshotImpl(
     auto ground2 = projection.groundForWorld(path[index + 1]);
     if (!projection.clipSegmentToNearPlane(ground1, ground2))
       continue;
-    const auto projected1 = projection.projectGround(ground1);
-    const auto projected2 = projection.projectGround(ground2);
+    auto projected1 = projection.projectGround(ground1);
+    auto projected2 = projection.projectGround(ground2);
+    if (presentation && presentation->raiseForElevation) {
+      projected1 = presentation->raiseForElevation(
+          presentation->elevationContext, projection.worldForGround(ground1), projected1);
+      projected2 = presentation->raiseForElevation(
+          presentation->elevationContext, projection.worldForGround(ground2), projected2);
+    }
     if (!projected1.valid || !projected2.valid)
       continue;
     const uint8_t lineWidth = projection.scaledLineWidth(

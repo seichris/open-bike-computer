@@ -103,7 +103,8 @@
       "position_source_metadata": {"bit": 5, "minimum_client_version": 35},
       "screen_activation_v1": {"bit": 6, "minimum_client_version": 36},
       "route_reference_track_v1": {"bit": 7, "minimum_client_version": 37},
-      "fine_hillshade": {"bit": 8, "minimum_client_version": 38}
+      "fine_hillshade": {"bit": 8, "minimum_client_version": 38},
+      "navigation_terrain_3d": {"bit": 9, "minimum_client_version": 38}
     }
   },
   "screen_types": {

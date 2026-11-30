@@ -202,7 +202,7 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
         case .nearby:
             return visibilityMask & Self.terrainVisibilityMask == 0 && rotationMode <= 1
         case .mapPlusNavigation:
-            return visibilityMask & Self.terrainVisibilityMask == 0 &&
+            return visibilityMask & (Self.terrainVisibilityMask & ~Self.terrain3DVisibilityMask) == 0 &&
                 birdsEyePerspective <= 4 && rotationMode <= 1
         default: return false
         }

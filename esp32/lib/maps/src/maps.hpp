@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <math.h>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -284,6 +285,17 @@ private:
     bool capturedHeadingValid = false;
   };
 
+  // Retained with the published raster so live route updates sample the same
+  // elevations even as the worker loads and evicts blocks for the next camera.
+  struct NavigationTerrain {
+    double originHeight = 0;
+    double pixelsPerMeter = 0;
+    std::vector<map_terrain::Grid, PsramAllocator<map_terrain::Grid>> grids;
+
+    map_projection::ProjectedPoint raise(
+        map_transform::WorldPoint world, map_projection::ProjectedPoint point) const;
+  };
+
   struct RenderResult {
     map_render_job::Version version{};
     uint32_t requestedAtMs = 0;
@@ -316,6 +328,7 @@ private:
     bool mapFound = false;
     bool followPosition = true;
     RasterDiagnostics raster{};
+    std::shared_ptr<const NavigationTerrain> navigationTerrain;
     uint32_t capturedFixSequence = 0;
     uint32_t capturedFixAtMs = 0;
     double capturedSpeedKmh = 0.0;
@@ -406,7 +419,8 @@ private:
                      const map_projection::Projection &projection,
                      const RenderContext &context, bool drawLabels = true,
                      bool suppressBuildings = false,
-                     RasterDiagnostics *diagnostics = nullptr);
+                     RasterDiagnostics *diagnostics = nullptr,
+                     std::shared_ptr<const NavigationTerrain> *navigationTerrain = nullptr);
   bool readVectorMap(ViewPort &viewPort, MemCache &memCache, lv_obj_t *canvas,
                      uint8_t zoom, double rotation,
                      const map_projection::Projection &projection,
@@ -522,6 +536,8 @@ private:
   void updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible);
   void updatePresentedFrameTransform();
   void renderLiveForeground();
+  map_projection::ProjectedPoint projectVisibleRider(
+      map_transform::WorldPoint rider) const;
   // Defined per display family in mapCameraAmoled.cpp / mapCameraEpaper.cpp:
   // the stable-camera service, the coverage rule a ready frame must meet
   // before publication, and the fix provenance captured into a request.

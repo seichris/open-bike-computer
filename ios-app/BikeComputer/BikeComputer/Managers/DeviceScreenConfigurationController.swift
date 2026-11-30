@@ -447,16 +447,19 @@ final class DeviceScreenConfigurationController: ObservableObject {
         self.draft = draft
     }
 
-    func add3DTerrainScreen() throws {
-        guard var draft, let capabilities, capabilities.supports(.map),
-              draft.instances.count < Int(capabilities.maximumInstances) else {
+    func add3DTerrainScreen(type: ConfiguredDeviceScreenType = .map) throws {
+        guard var draft, let capabilities else { return }
+        guard (type == .map || type == .mapPlusNavigation), capabilities.supports(type) else {
+            throw DeviceScreenConfigurationValidationError.unsupportedType
+        }
+        guard draft.instances.count < Int(capabilities.maximumInstances) else {
             throw DeviceScreenConfigurationValidationError.invalidInstanceCount
         }
-        let id = try draft.add(type: .map, after: draft.instances.last?.id)
-        guard let index = draft.instances.firstIndex(where: { $0.id == id }) else { return }
-        draft.instances[index].name = "3D Terrain"
-        var profile = DeviceScreenMapProfile.mapDefault
-        profile.visibilityMask = DeviceScreenMapProfile.defaultVisibilityMask
+        let id = try draft.add(type: type, after: draft.instances.last?.id)
+        guard let index = draft.instances.firstIndex(where: { $0.id == id }),
+              var profile = draft.instances[index].mapProfile else { return }
+        draft.instances[index].name = type == .map ? "3D Terrain" : "3D Terrain + Navigation"
+        profile.visibilityMask &= ~DeviceScreenMapProfile.poiVisibilityMask
         profile.shows3DTerrain = true
         profile.labelDensity = 0
         draft.instances[index].mapProfile = profile.supported(by: capabilities)

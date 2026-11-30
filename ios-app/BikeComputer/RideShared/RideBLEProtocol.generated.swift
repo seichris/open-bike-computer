@@ -105,6 +105,8 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let extendedRouteReferenceTrackV1MinimumClientVersion: UInt8 = 37
     static let extendedFineHillshadeFeature: UInt32 = 1 << 8
     static let extendedFineHillshadeMinimumClientVersion: UInt8 = 38
+    static let extendedNavigationTerrain3DFeature: UInt32 = 1 << 9
+    static let extendedNavigationTerrain3DMinimumClientVersion: UInt8 = 38
     static let screenConfigurationSchemaVersion: UInt8 = 1
     static let screenConfigurationCapabilityTLVType: UInt8 = 2
     static let maximumScreenConfigurationInstances = 16

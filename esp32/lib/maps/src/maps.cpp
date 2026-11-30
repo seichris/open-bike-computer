@@ -464,7 +464,8 @@ static inline bool isLineVisible(uint8_t typeId, uint16_t color, uint8_t width,
 
 static inline bool isRouteOverlayVisible(const MapRenderSettings &settings) {
 #if FIRMWARE_DIAGNOSTICS
-  if (currentMapStyleSettings().visibilityMask & map_terrain::HEIGHT)
+  if (!isMapGuidanceScreenActive() &&
+      (currentMapStyleSettings().visibilityMask & map_terrain::HEIGHT))
     return false;
 #endif
   return (settings.navigationOverlayVisibilityMask & (1 << 8)) != 0;
@@ -472,7 +473,8 @@ static inline bool isRouteOverlayVisible(const MapRenderSettings &settings) {
 
 static inline bool isCurrentPositionVisible(const MapRenderSettings &settings) {
 #if FIRMWARE_DIAGNOSTICS
-  if (currentMapStyleSettings().visibilityMask & map_terrain::HEIGHT)
+  if (!isMapGuidanceScreenActive() &&
+      (currentMapStyleSettings().visibilityMask & map_terrain::HEIGHT))
     return false;
 #endif
   return (settings.navigationOverlayVisibilityMask & (1 << 9)) != 0;
@@ -2882,7 +2884,8 @@ bool Maps::readVectorMap(
     map_surface::Rgb565Surface surface, uint8_t zoom, double rotation,
     const map_projection::Projection &projection, const RenderContext &context,
     bool drawLabels, bool suppressBuildings,
-    RasterDiagnostics *diagnostics) {
+    RasterDiagnostics *diagnostics,
+    [[maybe_unused]] std::shared_ptr<const NavigationTerrain> *navigationTerrain) {
   if (diagnostics != nullptr)
     *diagnostics = {};
   if (!surface.valid())
@@ -2922,7 +2925,7 @@ bool Maps::readVectorMap(
         map_transform::worldToScreenScale(zoom) *
         map_projection::mercatorScaleForLatitude(
             (std::atan(std::sinh(viewPort.center.y / 6378137.0)) * 180.0 /
-             3.141592653589793));
+             3.141592653589793)) * .76;
     for (const auto *block : memCache.blocks)
       if (block && !block->terrain.empty()) {
         const auto &grid = block->terrain[0];
@@ -2945,7 +2948,7 @@ bool Maps::readVectorMap(
                   double(grid.by) * 4096 + ys[i] * map_terrain::STEP};
               const auto ground = projection.projectWorld(world);
               const auto raised = map_terrain::projectHeight(
-                  ground, (n.height - origin.height) * heightScale * .76);
+                  ground, (n.height - origin.height) * heightScale);
               if (!raised.valid || std::abs(raised.x) > 16000 ||
                   std::abs(raised.y) > 16000) {
                 valid = false;
@@ -3003,6 +3006,16 @@ bool Maps::readVectorMap(
                 face.x, face.y, minY, maxY,
                 [] { return shouldCancelMapRenderWork(); }))
           return false;
+      }
+      if (mapNavigationActive && navigationTerrain) {
+        auto terrain = std::make_shared<NavigationTerrain>();
+        terrain->originHeight = origin.height;
+        terrain->pixelsPerMeter = heightScale;
+        terrain->grids.reserve(memCache.blocks.size());
+        for (const auto *block : memCache.blocks)
+          if (block && !block->terrain.empty())
+            terrain->grids.push_back(block->terrain.front());
+        *navigationTerrain = std::move(terrain);
       }
       return true;
     }
@@ -5334,7 +5347,7 @@ void Maps::renderWorkerLoop() {
             completed = readVectorMap(
                 result.viewport, memCache, target, request.zoom,
                 request.rotationRad, result.projection, request.context, true,
-                false, &result.raster);
+                false, &result.raster, &result.navigationTerrain);
             result.drawMs = millis() - drawStartMs;
             if (completed) {
               if (result.mapFound) {
@@ -5924,6 +5937,25 @@ bool Maps::projectNearbyResult(
 }
 #endif
 
+map_projection::ProjectedPoint Maps::NavigationTerrain::raise(
+    map_transform::WorldPoint world, map_projection::ProjectedPoint point) const {
+  if (!point.valid)
+    return point;
+  map_terrain::Node elevation{};
+  for (const auto &grid : grids)
+    if (grid.sample(world.x, world.y, elevation))
+      return map_terrain::projectHeight(
+          point, (elevation.height - originHeight) * pixelsPerMeter);
+  return point;
+}
+
+map_projection::ProjectedPoint Maps::projectVisibleRider(
+    map_transform::WorldPoint rider) const {
+  const auto point = visibleProjection.projectWorld(rider);
+  const auto &terrain = visibleRenderResult.navigationTerrain;
+  return terrain ? terrain->raise(rider, point) : point;
+}
+
 void Maps::renderLiveForeground() {
   if (canvasForeground == nullptr) {
     lastForegroundPresentationSignature = 0;
@@ -6039,6 +6071,14 @@ void Maps::renderLiveForeground() {
   presentation.outputPivotY =
       visibleProjection.anchorY() - visibleRenderResult.overscanPixels;
   presentation.rotationRad = rotationDelta;
+  if (visibleRenderResult.navigationTerrain) {
+    presentation.elevationContext = visibleRenderResult.navigationTerrain.get();
+    presentation.raiseForElevation = [](
+        const void *terrain, map_transform::WorldPoint world,
+        map_projection::ProjectedPoint point) {
+      return static_cast<const NavigationTerrain *>(terrain)->raise(world, point);
+    };
+  }
   // Unanchored and muted, under the anchored guidance line.
   if constexpr (RouteReferenceTrack::ENABLED)
     RouteReferenceTrack::drawSnapshot(routeReferenceTrack.snapshot(), surface,
@@ -6153,7 +6193,7 @@ Maps::CameraState Maps::captureCameraState() const {
   if (state.hasBase && hasPresentedPose) {
     const map_transform::WorldPoint rider{presentedPose.position.x,
                                           presentedPose.position.y};
-    const auto projected = visibleProjection.projectWorld(rider);
+    const auto projected = projectVisibleRider(rider);
     state.riderProjected = projected.valid;
     if (projected.valid) {
       const double x = projected.x - visibleRenderResult.overscanPixels;
@@ -8660,7 +8700,7 @@ void Maps::updatePositionOverlay() {
       }
       const map_transform::WorldPoint rider{presentedPose.position.x,
                                             presentedPose.position.y};
-      const auto projected = visibleProjection.projectWorld(rider);
+      const auto projected = projectVisibleRider(rider);
       const double x = projected.x - visibleRenderResult.overscanPixels;
       const double y = projected.y - visibleRenderResult.overscanPixels;
       if (!projected.valid || x < 0 || y < 0 ||
