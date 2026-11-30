@@ -1,6 +1,7 @@
 #include "../../lib/gui/src/navigationContentMode.hpp"
 #include "../../lib/maps/src/mapContourLabels.hpp"
 #include "../../lib/maps/src/mapTerrain.hpp"
+#include "../../lib/maps/src/mapTerrainSurface.hpp"
 #include <cassert>
 #include <vector>
 int main() {
@@ -88,6 +89,38 @@ int main() {
          !corruptShadeStream.finish());
   assert(!highResolution.decode(fine.data(), fine.size()));
   assert(!highResolution.decode(fine.data(), fine.size() - 1));
+
+  // Draw adjacent projected height cells with the same sloping edge.
+  // Fine lighting must vary within a cell without introducing blank pixels.
+  constexpr int width = 24, height = 17;
+  std::array<uint16_t, width * height> relief{};
+  map_surface::Rgb565Surface surface{relief.data(), width, height, width};
+  const std::array<SurfaceVertex, 4> west{{
+      {0, 16}, {10, 16}, {16, 0, .7f}, {0, 0, .7f}}};
+  const std::array<SurfaceVertex, 4> east{{
+      {10, 16}, {width, 16}, {width, 0, .7f}, {16, 0, .7f}}};
+  highResolution.shades.fill(254);
+  for (size_t pos = 0; pos < highResolution.shades.size(); ++pos)
+    if (pos % ShadeGrid::side < 2)
+      highResolution.shades[pos] = 0;
+  const auto neverCancel = [] { return false; };
+  assert(drawTintedFace(surface, west, grid, &highResolution, 0, 0, 0, 16, neverCancel));
+  assert(drawTintedFace(surface, east, grid, &highResolution, 1, 0, 0, 16, neverCancel));
+  assert(relief[width] < relief[width + 8]);
+  assert(std::all_of(relief.begin() + width, relief.end(), [](auto color) { return color != 0; }));
+
+  const auto lit = relief;
+  highResolution.shades.fill(ShadeGrid::missing);
+  surface.clear(0);
+  assert(drawTintedFace(surface, west, grid, &highResolution, 0, 0, 0, 16, neverCancel));
+  assert(drawTintedFace(surface, east, grid, &highResolution, 1, 0, 0, 16, neverCancel));
+  assert(relief != lit);
+  const auto fallback = relief;
+  surface.clear(0);
+  assert(drawTintedFace(surface, west, grid, nullptr, 0, 0, 0, 16, neverCancel));
+  assert(drawTintedFace(surface, east, grid, nullptr, 1, 0, 0, 16, neverCancel));
+  assert(relief == fallback);
+  assert(!drawTintedFace(surface, west, grid, nullptr, 0, 0, 0, 16, [] { return true; }));
 
   using navigation_content_mode::usesMapBirdsEye;
   static_assert(!usesMapBirdsEye(false, true, false));

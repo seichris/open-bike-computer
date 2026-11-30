@@ -143,8 +143,12 @@ struct ShadeGrid {
   }
 
   bool sample(double worldX, double worldY, uint8_t &shade) const {
-    const double x = (worldX - double(bx) * 4096) / step;
-    const double y = (worldY - double(by) * 4096) / step;
+    return sampleNodes((worldX - double(bx) * 4096) / step,
+                       (worldY - double(by) * 4096) / step, shade);
+  }
+
+  template <typename Coordinate>
+  bool sampleNodes(Coordinate x, Coordinate y, uint8_t &shade) const {
     if (!(x >= 0 && x <= side - 1 && y >= 0 && y <= side - 1))
       return false;
     const size_t ix = std::min(side - 2, size_t(x));

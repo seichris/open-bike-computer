@@ -196,6 +196,11 @@ the fine grid has missing samples. Elevation, slope and the iPhone companion
 retain their existing FME1 representation. The underlying DEM resolution
 still bounds the available terrain detail.
 
+The bike's 3D Terrain mode projects the FME1 elevation mesh and colors
+its surface with elevation tint and hillshade. It samples FMH1 when
+present and falls back to interpolated FME1 shade elsewhere. The iPhone
+3D Terrain preview uses the elevation and shade in its FME1 companion.
+
 Experimental `.btopo` uses SQLite user/schema version 2, with style
 `contours-labels-terrain-v2`; profile version remains 1. The existing two tables
 are retained, with two additional exact tables:

@@ -18,6 +18,7 @@
 #include "mapBuildingAdmission.hpp"
 #include "mapBuildingWorkspace.hpp"
 #include "mapSurface.hpp"
+#include "mapTerrainSurface.hpp"
 #include "mapLabelLayout.hpp"
 #include "mapLabelRasterizer.hpp"
 #include "mapLabelSelection.hpp"
@@ -2905,9 +2906,10 @@ bool Maps::readVectorMap(
 #if FIRMWARE_DIAGNOSTICS
   if (style.visibilityMask & map_terrain::HEIGHT) {
     struct Face {
-      std::array<Point16, 4> points;
-      uint16_t color;
+      std::array<map_terrain::SurfaceVertex, 4> points;
+      const MapBlock *block;
       float depth;
+      uint8_t x, y;
     };
     std::vector<Face, PsramAllocator<Face>> faces;
     faces.reserve(512);
@@ -2924,8 +2926,8 @@ bool Maps::readVectorMap(
     for (const auto *block : memCache.blocks)
       if (block && !block->terrain.empty()) {
         const auto &grid = block->terrain[0];
-        for (int y = 0; y < 32; ++y)
-          for (int x = 0; x < 32; ++x) {
+        for (int y = 0; y < int(map_terrain::SIDE) - 1; ++y)
+          for (int x = 0; x < int(map_terrain::SIDE) - 1; ++x) {
             if (shouldCancelMapRenderWork())
               return false;
             const int xs[] = {x, x + 1, x + 1, x}, ys[] = {y, y, y + 1, y + 1};
@@ -2933,7 +2935,7 @@ bool Maps::readVectorMap(
             bool valid = true;
             float depth = 0;
             for (int i = 0; i < 4; ++i) {
-              const auto &n = grid.nodes[ys[i] * 33 + xs[i]];
+              const auto &n = grid.nodes[ys[i] * map_terrain::SIDE + xs[i]];
               if (n.height == map_terrain::NO_DATA) {
                 valid = false;
                 break;
@@ -2950,7 +2952,7 @@ bool Maps::readVectorMap(
                 break;
               }
               depth += ground.y;
-              face.points[i] = Point16(int16_t(raised.x), int16_t(raised.y));
+              face.points[i] = {int16_t(raised.x), int16_t(raised.y), float(raised.depthScale)};
             }
             if (!valid)
               continue;
@@ -2967,23 +2969,19 @@ bool Maps::readVectorMap(
             if (faces.size() == 512)
               continue;
             face.depth = depth;
-            face.color = map_terrain::color(grid.nodes[y * 33 + x],
-                                            map_terrain::HEIGHT, 0xffff);
+            face.block = block;
+            face.x = uint8_t(x);
+            face.y = uint8_t(y);
             faces.push_back(face);
           }
       }
     if (!faces.empty()) {
       std::sort(faces.begin(), faces.end(),
                 [](const Face &a, const Face &b) { return a.depth < b.depth; });
-      Polygon polygon;
-      polygon.points.reserve(5);
-      std::vector<int16_t, PsramAllocator<int16_t>> nodes;
-      nodes.reserve(5);
       size_t pixels = 0;
       for (const auto &face : faces) {
-        polygon.points.assign(face.points.begin(), face.points.end());
-        polygon.points.push_back(face.points[0]);
-        polygon.color = face.color;
+        if (shouldCancelMapRenderWork())
+          return false;
         int minX = 16000, maxX = -16000, minY = 16000, maxY = -16000;
         for (auto p : face.points) {
           minX = std::min(minX, int(p.x));
@@ -2998,8 +2996,12 @@ bool Maps::readVectorMap(
         if (pixels + area > 600000)
           continue;
         pixels += area;
-        polygon.bbox = BBox(Point32(minX, minY), Point32(maxX, maxY));
-        if (!fillPolygon(polygon, surface, nodes))
+        const auto &fineShade = face.block->fineShade;
+        if (!map_terrain::drawTintedFace(
+                surface, face.points, face.block->terrain.front(),
+                fineShade.empty() ? nullptr : &fineShade.front(),
+                face.x, face.y, minY, maxY,
+                [] { return shouldCancelMapRenderWork(); }))
           return false;
       }
       return true;

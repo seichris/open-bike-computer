@@ -188,6 +188,7 @@ east along rows and north between rows; 0–254 encode relief and 255 means
 missing. The renderer falls back to FME1 shade at missing samples and uses
 FME1 heights for the mesh. Downloaded FMH1 sidecars are signed with the map.
 
-3D Terrain on Map defaults to the same bird's-eye perspective as Map +
-Navigation. Elevation is projected relative to the camera origin and scales
-with distance. The two screen types keep their existing rotation policy.
+3D Terrain on Map defaults to bird's-eye perspective with hillshade and
+elevation tint. Elevation is projected relative to the camera origin and
+scales with distance. Lighting is sampled along the projected mesh faces.
+The two screen types keep their existing rotation policy.
