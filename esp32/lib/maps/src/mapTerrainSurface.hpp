@@ -8,13 +8,73 @@ struct SurfaceVertex {
   int16_t x = 0;
   int16_t y = 0;
   float depthScale = 1;
+  float u = 0;
+  float v = 0;
 };
 
-// A face's four vertices are ordered southwest, southeast, northeast,
-// northwest. Terrain and lighting are sampled within that same height cell.
+struct TerrainGroundVertex {
+  map_projection::GroundPoint ground;
+  double heightPixels;
+  float u;
+  float v;
+};
+
+struct SurfacePolygon {
+  std::array<SurfaceVertex, 5> vertices{};
+  size_t count = 0;
+  float depth = 0;
+};
+
+// Clipping a quad against one plane leaves at most five vertices. Carry
+// height and texture coordinates along the new edge to keep seams aligned.
+inline SurfacePolygon projectCell(
+    const map_projection::Projection &projection,
+    const std::array<TerrainGroundVertex, 4> &corners) {
+  SurfacePolygon polygon;
+  const auto emit = [&](const TerrainGroundVertex &corner) {
+    const auto ground = projection.projectGround(corner.ground);
+    const auto raised = projectHeight(ground, corner.heightPixels);
+    if (!raised.valid || std::abs(raised.x) > 16000 || std::abs(raised.y) > 16000)
+      return false;
+    polygon.vertices[polygon.count++] = {
+        int16_t(raised.x), int16_t(raised.y), float(raised.depthScale),
+        corner.u, corner.v};
+    polygon.depth += ground.y;
+    return true;
+  };
+
+  const double plane = projection.nearPlaneForward();
+  const auto inside = [&](const TerrainGroundVertex &corner) {
+    return !projection.isBirdsEye() || corner.ground.forward >= plane;
+  };
+  auto previous = corners.back();
+  for (const auto &corner : corners) {
+    if (inside(previous) != inside(corner)) {
+      const double fraction = (plane - previous.ground.forward) /
+                              (corner.ground.forward - previous.ground.forward);
+      const auto interpolate = [fraction](double a, double b) {
+        return a + (b - a) * fraction;
+      };
+      if (!emit({{interpolate(previous.ground.lateral, corner.ground.lateral), plane},
+                 interpolate(previous.heightPixels, corner.heightPixels),
+                 float(interpolate(previous.u, corner.u)),
+                 float(interpolate(previous.v, corner.v))}))
+        return {};
+    }
+    if (inside(corner) && !emit(corner))
+      return {};
+    previous = corner;
+  }
+  if (polygon.count < 3)
+    return {};
+  polygon.depth /= polygon.count;
+  return polygon;
+}
+
+// Terrain and lighting are sampled within the same original height cell.
 template <typename Cancel>
 bool drawTintedFace(map_surface::Rgb565Surface surface,
-                    const std::array<SurfaceVertex, 4> &vertices,
+                    const SurfacePolygon &polygon,
                     const Grid &terrain, const ShadeGrid *fineShade,
                     int cellX, int cellY, int minY, int maxY, Cancel cancelled) {
   struct Intersection {
@@ -23,8 +83,7 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
     float v;
     float depthScale;
   };
-  constexpr std::array<float, 4> uCoordinates{0, 1, 1, 0};
-  constexpr std::array<float, 4> vCoordinates{0, 0, 1, 1};
+  const auto &vertices = polygon.vertices;
   constexpr int sampleWidth = 4;
   constexpr float shadeNodesPerCell = float(STEP) / SHADE_STEP;
   const size_t southwest = cellY * SIDE + cellX;
@@ -55,10 +114,10 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
   for (int y = std::max(0, minY + 1); y <= lastRow; ++y) {
     if ((y & 15) == 0 && cancelled())
       return false;
-    std::array<Intersection, 4> intersections;
+    std::array<Intersection, 5> intersections;
     size_t count = 0;
-    for (size_t i = 0; i < vertices.size(); ++i) {
-      const size_t next = (i + 1) % vertices.size();
+    for (size_t i = 0; i < polygon.count; ++i) {
+      const size_t next = (i + 1) % polygon.count;
       const size_t lower = vertices[i].y < vertices[next].y ? i : next;
       const size_t upper = lower == i ? next : i;
       const auto &a = vertices[lower];
@@ -68,8 +127,8 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
       const float t = float(y - a.y) / (b.y - a.y);
       const Intersection hit{
           lerp(a.x, b.x, t),
-          lerp(uCoordinates[lower] * a.depthScale, uCoordinates[upper] * b.depthScale, t),
-          lerp(vCoordinates[lower] * a.depthScale, vCoordinates[upper] * b.depthScale, t),
+          lerp(a.u * a.depthScale, b.u * b.depthScale, t),
+          lerp(a.v * a.depthScale, b.v * b.depthScale, t),
           lerp(a.depthScale, b.depthScale, t)};
       size_t index = count++;
       while (index > 0 && hit.x < intersections[index - 1].x) {

@@ -2909,9 +2909,8 @@ bool Maps::readVectorMap(
 #if FIRMWARE_DIAGNOSTICS
   if (style.visibilityMask & map_terrain::HEIGHT) {
     struct Face {
-      std::array<map_terrain::SurfaceVertex, 4> points;
+      map_terrain::SurfacePolygon polygon;
       const MapBlock *block;
-      float depth;
       uint8_t x, y;
     };
     std::vector<Face, PsramAllocator<Face>> faces;
@@ -2936,7 +2935,7 @@ bool Maps::readVectorMap(
             const int xs[] = {x, x + 1, x + 1, x}, ys[] = {y, y, y + 1, y + 1};
             Face face{};
             bool valid = true;
-            float depth = 0;
+            std::array<map_terrain::TerrainGroundVertex, 4> corners{};
             for (int i = 0; i < 4; ++i) {
               const auto &n = grid.nodes[ys[i] * map_terrain::SIDE + xs[i]];
               if (n.height == map_terrain::NO_DATA) {
@@ -2946,21 +2945,24 @@ bool Maps::readVectorMap(
               const map_transform::WorldPoint world{
                   double(grid.bx) * 4096 + xs[i] * map_terrain::STEP,
                   double(grid.by) * 4096 + ys[i] * map_terrain::STEP};
-              const auto ground = projection.projectWorld(world);
-              const auto raised = map_terrain::projectHeight(
-                  ground, (n.height - origin.height) * heightScale);
-              if (!raised.valid || std::abs(raised.x) > 16000 ||
-                  std::abs(raised.y) > 16000) {
+              if (projection.isHorizontal() &&
+                  (std::abs(world.x - viewPort.center.x) > map_projection::kHorizontalSceneRadius ||
+                   std::abs(world.y - viewPort.center.y) > map_projection::kHorizontalSceneRadius)) {
                 valid = false;
                 break;
               }
-              depth += ground.y;
-              face.points[i] = {int16_t(raised.x), int16_t(raised.y), float(raised.depthScale)};
+              corners[i] = {projection.groundForWorld(world),
+                            (n.height - origin.height) * heightScale,
+                            float(xs[i] - x), float(ys[i] - y)};
             }
             if (!valid)
               continue;
+            face.polygon = map_terrain::projectCell(projection, corners);
+            if (face.polygon.count == 0)
+              continue;
             int minX = 16000, maxX = -16000, minY = 16000, maxY = -16000;
-            for (auto p : face.points) {
+            for (size_t i = 0; i < face.polygon.count; ++i) {
+              const auto p = face.polygon.vertices[i];
               minX = std::min(minX, int(p.x));
               maxX = std::max(maxX, int(p.x));
               minY = std::min(minY, int(p.y));
@@ -2971,7 +2973,6 @@ bool Maps::readVectorMap(
               continue;
             if (faces.size() == 512)
               continue;
-            face.depth = depth;
             face.block = block;
             face.x = uint8_t(x);
             face.y = uint8_t(y);
@@ -2979,14 +2980,18 @@ bool Maps::readVectorMap(
           }
       }
     if (!faces.empty()) {
-      std::sort(faces.begin(), faces.end(),
-                [](const Face &a, const Face &b) { return a.depth < b.depth; });
+      if (projection.isHorizontal())
+        surface.clear(0xb65a); // Muted sky behind the terrain silhouette.
+      std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) {
+        return a.polygon.depth < b.polygon.depth;
+      });
       size_t pixels = 0;
       for (const auto &face : faces) {
         if (shouldCancelMapRenderWork())
           return false;
         int minX = 16000, maxX = -16000, minY = 16000, maxY = -16000;
-        for (auto p : face.points) {
+        for (size_t i = 0; i < face.polygon.count; ++i) {
+          const auto p = face.polygon.vertices[i];
           minX = std::min(minX, int(p.x));
           maxX = std::max(maxX, int(p.x));
           minY = std::min(minY, int(p.y));
@@ -3001,7 +3006,7 @@ bool Maps::readVectorMap(
         pixels += area;
         const auto &fineShade = face.block->fineShade;
         if (!map_terrain::drawTintedFace(
-                surface, face.points, face.block->terrain.front(),
+                surface, face.polygon, face.block->terrain.front(),
                 fineShade.empty() ? nullptr : &fineShade.front(),
                 face.x, face.y, minY, maxY,
                 [] { return shouldCancelMapRenderWork(); }))
@@ -4333,9 +4338,11 @@ static bool mapUsesBirdsEye(bool guidanceScreen, uint32_t visibilityMask) {
 }
 
 static uint8_t mapBirdsEyePerspective(bool guidanceScreen, uint32_t visibilityMask) {
-  if (!guidanceScreen && terrainHeightEnabled(visibilityMask))
-    return map_profile_protocol::MAP_NAVIGATION_DEFAULT_BIRDS_EYE_PERSPECTIVE;
-  return mapRenderSettings.mapNavigationBirdsEyePerspective;
+  const uint8_t savedPerspective = mapRenderSettings.mapNavigationBirdsEyePerspective;
+  if (terrainHeightEnabled(visibilityMask))
+    return static_cast<uint8_t>(map_projection::terrainPerspectiveForScreen(
+        guidanceScreen, savedPerspective));
+  return savedPerspective;
 }
 
 Maps::RenderContext Maps::captureRenderContextForScreen(
@@ -4755,9 +4762,16 @@ Maps::makeRequestProjection(const RenderRequest &request) const {
                         : gui_layout::mapAnchorY(request.viewportHeight));
   config.mode = request.birdsEye ? map_projection::Mode::BirdsEye
                                  : map_projection::Mode::Flat;
-  config.topEdgeScale = map_projection::birdsEyeTopEdgeScale(
-      map_projection::birdsEyePerspectiveForValue(
-          request.context.birdsEyePerspective));
+  const uint8_t perspective = request.context.birdsEyePerspective;
+  if (request.birdsEye &&
+      perspective == static_cast<uint8_t>(map_projection::BirdsEyePerspective::Horizontal)) {
+    config.mode = map_projection::Mode::Horizontal;
+    config.horizontalHorizonY =
+        request.overscanPixels + request.viewportHeight * .16;
+  } else {
+    config.topEdgeScale = map_projection::birdsEyeTopEdgeScale(
+        map_projection::birdsEyePerspectiveForValue(perspective));
+  }
   return map_projection::Projection(config);
 }
 

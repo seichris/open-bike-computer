@@ -14,7 +14,9 @@
 
 namespace map_projection {
 
-enum class Mode : uint8_t { Flat = 0, BirdsEye = 1 };
+enum class Mode : uint8_t { Flat = 0, BirdsEye = 1, Horizontal = 2 };
+
+constexpr double kHorizontalSceneRadius = 1728.0;
 
 enum class BirdsEyePerspective : uint8_t {
   Gentle = 0,
@@ -22,9 +24,11 @@ enum class BirdsEyePerspective : uint8_t {
   Strong = 2,
   VeryStrong = 3,
   Maximum = 4,
+  // Internal terrain camera. Screen profiles still store values 0 through 4.
+  Horizontal = 5,
 };
 
-inline BirdsEyePerspective birdsEyePerspectiveForValue(uint8_t value) {
+inline constexpr BirdsEyePerspective birdsEyePerspectiveForValue(uint8_t value) {
   switch (value) {
   case static_cast<uint8_t>(BirdsEyePerspective::Gentle):
     return BirdsEyePerspective::Gentle;
@@ -39,6 +43,14 @@ inline BirdsEyePerspective birdsEyePerspectiveForValue(uint8_t value) {
   }
 }
 
+constexpr BirdsEyePerspective terrainPerspectiveForScreen(
+    bool guidanceScreen, uint8_t savedPerspective) {
+  const auto perspective = birdsEyePerspectiveForValue(savedPerspective);
+  if (!guidanceScreen || perspective == BirdsEyePerspective::Standard)
+    return BirdsEyePerspective::Horizontal;
+  return perspective;
+}
+
 inline double birdsEyeTopEdgeScale(BirdsEyePerspective perspective) {
   switch (perspective) {
   case BirdsEyePerspective::Gentle:
@@ -49,6 +61,7 @@ inline double birdsEyeTopEdgeScale(BirdsEyePerspective perspective) {
     return 0.36;
   case BirdsEyePerspective::Maximum:
     return 0.24;
+  case BirdsEyePerspective::Horizontal:
   case BirdsEyePerspective::Standard:
   default:
     return 0.60;
@@ -73,6 +86,7 @@ struct Config {
   // block per axis so the existing four-block cache remains sufficient.
   double maximumWorldSpan = 4095.0;
   double worldBoundsMarginPixels = 4.0;
+  double horizontalHorizonY = 0.0;
 };
 
 struct GroundPoint {
@@ -122,7 +136,9 @@ public:
     const double requestedTopScale =
         std::max(0.05, std::min(0.95, config_.topEdgeScale));
     applyTopScale(requestedTopScale);
-    if (isBirdsEye() && config_.maximumWorldSpan > 0.0) {
+    if (isHorizontal()) {
+      focalDistance_ = std::max(1.0, config_.anchorY - config_.horizontalHorizonY);
+    } else if (isBirdsEye() && config_.maximumWorldSpan > 0.0) {
       const auto worldSpanFits = [this]() {
         const auto bounds = worldBounds(config_.worldBoundsMarginPixels);
         return bounds.max.x - bounds.min.x <= config_.maximumWorldSpan &&
@@ -145,11 +161,14 @@ public:
     }
     nearPlaneForward_ =
         inverseForward(config_.viewportHeight + config_.nearPlaneMarginPixels);
+    if (isHorizontal())
+      nearPlaneForward_ = std::max(nearPlaneForward_, 1.0 - focalDistance_);
   }
 
   const Config &config() const { return config_; }
   Mode mode() const { return config_.mode; }
-  bool isBirdsEye() const { return config_.mode == Mode::BirdsEye; }
+  bool isBirdsEye() const { return config_.mode != Mode::Flat; }
+  bool isHorizontal() const { return config_.mode == Mode::Horizontal; }
   double anchorX() const { return config_.anchorX; }
   double anchorY() const { return config_.anchorY; }
   double nearPlaneForward() const { return nearPlaneForward_; }
@@ -221,7 +240,12 @@ public:
     if (!isBirdsEye()) {
       return {screenX - config_.anchorX, config_.anchorY - screenY};
     }
-    const double screenForward = config_.anchorY - screenY;
+    double screenForward = config_.anchorY - screenY;
+    if (isHorizontal()) {
+      const double far = kHorizontalSceneRadius * worldToScreenScale_;
+      screenForward = std::min(
+          screenForward, far * focalDistance_ / (focalDistance_ + far));
+    }
     const double maximumDepthScale = effectiveMaximumDepthScale();
     const double cappedScreenForward =
         focalDistance_ * (1.0 - maximumDepthScale);
@@ -262,6 +286,14 @@ public:
   }
 
   map_transform::WorldBounds worldBounds(double strokeMarginPixels = 0.0) const {
+    // Looking parallel to the ground makes the horizon's inverse projection
+    // unbounded. Limit the scene to less than one block width per axis.
+    if (isHorizontal()) {
+      const auto origin = config_.worldOrigin;
+      const double radius = kHorizontalSceneRadius;
+      return {{origin.x - radius, origin.y - radius},
+              {origin.x + radius, origin.y + radius}};
+    }
     const double minX = -strokeMarginPixels;
     const double maxX = config_.viewportWidth + strokeMarginPixels;
     const double minY = -strokeMarginPixels;

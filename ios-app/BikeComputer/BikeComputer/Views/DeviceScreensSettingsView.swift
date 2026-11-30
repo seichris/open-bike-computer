@@ -505,7 +505,11 @@ private struct DeviceScreenMapProfileEditor: View {
                 Toggle("Bird’s-Eye View", isOn: $profile.birdsEyeEnabled)
                 Picker("Perspective", selection: $profile.birdsEyePerspective) {
                     ForEach(UInt8(0)..<UInt8(5), id: \.self) { value in
-                        Text("Level \(Int(value) + 1)").tag(value)
+                        if profile.shows3DTerrain && value == 1 {
+                            Text("Horizontal").tag(value)
+                        } else {
+                            Text("Level \(Int(value) + 1)").tag(value)
+                        }
                     }
                 }
                 Toggle("3D Buildings", isOn: $profile.buildings3DEnabled)

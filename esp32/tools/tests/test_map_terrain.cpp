@@ -95,10 +95,12 @@ int main() {
   constexpr int width = 24, height = 17;
   std::array<uint16_t, width * height> relief{};
   map_surface::Rgb565Surface surface{relief.data(), width, height, width};
-  const std::array<SurfaceVertex, 4> west{{
-      {0, 16}, {10, 16}, {16, 0, .7f}, {0, 0, .7f}}};
-  const std::array<SurfaceVertex, 4> east{{
-      {10, 16}, {width, 16}, {width, 0, .7f}, {16, 0, .7f}}};
+  const SurfacePolygon west{{{
+      {0, 16}, {10, 16, 1, 1, 0}, {16, 0, .7f, 1, 1},
+      {0, 0, .7f, 0, 1}}}, 4};
+  const SurfacePolygon east{{{
+      {10, 16}, {width, 16, 1, 1, 0}, {width, 0, .7f, 1, 1},
+      {16, 0, .7f, 0, 1}}}, 4};
   highResolution.shades.fill(254);
   for (size_t pos = 0; pos < highResolution.shades.size(); ++pos)
     if (pos % ShadeGrid::side < 2)
@@ -121,6 +123,45 @@ int main() {
   assert(drawTintedFace(surface, east, grid, nullptr, 1, 0, 0, 16, neverCancel));
   assert(relief == fallback);
   assert(!drawTintedFace(surface, west, grid, nullptr, 0, 0, 0, 16, [] { return true; }));
+
+  using map_projection::BirdsEyePerspective;
+  static_assert(map_projection::terrainPerspectiveForScreen(false, 4) ==
+                BirdsEyePerspective::Horizontal);
+  static_assert(map_projection::terrainPerspectiveForScreen(true, 1) ==
+                BirdsEyePerspective::Horizontal);
+  static_assert(map_projection::terrainPerspectiveForScreen(true, 0) ==
+                BirdsEyePerspective::Gentle);
+  static_assert(map_projection::terrainPerspectiveForScreen(true, 4) ==
+                BirdsEyePerspective::Maximum);
+
+  map_projection::Config horizonConfig;
+  horizonConfig.viewportWidth = horizonConfig.viewportHeight = 594;
+  horizonConfig.anchorX = 297;
+  horizonConfig.anchorY = 324;
+  horizonConfig.horizontalHorizonY = 138;
+  horizonConfig.mode = map_projection::Mode::Horizontal;
+  const map_projection::Projection horizon(horizonConfig);
+  assert(horizon.isBirdsEye());
+  assert(horizon.projectGround({0, 0}).y == horizonConfig.anchorY);
+  const auto distant = horizon.projectGround({0, 1e8});
+  assert(distant.y > 138 && distant.y < 138.01);
+  const auto sky = horizon.groundForScreen(297, 0);
+  assert(std::isfinite(sky.forward) && sky.forward > 0);
+  const auto scene = horizon.worldBounds();
+  assert(scene.max.x - scene.min.x < horizonConfig.maximumWorldSpan);
+  const double nearPlane = horizon.nearPlaneForward();
+  const std::array<TerrainGroundVertex, 4> partlyBehind{{
+      {{-20, nearPlane - 20}, 20, 0, 0},
+      {{20, nearPlane - 20}, 20, 1, 0},
+      {{20, nearPlane + 20}, 0, 1, 1},
+      {{-20, nearPlane + 20}, 0, 0, 1},
+  }};
+  const auto clipped = projectCell(horizon, partlyBehind);
+  assert(clipped.count == 4);
+  assert(clipped.vertices[0].u == 0 && clipped.vertices[0].v == .5f);
+  assert(clipped.vertices[1].u == 1 && clipped.vertices[1].v == .5f);
+  const auto boundary = projectHeight(horizon.projectGround({-20, nearPlane}), 10);
+  assert(clipped.vertices[0].y == int16_t(boundary.y));
 
   using navigation_content_mode::usesMapBirdsEye;
   static_assert(!usesMapBirdsEye(false, true, false));
