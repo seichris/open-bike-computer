@@ -209,16 +209,16 @@ struct AddDeviceScreenSheet: View {
                     Text(errorMessage).foregroundStyle(.red)
                 }
                 if bleManager.supportsTerrainExperiments {
-                    Section("Terrain Experiments") {
-                        ForEach([TerrainMapStyle.hillshade, .elevationTint, .terrain3D]) { style in
-                            Button(style == .elevationTint ? "Tint & Slope" : style.title) {
-                                do { try controller.addTerrainScreen(style); dismiss() }
-                                catch { errorMessage = String(describing: error) }
-                            }
+                    Button("3D Terrain") {
+                        do {
+                            try controller.add3DTerrainScreen()
+                            dismiss()
+                        } catch {
+                            errorMessage = String(describing: error)
                         }
-                        Text("Independent Map screens. Download a new topographic map for terrain data. 3D is a terrain-only exploration, without navigation overlays.")
-                            .font(.footnote).foregroundStyle(.secondary)
                     }
+                    .disabled(controller.draft == nil)
+                    .accessibilityIdentifier("device-screen-add-terrain-3d")
                 }
                 ForEach(supportedScreenTypes) { type in
                     Button(type.title) {
@@ -475,16 +475,9 @@ private struct DeviceScreenMapProfileEditor: View {
         }
 
         if supportsTerrainExperiments && type == .map {
-            Section("Terrain Experiment") {
-                Picker("Terrain", selection: Binding(
-                    get: { TerrainMapStyle(rawValue: profile.visibilityMask & DeviceScreenMapProfile.terrainVisibilityMask) ?? .none },
-                    set: { value in
-                        profile.setTerrainVisibility(value.rawValue)
-                    }
-                )) {
-                    ForEach(TerrainMapStyle.allCases) { Text($0.title).tag($0) }
-                }
-                Text("Tint includes subtle hillshade. Slope uses a separate color scale. 3D shows the height surface only; it is not a navigation view.")
+            Section {
+                Toggle("3D Terrain", isOn: $profile.shows3DTerrain)
+                Text("Download a topographic map to see elevation colors and shaded relief.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

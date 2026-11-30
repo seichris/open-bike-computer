@@ -171,8 +171,7 @@ occlusion and navigation draping are separate exploration questions.
 Review follow-up: iPhone contour candidates are distributed across viewport
 cells, cached across small camera movements, and applied as annotation changes.
 Route exclusions use a screen-sized occupancy grid with clipped segments,
-including long routes. Experiment style changes retain the panned terrain and
-centre. Terrain generation budgets the selected populated grids, uses prepared
+including long routes. Terrain generation budgets the selected populated grids, uses prepared
 selection geometry, and checks cancellation during clipping. Production accepts
 validated signed FME1 sidecars for map compatibility while keeping all terrain
 rendering and controls disabled; a local screen-layout migration strips only
@@ -192,3 +191,7 @@ FME1 heights for the mesh. Downloaded FMH1 sidecars are signed with the map.
 elevation tint. Elevation is projected relative to the camera origin and
 scales with distance. Lighting is sampled along the projected mesh faces.
 The two screen types keep their existing rotation policy.
+
+The app offers 3D Terrain as the single terrain preset for a bike Map
+screen and as an offline preview on iPhone. The phone's Realistic Elevation
+toggle controls the Apple base map.
