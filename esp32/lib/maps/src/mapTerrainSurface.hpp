@@ -77,10 +77,16 @@ inline SurfacePolygon projectCell(
 // Render budgets. Faces are painted far to near (ascending depth: the mean
 // screen row), so a budget must give way at the far end. Dropping a near face
 // leaves a hole under the rider that nothing paints over; dropping a far one
-// only shortens the view. The values predate the textured fill and await an
-// on-device measurement (MAPIO "terrain" log line).
+// only shortens the view.
+//
+// Measured on a 1.75-inch board over Jebel Jais (2026-12-01, MAPIO "terrain"
+// log line): full horizontal scenes used at most 425 faces and 297,000 filled
+// pixels on the 594 x 594 surface, and draw time followed the filled pixels
+// (about 111-205 ms per 100,000, the face count adding little). The fill
+// budget caps overdraw at about 1.3x the surface, which keeps the slowest
+// measured fill rate plus the mesh under the 1,250 ms render gate.
 constexpr size_t kMaximumFaces = 512;
-constexpr size_t kMaximumFaceBoxPixels = 600000;
+constexpr size_t kMaximumFaceFillPixels = 450000;
 
 struct ScreenBox {
   int minX = 16000, minY = 16000, maxX = -16000, maxY = -16000;
@@ -97,9 +103,57 @@ inline ScreenBox screenBox(const SurfacePolygon &polygon) {
   return box;
 }
 
-inline size_t clippedBoxPixels(const ScreenBox &box, int width, int height) {
-  return size_t(std::max(0, std::min(width, box.maxX) - std::max(0, box.minX))) *
-         size_t(std::max(0, std::min(height, box.maxY) - std::max(0, box.minY)));
+// The face's area on the render surface: the projected polygon clipped to the
+// surface (Sutherland-Hodgman, then the shoelace formula). This is the work
+// drawTintedFace does. A bounding box overstates it about 2x and grows when
+// the map rotates, which dropped most of a diagonal view on a device.
+inline size_t clippedFacePixels(const SurfacePolygon &polygon, int width,
+                                int height) {
+  struct Point {
+    double x, y;
+  };
+  // A convex polygon gains at most one vertex per rectangle edge; a twisted
+  // projected cell can gain a few more. Extra vertices are dropped, not
+  // written out of bounds.
+  std::array<Point, 16> current{}, next{};
+  size_t count = polygon.count;
+  for (size_t i = 0; i < count; ++i)
+    current[i] = {double(polygon.vertices[i].x), double(polygon.vertices[i].y)};
+  const auto clip = [&](auto inside, auto cross) {
+    size_t out = 0;
+    for (size_t i = 0; i < count; ++i) {
+      const Point a = current[(i + count - 1) % count];
+      const Point b = current[i];
+      const bool aInside = inside(a), bInside = inside(b);
+      if (aInside != bInside && out < next.size())
+        next[out++] = cross(a, b);
+      if (bInside && out < next.size())
+        next[out++] = b;
+    }
+    current = next;
+    count = out;
+  };
+  const double right = width, bottom = height;
+  const auto atX = [](Point a, Point b, double x) {
+    return Point{x, a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)};
+  };
+  const auto atY = [](Point a, Point b, double y) {
+    return Point{a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y), y};
+  };
+  clip([](Point p) { return p.x >= 0; },
+       [&](Point a, Point b) { return atX(a, b, 0); });
+  clip([&](Point p) { return p.x <= right; },
+       [&](Point a, Point b) { return atX(a, b, right); });
+  clip([](Point p) { return p.y >= 0; },
+       [&](Point a, Point b) { return atY(a, b, 0); });
+  clip([&](Point p) { return p.y <= bottom; },
+       [&](Point a, Point b) { return atY(a, b, bottom); });
+  double twiceArea = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const Point a = current[i], b = current[(i + 1) % count];
+    twiceArea += a.x * b.y - b.x * a.y;
+  }
+  return size_t(std::fabs(twiceArea) / 2 + 0.5);
 }
 
 // Keeps at most `capacity` faces whatever order cells arrive in: once full, a
@@ -121,8 +175,9 @@ bool keepNearestFace(Faces &faces, const Face &face, size_t capacity) {
 }
 
 // `faces` is sorted far to near. Returns the index of the first face to paint
-// so the nearest faces fit `budget` clipped bounding-box pixels; every face
-// before it is farther and is left out. `pixels` receives the admitted total.
+// so the nearest faces fit `budget` on-surface pixels (clippedFacePixels);
+// every face before it is farther and is left out. `pixels` receives the
+// admitted total.
 template <typename Faces>
 size_t firstFaceWithinBudget(const Faces &faces, int width, int height,
                              size_t budget, size_t &pixels) {
@@ -130,7 +185,7 @@ size_t firstFaceWithinBudget(const Faces &faces, int width, int height,
   size_t first = faces.size();
   while (first > 0) {
     const size_t area =
-        clippedBoxPixels(screenBox(faces[first - 1].polygon), width, height);
+        clippedFacePixels(faces[first - 1].polygon, width, height);
     if (pixels + area > budget)
       break;
     pixels += area;

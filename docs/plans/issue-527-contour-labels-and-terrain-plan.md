@@ -195,12 +195,18 @@ The two screen types keep their existing rotation policy. The mesh covers
 1,728 map units around the camera origin; on Map + Navigation, the route,
 rider and friend markers are raised onto it and stay one cell inside it.
 
-Each frame holds at most 512 faces and 600,000 clipped bounding-box pixels.
-Both limits drop the farthest faces first, so the ground under the rider is
-never left out. They predate the textured fill and have not been measured on
-a device. Builds with `WAVESHARE_MAPIO_TIMING_LOG` print one `MAPIO: terrain`
-line per frame (faces, dropped faces, box and filled pixels, mesh and draw
-time) to set them from evidence.
+Each frame holds at most 512 faces and 450,000 on-surface pixels, counted as
+each face's projected polygon clipped to the render surface. Both limits drop
+the farthest faces first, so the ground under the rider is never left out.
+Builds with `WAVESHARE_MAPIO_TIMING_LOG` print one `MAPIO: terrain` line per
+frame (faces, dropped faces, area and filled pixels, mesh and draw time).
+
+The limits come from a 1.75-inch board over Jebel Jais (2026-12-01). Full
+horizontal scenes used at most 425 faces and 297,000 filled pixels. Draw time
+followed the filled pixels, at 111–205 ms per 100,000, and whole moving
+renders took 449 ms median and 553 ms p95. The earlier 600,000-pixel
+bounding-box budget overstated that work about twofold. On Course Up diagonal
+headings it dropped a median of 186 of 249 faces.
 
 The app offers 3D Terrain as the single terrain preset for a bike Map
 screen and as an offline preview on iPhone. The phone's Realistic Elevation

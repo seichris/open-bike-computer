@@ -175,6 +175,33 @@ int main() {
   assert(firstFaceWithinBudget(edge, 100, 100, 100, admitted) == 0);
   assert(admitted == 100);
 
+  // The budget counts the area a face actually covers. A diamond (a cell seen
+  // on a diagonal heading) covers half of its bounding box; the old box
+  // measure counted it twice and dropped most of a diagonal view on a device.
+  BudgetFace diamond;
+  diamond.polygon.count = 4;
+  diamond.polygon.vertices[0] = {50, 0, 1, 0, 0};
+  diamond.polygon.vertices[1] = {100, 50, 1, 1, 0};
+  diamond.polygon.vertices[2] = {50, 100, 1, 1, 1};
+  diamond.polygon.vertices[3] = {0, 50, 1, 0, 1};
+  assert(clippedFacePixels(diamond.polygon, 200, 200) == 5000);
+  // Clipped to a 60-pixel-wide surface: the left part of the diamond only.
+  // x in [0, 60]: 2500 for the left half plus the 10-pixel strip past the
+  // centre, 10 * (100 - 10) = 900.
+  assert(clippedFacePixels(diamond.polygon, 60, 200) == 3400);
+  // Wholly off the surface, and a degenerate sliver, cover nothing.
+  BudgetFace outside = square(300, 300, 10, 9);
+  assert(clippedFacePixels(outside.polygon, 200, 200) == 0);
+  BudgetFace sliver;
+  sliver.polygon.count = 3;
+  sliver.polygon.vertices[0] = {10, 10, 1, 0, 0};
+  sliver.polygon.vertices[1] = {20, 20, 1, 0, 0};
+  sliver.polygon.vertices[2] = {30, 30, 1, 0, 0};
+  assert(clippedFacePixels(sliver.polygon, 200, 200) == 0);
+  std::vector<BudgetFace> diagonal{diamond, diamond};
+  assert(firstFaceWithinBudget(diagonal, 200, 200, 10000, admitted) == 0);
+  assert(admitted == 10000);
+
   // 3D Terrain always uses the horizontal camera; every saved perspective is
   // kept for when 3D Terrain is turned off again.
   using map_projection::BirdsEyePerspective;

@@ -2982,10 +2982,10 @@ bool Maps::readVectorMap(
       std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) {
         return a.polygon.depth < b.polygon.depth;
       });
-      [[maybe_unused]] size_t boxPixels = 0;
+      [[maybe_unused]] size_t areaPixels = 0;
       const size_t firstFace = map_terrain::firstFaceWithinBudget(
           faces, surface.width, surface.height,
-          map_terrain::kMaximumFaceBoxPixels, boxPixels);
+          map_terrain::kMaximumFaceFillPixels, areaPixels);
       [[maybe_unused]] const uint32_t terrainDrawStartMs = MAPIO_TIME_MS();
       size_t filledPixels = 0;
       for (size_t index = firstFace; index < faces.size(); ++index) {
@@ -3003,13 +3003,13 @@ bool Maps::readVectorMap(
       }
       // One line per terrain frame, for measuring the budgets on a device.
       MAPIO_LOG("MAPIO: terrain zoom=%u surface=%ux%u faces=%u drawn=%u "
-                "capDropped=%u budgetDropped=%u boxPixels=%u filledPixels=%u "
+                "capDropped=%u budgetDropped=%u areaPixels=%u filledPixels=%u "
                 "meshMs=%lu drawMs=%lu\n",
                 (unsigned)zoom, (unsigned)surface.width,
                 (unsigned)surface.height,
                 (unsigned)(faces.size() + capDroppedFaces),
                 (unsigned)(faces.size() - firstFace), (unsigned)capDroppedFaces,
-                (unsigned)firstFace, (unsigned)boxPixels,
+                (unsigned)firstFace, (unsigned)areaPixels,
                 (unsigned)filledPixels,
                 (unsigned long)(terrainDrawStartMs - terrainMeshStartMs),
                 (unsigned long)(MAPIO_TIME_MS() - terrainDrawStartMs));
