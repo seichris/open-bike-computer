@@ -2,11 +2,30 @@
 
 #include "../../utils/src/line_rasterizer.hpp"
 #include "mapCamera.hpp"
+#include "mapContourFormat.hpp"
 #include "mapLabelLayout.hpp"
 #include "mapRouteGeometry.hpp"
 #include "mapTerrainSurface.hpp"
 
 namespace map_terrain {
+
+// Reserve enough work for the largest legal contour. Keep complete records
+// in the existing index/distance priority order, including shorter records
+// that still fit after an expensive one is skipped.
+template <typename Record, typename SegmentCount>
+size_t retainContourRecords(Record *records, size_t count,
+                            const SegmentCount &segmentCount) {
+  size_t remaining = map_contour_format::kMaximumRecordPoints - 1;
+  size_t selected = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const size_t segments = segmentCount(records[i]);
+    if (segments <= remaining) {
+      records[selected++] = records[i];
+      remaining -= segments;
+    }
+  }
+  return selected;
+}
 
 // Inside one bilinear height cell a diagonal may bend over a saddle. Split
 // only when the projected midpoint strays from the segment: perspective alone

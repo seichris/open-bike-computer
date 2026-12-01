@@ -200,6 +200,16 @@ static void checkContinuousTerrainSeams() {
 }
 
 int main() {
+  // Dense mountain packs keep entire high-priority contours and spend the
+  // remaining segments on records that fit. A maximum-size record fits alone.
+  std::array<unsigned, 5> contours{200, 100, 50, 5, 1};
+  assert(map_terrain::retainContourRecords(contours.data(), contours.size(),
+                                           [](unsigned n) { return n; }) == 3);
+  assert(contours[0] == 200 && contours[1] == 50 && contours[2] == 5);
+  contours = {255, 1, 2, 3, 4};
+  assert(map_terrain::retainContourRecords(contours.data(), contours.size(),
+                                           [](unsigned n) { return n; }) == 1);
+
   checkVisibleTerrainStrokes();
   checkLongTerrainLabel();
   checkContinuousTerrainSeams();

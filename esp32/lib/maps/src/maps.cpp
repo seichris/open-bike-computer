@@ -2952,6 +2952,10 @@ bool Maps::drawTerrainLines(ViewPort &viewPort, MemCache &memCache,
     if (!admitContours(viewPort, memCache, zoom, admitted, count, candidates,
                        &lines))
       return false;
+    count = map_terrain::retainContourRecords(
+        admitted.data(), count, [](const ContourCandidate &entry) {
+          return entry.block->contourData.records[entry.record].pointCount - 1;
+        });
     if (diagnostics) {
       diagnostics->candidateContours = candidates;
       diagnostics->suppressedContours = candidates - count;
@@ -3224,7 +3228,8 @@ bool Maps::readVectorMap(
       MAPIO_LOG(
           "MAPIO: terrain zoom=%u surface=%ux%u faces=%u drawn=%u "
           "capDropped=%u budgetDropped=%u areaPixels=%u filledPixels=%u "
-          "meshMs=%lu drawMs=%lu lineMs=%lu nameMs=%lu\n",
+          "meshMs=%lu drawMs=%lu lineMs=%lu nameMs=%lu contours=%u "
+          "suppressedContours=%u contourSegments=%u\n",
           (unsigned)zoom, (unsigned)surface.width, (unsigned)surface.height,
           (unsigned)(faces.size() + capDroppedFaces),
           (unsigned)(faces.size() - firstFace), (unsigned)capDroppedFaces,
@@ -3232,7 +3237,10 @@ bool Maps::readVectorMap(
           (unsigned long)(terrainDrawStartMs - terrainMeshStartMs),
           (unsigned long)(lineStartMs - terrainDrawStartMs),
           (unsigned long)(nameStartMs - lineStartMs),
-          (unsigned long)(MAPIO_TIME_MS() - nameStartMs));
+          (unsigned long)(MAPIO_TIME_MS() - nameStartMs),
+          diagnostics ? unsigned(diagnostics->candidateContours) : 0,
+          diagnostics ? unsigned(diagnostics->suppressedContours) : 0,
+          diagnostics ? unsigned(diagnostics->renderedContourSegments) : 0);
       if (mapNavigationActive && navigationTerrain) {
         auto terrain = std::make_shared<NavigationTerrain>();
         terrain->originHeight = origin.height;
