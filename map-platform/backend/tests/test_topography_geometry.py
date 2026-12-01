@@ -238,10 +238,17 @@ class TopographyGeometryTests(unittest.TestCase):
         signed_manifest = json.loads(stream[FIXED_HEADER_BYTES:FIXED_HEADER_BYTES + header.manifest_bytes])
         self.assertEqual(self.packaged.artifact_metrics["streamReaderFeatures"],
                          list(stream_reader_features(signed_manifest)))
-        job = deepcopy(self.packaged_job)
-        job.status, job.artifacts = JobStatus.READY, list(self.packaged.artifacts)
-        job.artifact_metrics = deepcopy(self.packaged.artifact_metrics)
-        job.finished_at = "2026-12-01T00:00:00Z"
+        # The worker persists the build result's metrics with the READY job;
+        # publication reads them back from the job store.
+        from map_platform.jobs import JobStore
+        store = JobStore(self.root / "jobs")
+        store.save(deepcopy(self.packaged_job))
+        store.update_status(
+            self.packaged_job.job_id, JobStatus.READY, map_id="test-map",
+            artifacts=list(self.packaged.artifacts),
+            artifact_metrics=self.packaged.artifact_metrics, finished=True,
+        )
+        job = store.get(self.packaged_job.job_id)
         payload = publication_payload(job, "development")
         self.assertEqual(payload["features"], ["3d-buildings", "contours", "street-labels"])
         published = next(artifact for artifact in payload["artifacts"]

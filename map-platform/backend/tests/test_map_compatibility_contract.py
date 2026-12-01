@@ -39,6 +39,7 @@ from map_platform.map_stream import (
     MapStreamSignatureEnvelope,
     manifest_receipt,
     signed_manifest_receipt,
+    stream_reader_features,
 )
 from map_platform.map_stream_rollout import MapStreamRolloutMode, MapStreamRolloutPolicy
 from map_platform.map_stream_trust_registry import (
@@ -495,6 +496,13 @@ class FrozenCorpusTests(unittest.TestCase):
                             "rendererFormatVersion": parsed["target"]["formatVersion"],
                             "requiredFeatures": entry["features"],
                         },
+                    )
+                    # The iPhone suite checks that its own derivation from this
+                    # signed manifest equals these frozen catalog requirements,
+                    # so this pins the backend's derivation to the app's.
+                    self.assertEqual(
+                        list(stream_reader_features(parsed)),
+                        stream["readerRequirements"]["requiredFeatures"],
                     )
                     # A durable map is never bound to a firmware build.
                     for field in ("requiredFirmwareVersion", "requiredFirmwareBuild",
