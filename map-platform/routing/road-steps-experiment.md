@@ -50,12 +50,14 @@ No draft pull request was opened: the rule passes samples 2 and 4, not 1.
 **A second finding, which matters more: GSI is not what makes these roads
 implausible.** The same box graded with opened Copernicus alone, as Japan is
 graded today, stores a 60 m section of 30% or more on 234 public paved roads;
-with GSI it is 32. The terrain scan counted GSI's false steps and cannot
-count Copernicus's. See
-[Okutama on opened Copernicus alone](#6-okutama-on-opened-copernicus-alone).
+with GSI it is 32. In the box of Shikoku where x6 found most of GSI's false
+steps it is 900 against 326. The terrain scan counted GSI's false steps and
+cannot count Copernicus's. See
+[Two mountain boxes on opened Copernicus alone](#6-two-mountain-boxes-on-opened-copernicus-alone).
 The hold on GSI rests on the scan's count and should be decided again on
-this measure, after one more mountain box where x6 found most of GSI's false
-steps (Shikoku or Kyushu).
+this measure. GSI is not clean either: in the Shikoku box a tenth of its
+public road length still stores such a section, and its routes there run
+longer than opened Copernicus's.
 
 ## The rule
 
@@ -281,7 +283,7 @@ roads at the Armstrong Tunnel and the South 10th Street Bridge, steps of 9
 to 12 m at a tunnel's end: tunnels are counted, not fixed (the runbook's
 [What is not done](refresh-runbook.md#what-is-not-done)).
 
-### 6. Okutama on opened Copernicus alone
+### 6. Two mountain boxes on opened Copernicus alone
 
 GSI is held back because the x6 scan found 352 public roads with a false
 step on it. The scan looks only where a terrain source lies under opened
@@ -303,19 +305,50 @@ the GSI hybrid through the chain.
 | Edges with a weighted grade of 10% or more | 140.4 km, 22.7% | 100.7 km, 16.3% | 92.1 km, 15.7% |
 | False-step roads (terrain scan) | not counted | – | 8 |
 
-- **Opened Copernicus is far worse here.** 215 roads store 30% on it and not
-  on GSI, 13 the other way round, 19 on both. A road's steepest stored
-  section is 5 points or more steeper on opened Copernicus for 656 roads and
-  on GSI for 268. No public paved road has 30% over 60 m, so this needs no
-  referee.
+The same was done for **Shimanto**, the 0.3 degree box of Shikoku with the
+most false-step roads on GSI in the x6 scan (14; 132.7 to 133.0 E, 33.2 to
+33.5 N, the upper Shimanto valley, cut from Geofabrik's Shikoku extract):
+
+| Shimanto, public paved roads (5,567) | Opened Copernicus alone | GSI | GSI with the crossing fix |
+|---|---|---|---|
+| Roads that read 30% over 30 m on the tiles | 1,815 (3,894 places) | 1,331 (2,458) | 1,297 (2,381) |
+| Roads that store a 60 m section of 30% or more | 900 | 332 | 326 |
+| of 20% or more | 2,120 | 1,817 | 1,769 |
+| Edges storing such a section of 30%, by length | 745.8 km, 31.7% | 258.6 km, 11.0% | 250.0 km, 10.8% |
+| of 20% | 1,471.1 km, 62.5% | 1,211.5 km, 51.5% | 1,181.2 km, 51.2% |
+| Edges with a weighted grade of 10% or more | 462.2 km, 19.6% | 416.2 km, 17.7% | 408.2 km, 17.7% |
+| False-step roads (terrain scan) | not counted | – | 14 |
+
+- **Opened Copernicus is far worse in both boxes.** In Okutama 215 roads
+  store 30% on it and not on GSI, 13 the other way round, 19 on both; in
+  Shimanto 704, 136 and 196. A road's steepest stored section is 5 points
+  or more steeper on opened Copernicus for 656 roads in Okutama and 1,599 in
+  Shimanto, and on GSI for 268 and 1,097. No public paved road has 30% over
+  60 m, so this needs no referee.
+- **GSI is not clean.** In Shimanto 332 roads, one in seventeen, still store
+  30%, and 136 of them do so only on GSI. Japan's steep valleys read badly
+  on any one arc-second model; GSI reads them less badly.
 - **It is the terrain, not the crossing fix:** GSI without the fix already
-  stores 30% on 32 roads. The fix takes the 20% count from 408 to 363.
-- **The gate, each on its own heights:** with GSI 8 routes, the longest
-  11.7% longer, 6%+ share 67%, two of four hill legs change with `use_hills`
-  and the hill-avoiding routes climb 474 m less at the median. On opened
-  Copernicus alone the longest is 4.2% longer, the share 72%, three legs
-  change and the hill-avoiding routes climb 55 m more at the median.
-- **Limits:** one box in Kanto. An edge counts whole when one 60 m section
+  stores 30% on 32 and 332 roads. The fix takes the 20% counts from 408 to
+  363 and from 1,817 to 1,769.
+- **The gate, each on its own heights, report only:**
+
+  | | Okutama, opened alone | Okutama, GSI | Shimanto, opened alone | Shimanto, GSI |
+  |---|---|---|---|---|
+  | Routes, median / longest against ungraded | 8, 0.0% / +4.2% | 8, 0.0% / +11.7% | 8, +12.0% / +30.9% | 8, +20.2% / +50.4% |
+  | 6%+ share of the routes | 72% | 67% | 78% | 79% |
+  | Hill legs that change with `use_hills` | 3 of 4 | 2 of 4 | 4 of 4 | 4 of 4 |
+  | Median climb the hill-avoiding route saves | -55 m | 474 m | 307 m | 583 m |
+  | Climb of the direct routes | 4,974 m | 6,465 m | 6,871 m | 9,379 m |
+
+  **GSI's routes are longer.** It reads 30 to 37% more climb on its direct
+  routes, as the lidar models of other countries do against opened
+  Copernicus, and the profiles go further around it: in Shimanto one Road
+  leg across the box is 50% longer with GSI and 12% longer on opened
+  Copernicus. Whether that detour is right is not known; the legs are
+  arbitrary points across ridges, and nothing here referees the two.
+- **Limits:** two boxes, in Kanto and Shikoku; Kyushu and the Kii peninsula,
+  where x6 found as many false steps, were not sampled. An edge counts whole when one 60 m section
   of it is steep, as in the gate. The opened graph was built with
   `build_graph.py --sample --all-bridges` by hand: by its code the
   crossings stage stops when no terrain source gave a sample posts, so the
@@ -379,9 +412,9 @@ and how many have a line steeper than 6%.
 - **Other step fixes.** Smoothing the terrain under the road was rejected
   for crossings on 2026-11-27 and is outside this experiment; so is a change
   to Valhalla's sampling.
-- **A second mountain box for GSI.** Okutama is one box in Kanto; x6 found
-  most of GSI's false steps in Shikoku, Kyushu and the Kii peninsula. The
-  comparison of section 6 was not run there.
+- **A referee for GSI's longer routes.** Section 6 shows what each graph
+  stores, not which detour is right. A ridden route with a recorded climb
+  across one of those passes would say.
 - **Stored grades by source on a planet.** How many public paved edges of
   x7 store 30% or more, inside and outside the terrain sources' areas, is
   not counted; the scan's 133 roads are only those beside a hollow of a
