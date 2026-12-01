@@ -4,6 +4,7 @@
 #include "ride_evidence_window.hpp"
 #include "../ble_navigation/ride_ble_protocol.generated.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -271,9 +272,7 @@ public:
   void noteManualRunningTransition(uint32_t nowMs) {
     pauseSuppressedUntilMs_ = nowMs + profile_.manualResumeGraceMs;
     pauseSuppressionActive_ = true;
-    pauseLatch_.reset();
-    watchPauseLatch_.reset();
-    pausePath_ = PausePath::None;
+    clearPauseLatches();
   }
 
   void reset() {
@@ -310,6 +309,10 @@ private:
     bool watchGpsCandidateKnown = false;
     bool watchGpsCandidateMoving = false;
     bool watchGpsCandidateStopped = false;
+    bool watchSpeedFresh = false;
+    bool watchSpeedCandidateAvailable = false;
+    bool watchSpeedMoving = false;
+    bool watchSpeedStopped = false;
     uint16_t watchGpsSampleEpoch = 0;
     uint32_t watchGpsSampleSequence = 0;
     uint32_t watchGpsCapturedAtMs = 0;
@@ -327,9 +330,16 @@ private:
     case Transition::Start:
       return hasConfirmedStoppedEvidence(evidence);
     case Transition::Pause:
-      return hasConfirmedMovingEvidence(evidence);
+      return hasConfirmedMovingEvidence(evidence) ||
+             (pendingUsedWatchSpeedAndImu_ &&
+              (evidence.imuMoving ||
+               (evidence.watchSpeedFresh && !evidence.watchSpeedStopped)));
     case Transition::Resume:
-      return hasConfirmedStoppedEvidence(evidence);
+      return hasConfirmedStoppedEvidence(evidence) ||
+             (pendingUsedWatchSpeedAndImu_ &&
+              !hasConfirmedMovingEvidence(evidence) &&
+              mayUseWatchSpeedWithImu(evidence) && evidence.watchSpeedFresh &&
+              evidence.watchSpeedStopped && evidence.imuStopped);
     case Transition::None:
       return false;
     }
@@ -341,6 +351,10 @@ private:
            evidence.watchGpsMoving ||
            (evidence.gpsKnown && evidence.imuKnown &&
             evidence.gpsResumeMoving && evidence.imuMoving);
+  }
+
+  static bool mayUseWatchSpeedWithImu(const Normalized &evidence) {
+    return !evidence.wheelKnown && !evidence.gpsKnown;
   }
 
   static bool hasConfirmedStoppedEvidence(const Normalized &evidence) {
@@ -543,23 +557,27 @@ private:
              metricFresh(observation.watchGpsHorizontalUncertaintyMeters,
                          nowMs, profile_.watchGpsFreshnessMs, extensionMs);
     };
-    const bool watchGpsQualified =
+    const bool watchSampleValid =
         nonnegativeFinite(observation.watchGpsSpeedMetersPerSecond.value) &&
         observation.watchGpsFixValid.value &&
         nonnegativeFinite(
             observation.watchGpsHorizontalUncertaintyMeters.value) &&
-        observation.watchGpsHorizontalUncertaintyMeters.value <=
-            profile_.maximumWatchGpsHorizontalUncertaintyMeters &&
         observation.watchGpsSampleIdentityAvailable &&
         observation.watchGpsSampleEpoch != 0 &&
         observation.watchGpsSampleSequence != 0;
+    const bool watchPositionAccurate =
+        observation.watchGpsHorizontalUncertaintyMeters.value <=
+        profile_.maximumWatchGpsHorizontalUncertaintyMeters;
     const bool watchGpsMovingSpeed =
         observation.watchGpsSpeedMetersPerSecond.value >=
         profile_.watchGpsResumeMetersPerSecond;
     const bool watchGpsStoppedSpeed =
         observation.watchGpsSpeedMetersPerSecond.value <
         profile_.watchGpsStoppedMetersPerSecond;
-    result.watchGpsKnown = watchGpsQualified && watchGpsWithinAge(0);
+    result.watchSpeedFresh = watchSampleValid && watchGpsWithinAge(0);
+    result.watchSpeedMoving = watchGpsMovingSpeed;
+    result.watchSpeedStopped = watchGpsStoppedSpeed;
+    result.watchGpsKnown = watchPositionAccurate && result.watchSpeedFresh;
     result.watchGpsMoving = result.watchGpsKnown && watchGpsMovingSpeed;
     result.watchGpsStopped = result.watchGpsKnown && watchGpsStoppedSpeed;
     // The policy runs once a second while samples arrive on their own clock,
@@ -567,9 +585,11 @@ private:
     // successor is delivered. That sample still belongs to the candidate
     // span until a successor could no longer arrive within the sample-gap
     // limit; it just cannot carry a decision by itself.
-    result.watchGpsCandidateKnown =
-        watchGpsQualified &&
+    result.watchSpeedCandidateAvailable =
+        watchSampleValid &&
         watchGpsWithinAge(profile_.watchGpsMaximumSampleGapMs);
+    result.watchGpsCandidateKnown =
+        watchPositionAccurate && result.watchSpeedCandidateAvailable;
     result.watchGpsCandidateMoving =
         result.watchGpsCandidateKnown && watchGpsMovingSpeed;
     result.watchGpsCandidateStopped =
@@ -693,44 +713,12 @@ private:
                          const Settings &settings) {
     if (!settings.autoPauseEnabled || !suppressionElapsed(nowMs) ||
         !pauseSuppressionElapsed(nowMs)) {
-      pauseLatch_.reset();
-      watchPauseLatch_.reset();
-      pausePath_ = PausePath::None;
+      clearPauseLatches();
       return {};
     }
-    resumeLatch_.reset();
-    watchResumeLatch_.reset();
-
-    if (evidence.directConflict) {
-      pauseLatch_.reset();
-      watchPauseLatch_.reset();
-      pausePath_ = PausePath::None;
-      return {};
-    }
-    if (evidence.wheelMoving) {
-      pauseLatch_.reset();
-      watchPauseLatch_.reset();
-      pausePath_ = PausePath::None;
-      return {};
-    }
-    if (evidence.cadenceMoving) {
-      pauseLatch_.reset();
-      watchPauseLatch_.reset();
-      pausePath_ = PausePath::None;
-      return {};
-    }
-    if (evidence.gpsKnown && evidence.imuKnown &&
-        evidence.gpsResumeMoving && evidence.imuMoving) {
-      pauseLatch_.reset();
-      watchPauseLatch_.reset();
-      pausePath_ = PausePath::None;
-      return {};
-    }
-
-    if (evidence.watchGpsMoving) {
-      pauseLatch_.reset();
-      watchPauseLatch_.reset();
-      pausePath_ = PausePath::None;
+    clearResumeLatches();
+    if (evidence.directConflict || hasConfirmedMovingEvidence(evidence)) {
+      clearPauseLatches();
       return {};
     }
 
@@ -751,6 +739,24 @@ private:
     }
     const uint8_t watchProgress = progressPercent(
         watchPauseLatch_.spanMs(), profile_.watchGpsPauseMs);
+
+    // Poor position accuracy alone does not invalidate a measured speed.
+    // Without a qualified wheel or position source, use it only while the
+    // bike's independent IMU also reports stillness and cadence is stopped
+    // or unavailable. A slow or moving Watch sample resets this span.
+    const bool watchSpeedImuReady = watchSpeedImuPauseLatch_.update(
+        mayUseWatchSpeedWithImu(evidence) && evidence.imuStopped &&
+            (!evidence.cadenceKnown || evidence.cadenceStopped) &&
+            evidence.watchSpeedCandidateAvailable,
+        evidence.watchSpeedStopped, evidence.watchGpsSampleEpoch,
+        evidence.watchGpsSampleSequence, evidence.watchGpsCapturedAtMs,
+        profile_.watchSpeedImuPauseMs, profile_.watchGpsMaximumSampleGapMs);
+    if (watchSpeedImuReady && evidence.watchSpeedFresh) {
+      return emit(Transition::Pause, nowMs,
+                  evidence.mask | EvidenceWatchGpsStopped,
+                  evidence.sourceHealthMask,
+                  watchSpeedImuPauseLatch_.beganAtMs(), true);
+    }
 
     if (evidence.watchGpsKnown && !evidence.watchGpsStopped) {
       // Fresh Watch GPS between the stopped and moving thresholds outranks
@@ -778,7 +784,10 @@ private:
         pauseLatch_.reset();
         pausePath_ = PausePath::GpsImu;
       }
-      condition = evidence.gpsStopped && evidence.imuStopped;
+      // Even an inaccurate Watch position can carry evidence of a crawl.
+      // Let that speed veto a GPS-based pause, never a confirmed wheel stop.
+      condition = evidence.gpsStopped && evidence.imuStopped &&
+                  (!evidence.watchSpeedFresh || evidence.watchSpeedStopped);
       requiredMs = profile_.gpsImuPauseMs;
     } else {
       pauseLatch_.reset();
@@ -790,24 +799,24 @@ private:
                   evidence.sourceHealthMask,
                   pauseLatch_.beganAtMs());
     }
-    if (watchPauseLatch_.active() || pauseLatch_.active()) {
+    if (watchPauseLatch_.active() || watchSpeedImuPauseLatch_.active() ||
+        pauseLatch_.active()) {
       const uint8_t fallbackProgress = pauseLatch_.active()
           ? progressPercent(pauseLatch_.accumulatedMs(nowMs), requiredMs)
           : 0;
+      const uint8_t watchSpeedImuProgress = progressPercent(
+          watchSpeedImuPauseLatch_.spanMs(), profile_.watchSpeedImuPauseMs);
       detectorStatus_ = {
           DetectorPhase::PauseCandidate,
-          watchProgress > fallbackProgress ? watchProgress
-                                           : fallbackProgress};
+          std::max({watchProgress, watchSpeedImuProgress, fallbackProgress})};
     }
     return {};
   }
 
   Decision evaluateResume(uint32_t nowMs, const Normalized &evidence) {
-    pauseLatch_.reset();
-    watchPauseLatch_.reset();
+    clearPauseLatches();
     if (!suppressionElapsed(nowMs)) {
-      resumeLatch_.reset();
-      watchResumeLatch_.reset();
+      clearResumeLatches();
       return {};
     }
     const bool directPath = evidence.directMoving;
@@ -819,6 +828,12 @@ private:
         evidence.watchGpsCapturedAtMs, profile_.watchGpsResumeMs,
         profile_.watchGpsMaximumSampleGapMs);
     const bool watchReady = watchSpanReady && evidence.watchGpsKnown;
+    const bool watchSpeedImuSpan = watchSpeedImuResumeLatch_.update(
+        mayUseWatchSpeedWithImu(evidence) && evidence.imuMoving &&
+            evidence.watchSpeedCandidateAvailable,
+        evidence.watchSpeedMoving, evidence.watchGpsSampleEpoch,
+        evidence.watchGpsSampleSequence, evidence.watchGpsCapturedAtMs,
+        profile_.watchSpeedImuResumeMs, profile_.watchGpsMaximumSampleGapMs);
     const bool gpsPath = !evidence.watchGpsKnown && !evidence.wheelKnown &&
                          !evidence.cadenceMoving &&
                          evidence.gpsResumeMoving && evidence.imuMoving;
@@ -826,16 +841,25 @@ private:
         directPath ? profile_.sensorResumeMs : profile_.gpsImuResumeMs;
     const bool fallbackReady = resumeLatch_.update(
         nowMs, directPath || gpsPath, requiredMs);
+    if (!watchReady && !fallbackReady && watchSpeedImuSpan &&
+        evidence.watchSpeedFresh) {
+      return emit(Transition::Resume, nowMs,
+                  evidence.mask | EvidenceWatchGpsMoving,
+                  evidence.sourceHealthMask,
+                  watchSpeedImuResumeLatch_.beganAtMs(), true);
+    }
     if (!watchReady && !fallbackReady) {
-      if (watchResumeLatch_.active() || resumeLatch_.active()) {
+      if (watchResumeLatch_.active() || watchSpeedImuResumeLatch_.active() ||
+          resumeLatch_.active()) {
         const uint8_t watchProgress = progressPercent(
             watchResumeLatch_.spanMs(), profile_.watchGpsResumeMs);
         const uint8_t fallbackProgress = progressPercent(
             resumeLatch_.accumulatedMs(nowMs), requiredMs);
+        const uint8_t watchSpeedImuProgress = progressPercent(
+            watchSpeedImuResumeLatch_.spanMs(), profile_.watchSpeedImuResumeMs);
         detectorStatus_ = {
             DetectorPhase::ResumeCandidate,
-            watchProgress > fallbackProgress
-                ? watchProgress : fallbackProgress};
+            std::max({watchProgress, watchSpeedImuProgress, fallbackProgress})};
       }
       return {};
     }
@@ -847,8 +871,10 @@ private:
 
   Decision emit(Transition transition, uint32_t nowMs, uint16_t evidenceMask,
                 uint16_t sourceHealthMask,
-                uint32_t candidateBeganAtMs) {
+                uint32_t candidateBeganAtMs,
+                bool usedWatchSpeedAndImu = false) {
     pendingTransition_ = transition;
+    pendingUsedWatchSpeedAndImu_ = usedWatchSpeedAndImu;
     detectorStatus_ = {DetectorPhase::AwaitingConfirmation, 100};
     if (++nextSequence_ == 0)
       ++nextSequence_;
@@ -898,11 +924,21 @@ private:
   }
 
   void clearCandidateLatches() {
+    clearPauseLatches();
+    clearResumeLatches();
+  }
+
+  void clearPauseLatches() {
     pauseLatch_.reset();
     watchPauseLatch_.reset();
+    watchSpeedImuPauseLatch_.reset();
     pausePath_ = PausePath::None;
+  }
+
+  void clearResumeLatches() {
     resumeLatch_.reset();
     watchResumeLatch_.reset();
+    watchSpeedImuResumeLatch_.reset();
   }
 
   RideDetectionProfile profile_;
@@ -910,12 +946,15 @@ private:
   EvidenceWindow<24> startGpsImuWindow_;
   DurationLatch pauseLatch_;
   SampleSpanLatch watchPauseLatch_;
+  SampleSpanLatch watchSpeedImuPauseLatch_;
   PausePath pausePath_ = PausePath::None;
   DurationLatch resumeLatch_;
   SampleSpanLatch watchResumeLatch_;
+  SampleSpanLatch watchSpeedImuResumeLatch_;
   bool lifecycleInitialized_ = false;
   ConfirmedLifecycle lastLifecycle_ = ConfirmedLifecycle::Idle;
   Transition pendingTransition_ = Transition::None;
+  bool pendingUsedWatchSpeedAndImu_ = false;
   bool pendingCancellation_ = false;
   uint32_t nextSequence_ = 0;
   bool suppressionActive_ = false;
