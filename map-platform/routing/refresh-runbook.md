@@ -2852,10 +2852,18 @@ and set the development lock's sources back to
   `MKDirectionsErrorCode` 8 → `maps-dev.8o.vc` 200 → `bicino.valhalla`
   detour (6 steps, 384 m, "Rejoin saved route") → rejoin confirmed at
   1,276 m → saved guidance resumed. The phone then dropped off the Mac, so
-  the Buenos Aires and Amsterdam replays did not run; development's detour
-  answers for both were ready through the API. The answers carry twelve
-  credit lines (the app keeps up to 16) with the OpenStreetMap provider
-  unchanged.
+  production shipped on the Dubai replay alone; development's detour
+  answers for Buenos Aires and Amsterdam were ready through the API. The
+  answers carry twelve credit lines (the app keeps up to 16) with the
+  OpenStreetMap provider unchanged.
+- **Remaining replays, 2026-12-01.** With the phone back, both owed
+  replays passed on x7. Buenos Aires: MapKit code 8 → `maps-dev.8o.vc` 200
+  → `bicino.valhalla` detour (6 steps, 790 m) → rejoin at 2,226 m → saved
+  guidance resumed. Amsterdam: MapKit routed all three detours (160 m,
+  415 m, 248 m, as on 2026-11-28, because the trace follows its own
+  connector) → rejoin at 505 m → resumed. The app stored all twelve credit
+  lines (longest 324 characters, under its 600-character limit), and the
+  phone's simulated location was cleared afterwards.
 - **Staging.** The archive was hard-linked into the production root (same
   inode as development's copy, 2 links, mode 0444, manifest copied). A
   temporary Valhalla on that exact path passed smoke 17/17 and cross-border
