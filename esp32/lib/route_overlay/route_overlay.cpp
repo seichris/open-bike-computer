@@ -22,6 +22,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 // Global instances
@@ -266,6 +267,24 @@ void drawRouteSnapshotImpl(
   };
 
   const bool raised = presentation && presentation->raiseForElevation;
+  // Pixels a route piece's midpoint may sit off the surface before the piece
+  // is halved, and how many halvings a piece may take (up to 16 pieces per
+  // terrain cell).
+  constexpr double kSurfaceTolerance = 1.5;
+  constexpr int kSurfaceRefinements = 4;
+  // The drawn position of a world point raised onto the surface, or nothing
+  // behind the near plane.
+  const auto screenOnSurface = [&](map_transform::WorldPoint world)
+      -> std::optional<map_route_geometry::ScreenPosition> {
+    const auto ground = projection.groundForWorld(world);
+    if (projection.isBirdsEye() && ground.forward < projection.nearPlaneForward())
+      return std::nullopt;
+    const auto point = presentation->raiseForElevation(
+        presentation->elevationContext, world, projection.projectGround(ground));
+    if (!point.valid)
+      return std::nullopt;
+    return map_route_geometry::ScreenPosition{point.x, point.y};
+  };
   const auto drawPiece = [&](map_transform::WorldPoint world1,
                              map_transform::WorldPoint world2) {
     auto ground1 = projection.groundForWorld(world1);
@@ -302,12 +321,21 @@ void drawRouteSnapshotImpl(
     if (!projection.clipWorldSegmentToScene(
             world1, world2, map_projection::kHorizontalOverlayInset))
       continue;
+    if (!raised) {
+      drawPiece(world1, world2);
+      continue;
+    }
     // Raised onto terrain, a segment is split at the height grid's lines so it
     // bends with the drawn surface rather than bridging a dip between its
-    // ends.
+    // ends. Within a cell the surface can still bend (a saddle), so a piece is
+    // halved while its projected midpoint is visibly off its chord.
     map_route_geometry::forEachGridPiece(
-        world1, world2, raised ? presentation->elevationGridStep : 0.0,
-        drawPiece);
+        world1, world2, presentation->elevationGridStep,
+        [&](map_transform::WorldPoint from, map_transform::WorldPoint to) {
+          map_route_geometry::forEachRefinedPiece(
+              from, to, screenOnSurface, kSurfaceTolerance, kSurfaceRefinements,
+              drawPiece);
+        });
   }
 }
 

@@ -165,14 +165,14 @@ int main() {
               return a.polygon.depth < b.polygon.depth;
             });
   size_t admitted = 0;
-  assert(firstFaceWithinBudget(farFirst, 100, 100, 250, admitted) == 2);
+  assert(firstFaceWithinBudget(farFirst, 100, 100, 250, admitted, neverCancel) == 2u);
   assert(admitted == 200 && farFirst[2].id == 4 && farFirst[3].id == 5);
-  assert(firstFaceWithinBudget(farFirst, 100, 100, 400, admitted) == 0);
+  assert(firstFaceWithinBudget(farFirst, 100, 100, 400, admitted, neverCancel) == 0u);
   assert(admitted == 400);
   // Off-surface parts of a face do not count against the budget.
   std::vector<BudgetFace> edge{square(-5, 0, 10, 0), square(95, 10, 10, 1),
                                square(200, 20, 10, 2)};
-  assert(firstFaceWithinBudget(edge, 100, 100, 100, admitted) == 0);
+  assert(firstFaceWithinBudget(edge, 100, 100, 100, admitted, neverCancel) == 0u);
   assert(admitted == 100);
 
   // The budget counts exactly the pixels drawTintedFace fills: a diamond (a
@@ -222,8 +222,25 @@ int main() {
   sliver.polygon.vertices[2] = {30, 30, 1, 0, 0};
   assert(faceFillPixels(sliver.polygon, 200, 200) == 0);
   std::vector<BudgetFace> diagonal{diamond, diamond};
-  assert(firstFaceWithinBudget(diagonal, 200, 200, 2 * diamondFill, admitted) == 0);
+  assert(firstFaceWithinBudget(diagonal, 200, 200, 2 * diamondFill, admitted, neverCancel) == 0u);
   assert(admitted == 2 * diamondFill);
+  // The prepass is the render worker's checkpoint too (review 3DT-005): it
+  // checks before every face and inside long spans, and stops when asked.
+  {
+    size_t checks = 0;
+    const auto counting = [&] { ++checks; return false; };
+    assert(firstFaceWithinBudget(farFirst, 100, 100, 400, admitted, counting) == 0u);
+    assert(checks >= farFirst.size());
+    const auto stopNow = [] { return true; };
+    assert(!firstFaceWithinBudget(farFirst, 100, 100, 400, admitted, stopNow));
+    // A tall face is interrupted inside its spans, not only between faces.
+    BudgetFace tall = square(0, 0, 90, 0);
+    tall.polygon.vertices[2].y = tall.polygon.vertices[3].y = 500;
+    std::vector<BudgetFace> one{tall};
+    size_t calls = 0;
+    const auto secondCall = [&] { return ++calls >= 2; };
+    assert(!firstFaceWithinBudget(one, 600, 600, 1000000, admitted, secondCall));
+  }
   // Review probe (3DT-004): every projected horizontal-camera cell near the
   // rider at zoom 1, including folded ones, counts what it fills. The cell
   // with relative corner heights 0, 0, -80, +10 m was counted as 3 pixels by
@@ -259,6 +276,33 @@ int main() {
               reviewCell = counted;
           }
     assert(reviewCell == 303);
+  }
+
+  // Heights count only where the mesh draws a face: a cell with all four
+  // corners. Review case (HT-005): with only the x = 0 column nodes of rows 10
+  // and 11 valid, sample() interpolates along that edge although no cell
+  // around it is drawn.
+  {
+    Grid holes{};
+    for (auto &node : holes.nodes)
+      node.height = NO_DATA;
+    holes.nodes[10 * SIDE].height = holes.nodes[11 * SIDE].height = 25;
+    for (int x : {5, 6})
+      for (int y : {10, 11})
+        holes.nodes[y * SIDE + x].height = 25;
+    Node value{};
+    assert(holes.sample(0, 1345.9, value) && !holes.drawnAt(0, 1345.9));
+    // Inside, on every edge and on a corner of the one drawn cell (5, 10).
+    assert(holes.drawnAt(5.5 * STEP, 10.5 * STEP));
+    assert(holes.drawnAt(5 * STEP, 10.5 * STEP) && holes.drawnAt(6 * STEP, 10.5 * STEP));
+    assert(holes.drawnAt(5.5 * STEP, 10 * STEP) && holes.drawnAt(5.5 * STEP, 11 * STEP));
+    assert(holes.drawnAt(6 * STEP, 11 * STEP));
+    // Next to it, and outside the block.
+    assert(!holes.drawnAt(6.5 * STEP, 10.5 * STEP) && !holes.drawnAt(4.5 * STEP, 10.5 * STEP));
+    assert(!holes.drawnAt(-1, 10.5 * STEP) && !holes.drawnAt(4097, 10.5 * STEP));
+    // A full grid is drawn everywhere, including its far edges.
+    const Grid full{};
+    assert(full.drawnAt(0, 0) && full.drawnAt(4096, 4096) && full.drawnAt(2048.5, 77));
   }
 
   // 3D Terrain always uses the horizontal camera; every saved perspective is

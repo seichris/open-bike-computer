@@ -2983,9 +2983,13 @@ bool Maps::readVectorMap(
         return a.polygon.depth < b.polygon.depth;
       });
       [[maybe_unused]] size_t areaPixels = 0;
-      const size_t firstFace = map_terrain::firstFaceWithinBudget(
+      const auto budgeted = map_terrain::firstFaceWithinBudget(
           faces, surface.width, surface.height,
-          map_terrain::kMaximumFaceFillPixels, areaPixels);
+          map_terrain::kMaximumFaceFillPixels, areaPixels,
+          [] { return shouldCancelMapRenderWork(); });
+      if (!budgeted)
+        return false;
+      const size_t firstFace = *budgeted;
       [[maybe_unused]] const uint32_t terrainDrawStartMs = MAPIO_TIME_MS();
       size_t filledPixels = 0;
       for (size_t index = firstFace; index < faces.size(); ++index) {
@@ -5955,9 +5959,12 @@ Maps::NavigationTerrain::raiseOnSurface(
     map_transform::WorldPoint world, map_projection::ProjectedPoint point) const {
   if (!point.valid)
     return std::nullopt;
+  // Only where the mesh draws a face: a height interpolated along the edge of
+  // a hole has no surface under it.
   map_terrain::Node elevation{};
   for (const auto &grid : grids)
-    if (grid.sample(world.x, world.y, elevation))
+    if (grid.drawnAt(world.x, world.y) &&
+        grid.sample(world.x, world.y, elevation))
       return map_terrain::projectHeight(
           point, (elevation.height - originHeight) * pixelsPerMeter);
   return std::nullopt;
