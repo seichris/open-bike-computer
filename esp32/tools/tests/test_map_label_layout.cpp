@@ -45,6 +45,12 @@ int main() {
   assert(selected.size() == 1);
   assert(selected[0].option.centerX == 100);
 
+  // The first name would lose glyphs at the round rim. The lower-ranked
+  // candidate on the same visible road fits, including its rotated halo.
+  alternatives[0] = {8, 8, 0, 0, 0, 100, 39, 32, 0.4F, 42, 14};
+  assert(map_label_layout::place(alternatives, {220, 220}, 2)[0].option.centerX == 39);
+  assert(map_label_layout::place(alternatives, {220, 220, true}, 2)[0].option.centerX == 100);
+
   MapLabelLayoutVector<Option> plentiful;
   for (uint32_t index = 0; index < 100; index++) {
     plentiful.push_back({index + 1, static_cast<uint16_t>(index + 1), 0,

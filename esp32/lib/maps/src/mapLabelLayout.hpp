@@ -35,6 +35,7 @@ struct Placement {
 struct Bounds {
   float width = 0;
   float height = 0;
+  bool round = false;
 };
 
 struct ReservedRegion {

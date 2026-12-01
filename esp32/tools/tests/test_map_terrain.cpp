@@ -42,6 +42,8 @@ static void checkVisibleTerrainStrokes() {
       assert(pixels[i] == (visible ? ink : before[i]));
     }
   assert(lines.label(grid, &road, {2, 32}, {48, 32}, 24, true).valid);
+  // A candidate owned by this block may start across its western edge.
+  assert(lines.label(grid, &road, {-20, 32}, {48, 32}, 24, true).valid);
   assert(!lines.label(grid, &road, {0, 32}, {128, 32}, 24, true).valid);
   assert(!lines.label(grid, &otherRoad, {2, 32}, {48, 32}, 24, false).valid);
   assert(lines.segment(0, grid, {0, 32}, {49, 32}, ink, 3, &otherRoad,
@@ -57,10 +59,88 @@ static void checkVisibleTerrainStrokes() {
   assert(!lines.segment(0, grid, {0, 32}, {128, 32}, 123, 3, nullptr,
                         [] { return true; }));
   assert(pixels == labeled);
+  // At a real Mercator magnitude a clipped endpoint can round 2e-10 px
+  // behind the near plane. It still terminates the visible road piece.
+  grid.bx = -3330;
+  grid.by = 1110;
+  config.worldOrigin = {grid.bx * 4096. + 2048, grid.by * 4096. + 1300};
+  config.viewportWidth = config.viewportHeight = 594;
+  config.anchorX = 297;
+  config.anchorY = 324;
+  config.mode = map_projection::Mode::Horizontal;
+  config.horizontalHorizonY = 138.56;
+  config.rotationRad = .04;
+  const map_projection::Projection rotated(config);
+  const map_transform::WorldPoint start = config.worldOrigin;
+  const map_transform::WorldPoint end{start.x + 110, start.y + 120};
+  const auto flat = [&](auto w) { return rotated.projectWorld(w); };
+  int strokes = 0;
+  const auto count = [&](auto, auto) { ++strokes; };
+  drapeCellSegment(start, end, flat(start), flat(end), flat, count);
+  assert(strokes == 1);
+  const auto saddle = [&](auto w) {
+    const double t = (w.y - start.y) / 120;
+    return projectHeight(flat(w), 80 * t * (1 - t));
+  };
+  strokes = 0;
+  drapeCellSegment(start, end, saddle(start), saddle(end), saddle, count);
+  assert(strokes > 1 && strokes <= 16);
+  auto near = rotated.groundForWorld(
+      {config.worldOrigin.x, config.worldOrigin.y - 380});
+  auto far = rotated.groundForWorld(config.worldOrigin);
+  assert(rotated.clipSegmentToNearPlane(near, far));
+  LineSurface nearLines(surface, owners.data(), rotated, 0, 1);
+  assert(nearLines.project(grid, rotated.worldForGround(near)).valid);
+  near.forward -= .01;
+  assert(!nearLines.project(grid, rotated.worldForGround(near)).valid);
+}
+
+static void checkLongTerrainLabel() {
+  using namespace map_terrain;
+  constexpr int size = 594;
+  std::vector<uint16_t> pixels(size * size), owners(size * size);
+  map_surface::Rgb565Surface surface{pixels.data(), size, size, size};
+  Grid grid{};
+  map_projection::Config config{};
+  config.zoom = 2;
+  config.viewportWidth = config.viewportHeight = size;
+  config.anchorX = 297;
+  config.anchorY = 324;
+  config.horizontalHorizonY = 138.56;
+  config.worldOrigin = {2048, 2048};
+  config.mode = map_projection::Mode::Horizontal;
+  const map_projection::Projection camera(config);
+  LineSurface lines(surface, owners.data(), camera, 0, 1);
+  // Paint the flat cells traversed by a long street that crosses the
+  // horizontal camera's depth-scale limit behind the rider.
+  for (unsigned y = 14; y <= 18; ++y) {
+    const auto id = LineSurface::cellId(0, 16, y);
+    lines.admit(id);
+    SurfacePolygon poly{};
+    poly.count = 4;
+    const int dx[] = {0, 1, 1, 0}, dy[] = {0, 0, 1, 1};
+    for (int i = 0; i < 4; ++i) {
+      auto ground = camera.groundForWorld(
+          {double((16 + dx[i]) * STEP), double((y + dy[i]) * STEP)});
+      ground.forward = std::max(ground.forward, camera.nearPlaneForward());
+      const auto corner = camera.projectGround(ground);
+      poly.vertices[i] = {int16_t(std::round(corner.x)),
+                          int16_t(std::round(corner.y))};
+    }
+    assert(drawTintedFace(
+        surface, poly, grid, nullptr, 16, y, 0, size, [] { return false; },
+        nullptr, owners.data(), id));
+  }
+  const auto a = camera.worldForGround({100, -170});
+  const auto b = camera.worldForGround({100, 330});
+  int road = 1;
+  assert(lines.segment(0, grid, a, b, 0xffff, 3, &road, [] { return false; }));
+  assert(lines.label(grid, &road, a, b, 80, true).valid);
 }
 
 int main() {
   checkVisibleTerrainStrokes();
+  checkLongTerrainLabel();
   using namespace map_terrain;
   // Relief must remain visible over the normal black, unfilled map background.
   const auto shadow = color({100, 0, 0}, HILLSHADE, 0);
