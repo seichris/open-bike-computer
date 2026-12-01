@@ -65,6 +65,7 @@ const char *TAG PROGMEM = "Maps";
 #include <atomic>
 #include <esp_heap_caps.h>
 #include <freertos/idf_additions.h>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
@@ -72,6 +73,7 @@ const char *TAG PROGMEM = "Maps";
 #include <memory>
 #include <new>
 #include <numeric>
+#include <string_view>
 #include <sys/stat.h>
 #include <unordered_map>
 
@@ -199,7 +201,7 @@ constexpr uint16_t rgb565FromRgb888(uint32_t rgb) {
 }
 
 bool findMapBlock(const std::string &directory, std::string &basePath,
-                  size_t &visited, size_t depth, bool elevationOnly = false) {
+                  size_t &visited, size_t depth) {
   if (!mapFilesAvailable() || depth > 6 || visited >= 65536)
     return false;
   std::unique_ptr<DIR, decltype(&::closedir)> directoryOwner(
@@ -209,8 +211,6 @@ bool findMapBlock(const std::string &directory, std::string &basePath,
     return false;
   bool found = false;
   while (!found) {
-    if (elevationOnly && shouldCancelMapRenderWork())
-      return false;
     struct dirent *entry = ::readdir(handle);
     if (entry == nullptr)
       break;
@@ -224,14 +224,13 @@ bool findMapBlock(const std::string &directory, std::string &basePath,
     if (::stat(path.c_str(), &metadata) != 0)
       continue;
     if (S_ISDIR(metadata.st_mode)) {
-      found = findMapBlock(path, basePath, visited, depth + 1, elevationOnly);
+      found = findMapBlock(path, basePath, visited, depth + 1);
     } else if (S_ISREG(metadata.st_mode) && name.size() > 4 &&
-               name.compare(name.size() - 4, 4,
-                            elevationOnly ? ".fme" : ".fmb") == 0) {
+               name.compare(name.size() - 4, 4, ".fmb") == 0) {
       basePath = path.substr(0, path.size() - 4);
       found = true;
-    } else if (!elevationOnly && S_ISREG(metadata.st_mode) &&
-               basePath.empty() && name.size() > 4 &&
+    } else if (S_ISREG(metadata.st_mode) && basePath.empty() &&
+               name.size() > 4 &&
                name.compare(name.size() - 4, 4, ".fmp") == 0) {
       // Keep searching for the binary form, which is what production packs
       // render when both companions exist. This remains a bounded fallback for
@@ -241,6 +240,79 @@ bool findMapBlock(const std::string &directory, std::string &basePath,
   }
   return found || (depth == 0 && !basePath.empty());
 }
+
+#if FIRMWARE_DIAGNOSTICS
+// Only immediate tile folders (for example +014-002) belong to this root.
+// At boot the legacy root may also contain complete *other* installed maps.
+bool isTerrainTileFolder(std::string_view name) {
+  if (name.size() != 8)
+    return false;
+  for (size_t i = 0; i < name.size(); ++i) {
+    if (i == 0 || i == 4) {
+      if (name[i] != '+' && name[i] != '-') return false;
+    } else if (name[i] < '0' || name[i] > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Storage-owner operation. Check names directly from the directory stream so
+// even a large flat pack needs no stat/open for its individual map blocks.
+// Only a successful end of both directory streams proves absence.
+std::optional<bool> probeTerrainGrid(const char *folderWithSlash,
+                                     uint8_t probedBlockVersion = 0) try {
+  const std::string root(folderWithSlash);
+  // The installer validates a single block format for the complete pack.
+  // Only renderer target 4 (FMB5) accepts .fme files. Unmanaged legacy
+  // folders have no such guarantee and may contain mixed block versions.
+  if (probedBlockVersion >= 1 && probedBlockVersion <= 6 &&
+      probedBlockVersion != 5) {
+    struct stat receipt{};
+    if (::stat((root + ".verified.sha256").c_str(), &receipt) == 0 &&
+        S_ISREG(receipt.st_mode))
+      return false;
+  }
+  using Directory = std::unique_ptr<DIR, decltype(&::closedir)>;
+  Directory folders(::opendir(root.c_str()), &::closedir);
+  if (!folders) return std::nullopt;
+  for (;;) {
+    if (shouldCancelMapRenderWork()) return std::nullopt;
+    errno = 0;
+    const dirent *folder = ::readdir(folders.get());
+    if (!folder) return errno == 0 ? std::optional<bool>(false) : std::nullopt;
+    if (folder->d_type == DT_REG || !isTerrainTileFolder(folder->d_name))
+      continue;
+    const std::string tile = root + folder->d_name;
+    Directory files(::opendir(tile.c_str()), &::closedir);
+    if (!files) {
+      if (errno == ENOTDIR) continue;
+      return std::nullopt;
+    }
+    for (;;) {
+      if (shouldCancelMapRenderWork()) return std::nullopt;
+      errno = 0;
+      const dirent *file = ::readdir(files.get());
+      if (!file) {
+        if (errno != 0) return std::nullopt;
+        break;
+      }
+      const std::string_view name(file->d_name);
+      if (name.size() <= 4 || name.front() == '.' ||
+          name.substr(name.size() - 4) != ".fme")
+        continue;
+      if (file->d_type == DT_REG) return true;
+      if (file->d_type != DT_UNKNOWN) continue;
+      struct stat metadata{};
+      if (::stat((tile + "/" + file->d_name).c_str(), &metadata) != 0)
+        return std::nullopt;
+      if (S_ISREG(metadata.st_mode)) return true;
+    }
+  }
+} catch (const std::bad_alloc &) {
+  return std::nullopt;
+}
+#endif
 
 bool validateMapBlockCooperatively(const std::string &path,
                                    const uint8_t *data, size_t size,
@@ -3282,18 +3354,7 @@ bool Maps::readVectorMap(
     // In a hole, preserve the fallback background without projecting the
     // optional lines on flat ground. Maps without elevation grids still use
     // the existing flat map and navigation renderer with its own settings.
-    if (!terrainPackHasGrid.has_value()) {
-      // An all-nodata block omits its .fme. Check the active folder once to
-      // distinguish a local hole from an ordinary map without elevation.
-      size_t visited = 0;
-      std::string gridPath;
-      const bool found =
-          findMapBlock(vectorMapFolder.c_str(), gridPath, visited, 0, true);
-      if (shouldCancelMapRenderWork())
-        return false;
-      terrainPackHasGrid = found;
-    }
-    if (*terrainPackHasGrid) {
+    if (terrainPackHasGrid.value_or(true)) {
       if (mapNavigationActive && navigationTerrain)
         *navigationTerrain = std::make_shared<NavigationTerrain>();
       style.visibilityMask &=
@@ -6712,8 +6773,11 @@ void Maps::initMap(uint16_t mapHeight, uint16_t mapWidth, uint16_t mapFull) {
 }
 
 void Maps::bindMapStorageRoot(const char *root) {
-  terrainPackHasGrid.reset();
   vectorMapFolder = String(root) + "/VECTMAP/";
+#if FIRMWARE_DIAGNOSTICS
+  terrainPackHasGrid = mapFilesAvailable() ? probeTerrainGrid(vectorMapFolder.c_str())
+                                           : std::nullopt;
+#endif
 }
 
 map_probe_diagnostics::Result
@@ -6748,8 +6812,8 @@ Maps::activateVectorMapFolderOnStorageOwner(const std::string &folder) {
   if (result.loaded()) {
     const bool reusable = validatedFont.isOpen();
     const uint32_t switchStartedMs = millis();
-    const bool switched =
-        switchVectorMapFolderOnStorageOwner(folder, &validatedFont);
+    const bool switched = switchVectorMapFolderOnStorageOwner(
+        folder, &validatedFont, result.formatVersion);
     result.rootSwitchMs = millis() - switchStartedMs;
     // A moved-from asset is closed: the switch consumed the validated font.
     result.fontValidationReused =
@@ -6762,7 +6826,8 @@ Maps::activateVectorMapFolderOnStorageOwner(const std::string &folder) {
 }
 
 bool Maps::switchVectorMapFolderOnStorageOwner(
-    const std::string &folder, map_font_asset::Asset *validatedFont) {
+    const std::string &folder, map_font_asset::Asset *validatedFont,
+    [[maybe_unused]] uint8_t probedBlockVersion) {
   if (!mapFilesAvailable()) {
     ESP_LOGE(TAG, "Vector map root switch refused: no map storage");
     return false;
@@ -6770,8 +6835,18 @@ bool Maps::switchVectorMapFolderOnStorageOwner(
   String normalized(folder.c_str());
   if (!normalized.endsWith("/"))
     normalized += "/";
-  if (normalized == vectorMapFolder)
+  power_management::ScopedLock powerLock(
+      power_management::LockDomain::Storage);
+  if (normalized == vectorMapFolder) {
+#if FIRMWARE_DIAGNOSTICS
+    // Retry an interrupted or failed legacy boot probe on explicit activation.
+    if (!terrainPackHasGrid.has_value()) {
+      terrainPackHasGrid = probeTerrainGrid(normalized.c_str(), probedBlockVersion);
+      return terrainPackHasGrid.has_value();
+    }
+#endif
     return true;
+  }
 
   struct stat storageMetadata = {};
   if (::stat(normalized.c_str(), &storageMetadata) != 0 ||
@@ -6779,6 +6854,15 @@ bool Maps::switchVectorMapFolderOnStorageOwner(
     ESP_LOGE(TAG, "Vector map root is unavailable: %s", normalized.c_str());
     return false;
   }
+
+#if FIRMWARE_DIAGNOSTICS
+  const auto candidateHasGrid =
+      probeTerrainGrid(normalized.c_str(), probedBlockVersion);
+  if (!candidateHasGrid.has_value()) {
+    ESP_LOGE(TAG, "Terrain metadata unavailable; preserving active map");
+    return false;
+  }
+#endif
 
   map_font_asset::Asset candidateFont;
   if (validatedFont != nullptr && validatedFont->isOpen()) {
@@ -6796,8 +6880,6 @@ bool Maps::switchVectorMapFolderOnStorageOwner(
     }
   }
 
-  power_management::ScopedLock powerLock(
-      power_management::LockDomain::Storage);
 #if MAP_POIS_RUNTIME_ENABLED
   bool poiIndexReady = false;
   map_nearby_storage::Status poiActivationStatus =
@@ -6844,7 +6926,9 @@ bool Maps::switchVectorMapFolderOnStorageOwner(
   streetLabelRuntimeFailure.store(map_font_asset::RuntimeError::None,
                                   std::memory_order_release);
   buildingFailureRetryCooldown.clear();
-  terrainPackHasGrid.reset();
+#if FIRMWARE_DIAGNOSTICS
+  terrainPackHasGrid = candidateHasGrid;
+#endif
   vectorMapFolder = normalized;
   isMapFound = false;
   return true;

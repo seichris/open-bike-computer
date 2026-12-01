@@ -347,8 +347,11 @@ private:
   MemCache memCache;               // Worker-owned memory cache
   map_camera::PreparedScene preparedScene;
   std::atomic<size_t> cachedBlockCount{0};
-  // Set by bindMapStorageRoot() in setup(), before any render or probe.
+#if FIRMWARE_DIAGNOSTICS
+  // Classified by the storage owner. An incomplete legacy probe is unknown.
   std::optional<bool> terrainPackHasGrid;
+#endif
+  // Set by bindMapStorageRoot() in setup(), before any render or probe.
   String vectorMapFolder;
   map_font_asset::Asset labelFontAsset;
   std::atomic<bool> streetLabelFontHealthy{false};
@@ -532,7 +535,8 @@ private:
   probeVectorMapFolderOnStorageOwner(const std::string &folder,
                                      map_font_asset::Asset *validatedFont = nullptr);
   bool switchVectorMapFolderOnStorageOwner(
-      const std::string &folder, map_font_asset::Asset *validatedFont = nullptr);
+      const std::string &folder, map_font_asset::Asset *validatedFont = nullptr,
+      uint8_t probedBlockVersion = 0);
   // Probe, then switch when loadable, validating the label font once.
   map_probe_diagnostics::Result
   activateVectorMapFolderOnStorageOwner(const std::string &folder);
