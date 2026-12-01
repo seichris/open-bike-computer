@@ -54,6 +54,17 @@ below `0.8 m/s` after a five-second source-sample span, and resumes at or above
 three seconds between samples, or a regressing sequence resets the Watch
 candidate; BLE heartbeats and retries cannot advance it.
 
+Profile 5 keeps the qualified Watch path and adds a fallback when a paired
+wheel and a qualified position source are unavailable. The Watch must report
+distinct, valid samples below `0.8 m/s` across ten seconds. The board's fresh
+IMU must report stillness throughout, and any reported cadence must indicate
+stopped. A moving or crawling Watch reading interrupts the span, even when
+the Watch's horizontal position accuracy exceeds `12.5 m`. The same speed
+veto applies to the existing GPS-plus-IMU stop path. The firmware can resume
+an automatically paused ride on a four-second span of Watch readings at or
+above `2.0 m/s` with fresh IMU-confirmed motion. The existing manual-start and
+manual-resume grace still applies. Neither path uses uncertain speed alone.
+
 Freshness gates the decision, not the span. The detector runs once a second
 while samples arrive on their own clock, so the newest sample can age past
 three seconds before its successor is delivered. That sample stays in the
