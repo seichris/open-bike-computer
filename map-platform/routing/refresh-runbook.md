@@ -2802,6 +2802,9 @@ ran on 2026-11-30 in 10 hours 11 minutes:
   at posts of 0 m and AB-5003, and no new one appears. Nine of Sonny's still
   store 40% or more, the worst TF-28 on Tenerife (68%, a hollow 56 m deep and
   58 m wide); the scan reads them as ravines and valleys, not data defects.
+  TF-28's is a defect, a slot under the road that Copernicus, SRTM and aerial
+  imagery show is not there; the reader fills it since 2026-12-01 (see
+  [known defects](elevation-sources.md)).
 - **Times:** elevation 2 h 11 min, crossings 3 h 3 min, the ungraded build
   4 h 13 min, the graded build 4 h 28 min, the terrain scan 29 min. Scratch
   peaked at 1,217 GB and memory at 180 GB.

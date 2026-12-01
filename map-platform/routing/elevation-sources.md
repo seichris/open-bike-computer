@@ -129,6 +129,38 @@ as the third source of the list after 3DEP and MRDEM-30.
     every leg kept its ungraded route. D 44 has no 60 m section at 6% or
     more; AB-5003's steepest 60 m reads 8.1%, against 7.4% on opened
     Copernicus alone and 567% on the tile as Sonny made it.
+- **Known defects.** Some defects look like real landforms. The worst false
+  step on Sonny's tiles that x7 of 2026-11-30 left, 68% stored on the TF-28
+  at Valle San Lorenzo, Tenerife, is one. Tile N28W017 holds a slot 40 to
+  60 m deep and one to three posts wide under the road for 800 m, from
+  28.0939° to 28.0869° N near 16.650° W. Copernicus and SRTM read the ground
+  there within 10 m of the posts around it, and aerial imagery shows houses,
+  a swimming pool, gardens and greenhouses where the slot's floor would be.
+  Nor is it the barranco OpenStreetMap maps there: Barranco Oscuro passes
+  under the road's junction in a culvert and runs off to the south-west,
+  where the tile reads level ground. Since 2026-12-01 the reader's
+  `SONNY_DEFECTS` names the slot's posts, with a post on each side for the
+  walls it partly lowered, and fills them from the tile's posts around, as
+  it fills holes. Only that cell's receipt pins them.
+  - On the tile as filled, the TF-28 reads 15% at most over 30 m, against
+    124% before and 14.5% on Copernicus, and Camino la Fuente 3% (123%). In
+    the cell, the terrain scan's two hollows at the slot are gone and its
+    other 528 steep hollows are unchanged. Calle Chindia still reads 27% over
+    30 m where it crosses Barranco Oscuro's culvert, a dip of 6 to 10 m
+    beside the slot, and the graph stores 16% there.
+  - No rule was found. In the same cell, 231 groups of five or more of
+    Sonny's posts lie 20 m or more under both Copernicus and SRTM; the three
+    checked against imagery in smooth ground are real barrancos a few posts
+    wide, which both 30 m surface models read too shallow. How far under
+    Copernicus a hollow lies, how rough the ground around it is and how much
+    of its depth Copernicus shows put the slot among them.
+  - The sample `Valle San Lorenzo` (report only) routes the TF-28 both ways
+    over the slot. Its rehearsal through the build chain with the five built
+    sources on 2026-12-01 met the gate, both legs on their ungraded routes;
+    the terrain scan found no public road with a false step in the sample. The
+    graded sample stores 2 to 5% on the TF-28 over the slot (x7: 68%), 12%
+    at most on its real climb south of it, 2% on Camino la Fuente (60%) and
+    16% on Calle Chindia (60%).
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a
