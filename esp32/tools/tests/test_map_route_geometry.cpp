@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <utility>
 #include <vector>
 
 int main() {
@@ -37,6 +38,50 @@ int main() {
   assert(!map_route_geometry::closestSegment(
               current, 1, [&](size_t index) { return route[index]; })
               .valid);
+  // A route laid on 128-unit terrain cells is cut at every grid line, so its
+  // elevation can be sampled where the drawn surface bends (review 3DN-004:
+  // a 256-unit segment over a dip floated 30 px when only its ends were
+  // raised).
+  {
+    using map_transform::WorldPoint;
+    std::vector<std::pair<WorldPoint, WorldPoint>> pieces;
+    const auto collect = [&](WorldPoint from, WorldPoint to) {
+      pieces.emplace_back(from, to);
+    };
+    assert(map_route_geometry::forEachGridPiece({896, 1280}, {1152, 1280}, 128, collect) == 2);
+    assert(pieces.size() == 2 && pieces[0].second.x == 1024 && pieces[1].first.x == 1024);
+    assert(pieces[0].first.x == 896 && pieces[1].second.x == 1152);
+    // Diagonal: crossings of x and y lines in order, contiguous, ending at b.
+    pieces.clear();
+    const WorldPoint start{10, 20}, end{-300, 410};
+    const size_t count = map_route_geometry::forEachGridPiece(start, end, 128, collect);
+    assert(count == pieces.size() && count == 7);
+    assert(pieces.front().first.x == start.x && pieces.back().second.y == end.y);
+    for (size_t i = 0; i + 1 < pieces.size(); ++i) {
+      assert(pieces[i].second.x == pieces[i + 1].first.x);
+      assert(pieces[i].second.y == pieces[i + 1].first.y);
+    }
+    // Every piece lies within the cell that holds its midpoint.
+    for (const auto &piece : pieces) {
+      const double cellX = std::floor((piece.first.x + piece.second.x) / 2 / 128) * 128;
+      const double cellY = std::floor((piece.first.y + piece.second.y) / 2 / 128) * 128;
+      for (const WorldPoint point : {piece.first, piece.second}) {
+        assert(point.x >= cellX - 1e-6 && point.x <= cellX + 128 + 1e-6);
+        assert(point.y >= cellY - 1e-6 && point.y <= cellY + 128 + 1e-6);
+      }
+    }
+    // A segment inside one cell, a zero-length one, and no step: one piece.
+    pieces.clear();
+    assert(map_route_geometry::forEachGridPiece({5, 5}, {100, 90}, 128, collect) == 1);
+    assert(map_route_geometry::forEachGridPiece({5, 5}, {5, 5}, 128, collect) == 1);
+    assert(map_route_geometry::forEachGridPiece({0, 0}, {1000, 0}, 0, collect) == 1);
+    // A segment that starts and ends on grid lines is not padded with empty
+    // pieces.
+    pieces.clear();
+    assert(map_route_geometry::forEachGridPiece({128, 0}, {384, 0}, 128, collect) == 2);
+    for (const auto &piece : pieces)
+      assert(piece.second.x - piece.first.x == 128);
+  }
   std::cout << "map route geometry tests passed\n";
   return 0;
 }

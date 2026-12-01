@@ -5950,16 +5950,22 @@ bool Maps::projectNearbyResult(
 }
 #endif
 
-map_projection::ProjectedPoint Maps::NavigationTerrain::raise(
+std::optional<map_projection::ProjectedPoint>
+Maps::NavigationTerrain::raiseOnSurface(
     map_transform::WorldPoint world, map_projection::ProjectedPoint point) const {
   if (!point.valid)
-    return point;
+    return std::nullopt;
   map_terrain::Node elevation{};
   for (const auto &grid : grids)
     if (grid.sample(world.x, world.y, elevation))
       return map_terrain::projectHeight(
           point, (elevation.height - originHeight) * pixelsPerMeter);
-  return point;
+  return std::nullopt;
+}
+
+map_projection::ProjectedPoint Maps::NavigationTerrain::raise(
+    map_transform::WorldPoint world, map_projection::ProjectedPoint point) const {
+  return raiseOnSurface(world, point).value_or(point);
 }
 
 map_projection::ProjectedPoint Maps::projectVisibleRider(
@@ -6091,6 +6097,7 @@ void Maps::renderLiveForeground() {
         map_projection::ProjectedPoint point) {
       return static_cast<const NavigationTerrain *>(terrain)->raise(world, point);
     };
+    presentation.elevationGridStep = double(map_terrain::STEP);
   }
   // Unanchored and muted, under the anchored guidance line.
   if constexpr (RouteReferenceTrack::ENABLED)
@@ -8658,8 +8665,11 @@ void Maps::updateSocialOverlay() {
       const auto placement=social_riders::placeRider(visibleProjection,world,
           w/2-ox+visibleRenderResult.overscanPixels,h/2-oy+visibleRenderResult.overscanPixels,
           terrain!=nullptr || isMapGuidanceScreenActive(),
-          [terrain](map_transform::WorldPoint at,map_projection::ProjectedPoint point) {
-            return terrain ? terrain->raise(at,point) : point;
+          [terrain](map_transform::WorldPoint at,map_projection::ProjectedPoint point)
+              -> std::optional<map_projection::ProjectedPoint> {
+            // Over a missing DEM cell the mesh has a hole: no surface to stand on.
+            return terrain ? terrain->raiseOnSurface(at,point)
+                           : std::optional<map_projection::ProjectedPoint>(point);
           });
       const auto &p=placement.point;
       x=ox+p.x-visibleRenderResult.overscanPixels;y=oy+p.y-visibleRenderResult.overscanPixels;
