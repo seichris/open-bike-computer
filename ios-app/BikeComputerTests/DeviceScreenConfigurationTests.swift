@@ -425,7 +425,24 @@ func testDeviceScreenConfigurationController() {
         assertEqual(terrainNavigation?.mapProfile?.shows3DTerrain, true, "navigation preset enables terrain")
         assertEqual(terrainNavigation?.mapProfile?.rotationMode, DeviceScreenMapProfile.mapPlusNavigationDefault.rotationMode, "navigation preset preserves default rotation")
         assertEqual(terrainNavigation?.mapProfile?.birdsEyeEnabled, true, "navigation preset starts in bird’s-eye view")
+        for instance in terrainController.draft!.instances.suffix(2) {
+            let profile = instance.mapProfile!
+            assertEqual(profile.visibilityMask & (DeviceScreenMapProfile.roadVisibilityMask |
+                DeviceScreenMapProfile.contoursVisibilityMask), 0, "new terrain screens start with relief only")
+            assertEqual(profile.labelDensity, 0, "new terrain screens start without names")
+        }
         assert(terrainController.canSave, "the 3D Terrain screen is a valid navigation instance")
+        var edited = terrainNavigation!
+        edited.mapProfile!.visibilityMask |= DeviceScreenMapProfile.roadVisibilityMask |
+            DeviceScreenMapProfile.contoursVisibilityMask
+        edited.mapProfile!.labelDensity = 2
+        terrainController.update(instance: edited)
+        let saved = try! DeviceScreenConfigurationCodec.decode(
+            DeviceScreenConfigurationCodec.encode(terrainController.draft!, capabilities: capabilities),
+            capabilities: capabilities)
+        assertEqual(saved.instances.last, edited, "terrain layer settings survive the device wire format")
+        assertEqual(saved.instances.dropLast().last?.mapProfile?.labelDensity, 0,
+                    "changing navigation terrain leaves the separate terrain screen alone")
         terrainController.disconnect(deviceID: "terrain-legacy", generation: 1)
     }
 
