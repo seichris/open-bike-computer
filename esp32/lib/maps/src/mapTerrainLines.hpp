@@ -4,8 +4,7 @@
 #include "mapCamera.hpp"
 #include "mapLabelLayout.hpp"
 #include "mapRouteGeometry.hpp"
-#include "mapTerrain.hpp"
-#include <bitset>
+#include "mapTerrainSurface.hpp"
 
 namespace map_terrain {
 
@@ -54,7 +53,24 @@ public:
       : color_(color), owners_(owners), projection_(projection),
         origin_(origin), heightScale_(heightScale) {}
 
-  void admit(uint16_t id) { admitted_.set(id - 1); }
+  void admit(uint16_t id, const SurfacePolygon &polygon, const Grid &grid) {
+    grids_[(id - 1) / cellsPerBlock] = &grid;
+    // Two convex neighbors of the same winding meet at their shared edge.
+    // Opposite windings can overlap at a ridge, so only their own strokes
+    // may ink them. Concave or degenerate faces are also kept isolated.
+    unsigned winding = 0;
+    for (size_t i = 0; i < polygon.count; ++i) {
+      const auto &a = polygon.vertices[i],
+                 &b = polygon.vertices[(i + 1) % polygon.count],
+                 &c = polygon.vertices[(i + 2) % polygon.count];
+      const int32_t cross =
+          int32_t(b.x - a.x) * (c.y - b.y) - int32_t(b.y - a.y) * (c.x - b.x);
+      if (cross)
+        winding |= cross > 0 ? 1u : 2u;
+    }
+    const unsigned index = id - 1;
+    winding_[index / 4] |= (winding ? winding : 3u) << (2 * (index % 4));
+  }
   bool hasNamedStrokes() const { return !tags_.empty(); }
 
   map_projection::ProjectedPoint
@@ -99,8 +115,9 @@ public:
       for (int cy = std::max(0, int(std::ceil(y)) - 1); cy <= lastY; ++cy) {
         for (int cx = std::max(0, int(std::ceil(x)) - 1); cx <= lastX; ++cx) {
           const auto cell = cellId(block, cx, cy);
-          if (!admitted_.test(cell - 1))
+          if (!winding(cell))
             continue;
+          auto cells = neighborhood(block, cx, cy, cell);
           const auto screen = [&](auto world) { return project(grid, world); };
           drapeCellSegment(
               start, end, screen(start), screen(end), screen,
@@ -108,7 +125,7 @@ public:
                 if (stopped)
                   return;
                 painted |= stroke(
-                    cell, road, ink,
+                    cells, road, ink,
                     projection_.scaledLineWidth(
                         baseWidth, (p.depthScale + q.depthScale) * .5, 24),
                     p, q, checkpoint);
@@ -187,6 +204,76 @@ public:
     return {anchor->x, anchor->y, angle, len, true};
   }
 
+  // Cull candidates before spending the bounded contour slots. Elevation
+  // only changes screen Y, so the near plane and lateral bounds are safe
+  // even for a cliff. Keep large records spanning any admitted DEM cell.
+  bool visibleBounds(unsigned block, const Grid &grid, int x0, int y0, int x1,
+                     int y1) const {
+    double far = -1e30, left = 1e30, right = -1e30;
+    for (int y : {y0, y1})
+      for (int x : {x0, x1}) {
+        const auto g = projection_.groundForWorld(
+            {grid.bx * 4096. + x, grid.by * 4096. + y});
+        far = std::max(far, g.forward);
+        left = std::min(left, g.lateral);
+        right = std::max(right, g.lateral);
+      }
+    if (far < projection_.nearPlaneForward() ||
+        projection_.projectGround({left, far}).x > color_.width + 2 ||
+        projection_.projectGround({right, far}).x < -2)
+      return false;
+    for (int y = std::max(0, (y0 - 1) / int(STEP));
+         y <= std::min(int(cellsPerAxis) - 1, y1 / int(STEP)); ++y)
+      for (int x = std::max(0, (x0 - 1) / int(STEP));
+           x <= std::min(int(cellsPerAxis) - 1, x1 / int(STEP)); ++x)
+        if (winding(cellId(block, x, y)))
+          return true;
+    return false;
+  }
+
+  // Each selected text box must rest on one continuous patch of ground,
+  // regardless of the screen orientation chosen for its glyphs. No glyph
+  // or halo may spill across a ridge or a void beside the labeled road.
+  bool supportsLabel(double cx, double cy, double width, double height,
+                     double angle) const {
+    const double cs = std::cos(angle), sn = std::sin(angle);
+    SurfacePolygon box{};
+    box.count = 4;
+    for (unsigned i = 0; i < 4; ++i) {
+      const double x = (i == 1 || i == 2 ? 1 : -1) * (width * .5 + 1);
+      const double y = (i >= 2 ? 1 : -1) * (height * .5 + 1);
+      const int px = std::lround(cx + x * cs - y * sn),
+                py = std::lround(cy + x * sn + y * cs);
+      if (!color_.contains(px, py))
+        return false;
+      box.vertices[i] = {int16_t(px), int16_t(py)};
+    }
+    const auto bounds = screenBox(box);
+    int prevStart = 0, prevEnd = 0;
+    bool valid = true;
+    forEachFaceSpan(
+        box, color_.width, color_.height, bounds.minY, bounds.maxY,
+        [&] { return !valid; },
+        [&](int y, auto, auto, int start, int end) {
+          if (!valid)
+            return;
+          uint16_t left = 0;
+          for (int x = start; x < end; ++x) {
+            const auto here = groundCell(x, y);
+            if (!here || (left && !continuous(left, here)) ||
+                (x >= prevStart && x < prevEnd &&
+                 !continuous(groundCell(x, y - 1), here))) {
+              valid = false;
+              break;
+            }
+            left = here;
+          }
+          prevStart = start;
+          prevEnd = end;
+        });
+    return valid;
+  }
+
 private:
   struct Tag {
     uint16_t cell;
@@ -197,10 +284,86 @@ private:
   const map_projection::Projection &projection_;
   int origin_;
   double heightScale_;
-  std::bitset<cellCount> admitted_;
+  std::array<uint8_t, cellCount / 4> winding_{};
+  std::array<const Grid *, maxBlocks> grids_{};
+  unsigned winding(uint16_t id) const {
+    const unsigned index = id - 1;
+    return (winding_[index / 4] >> (2 * (index % 4))) & 3;
+  }
+  struct InkCell {
+    uint16_t id, tag;
+  };
+  struct Neighborhood {
+    std::array<InkCell, 9> cells{};
+    unsigned count = 0;
+  };
+  // Resolve edge neighbors in world-grid order, including across map blocks.
+  // Packs sample shared boundary nodes independently. A discontinuous seam
+  // must not carry ink, even when both faces have the same orientation.
+  uint16_t neighbor(unsigned bi, int x, int y, int dx, int dy) const {
+    const Grid &g = *grids_[bi];
+    const int nx = x + dx, ny = y + dy;
+    constexpr int side = cellsPerAxis;
+    if (nx >= 0 && nx < side && ny >= 0 && ny < side)
+      return cellId(bi, nx, ny);
+    const int bx = (nx >= side) - (nx < 0), by = (ny >= side) - (ny < 0);
+    for (unsigned other = 0; other < grids_.size(); ++other) {
+      const Grid *next = grids_[other];
+      if (!next || next->bx != g.bx + bx || next->by != g.by + by)
+        continue;
+      for (int yy = std::max(y, ny); yy <= std::min(y, ny) + 1; ++yy)
+        for (int xx = std::max(x, nx); xx <= std::min(x, nx) + 1; ++xx)
+          if (g.nodes[yy * SIDE + xx].height !=
+              next->nodes[(yy - by * side) * SIDE + xx - bx * side].height)
+            return 0;
+      return cellId(other, nx - bx * side, ny - by * side);
+    }
+    return 0;
+  }
+  Neighborhood neighborhood(unsigned bi, int x, int y, uint16_t cell) const {
+    Neighborhood result{};
+    result.cells[result.count++] = {cell, 0};
+    const unsigned orientation = winding(cell);
+    if (orientation == 3)
+      return result;
+    bool horizontal[2]{}, vertical[2]{};
+    const auto add = [&](int dx, int dy) {
+      const uint16_t id = neighbor(bi, x, y, dx, dy);
+      if (!id || winding(id) != orientation)
+        return false;
+      result.cells[result.count++] = {id, 0};
+      return true;
+    };
+    for (int i = 0; i < 2; ++i) {
+      horizontal[i] = add(2 * i - 1, 0);
+      vertical[i] = add(0, 2 * i - 1);
+    }
+    for (int i = 0; i < 2; ++i)
+      for (int j = 0; j < 2; ++j)
+        if (horizontal[i] && vertical[j])
+          add(2 * i - 1, 2 * j - 1);
+    return result;
+  }
   MapLabelLayoutVector<Tag> tags_;
   bool tagsFull_ = false;
 
+  uint16_t groundCell(int x, int y) const {
+    const auto owner = owners_[size_t(y) * color_.width + x];
+    return owner > cellCount ? tags_[owner - cellCount - 1].cell : owner;
+  }
+  bool continuous(uint16_t a, uint16_t b) const {
+    if (a == b)
+      return true;
+    if (!a || !b)
+      return false;
+    const unsigned ix = a - 1;
+    const auto nearby = neighborhood(ix / cellsPerBlock, ix % cellsPerAxis,
+                                     (ix / cellsPerAxis) % cellsPerAxis, a);
+    for (unsigned i = 1; i < nearby.count; ++i)
+      if (nearby.cells[i].id == b)
+        return true;
+    return false;
+  }
   bool clipToCamera(map_transform::WorldPoint &a,
                     map_transform::WorldPoint &b) const {
     if (!projection_.isBirdsEye())
@@ -263,7 +426,7 @@ private:
   }
 
   template <typename Cancel>
-  bool stroke(uint16_t cell, const void *road, uint16_t ink, int width,
+  bool stroke(Neighborhood &allowed, const void *road, uint16_t ink, int width,
               map_projection::ProjectedPoint p,
               map_projection::ProjectedPoint q, const Cancel &cancelled) {
     float x = p.x, y = p.y, endX = q.x, endY = q.y;
@@ -285,7 +448,7 @@ private:
     const float slope = endX > x ? (endY - y) / (endX - x) : 0;
     const int span =
         std::max(1, int(std::round(width * std::sqrt(1 + slope * slope))));
-    uint16_t id = 0;
+    bool painted = false;
     for (int u = int(std::round(x)); u <= int(std::round(endX)); ++u) {
       if ((u & 63) == 0 && cancelled())
         break;
@@ -295,17 +458,24 @@ private:
         if (!color_.contains(px, py))
           continue;
         auto &owner = owners_[size_t(py) * color_.width + px];
-        if ((owner > cellCount ? tags_[owner - cellCount - 1].cell : owner) !=
-            cell)
+        if (!owner)
           continue;
-        color_.row(py)[px] = ink;
-        if (!id)
-          id = tag(cell, road);
-        if (owner != id)
-          owner = id;
+        const auto ground =
+            owner > cellCount ? tags_[owner - cellCount - 1].cell : owner;
+        for (unsigned i = 0; i < allowed.count; ++i) {
+          auto &target = allowed.cells[i];
+          if (target.id != ground)
+            continue;
+          color_.row(py)[px] = ink;
+          if (!target.tag)
+            target.tag = tag(ground, road);
+          owner = target.tag;
+          painted = true;
+          break;
+        }
       }
     }
-    return id != 0;
+    return painted;
   }
 };
 } // namespace map_terrain

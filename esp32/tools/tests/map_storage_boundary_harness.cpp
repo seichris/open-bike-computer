@@ -293,6 +293,7 @@ public:
 
   std::atomic<bool> isMapFound{false};
   uint32_t idx = 0;
+  std::optional<bool> terrainPackHasGrid;
   String vectorMapFolder;
   map_font_asset::Asset labelFontAsset;
   std::atomic<bool> streetLabelFontHealthy{false};

@@ -23,12 +23,12 @@ static void checkVisibleTerrainStrokes() {
     const SurfacePolygon poly{
         {{{left, 8}, {right, 8}, {right, height}, {left, height}}}, 4};
     const auto cell = LineSurface::cellId(0, cellX, 0);
-    lines.admit(cell);
+    lines.admit(cell, poly, grid);
     assert(drawTintedFace(surface, poly, grid, nullptr, cellX, 0, 8, height,
                           neverCancel, nullptr, owners.data(), cell));
   };
   face(0, 112, 0);
-  face(52, 80, 1);
+  face(52, 80, 12);
   const auto before = pixels;
   int road = 1, otherRoad = 2;
   constexpr uint16_t ink = 0xffff;
@@ -115,7 +115,6 @@ static void checkLongTerrainLabel() {
   // horizontal camera's depth-scale limit behind the rider.
   for (unsigned y = 14; y <= 18; ++y) {
     const auto id = LineSurface::cellId(0, 16, y);
-    lines.admit(id);
     SurfacePolygon poly{};
     poly.count = 4;
     const int dx[] = {0, 1, 1, 0}, dy[] = {0, 0, 1, 1};
@@ -127,10 +126,16 @@ static void checkLongTerrainLabel() {
       poly.vertices[i] = {int16_t(std::round(corner.x)),
                           int16_t(std::round(corner.y))};
     }
+    lines.admit(id, poly, grid);
     assert(drawTintedFace(
         surface, poly, grid, nullptr, 16, y, 0, size, [] { return false; },
         nullptr, owners.data(), id));
   }
+  // A long list of index contours behind the camera must never consume the
+  // 128 admission slots needed by a visible foreground record.
+  assert(!lines.visibleBounds(0, grid, 2100, 1700, 2200, 1800));
+  assert(lines.visibleBounds(0, grid, 2100, 2100, 2200, 2200));
+  assert(!lines.visibleBounds(0, grid, 4000, 2100, 4096, 2200));
   const auto a = camera.worldForGround({100, -170});
   const auto b = camera.worldForGround({100, 330});
   int road = 1;
@@ -138,9 +143,66 @@ static void checkLongTerrainLabel() {
   assert(lines.label(grid, &road, a, b, 80, true).valid);
 }
 
+static void checkContinuousTerrainSeams() {
+  using namespace map_terrain;
+  constexpr int width = 128, height = 64;
+  std::vector<uint16_t> rgb(width * height), owners(width * height);
+  map_surface::Rgb565Surface surface{rgb.data(), width, height, width};
+  map_projection::Config config{};
+  config.zoom = 3;
+  config.anchorX = .9;
+  config.anchorY = 64;
+  config.worldOrigin = {3968, 0};
+  map_projection::Projection camera(config);
+  LineSurface lines(surface, owners.data(), camera, 0, 1);
+  Grid west{}, east{};
+  east.bx = 1;
+  const auto drawCell = [&](unsigned bi, Grid &grid, int cx, int x0, int x1,
+                            bool flip) {
+    SurfacePolygon poly{{{{int16_t(x0), 0},
+                          {int16_t(x1), 0},
+                          {int16_t(x1), height},
+                          {int16_t(x0), height}}},
+                        4};
+    if (flip)
+      std::reverse(poly.vertices.begin(), poly.vertices.begin() + 4);
+    const auto id = LineSurface::cellId(bi, cx, 0);
+    lines.admit(id, poly, grid);
+    assert(drawTintedFace(
+        surface, poly, grid, nullptr, cx, 0, 0, height, [] { return false; },
+        nullptr, owners.data(), id));
+  };
+  drawCell(0, west, 31, 0, 64, false);
+  drawCell(1, east, 0, 64, 128, false);
+  constexpr uint16_t ink = 0x4321;
+  const auto cancel = [] { return false; };
+  int road = 1;
+  assert(lines.segment(1, east, {4096.4, 15}, {4096.4, 100}, ink, 6, &road,
+                       cancel));
+  auto row = surface.row(32);
+  assert(std::count(row, row + width, ink) == 6);
+  // On this side the projected point is 64.7, while the rasterized shared
+  // edge truncates to 64. A one-pixel contour still has a surface.
+  assert(lines.segment(0, west, {4095.6, 15}, {4095.6, 100}, 0x1234, 1, nullptr,
+                       cancel));
+  assert(row[65] == 0x1234);
+  assert(lines.supportsLabel(64, 32, 30, 12, 0));
+  owners[32 * width + 55] = 0;
+  assert(!lines.supportsLabel(64, 32, 30, 12, 0));
+  owners[32 * width + 55] = LineSurface::cellId(0, 31, 0);
+  // A fold changes the polygon winding: the upright name and the road's
+  // shoulder must not spill onto the face on the other side.
+  drawCell(1, east, 0, 64, 128, true);
+  assert(!lines.supportsLabel(64, 32, 30, 12, 0));
+  assert(lines.segment(0, west, {4095, 15}, {4095, 100}, 0xabcd, 6, nullptr,
+                       cancel));
+  assert(row[63] == 0xabcd && row[65] != 0xabcd);
+}
+
 int main() {
   checkVisibleTerrainStrokes();
   checkLongTerrainLabel();
+  checkContinuousTerrainSeams();
   using namespace map_terrain;
   // Relief must remain visible over the normal black, unfilled map background.
   const auto shadow = color({100, 0, 0}, HILLSHADE, 0);

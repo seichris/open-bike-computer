@@ -199,7 +199,7 @@ constexpr uint16_t rgb565FromRgb888(uint32_t rgb) {
 }
 
 bool findMapBlock(const std::string &directory, std::string &basePath,
-                  size_t &visited, size_t depth) {
+                  size_t &visited, size_t depth, bool elevationOnly = false) {
   if (!mapFilesAvailable() || depth > 6 || visited >= 65536)
     return false;
   std::unique_ptr<DIR, decltype(&::closedir)> directoryOwner(
@@ -209,6 +209,8 @@ bool findMapBlock(const std::string &directory, std::string &basePath,
     return false;
   bool found = false;
   while (!found) {
+    if (elevationOnly && shouldCancelMapRenderWork())
+      return false;
     struct dirent *entry = ::readdir(handle);
     if (entry == nullptr)
       break;
@@ -222,13 +224,14 @@ bool findMapBlock(const std::string &directory, std::string &basePath,
     if (::stat(path.c_str(), &metadata) != 0)
       continue;
     if (S_ISDIR(metadata.st_mode)) {
-      found = findMapBlock(path, basePath, visited, depth + 1);
+      found = findMapBlock(path, basePath, visited, depth + 1, elevationOnly);
     } else if (S_ISREG(metadata.st_mode) && name.size() > 4 &&
-               name.compare(name.size() - 4, 4, ".fmb") == 0) {
+               name.compare(name.size() - 4, 4,
+                            elevationOnly ? ".fme" : ".fmb") == 0) {
       basePath = path.substr(0, path.size() - 4);
       found = true;
-    } else if (S_ISREG(metadata.st_mode) && basePath.empty() &&
-               name.size() > 4 &&
+    } else if (!elevationOnly && S_ISREG(metadata.st_mode) &&
+               basePath.empty() && name.size() > 4 &&
                name.compare(name.size() - 4, 4, ".fmp") == 0) {
       // Keep searching for the binary form, which is what production packs
       // render when both companions exist. This remains a bounded fallback for
@@ -2186,9 +2189,11 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
   return true;
 }
 
-bool Maps::admitContours(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
-                         std::array<ContourCandidate, 128> &admitted,
-                         size_t &admittedCount, uint32_t &candidates) {
+bool Maps::admitContours(
+    ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
+    std::array<ContourCandidate, 128> &admitted, size_t &admittedCount,
+    uint32_t &candidates,
+    [[maybe_unused]] const map_terrain::LineSurface *terrain) {
   const auto less = [](const ContourCandidate &a, const ContourCandidate &b) {
     if (a.index != b.index)
       return a.index > b.index;
@@ -2202,7 +2207,9 @@ bool Maps::admitContours(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
   };
   candidates = 0;
   admittedCount = 0;
-  for (MapBlock *block : memCache.blocks) {
+  for (size_t blockIndex = 0; blockIndex < memCache.blocks.size();
+       ++blockIndex) {
+    MapBlock *block = memCache.blocks[blockIndex];
     if (!block || !block->inView)
       continue;
     const BBox local = viewPort.bbox - block->offset;
@@ -2216,6 +2223,13 @@ bool Maps::admitContours(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
           record.minX > local.max.x || record.maxY < local.min.y ||
           record.minY > local.max.y)
         continue;
+#if FIRMWARE_DIAGNOSTICS
+      if (terrain && (block->terrain.empty() ||
+                      !terrain->visibleBounds(
+                          blockIndex, block->terrain.front(), record.minX,
+                          record.minY, record.maxX, record.maxY)))
+        continue;
+#endif
       ++candidates;
       const double dx =
           double(record.minX + record.maxX) - double(local.min.x + local.max.x);
@@ -2763,6 +2777,13 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
     if (centerX < 0 || centerX >= screenWidth || centerY < 0 ||
         centerY >= screenHeight)
       continue;
+#if FIRMWARE_DIAGNOSTICS
+    if (terrain && !terrain->supportsLabel(
+                       centerX + context.labelGutter,
+                       centerY + context.labelGutter, placement.option.width,
+                       placement.option.height, placement.option.angleRadians))
+      continue;
+#endif
     uint16_t fillColor = 0x0000U;
     uint16_t haloColor = 0xffffU;
     uint16_t background = 0;
@@ -2928,7 +2949,8 @@ bool Maps::drawTerrainLines(ViewPort &viewPort, MemCache &memCache,
     std::array<ContourCandidate, 128> admitted{};
     size_t count = 0;
     uint32_t candidates = 0;
-    if (!admitContours(viewPort, memCache, zoom, admitted, count, candidates))
+    if (!admitContours(viewPort, memCache, zoom, admitted, count, candidates,
+                       &lines))
       return false;
     if (diagnostics) {
       diagnostics->candidateContours = candidates;
@@ -3076,11 +3098,11 @@ bool Maps::readVectorMap(
             (std::atan(std::sinh(viewPort.center.y / 6378137.0)) * 180.0 /
              3.141592653589793)) *
         .76;
-    bool hasTerrainGrid = false;
+
     for (size_t bi = 0; bi < memCache.blocks.size(); ++bi) {
       const auto *block = memCache.blocks[bi];
       if (block && !block->terrain.empty()) {
-        hasTerrainGrid |= block->inView;
+        terrainPackHasGrid = true;
         const auto &grid = block->terrain[0];
         for (int y = 0; y < int(map_terrain::SIDE) - 1; ++y)
           for (int x = 0; x < int(map_terrain::SIDE) - 1; ++x) {
@@ -3170,7 +3192,7 @@ bool Maps::readVectorMap(
         const auto cell =
             map_terrain::LineSurface::cellId(face.blockIndex, face.x, face.y);
         if (owners)
-          lines.admit(cell);
+          lines.admit(cell, face.polygon, face.block->terrain.front());
         if (!map_terrain::drawTintedFace(
                 surface, face.polygon, face.block->terrain.front(),
                 fineShade.empty() ? nullptr : &fineShade.front(), face.x,
@@ -3226,7 +3248,20 @@ bool Maps::readVectorMap(
     // In a hole, preserve the fallback background without projecting the
     // optional lines on flat ground. Maps without elevation grids still use
     // the existing flat map and navigation renderer with its own settings.
-    if (hasTerrainGrid) {
+    if (!terrainPackHasGrid.has_value()) {
+      // An all-nodata block omits its .fme. Check the active folder once to
+      // distinguish a local hole from an ordinary map without elevation.
+      size_t visited = 0;
+      std::string gridPath;
+      const bool found =
+          findMapBlock(vectorMapFolder.c_str(), gridPath, visited, 0, true);
+      if (shouldCancelMapRenderWork())
+        return false;
+      terrainPackHasGrid = found;
+    }
+    if (*terrainPackHasGrid) {
+      if (mapNavigationActive && navigationTerrain)
+        *navigationTerrain = std::make_shared<NavigationTerrain>();
       style.visibilityMask &=
           ~(kTerrainRoadMask | map_profile_protocol::VISIBILITY_CONTOURS);
       drawLabels = false;
@@ -6643,6 +6678,7 @@ void Maps::initMap(uint16_t mapHeight, uint16_t mapWidth, uint16_t mapFull) {
 }
 
 void Maps::bindMapStorageRoot(const char *root) {
+  terrainPackHasGrid.reset();
   vectorMapFolder = String(root) + "/VECTMAP/";
 }
 
@@ -6774,6 +6810,7 @@ bool Maps::switchVectorMapFolderOnStorageOwner(
   streetLabelRuntimeFailure.store(map_font_asset::RuntimeError::None,
                                   std::memory_order_release);
   buildingFailureRetryCooldown.clear();
+  terrainPackHasGrid.reset();
   vectorMapFolder = normalized;
   isMapFound = false;
   return true;

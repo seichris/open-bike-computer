@@ -348,6 +348,7 @@ private:
   map_camera::PreparedScene preparedScene;
   std::atomic<size_t> cachedBlockCount{0};
   // Set by bindMapStorageRoot() in setup(), before any render or probe.
+  std::optional<bool> terrainPackHasGrid;
   String vectorMapFolder;
   map_font_asset::Asset labelFontAsset;
   std::atomic<bool> streetLabelFontHealthy{false};
@@ -475,7 +476,8 @@ private:
   };
   bool admitContours(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
                      std::array<ContourCandidate, 128> &admitted,
-                     size_t &admittedCount, uint32_t &candidates);
+                     size_t &admittedCount, uint32_t &candidates,
+                     const map_terrain::LineSurface *terrain = nullptr);
   bool drawContourLabels(
       ViewPort &viewPort, MemCache &memCache, map_surface::LabelSurface surface,
       uint8_t zoom, double rotation, const RenderContext &context,
