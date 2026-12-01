@@ -188,11 +188,12 @@ class Ids:
         return self.way
 
 
-def split_way(way_id, nodes, tags, plan, ids, guarded=frozenset()):
+def split_way(way_id, nodes, tags, plan, ids, guarded=frozenset(), value=TAG_VALUE):
     """The way's pieces as (id, node refs, tags) and the nodes made for its cuts as (ref, lon, lat).
 
     A bridge or tunnel is graded from its ends already, and is never cut. Nor is a way at a node of `guarded`,
-    the via nodes of turn restrictions and the ends of their via ways (see restriction_guards).
+    the via nodes of turn restrictions and the ends of their via ways (see restriction_guards). `value` is what
+    the pieces graded from their ends say in `bicino:interpolated`.
     """
     if crossing_steps.is_bridge(tags) or crossing_steps.is_tunnel(tags):
         return [(way_id, [ref for ref, _, _ in nodes], dict(tags))], []
@@ -234,7 +235,7 @@ def split_way(way_id, nodes, tags, plan, ids, guarded=frozenset()):
         piece_tags = dict(tags)
         if any(near_stretch(middle, stretch) for stretch in plan["stretches"]):
             piece_tags["bridge"] = "yes"
-            piece_tags[TAG] = TAG_VALUE
+            piece_tags[TAG] = value
         pieces.append((way_id if number == 0 else ids.next_way(), new_refs[first:last + 1], piece_tags))
     return pieces, made
 

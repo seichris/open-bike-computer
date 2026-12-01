@@ -214,7 +214,8 @@ def serve_bucket(root, bucket, handler=BucketHandler):
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 
-def write_env(root, city, region_url, radius, image, jobs, threads, terrain=None, *, cache=None, endpoint=None):
+def write_env(root, city, region_url, radius, image, jobs, threads, terrain=None, *, cache=None, endpoint=None,
+              road_steps=None):
     lines = [f"BICINO_SAMPLE_CITY={city}", f"BICINO_SAMPLE_REGION_URL={region_url}",
              f"BICINO_OPENING_RADIUS={radius or ''}", f"BICINO_TERRAIN={terrain or ''}",
              f"BICINO_ELEVATION_CACHE={cache or ''}", f"BICINO_ELEVATION_CACHE_ENDPOINT={endpoint or ''}",
@@ -223,6 +224,8 @@ def write_env(root, city, region_url, radius, image, jobs, threads, terrain=None
              "BICINO_TOOLS_COMMIT=rehearsal"]
     if image:
         lines.append(f"BICINO_MAP_PLATFORM_IMAGE={image}")
+    if road_steps:
+        lines.append(f"BICINO_ROAD_STEPS={road_steps}")
     (root / "builder.env").write_text("\n".join(lines) + "\n")
 
 
@@ -241,6 +244,9 @@ def main(argv=None):
                         help="After the run, pack its raw and opened tiles into DIR as a bucket would hold them")
     parser.add_argument("--elevation-cache", type=Path, metavar="DIR",
                         help="Restore the elevation tiles from DIR, which an earlier --pack-cache wrote")
+    parser.add_argument("--road-steps", metavar="RULE",
+                        help="Experiment: a rule of road_steps.py, as in line:600, for the crossings stage; "
+                             "needs --terrain")
     parser.add_argument("--kill-stage", help="Kill this stage's wrapper once, then start the chain again")
     parser.add_argument("--kill-after", type=float, default=20, help="Seconds before the kill")
     args = parser.parse_args(argv)
@@ -255,6 +261,8 @@ def main(argv=None):
         parser.error(str(error))
     if args.terrain and not args.radius:
         parser.error("--terrain needs --radius")
+    if args.road_steps and not args.terrain:
+        parser.error("--road-steps needs --terrain")
     if (args.pack_cache or args.elevation_cache) and not args.radius:
         parser.error("--pack-cache and --elevation-cache need --radius")
     cache = endpoint = None
@@ -266,7 +274,8 @@ def main(argv=None):
         _, endpoint = serve_bucket(args.elevation_cache, CACHE_BUCKET)
         cache = CACHE_RECORD
     write_env(root, args.city, prepare_sample.region_url(city, args.date), args.radius,
-              args.map_platform_image, args.jobs, args.threads, args.terrain, cache=cache, endpoint=endpoint)
+              args.map_platform_image, args.jobs, args.threads, args.terrain, cache=cache, endpoint=endpoint,
+              road_steps=args.road_steps)
     os.environ["BICINO_SCRATCH"] = str(root)
     if args.kill_stage:
         start_chain(root, builder / "units", args.kill_stage, args.kill_after)

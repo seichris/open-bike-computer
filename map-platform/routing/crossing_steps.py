@@ -369,16 +369,16 @@ class Walker:
                     best, best_turn = (other, position, direction), angle
         return best
 
-    def walk(self, start, way, position, direction, length, lat0, accept=None, stop=None):
+    def walk(self, start, way, position, direction, length, lat0, accept=None, stop=None, hops=CONTINUE_HOPS):
         """Points from `start` (lon, lat) along the way from vertex `position` onwards.
 
         Returns the points (the first is `start`), the way of each piece between two points and, when
         `stop` ends the walk at a node, that node's index among the points. `stop(node)` is asked at
-        every node passed.
+        every node passed. The walk goes on onto at most `hops` further roads.
         """
         points, pieces = [start], []
         travelled = 0.0
-        hops = 0
+        most, hops = hops, 0
         current = (way, position, direction)
         while True:
             way, position, direction = current
@@ -402,7 +402,7 @@ class Walker:
                 pieces.append(way)
                 if stop is not None and stop(node):
                     return points, pieces, len(points) - 1
-            if hops >= CONTINUE_HOPS:
+            if hops >= most:
                 return points, pieces, None
             end_node = vertices[-1][2]
             if len(points) >= 2:

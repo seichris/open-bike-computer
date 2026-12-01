@@ -107,6 +107,11 @@ BICINO_ELEVATION_CACHE_ENDPOINT=${BICINO_ELEVATION_CACHE_ENDPOINT:-}
 BICINO_TERRAIN_MIRROR_ENDPOINT=${BICINO_TERRAIN_MIRROR_ENDPOINT:-}
 BICINO_PLANET_DATE=${BICINO_PLANET_DATE:-}
 BICINO_TOOLS_COMMIT=${BICINO_TOOLS_COMMIT:-}
+# The experiment of 2026-12-01, for sample rehearsals only: a rule of
+# road_steps.py, such as line:600, by which the crossings stage also grades
+# stretches of public roads with an implausible profile from their ends.
+# Empty, as on every planet build, leaves the roads to the crossings alone.
+BICINO_ROAD_STEPS=${BICINO_ROAD_STEPS:-}
 
 # A sample run rehearses the chain on one city of elevation-probes.json. It
 # is never release evidence: the result file says so.
@@ -216,6 +221,12 @@ bicino_validate_run() {
     BICINO_CROSSING_JOBS; do
     [[ "${!name}" =~ ^[1-9][0-9]?$ ]] || bicino_fail "$name must be a number from 1 to 99, got: ${!name}"
   done
+  if [ -n "$BICINO_ROAD_STEPS" ]; then
+    bicino_is_sample || bicino_fail "BICINO_ROAD_STEPS is an experiment for sample rehearsals"
+    bicino_is_hybrid || bicino_fail "BICINO_ROAD_STEPS needs BICINO_TERRAIN: it runs in the crossings stage"
+    [[ "$BICINO_ROAD_STEPS" =~ ^(line|opened|both|either|wide):[0-9]{1,4}(:0\.[0-9]{1,2})?$ ]] \
+      || bicino_fail "BICINO_ROAD_STEPS must be MODE:CAP or MODE:CAP:LINE, as in line:600, got: $BICINO_ROAD_STEPS"
+  fi
   if bicino_is_sample; then
     [[ "$BICINO_SAMPLE_REGION_URL" =~ ^https://download\.geofabrik\.de/[a-z0-9/-]+\.osm\.pbf$ ]] \
       || bicino_fail "a sample needs BICINO_SAMPLE_REGION_URL, a Geofabrik extract"

@@ -53,6 +53,8 @@ import crossing_steps  # noqa: E402
 SCHEMA = "bicino-crossing-stage-v1"
 RECORD = "crossings.json"
 ROADS = "roads-crossings.osm.pbf"
+# With --road-steps: the same roads after the second change (road_steps.py).
+STEP_ROADS = "roads-steps.osm.pbf"
 # What crossing_steps.read_ways reads; a way keeps its nodes.
 FILTER = ("w/highway", "w/waterway", "n/ford")
 # Degrees. A 4-degree block of the densest stream networks (Oregon, British
@@ -173,8 +175,13 @@ def find_sites(blocks, area_specs, out, jobs):
 
 
 def stage(source, source_sha256, elevation, terrain, area_specs, out, block=BLOCK_DEGREES,
-          margin=MARGIN_DEGREES, jobs=6):
-    """Write `out`'s roads, record and fixed sites; returns the record."""
+          margin=MARGIN_DEGREES, jobs=6, road_rule=None, opened=None):
+    """Write `out`'s roads, record and fixed sites; returns the record.
+
+    `road_rule` (road_steps.parse_rule) is the experiment of 2026-12-01: after the crossings, every stretch of
+    a public road the rule takes is graded from its ends too, and the record's `out` is those roads. It reads
+    the whole rewritten file in one process, which a sample allows and a planet does not.
+    """
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
@@ -222,6 +229,18 @@ def stage(source, source_sha256, elevation, terrain, area_specs, out, block=BLOC
         "areas": [spec.partition("=")[0] for spec in area_specs], "sitesFound": by_kind,
         "seconds": round(time.monotonic() - started),
     }
+    if road_rule:
+        import road_steps
+
+        steps, chosen = road_steps.run(out / ROADS, elevation, opened, out / STEP_ROADS, road_rule,
+                                       areas=crossing_steps.load_areas(area_specs), work=work, jobs=jobs, log=log)
+        # build_graph.py takes the file the record names as `out`: the roads after both changes.
+        record["crossingsOut"], record["out"] = record["out"], steps.pop("out")
+        record["roadSteps"] = steps
+        record["stage"]["seconds"] = round(time.monotonic() - started)
+        (out / ROADS).unlink()
+        with gzip.open(out / "road-steps.json.gz", "wt") as stream:
+            json.dump(chosen, stream)
     (out / RECORD).write_text(json.dumps(record, indent=1) + "\n")
     with gzip.open(out / "fixed-sites.json.gz", "wt") as stream:
         json.dump(fixed, stream)
@@ -244,7 +263,21 @@ def main(argv=None):
     parser.add_argument("--block", type=int, default=BLOCK_DEGREES)
     parser.add_argument("--margin", type=float, default=MARGIN_DEGREES)
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--road-steps", metavar="RULE",
+                        help="Experiment: also grade from their ends the stretches of public roads this rule of "
+                             "road_steps.py takes, as in line:600; samples only")
+    parser.add_argument("--opened", type=Path, help="With --road-steps: the opened Copernicus tiles")
     args = parser.parse_args(argv)
+    road_rule = None
+    if args.road_steps:
+        import road_steps
+
+        try:
+            road_rule = road_steps.parse_rule(args.road_steps)
+        except ValueError as error:
+            parser.error(str(error))
+        if road_rule["mode"] != "line" and args.opened is None:
+            parser.error("--road-steps with a rule that reads opened Copernicus needs --opened")
     if not 1 <= args.block <= 30 or 180 % args.block or not 0 < args.margin < 1:
         parser.error("--block must divide 180 and --margin lie between 0 and 1 degree")
     if len(args.source_sha256) != 64 or set(args.source_sha256) - set("0123456789abcdef"):
@@ -255,7 +288,7 @@ def main(argv=None):
     if not areas:
         parser.error(f"{args.terrain / 'terrain-manifest.json'} names no source that gave posts")
     stage(args.source, args.source_sha256, args.elevation, args.terrain, areas, args.out, args.block, args.margin,
-          args.jobs)
+          args.jobs, road_rule=road_rule, opened=args.opened)
 
 
 if __name__ == "__main__":
