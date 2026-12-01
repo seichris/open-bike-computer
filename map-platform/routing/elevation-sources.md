@@ -132,8 +132,8 @@ as the third source of the list after 3DEP and MRDEM-30.
 - **Known defects.** Some defects look like real landforms. The worst false
   step on Sonny's tiles that x7 of 2026-11-30 left, 68% stored on the TF-28
   at Valle San Lorenzo, Tenerife, is one. Tile N28W017 holds a slot 40 to
-  60 m deep and one to three posts wide under the road for 900 m, from
-  28.0942° to 28.0869° N near 16.650° W. Copernicus and SRTM read the ground
+  60 m deep and one to three posts wide under the road for 800 m, from
+  28.0939° to 28.0869° N near 16.650° W. Copernicus and SRTM read the ground
   there within 10 m of the posts around it, and aerial imagery shows houses,
   a swimming pool, gardens and greenhouses where the slot's floor would be.
   Nor is it the barranco OpenStreetMap maps there: Barranco Oscuro passes

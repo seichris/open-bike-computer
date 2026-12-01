@@ -156,9 +156,10 @@ SONNY_HOLES = {"within": SONNY_HOLE_RADIUS, "deeper": SONNY_HOLE_DEPTH, "zeroDee
 # the tile's posts around it, as holes are (fill_from_around). A box is at most FILL_FRAME posts each way.
 SONNY_DEFECTS = {
     # Valle San Lorenzo (Arona), Tenerife: a slot 40 to 60 m deep and one to three posts wide under the TF-28 for
-    # 900 m, from 28.0942 N down to 28.0869 N about 16.650 W, with the houses, gardens and greenhouses beside the
-    # road standing in it. Copernicus and SRTM read the ground within 10 m of the posts around it. The x7 planet
-    # build of 2026-11-30 stored 68% on the TF-28, 60% on Camino la Fuente and Calle Chindia there.
+    # 800 m, rows 3262 to 3287 (28.0939 N down to 28.0869 N) about 16.650 W, with the houses, gardens and
+    # greenhouses beside the road standing in it. Copernicus and SRTM read the ground within 10 m of the posts
+    # around it, and within 5 m of the rows beyond the boxes. The x7 planet build of 2026-11-30 stored 68% on the
+    # TF-28, 60% on Camino la Fuente and Calle Chindia there.
     (-17, 28): ((3261, 3274, 1257, 1264), (3275, 3288, 1259, 1265)),
 }
 # fill_from_around works on blocks of FILL_BLOCK posts with FILL_FRAME posts around them. A hole with its margin
