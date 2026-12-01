@@ -294,8 +294,8 @@ private:
     std::vector<map_terrain::Grid, PsramAllocator<map_terrain::Grid>> grids;
 
     // Lifts `point` onto the terrain height at `world`. Returns nothing where
-    // no loaded grid has a height (a missing DEM cell), where the mesh leaves
-    // a hole.
+    // the mesh draws no face (a missing DEM cell or the edge of one), where
+    // it leaves a hole.
     std::optional<map_projection::ProjectedPoint> raiseOnSurface(
         map_transform::WorldPoint world, map_projection::ProjectedPoint point) const;
     // As raiseOnSurface, but keeps `point` unraised where no height is known.

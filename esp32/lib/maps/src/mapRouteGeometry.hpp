@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <optional>
 
 namespace map_route_geometry {
 
@@ -150,6 +151,49 @@ size_t forEachGridPiece(map_transform::WorldPoint a, map_transform::WorldPoint b
   }
   emit(from, b);
   return pieces + 1;
+}
+
+struct ScreenPosition {
+  double x = 0.0;
+  double y = 0.0;
+};
+
+namespace detail {
+template <typename Screen, typename Emit>
+size_t refinePiece(map_transform::WorldPoint a, map_transform::WorldPoint b,
+                   const std::optional<ScreenPosition> &screenA,
+                   const std::optional<ScreenPosition> &screenB, Screen &screen,
+                   double tolerance, int depthLeft, Emit &emit) {
+  if (depthLeft > 0 && screenA && screenB) {
+    const map_transform::WorldPoint middle{(a.x + b.x) / 2, (a.y + b.y) / 2};
+    const std::optional<ScreenPosition> screenMiddle = screen(middle);
+    if (screenMiddle &&
+        std::hypot(screenMiddle->x - (screenA->x + screenB->x) / 2,
+                   screenMiddle->y - (screenA->y + screenB->y) / 2) >
+            tolerance)
+      return refinePiece(a, middle, screenA, screenMiddle, screen, tolerance,
+                         depthLeft - 1, emit) +
+             refinePiece(middle, b, screenMiddle, screenB, screen, tolerance,
+                         depthLeft - 1, emit);
+  }
+  emit(a, b);
+  return 1;
+}
+} // namespace detail
+
+// Halves the segment a-b while the screen position of its midpoint is more
+// than `tolerance` pixels off the straight line between its ends' screen
+// positions, at most `maxDepth` times, and calls emit(from, to) for each piece
+// in order. Within one terrain cell the drawn surface still bends (a saddle
+// put a cell's diagonal 14 px off the ground), which a grid split alone
+// cannot follow. `screen(world)` returns the drawn position, or nothing where
+// a point cannot be projected; such a piece is emitted whole.
+template <typename Screen, typename Emit>
+size_t forEachRefinedPiece(map_transform::WorldPoint a,
+                           map_transform::WorldPoint b, Screen screen,
+                           double tolerance, int maxDepth, Emit emit) {
+  return detail::refinePiece(a, b, screen(a), screen(b), screen, tolerance,
+                             maxDepth, emit);
 }
 
 } // namespace map_route_geometry

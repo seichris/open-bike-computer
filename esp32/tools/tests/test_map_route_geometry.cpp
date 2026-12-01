@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -81,6 +82,52 @@ int main() {
     assert(map_route_geometry::forEachGridPiece({128, 0}, {384, 0}, 128, collect) == 2);
     for (const auto &piece : pieces)
       assert(piece.second.x - piece.first.x == 128);
+  }
+  // Within one cell the drawn surface can still bend; a piece is halved while
+  // its projected midpoint is off its chord (review 3DN-004: a saddle put a
+  // cell's diagonal 14 px off the ground).
+  {
+    using map_route_geometry::ScreenPosition;
+    using map_transform::WorldPoint;
+    std::vector<std::pair<WorldPoint, WorldPoint>> pieces;
+    const auto collect = [&](WorldPoint from, WorldPoint to) {
+      pieces.emplace_back(from, to);
+    };
+    const auto flat = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      return ScreenPosition{w.x * 0.5, 300 - w.y * 0.25};
+    };
+    assert(map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, flat, 1.5, 4, collect) == 1);
+    // A saddle: height (and so screen row) varies with x * y inside the cell.
+    const auto saddle = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      const double u = w.x / 128, v = w.y / 128;
+      return ScreenPosition{w.x * 0.5, 300 - w.y * 0.25 + 60 * (u - 0.5) * (v - 0.5) * 4};
+    };
+    pieces.clear();
+    const size_t count =
+        map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, saddle, 1.5, 4, collect);
+    assert(count == pieces.size() && count > 1 && count <= 16);
+    assert(pieces.front().first.x == 0 && pieces.back().second.x == 128);
+    for (size_t i = 0; i + 1 < pieces.size(); ++i)
+      assert(pieces[i].second.x == pieces[i + 1].first.x &&
+             pieces[i].second.y == pieces[i + 1].first.y);
+    for (const auto &piece : pieces) {
+      const WorldPoint middle{(piece.first.x + piece.second.x) / 2,
+                              (piece.first.y + piece.second.y) / 2};
+      const auto a = *saddle(piece.first), b = *saddle(piece.second), m = *saddle(middle);
+      const double error = std::hypot(m.x - (a.x + b.x) / 2, m.y - (a.y + b.y) / 2);
+      const bool deepest = std::fabs(piece.second.x - piece.first.x) <= 128.0 / 16 + 1e-9;
+      assert(error <= 1.5 || deepest);
+    }
+    // The whole diagonal's midpoint sat 60 px off its chord; now none does.
+    // A point that cannot be projected leaves its piece whole.
+    pieces.clear();
+    const auto hidden = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      if (w.x > 100) return std::nullopt;
+      return ScreenPosition{w.x, 1000 + w.x * w.x};
+    };
+    assert(map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, hidden, 1.5, 4, collect) == 1);
+    // With no refinements allowed, a piece is never split.
+    assert(map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, saddle, 1.5, 0, collect) == 1);
   }
   std::cout << "map route geometry tests passed\n";
   return 0;

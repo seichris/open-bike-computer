@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 
 namespace map_terrain {
 
@@ -163,14 +164,23 @@ bool forEachFaceSpan(const SurfacePolygon &polygon, int width, int height,
 // a projected cell can fold over itself on steep relief, its signed area then
 // cancels its two lobes (3 pixels for a fold that fills 303), and a bounding
 // box overstates a plain cell about 2x and grows when the map rotates.
+// Adds the face's filled pixels to `filled`. Returns false, with a partial
+// count, when `cancelled` asks to stop (checked as drawTintedFace does).
+template <typename Cancel>
+bool faceFillPixels(const SurfacePolygon &polygon, int width, int height,
+                    Cancel cancelled, size_t &filled) {
+  const ScreenBox box = screenBox(polygon);
+  return forEachFaceSpan(polygon, width, height, box.minY, box.maxY, cancelled,
+                         [&](int, const SpanEdge &, const SpanEdge &,
+                             int start, int end) {
+                           filled += size_t(end - start);
+                         });
+}
+
 inline size_t faceFillPixels(const SurfacePolygon &polygon, int width,
                              int height) {
-  const ScreenBox box = screenBox(polygon);
   size_t filled = 0;
-  forEachFaceSpan(polygon, width, height, box.minY, box.maxY,
-                  [] { return false; },
-                  [&](int, const SpanEdge &, const SpanEdge &, int start,
-                      int end) { filled += size_t(end - start); });
+  faceFillPixels(polygon, width, height, [] { return false; }, filled);
   return filled;
 }
 
@@ -195,14 +205,23 @@ bool keepNearestFace(Faces &faces, const Face &face, size_t capacity) {
 // `faces` is sorted far to near. Returns the index of the first face to paint
 // so the nearest faces fit `budget` filled pixels (faceFillPixels); every face
 // before it is farther and is left out. `pixels` receives the admitted total.
-template <typename Faces>
-size_t firstFaceWithinBudget(const Faces &faces, int width, int height,
-                             size_t budget, size_t &pixels) {
+// Counting can take as long as a large face's scanlines, so `cancelled` is
+// checked before every face and inside its spans, like drawing: it is the
+// render worker's checkpoint (screen changes, shutdown, the watchdog
+// heartbeat and its idle release). Returns nothing when cancelled.
+template <typename Faces, typename Cancel>
+std::optional<size_t> firstFaceWithinBudget(const Faces &faces, int width,
+                                            int height, size_t budget,
+                                            size_t &pixels, Cancel cancelled) {
   pixels = 0;
   size_t first = faces.size();
   while (first > 0) {
-    const size_t area =
-        faceFillPixels(faces[first - 1].polygon, width, height);
+    if (cancelled())
+      return std::nullopt;
+    size_t area = 0;
+    if (!faceFillPixels(faces[first - 1].polygon, width, height, cancelled,
+                        area))
+      return std::nullopt;
     if (pixels + area > budget)
       break;
     pixels += area;
