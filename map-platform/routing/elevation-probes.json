@@ -322,5 +322,17 @@
       {"name": "AB-5003 eastbound over the low spikes", "origin": [38.668727, -2.091877], "destination": [38.654814, -2.055332]},
       {"name": "AB-5003 westbound over the low spikes", "origin": [38.654814, -2.055332], "destination": [38.668727, -2.091877]}
     ]
+  },
+  {
+    "city": "Valle San Lorenzo",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [-16.70, 28.06, -16.60, 28.12],
+    "extract": "europe/spain/canary-islands",
+    "adminRelations": [1311341],
+    "legs": [
+      {"name": "TF-28 northbound over the slot", "origin": [28.085410, -16.644520], "destination": [28.091347, -16.652506]},
+      {"name": "TF-28 southbound over the slot", "origin": [28.091347, -16.652506], "destination": [28.085410, -16.644520]}
+    ]
   }
 ]
