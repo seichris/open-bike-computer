@@ -3,6 +3,7 @@
 #include "../../lib/utils/src/mapPinchZoom.hpp"
 #include "../../lib/utils/src/mapTapArbiter.hpp"
 #include "../../lib/utils/src/mapDragPreview.hpp"
+#include "../../lib/maps/src/mapPresentation.hpp"
 #include "../../lib/utils/src/mapRasterWindow.hpp"
 
 #include <algorithm>
@@ -341,6 +342,62 @@ int main() {
   tap.arm(4000);
   assert(!tap.consumeIfReady(4200, false, 0, false));
   assert(!tap.pending());
+
+  // The filmed 1.75-inch standalone drag moved a 594 px raster over a
+  // 466 px panel. Preserve the full input while limiting only the preview.
+  using map_drag_preview::CanvasExtent;
+  using map_drag_preview::Offset;
+  const CanvasExtent square{466, 466};
+  const CanvasExtent frontExtent{594, 594};
+  const auto level = map_drag_preview::frontFrameCoverage(
+      frontExtent, square, {297, 297}, 0, 0, 0, 1, 1, true);
+  assert(level.limit({203, 0}).x == 64);
+  assert(level.limit({-203, 0}).x == -64);
+  assert(level.limit({16, -203}).x == 16);
+  assert(level.limit({16, -203}).y == -64);
+  assert(level.limit({-19, 37}).y == 37);
+  auto longDrag = level;
+  auto shown = longDrag.move({193, -32}, {});
+  assert(shown.x == 64 && shown.y == -32);
+  shown = longDrag.move({192, -31}, shown);
+  assert(shown.x == 63 && shown.y == -31);
+  shown = longDrag.move({192, -31}, shown); // release repeats the last sample
+  assert(shown.x == 63 && shown.y == -31);
+  const auto noMargin = map_drag_preview::frontFrameCoverage(
+      square, square, {233, 233}, 0, 0, 0, 1, 1, true);
+  assert(noMargin.limit({170, 100}).x == 0);
+  assert(noMargin.limit({170, 100}).y == 0);
+
+  // A new touch before redraw starts with the front image already offset.
+  const auto atRightEdge = map_drag_preview::frontFrameCoverage(
+      frontExtent, square, {297, 297}, 64, 0, 0, 1, 1, true);
+  assert(atRightEdge.limit({20, 0}).x == 0);
+  assert(atRightEdge.limit({-20, 0}).x == -20);
+  assert(atRightEdge.limit({-200, 0}).x == -128);
+
+  // A toolbar shortens the nominal viewport on both board shapes. On the
+  // round board the physically visible circle still spans the full diameter.
+  for (bool round : {false, true}) {
+    for (double angle : {0.0, 0.24, -0.71, 1.3}) {
+      const CanvasExtent frame{720, 680}, viewport{465, 371};
+      const Offset pivot{364, 337};
+      const double dx = 11, dy = -19;
+      const auto coverage = map_drag_preview::frontFrameCoverage(
+          frame, viewport, pivot, dx, dy, angle, 1, 1, round);
+      assert(coverage.contains({}));
+      for (int x = -312; x <= 312; x += 13) {
+        for (int y = -277; y <= 277; y += 11) {
+          const auto bounded = coverage.limit({x, y});
+          assert(map_presentation::frameCoversViewport(
+              frame.width, frame.height, viewport.width, viewport.height,
+              {double(pivot.x), double(pivot.y)},
+              {viewport.width * 0.5 - dx - bounded.x,
+               viewport.height * 0.5 - dy - bounded.y}, angle, 0, round));
+          if (coverage.contains({x, y})) assert(bounded.x == x && bounded.y == y);
+        }
+      }
+    }
+  }
 
   map_drag_preview::Controller drag;
   assert(drag.begin());

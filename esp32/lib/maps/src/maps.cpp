@@ -7968,6 +7968,8 @@ void Maps::applyDragPreviewOffset(map_drag_preview::Offset offset) {
         dragPresentation.baseRasterOffsetY, offset.y,
         rollingRasterWindow.viewportHeight, rollingRasterWindow.tileHeight,
         rollingRasterWindow.gridSpan);
+  } else if (!dragPresentation.hasBackdrop) {
+    presented = dragPresentation.frontFrame.move(offset, dragPresentation.presentedOffset);
   }
   dragPresentation.presentedOffset = presented;
   const int32_t visualX = -presented.x;
@@ -7999,7 +8001,7 @@ void Maps::applyDragPreviewOffset(map_drag_preview::Offset offset) {
   }
 }
 
-void Maps::syncDragPreviewCenterToPresentedOffset() {
+Point32 Maps::dragPreviewVisibleCenter() const {
   const map_transform::WorldPoint center =
       map_transform::centerAfterScreenDrag(
           {static_cast<double>(dragPresentation.baseCenter.x),
@@ -8007,8 +8009,12 @@ void Maps::syncDragPreviewCenterToPresentedOffset() {
           {static_cast<double>(dragPresentation.presentedOffset.x),
            static_cast<double>(dragPresentation.presentedOffset.y)},
           dragPresentation.baseZoom, dragPresentation.baseRotation);
-  Maps::point.x = static_cast<int32_t>(std::round(center.x));
-  Maps::point.y = static_cast<int32_t>(std::round(center.y));
+  return {static_cast<int32_t>(std::round(center.x)),
+          static_cast<int32_t>(std::round(center.y))};
+}
+
+void Maps::syncDragPreviewCenterToPresentedOffset() {
+  Maps::point = dragPreviewVisibleCenter();
   Maps::isPosMoved = true;
   Maps::followGps = false;
 }
@@ -8060,10 +8066,14 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
   // previous release is still waiting for raster recycling. Keeping the old
   // DragPresentation alive made an interrupted settlement capable of
   // restoring the first gesture's canvas origin.
+  // A previous long drag may have requested a center beyond the pixels it
+  // displayed. A pinch needs the visible endpoint of any consecutive drags.
+  const Point32 visibleCenter = continuingSettlement && !dragPresentation.usesRollingRaster
+      ? dragPreviewVisibleCenter() : Maps::point;
   dragPreviewController.replaceCommittedOffset({});
   dragPresentation = {};
   dragPresentation.baseZoom = normalizedZoom;
-  dragPresentation.baseCenter = Maps::point;
+  dragPresentation.baseCenter = visibleCenter;
   dragPresentation.baseRotation = visibleMapRotation();
   // lv_obj_set_pos() updates the offset from the object's configured center
   // alignment, so preserve that aligned offset rather than its resolved
@@ -8095,6 +8105,24 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
     const auto centerOffset = rollingRasterCenterOffset(Maps::point);
     dragPresentation.baseRasterOffsetX = centerOffset.x;
     dragPresentation.baseRasterOffsetY = centerOffset.y;
+  } else if (publishedMapFrame && mapTile != nullptr) {
+    lv_obj_update_layout(Maps::canvasMap);
+    lv_area_t canvas, tile;
+    lv_obj_get_coords(Maps::canvasMap, &canvas);
+    lv_obj_get_coords(mapTile, &tile);
+    lv_point_t pivot;
+    lv_image_get_pivot(Maps::canvasMap, &pivot);
+    // The map viewport is centered in the tile even when a toolbar shortens it.
+    const double centerDx = tile.x1 + lv_area_get_width(&tile) * 0.5 - (canvas.x1 + pivot.x);
+    const double centerDy = tile.y1 + lv_area_get_height(&tile) * 0.5 - (canvas.y1 + pivot.y);
+    dragPresentation.frontFrame = map_drag_preview::frontFrameCoverage(
+        {visibleRenderResult.renderWidth, visibleRenderResult.renderHeight},
+        {visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight},
+        {pivot.x, pivot.y}, centerDx, centerDy,
+        lv_image_get_rotation(Maps::canvasMap) * map_presentation::kPi / 1800.0,
+        lv_image_get_scale_x(Maps::canvasMap) / double(LV_SCALE_NONE),
+        lv_image_get_scale_y(Maps::canvasMap) / double(LV_SCALE_NONE),
+        board::display::round);
   }
 
   if (!dragPreviewController.begin())
@@ -8171,6 +8199,8 @@ void Maps::commitDragPreview(int16_t sessionDx, int16_t sessionDy,
     // generation pass to recycle/retry the window and clear settlement state.
     Maps::isPosMoved = true;
   } else {
+    // The next camera should reach the full gesture endpoint even when the
+    // visible front image ran out of margin during the drag.
     Maps::scrollMap(sessionDx, sessionDy);
   }
   Maps::redrawMap = true;
@@ -8198,6 +8228,10 @@ void Maps::handoffDragPreviewToPinch() {
   }
   if (dragPresentation.usesRollingRaster && rollingRasterWindow.valid) {
     positionRollingRasterCanvas(Maps::point);
+  } else if (!dragPresentation.waitsForRollingRaster && !dragPresentation.hasBackdrop) {
+    // The pinch takes over the image currently under the fingers, including
+    // a bounded front frame waiting for its full-distance pan to render.
+    syncDragPreviewCenterToPresentedOffset();
   }
   if (Maps::canvasMapTemp != nullptr) {
     lv_image_set_scale(Maps::canvasMapTemp, LV_SCALE_NONE);
