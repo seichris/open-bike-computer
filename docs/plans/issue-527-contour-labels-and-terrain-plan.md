@@ -193,10 +193,14 @@ Terrain is off. Elevation is projected relative to the camera origin and
 scales with distance. Lighting is sampled along the projected mesh faces.
 The two screen types keep their existing rotation policy. The mesh covers
 1,728 map units around the camera origin; on Map + Navigation, the route,
-rider and friend markers are raised onto it and stay one cell inside it.
+rider and friend markers are raised onto it and stay one cell inside it. The
+route is split at every terrain cell boundary before it is raised, so it
+follows dips between distant route points. A friend over a missing DEM cell
+shows as an edge badge.
 
-Each frame holds at most 512 faces and 450,000 on-surface pixels, counted as
-each face's projected polygon clipped to the render surface. Both limits drop
+Each frame holds at most 512 faces and 450,000 filled pixels, counted with
+the same scanline spans the renderer fills (so a cell folded over itself on
+steep relief counts both of its lobes). Both limits drop
 the farthest faces first, so the ground under the rider is never left out.
 Builds with `WAVESHARE_MAPIO_TIMING_LOG` print one `MAPIO: terrain` line per
 frame (faces, dropped faces, area and filled pixels, mesh and draw time).

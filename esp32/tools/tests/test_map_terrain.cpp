@@ -175,32 +175,91 @@ int main() {
   assert(firstFaceWithinBudget(edge, 100, 100, 100, admitted) == 0);
   assert(admitted == 100);
 
-  // The budget counts the area a face actually covers. A diamond (a cell seen
-  // on a diagonal heading) covers half of its bounding box; the old box
-  // measure counted it twice and dropped most of a diagonal view on a device.
+  // The budget counts exactly the pixels drawTintedFace fills: a diamond (a
+  // cell seen on a diagonal heading) covers about half of its bounding box, a
+  // cell folded over itself on steep relief fills both lobes, and faces off
+  // or at the edge of the surface count only their visible spans.
+  std::vector<uint16_t> budgetPixels(594 * 594);
+  map_surface::Rgb565Surface budgetSurface{budgetPixels.data(), 594, 594, 594};
+  const Grid flatGrid{};
+  const auto filledByDraw = [&](const SurfacePolygon &polygon, int width) {
+    map_surface::Rgb565Surface narrow = budgetSurface;
+    narrow.width = uint16_t(width);
+    const auto box = screenBox(polygon);
+    size_t drawn = 0;
+    assert(drawTintedFace(narrow, polygon, flatGrid, nullptr, 0, 0, box.minY,
+                          box.maxY, neverCancel, &drawn));
+    return drawn;
+  };
   BudgetFace diamond;
   diamond.polygon.count = 4;
   diamond.polygon.vertices[0] = {50, 0, 1, 0, 0};
   diamond.polygon.vertices[1] = {100, 50, 1, 1, 0};
   diamond.polygon.vertices[2] = {50, 100, 1, 1, 1};
   diamond.polygon.vertices[3] = {0, 50, 1, 0, 1};
-  assert(clippedFacePixels(diamond.polygon, 200, 200) == 5000);
-  // Clipped to a 60-pixel-wide surface: the left part of the diamond only.
-  // x in [0, 60]: 2500 for the left half plus the 10-pixel strip past the
-  // centre, 10 * (100 - 10) = 900.
-  assert(clippedFacePixels(diamond.polygon, 60, 200) == 3400);
-  // Wholly off the surface, and a degenerate sliver, cover nothing.
+  const size_t diamondFill = faceFillPixels(diamond.polygon, 200, 200);
+  assert(diamondFill == filledByDraw(diamond.polygon, 200));
+  assert(diamondFill > 4800 && diamondFill < 5200);
+  assert(faceFillPixels(diamond.polygon, 60, 200) == filledByDraw(diamond.polygon, 60));
+  assert(faceFillPixels(diamond.polygon, 60, 200) < diamondFill);
+  // A bow tie: the edges cross, so a signed area cancels to nothing while the
+  // scanlines fill both triangles.
+  BudgetFace folded;
+  folded.polygon.count = 4;
+  folded.polygon.vertices[0] = {0, 0, 1, 0, 0};
+  folded.polygon.vertices[1] = {100, 100, 1, 1, 0};
+  folded.polygon.vertices[2] = {100, 0, 1, 1, 1};
+  folded.polygon.vertices[3] = {0, 100, 1, 0, 1};
+  const size_t foldedFill = faceFillPixels(folded.polygon, 200, 200);
+  assert(foldedFill == filledByDraw(folded.polygon, 200));
+  assert(foldedFill > 4800 && foldedFill < 5200);
   BudgetFace outside = square(300, 300, 10, 9);
-  assert(clippedFacePixels(outside.polygon, 200, 200) == 0);
+  assert(faceFillPixels(outside.polygon, 200, 200) == 0);
   BudgetFace sliver;
   sliver.polygon.count = 3;
   sliver.polygon.vertices[0] = {10, 10, 1, 0, 0};
   sliver.polygon.vertices[1] = {20, 20, 1, 0, 0};
   sliver.polygon.vertices[2] = {30, 30, 1, 0, 0};
-  assert(clippedFacePixels(sliver.polygon, 200, 200) == 0);
+  assert(faceFillPixels(sliver.polygon, 200, 200) == 0);
   std::vector<BudgetFace> diagonal{diamond, diamond};
-  assert(firstFaceWithinBudget(diagonal, 200, 200, 10000, admitted) == 0);
-  assert(admitted == 10000);
+  assert(firstFaceWithinBudget(diagonal, 200, 200, 2 * diamondFill, admitted) == 0);
+  assert(admitted == 2 * diamondFill);
+  // Review probe (3DT-004): every projected horizontal-camera cell near the
+  // rider at zoom 1, including folded ones, counts what it fills. The cell
+  // with relative corner heights 0, 0, -80, +10 m was counted as 3 pixels by
+  // a polygon area while filling 303.
+  {
+    map_projection::Config probeConfig;
+    probeConfig.viewportWidth = probeConfig.viewportHeight = 594;
+    probeConfig.anchorX = 297;
+    probeConfig.anchorY = 64 + map_projection::birdsEyeAnchorY(466);
+    probeConfig.horizontalHorizonY = 64 + .16 * 466;
+    probeConfig.zoom = 1;
+    probeConfig.mode = map_projection::Mode::Horizontal;
+    const map_projection::Projection probe(probeConfig);
+    const double pixelsPerMeter = .76 * map_transform::worldToScreenScale(1);
+    size_t reviewCell = 0;
+    for (int y = 0; y <= 768; y += 128)
+      for (int x = -128; x <= 128; x += 128)
+        for (int h1 = -80; h1 <= 80; h1 += 10)
+          for (int h2 = -80; h2 <= 80; h2 += 10) {
+            const int dx[] = {0, 128, 128, 0}, dy[] = {0, 0, 128, 128};
+            const int heights[] = {0, 0, h1, h2};
+            std::array<TerrainGroundVertex, 4> corners{};
+            for (int k = 0; k < 4; ++k)
+              corners[k] = {probe.groundForWorld({double(x + dx[k]), double(y + dy[k])}),
+                            heights[k] * pixelsPerMeter, float(dx[k] / 128),
+                            float(dy[k] / 128)};
+            const auto polygon = projectCell(probe, corners);
+            if (polygon.count == 0)
+              continue;
+            const size_t counted = faceFillPixels(polygon, 594, 594);
+            assert(counted == filledByDraw(polygon, 594));
+            if (x == 128 && y == 256 && h1 == -80 && h2 == 10)
+              reviewCell = counted;
+          }
+    assert(reviewCell == 303);
+  }
 
   // 3D Terrain always uses the horizontal camera; every saved perspective is
   // kept for when 3D Terrain is turned off again.

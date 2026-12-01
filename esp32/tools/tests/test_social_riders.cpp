@@ -3,6 +3,7 @@
 #include <cassert>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <vector>
 using namespace social_riders;
 static_assert(ENABLED, "Friend markers must be available in production and development firmware");
@@ -127,6 +128,20 @@ int main() {
     // Behind the camera: never placed on the map.
     placed=placeRider(projection,{origin.x,origin.y-800},233,233,true,lift);
     assert(!placed.onMap);
+    // Over a hole in the terrain (a missing DEM cell, review HT-005) there is
+    // no surface to stand on: an edge badge, not a flat point on the ground.
+    const auto hole=[](map_transform::WorldPoint,map_projection::ProjectedPoint)
+        -> std::optional<map_projection::ProjectedPoint> { return std::nullopt; };
+    placed=placeRider(projection,near,233,233,true,hole);
+    assert(!placed.onMap&&placed.point.valid&&placed.point.y==projection.projectWorld(near).y);
+    // A surface that only some points have: placed where it exists.
+    const auto partial=[&](map_transform::WorldPoint at,map_projection::ProjectedPoint point)
+        -> std::optional<map_projection::ProjectedPoint> {
+      if(at.x>origin.x) return std::nullopt;
+      point.y-=10;return point;
+    };
+    assert(placeRider(projection,near,233,233,true,partial).onMap);
+    assert(!placeRider(projection,{origin.x+50,origin.y+800},233,233,true,partial).onMap);
   }
   reset=packet(0,10,8);s.ingest(reset.data(),reset.size(),200,hash);
   assert(!s.riders[0].present&&!s.riders[0].imageReady);

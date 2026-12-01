@@ -103,57 +103,75 @@ inline ScreenBox screenBox(const SurfacePolygon &polygon) {
   return box;
 }
 
-// The face's area on the render surface: the projected polygon clipped to the
-// surface (Sutherland-Hodgman, then the shoelace formula). This is the work
-// drawTintedFace does. A bounding box overstates it about 2x and grows when
-// the map rotates, which dropped most of a diagonal view on a device.
-inline size_t clippedFacePixels(const SurfacePolygon &polygon, int width,
-                                int height) {
-  struct Point {
-    double x, y;
-  };
-  // A convex polygon gains at most one vertex per rectangle edge; a twisted
-  // projected cell can gain a few more. Extra vertices are dropped, not
-  // written out of bounds.
-  std::array<Point, 16> current{}, next{};
-  size_t count = polygon.count;
-  for (size_t i = 0; i < count; ++i)
-    current[i] = {double(polygon.vertices[i].x), double(polygon.vertices[i].y)};
-  const auto clip = [&](auto inside, auto cross) {
-    size_t out = 0;
-    for (size_t i = 0; i < count; ++i) {
-      const Point a = current[(i + count - 1) % count];
-      const Point b = current[i];
-      const bool aInside = inside(a), bInside = inside(b);
-      if (aInside != bInside && out < next.size())
-        next[out++] = cross(a, b);
-      if (bInside && out < next.size())
-        next[out++] = b;
+// One crossing of a scanline with a polygon edge. Texture coordinates are
+// pre-multiplied by depthScale for perspective-correct interpolation.
+struct SpanEdge {
+  float x;
+  float u;
+  float v;
+  float depthScale;
+};
+
+// Calls onSpan(y, left, right, start, end) for every pixel span a face covers:
+// rows minY + 1 through maxY on the surface, even-odd pairs of edge crossings,
+// columns [start, end) clipped to the surface. drawTintedFace shades these
+// spans and faceFillPixels counts them, so the budget always measures exactly
+// what is filled. Returns false when cancelled.
+template <typename Cancel, typename OnSpan>
+bool forEachFaceSpan(const SurfacePolygon &polygon, int width, int height,
+                     int minY, int maxY, Cancel cancelled, OnSpan onSpan) {
+  const auto &vertices = polygon.vertices;
+  const auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+  const int lastRow = std::min(height - 1, maxY);
+  for (int y = std::max(0, minY + 1); y <= lastRow; ++y) {
+    if ((y & 15) == 0 && cancelled())
+      return false;
+    std::array<SpanEdge, 5> crossings;
+    size_t count = 0;
+    for (size_t i = 0; i < polygon.count; ++i) {
+      const size_t next = (i + 1) % polygon.count;
+      const size_t lower = vertices[i].y < vertices[next].y ? i : next;
+      const size_t upper = lower == i ? next : i;
+      const auto &a = vertices[lower];
+      const auto &b = vertices[upper];
+      if (y <= a.y || y > b.y)
+        continue;
+      const float t = float(y - a.y) / (b.y - a.y);
+      const SpanEdge hit{
+          lerp(a.x, b.x, t),
+          lerp(a.u * a.depthScale, b.u * b.depthScale, t),
+          lerp(a.v * a.depthScale, b.v * b.depthScale, t),
+          lerp(a.depthScale, b.depthScale, t)};
+      size_t index = count++;
+      while (index > 0 && hit.x < crossings[index - 1].x) {
+        crossings[index] = crossings[index - 1];
+        --index;
+      }
+      crossings[index] = hit;
     }
-    current = next;
-    count = out;
-  };
-  const double right = width, bottom = height;
-  const auto atX = [](Point a, Point b, double x) {
-    return Point{x, a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)};
-  };
-  const auto atY = [](Point a, Point b, double y) {
-    return Point{a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y), y};
-  };
-  clip([](Point p) { return p.x >= 0; },
-       [&](Point a, Point b) { return atX(a, b, 0); });
-  clip([&](Point p) { return p.x <= right; },
-       [&](Point a, Point b) { return atX(a, b, right); });
-  clip([](Point p) { return p.y >= 0; },
-       [&](Point a, Point b) { return atY(a, b, 0); });
-  clip([&](Point p) { return p.y <= bottom; },
-       [&](Point a, Point b) { return atY(a, b, bottom); });
-  double twiceArea = 0;
-  for (size_t i = 0; i < count; ++i) {
-    const Point a = current[i], b = current[(i + 1) % count];
-    twiceArea += a.x * b.y - b.x * a.y;
+    for (size_t i = 0; i + 1 < count; i += 2) {
+      const int start = std::max(0, int(crossings[i].x));
+      const int end = std::min(width, int(crossings[i + 1].x));
+      if (start < end)
+        onSpan(y, crossings[i], crossings[i + 1], start, end);
+    }
   }
-  return size_t(std::fabs(twiceArea) / 2 + 0.5);
+  return true;
+}
+
+// The pixels drawTintedFace fills for a face. A polygon area cannot stand in:
+// a projected cell can fold over itself on steep relief, its signed area then
+// cancels its two lobes (3 pixels for a fold that fills 303), and a bounding
+// box overstates a plain cell about 2x and grows when the map rotates.
+inline size_t faceFillPixels(const SurfacePolygon &polygon, int width,
+                             int height) {
+  const ScreenBox box = screenBox(polygon);
+  size_t filled = 0;
+  forEachFaceSpan(polygon, width, height, box.minY, box.maxY,
+                  [] { return false; },
+                  [&](int, const SpanEdge &, const SpanEdge &, int start,
+                      int end) { filled += size_t(end - start); });
+  return filled;
 }
 
 // Keeps at most `capacity` faces whatever order cells arrive in: once full, a
@@ -175,9 +193,8 @@ bool keepNearestFace(Faces &faces, const Face &face, size_t capacity) {
 }
 
 // `faces` is sorted far to near. Returns the index of the first face to paint
-// so the nearest faces fit `budget` on-surface pixels (clippedFacePixels);
-// every face before it is farther and is left out. `pixels` receives the
-// admitted total.
+// so the nearest faces fit `budget` filled pixels (faceFillPixels); every face
+// before it is farther and is left out. `pixels` receives the admitted total.
 template <typename Faces>
 size_t firstFaceWithinBudget(const Faces &faces, int width, int height,
                              size_t budget, size_t &pixels) {
@@ -185,7 +202,7 @@ size_t firstFaceWithinBudget(const Faces &faces, int width, int height,
   size_t first = faces.size();
   while (first > 0) {
     const size_t area =
-        clippedFacePixels(faces[first - 1].polygon, width, height);
+        faceFillPixels(faces[first - 1].polygon, width, height);
     if (pixels + area > budget)
       break;
     pixels += area;
@@ -201,13 +218,6 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
                     const Grid &terrain, const ShadeGrid *fineShade,
                     int cellX, int cellY, int minY, int maxY, Cancel cancelled,
                     size_t *filledPixels = nullptr) {
-  struct Intersection {
-    float x;
-    float u;
-    float v;
-    float depthScale;
-  };
-  const auto &vertices = polygon.vertices;
   constexpr int sampleWidth = 4;
   constexpr float shadeNodesPerCell = float(STEP) / SHADE_STEP;
   const size_t southwest = cellY * SIDE + cellX;
@@ -234,57 +244,24 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
                     (tint & 31) * light / 255);
   };
 
-  const int lastRow = std::min<int>(surface.height - 1, maxY);
-  for (int y = std::max(0, minY + 1); y <= lastRow; ++y) {
-    if ((y & 15) == 0 && cancelled())
-      return false;
-    std::array<Intersection, 5> intersections;
-    size_t count = 0;
-    for (size_t i = 0; i < polygon.count; ++i) {
-      const size_t next = (i + 1) % polygon.count;
-      const size_t lower = vertices[i].y < vertices[next].y ? i : next;
-      const size_t upper = lower == i ? next : i;
-      const auto &a = vertices[lower];
-      const auto &b = vertices[upper];
-      if (y <= a.y || y > b.y)
-        continue;
-      const float t = float(y - a.y) / (b.y - a.y);
-      const Intersection hit{
-          lerp(a.x, b.x, t),
-          lerp(a.u * a.depthScale, b.u * b.depthScale, t),
-          lerp(a.v * a.depthScale, b.v * b.depthScale, t),
-          lerp(a.depthScale, b.depthScale, t)};
-      size_t index = count++;
-      while (index > 0 && hit.x < intersections[index - 1].x) {
-        intersections[index] = intersections[index - 1];
-        --index;
-      }
-      intersections[index] = hit;
-    }
-
-    // Shade the original polygon spans so adjacent lighting samples cannot
-    // open gaps in the geometry when vertices round to screen pixels.
-    uint16_t *row = surface.row(y);
-    for (size_t i = 0; i + 1 < count; i += 2) {
-      const auto &left = intersections[i];
-      const auto &right = intersections[i + 1];
-      const int start = std::max(0, int(left.x));
-      const int end = std::min<int>(surface.width, int(right.x));
-      if (start >= end)
-        continue;
-      if (filledPixels)
-        *filledPixels += size_t(end - start);
-      const float inverseWidth = 1 / (right.x - left.x);
-      for (int x = start; x < end; x += sampleWidth) {
-        const int next = std::min(x + sampleWidth, end);
-        const float t = std::clamp(((x + next) * .5f - left.x) * inverseWidth, 0.f, 1.f);
-        const float scale = lerp(left.depthScale, right.depthScale, t);
-        const float u = std::clamp(lerp(left.u, right.u, t) / scale, 0.f, 1.f);
-        const float v = std::clamp(lerp(left.v, right.v, t) / scale, 0.f, 1.f);
-        std::fill(row + x, row + next, sampleColor(u, v));
-      }
-    }
-  }
-  return true;
+  // Shade the original polygon spans so adjacent lighting samples cannot open
+  // gaps in the geometry when vertices round to screen pixels.
+  return forEachFaceSpan(
+      polygon, surface.width, surface.height, minY, maxY, cancelled,
+      [&](int y, const SpanEdge &left, const SpanEdge &right, int start,
+          int end) {
+        if (filledPixels)
+          *filledPixels += size_t(end - start);
+        uint16_t *row = surface.row(y);
+        const float inverseWidth = 1 / (right.x - left.x);
+        for (int x = start; x < end; x += sampleWidth) {
+          const int next = std::min(x + sampleWidth, end);
+          const float t = std::clamp(((x + next) * .5f - left.x) * inverseWidth, 0.f, 1.f);
+          const float scale = lerp(left.depthScale, right.depthScale, t);
+          const float u = std::clamp(lerp(left.u, right.u, t) / scale, 0.f, 1.f);
+          const float v = std::clamp(lerp(left.v, right.v, t) / scale, 0.f, 1.f);
+          std::fill(row + x, row + next, sampleColor(u, v));
+        }
+      });
 }
 } // namespace map_terrain

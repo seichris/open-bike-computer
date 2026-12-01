@@ -8,6 +8,7 @@
 #include "mapTransform.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 
@@ -95,6 +96,60 @@ size_t emitAnchored(map_transform::WorldPoint current, size_t count,
     ++emitted;
   }
   return emitted;
+}
+
+// Splits the segment a-b where it crosses the lines x = k * step and
+// y = k * step, and calls emit(from, to) for each piece in order. A route laid
+// on terrain sampled at those grid nodes can then follow the surface: raising
+// only a long segment's endpoints would draw it straight over a valley. With
+// step <= 0 the segment is emitted whole. Returns the number of pieces.
+template <typename Emit>
+size_t forEachGridPiece(map_transform::WorldPoint a, map_transform::WorldPoint b,
+                        double step, Emit emit) {
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  if (!(step > 0.0) || (dx == 0.0 && dy == 0.0)) {
+    emit(a, b);
+    return 1;
+  }
+  // Fractions along a-b of the next x and y grid line crossings.
+  const auto firstCrossing = [step](double from, double delta) {
+    if (delta == 0.0)
+      return std::numeric_limits<double>::infinity();
+    const double line = delta > 0.0 ? (std::floor(from / step) + 1.0) * step
+                                     : (std::ceil(from / step) - 1.0) * step;
+    return (line - from) / delta;
+  };
+  const double xIncrement = dx == 0.0 ? std::numeric_limits<double>::infinity()
+                                      : step / std::fabs(dx);
+  const double yIncrement = dy == 0.0 ? std::numeric_limits<double>::infinity()
+                                      : step / std::fabs(dy);
+  double nextX = firstCrossing(a.x, dx);
+  double nextY = firstCrossing(a.y, dy);
+  double previous = 0.0;
+  map_transform::WorldPoint from = a;
+  size_t pieces = 0;
+  // Cut slightly short of 1 so a crossing that lands on b does not emit an
+  // empty final piece.
+  constexpr double kEnd = 1.0 - 1e-9;
+  while (true) {
+    const double next = std::min(nextX, nextY);
+    if (!(next < kEnd))
+      break;
+    if (next > previous) {
+      const map_transform::WorldPoint to{a.x + dx * next, a.y + dy * next};
+      emit(from, to);
+      ++pieces;
+      from = to;
+      previous = next;
+    }
+    if (nextX <= next)
+      nextX += xIncrement;
+    if (nextY <= next)
+      nextY += yIncrement;
+  }
+  emit(from, b);
+  return pieces + 1;
 }
 
 } // namespace map_route_geometry

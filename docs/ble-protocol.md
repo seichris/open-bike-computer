@@ -2882,7 +2882,7 @@ bird's-eye setting; the saved setting applies again once 3D Terrain is off. It
 draws ground within 1,728 map units of the camera origin. On Map, the route
 and position overlays are suppressed. On Map+Navigation, the route, rider and
 friends are raised onto the surface and kept one terrain cell inside that
-ground; friends beyond it show as edge badges.
+ground; friends beyond it, or over a missing DEM cell, show as edge badges.
 These screens must pass separate physical performance/readability gates before
 any production enablement. Old maps without FME1 sidecars remain readable.
 
