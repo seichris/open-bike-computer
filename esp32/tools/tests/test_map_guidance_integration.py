@@ -651,8 +651,8 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         )
         probe = activate.index(
             "probeVectorMapFolderOnStorageOwner(folder, &validatedFont)")
-        switch = activate.index(
-            "switchVectorMapFolderOnStorageOwner(folder, &validatedFont)")
+        switch = activate.index("switchVectorMapFolderOnStorageOwner(")
+        self.assertIn("folder, &validatedFont, result.formatVersion)", activate[switch:])
         self.assertLess(probe, switch)
         self.assertLess(activate.index("if (result.loaded())"), switch)
         self.assertIn("map_probe_diagnostics::Code::RootSwitchFailed", activate)
