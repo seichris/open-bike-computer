@@ -2,6 +2,7 @@
 #include "../maps/src/map_projection.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 namespace social_riders {
 struct RelativeLocation {
   bool valid = false;
@@ -67,8 +68,9 @@ struct Placement {
 
 // The horizontal 3D Terrain camera draws ground only near the rider, raised to
 // the terrain surface. Place a friend on the map only inside that ground and
-// only when its heights are known (`raise` lifts the point onto the surface;
-// on flat ground it returns the point unchanged). Beyond it, or behind the
+// only where a surface is drawn: `raise` returns the point lifted onto it (on
+// flat ground, the point unchanged), or nothing over a hole in the terrain
+// such as a missing DEM cell. Beyond the ground, over a hole, or behind the
 // camera, the projected point only gives the edge-badge bearing.
 template <typename Raise>
 inline Placement placeRider(const map_projection::Projection &projection,
@@ -82,6 +84,9 @@ inline Placement placeRider(const map_projection::Projection &projection,
   if (!heightsKnown ||
       !projection.sceneContains(world, map_projection::kHorizontalOverlayInset))
     return {front, false};
-  return {raise(world, front), true};
+  const std::optional<map_projection::ProjectedPoint> raised = raise(world, front);
+  if (!raised)
+    return {front, false};
+  return {*raised, true};
 }
 }

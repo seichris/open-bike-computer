@@ -53,6 +53,10 @@ struct RoutePresentationTransform {
   map_projection::ProjectedPoint (*raiseForElevation)(
       const void *, map_transform::WorldPoint,
       map_projection::ProjectedPoint) = nullptr;
+  // Spacing of the height grid behind raiseForElevation, in world units.
+  // Segments are split at its lines so the route follows the drawn surface
+  // instead of bridging dips between distant points. 0 leaves them whole.
+  double elevationGridStep = 0.0;
 };
 
 /**
