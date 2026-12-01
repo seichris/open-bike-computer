@@ -2894,6 +2894,76 @@ in the same PR (the lock test checks both against
 [releases/2026-11-27.json](releases/2026-11-27.json)). That archive stays in
 the production root and development keeps its sidecar running, detached.
 
+### GSI against opened Copernicus alone
+
+GSI's tiles of Japan were held back on 2026-11-29 because the x6 terrain
+scan found 352 public roads with a false step on them. The scan looks only
+where a terrain source lies under opened Copernicus, so it could not say how
+the same roads read on opened Copernicus alone, which is what Japan was
+graded with instead. On 2026-12-01 two mountain boxes were built both ways
+on a laptop and compared by what the graph stores, and GSI went back into
+the list.
+
+- **Okutama**, west of Tokyo (138.90 to 139.21 E, 35.62 to 35.95 N, Kanto
+  extract of 2026-11-24), where x6 found 12 false-step roads; and
+  **Shimanto** (132.70 to 133.00 E, 33.20 to 33.50 N, Shikoku extract of
+  2026-12-01), the 0.3 degree box of Shikoku with the most, 14. Both are
+  report-only samples of [elevation-probes.json](elevation-probes.json) now.
+- Each box was graded three ways from the same roads: on the opened tiles
+  with `--all-bridges` and no crossing fix, which is what a hybrid planet
+  gives an area without a terrain source; on the GSI hybrid without the
+  crossing fix; and on the GSI hybrid through the chain
+  (`builder/rehearse.sh`, six sources). Every public, paved road that is no
+  bridge or tunnel was then traced on each graph with `/trace_attributes`.
+  An edge counts whole when one 60 m section of it is steep, as in the gate.
+
+| Public paved roads | Okutama: opened alone | GSI | GSI, crossing fix | Shimanto: opened alone | GSI | GSI, crossing fix |
+|---|---|---|---|---|---|---|
+| Roads | 1,945 | | | 5,567 | | |
+| that read 30% over 30 m on the tiles | 550 | 226 | 202 | 1,815 | 1,331 | 1,297 |
+| that store a 60 m section of 30% or more | 234 | 32 | 31 | 900 | 332 | 326 |
+| of 20% or more | 659 | 408 | 363 | 2,120 | 1,817 | 1,769 |
+| Edge length storing a section of 30% | 165.6 km, 26.8% | 27.5 km, 4.5% | 27.2 km, 4.6% | 745.8 km, 31.7% | 258.6 km, 11.0% | 250.0 km, 10.8% |
+| Edge length with a weighted grade of 10% or more | 140.4 km, 22.7% | 100.7 km, 16.3% | 92.1 km, 15.7% | 462.2 km, 19.6% | 416.2 km, 17.7% | 408.2 km, 17.7% |
+| False-step roads (terrain scan) | not counted | – | 8 | not counted | – | 14 |
+
+- **Opened Copernicus is far worse in both boxes.** No public paved road
+  has 30% over 60 m, so this needs no referee. In Okutama 215 roads store
+  30% on opened Copernicus and not on GSI, 13 the other way round; in
+  Shimanto 704 and 136.
+- **It is the terrain, not the crossing fix**: GSI without the fix already
+  stores 30% on 32 and 332 roads.
+- **GSI is not clean.** In Shimanto a tenth of the public road length still
+  stores a 30% section. The next build's terrain scan will again list some
+  350 false-step roads in Japan; against opened Copernicus that is no
+  regression.
+- **GSI's routes are longer**, each graph on its own heights, report only:
+
+  | | Okutama: opened alone | GSI | Shimanto: opened alone | GSI |
+  |---|---|---|---|---|
+  | Routes, median / longest against ungraded | 8, 0.0% / +4.2% | 8, 0.0% / +11.7% | 8, +12.0% / +30.9% | 8, +20.2% / +50.4% |
+  | 6%+ share of the routes | 72% | 67% | 78% | 79% |
+  | Hill legs that change with `use_hills` | 3 of 4 | 2 of 4 | 4 of 4 | 4 of 4 |
+  | Median climb the hill-avoiding route saves | -55 m | 474 m | 307 m | 583 m |
+  | Climb of the direct routes | 4,974 m | 6,465 m | 6,871 m | 9,379 m |
+
+  GSI reads 30 to 37% more climb on its direct routes, as other lidar models
+  do against opened Copernicus, and the profiles go further around it.
+  Whether those detours are right is not known: the legs are arbitrary
+  points across ridges, and nothing here referees the two graphs. Central
+  Tokyo's four hill legs read 117 m of climb with GSI and 59 to 65 m on
+  opened Copernicus alone, with no false step and no road that reads 30%.
+- **Not sampled:** Kyushu and the Kii peninsula, where x6 found as many
+  false steps. The opened-only graph of the first row was built with
+  `build_graph.py --sample --all-bridges` directly; the chain's opened-only
+  rehearsal, with the image's own bridge rules, gave the gate rows.
+- **To hold it back again**, give GSI's entry in
+  [elevation-sources.json](elevation-sources.json) a `heldBack` reason and
+  name five sources in `--terrain`; nothing else reads the field.
+
+The scripts and every run's gate report, terrain scan and stored grades are
+in the sessions' notes folder on Chris's Mac under `road-steps-20261201/`.
+
 ## Pull, assemble, and install on Coolify
 
 Expose the approved immutable archive and receipt through a dedicated

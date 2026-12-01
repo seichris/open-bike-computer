@@ -1835,9 +1835,10 @@ class TerrainSourceTests(unittest.TestCase):
     def test_the_checked_in_source_list_pins_its_catalog_and_its_approval(self):
         source, canada, europe, zealand, hong_kong, japan = build_elevation.load_terrain_sources(
             self.ROUTING / "elevation-sources.json", held=True)
-        # Builds leave Japan's source out: the list holds it back, and says why.
+        # The list holds no source back since 2026-12-01: builds read all six, Japan's too.
         self.assertEqual([found.id for found in build_elevation.load_terrain_sources(
-            self.ROUTING / "elevation-sources.json")], [source.id, canada.id, europe.id, zealand.id, hong_kong.id])
+            self.ROUTING / "elevation-sources.json")],
+            [source.id, canada.id, europe.id, zealand.id, hong_kong.id, japan.id])
         self.assertEqual((source.id, len(source.tiles), source.origin_object), ("usgs-3dep-13", 955, None))
         self.assertEqual(source.tile_url(-74, 40), "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/"
                                                    "historical/n41w074/USGS_13_n41w074_20260917.tif")

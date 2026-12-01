@@ -334,5 +334,33 @@
       {"name": "TF-28 northbound over the slot", "origin": [28.085410, -16.644520], "destination": [28.091347, -16.652506]},
       {"name": "TF-28 southbound over the slot", "origin": [28.091347, -16.652506], "destination": [28.085410, -16.644520]}
     ]
+  },
+  {
+    "city": "Okutama",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [138.90, 35.62, 139.21, 35.95],
+    "extract": "asia/japan/kanto",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Okutama station up the Nippara road", "origin": [35.8093, 139.0966], "destination": [35.8510, 139.0390]},
+      {"name": "Ome line valley, Kori to Okutama", "origin": [35.8157, 139.1503], "destination": [35.8093, 139.0966]},
+      {"name": "Okutama lake road, Okutama to Kosuge", "origin": [35.8093, 139.0966], "destination": [35.7590, 138.9400]},
+      {"name": "Uenohara to Kosuge over the 139", "origin": [35.6290, 139.1100], "destination": [35.7590, 138.9400]}
+    ]
+  },
+  {
+    "city": "Shimanto",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [132.70, 33.20, 132.999, 33.50],
+    "extract": "asia/japan/shikoku",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Towa to the east edge", "origin": [33.24418, 132.8064], "destination": [33.32777, 132.99228]},
+      {"name": "North-west valley to the north-east", "origin": [33.4539, 132.74545], "destination": [33.41592, 132.92965]},
+      {"name": "South to north through the middle", "origin": [33.26608, 132.88999], "destination": [33.4255, 132.96888]},
+      {"name": "South-west to the north-west corner", "origin": [33.28999, 132.82388], "destination": [33.48596, 132.72553]}
+    ]
   }
 ]
