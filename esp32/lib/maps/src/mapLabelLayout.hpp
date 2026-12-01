@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #ifdef ARDUINO
@@ -35,6 +36,7 @@ struct Placement {
 struct Bounds {
   float width = 0;
   float height = 0;
+  bool round = false;
 };
 
 struct ReservedRegion {
@@ -60,6 +62,7 @@ struct Diagnostics {
 MapLabelLayoutVector<Placement>
 place(MapLabelLayoutVector<Option> options, Bounds screen, uint8_t density,
       const MapLabelLayoutVector<ReservedRegion> &reserved = {},
-      Diagnostics *diagnostics = nullptr);
+      Diagnostics *diagnostics = nullptr,
+      const std::function<bool(const Option &)> &supportsPlacement = {});
 
 } // namespace map_label_layout

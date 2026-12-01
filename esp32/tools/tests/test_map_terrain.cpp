@@ -1,10 +1,218 @@
 #include "../../lib/gui/src/navigationContentMode.hpp"
 #include "../../lib/maps/src/mapContourLabels.hpp"
 #include "../../lib/maps/src/mapTerrain.hpp"
+#include "../../lib/maps/src/mapTerrainLines.hpp"
 #include "../../lib/maps/src/mapTerrainSurface.hpp"
 #include <cassert>
 #include <vector>
+static void checkVisibleTerrainStrokes() {
+  using namespace map_terrain;
+  constexpr int width = 128, height = 64;
+  std::array<uint16_t, width * height> pixels{}, owners{};
+  map_surface::Rgb565Surface surface{pixels.data(), width, height, width};
+  Grid grid{};
+  map_projection::Config config{};
+  config.zoom = 2; // One pixel per world unit.
+  config.anchorY = height;
+  const map_projection::Projection projection(config);
+  LineSurface lines(surface, owners.data(), projection, 0, 1);
+  const auto neverCancel = [] { return false; };
+  // The distant cell covers the image except for sky at the top and a hole
+  // at the right. A nearer ridge then overpaints its central strip.
+  const auto face = [&](int16_t left, int16_t right, int cellX) {
+    const SurfacePolygon poly{
+        {{{left, 8}, {right, 8}, {right, height}, {left, height}}}, 4};
+    const auto cell = LineSurface::cellId(0, cellX, 0);
+    lines.admit(cell, poly, grid);
+    assert(drawTintedFace(surface, poly, grid, nullptr, cellX, 0, 8, height,
+                          neverCancel, nullptr, owners.data(), cell));
+  };
+  face(0, 112, 0);
+  face(52, 80, 12);
+  const auto before = pixels;
+  int road = 1, otherRoad = 2;
+  constexpr uint16_t ink = 0xffff;
+  assert(
+      lines.segment(0, grid, {0, 32}, {128, 32}, ink, 3, &road, neverCancel));
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x) {
+      const bool visible =
+          x < 112 && (x < 52 || x >= 80) && std::abs(y - 32) <= 1;
+      const int i = y * width + x;
+      assert(pixels[i] == (visible ? ink : before[i]));
+    }
+  assert(lines.label(grid, &road, {2, 32}, {48, 32}, 24, true).valid);
+  // A candidate owned by this block may start across its western edge.
+  assert(lines.label(grid, &road, {-20, 32}, {48, 32}, 24, true).valid);
+  assert(!lines.label(grid, &road, {0, 32}, {128, 32}, 24, true).valid);
+  assert(!lines.label(grid, &otherRoad, {2, 32}, {48, 32}, 24, false).valid);
+  assert(lines.segment(0, grid, {0, 32}, {49, 32}, ink, 3, &otherRoad,
+                       neverCancel));
+  assert(!lines.label(grid, &road, {2, 32}, {48, 32}, 24, true).valid);
+  // Missing or budget-dropped cells cannot paint even at the same screen
+  // coordinates as an admitted face in another block.
+  const auto labeled = pixels;
+  assert(
+      lines.segment(1, grid, {0, 32}, {128, 32}, 123, 6, nullptr, neverCancel));
+  assert(
+      lines.segment(0, grid, {0, 60}, {128, 60}, 123, 1, nullptr, neverCancel));
+  assert(!lines.segment(0, grid, {0, 32}, {128, 32}, 123, 3, nullptr,
+                        [] { return true; }));
+  assert(pixels == labeled);
+  // At a real Mercator magnitude a clipped endpoint can round 2e-10 px
+  // behind the near plane. It still terminates the visible road piece.
+  grid.bx = -3330;
+  grid.by = 1110;
+  config.worldOrigin = {grid.bx * 4096. + 2048, grid.by * 4096. + 1300};
+  config.viewportWidth = config.viewportHeight = 594;
+  config.anchorX = 297;
+  config.anchorY = 324;
+  config.mode = map_projection::Mode::Horizontal;
+  config.horizontalHorizonY = 138.56;
+  config.rotationRad = .04;
+  const map_projection::Projection rotated(config);
+  const map_transform::WorldPoint start = config.worldOrigin;
+  const map_transform::WorldPoint end{start.x + 110, start.y + 120};
+  const auto flat = [&](auto w) { return rotated.projectWorld(w); };
+  int strokes = 0;
+  const auto count = [&](auto, auto) { ++strokes; };
+  drapeCellSegment(start, end, flat(start), flat(end), flat, count);
+  assert(strokes == 1);
+  const auto saddle = [&](auto w) {
+    const double t = (w.y - start.y) / 120;
+    return projectHeight(flat(w), 80 * t * (1 - t));
+  };
+  strokes = 0;
+  drapeCellSegment(start, end, saddle(start), saddle(end), saddle, count);
+  assert(strokes > 1 && strokes <= 16);
+  auto near = rotated.groundForWorld(
+      {config.worldOrigin.x, config.worldOrigin.y - 380});
+  auto far = rotated.groundForWorld(config.worldOrigin);
+  assert(rotated.clipSegmentToNearPlane(near, far));
+  LineSurface nearLines(surface, owners.data(), rotated, 0, 1);
+  assert(nearLines.project(grid, rotated.worldForGround(near)).valid);
+  near.forward -= .01;
+  assert(!nearLines.project(grid, rotated.worldForGround(near)).valid);
+}
+
+static void checkLongTerrainLabel() {
+  using namespace map_terrain;
+  constexpr int size = 594;
+  std::vector<uint16_t> pixels(size * size), owners(size * size);
+  map_surface::Rgb565Surface surface{pixels.data(), size, size, size};
+  Grid grid{};
+  map_projection::Config config{};
+  config.zoom = 2;
+  config.viewportWidth = config.viewportHeight = size;
+  config.anchorX = 297;
+  config.anchorY = 324;
+  config.horizontalHorizonY = 138.56;
+  config.worldOrigin = {2048, 2048};
+  config.mode = map_projection::Mode::Horizontal;
+  const map_projection::Projection camera(config);
+  LineSurface lines(surface, owners.data(), camera, 0, 1);
+  // Paint the flat cells traversed by a long street that crosses the
+  // horizontal camera's depth-scale limit behind the rider.
+  for (unsigned y = 14; y <= 18; ++y) {
+    const auto id = LineSurface::cellId(0, 16, y);
+    SurfacePolygon poly{};
+    poly.count = 4;
+    const int dx[] = {0, 1, 1, 0}, dy[] = {0, 0, 1, 1};
+    for (int i = 0; i < 4; ++i) {
+      auto ground = camera.groundForWorld(
+          {double((16 + dx[i]) * STEP), double((y + dy[i]) * STEP)});
+      ground.forward = std::max(ground.forward, camera.nearPlaneForward());
+      const auto corner = camera.projectGround(ground);
+      poly.vertices[i] = {int16_t(std::round(corner.x)),
+                          int16_t(std::round(corner.y))};
+    }
+    lines.admit(id, poly, grid);
+    assert(drawTintedFace(
+        surface, poly, grid, nullptr, 16, y, 0, size, [] { return false; },
+        nullptr, owners.data(), id));
+  }
+  // A long list of index contours behind the camera must never consume the
+  // 128 admission slots needed by a visible foreground record.
+  assert(!lines.visibleBounds(0, grid, 2100, 1700, 2200, 1800));
+  assert(lines.visibleBounds(0, grid, 2100, 2100, 2200, 2200));
+  assert(!lines.visibleBounds(0, grid, 4000, 2100, 4096, 2200));
+  const auto a = camera.worldForGround({100, -170});
+  const auto b = camera.worldForGround({100, 330});
+  int road = 1;
+  assert(lines.segment(0, grid, a, b, 0xffff, 3, &road, [] { return false; }));
+  assert(lines.label(grid, &road, a, b, 80, true).valid);
+}
+
+static void checkContinuousTerrainSeams() {
+  using namespace map_terrain;
+  constexpr int width = 128, height = 64;
+  std::vector<uint16_t> rgb(width * height), owners(width * height);
+  map_surface::Rgb565Surface surface{rgb.data(), width, height, width};
+  map_projection::Config config{};
+  config.zoom = 3;
+  config.anchorX = .9;
+  config.anchorY = 64;
+  config.worldOrigin = {3968, 0};
+  map_projection::Projection camera(config);
+  LineSurface lines(surface, owners.data(), camera, 0, 1);
+  Grid west{}, east{};
+  east.bx = 1;
+  const auto drawCell = [&](unsigned bi, Grid &grid, int cx, int x0, int x1,
+                            bool flip) {
+    SurfacePolygon poly{{{{int16_t(x0), 0},
+                          {int16_t(x1), 0},
+                          {int16_t(x1), height},
+                          {int16_t(x0), height}}},
+                        4};
+    if (flip)
+      std::reverse(poly.vertices.begin(), poly.vertices.begin() + 4);
+    const auto id = LineSurface::cellId(bi, cx, 0);
+    lines.admit(id, poly, grid);
+    assert(drawTintedFace(
+        surface, poly, grid, nullptr, cx, 0, 0, height, [] { return false; },
+        nullptr, owners.data(), id));
+  };
+  drawCell(0, west, 31, 0, 64, false);
+  drawCell(1, east, 0, 64, 128, false);
+  constexpr uint16_t ink = 0x4321;
+  const auto cancel = [] { return false; };
+  int road = 1;
+  assert(lines.segment(1, east, {4096.4, 15}, {4096.4, 100}, ink, 6, &road,
+                       cancel));
+  auto row = surface.row(32);
+  assert(std::count(row, row + width, ink) == 6);
+  // On this side the projected point is 64.7, while the rasterized shared
+  // edge truncates to 64. A one-pixel contour still has a surface.
+  assert(lines.segment(0, west, {4095.6, 15}, {4095.6, 100}, 0x1234, 1, nullptr,
+                       cancel));
+  assert(row[65] == 0x1234);
+  assert(lines.supportsLabel(64, 32, 30, 12, 0));
+  owners[32 * width + 55] = 0;
+  assert(!lines.supportsLabel(64, 32, 30, 12, 0));
+  owners[32 * width + 55] = LineSurface::cellId(0, 31, 0);
+  // A fold changes the polygon winding: the upright name and the road's
+  // shoulder must not spill onto the face on the other side.
+  drawCell(1, east, 0, 64, 128, true);
+  assert(!lines.supportsLabel(64, 32, 30, 12, 0));
+  assert(lines.segment(0, west, {4095, 15}, {4095, 100}, 0xabcd, 6, nullptr,
+                       cancel));
+  assert(row[63] == 0xabcd && row[65] != 0xabcd);
+}
+
 int main() {
+  // Dense mountain packs keep entire high-priority contours and spend the
+  // remaining segments on records that fit. A maximum-size record fits alone.
+  std::array<unsigned, 5> contours{200, 100, 50, 5, 1};
+  assert(map_terrain::retainContourRecords(contours.data(), contours.size(),
+                                           [](unsigned n) { return n; }) == 3);
+  assert(contours[0] == 200 && contours[1] == 50 && contours[2] == 5);
+  contours = {255, 1, 2, 3, 4};
+  assert(map_terrain::retainContourRecords(contours.data(), contours.size(),
+                                           [](unsigned n) { return n; }) == 1);
+
+  checkVisibleTerrainStrokes();
+  checkLongTerrainLabel();
+  checkContinuousTerrainSeams();
   using namespace map_terrain;
   // Relief must remain visible over the normal black, unfilled map background.
   const auto shadow = color({100, 0, 0}, HILLSHADE, 0);
