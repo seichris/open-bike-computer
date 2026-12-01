@@ -317,6 +317,53 @@ class CatalogTests(unittest.TestCase):
         ):
             publication_payload(non_topographic, "development")
 
+    def test_stream_reader_features_come_from_the_signed_files(self):
+        def required_features(recorded, *, terrain_profile=2):
+            job = topographic_ready_job()
+            if terrain_profile is not None:
+                job.request["target"]["terrainProfileVersion"] = terrain_profile
+            if recorded is not None:
+                job.artifact_metrics = {"streamReaderFeatures": recorded}
+            payload = publication_payload(job, "development")
+            self.assertEqual(
+                payload["features"], ["3d-buildings", "contours", "street-labels"],
+            )
+            stream = next(
+                artifact
+                for artifact in payload["artifacts"]
+                if artifact["format"] == "bike-map-stream-v1"
+            )
+            return stream["readerRequirements"]["requiredFeatures"]
+
+        shaded = ["3d-buildings", "contours", "fine-hillshade", "street-labels"]
+        unshaded = ["3d-buildings", "contours", "street-labels"]
+        # Profile 2 with terrain ships .fmh files and still requires the reader.
+        self.assertEqual(required_features(shaded), shaded)
+        # Profile 2 over an area without terrain ships no .fmh, so the app's
+        # manifest-derived requirements, and the catalog's, omit it.
+        self.assertEqual(required_features(unshaded), unshaded)
+        # Maps produced before the metric keep the request-derived declaration.
+        self.assertEqual(required_features(None), shaded)
+        self.assertEqual(required_features(None, terrain_profile=1), unshaded)
+        self.assertEqual(required_features(None, terrain_profile=None), unshaded)
+        with self.assertRaisesRegex(
+            CatalogPublicationError,
+            "reader features do not match the map descriptor",
+        ):
+            required_features(["3d-buildings", "fine-hillshade", "street-labels"])
+        for invalid in (
+            "contours",
+            ["street-labels", "contours", "3d-buildings"],
+            ["3d-buildings", "contours", "contours", "street-labels"],
+            ["3d-buildings", "Contours", "street-labels"],
+            [*unshaded, *(f"x{index:02d}" for index in range(30))],
+        ):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                CatalogPublicationError,
+                "recorded map stream reader features are invalid",
+            ):
+                required_features(invalid)
+
     def test_ready_publication_is_persisted_without_changing_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = JobStore(Path(tmp) / "jobs")

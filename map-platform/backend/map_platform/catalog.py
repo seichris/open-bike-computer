@@ -21,7 +21,7 @@ from .artifacts import (
     ArtifactRecord,
 )
 from .generation_profiles import configured_deployment_channel
-from .models import JobStatus, MapJob, utc_now_iso
+from .models import STREAM_READER_FEATURES_METRIC, JobStatus, MapJob, utc_now_iso
 
 
 CATALOG_STATES = frozenset({"pending", "finalized", "failed", "quarantined"})
@@ -218,6 +218,46 @@ def catalog_delivery_requirements(channel: str) -> dict[str, Any]:
     return values
 
 
+# Bounds the catalog applies to requiredFeatures (catalog src/validation.ts).
+READER_FEATURE_PATTERN = re.compile(r"[a-z0-9._-]{1,64}")
+MAXIMUM_READER_FEATURES = 32
+
+
+def stream_required_features(job: MapJob, features: list[str]) -> list[str]:
+    """Return the readerRequirements features of the job's map stream.
+
+    The app derives required features from the signed manifest's files and
+    rejects a catalog declaration that differs, so they come from what the
+    producer derived from that manifest, not from the request.
+    """
+    from .fine_hillshade import READER_FEATURE
+
+    metrics = job.artifact_metrics if isinstance(job.artifact_metrics, dict) else {}
+    recorded = metrics.get(STREAM_READER_FEATURES_METRIC)
+    if recorded is None:
+        # Produced before streams recorded their features. Those producers
+        # failed every terrain profile 2 map without a .fmh, so for these
+        # maps the request matches the signed files.
+        if job.request.get("target", {}).get("terrainProfileVersion") == 2:
+            return sorted([*features, READER_FEATURE])
+        return list(features)
+    if (
+        not isinstance(recorded, list)
+        or len(recorded) > MAXIMUM_READER_FEATURES
+        or any(
+            not isinstance(feature, str) or not READER_FEATURE_PATTERN.fullmatch(feature)
+            for feature in recorded
+        )
+        or recorded != sorted(set(recorded))
+    ):
+        raise CatalogPublicationError("recorded map stream reader features are invalid")
+    if set(recorded) - {READER_FEATURE} != set(features):
+        raise CatalogPublicationError(
+            "map stream reader features do not match the map descriptor"
+        )
+    return list(recorded)
+
+
 def publication_payload(job: MapJob, channel: str) -> dict[str, Any]:
     if job.status != JobStatus.READY or not job.map_id or not job.artifacts:
         raise CatalogPublicationError("only verified READY map artifacts can be published")
@@ -231,10 +271,6 @@ def publication_payload(job: MapJob, channel: str) -> dict[str, Any]:
         if job.compatibility_contract is None
         else {}
     )
-    reader_features = features
-    if job.request.get("target", {}).get("terrainProfileVersion") == 2:
-        from .fine_hillshade import READER_FEATURE
-        reader_features = sorted([*features, READER_FEATURE])
     artifact_values: list[dict[str, Any]] = []
     for artifact in job.artifacts:
         value = {
@@ -264,7 +300,7 @@ def publication_payload(job: MapJob, channel: str) -> dict[str, Any]:
                 "manifestSchemaVersion": 1,
                 "renderer": renderer,
                 "rendererFormatVersion": format_version,
-                "requiredFeatures": reader_features,
+                "requiredFeatures": stream_required_features(job, features),
             }
             value.update(delivery_requirements)
         elif artifact.format == TOPOGRAPHY_COMPANION_FORMAT:
