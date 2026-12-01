@@ -16,6 +16,7 @@ from typing import Any, Iterable
 
 SCHEMA_VERSION = 4
 SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4}
+SUPPORTED_PROFILES_BY_SCHEMA = {1: {1}, 2: {2}, 3: {3}, 4: {4, 5}}
 FORBIDDEN_KEYS = {
     "latitude",
     "longitude",
@@ -107,9 +108,8 @@ def load_trace(path: Path) -> list[dict[str, Any]]:
             raise TraceError(
                 f"{path}:{line_number}: expected schema 1 through {SCHEMA_VERSION}"
             )
-        expected_profile = schema
         if (not _is_uint(record.get("profile"), 0xFFFF)
-                or record["profile"] != expected_profile):
+                or record["profile"] not in SUPPORTED_PROFILES_BY_SCHEMA[schema]):
             raise TraceError(f"{path}:{line_number}: unsupported or missing profile")
         if record.get("lifecycle") not in LIFECYCLES:
             raise TraceError(f"{path}:{line_number}: invalid lifecycle")
