@@ -24,6 +24,7 @@ from map_platform.map_stream import (
     canonical_manifest_bytes,
     manifest_receipt,
     signed_manifest_receipt,
+    stream_reader_features,
     write_map_stream_artifact,
 )
 from map_platform.map_signing import P256MapArtifactSigner
@@ -38,6 +39,42 @@ def read_fixture() -> dict[str, str]:
 
 
 class MapStreamFormatTests(unittest.TestCase):
+    def test_reader_features_come_from_the_target_and_the_payload_files(self):
+        def manifest(target, *suffixes):
+            return {
+                "target": target,
+                "files": [{"path": f"VECTMAP/map/+000+000/0_0{suffix}"}
+                          for suffix in (".fmb", *suffixes)],
+            }
+
+        self.assertEqual(stream_reader_features(manifest({"formatVersion": 1})), ())
+        self.assertEqual(
+            stream_reader_features(manifest({"formatVersion": 3})),
+            ("3d-buildings", "street-labels"),
+        )
+        # Terrain alone adds no reader feature; each shade plane requires one.
+        self.assertEqual(
+            stream_reader_features(manifest({"formatVersion": 4}, ".fme")),
+            ("3d-buildings", "contours", "street-labels"),
+        )
+        self.assertEqual(
+            stream_reader_features(manifest({"formatVersion": 4}, ".fme", ".fmh")),
+            ("3d-buildings", "contours", "fine-hillshade", "street-labels"),
+        )
+        self.assertEqual(
+            stream_reader_features(manifest({
+                "formatVersion": 5,
+                "requestedFeatures": ["street-labels", "map-pois", "3d-buildings"],
+            })),
+            ("3d-buildings", "map-pois", "street-labels"),
+        )
+        for target in ({}, {"formatVersion": True}, {"formatVersion": 6},
+                       {"formatVersion": 5}, {"formatVersion": 5, "requestedFeatures": [1]}):
+            with self.subTest(target=target), self.assertRaises(MapStreamFormatError):
+                stream_reader_features(manifest(target))
+        with self.assertRaises(MapStreamFormatError):
+            stream_reader_features({"target": {"formatVersion": 4}, "files": [{}]})
+
     def test_target5_coverage_is_bounded_canonical_and_contains_rendered_blocks(self):
         base = {
             "schemaVersion": 1,

@@ -76,6 +76,19 @@ enum RealisticTerrainOverlayPolicy {
 }
 
 struct IPhoneMapAppearance: Equatable {
+    static let bikeLanesDefaultsKey = "iphoneMapAppearance.bikeLanes.v1"
+    static let existingInstallOnboardingKey =
+        "offlineMapOnboarding.existingInstallMigrationCompleted.v1"
+
+    // Run before ContentView records onboarding for this launch. Persist the
+    // fresh-install default too, so the next launch keeps the same choice.
+    static func initializeBikeLanesPreference(in defaults: UserDefaults) {
+        guard defaults.object(forKey: bikeLanesDefaultsKey) == nil else { return }
+        let hasPreviousLaunch = defaults.bool(forKey: existingInstallOnboardingKey)
+        let hasSavedTerrain = defaults.object(forKey: realisticElevationDefaultsKey) != nil
+        defaults.set(!hasPreviousLaunch && !hasSavedTerrain, forKey: bikeLanesDefaultsKey)
+    }
+
     static let baseStyleDefaultsKey = "iphoneMapAppearance.baseStyle.v1"
     static let realisticElevationDefaultsKey =
         "iphoneMapAppearance.realisticElevation.v1"

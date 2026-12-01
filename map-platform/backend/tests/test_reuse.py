@@ -575,6 +575,7 @@ class MapReuseTests(unittest.TestCase):
                     "buildingPreprocessing": preprocessing,
                     "buildingPhaseTimings": {"blockEncoding": 9.0},
                     "compatibilityContract": 1,
+                    "streamReaderFeatures": ["3d-buildings", "street-labels"],
                 },
                 finished=True,
             )
@@ -618,8 +619,13 @@ class MapReuseTests(unittest.TestCase):
             self.assertEqual(reloaded.build_cache_aliases, [base_keys.exact])
             self.assertEqual(reloaded.build_identity_derivation, derivation)
             self.assertEqual(reloaded.reuse_source_job_id, parent.job_id)
-            # Exact reuse keeps the source's durable map classification.
+            # Exact reuse keeps the source's durable map classification and
+            # the reader features its signed stream requires.
             self.assertEqual(reloaded.compatibility_contract, 1)
+            self.assertEqual(
+                reloaded.artifact_metrics["streamReaderFeatures"],
+                ["3d-buildings", "street-labels"],
+            )
             self.assertEqual(
                 reloaded.artifact_metrics["sourceArtifactMetrics"][
                     "buildingPreprocessing"

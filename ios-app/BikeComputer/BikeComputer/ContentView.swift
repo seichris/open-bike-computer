@@ -153,7 +153,7 @@ struct ContentView: View {
     private var prefersIPhoneOnly = false
     @AppStorage("bikeComputerOnboarding.deviceIntroduction.v1")
     private var introducedDeviceTokens = ""
-    @AppStorage("offlineMapOnboarding.existingInstallMigrationCompleted.v1")
+    @AppStorage(IPhoneMapAppearance.existingInstallOnboardingKey)
     private var hasMigratedExistingInstallOnboarding = false
     @AppStorage(IPhoneMapAppearance.baseStyleDefaultsKey)
     private var iPhoneMapBaseStyleRawValue =
@@ -161,8 +161,8 @@ struct ContentView: View {
     @AppStorage(IPhoneMapAppearance.realisticElevationDefaultsKey)
     private var usesRealisticMapElevation =
         IPhoneMapAppearance.defaultValue.usesRealisticElevation
-    @AppStorage("iphoneMapAppearance.bikeLanes.v1")
-    private var showsBikeLanes = false
+    @AppStorage(IPhoneMapAppearance.bikeLanesDefaultsKey)
+    private var showsBikeLanes = true
     // Shared with the bike computer's map screens; BLEManager migrates and sends it.
     @AppStorage(FriendMarkerScale.defaultsKey)
     private var friendMarkerScale = FriendMarkerScale.normal.rawValue

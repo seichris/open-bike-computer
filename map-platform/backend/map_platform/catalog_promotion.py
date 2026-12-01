@@ -39,8 +39,10 @@ from .map_compatibility import (
     manifest_contract,
 )
 from .map_stream import (
+    MapStreamFormatError,
     canonical_stream_manifest_bytes,
     manifest_receipt,
+    stream_reader_features,
     write_map_stream_artifact,
 )
 from .pipeline import validate_final_assembly_artifact
@@ -545,10 +547,16 @@ def promote_catalog_map(
                 contract.require_publishable(profile, "production")
         except MapCompatibilityError as exc:
             raise CatalogPromotionError(str(exc)) from exc
-        reader_features = features
-        if any(entry["path"].endswith(".fmh") for entry in stream_manifest["files"]):
-            from .fine_hillshade import READER_FEATURE
-            reader_features = sorted([*features, READER_FEATURE])
+        from .fine_hillshade import READER_FEATURE
+
+        try:
+            reader_features = list(stream_reader_features(stream_manifest))
+        except MapStreamFormatError as exc:
+            raise CatalogPromotionError("promotion stream reader features are invalid") from exc
+        if set(reader_features) - {READER_FEATURE} != set(features):
+            raise CatalogPromotionError(
+                "promotion stream reader features do not match the map descriptor"
+            )
         stream_path = temporary_root / f"{map_id}.bmap"
         stream = write_map_stream_artifact(
             pack_root,

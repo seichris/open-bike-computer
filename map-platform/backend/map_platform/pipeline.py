@@ -55,6 +55,7 @@ from .map_stream import (
     canonical_stream_manifest_bytes,
     manifest_receipt,
     signed_manifest_receipt,
+    stream_reader_features,
     write_map_stream_artifact,
 )
 from .map_labels import LABEL_RENDERER_FORMAT_VERSION, renderer_format_version
@@ -140,7 +141,13 @@ from .building_identity import (
     selected_building_block_cache_identity,
     selected_building_identity,
 )
-from .models import COMPATIBILITY_CONTRACT_METRIC, JobStatus, MapJob, SourceRegion
+from .models import (
+    COMPATIBILITY_CONTRACT_METRIC,
+    STREAM_READER_FEATURES_METRIC,
+    JobStatus,
+    MapJob,
+    SourceRegion,
+)
 from .monitoring import MapMonitoringStore
 from .preview import render_boundary_preview
 from .reuse import (
@@ -5972,8 +5979,9 @@ class MapBuildPipeline:
         self._resolve_source_preview_geometry(job)
         metrics: dict[str, Any] = dict(build_metrics or {})
         # Subset builds start from their parent's metrics; this map records
-        # only the contract its own manifest declares.
+        # only the contract and reader features its own manifest declares.
         metrics.pop(COMPATIBILITY_CONTRACT_METRIC, None)
+        metrics.pop(STREAM_READER_FEATURES_METRIC, None)
         topography_receipt: dict[str, Any] | None = None
         companion_path: Path | None = None
         if request_has_contours(job.request):
@@ -6191,6 +6199,9 @@ class MapBuildPipeline:
                 "buildSha256": self.producer_build_sha256,
                 "imageDigest": self.producer_image_digest,
             }
+            # Catalog readerRequirements come from the signed files, not the
+            # request: a profile-2 map without terrain carries no .fmh.
+            reader_features = stream_reader_features(stream_manifest)
             stream_build = write_map_stream_artifact(
                 pack_root,
                 stream_manifest,
@@ -6248,6 +6259,7 @@ class MapBuildPipeline:
                     "streamPayloadBytes": stream_build.payload_bytes,
                     "streamArtifactBytes": stream_build.bytes,
                     "streamSignatureKeyId": stream_build.signature_key_id,
+                    STREAM_READER_FEATURES_METRIC: list(reader_features),
                 }
             )
             artifacts.insert(
