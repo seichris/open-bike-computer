@@ -1362,6 +1362,35 @@ class ElevationHybridTests(ElevationOpeningTests):
                                  (found, found * (1 + 2 * margin) ** 2, 0))
                 self.assertEqual(float(posts[20, 20]), 20.0 if found else 0.0)
 
+    def test_sonnys_known_defects_are_filled_from_the_posts_around_them(self):
+        import numpy as np
+
+        cell = (-17, 28)
+        # A smooth slope, as on Tenerife's south coast, with a slot 50 m deep in the box, a post beyond it on each
+        # side, and a gorge as deep across the whole cell: open at both ends, so no hole, and it stays.
+        slope = np.add.outer(np.arange(self.POSTS) * 3, np.arange(self.POSTS) * 2) + 400
+        heights = slope.astype("int16")
+        heights[11:25, 19:22] -= 50
+        heights[:, 35] -= 50
+        box = (10, 25, 18, 22)
+        with patch.dict(build_elevation.SONNY_DEFECTS, {cell: (box,)}, clear=True):
+            posts, read = build_elevation.sonny_posts(self.sonny_zip("N28W017.hgt", heights), cell)
+        dropped = (box[1] - box[0] + 1) * (box[3] - box[2] + 1)
+        self.assertEqual({key: read[key] for key in ("defectPosts", "defectFilledPosts", "holePosts", "rejectedPixels")},
+                         {"defectPosts": dropped, "defectFilledPosts": dropped, "holePosts": 0, "rejectedPixels": 0})
+        # The box takes the slope its rim spans; every post outside it, the gorge's included, is the tile's own.
+        inside = (slice(box[0], box[1] + 1), slice(box[2], box[3] + 1))
+        np.testing.assert_allclose(posts[inside], slope[inside], atol=0.01)
+        outside = np.ones(posts.shape, dtype=bool)
+        outside[inside] = False
+        np.testing.assert_array_equal(posts[outside], heights[outside])
+        self.assertEqual(float(posts[20, 35]), float(slope[20, 35] - 50))
+        # A cell without defects reads its posts as they are.
+        with patch.dict(build_elevation.SONNY_DEFECTS, {}, clear=True):
+            posts, read = build_elevation.sonny_posts(self.sonny_zip("N28W017.hgt", heights), cell)
+        self.assertEqual((read["defectPosts"], read["defectFilledPosts"]), (0, 0))
+        np.testing.assert_array_equal(posts, heights)
+
     def test_posts_filled_from_around_take_the_surface_their_rim_spans(self):
         import numpy as np
 
@@ -1864,6 +1893,19 @@ class TerrainSourceTests(unittest.TestCase):
             "source": "sonny-dtm-europe-1s-v25", "url": europe.tile_url(-10, 38), "bytes": 1914899,
             "etag": "c30fd24b6ae4a4d13b99e0891c3b034bab3d25d7c662941205cbacb74bc0c8be", "areaSha256": europe.area_sha256,
             "rejects": {"below": -10, "above": 7000, "pixelsAround": 4, "holes": SONNY_HOLES}})
+        # A cell with known defects names its boxes too: TF-28 at Valle San Lorenzo, Tenerife. Each box lies in a
+        # tile the catalog holds, inside the tile and no wider than the fill's frame.
+        self.assertEqual(europe.pin((-17, 28))["rejects"], {
+            "below": -10, "above": 7000, "pixelsAround": 4, "holes": SONNY_HOLES,
+            "defects": [[3261, 3274, 1257, 1264], [3275, 3288, 1259, 1265]]})
+        for cell, boxes in build_elevation.SONNY_DEFECTS.items():
+            self.assertIn(cell, europe.tiles)
+            for first_row, last_row, first_column, last_column in boxes:
+                with self.subTest(cell=cell, box=(first_row, first_column)):
+                    self.assertTrue(0 <= first_row <= last_row < build_elevation.POSTS
+                                    and 0 <= first_column <= last_column < build_elevation.POSTS)
+                    self.assertLessEqual(max(last_row - first_row, last_column - first_column) + 1,
+                                         build_elevation.FILL_FRAME)
         europe_area = build_elevation.load_area(europe.area, europe.area_sha256)
         self.assertEqual(europe.area.name, "sonny-europe-osm-20261127.geojson.gz")
         self.assertTrue(all(terrain_catalog.touches_area(cell, europe_area) for cell in europe.tiles))

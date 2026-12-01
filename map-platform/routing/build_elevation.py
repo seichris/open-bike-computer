@@ -148,6 +148,20 @@ SONNY_HOLE_MARGIN = 2
 SONNY_FILL_STEPS = 1000
 SONNY_HOLES = {"within": SONNY_HOLE_RADIUS, "deeper": SONNY_HOLE_DEPTH, "zeroDeeper": SONNY_ZERO_DEPTH,
                "postsAround": SONNY_HOLE_MARGIN, "fillSteps": SONNY_FILL_STEPS}
+# Defects in Sonny's tiles that no rule finds, each checked by hand: Copernicus and SRTM show no such landform there,
+# and aerial imagery shows ground that cannot lie in it. A real narrow gorge looks the same in the heights, and the
+# 30 m surface models miss most of them, so no rule tells the two apart. Each box is given by its first and last
+# post row from the cell's north edge and its first and last post column from the cell's west edge, a post beyond
+# the defect included on each side for the walls it partly lowered. Every post of a box is dropped and filled from
+# the tile's posts around it, as holes are (fill_from_around). A box is at most FILL_FRAME posts each way.
+SONNY_DEFECTS = {
+    # Valle San Lorenzo (Arona), Tenerife: a slot 40 to 60 m deep and one to three posts wide under the TF-28 for
+    # 800 m, rows 3262 to 3287 (28.0939 N down to 28.0869 N) about 16.650 W, with the houses, gardens and
+    # greenhouses beside the road standing in it. Copernicus and SRTM read the ground within 10 m of the posts
+    # around it, and within 5 m of the rows beyond the boxes. The x7 planet build of 2026-11-30 stored 68% on the
+    # TF-28, 60% on Camino la Fuente and Calle Chindia there.
+    (-17, 28): ((3261, 3274, 1257, 1264), (3275, 3288, 1259, 1265)),
+}
 # fill_from_around works on blocks of FILL_BLOCK posts with FILL_FRAME posts around them. A hole with its margin
 # is at most 2 * (SONNY_HOLE_RADIUS + SONNY_HOLE_MARGIN) - 1 posts wide, so the frame holds it and its rim.
 FILL_BLOCK = 64
@@ -504,6 +518,9 @@ class TerrainSource:
         elif self.adapter == SONNY_ADAPTER:
             rejects = {"below": SONNY_HEIGHTS[0], "above": SONNY_HEIGHTS[1], "pixelsAround": SONNY_REJECT_MARGIN,
                        "holes": SONNY_HOLES}
+            # Only a cell with known defects names them, so a box added elsewhere rebuilds that cell alone.
+            if cell in SONNY_DEFECTS:
+                rejects["defects"] = [list(box) for box in SONNY_DEFECTS[cell]]
         elif self.adapter == LINZ_ADAPTER:
             rejects = {"below": LINZ_HEIGHTS[0], "above": LINZ_HEIGHTS[1], "pixelsAround": LINZ_REJECT_MARGIN}
         elif self.adapter in KEPT_RULES:
@@ -1008,6 +1025,20 @@ def drop_holes(array, valid, holes):
     return {"holePosts": int(found.sum()), "holeDroppedPosts": int(dropped.sum()), "holeFilledPosts": filled}
 
 
+def drop_defects(array, valid, boxes, steps):
+    """Drop every post of the `boxes` (SONNY_DEFECTS), then fill them from the posts around; how many were dropped
+    and filled. A dropped post left without a height is no longer valid."""
+    import numpy as np
+
+    dropped = np.zeros(array.shape, dtype=bool)
+    for first_row, last_row, first_column, last_column in boxes:
+        dropped[first_row:last_row + 1, first_column:last_column + 1] = True
+    dropped &= valid
+    valid &= ~dropped
+    filled = fill_from_around(array, valid, dropped, steps)
+    return {"defectPosts": int(dropped.sum()), "defectFilledPosts": filled}
+
+
 def sonny_posts(data, cell):
     """A cell's posts from Sonny's zip of its HGT file, and what its posts were.
 
@@ -1015,10 +1046,11 @@ def sonny_posts(data, cell):
     big-endian int16 posts on the cell's own grid, -32768 for no data.
     Posts outside SONNY_HEIGHTS are not ground; they are dropped with the
     posts around them, and the hybrid fills them from opened Copernicus. The
-    holes of SONNY_HOLES are dropped with the posts around them too, and
-    filled from the tile's posts around them. A pit or a hole within the
-    margin of a cell's edge drops posts on one side of the edge only, so the
-    two cells can give the shared posts different heights there.
+    cell's boxes of SONNY_DEFECTS are dropped and filled from the tile's posts
+    around them; then the holes of SONNY_HOLES are dropped with the posts
+    around them, and filled the same way. A pit or a hole within the margin
+    of a cell's edge drops posts on one side of the edge only, so the two
+    cells can give the shared posts different heights there.
     """
     import numpy as np
 
@@ -1031,8 +1063,10 @@ def sonny_posts(data, cell):
     array = np.frombuffer(raw, dtype=">i2").reshape(POSTS, POSTS).astype("float32")
     valid = array != NO_DATA
     read = {"invalidPixels": int((~valid).sum()), **drop_beyond(array, valid, SONNY_HEIGHTS, SONNY_REJECT_MARGIN)}
+    defects = drop_defects(array, valid, SONNY_DEFECTS.get(cell, ()), SONNY_FILL_STEPS)
     holes = drop_holes(array, valid, SONNY_HOLES)
-    read.update(holes, rejectedPixels=read["rejectedPixels"] + holes["holeDroppedPosts"] - holes["holeFilledPosts"])
+    read.update({**defects, **holes}, rejectedPixels=read["rejectedPixels"] + defects["defectPosts"]
+                - defects["defectFilledPosts"] + holes["holeDroppedPosts"] - holes["holeFilledPosts"])
     array[~valid] = np.nan
     return array, read
 
@@ -1059,9 +1093,13 @@ def read_sonny_cell(source, cell, out):
     heights, read = sonny_posts(data, cell)
     if read["rejectedHeights"] is not None:
         low, high = read["rejectedHeights"]
-        beyond = read["rejectedPixels"] - read["holeDroppedPosts"] + read["holeFilledPosts"]
+        beyond = (read["rejectedPixels"] - read["defectPosts"] + read["defectFilledPosts"]
+                  - read["holeDroppedPosts"] + read["holeFilledPosts"])
         print(f"{hgt_name(*cell)}: dropped {beyond} posts of Sonny's tile at and around heights from {low:.0f} "
               f"to {high:.0f} m, which are not ground", flush=True)
+    if read["defectPosts"]:
+        print(f"{hgt_name(*cell)}: dropped {read['defectPosts']} posts of Sonny's tile in known defects and filled "
+              f"{read['defectFilledPosts']} from the posts around", flush=True)
     if read["holePosts"]:
         print(f"{hgt_name(*cell)}: dropped {read['holeDroppedPosts']} posts of Sonny's tile at and around "
               f"{read['holePosts']} posts in holes and filled {read['holeFilledPosts']} from the posts around",

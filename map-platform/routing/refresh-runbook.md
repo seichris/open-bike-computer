@@ -2485,10 +2485,10 @@ the app lists them in Settings. Both locks name the graph's four sources.
   Unattested route and detour requests get 401. Valhalla uses 620 MiB of
   its 2 GiB.
 
-Roll production back by restoring the `abe5e72e…` bind in the
-[production lock](../deploy/compose.yaml) and deleting its
-`MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES` line in the same PR (the
-lock test requires both). The ungraded archive stays in the production root.
+Production served this graph until 2026-11-30 (see
+[Production since 2026-11-30](#production-since-2026-11-30)); the ungraded
+archive `abe5e72e…` it could roll back to was deleted for space on
+2026-11-29.
 
 ### False steps at crossings
 
@@ -2771,6 +2771,128 @@ stored grades, gate reports and graph manifests, Pittsburgh's osmChange
 file, and the scripts that drove them, with the prototype of fix (a)
 (`prototypes/`). The extracts, the site files (1.2 GB; the scripts write
 them again in about 40 minutes) and the samples' graphs were not kept.
+
+
+### Planet build of 2026-11-30
+
+The first planet build with the `crossings` stage and the regional terrain
+models (job `x6-261116`, 2026-11-28, tools `358231ca`, all six sources) met
+the gate but was not shipped. Its terrain scan found 493 public-road ways
+with a false step: 352 in Japan, where GSI's fine ground beside roads in
+narrow valleys stands below the road, and 98 in Europe, among them Sonny's
+nodata defects (posts of 0 m and isolated deep posts; D 44 in Limousin and
+AB-5003 near Albacete stored 76%). [#966](https://github.com/seichris/open-bike-computer/pull/966)
+drops and refills Sonny's holes from the posts around them and holds GSI back
+from builds (see [elevation sources](elevation-sources.md)).
+
+The next build (job `x7-261116`, tools `e909b485`, planet 261116, opening
+radius 400 m, kept tiles of `elevation-cache-2026-11-26.json`, terrain
+`usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020`)
+ran on 2026-11-30 in 10 hours 11 minutes:
+
+- **Gate met** in every city, with Limousin and Albacete (report only)
+  exactly as on their rehearsals; qualification 17/17, 4/4, 281/298 and 5/5
+  on both archives.
+- **Graded archive** `045cb3e4d0c1eedec459b07ec3a0b8d86cdb244457c85e398629256c79e4730a`,
+  107,642,808,320 bytes. The ungraded archive was not kept.
+- **Terrain scan:** 133 public-road ways with a false step (x6: 493). By
+  source: Sonny 89 (98), 3DEP 38 (38), LINZ 4 (4), MRDEM-30 3 (3), GSI none
+  (352). Matched by where the dip lies (the crossing stage's way ids differ
+  between builds), exactly the nine targeted Sonny ways are gone, the eight
+  at posts of 0 m and AB-5003, and no new one appears. Nine of Sonny's still
+  store 40% or more, the worst TF-28 on Tenerife (68%, a hollow 56 m deep and
+  58 m wide); the scan reads them as ravines and valleys, not data defects.
+  TF-28's is a defect, a slot under the road that Copernicus, SRTM and aerial
+  imagery show is not there; the reader fills it since 2026-12-01 (see
+  [known defects](elevation-sources.md)).
+- **Times:** elevation 2 h 11 min, crossings 3 h 3 min, the ungraded build
+  4 h 13 min, the graded build 4 h 28 min, the terrain scan 29 min. Scratch
+  peaked at 1,217 GB and memory at 180 GB.
+
+The first builder for this job idled 11 hours while the map VPS's Tailscale
+SSH waited for a sign-in check; with 13 of its 24 hours left, too few for the
+build and the transfer, it was deleted and created again. When the VPS can't
+be reached, the builder's serial console still shows the chain: it carries
+the journal, so `gcloud compute instances get-serial-port-output --start=N`
+lists each `bicino-planet-*` unit as it starts, finishes or fails.
+
+#### Development since 2026-11-30
+
+- **Transfer:** x6's unserved graph was deleted for room;
+  `stage_graph.py --compress-transfer` installed
+  `/var/lib/bicino-valhalla/graphs/045cb3e4…/` after its checksum in 2 hours
+  35 minutes (about 19 MB/s). The builder was deleted with
+  `teardown.sh --delete` and its keys removed.
+- **Sidecar:** a second development Valhalla on the archive, with the same
+  image, limits and read-only mounts, passed smoke 17/17, cross-border 4/4
+  and the profile probe with no failures, and the development API's own
+  route service routed all 28 legs and the three detours through it. The
+  switch at 17:24:18Z gave it the name and alias
+  `bicino-valhalla-dev-acceptance`; the `4e8a22e5…` sidecar keeps running,
+  off the network, as `bicino-valhalla-dev-h400-261127`. The same checks
+  passed again through the live alias (the 140 km Munich–Salzburg Road leg
+  10.4 s cold, 3.7 s warm). Valhalla uses about 1 GiB of its 2 GiB.
+  Unauthenticated route and detour requests get 401.
+- **Credits:** the [development lock](../deploy/compose.development.yaml)
+  names the graph's seven sources, so answers carry twelve credit lines.
+
+Roll development back by moving the alias:
+
+```sh
+net=msvncw7r45jfrz8dbvh0yp7p
+docker network disconnect "$net" bicino-valhalla-dev-acceptance
+docker network connect --alias bicino-valhalla-dev-acceptance "$net" bicino-valhalla-dev-h400-261127
+```
+
+and set the development lock's sources back to
+`usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021`.
+
+#### Production since 2026-11-30
+
+- **Phone test on development.** Bicino Dev on the iPhone (enrolled, App
+  Attest required) replayed the Dubai saved route with a missed turn on x7,
+  with traces and connectors made again from x7: MapKit cycling
+  `MKDirectionsErrorCode` 8 → `maps-dev.8o.vc` 200 → `bicino.valhalla`
+  detour (6 steps, 384 m, "Rejoin saved route") → rejoin confirmed at
+  1,276 m → saved guidance resumed. The phone then dropped off the Mac, so
+  production shipped on the Dubai replay alone; development's detour
+  answers for Buenos Aires and Amsterdam were ready through the API. The
+  answers carry twelve credit lines (the app keeps up to 16) with the
+  OpenStreetMap provider unchanged.
+- **Remaining replays, 2026-12-01.** With the phone back, both owed
+  replays passed on x7. Buenos Aires: MapKit code 8 → `maps-dev.8o.vc` 200
+  → `bicino.valhalla` detour (6 steps, 790 m) → rejoin at 2,226 m → saved
+  guidance resumed. Amsterdam: MapKit routed all three detours (160 m,
+  415 m, 248 m, as on 2026-11-28, because the trace follows its own
+  connector) → rejoin at 505 m → resumed. The app stored all twelve credit
+  lines (longest 324 characters, under its 600-character limit), and the
+  phone's simulated location was cleared afterwards.
+- **Staging.** The archive was hard-linked into the production root (same
+  inode as development's copy, 2 links, mode 0444, manifest copied). A
+  temporary Valhalla on that exact path passed smoke 17/17 and cross-border
+  4/4.
+- **Switch.** [#969](https://github.com/seichris/open-bike-computer/pull/969)
+  (merge `47be4a78`) moved the Valhalla bind to `045cb3e4…`, listed the
+  graph's seven elevation sources and added
+  [releases/2026-11-30.json](releases/2026-11-30.json), the graph's
+  manifest. Images, worker and promotion ID were unchanged; the API image
+  `626e3637…` already knew every source. Production answered 503 for about
+  2.5 minutes (17:54:24Z to about 17:57Z).
+- **Checks on production.** The live sidecar mounts the archive read-only
+  and passed smoke 17/17, cross-border 4/4 and the profile probes (no
+  failures). Inside the API container, `api_check.py` passed 31 of 31 (28
+  legs and 3 detours; the 140 km Munich–Salzburg Road leg took 4.8 s), and
+  `create_detour` for Dubai and Buenos Aires was ready with the
+  `bicino.valhalla` provider and twelve credit lines. Unauthenticated route
+  and detour requests get 401. Valhalla uses 458 MiB of its 2 GiB.
+
+Roll production back by restoring the `4e8a22e5…` bind in the
+[production lock](../deploy/compose.yaml) and setting its
+`MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES` to
+`usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021`
+in the same PR (the lock test checks both against
+[releases/2026-11-27.json](releases/2026-11-27.json)). That archive stays in
+the production root and development keeps its sidecar running, detached.
 
 ## Pull, assemble, and install on Coolify
 
