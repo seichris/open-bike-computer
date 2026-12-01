@@ -227,9 +227,9 @@ private:
     std::optional<map_route_geometry::ScreenPosition> best;
     int nearest = radius * radius + 1;
     for (int yy = std::max(0, cy - radius);
-         yy <= std::min(color_.height - 1, cy + radius); ++yy)
+         yy <= std::min<int32_t>(color_.height - 1, cy + radius); ++yy)
       for (int xx = std::max(0, cx - radius);
-           xx <= std::min(color_.width - 1, cx + radius); ++xx) {
+           xx <= std::min<int32_t>(color_.width - 1, cx + radius); ++xx) {
         const unsigned id = owners_[size_t(yy) * color_.width + xx];
         const int distance = (xx - cx) * (xx - cx) + (yy - cy) * (yy - cy);
         if (distance < nearest && id > cellCount &&
