@@ -58,7 +58,7 @@
     "request_magic": "CAPS",
     "response_magic": "CAP2",
     "response_schema_version": 1,
-    "current_client_version": 37,
+    "current_client_version": 38,
     "features": {
       "device_sounds": {"bit": 0, "minimum_client_version": 1},
       "power_button_honk": {"bit": 1, "minimum_client_version": 1},
@@ -102,7 +102,9 @@
       "board_display_metadata": {"bit": 4, "minimum_client_version": 34},
       "position_source_metadata": {"bit": 5, "minimum_client_version": 35},
       "screen_activation_v1": {"bit": 6, "minimum_client_version": 36},
-      "route_reference_track_v1": {"bit": 7, "minimum_client_version": 37}
+      "route_reference_track_v1": {"bit": 7, "minimum_client_version": 37},
+      "fine_hillshade": {"bit": 8, "minimum_client_version": 38},
+      "navigation_terrain_3d": {"bit": 9, "minimum_client_version": 38}
     }
   },
   "screen_types": {

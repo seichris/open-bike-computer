@@ -2647,7 +2647,8 @@ final class OfflineMapManager: ObservableObject {
         createJobAndDownload(
             request: OfflineMapJobRequest
                 .customBBox(selectedMapBounds)
-                .withTopography(includeTopographyInNewMaps, terrain: bleManager.supportsTerrainExperiments),
+                .withTopography(includeTopographyInNewMaps, terrain: bleManager.supportsTerrainExperiments)
+                .withFineHillshade(bleManager.supportsFineHillshade),
             deviceSupportsMapPois: bleManager.supportsMapPois
         )
     }
@@ -2737,6 +2738,7 @@ final class OfflineMapManager: ObservableObject {
                 OfflineMapJobRequest
                     .customBBox(bounds)
                     .withTopography(includeContours, terrain: bleManager.supportsTerrainExperiments)
+                    .withFineHillshade(bleManager.supportsFineHillshade)
                     .forDevice(
                         firmwareVersion: bleManager.firmwareVersion
                     )
@@ -5213,8 +5215,11 @@ final class OfflineMapManager: ObservableObject {
             // never selected; the create endpoint remains authoritative.
             capabilities = nil
         }
+        let terrainRequest = base.target?.terrainProfileVersion == 2 &&
+            capabilities?.supportsFineHillshade != true
+            ? base.withFineHillshade(false) : base
         let request = try OfflineMapPoiRequestPolicy.request(
-            base,
+            terrainRequest,
             deviceSupportsMapPois: deviceSupportsMapPois,
             capabilities: capabilities,
             requirement: poiRequirement
@@ -8206,6 +8211,25 @@ final class OfflineMapManager: ObservableObject {
     }
 
 #if canImport(UIKit) && canImport(MapKit)
+    func load3DTerrain() async throws -> [TerrainGrid] {
+        switch topographyCompanionSelection {
+        case .none:
+            return []
+        case .unavailable:
+            throw TopographyCompanionError.receipt
+        case .ready(_, let url, let association):
+            let overlay: BicinoTopographyTileOverlay
+            if let current = topographyOverlay as? BicinoTopographyTileOverlay,
+               current.receipt == association.receipt {
+                overlay = current
+            } else {
+                overlay = try await BicinoTopographyTileOverlay.open(url: url, receipt: association.receipt)
+            }
+            guard overlay.hasTerrainFeatures else { return [] }
+            return try await overlay.terrain(near: overlay.coordinate)
+        }
+    }
+
     private func reloadTopographyOverlay() {
         topographyOverlayGeneration = UUID()
         let generation = topographyOverlayGeneration

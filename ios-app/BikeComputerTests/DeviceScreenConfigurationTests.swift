@@ -163,10 +163,12 @@ func testDeviceScreenConfigurationCodecAndValidation() {
     profile.labelDensity = 3
     profile.visibilityMask &= ~UInt32(1 << 8)
     let originalProfile = profile
-    profile.setTerrainVisibility(1 << 17)
+    profile.shows3DTerrain = true
     assert(profile.isValid(for: .map))
-    assert(!profile.isValid(for: .mapPlusNavigation), "terrain must not hide navigation overlays")
-    profile.setTerrainVisibility(0)
+    assert(profile.isValid(for: .mapPlusNavigation), "navigation accepts 3D terrain")
+    profile.visibilityMask |= 1 << 16
+    assert(!profile.isValid(for: .mapPlusNavigation), "navigation rejects other terrain styles")
+    profile.shows3DTerrain = false
     assertEqual(profile, originalProfile, "3D round trip preserves layers and labels")
     let document = DeviceScreenConfigurationDocument.legacyDefault
     guard let encoded = try? DeviceScreenConfigurationCodec.encode(document),
@@ -220,15 +222,19 @@ func testDeviceScreenConfigurationCodecAndValidation() {
         instances: [nearby]
     )
     let nearbyCapabilities = DeviceScreenConfigurationCapabilities.v1
-    for style in [TerrainMapStyle.elevationTint, .hillshade, .terrain3D] {
-        var terrain = DeviceScreenMapProfile.mapDefault
-        terrain.visibilityMask |= style.rawValue
-        let supported = terrain.supported(by: legacyCapabilities)
-        assertEqual(supported.visibilityMask & DeviceScreenMapProfile.poiVisibilityMask, 0,
-                    "terrain defaults cannot poison a legacy editor draft")
-        assertEqual(terrain.supported(by: nearbyCapabilities), terrain,
-                    "POI-qualified peers retain their visibility defaults")
-    }
+    var terrain = DeviceScreenMapProfile.mapDefault
+    terrain.visibilityMask |= 0xc000 | DeviceScreenMapProfile.contoursVisibilityMask
+    assert(!terrain.shows3DTerrain, "legacy relief styles do not imply 3D Terrain")
+    let otherLayers = terrain.visibilityMask & ~DeviceScreenMapProfile.terrainVisibilityMask
+    terrain.shows3DTerrain = true
+    assertEqual(terrain.visibilityMask, otherLayers | DeviceScreenMapProfile.terrain3DVisibilityMask,
+                "turning on 3D Terrain replaces the old relief style")
+    assertEqual(terrain.supported(by: legacyCapabilities).visibilityMask & DeviceScreenMapProfile.poiVisibilityMask, 0,
+                "the terrain default is accepted by a peer without POIs")
+    assertEqual(terrain.supported(by: nearbyCapabilities), terrain,
+                "POI-capable peers retain their visibility defaults")
+    terrain.shows3DTerrain = false
+    assertEqual(terrain.visibilityMask, otherLayers, "turning off 3D Terrain retains other map layers")
     assertEqual(
         try? DeviceScreenConfigurationCodec.decode(
             DeviceScreenConfigurationCodec.encode(
@@ -382,7 +388,7 @@ func testDeviceScreenConfigurationController() {
     }
     defer { defaults.removePersistentDomain(forName: suite) }
 
-    for style in [TerrainMapStyle.hillshade, .elevationTint, .terrain3D] {
+    do {
         var capabilities = DeviceScreenConfigurationCapabilities.v1
         capabilities.supportedScreenTypes &= ~ConfiguredDeviceScreenType.nearby.bit
         var productionDocument = DeviceScreenConfigurationDocument.legacyDefault
@@ -406,9 +412,20 @@ func testDeviceScreenConfigurationController() {
                 revision: 1, document: snapshot) {
             terrainController.receive(frame, deviceID: "terrain-legacy", generation: 1)
         }
-        try! terrainController.addTerrainScreen(style)
-        assert(terrainController.canSave,
-               "adding a terrain screen must not block the entire production draft")
+        try! terrainController.add3DTerrainScreen()
+        assertEqual(terrainController.draft?.instances.last?.name, "3D Terrain",
+                    "the terrain preset uses the rider-facing name")
+        assertEqual(terrainController.draft?.instances.last?.mapProfile?.shows3DTerrain, true,
+                    "the terrain preset enables the 3D renderer")
+        assert(terrainController.canSave, "the 3D Terrain screen is a valid Map instance")
+        try! terrainController.add3DTerrainScreen(type: .mapPlusNavigation)
+        let terrainNavigation = terrainController.draft?.instances.last
+        assertEqual(terrainNavigation?.name, "3D Terrain + Navigation", "navigation preset name")
+        assertEqual(terrainNavigation?.type, .mapPlusNavigation, "navigation preset retains its screen type")
+        assertEqual(terrainNavigation?.mapProfile?.shows3DTerrain, true, "navigation preset enables terrain")
+        assertEqual(terrainNavigation?.mapProfile?.rotationMode, DeviceScreenMapProfile.mapPlusNavigationDefault.rotationMode, "navigation preset preserves default rotation")
+        assertEqual(terrainNavigation?.mapProfile?.birdsEyeEnabled, true, "navigation preset starts in bird’s-eye view")
+        assert(terrainController.canSave, "the 3D Terrain screen is a valid navigation instance")
         terrainController.disconnect(deviceID: "terrain-legacy", generation: 1)
     }
 

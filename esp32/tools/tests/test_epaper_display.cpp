@@ -361,7 +361,9 @@ int main() {
                  generated::DISPLAY_INACTIVITY_TIMEOUTS_FEATURE |
                  generated::TERRAIN_EXPERIMENTS_FEATURE));
   static_assert(epaper_policy::UNSUPPORTED_EXTENDED_FEATURES ==
-                generated::EXTENDED_MAP_POIS_FEATURE);
+                (generated::EXTENDED_MAP_POIS_FEATURE |
+                 (generated::EXTENDED_FINE_HILLSHADE_FEATURE |
+                  generated::EXTENDED_NAVIGATION_TERRAIN_3D_FEATURE)));
   static_assert((epaper_policy::SUPPORTED_EXTENDED_FEATURES & displayFeature) != 0);
   // Every entry point normalizes stored or written visibility the same way.
   using map_profile_protocol::VISIBILITY_CONTOURS;

@@ -16,22 +16,28 @@ from map_platform.topography_companion import write_companion, validate_companio
 class TerrainTests(unittest.TestCase):
     def test_terrain_request_requires_explicit_v4_opt_in(self):
         from map_platform.jobs import _validate_map_job_fields
-        for version, profile in ((3, 1), (4, True), (4, 2), (None, 1)):
+        for version, profile in ((3, 1), (5, 2), (4, True), (4, 3), (None, 1)):
             request = {"target": {"renderer": "esp32-fmb", "terrainProfileVersion": profile}}
             if version is not None:
                 request["target"]["rendererFormatVersion"] = version
             with self.assertRaises(ValueError):
                 _validate_map_job_fields(request)
-        request = {"target": {"renderer": "esp32-fmb", "rendererFormatVersion": 4, "terrainProfileVersion": 1}}
-        request["labels"] = {"profileVersion": 1, "preferredLanguages": ["en"], "internationalFallback": "en"}
-        _validate_map_job_fields(request)
-        self.assertEqual(request["target"]["terrainProfileVersion"], 1)
+        for profile in (1, 2):
+            request = {"target": {"renderer": "esp32-fmb", "rendererFormatVersion": 4, "terrainProfileVersion": profile}}
+            request["labels"] = {"profileVersion": 1, "preferredLanguages": ["en"], "internationalFallback": "en"}
+            _validate_map_job_fields(request)
+            self.assertEqual(request["target"]["terrainProfileVersion"], profile)
 
     def test_terrain_algorithm_participates_in_reuse(self):
+        from map_platform.fine_hillshade import ALGORITHM as SHADE_ALGORITHM
         from map_platform.topography_reuse import sample_matches_input_identity
         self.assertTrue(sample_matches_input_identity({}, {}))
         self.assertFalse(sample_matches_input_identity({"terrainAlgorithm": ALGORITHM}, {}))
         self.assertFalse(sample_matches_input_identity({"terrainAlgorithm": ALGORITHM}, {"terrainAlgorithm": "future"}))
+        coarse = {"terrainAlgorithm": ALGORITHM}
+        fine = {**coarse, "hillshadeAlgorithm": SHADE_ALGORITHM}
+        self.assertFalse(sample_matches_input_identity(coarse, fine))
+        self.assertTrue(sample_matches_input_identity(fine, fine))
 
     def test_grid_budget_is_checked_before_sampling(self):
         with self.assertRaisesRegex(ValueError, "256 block"):

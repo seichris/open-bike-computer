@@ -129,6 +129,7 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     static let contoursVisibilityMask: UInt32 = 1 << 13
     static let poiVisibilityMask: UInt32 = 0x1f << 18
     static let terrainVisibilityMask: UInt32 = 0x3c000
+    static let terrain3DVisibilityMask: UInt32 = 1 << 17
     static let allowedVisibilityMask: UInt32 =
         defaultVisibilityMask | contoursVisibilityMask | terrainVisibilityMask | poiVisibilityMask
 
@@ -176,8 +177,12 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
         return profile
     }
 
-    mutating func setTerrainVisibility(_ value: UInt32) {
-        visibilityMask = (visibilityMask & ~Self.terrainVisibilityMask) | (value & Self.terrainVisibilityMask)
+    var shows3DTerrain: Bool {
+        get { visibilityMask & Self.terrain3DVisibilityMask != 0 }
+        set {
+            visibilityMask &= ~Self.terrainVisibilityMask
+            if newValue { visibilityMask |= Self.terrain3DVisibilityMask }
+        }
     }
 
     func isValid(for type: ConfiguredDeviceScreenType) -> Bool {
@@ -197,7 +202,7 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
         case .nearby:
             return visibilityMask & Self.terrainVisibilityMask == 0 && rotationMode <= 1
         case .mapPlusNavigation:
-            return visibilityMask & Self.terrainVisibilityMask == 0 &&
+            return visibilityMask & (Self.terrainVisibilityMask & ~Self.terrain3DVisibilityMask) == 0 &&
                 birdsEyePerspective <= 4 && rotationMode <= 1
         default: return false
         }

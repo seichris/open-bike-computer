@@ -95,7 +95,7 @@ struct OfflineMapJobRequest: Encodable, Equatable {
     let clientInstallationId: String?
     let clientRequestId: String?
     let installOnDevice: Bool?
-    let target: RendererTarget?
+    private(set) var target: RendererTarget?
     let labels: LabelProfile?
 
     static var preferredLabelLanguages: [String] {
@@ -159,6 +159,13 @@ struct OfflineMapJobRequest: Encodable, Equatable {
             target: enabled ? RendererTarget(renderer: "esp32-fmb", rendererFormatVersion: 4, firmwareVersion: nil, terrainProfileVersion: terrain ? 1 : nil) : Self.targetThree,
             labels: labels ?? Self.defaultLabelProfile
         )
+    }
+
+    func withFineHillshade(_ enabled: Bool) -> Self {
+        guard target?.terrainProfileVersion != nil else { return self }
+        var request = self
+        request.target?.terrainProfileVersion = enabled ? 2 : 1
+        return request
     }
 
     func withMapPois(_ enabled: Bool) -> OfflineMapJobRequest {
@@ -1191,6 +1198,7 @@ struct OfflineMapGenerationCapabilities: Decodable, Equatable {
     let deploymentChannel: String
     let policySha256: String
     let generationProfiles: [OfflineMapGenerationProfile]
+    var supportsFineHillshade: Bool? = nil
 
     func require(rendererFormatVersion: Int) throws {
         try validate()

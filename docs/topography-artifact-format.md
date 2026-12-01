@@ -178,6 +178,29 @@ raster bounds. Sidecar bytes are included in manifest hashes, transfer totals,
 atomic installation and rollback. Readers validate exact size, coordinates,
 CRC and node semantics; absent sidecars leave legacy map behavior available.
 
+The normal topographic download requests `target.terrainProfileVersion: 2`
+when the service advertises `supportsFineHillshade` and the paired bike
+advertises `fine-hillshade` in its extended capabilities. Otherwise a
+terrain-capable client can still request profile 1. Profile 2 retains FME1
+and adds one same-basename `.fmh` file per terrain block to the signed
+device stream. Catalog artifacts declare `fine-hillshade` as a reader
+requirement. An existing terrain pack must be downloaded again with
+compatible readers and a profile-2 service to get the finer shade.
+
+FMH1 is 16,657 bytes. It uses the FME1 coordinate and CRC layout with magic
+`FMH1`, followed by a 129 × 129 array of unsigned byte samples at 32 Web
+Mercator metres, X fastest and Y south to north. The payload uses 0…254 for
+shade and 255 for no-data. It uses the same source DEM, northwest light and
+selection clipping as profile 1. The renderer uses the coarse shade where
+the fine grid has missing samples. Elevation, slope and the iPhone companion
+retain their existing FME1 representation. The underlying DEM resolution
+still bounds the available terrain detail.
+
+The bike's 3D Terrain mode projects the FME1 elevation mesh and colors
+its surface with elevation tint and hillshade. It samples FMH1 when
+present and falls back to interpolated FME1 shade elsewhere. The iPhone
+3D Terrain preview uses the elevation and shade in its FME1 companion.
+
 Experimental `.btopo` uses SQLite user/schema version 2, with style
 `contours-labels-terrain-v2`; profile version remains 1. The existing two tables
 are retained, with two additional exact tables:

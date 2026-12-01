@@ -2,6 +2,7 @@
 #include "../maps/src/mapBlockFormat.hpp"
 #include "../maps/src/mapFontAssetFormat.hpp"
 #include "../maps/src/mapNearbyCoverage.hpp"
+#include "../maps/src/mapTerrain.hpp"
 #include "../ble_navigation/map_profile_protocol.hpp"
 
 #include <algorithm>
@@ -932,7 +933,7 @@ bool safeMapPath(std::string_view path, const std::string &mapId,
   const auto extension = filename.size() >= 4
                              ? filename.substr(filename.size() - 4)
                              : std::string_view{};
-  const bool block = extension == ".fme" || extension == ".fmb" ||
+  const bool block = extension == ".fme" || extension == ".fmh" || extension == ".fmb" ||
                      extension == ".fmp";
   if (!fontAsset && !poiIndexAsset &&
       (filename.size() < 5 || !block)) {
@@ -1195,6 +1196,7 @@ bool parseMapStreamManifest(std::string_view manifestText,
   uint32_t fontAssetCount = 0;
   uint32_t poiIndexCount = 0;
   uint32_t legacyTextBlockCount = 0;
+  std::string_view secondPreviousPath;
   std::string_view previousPath;
   for (size_t fileIndex = 0; fileIndex < parsed.files.size(); fileIndex++) {
     MapStreamFileDescriptor &file = parsed.files[fileIndex];
@@ -1211,7 +1213,16 @@ bool parseMapStreamManifest(std::string_view manifestText,
     if (!safeMapPath(path, parsed.metadata.mapId, tileOffset, tileBytes,
                      filenameOffset, filenameBytes) ||
         (endsWith(path, ".fme") &&
-         (parsed.metadata.formatVersion != 4 || file.bytes != 4372)) ||
+         (parsed.metadata.formatVersion != 4 || file.bytes != map_terrain::BYTES)) ||
+        (endsWith(path, ".fmh") &&
+         (parsed.metadata.formatVersion != 4 ||
+          file.bytes != map_terrain::SHADE_BYTES ||
+          !endsWith(previousPath, ".fme") ||
+          !endsWith(secondPreviousPath, ".fmb") ||
+          previousPath.substr(0, previousPath.size() - 4) !=
+              path.substr(0, path.size() - 4) ||
+          secondPreviousPath.substr(0, secondPreviousPath.size() - 4) !=
+              path.substr(0, path.size() - 4))) ||
         file.bytes == 0 ||
         file.bytes >
             (endsWith(path, "/assets/street-labels.fma")
@@ -1235,6 +1246,7 @@ bool parseMapStreamManifest(std::string_view manifestText,
       poiIndexCount++;
     if (endsWith(path, ".fmp"))
       legacyTextBlockCount++;
+    secondPreviousPath = previousPath;
     previousPath = path;
   }
   if (((parsed.metadata.formatVersion == 2 ||

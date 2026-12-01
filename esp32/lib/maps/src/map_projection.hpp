@@ -14,7 +14,13 @@
 
 namespace map_projection {
 
-enum class Mode : uint8_t { Flat = 0, BirdsEye = 1 };
+enum class Mode : uint8_t { Flat = 0, BirdsEye = 1, Horizontal = 2 };
+
+constexpr double kHorizontalSceneRadius = 1728.0;
+// The terrain mesh draws only cells whose four corners lie in the scene
+// square, so the drawn ground is certain to cover the square shrunk by one
+// FME1 cell (map_terrain::STEP). Overlays on that ground stay inside it.
+constexpr double kHorizontalOverlayInset = 128.0;
 
 enum class BirdsEyePerspective : uint8_t {
   Gentle = 0,
@@ -22,9 +28,11 @@ enum class BirdsEyePerspective : uint8_t {
   Strong = 2,
   VeryStrong = 3,
   Maximum = 4,
+  // Internal terrain camera. Screen profiles still store values 0 through 4.
+  Horizontal = 5,
 };
 
-inline BirdsEyePerspective birdsEyePerspectiveForValue(uint8_t value) {
+inline constexpr BirdsEyePerspective birdsEyePerspectiveForValue(uint8_t value) {
   switch (value) {
   case static_cast<uint8_t>(BirdsEyePerspective::Gentle):
     return BirdsEyePerspective::Gentle;
@@ -39,6 +47,15 @@ inline BirdsEyePerspective birdsEyePerspectiveForValue(uint8_t value) {
   }
 }
 
+// 3D Terrain always renders with the horizontal camera, on Map and Map +
+// Navigation alike. The saved bird's-eye perspective (0 through 4) is kept
+// unchanged and applies again once 3D Terrain is turned off.
+constexpr uint8_t perspectiveForScreen(bool terrainHeight,
+                                       uint8_t savedPerspective) {
+  return terrainHeight ? static_cast<uint8_t>(BirdsEyePerspective::Horizontal)
+                       : savedPerspective;
+}
+
 inline double birdsEyeTopEdgeScale(BirdsEyePerspective perspective) {
   switch (perspective) {
   case BirdsEyePerspective::Gentle:
@@ -49,6 +66,7 @@ inline double birdsEyeTopEdgeScale(BirdsEyePerspective perspective) {
     return 0.36;
   case BirdsEyePerspective::Maximum:
     return 0.24;
+  case BirdsEyePerspective::Horizontal:
   case BirdsEyePerspective::Standard:
   default:
     return 0.60;
@@ -73,6 +91,7 @@ struct Config {
   // block per axis so the existing four-block cache remains sufficient.
   double maximumWorldSpan = 4095.0;
   double worldBoundsMarginPixels = 4.0;
+  double horizontalHorizonY = 0.0;
 };
 
 struct GroundPoint {
@@ -122,7 +141,9 @@ public:
     const double requestedTopScale =
         std::max(0.05, std::min(0.95, config_.topEdgeScale));
     applyTopScale(requestedTopScale);
-    if (isBirdsEye() && config_.maximumWorldSpan > 0.0) {
+    if (isHorizontal()) {
+      focalDistance_ = std::max(1.0, config_.anchorY - config_.horizontalHorizonY);
+    } else if (isBirdsEye() && config_.maximumWorldSpan > 0.0) {
       const auto worldSpanFits = [this]() {
         const auto bounds = worldBounds(config_.worldBoundsMarginPixels);
         return bounds.max.x - bounds.min.x <= config_.maximumWorldSpan &&
@@ -145,11 +166,14 @@ public:
     }
     nearPlaneForward_ =
         inverseForward(config_.viewportHeight + config_.nearPlaneMarginPixels);
+    if (isHorizontal())
+      nearPlaneForward_ = std::max(nearPlaneForward_, 1.0 - focalDistance_);
   }
 
   const Config &config() const { return config_; }
   Mode mode() const { return config_.mode; }
-  bool isBirdsEye() const { return config_.mode == Mode::BirdsEye; }
+  bool isBirdsEye() const { return config_.mode != Mode::Flat; }
+  bool isHorizontal() const { return config_.mode == Mode::Horizontal; }
   double anchorX() const { return config_.anchorX; }
   double anchorY() const { return config_.anchorY; }
   double nearPlaneForward() const { return nearPlaneForward_; }
@@ -221,7 +245,12 @@ public:
     if (!isBirdsEye()) {
       return {screenX - config_.anchorX, config_.anchorY - screenY};
     }
-    const double screenForward = config_.anchorY - screenY;
+    double screenForward = config_.anchorY - screenY;
+    if (isHorizontal()) {
+      const double far = kHorizontalSceneRadius * worldToScreenScale_;
+      screenForward = std::min(
+          screenForward, far * focalDistance_ / (focalDistance_ + far));
+    }
     const double maximumDepthScale = effectiveMaximumDepthScale();
     const double cappedScreenForward =
         focalDistance_ * (1.0 - maximumDepthScale);
@@ -261,7 +290,69 @@ public:
     return true;
   }
 
+  // The horizontal camera draws ground only inside the scene square around
+  // the frame origin (worldBounds()). `inset` shrinks that square, so overlays
+  // can stay on ground the terrain mesh is certain to cover. Other modes draw
+  // the whole viewport and accept every point.
+  bool sceneContains(map_transform::WorldPoint world, double inset = 0.0) const {
+    if (!isHorizontal())
+      return true;
+    const double radius = kHorizontalSceneRadius - inset;
+    return std::fabs(world.x - config_.worldOrigin.x) <= radius &&
+           std::fabs(world.y - config_.worldOrigin.y) <= radius;
+  }
+
+  // Liang-Barsky clip of a world segment to the same (inset) scene square.
+  // Returns false when no part of the segment lies inside it.
+  bool clipWorldSegmentToScene(map_transform::WorldPoint &start,
+                               map_transform::WorldPoint &end,
+                               double inset = 0.0) const {
+    if (!isHorizontal())
+      return true;
+    const double radius = kHorizontalSceneRadius - inset;
+    if (!(radius > 0.0))
+      return false;
+    const double dx = end.x - start.x;
+    const double dy = end.y - start.y;
+    const double offsetX = start.x - config_.worldOrigin.x;
+    const double offsetY = start.y - config_.worldOrigin.y;
+    double enter = 0.0;
+    double leave = 1.0;
+    const auto clip = [&](double direction, double distance) {
+      if (direction == 0.0)
+        return distance >= 0.0;
+      const double t = distance / direction;
+      if (direction < 0.0) {
+        if (t > leave)
+          return false;
+        enter = std::max(enter, t);
+      } else {
+        if (t < enter)
+          return false;
+        leave = std::min(leave, t);
+      }
+      return true;
+    };
+    if (!clip(-dx, offsetX + radius) || !clip(dx, radius - offsetX) ||
+        !clip(-dy, offsetY + radius) || !clip(dy, radius - offsetY))
+      return false;
+    const map_transform::WorldPoint original = start;
+    if (leave < 1.0)
+      end = {original.x + dx * leave, original.y + dy * leave};
+    if (enter > 0.0)
+      start = {original.x + dx * enter, original.y + dy * enter};
+    return true;
+  }
+
   map_transform::WorldBounds worldBounds(double strokeMarginPixels = 0.0) const {
+    // Looking parallel to the ground makes the horizon's inverse projection
+    // unbounded. Limit the scene to less than one block width per axis.
+    if (isHorizontal()) {
+      const auto origin = config_.worldOrigin;
+      const double radius = kHorizontalSceneRadius;
+      return {{origin.x - radius, origin.y - radius},
+              {origin.x + radius, origin.y + radius}};
+    }
     const double minX = -strokeMarginPixels;
     const double maxX = config_.viewportWidth + strokeMarginPixels;
     const double minY = -strokeMarginPixels;

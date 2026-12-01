@@ -320,14 +320,13 @@ class MapCompatibilityContractFileTests(unittest.TestCase):
         self.assertEqual(request_profile(request(3), contract).profile_id, "buildings-3d-v1")
         # The terrain experiment is an optional layer, so the connected bike's
         # diagnostics support never decides whether a contour map is durable.
-        for target in ({}, {"terrainProfileVersion": 1}):
+        for target in ({}, {"terrainProfileVersion": 1}, {"terrainProfileVersion": 2}):
             with self.subTest(target=target):
                 self.assertEqual(
                     request_profile(request(4, **target), contract).profile_id,
                     "topographic-contours-v1",
                 )
-        # Only terrain profile 1 is the registered optional layer.
-        for version in (2, True, "1"):
+        for version in (3, True, "1"):
             with self.subTest(terrain=version):
                 self.assertIsNone(
                     request_profile(request(4, terrainProfileVersion=version), contract)

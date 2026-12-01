@@ -266,12 +266,25 @@ void drawRouteSnapshotImpl(
   };
 
   for (size_t index = 0; index + 1 < pathCount; ++index) {
-    auto ground1 = projection.groundForWorld(path[index]);
-    auto ground2 = projection.groundForWorld(path[index + 1]);
+    // The horizontal 3D Terrain camera draws ground only near the rider. Keep
+    // the line on that ground instead of drawing it into the sky beyond it.
+    auto world1 = path[index];
+    auto world2 = path[index + 1];
+    if (!projection.clipWorldSegmentToScene(
+            world1, world2, map_projection::kHorizontalOverlayInset))
+      continue;
+    auto ground1 = projection.groundForWorld(world1);
+    auto ground2 = projection.groundForWorld(world2);
     if (!projection.clipSegmentToNearPlane(ground1, ground2))
       continue;
-    const auto projected1 = projection.projectGround(ground1);
-    const auto projected2 = projection.projectGround(ground2);
+    auto projected1 = projection.projectGround(ground1);
+    auto projected2 = projection.projectGround(ground2);
+    if (presentation && presentation->raiseForElevation) {
+      projected1 = presentation->raiseForElevation(
+          presentation->elevationContext, projection.worldForGround(ground1), projected1);
+      projected2 = presentation->raiseForElevation(
+          presentation->elevationContext, projection.worldForGround(ground2), projected2);
+    }
     if (!projected1.valid || !projected2.valid)
       continue;
     const uint8_t lineWidth = projection.scaledLineWidth(

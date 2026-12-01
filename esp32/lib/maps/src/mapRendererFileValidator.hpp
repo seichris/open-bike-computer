@@ -29,7 +29,10 @@ class StreamValidator {
 public:
   explicit StreamValidator(const std::string &path)
       : terrain_(path.size() >= 4 &&
-                 path.compare(path.size() - 4, 4, ".fme") == 0),
+                 (path.compare(path.size() - 4, 4, ".fme") == 0 ||
+                  path.compare(path.size() - 4, 4, ".fmh") == 0)),
+        terrainValidator_(path.size() >= 4 &&
+                          path.compare(path.size() - 4, 4, ".fmh") == 0),
         fontAsset_(isFontAssetPath(path)),
         poiIndex_(isPoiIndexPath(path)),
         blockValidator_((fontAsset_ || poiIndex_) ? std::string() : path) {}

@@ -5480,6 +5480,13 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
     if (map_profile_protocol::VISIBILITY_TERRAIN != 0 && clientVersion >=
         ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_MINIMUM_CLIENT_VERSION)
       featureFlags |= ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE;
+    if ((featureFlags & ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE) &&
+        clientVersion >= ride_ble_protocol_generated::EXTENDED_FINE_HILLSHADE_MINIMUM_CLIENT_VERSION)
+      extendedFeatureFlags |= ride_ble_protocol_generated::EXTENDED_FINE_HILLSHADE_FEATURE;
+    if ((featureFlags & ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE) &&
+        (featureFlags & device_capabilities_protocol::SCREEN_CONFIGURATION_FEATURE) &&
+        clientVersion >= ride_ble_protocol_generated::EXTENDED_NAVIGATION_TERRAIN_3D_MINIMUM_CLIENT_VERSION)
+      extendedFeatureFlags |= ride_ble_protocol_generated::EXTENDED_NAVIGATION_TERRAIN_3D_FEATURE;
     if (device_capabilities_protocol::supportsMapPois(
             clientVersion, map_profile_protocol::POIS_RUNTIME_ENABLED,
             (featureFlags & device_capabilities_protocol::
@@ -6770,7 +6777,7 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
   case 20:
     mapRenderSettings.mapNavigationStyle.visibilityMask =
         normalizedMapFeatureVisibilityMask((uint32_t)settingValue) &
-        ~map_profile_protocol::TERRAIN_EXPERIMENT_MASK;
+        ~map_profile_protocol::NON_NAVIGATION_TERRAIN;
     persistMapProfileSetting();
     break;
   case 21:

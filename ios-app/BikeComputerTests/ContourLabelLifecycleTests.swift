@@ -8,19 +8,6 @@ import UIKit
 @MainActor private final class ContourTestMap: MKMapView {
     var items: [MKAnnotation] = []
     var lines: [MKOverlay] = []
-    var testCenter: CLLocationCoordinate2D?
-    override var centerCoordinate: CLLocationCoordinate2D {
-        get { testCenter ?? super.centerCoordinate }
-        set { testCenter = newValue }
-    }
-    override func addOverlay(_ overlay: MKOverlay, level: MKOverlayLevel) { lines.append(overlay) }
-    override func insertOverlay(_ overlay: MKOverlay, at index: Int, level: MKOverlayLevel) {
-        lines.insert(overlay, at: index)
-    }
-    override func removeOverlays(_ overlays: [MKOverlay]) {
-        let ids = Set(overlays.map { ObjectIdentifier($0 as AnyObject) })
-        lines.removeAll { ids.contains(ObjectIdentifier($0 as AnyObject)) }
-    }
     var added = 0
     var removed = 0
     private var viewport = MKMapRect(
@@ -100,29 +87,15 @@ import UIKit
                      "moving a marker must retain unaffected labels")
         labels.clear(on: map)
         precondition(contourAnnotations(map).isEmpty)
-        var grids = try await overlay.terrain(near: overlay.coordinate(worldX: 0, worldY: 0))
-        var center: CLLocationCoordinate2D?
-        let terrainMap = BicinoTerrainMap(overlay: overlay,
-            grids: Binding(get: { grids }, set: { grids = $0 }),
-            center: Binding(get: { center }, set: { center = $0 }),
-            style: .hillshade, contours: false)
-        let coordinator = terrainMap.makeCoordinator()
-        map.lines = []
-        coordinator.applyStyle(.hillshade, contours: false, to: map)
-        let originalX = (map.overlays[0] as! TerrainReliefOverlay).cells[0].points[0].x
-        map.testCenter = overlay.coordinate(worldX: 5 * 4096, worldY: 2048)
-        coordinator.mapView(map, regionDidChangeAnimated: false)
-        for _ in 0..<100 where grids.first?.x != 5 { try await Task.sleep(for: .milliseconds(20)) }
-        precondition(grids.first?.x == 5 && center != nil, "pan must update shared terrain state")
-        let pannedX = (map.overlays[0] as! TerrainReliefOverlay).cells[0].points[0].x
-        precondition(pannedX > originalX)
-        coordinator.applyStyle(.slope, contours: false, to: map)
-        precondition((map.overlays[0] as! TerrainReliefOverlay).cells[0].points[0].x == pannedX,
-                     "style changes must use the panned grids")
-        let reopened = terrainMap.makeCoordinator()
-        reopened.applyStyle(.hillshade, contours: false, to: map)
-        precondition((map.overlays[0] as! TerrainReliefOverlay).cells[0].points[0].x == pannedX,
-                     "returning from the 3D view must retain shared grids")
+        let grids = try await overlay.terrain(near: overlay.coordinate(worldX: 0, worldY: 0))
+        let vertex = grids.first!.nodes[0]
+        let terrainColor = BicinoTerrainScene.surfaceColor(height: vertex.height, shade: vertex.shade)
+        let shadow = BicinoTerrainScene.surfaceColor(height: vertex.height, shade: 0)
+        let highElevation = BicinoTerrainScene.surfaceColor(height: 3_000, shade: vertex.shade)
+        precondition(terrainColor.y > shadow.y && terrainColor.w == 1,
+                     "the 3D preview colors the surface with the companion hillshade")
+        precondition(highElevation.x > terrainColor.x && highElevation.y < terrainColor.y,
+                     "the 3D preview also colors the surface by elevation")
         print("ContourLabelLifecycleTests passed")
     }
 

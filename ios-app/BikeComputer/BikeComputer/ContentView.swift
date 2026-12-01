@@ -74,7 +74,7 @@ private extension PresentationDetent {
 
 struct ContentView: View {
     @EnvironmentObject private var social: SocialCoordinator
-    @State private var terrainExperiment: TerrainMapStyle?
+    @State private var showsOfflineTerrain = false
     @State private var bikeLanesTileSource = BikeLanesTileSource.make()
     
     // MARK: - State
@@ -2047,13 +2047,6 @@ struct ContentView: View {
 
     private var mapLayersMenu: some View {
         Menu {
-            if let overlay = offlineMapManager.topographyOverlay as? BicinoTopographyTileOverlay, overlay.hasTerrainFeatures {
-                Section("Offline Terrain Experiments") {
-                    ForEach([TerrainMapStyle.hillshade, .elevationTint, .terrain3D]) { style in
-                        Button(style == .elevationTint ? "Tint & Slope" : style.title) { terrainExperiment = style }
-                    }
-                }
-            }
             Section("Base Map") {
                 Picker("Base Map", selection: mapBaseStyleBinding) {
                     ForEach(IPhoneMapBaseStyle.allCases) { style in
@@ -2063,11 +2056,8 @@ struct ContentView: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
-            }
-
-            Section {
                 Toggle(isOn: realisticTerrainBinding) {
-                    Label("3D Terrain", systemImage: "mountain.2.fill")
+                    Label("Realistic Elevation", systemImage: "mountain.2")
                 }
                 .disabled(pausesRealisticTerrain)
                 .accessibilityHint(
@@ -2075,7 +2065,15 @@ struct ContentView: View {
                         ? "Available after map overlays are removed."
                         : "Requests realistic ground elevation."
                 )
+            }
 
+            Section {
+                Button {
+                    showsOfflineTerrain = true
+                } label: {
+                    Label("3D Terrain", systemImage: "mountain.2.fill")
+                }
+                .accessibilityIdentifier("map-offline-terrain-3d")
                 Toggle(isOn: $offlineMapManager.topographicMapsEnabled) {
                     Label("Topographic Contours", systemImage: "mountain.2")
                 }
@@ -2115,14 +2113,12 @@ struct ContentView: View {
             mapControlIcon("map.fill")
         }
         .buttonStyle(.plain)
-        .sheet(item: $terrainExperiment) { style in
-            if let overlay = offlineMapManager.topographyOverlay as? BicinoTopographyTileOverlay {
-                BicinoTerrainExperimentView(overlay: overlay, style: style)
-            }
+        .sheet(isPresented: $showsOfflineTerrain) {
+            Bicino3DTerrainView(loadTerrain: offlineMapManager.load3DTerrain)
         }
         .accessibilityLabel("Layers")
         .accessibilityValue(
-            "\(mapAppearance.baseStyle.title), 3D Terrain \(realisticTerrainBinding.wrappedValue ? "on" : "off"), " +
+            "\(mapAppearance.baseStyle.title), Realistic Elevation \(realisticTerrainBinding.wrappedValue ? "on" : "off"), " +
             (offlineMapManager.topographicMapsEnabled
                 ? "Topographic Contours on"
                 : "Topographic Contours off") +

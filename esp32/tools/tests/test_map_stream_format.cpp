@@ -699,6 +699,29 @@ int main() {
     terrainHeader.payloadBytes--;
     assert(!parseMapStreamManifest(truncated, terrainHeader, parsedTerrain));
     assert(!installer.validateManifestText(truncated, installedTerrain).ok);
+
+    const auto descriptor = [](std::string_view extension, size_t bytes) {
+      return "{\"bytes\":" + std::to_string(bytes) +
+             ",\"path\":\"VECTMAP/map/+0000+0000/0" +
+             std::string(extension) + "\",\"sha256\":\"" +
+             std::string(64, '0') + "\"},";
+    };
+    auto fineManifest = terrainManifest;
+    fineManifest.insert(fineManifest.find("{\"bytes\":4372"),
+                        descriptor(".fmb", 1));
+    fineManifest.insert(fineManifest.find("{\"bytes\":1,\"path\":\"VECTMAP/map/assets/"),
+                        descriptor(".fmh", map_terrain::SHADE_BYTES));
+    terrainHeader.fileCount = 4;
+    terrainHeader.payloadBytes = 4374 + map_terrain::SHADE_BYTES;
+    assert(parseMapStreamManifest(fineManifest, terrainHeader, parsedTerrain));
+    assert(installer.validateManifestText(fineManifest, installedTerrain).ok);
+    auto orphan = fineManifest;
+    orphan.erase(orphan.find(descriptor(".fme", map_terrain::BYTES)),
+                 descriptor(".fme", map_terrain::BYTES).size());
+    terrainHeader.fileCount--;
+    terrainHeader.payloadBytes -= map_terrain::BYTES;
+    assert(!parseMapStreamManifest(orphan, terrainHeader, parsedTerrain));
+
     std::vector<uint8_t> terrain(map_terrain::BYTES, 0);
     std::copy_n(reinterpret_cast<const uint8_t *>("FME1"), 4, terrain.begin());
     for (size_t p = 16; p < terrain.size(); p += 4) {
