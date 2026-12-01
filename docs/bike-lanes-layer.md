@@ -1,7 +1,9 @@
 # iPhone bike lanes
 
 The Bike Lanes switch in Layers controls a transparent cycling layer. It starts
-on and remembers the rider's choice.
+on for new installs. On upgrade, Bicino keeps the previous off default when it
+finds a prior onboarding record or a saved terrain setting. A saved Bike Lanes
+choice always takes precedence.
 MapKit places it below the saved route and map labels, and above downloaded
 contours. In a pitched view, MapKit can show the cycling lines faintly through
 buildings.
