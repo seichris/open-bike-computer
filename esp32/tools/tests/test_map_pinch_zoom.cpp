@@ -363,6 +363,17 @@ int main() {
   assert(shown.x == 63 && shown.y == -31);
   shown = longDrag.move({192, -31}, shown); // release repeats the last sample
   assert(shown.x == 63 && shown.y == -31);
+  // A pinch at the viewport anchor after hitting the drag limit keeps the
+  // world point beneath both fingers even when the discrete zoom changes.
+  const auto visibleCenter = centerAfterScreenDrag(initialCenter,
+      {double(shown.x), double(shown.y)}, 3, rotation);
+  const ScreenDelta centerPinch{233.0 - gui_layout::mapScreenAnchorX(466, 466),
+                                233.0 - gui_layout::mapScreenAnchorY(466, 366)};
+  const auto zoomedCenter = focalPreservingCenter(visibleCenter, centerPinch,
+                                                   centerPinch, 3, 1, rotation);
+  assertNear(visibleCenter.x, zoomedCenter.x);
+  assertNear(visibleCenter.y, zoomedCenter.y);
+
   const auto noMargin = map_drag_preview::frontFrameCoverage(
       square, square, {233, 233}, 0, 0, 0, 1, 1, true);
   assert(noMargin.limit({170, 100}).x == 0);
@@ -375,8 +386,16 @@ int main() {
   assert(atRightEdge.limit({-20, 0}).x == -20);
   assert(atRightEdge.limit({-200, 0}).x == -128);
 
-  // A toolbar shortens the nominal viewport on both board shapes. On the
-  // round board the physically visible circle still spans the full diameter.
+  // The 2.06-inch map's 410x430 toolbar viewport is centered in a full
+  // 410x502 tile. Only 60 of the 96 vertical overscan pixels are spare.
+  const auto rectangularToolbar = map_drag_preview::frontFrameCoverage(
+      {602, 622}, {410, 502}, {301, 311}, 0, 0, 0, 1, 1, false);
+  assert(rectangularToolbar.limit({200, 200}).x == 96);
+  assert(rectangularToolbar.limit({200, 200}).y == 60);
+  assert(rectangularToolbar.limit({0, -200}).y == -60);
+
+  // Check both display shapes, odd dimensions and off-center pivots
+  // against the renderer’s independent viewport-coverage test.
   for (bool round : {false, true}) {
     for (double angle : {0.0, 0.24, -0.71, 1.3}) {
       const CanvasExtent frame{720, 680}, viewport{465, 371};

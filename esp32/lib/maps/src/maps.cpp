@@ -8106,19 +8106,29 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
     dragPresentation.baseRasterOffsetX = centerOffset.x;
     dragPresentation.baseRasterOffsetY = centerOffset.y;
   } else if (publishedMapFrame && mapTile != nullptr) {
+    // A moving GPS fix can be ahead of the displayed stable camera. Start
+    // a new pinch handoff from the frame the rider actually touched.
+    if (!continuingSettlement && map_profile_protocol::STABLE_CAMERA_ENABLED &&
+        hasVisibleProjection && visibleRenderResult.viewport.zoom == normalizedZoom) {
+      dragPresentation.baseCenter = {
+          static_cast<int32_t>(std::round(visibleRenderResult.center.x)),
+          static_cast<int32_t>(std::round(visibleRenderResult.center.y))};
+    }
     lv_obj_update_layout(Maps::canvasMap);
     lv_area_t canvas, tile;
     lv_obj_get_coords(Maps::canvasMap, &canvas);
     lv_obj_get_coords(mapTile, &tile);
     lv_point_t pivot;
     lv_image_get_pivot(Maps::canvasMap, &pivot);
-    // The map viewport is centered in the tile even when a toolbar shortens it.
-    const double centerDx = tile.x1 + lv_area_get_width(&tile) * 0.5 - (canvas.x1 + pivot.x);
-    const double centerDy = tile.y1 + lv_area_get_height(&tile) * 0.5 - (canvas.y1 + pivot.y);
+    // Toolbar buttons float above the map. Pixels outside the shorter
+    // render viewport are still visible out to the physical tile edges.
+    const auto tileWidth = static_cast<uint16_t>(lv_area_get_width(&tile));
+    const auto tileHeight = static_cast<uint16_t>(lv_area_get_height(&tile));
+    const double centerDx = tile.x1 + tileWidth * 0.5 - (canvas.x1 + pivot.x);
+    const double centerDy = tile.y1 + tileHeight * 0.5 - (canvas.y1 + pivot.y);
     dragPresentation.frontFrame = map_drag_preview::frontFrameCoverage(
         {visibleRenderResult.renderWidth, visibleRenderResult.renderHeight},
-        {visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight},
-        {pivot.x, pivot.y}, centerDx, centerDy,
+        {tileWidth, tileHeight}, {pivot.x, pivot.y}, centerDx, centerDy,
         lv_image_get_rotation(Maps::canvasMap) * map_presentation::kPi / 1800.0,
         lv_image_get_scale_x(Maps::canvasMap) / double(LV_SCALE_NONE),
         lv_image_get_scale_y(Maps::canvasMap) / double(LV_SCALE_NONE),
@@ -8345,13 +8355,15 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
                                  currentExtent.height - 1,
                                  midpointY - canvasArea.y1)));
   }
-  if (usesRollingRaster) {
-    const uint16_t containerWidth = lv_obj_get_width(mapTile);
-    const uint16_t containerHeight = lv_obj_get_height(mapTile);
-    pinchPresentation.anchorScreenX =
-        gui_layout::mapScreenAnchorX(containerWidth, Maps::mapScrWidth);
-    pinchPresentation.anchorScreenY =
-        gui_layout::mapScreenAnchorY(containerHeight, viewportHeight);
+  if (usesRollingRaster || map_profile_protocol::STABLE_CAMERA_ENABLED) {
+    // baseCenter already includes any visible drag. Its screen anchor stays
+    // in the viewport even when the front image underneath it is translated.
+    lv_area_t tile;
+    lv_obj_get_coords(mapTile, &tile);
+    pinchPresentation.anchorScreenX = tile.x1 + gui_layout::mapScreenAnchorX(
+        lv_area_get_width(&tile), Maps::mapScrWidth);
+    pinchPresentation.anchorScreenY = tile.y1 + gui_layout::mapScreenAnchorY(
+        lv_area_get_height(&tile), viewportHeight);
   } else {
     pinchPresentation.anchorScreenX =
         canvasArea.x1 + mapAnchorXForWidth(currentExtent.width);
