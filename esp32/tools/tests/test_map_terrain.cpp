@@ -1,10 +1,66 @@
 #include "../../lib/gui/src/navigationContentMode.hpp"
 #include "../../lib/maps/src/mapContourLabels.hpp"
 #include "../../lib/maps/src/mapTerrain.hpp"
+#include "../../lib/maps/src/mapTerrainLines.hpp"
 #include "../../lib/maps/src/mapTerrainSurface.hpp"
 #include <cassert>
 #include <vector>
+static void checkVisibleTerrainStrokes() {
+  using namespace map_terrain;
+  constexpr int width = 128, height = 64;
+  std::array<uint16_t, width * height> pixels{}, owners{};
+  map_surface::Rgb565Surface surface{pixels.data(), width, height, width};
+  Grid grid{};
+  map_projection::Config config{};
+  config.zoom = 2; // One pixel per world unit.
+  config.anchorY = height;
+  const map_projection::Projection projection(config);
+  LineSurface lines(surface, owners.data(), projection, 0, 1);
+  const auto neverCancel = [] { return false; };
+  // The distant cell covers the image except for sky at the top and a hole
+  // at the right. A nearer ridge then overpaints its central strip.
+  const auto face = [&](int16_t left, int16_t right, int cellX) {
+    const SurfacePolygon poly{
+        {{{left, 8}, {right, 8}, {right, height}, {left, height}}}, 4};
+    const auto cell = LineSurface::cellId(0, cellX, 0);
+    lines.admit(cell);
+    assert(drawTintedFace(surface, poly, grid, nullptr, cellX, 0, 8, height,
+                          neverCancel, nullptr, owners.data(), cell));
+  };
+  face(0, 112, 0);
+  face(52, 80, 1);
+  const auto before = pixels;
+  int road = 1, otherRoad = 2;
+  constexpr uint16_t ink = 0xffff;
+  assert(
+      lines.segment(0, grid, {0, 32}, {128, 32}, ink, 3, &road, neverCancel));
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x) {
+      const bool visible =
+          x < 112 && (x < 52 || x >= 80) && std::abs(y - 32) <= 1;
+      const int i = y * width + x;
+      assert(pixels[i] == (visible ? ink : before[i]));
+    }
+  assert(lines.label(grid, &road, {2, 32}, {48, 32}, 24, true).valid);
+  assert(!lines.label(grid, &road, {0, 32}, {128, 32}, 24, true).valid);
+  assert(!lines.label(grid, &otherRoad, {2, 32}, {48, 32}, 24, false).valid);
+  assert(lines.segment(0, grid, {0, 32}, {49, 32}, ink, 3, &otherRoad,
+                       neverCancel));
+  assert(!lines.label(grid, &road, {2, 32}, {48, 32}, 24, true).valid);
+  // Missing or budget-dropped cells cannot paint even at the same screen
+  // coordinates as an admitted face in another block.
+  const auto labeled = pixels;
+  assert(
+      lines.segment(1, grid, {0, 32}, {128, 32}, 123, 6, nullptr, neverCancel));
+  assert(
+      lines.segment(0, grid, {0, 60}, {128, 60}, 123, 1, nullptr, neverCancel));
+  assert(!lines.segment(0, grid, {0, 32}, {128, 32}, 123, 3, nullptr,
+                        [] { return true; }));
+  assert(pixels == labeled);
+}
+
 int main() {
+  checkVisibleTerrainStrokes();
   using namespace map_terrain;
   // Relief must remain visible over the normal black, unfilled map background.
   const auto shadow = color({100, 0, 0}, HILLSHADE, 0);

@@ -19,6 +19,7 @@
 #include "mapBuildingWorkspace.hpp"
 #include "mapSurface.hpp"
 #include "mapTerrainSurface.hpp"
+#include "mapTerrainLines.hpp"
 #include "mapLabelLayout.hpp"
 #include "mapLabelRasterizer.hpp"
 #include "mapLabelSelection.hpp"
@@ -2412,10 +2413,11 @@ bool Maps::drawContourLabels(
 bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                             map_surface::LabelSurface surface, uint8_t zoom,
                             double rotation, const RenderContext &context,
-                            const map_projection::Projection *projection) {
+                            const map_projection::Projection *projection,
+                            const map_terrain::LineSurface *terrain) {
   const ScreenMapRenderSettings &style = context.style;
   if (style.labelDensity == 0 || !labelFontAsset.healthy())
-    return drawContourLabels(viewPort, memCache, surface, zoom, rotation,
+    return terrain || drawContourLabels(viewPort, memCache, surface, zoom, rotation,
                              context, projection);
   const uint32_t labelStartMs = MAPIO_TIME_MS();
   const uint32_t cacheHitsBefore = labelFontAsset.cacheHits();
@@ -2434,7 +2436,18 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
   bool markerVisible = false;
   if (context.showCurrentPosition) {
     if (projection != nullptr) {
-      const auto marker = projection->projectWorld(context.presentedWorld);
+      auto marker = projection->projectWorld(context.presentedWorld);
+#if FIRMWARE_DIAGNOSTICS
+      if (terrain) {
+        for (const auto *block : memCache.blocks) {
+          if (!block || block->terrain.empty() ||
+              !block->terrain.front().drawnAt(context.presentedWorld.x, context.presentedWorld.y))
+            continue;
+          const auto raised = terrain->project(block->terrain.front(), context.presentedWorld);
+          if (raised.valid) { marker = raised; break; }
+        }
+      }
+#endif
       markerX = static_cast<float>(marker.x - context.labelGutter);
       markerY = static_cast<float>(marker.y - context.labelGutter);
       if (!marker.valid) {
@@ -2644,13 +2657,19 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
           else if (angle < -LABEL_PI * 0.5F)
             angle += LABEL_PI;
           if (projection != nullptr) {
-            const auto segment = map_camera::projectLabel(
-                *projection,
-                {double(block->offset.x) + candidate.startX,
-                 double(block->offset.y) + candidate.startY},
-                {double(block->offset.x) + candidate.endX,
-                 double(block->offset.y) + candidate.endY},
-                style.labelOrientation == 0);
+            const map_transform::WorldPoint a{double(block->offset.x) + candidate.startX,
+                                              double(block->offset.y) + candidate.startY};
+            const map_transform::WorldPoint b{double(block->offset.x) + candidate.endX,
+                                              double(block->offset.y) + candidate.endY};
+            map_camera::LabelSegment segment;
+#if FIRMWARE_DIAGNOSTICS
+            if (terrain) {
+              if (block->terrain.empty()) continue;
+              segment = terrain->label(block->terrain.front(), &road, a, b,
+                                       measuredWidth, style.labelOrientation == 0);
+            } else
+#endif
+              segment = map_camera::projectLabel(*projection, a, b, style.labelOrientation == 0);
             if (!segment.valid)
               continue;
             centerX = static_cast<float>(segment.x - context.labelGutter);
@@ -2678,7 +2697,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
   }
 
   if (options.empty())
-    return drawContourLabels(viewPort, memCache, surface, zoom, rotation,
+    return terrain || drawContourLabels(viewPort, memCache, surface, zoom, rotation,
                              context, projection);
   MapLabelLayoutVector<map_label_layout::ReservedRegion> reserved =
       poiReservedRegions;
@@ -2694,7 +2713,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
   const size_t gatheredOptions = options.size();
   map_label_layout::Diagnostics layoutDiagnostics;
   const uint32_t layoutStartMs = MAPIO_TIME_MS();
-  const bool layoutCacheHit = labelLayoutCache.valid &&
+  const bool layoutCacheHit = !terrain && labelLayoutCache.valid &&
                               labelLayoutCache.key == cacheKey;
   MapLabelLayoutVector<map_label_layout::Placement> placements;
   if (layoutCacheHit) {
@@ -2705,10 +2724,12 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
         std::move(options),
         {static_cast<float>(screenWidth), static_cast<float>(screenHeight)},
         style.labelDensity, reserved, &layoutDiagnostics);
-    labelLayoutCache.key = cacheKey;
-    labelLayoutCache.placements = placements;
-    labelLayoutCache.diagnostics = layoutDiagnostics;
-    labelLayoutCache.valid = true;
+    if (!terrain) {
+      labelLayoutCache.key = cacheKey;
+      labelLayoutCache.placements = placements;
+      labelLayoutCache.diagnostics = layoutDiagnostics;
+      labelLayoutCache.valid = true;
+    }
   }
   const uint32_t layoutMs = MAPIO_TIME_MS() - layoutStartMs;
   const uint32_t drawLabelsStartMs = MAPIO_TIME_MS();
@@ -2843,7 +2864,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
       (unsigned long)(labelFontAsset.cacheMisses() - cacheMissesBefore),
       (unsigned long)(labelFontAsset.cacheEvictions() - cacheEvictionsBefore),
       (unsigned)labelFontAsset.cachedBytes(), (unsigned)peakDecodedLabelBytes);
-  return drawContourLabels(viewPort, memCache, surface, zoom, rotation, context,
+  return terrain || drawContourLabels(viewPort, memCache, surface, zoom, rotation, context,
                            projection, placements);
 }
 
@@ -2868,8 +2889,123 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
       rotation, context);
 }
 
+#if FIRMWARE_DIAGNOSTICS
+static constexpr uint32_t kTerrainRoadMask =
+    MAP_VISIBILITY_MAJOR_ROADS | MAP_VISIBILITY_LOCAL_STREETS |
+    MAP_VISIBILITY_SERVICE_ROADS | MAP_VISIBILITY_PATHS | MAP_VISIBILITY_TRACKS;
 
+bool Maps::drawTerrainLines(ViewPort &viewPort, MemCache &memCache,
+                            uint8_t zoom, const RenderContext &context,
+                            map_terrain::LineSurface &lines, bool names,
+                            RasterDiagnostics *diagnostics) {
+  const auto draw = [&](size_t bi, const auto &points, size_t offset,
+                        size_t count, uint16_t color, uint8_t width,
+                        const void *road) {
+    const auto *block = memCache.blocks[bi];
+    const auto world = [&](const auto &p) -> map_transform::WorldPoint {
+      return {double(block->offset.x) + p.x, double(block->offset.y) + p.y};
+    };
+    for (size_t i = 1; i < count; ++i) {
+      if (!lines.segment(bi, block->terrain.front(),
+                         world(points[offset + i - 1]),
+                         world(points[offset + i]), color, width, road,
+                         shouldCancelMapRenderWork))
+        return false;
+    }
+    return true;
+  };
+  if (context.style.visibilityMask &
+      map_profile_protocol::VISIBILITY_CONTOURS) {
+    std::array<ContourCandidate, 128> admitted{};
+    size_t count = 0;
+    uint32_t candidates = 0;
+    if (!admitContours(viewPort, memCache, zoom, admitted, count, candidates))
+      return false;
+    if (diagnostics) {
+      diagnostics->candidateContours = candidates;
+      diagnostics->suppressedContours = candidates - count;
+    }
+    for (bool index : {false, true}) {
+      for (size_t i = 0; i < count; ++i) {
+        const auto &entry = admitted[i];
+        const auto *block = entry.block;
+        if (entry.index != index || block->terrain.empty())
+          continue;
+        const auto bi =
+            std::find(memCache.blocks.begin(), memCache.blocks.end(), block) -
+            memCache.blocks.begin();
+        const auto &record = block->contourData.records[entry.record];
+        if (!draw(bi, block->contourData.points, record.pointOffset,
+                  record.pointCount, index ? 0x8BCA : 0xBCF0, index ? 2 : 1,
+                  nullptr))
+          return false;
+        if (diagnostics)
+          diagnostics->renderedContourSegments += record.pointCount - 1;
+      }
+    }
+  }
+  if (!(context.style.visibilityMask & kTerrainRoadMask))
+    return true;
+  for (size_t bi = 0; bi < memCache.blocks.size(); ++bi) {
+    const auto *block = memCache.blocks[bi];
+    if (!block || !block->inView || block->terrain.empty())
+      continue;
+    auto style = context.style;
+    style.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(
+        style.visibilityMask, block->formatVersion);
+    const BBox local = viewPort.bbox - block->offset;
+    for (const auto &road : block->polylines) {
+      if (shouldCancelMapRenderWork())
+        return false;
+      const auto kind = road.typeId
+                            ? visibilityClassForTypeId(road.typeId)
+                            : legacyLineVisibilityClass(road.color, road.width);
+      if (kind != VisibilityClass::MajorRoad &&
+          kind != VisibilityClass::LocalStreet &&
+          kind != VisibilityClass::ServiceRoad &&
+          kind != VisibilityClass::Path && kind != VisibilityClass::Track)
+        continue;
+      if (!isClassVisible(kind, style) || zoom > road.maxZoom ||
+          !road.bbox.intersects(local))
+        continue;
+      const auto color = map_line_style::displayColor(
+          road.typeId, road.color, road.width, context.guidanceScreenActive);
+      const auto width = shouldBoostLineWidth(road.typeId, road.width)
+                             ? style.streetLineWidth
+                             : road.width;
+      if (!draw(bi, road.points, 0, road.points.size(), color, width,
+                names ? &road : nullptr))
+        return false;
+    }
+  }
+  return true;
+}
+#endif
 
+bool Maps::drawFrameLabels(ViewPort &viewPort, MemCache &memCache,
+                           map_surface::Rgb565Surface surface, uint8_t zoom,
+                           double rotation, const RenderContext &context,
+                           const map_projection::Projection &projection,
+                           const map_terrain::LineSurface *terrain) {
+  map_surface::LabelSurface labelSurface;
+  labelSurface.color = surface;
+  const map_projection::Projection *labelProjection =
+      terrain ? &projection : nullptr;
+  if ((terrain || map_profile_protocol::STABLE_CAMERA_ENABLED) &&
+      context.labelViewportWidth > 0 && context.labelViewportHeight > 0) {
+    // Layout and raster in the visible crop, not the overscan gutter.
+    const size_t gutter = context.labelGutter;
+    if (gutter * 2 + context.labelViewportWidth > size_t(surface.width) ||
+        gutter * 2 + context.labelViewportHeight > size_t(surface.height))
+      return false;
+    labelSurface.color.pixels += gutter * surface.stridePixels + gutter;
+    labelSurface.color.width = context.labelViewportWidth;
+    labelSurface.color.height = context.labelViewportHeight;
+    labelProjection = &projection;
+  }
+  return drawStreetLabels(viewPort, memCache, labelSurface, zoom, rotation,
+                          context, labelProjection, terrain);
+}
 
 /**
  * @brief Generate vectorized map
@@ -2915,7 +3051,7 @@ bool Maps::readVectorMap(
     struct Face {
       map_terrain::SurfacePolygon polygon;
       const MapBlock *block;
-      uint8_t x, y;
+      uint8_t x, y, blockIndex;
     };
     [[maybe_unused]] const uint32_t terrainMeshStartMs = MAPIO_TIME_MS();
     std::vector<Face, PsramAllocator<Face>> faces;
@@ -2930,9 +3066,13 @@ bool Maps::readVectorMap(
         map_transform::worldToScreenScale(zoom) *
         map_projection::mercatorScaleForLatitude(
             (std::atan(std::sinh(viewPort.center.y / 6378137.0)) * 180.0 /
-             3.141592653589793)) * .76;
-    for (const auto *block : memCache.blocks)
+             3.141592653589793)) *
+        .76;
+    bool hasTerrain = false;
+    for (size_t bi = 0; bi < memCache.blocks.size(); ++bi) {
+      const auto *block = memCache.blocks[bi];
       if (block && !block->terrain.empty()) {
+        hasTerrain |= block->inView;
         const auto &grid = block->terrain[0];
         for (int y = 0; y < int(map_terrain::SIDE) - 1; ++y)
           for (int x = 0; x < int(map_terrain::SIDE) - 1; ++x) {
@@ -2969,6 +3109,7 @@ bool Maps::readVectorMap(
                 box.minY >= surface.height)
               continue;
             face.block = block;
+            face.blockIndex = bi;
             face.x = uint8_t(x);
             face.y = uint8_t(y);
             if (!map_terrain::keepNearestFace(faces, face,
@@ -2976,6 +3117,7 @@ bool Maps::readVectorMap(
               ++capDroppedFaces;
           }
       }
+    }
     if (!faces.empty()) {
       if (projection.isHorizontal())
         surface.clear(0xb65a); // Muted sky behind the terrain silhouette.
@@ -2991,6 +3133,25 @@ bool Maps::readVectorMap(
         return false;
       const size_t firstFace = *budgeted;
       [[maybe_unused]] const uint32_t terrainDrawStartMs = MAPIO_TIME_MS();
+      static_assert(MAPBLOCKS_MAX <= map_terrain::LineSurface::maxBlocks);
+      const bool roads = style.visibilityMask & kTerrainRoadMask;
+      const bool contours =
+          style.visibilityMask & map_profile_protocol::VISIBILITY_CONTOURS;
+      const bool names =
+          roads && drawLabels && style.labelDensity && labelFontAsset.healthy();
+      std::unique_ptr<uint16_t, decltype(&free)> owners(
+          roads || contours ? static_cast<uint16_t *>(heap_caps_calloc(
+                                  size_t(surface.width) * surface.height,
+                                  sizeof(uint16_t), MALLOC_CAP_SPIRAM))
+                            : nullptr,
+          &free);
+      if ((roads || contours) && !owners) {
+        if (diagnostics)
+          diagnostics->allocationFallback = true;
+        ESP_LOGW(TAG, "Terrain line buffer unavailable; rendering relief only");
+      }
+      map_terrain::LineSurface lines(surface, owners.get(), projection,
+                                     origin.height, heightScale);
       size_t filledPixels = 0;
       for (size_t index = firstFace; index < faces.size(); ++index) {
         const auto &face = faces[index];
@@ -2998,25 +3159,49 @@ bool Maps::readVectorMap(
           return false;
         const auto box = map_terrain::screenBox(face.polygon);
         const auto &fineShade = face.block->fineShade;
+        const auto cell =
+            map_terrain::LineSurface::cellId(face.blockIndex, face.x, face.y);
+        if (owners)
+          lines.admit(cell);
         if (!map_terrain::drawTintedFace(
                 surface, face.polygon, face.block->terrain.front(),
-                fineShade.empty() ? nullptr : &fineShade.front(),
-                face.x, face.y, box.minY, box.maxY,
-                [] { return shouldCancelMapRenderWork(); }, &filledPixels))
+                fineShade.empty() ? nullptr : &fineShade.front(), face.x,
+                face.y, box.minY, box.maxY,
+                [] { return shouldCancelMapRenderWork(); }, &filledPixels,
+                owners.get(), cell))
           return false;
       }
+      [[maybe_unused]] const uint32_t lineStartMs = MAPIO_TIME_MS();
+      if (owners && !drawTerrainLines(viewPort, memCache, zoom, context, lines,
+                                      names, diagnostics))
+        return false;
+      [[maybe_unused]] const uint32_t nameStartMs = MAPIO_TIME_MS();
+      if (names && lines.hasNamedStrokes()) {
+        try {
+          if (!drawFrameLabels(viewPort, memCache, surface, zoom, rotation, context,
+                               projection, &lines))
+            return false;
+        } catch (const std::bad_alloc &) {
+          if (diagnostics) diagnostics->allocationFallback = true;
+          ESP_LOGW(TAG, "Terrain label workspace unavailable");
+        }
+      }
+      // Navigation keeps its own grids for live overlays. Release the large
+      // pixel plane before reserving that snapshot on memory-constrained maps.
+      owners.reset();
       // One line per terrain frame, for measuring the budgets on a device.
-      MAPIO_LOG("MAPIO: terrain zoom=%u surface=%ux%u faces=%u drawn=%u "
-                "capDropped=%u budgetDropped=%u areaPixels=%u filledPixels=%u "
-                "meshMs=%lu drawMs=%lu\n",
-                (unsigned)zoom, (unsigned)surface.width,
-                (unsigned)surface.height,
-                (unsigned)(faces.size() + capDroppedFaces),
-                (unsigned)(faces.size() - firstFace), (unsigned)capDroppedFaces,
-                (unsigned)firstFace, (unsigned)areaPixels,
-                (unsigned)filledPixels,
-                (unsigned long)(terrainDrawStartMs - terrainMeshStartMs),
-                (unsigned long)(MAPIO_TIME_MS() - terrainDrawStartMs));
+      MAPIO_LOG(
+          "MAPIO: terrain zoom=%u surface=%ux%u faces=%u drawn=%u "
+          "capDropped=%u budgetDropped=%u areaPixels=%u filledPixels=%u "
+          "meshMs=%lu drawMs=%lu lineMs=%lu nameMs=%lu\n",
+          (unsigned)zoom, (unsigned)surface.width, (unsigned)surface.height,
+          (unsigned)(faces.size() + capDroppedFaces),
+          (unsigned)(faces.size() - firstFace), (unsigned)capDroppedFaces,
+          (unsigned)firstFace, (unsigned)areaPixels, (unsigned)filledPixels,
+          (unsigned long)(terrainDrawStartMs - terrainMeshStartMs),
+          (unsigned long)(lineStartMs - terrainDrawStartMs),
+          (unsigned long)(nameStartMs - lineStartMs),
+          (unsigned long)(MAPIO_TIME_MS() - nameStartMs));
       if (mapNavigationActive && navigationTerrain) {
         auto terrain = std::make_shared<NavigationTerrain>();
         terrain->originHeight = origin.height;
@@ -3027,6 +3212,12 @@ bool Maps::readVectorMap(
             terrain->grids.push_back(block->terrain.front());
         *navigationTerrain = std::move(terrain);
       }
+      return true;
+    }
+    // A hole in a terrain pack has no surface for vectors. Entirely
+    // terrainless maps still use the established flat navigation fallback.
+    if (hasTerrain) {
+      surface.clear(0xb65a);
       return true;
     }
   }
@@ -4290,27 +4481,9 @@ bool Maps::readVectorMap(
       (unsigned)poiDiagnostics.acceptedCategories[4]);
 #endif
 
-  if (drawLabels) {
-    map_surface::LabelSurface labelSurface;
-    labelSurface.color = surface;
-    const map_projection::Projection *labelProjection = nullptr;
-    if (map_profile_protocol::STABLE_CAMERA_ENABLED &&
-        context.labelViewportWidth > 0 && context.labelViewportHeight > 0) {
-      // Layout and raster in the visible crop, not the overscan gutter.
-      const size_t gutter = context.labelGutter;
-      if (gutter * 2 + context.labelViewportWidth > size_t(surface.width) ||
-          gutter * 2 + context.labelViewportHeight > size_t(surface.height))
-        return false;
-      labelSurface.color.pixels += gutter * surface.stridePixels + gutter;
-      labelSurface.color.width = context.labelViewportWidth;
-      labelSurface.color.height = context.labelViewportHeight;
-      labelProjection = &projection;
-    }
-    if (!drawStreetLabels(viewPort, memCache, labelSurface, zoom, rotation,
-                          context, labelProjection)) {
-      return false;
-    }
-  }
+  if (drawLabels && !drawFrameLabels(viewPort, memCache, surface, zoom, rotation,
+                                     context, projection))
+    return false;
 
   MAPIO_LOG("MAPIO: raw-map ok=1 mode=%s clipped=%lu rejected=%lu "
             "blocks=%u totalMs=%lu\n",

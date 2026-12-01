@@ -51,6 +51,7 @@
 
 // Forward declarations
 struct MapSettings;
+namespace map_terrain { class LineSurface; }
 
 class Maps {
 public:
@@ -480,10 +481,21 @@ private:
       uint8_t zoom, double rotation, const RenderContext &context,
       const map_projection::Projection *projection,
       const MapLabelLayoutVector<map_label_layout::Placement> &streets = {});
+  bool drawFrameLabels(ViewPort &viewPort, MemCache &memCache,
+                       map_surface::Rgb565Surface surface, uint8_t zoom,
+                       double rotation, const RenderContext &context,
+                       const map_projection::Projection &projection,
+                       const map_terrain::LineSurface *terrain = nullptr);
+#if FIRMWARE_DIAGNOSTICS
+  bool drawTerrainLines(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
+                        const RenderContext &context, map_terrain::LineSurface &lines,
+                        bool names, RasterDiagnostics *diagnostics);
+#endif
   bool drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                         map_surface::LabelSurface surface, uint8_t zoom,
                         double rotation, const RenderContext &context,
-                        const map_projection::Projection *projection = nullptr);
+                        const map_projection::Projection *projection = nullptr,
+                        const map_terrain::LineSurface *terrain = nullptr);
   bool drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                         lv_obj_t *canvas, uint8_t zoom, double rotation,
                         const ScreenMapRenderSettings &style);
