@@ -21,7 +21,7 @@ was meant for, and the way to make it pass flattens real roads.
   The other seven read as one-sided steps: the road's line drops 10 to 19 m
   within 30 to 55 m and does not come back, so no straight line between
   solid ground is plausible. Of 340 implausible places on that sample's
-  public roads, 260 are such steps. GSI stays held back.
+  public roads, 260 are such steps.
 - **Making steps pass costs the hills.** Widening each step until its line
   reads 20% (`wide`) brings the scan to 3 roads, but it grades 25.5 km of
   mountain road from its ends, hides 3,470 m of climb from the graph, and
@@ -46,6 +46,16 @@ chain before that: the boxes repair the heights too, which the rule does
 not, and the rule's cost on a planet is not measured.
 
 No draft pull request was opened: the rule passes samples 2 and 4, not 1.
+
+**A second finding, which matters more: GSI is not what makes these roads
+implausible.** The same box graded with opened Copernicus alone, as Japan is
+graded today, stores a 60 m section of 30% or more on 234 public paved roads;
+with GSI it is 32. The terrain scan counted GSI's false steps and cannot
+count Copernicus's. See
+[Okutama on opened Copernicus alone](#6-okutama-on-opened-copernicus-alone).
+The hold on GSI rests on the scan's count and should be decided again on
+this measure, after one more mountain box where x6 found most of GSI's false
+steps (Shikoku or Kyushu).
 
 ## The rule
 
@@ -271,6 +281,52 @@ roads at the Armstrong Tunnel and the South 10th Street Bridge, steps of 9
 to 12 m at a tunnel's end: tunnels are counted, not fixed (the runbook's
 [What is not done](refresh-runbook.md#what-is-not-done)).
 
+### 6. Okutama on opened Copernicus alone
+
+GSI is held back because the x6 scan found 352 public roads with a false
+step on it. The scan looks only where a terrain source lies under opened
+Copernicus, so it says nothing about the tiles Japan is graded with instead.
+The same Okutama roads, 1,945 public paved ones before the crossings stage,
+were therefore graded three ways and every one traced on each graph with
+`/trace_attributes`: on the opened tiles with the hybrid planet's bridge
+rules and no crossing fix, which is what a hybrid planet gives an area
+without a terrain source; on the GSI hybrid without the crossing fix; and on
+the GSI hybrid through the chain.
+
+| Okutama, public paved roads | Opened Copernicus alone | GSI | GSI with the crossing fix |
+|---|---|---|---|
+| Roads that read 30% over 30 m on the tiles | 550 (1,065 places) | 226 (382) | 202 (340) |
+| Roads that store a 60 m section of 30% or more | 234 | 32 | 31 |
+| of 20% or more | 659 | 408 | 363 |
+| Edges storing such a section of 30%, by length | 165.6 km, 26.8% | 27.5 km, 4.5% | 27.2 km, 4.6% |
+| of 20% | 348.2 km, 56.3% | 200.7 km, 32.5% | 185.9 km, 31.6% |
+| Edges with a weighted grade of 10% or more | 140.4 km, 22.7% | 100.7 km, 16.3% | 92.1 km, 15.7% |
+| False-step roads (terrain scan) | not counted | – | 8 |
+
+- **Opened Copernicus is far worse here.** 215 roads store 30% on it and not
+  on GSI, 13 the other way round, 19 on both. A road's steepest stored
+  section is 5 points or more steeper on opened Copernicus for 656 roads and
+  on GSI for 268. No public paved road has 30% over 60 m, so this needs no
+  referee.
+- **It is the terrain, not the crossing fix:** GSI without the fix already
+  stores 30% on 32 roads. The fix takes the 20% count from 408 to 363.
+- **The gate, each on its own heights:** with GSI 8 routes, the longest
+  11.7% longer, 6%+ share 67%, two of four hill legs change with `use_hills`
+  and the hill-avoiding routes climb 474 m less at the median. On opened
+  Copernicus alone the longest is 4.2% longer, the share 72%, three legs
+  change and the hill-avoiding routes climb 55 m more at the median.
+- **Limits:** one box in Kanto. An edge counts whole when one 60 m section
+  of it is steep, as in the gate. The opened graph was built with
+  `build_graph.py --sample --all-bridges` by hand: by its code the
+  crossings stage stops when no terrain source gave a sample posts, so the
+  chain cannot rehearse it (not tried). The road counts with the crossing
+  fix are over 1,789 roads; the others lie wholly on stretches it grades
+  from their ends.
+
+The same measure would say how the graph does wherever opened Copernicus is
+all there is in the mountains. The terrain scan cannot: it has never looked
+at a road that no terrain source lies under.
+
 ## The references on every sample
 
 What each rule would take on the roads after the crossings stage, from the
@@ -323,10 +379,13 @@ and how many have a line steeper than 6%.
 - **Other step fixes.** Smoothing the terrain under the road was rejected
   for crossings on 2026-11-27 and is outside this experiment; so is a change
   to Valhalla's sampling.
-- **GSI DEM10B alone, or GSI inside cities only.** Central Tokyo has no
-  false step with GSI and twice the climb; a source area cut to built-up
-  land would keep that and leave the valleys to opened Copernicus. Not
-  tried.
+- **A second mountain box for GSI.** Okutama is one box in Kanto; x6 found
+  most of GSI's false steps in Shikoku, Kyushu and the Kii peninsula. The
+  comparison of section 6 was not run there.
+- **Stored grades by source on a planet.** How many public paved edges of
+  x7 store 30% or more, inside and outside the terrain sources' areas, is
+  not counted; the scan's 133 roads are only those beside a hollow of a
+  terrain source.
 
 ## How the samples were run
 
