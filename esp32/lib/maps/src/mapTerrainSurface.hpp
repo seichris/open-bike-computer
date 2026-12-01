@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mapTerrain.hpp"
+#include "mapTerrainPalette.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -257,11 +257,7 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
     if (fineShade)
       fineShade->sampleNodes((cellX + u) * shadeNodesPerCell,
                              (cellY + v) * shadeNodesPerCell, value.shade);
-    const uint16_t tint = color(value, TINT, 0xffff);
-    const int light = 45 + 210 * value.shade / 255;
-    return uint16_t(((tint >> 11) * light / 255) << 11 |
-                    (((tint >> 5) & 63) * light / 255) << 5 |
-                    (tint & 31) * light / 255);
+    return surfaceColor(value.height, value.shade);
   };
 
   // Shade the original polygon spans so adjacent lighting samples cannot open
