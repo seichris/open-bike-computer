@@ -119,6 +119,40 @@ struct Grid {
            uint8_t(std::lround(slope))};
     return true;
   }
+
+  // True when a cell the 3D Terrain mesh draws touches (worldX, worldY): the
+  // mesh draws a cell only when all four of its corners have heights. A point
+  // on a cell edge or corner may use any adjoining drawn cell. sample() alone
+  // can succeed there from the one or two nodes it weights, although no face
+  // is drawn around the point.
+  bool drawnAt(double worldX, double worldY) const {
+    const double x = (worldX - double(bx) * 4096) / STEP,
+                 y = (worldY - double(by) * 4096) / STEP;
+    if (!(x >= 0 && x <= 32 && y >= 0 && y <= 32))
+      return false;
+    // Cells (0..31) whose closed square contains the coordinate.
+    const auto cells = [](double value, int (&out)[2]) {
+      const int base = int(std::floor(value));
+      int count = 0;
+      if (base <= 31)
+        out[count++] = base;
+      if (value == double(base) && base >= 1)
+        out[count++] = base - 1;
+      return count;
+    };
+    int columns[2], rows[2];
+    const int columnCount = cells(x, columns), rowCount = cells(y, rows);
+    for (int r = 0; r < rowCount; ++r)
+      for (int c = 0; c < columnCount; ++c) {
+        const size_t southwest = size_t(rows[r]) * SIDE + size_t(columns[c]);
+        if (nodes[southwest].height != NO_DATA &&
+            nodes[southwest + 1].height != NO_DATA &&
+            nodes[southwest + SIDE].height != NO_DATA &&
+            nodes[southwest + SIDE + 1].height != NO_DATA)
+          return true;
+      }
+    return false;
+  }
 };
 // Optional fine relief plane in terrain profile 2. The FME1 height/slope
 // grid stays independent so a flat style never increases the mesh size.

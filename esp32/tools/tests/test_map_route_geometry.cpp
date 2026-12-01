@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -81,6 +82,82 @@ int main() {
     assert(map_route_geometry::forEachGridPiece({128, 0}, {384, 0}, 128, collect) == 2);
     for (const auto &piece : pieces)
       assert(piece.second.x - piece.first.x == 128);
+  }
+  // Within one cell the drawn surface can still bend; a piece is halved while
+  // its projected midpoint is off its chord (review 3DN-004: a saddle put a
+  // cell's diagonal 14 px off the ground).
+  {
+    using map_route_geometry::ScreenPosition;
+    using map_transform::WorldPoint;
+    std::vector<std::pair<WorldPoint, WorldPoint>> pieces;
+    const auto collect = [&](WorldPoint from, WorldPoint to) {
+      pieces.emplace_back(from, to);
+    };
+    const auto flat = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      return ScreenPosition{w.x * 0.5, 300 - w.y * 0.25};
+    };
+    assert(map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, flat, 1.5, 4, collect) == 1);
+    // A saddle: height (and so screen row) varies with x * y inside the cell.
+    const auto saddle = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      const double u = w.x / 128, v = w.y / 128;
+      return ScreenPosition{w.x * 0.5, 300 - w.y * 0.25 + 60 * (u - 0.5) * (v - 0.5) * 4};
+    };
+    pieces.clear();
+    const size_t count =
+        map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, saddle, 1.5, 4, collect);
+    assert(count == pieces.size() && count > 1 && count <= 16);
+    assert(pieces.front().first.x == 0 && pieces.back().second.x == 128);
+    for (size_t i = 0; i + 1 < pieces.size(); ++i)
+      assert(pieces[i].second.x == pieces[i + 1].first.x &&
+             pieces[i].second.y == pieces[i + 1].first.y);
+    for (const auto &piece : pieces) {
+      const WorldPoint middle{(piece.first.x + piece.second.x) / 2,
+                              (piece.first.y + piece.second.y) / 2};
+      const auto a = *saddle(piece.first), b = *saddle(piece.second), m = *saddle(middle);
+      const double error = map_route_geometry::distanceToSegment(m, a, b);
+      const bool deepest = std::fabs(piece.second.x - piece.first.x) <= 128.0 / 16 + 1e-9;
+      assert(error <= 1.5 || deepest);
+    }
+    // The whole diagonal's midpoint sat 60 px off its chord; now none does.
+    // A point that cannot be projected leaves its piece whole.
+    pieces.clear();
+    const auto hidden = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      if (w.x > 100) return std::nullopt;
+      return ScreenPosition{w.x, 1000 + w.x * w.x};
+    };
+    assert(map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, hidden, 1.5, 4, collect) == 1);
+    // With no refinements allowed, a piece is never split.
+    assert(map_route_geometry::forEachRefinedPiece({0, 0}, {128, 128}, saddle, 1.5, 0, collect) == 1);
+    // Perspective (PR bot, 3DN-005): a flat piece receding from 100 to 228
+    // units ahead projects as y = 20000 / z. The line stays straight while its
+    // midpoint slides about 22 px along it, which must not split it.
+    const auto perspective = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      return ScreenPosition{297 + 3000 * w.x / w.y, 20000 / w.y};
+    };
+    {
+      const auto a = *perspective({0, 100}), b = *perspective({0, 228});
+      const auto m = *perspective({0, 164});
+      assert(std::fabs(m.y - (a.y + b.y) / 2) > 20);
+    }
+    assert(map_route_geometry::forEachRefinedPiece({0, 100}, {0, 228}, perspective, 1.5, 4, collect) == 1);
+    assert(map_route_geometry::forEachRefinedPiece({-40, 100}, {60, 228}, perspective, 1.5, 4, collect) == 1);
+    // A crest straight ahead: every point stays on one screen column, but the
+    // raised midpoint lands above both ends, past the drawn segment. It must
+    // split so the line reaches the crest.
+    const auto crest = [](WorldPoint w) -> std::optional<ScreenPosition> {
+      const double u = w.y / 128;
+      return ScreenPosition{297, 300 - 40 * u - 120 * u * (1 - u)};
+    };
+    pieces.clear();
+    assert(map_route_geometry::forEachRefinedPiece({0, 0}, {0, 128}, crest, 1.5, 4, collect) > 1);
+    double highest = 1e9;
+    for (const auto &piece : pieces)
+      highest = std::min({highest, crest(piece.first)->y, crest(piece.second)->y});
+    assert(highest < crest({0, 64})->y + 1.5);
+    // distanceToSegment measures to the nearest point of the segment.
+    assert(map_route_geometry::distanceToSegment({5, 5}, {0, 0}, {10, 0}) == 5);
+    assert(map_route_geometry::distanceToSegment({13, 4}, {0, 0}, {10, 0}) == 5);
+    assert(map_route_geometry::distanceToSegment({3, 4}, {0, 0}, {0, 0}) == 5);
   }
   std::cout << "map route geometry tests passed\n";
   return 0;

@@ -194,9 +194,13 @@ scales with distance. Lighting is sampled along the projected mesh faces.
 The two screen types keep their existing rotation policy. The mesh covers
 1,728 map units around the camera origin; on Map + Navigation, the route,
 rider and friend markers are raised onto it and stay one cell inside it. The
-route is split at every terrain cell boundary before it is raised, so it
-follows dips between distant route points. A friend over a missing DEM cell
-shows as an edge badge.
+route is split at every terrain cell boundary before it is raised, and a
+piece is halved while its projected midpoint is more than 1.5 px off the
+surface, so it follows dips between distant route points and saddles within a
+cell. Heights count only where the mesh draws a cell (all four corners known),
+so a friend over a missing DEM cell or on its edge shows as an edge badge. The
+fill-budget prepass runs the render worker's cancellation checkpoint for every
+face.
 
 Each frame holds at most 512 faces and 450,000 filled pixels, counted with
 the same scanline spans the renderer fills (so a cell folded over itself on
