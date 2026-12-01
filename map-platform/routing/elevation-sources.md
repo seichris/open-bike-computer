@@ -147,7 +147,7 @@ as the third source of the list after 3DEP and MRDEM-30.
     the cell, the terrain scan's two hollows at the slot are gone and its
     other 528 steep hollows are unchanged. Calle Chindia still reads 27% over
     30 m where it crosses Barranco Oscuro's culvert, a dip of 6 to 10 m
-    beside the slot.
+    beside the slot, and the graph stores 16% there.
   - No rule was found. In the same cell, 231 groups of five or more of
     Sonny's posts lie 20 m or more under both Copernicus and SRTM; the three
     checked against imagery in smooth ground are real barrancos a few posts
@@ -155,7 +155,12 @@ as the third source of the list after 3DEP and MRDEM-30.
     Copernicus a hollow lies, how rough the ground around it is and how much
     of its depth Copernicus shows put the slot among them.
   - The sample `Valle San Lorenzo` (report only) routes the TF-28 both ways
-    over the slot.
+    over the slot. Its rehearsal through the build chain with the five built
+    sources on 2026-12-01 met the gate, both legs on their ungraded routes;
+    the terrain scan found no public road with a false step in the sample. The
+    graded sample stores 2 to 5% on the TF-28 over the slot (x7: 68%), 12%
+    at most on its real climb south of it, 2% on Camino la Fuente (60%) and
+    16% on Calle Chindia (60%).
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a
