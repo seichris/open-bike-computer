@@ -1,6 +1,9 @@
 # iPhone bike lanes
 
-The Bike Lanes switch in Layers shows a transparent cycling layer.
+The Bike Lanes switch in Layers controls a transparent cycling layer. It starts
+on for new installs. On upgrade, Bicino keeps the previous off default when it
+finds a prior onboarding record or a saved terrain setting. A saved Bike Lanes
+choice always takes precedence.
 MapKit places it below the saved route and map labels, and above downloaded
 contours. In a pitched view, MapKit can show the cycling lines faintly through
 buildings.
@@ -16,7 +19,7 @@ overlay is removed and the basemap supports it.
 ## Tile configuration
 
 Bicino and Bicino Dev builds both use the public CyclOSM Lite endpoint with
-its original colors. The layer is opt-in. [Issue #863](https://github.com/seichris/open-bike-computer/issues/863)
+its original colors. [Issue #863](https://github.com/seichris/open-bike-computer/issues/863)
 tracks tile-source alternatives, including the Bicino backend.
 
 Set two build settings to choose a tile source:

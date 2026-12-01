@@ -100,6 +100,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     )
 
     override init() {
+        IPhoneMapAppearance.initializeBikeLanesPreference(in: .standard)
         let workoutMirrorManager = WorkoutMirrorManager()
         let cyclingSensorStore = CyclingSensorStore()
         let cyclingSensorDetectionCoordinator =

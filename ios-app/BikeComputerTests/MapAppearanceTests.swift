@@ -29,6 +29,7 @@ private final class RecordingMapAppearanceTarget:
 struct MapAppearanceTests {
     static func main() {
         testDefaultAppearance()
+        testBikeLanesFirstLaunchAndUpgrade()
         testPersistedBaseStyleRoundTrip()
         testUnknownPersistedStyleFallsBackToStandard()
         testConfigurationMapping()
@@ -42,6 +43,37 @@ struct MapAppearanceTests {
         BikeLanesTileCacheTests.run()
 
         print("MapAppearanceTests passed")
+    }
+
+    private static func testBikeLanesFirstLaunchAndUpgrade() {
+        let suite = "BikeLanesPreferenceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let lanes = IPhoneMapAppearance.bikeLanesDefaultsKey
+        let onboarding = IPhoneMapAppearance.existingInstallOnboardingKey
+        let terrain = IPhoneMapAppearance.realisticElevationDefaultsKey
+        func expectBikeLanes(_ enabled: Bool) {
+            IPhoneMapAppearance.initializeBikeLanesPreference(in: defaults)
+            precondition(defaults.object(forKey: lanes) as? Bool == enabled)
+        }
+
+        expectBikeLanes(true)
+        defaults.set(true, forKey: onboarding)
+        expectBikeLanes(true) // Second launch of a fresh install.
+        defaults.removeObject(forKey: lanes)
+        expectBikeLanes(false) // Upgrade without an explicit layer preference.
+
+        defaults.removeObject(forKey: onboarding)
+        for savedTerrain in [true, false] {
+            defaults.removeObject(forKey: lanes)
+            defaults.set(savedTerrain, forKey: terrain)
+            expectBikeLanes(false)
+            precondition(defaults.bool(forKey: terrain) == savedTerrain)
+        }
+        for savedLanes in [false, true] {
+            defaults.set(savedLanes, forKey: lanes)
+            expectBikeLanes(savedLanes)
+        }
     }
 
     private static func testDefaultAppearance() {
