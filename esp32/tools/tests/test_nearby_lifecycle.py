@@ -412,6 +412,7 @@ int main() {
 #include <cassert>
 #include <cstdio>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 #include <sys/stat.h>
@@ -472,6 +473,7 @@ bool mapFilesAvailable() { return true; } // An SD boot; see test_sd_only_map_st
 class Maps {
 public:
   String vectorMapFolder = "/old/";
+  std::optional<bool> terrainPackHasGrid = true;
   Cache memCache;
   Scene preparedScene;
   std::atomic<unsigned> cachedBlockCount{1};
@@ -522,6 +524,7 @@ int main(int argc, char **argv) {
     if (fault < 5) {
       assert(!committed);
       assert(maps.vectorMapFolder == "/old/");
+      assert(maps.terrainPackHasGrid.value() == true);
       assert(maps.memCache.blocks.size()==1 && maps.cachedBlockCount.load()==1);
       assert(!maps.preparedScene.invalidated && maps.cancellations==0);
       assert(maps.nearbyPoiIndexHealthy.load());
@@ -531,6 +534,7 @@ int main(int argc, char **argv) {
     } else {
       assert(committed);
       assert(maps.vectorMapFolder == std::string(argv[1])+"/");
+      assert(!maps.terrainPackHasGrid.has_value());
       assert(maps.memCache.blocks.empty() && maps.cachedBlockCount.load()==0);
       assert(maps.preparedScene.invalidated && maps.cancellations==1);
       assert(maps.nearbyPoiIndexHealthy.load() == (fault==7));
