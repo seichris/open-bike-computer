@@ -3508,13 +3508,11 @@ extension NavigationProtocolTests {
             "a claimed share downloads the copy the connected bike trusts"
         )
         assert(
-            contentSource.contains(
-                ".overlay(alignment:.bottomLeading){ifbikeLanesOverlay!=nil{bikeLanesAttribution}}"
-            ) &&
-                contentSource.contains(
-                    "Link(\"CyclOSM·©OpenStreetMap\",destination:URL(string:\"https://www.openstreetmap.org/copyright\")!)"
-                ),
-            "visible bike lanes credit CyclOSM and OpenStreetMap without adding height to the map chrome row"
+            !contentSource.contains("CyclOSM") &&
+                settingsRootSource.contains("Bike lane tiles by CyclOSM") &&
+                settingsRootSource.contains("https://www.cyclosm.org/") &&
+                settingsRootSource.contains("https://www.openstreetmap.org/copyright"),
+            "Settings links to the bike lane tile and map data providers"
         )
         assert(
             source.contains("SavedMapDeviceTransferPolicy.canStart(") &&
