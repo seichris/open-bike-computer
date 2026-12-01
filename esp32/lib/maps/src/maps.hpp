@@ -6,6 +6,7 @@
 #include <map>
 #include <math.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -292,6 +293,12 @@ private:
     double pixelsPerMeter = 0;
     std::vector<map_terrain::Grid, PsramAllocator<map_terrain::Grid>> grids;
 
+    // Lifts `point` onto the terrain height at `world`. Returns nothing where
+    // no loaded grid has a height (a missing DEM cell), where the mesh leaves
+    // a hole.
+    std::optional<map_projection::ProjectedPoint> raiseOnSurface(
+        map_transform::WorldPoint world, map_projection::ProjectedPoint point) const;
+    // As raiseOnSurface, but keeps `point` unraised where no height is known.
     map_projection::ProjectedPoint raise(
         map_transform::WorldPoint world, map_projection::ProjectedPoint point) const;
   };
