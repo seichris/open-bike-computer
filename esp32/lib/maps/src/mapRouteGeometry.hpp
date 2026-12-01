@@ -158,6 +158,23 @@ struct ScreenPosition {
   double y = 0.0;
 };
 
+// Distance from p to the segment a-b. Perspective keeps straight lines
+// straight but slides a midpoint along its chord, so the distance to the
+// chord's own midpoint would split flat, receding pieces for nothing. The
+// segment, not the infinite line, also catches a midpoint pushed past an end,
+// as over a crest straight ahead.
+inline double distanceToSegment(ScreenPosition p, ScreenPosition a,
+                                ScreenPosition b) {
+  const double dx = b.x - a.x, dy = b.y - a.y;
+  const double lengthSquared = dx * dx + dy * dy;
+  const double t = lengthSquared > 0
+                       ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) /
+                                        lengthSquared,
+                                    0.0, 1.0)
+                       : 0.0;
+  return std::hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+}
+
 namespace detail {
 template <typename Screen, typename Emit>
 size_t refinePiece(map_transform::WorldPoint a, map_transform::WorldPoint b,
@@ -168,9 +185,7 @@ size_t refinePiece(map_transform::WorldPoint a, map_transform::WorldPoint b,
     const map_transform::WorldPoint middle{(a.x + b.x) / 2, (a.y + b.y) / 2};
     const std::optional<ScreenPosition> screenMiddle = screen(middle);
     if (screenMiddle &&
-        std::hypot(screenMiddle->x - (screenA->x + screenB->x) / 2,
-                   screenMiddle->y - (screenA->y + screenB->y) / 2) >
-            tolerance)
+        distanceToSegment(*screenMiddle, *screenA, *screenB) > tolerance)
       return refinePiece(a, middle, screenA, screenMiddle, screen, tolerance,
                          depthLeft - 1, emit) +
              refinePiece(middle, b, screenMiddle, screenB, screen, tolerance,
@@ -182,7 +197,7 @@ size_t refinePiece(map_transform::WorldPoint a, map_transform::WorldPoint b,
 } // namespace detail
 
 // Halves the segment a-b while the screen position of its midpoint is more
-// than `tolerance` pixels off the straight line between its ends' screen
+// than `tolerance` pixels from the drawn segment between its ends' screen
 // positions, at most `maxDepth` times, and calls emit(from, to) for each piece
 // in order. Within one terrain cell the drawn surface still bends (a saddle
 // put a cell's diagonal 14 px off the ground), which a grid split alone
