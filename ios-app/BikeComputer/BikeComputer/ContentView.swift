@@ -162,7 +162,7 @@ struct ContentView: View {
     private var usesRealisticMapElevation =
         IPhoneMapAppearance.defaultValue.usesRealisticElevation
     @AppStorage("iphoneMapAppearance.bikeLanes.v1")
-    private var showsBikeLanes = false
+    private var showsBikeLanes = true
     // Shared with the bike computer's map screens; BLEManager migrates and sends it.
     @AppStorage(FriendMarkerScale.defaultsKey)
     private var friendMarkerScale = FriendMarkerScale.normal.rawValue
