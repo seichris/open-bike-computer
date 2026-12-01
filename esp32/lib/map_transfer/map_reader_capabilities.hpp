@@ -7,9 +7,9 @@
 namespace map_transfer {
 
 // Reader capabilities this firmware reports in its authenticated map transfer
-// status. They follow exactly what mapStreamTargetSupported() admits and the
-// renderer draws, so the app decides map installability from them rather than
-// from the firmware build identity. Durable map contract v1 requires every
+// status. They describe which signed artifacts this firmware can validate
+// and install. Display options are negotiated separately over BLE.
+// Durable map contract v1 requires every
 // firmware profile to keep each production format and feature listed here
 // (map-platform/config/map-compatibility-contract-v1.json).
 inline std::string mapReaderCapabilitiesJson() {
@@ -21,7 +21,7 @@ inline std::string mapReaderCapabilitiesJson() {
          (MAP_POIS_RUNTIME_ENABLED ? ",5" : "") +
          "],\"features\":[\"3d-buildings\",\"contours\"" +
          (MAP_POIS_RUNTIME_ENABLED ? ",\"map-pois\"" : "") +
-         ",\"street-labels\"]}]}";
+         ",\"street-labels\",\"fine-hillshade\"]}]}";
 }
 
 } // namespace map_transfer

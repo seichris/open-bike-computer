@@ -171,9 +171,43 @@ occlusion and navigation draping are separate exploration questions.
 Review follow-up: iPhone contour candidates are distributed across viewport
 cells, cached across small camera movements, and applied as annotation changes.
 Route exclusions use a screen-sized occupancy grid with clipped segments,
-including long routes. Experiment style changes retain the panned terrain and
-centre. Terrain generation budgets the selected populated grids, uses prepared
+including long routes. Terrain generation budgets the selected populated grids, uses prepared
 selection geometry, and checks cancellation during clipping. Production accepts
 validated signed FME1 sidecars for map compatibility while keeping all terrain
 rendering and controls disabled; a local screen-layout migration strips only
 unsupported terrain bits without resetting the layout or revision.
+
+The diagnostic renderer uses a separate fine hillshade plane on downloaded
+terrain profile 2 maps. For developer SD images, generate loose sidecars with
+`PYTHONPATH=map-platform/backend python -m map_platform.terrain_preview DEM.tif RENDERER_DIRECTORY`
+using the backend's topography dependencies. Each optional `.fmh` file starts
+with `FMH1`, two little-endian signed block coordinates and the IEEE CRC-32
+of its payload. The payload is a 129 × 129 byte grid at 32 Web Mercator metres,
+east along rows and north between rows; 0–254 encode relief and 255 means
+missing. The renderer falls back to FME1 shade at missing samples and uses
+FME1 heights for the mesh. Downloaded FMH1 sidecars are signed with the map.
+
+3D Terrain on Map and Map + Navigation always uses a horizontal camera with
+hillshade and elevation tint; the saved bird's-eye setting is kept for when 3D
+Terrain is off. Elevation is projected relative to the camera origin and
+scales with distance. Lighting is sampled along the projected mesh faces.
+The two screen types keep their existing rotation policy. The mesh covers
+1,728 map units around the camera origin; on Map + Navigation, the route,
+rider and friend markers are raised onto it and stay one cell inside it.
+
+Each frame holds at most 512 faces and 450,000 on-surface pixels, counted as
+each face's projected polygon clipped to the render surface. Both limits drop
+the farthest faces first, so the ground under the rider is never left out.
+Builds with `WAVESHARE_MAPIO_TIMING_LOG` print one `MAPIO: terrain` line per
+frame (faces, dropped faces, area and filled pixels, mesh and draw time).
+
+The limits come from a 1.75-inch board over Jebel Jais (2026-12-01). Full
+horizontal scenes used at most 425 faces and 297,000 filled pixels. Draw time
+followed the filled pixels, at 111–205 ms per 100,000, and whole moving
+renders took 449 ms median and 553 ms p95. The earlier 600,000-pixel
+bounding-box budget overstated that work about twofold. On Course Up diagonal
+headings it dropped a median of 186 of 249 faces.
+
+The app offers 3D Terrain as the single terrain preset for a bike Map
+screen and as an offline preview on iPhone. The phone's Realistic Elevation
+toggle controls the Apple base map.

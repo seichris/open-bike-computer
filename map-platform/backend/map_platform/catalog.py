@@ -231,6 +231,10 @@ def publication_payload(job: MapJob, channel: str) -> dict[str, Any]:
         if job.compatibility_contract is None
         else {}
     )
+    reader_features = features
+    if job.request.get("target", {}).get("terrainProfileVersion") == 2:
+        from .fine_hillshade import READER_FEATURE
+        reader_features = sorted([*features, READER_FEATURE])
     artifact_values: list[dict[str, Any]] = []
     for artifact in job.artifacts:
         value = {
@@ -260,7 +264,7 @@ def publication_payload(job: MapJob, channel: str) -> dict[str, Any]:
                 "manifestSchemaVersion": 1,
                 "renderer": renderer,
                 "rendererFormatVersion": format_version,
-                "requiredFeatures": features,
+                "requiredFeatures": reader_features,
             }
             value.update(delivery_requirements)
         elif artifact.format == TOPOGRAPHY_COMPANION_FORMAT:

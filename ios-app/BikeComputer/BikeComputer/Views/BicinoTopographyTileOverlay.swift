@@ -96,18 +96,10 @@ nonisolated final class BicinoTopographyTileOverlay: MKTileOverlay, @unchecked S
 
   /// Where terrain at these WGS-84 world metres is drawn, or nil when the
   /// tile there shows other terrain. Beside mainland China's border a MapKit
-  /// pixel takes the mainland reading, so a label or relief cell from across
+  /// pixel takes the mainland reading, so a label from across
   /// the border would sit on shifted mainland contours.
   func drawnCoordinate(worldX: Double, worldY: Double) -> CLLocationCoordinate2D? {
     Self.drawnCoordinate(worldX: worldX, worldY: worldY, alignsChina: alignsChina)
-  }
-
-  /// The corners of a square terrain-relief cell with this south-west corner,
-  /// as drawn, or nil when the tile at its centre shows other terrain. The
-  /// cell moves whole with its centre, so one across the border keeps its
-  /// shape.
-  func reliefCorners(worldX: Double, worldY: Double, size: Double) -> [CLLocationCoordinate2D]? {
-    Self.reliefCorners(worldX: worldX, worldY: worldY, size: size, alignsChina: alignsChina)
   }
 
   static func coordinate(worldX: Double, worldY: Double, alignsChina: Bool) -> CLLocationCoordinate2D {
@@ -135,23 +127,6 @@ nonisolated final class BicinoTopographyTileOverlay: MKTileOverlay, @unchecked S
     guard alignsChina else { return drawn }
     let shown = world(drawn, alignsChina: true)
     return abs(shown.0 - worldX) < 1 && abs(shown.1 - worldY) < 1 ? drawn : nil
-  }
-
-  static func reliefCorners(worldX: Double, worldY: Double, size: Double, alignsChina: Bool)
-    -> [CLLocationCoordinate2D]?
-  {
-    let corners = [(0.0, 0.0), (size, 0), (size, size), (0, size)].map {
-      coordinate(worldX: worldX + $0.0, worldY: worldY + $0.1, alignsChina: false)
-    }
-    guard alignsChina else { return corners }
-    let centerX = worldX + size / 2
-    let centerY = worldY + size / 2
-    guard drawnCoordinate(worldX: centerX, worldY: centerY, alignsChina: true) != nil else {
-      return nil
-    }
-    let center = coordinate(worldX: centerX, worldY: centerY, alignsChina: false)
-    return MainlandChinaRegion.contains(latitude: center.latitude, longitude: center.longitude)
-      ? corners.map(gcj02) : corners
   }
 
   static func worldPoint(latitude: Double, longitude: Double) -> (Double, Double) {
@@ -454,231 +429,55 @@ final class BicinoContourLabelAnnotation: NSObject, MKAnnotation {
   }
 }
 
-struct BicinoTerrainExperimentView: View {
+struct Bicino3DTerrainView: View {
   @Environment(\.dismiss) private var dismiss
-  let overlay: BicinoTopographyTileOverlay
-  @State var style: TerrainMapStyle
-  @State private var contours = true
+  let loadTerrain: () async throws -> [TerrainGrid]
   @State private var grids: [TerrainGrid] = []
-  @State private var terrainCenter: CLLocationCoordinate2D?
   @State private var loading = true
   @State private var failure = false
+
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
-        Picker("Terrain", selection: $style) {
-          ForEach(TerrainMapStyle.allCases.filter { $0 != .none }) { Text($0.title).tag($0) }
-        }.pickerStyle(.menu).padding(.horizontal)
         if loading {
           ProgressView("Loading offline terrain…").frame(maxHeight: .infinity)
         } else if grids.isEmpty {
           Text(
             failure
               ? "The saved terrain could not be verified."
-              : "Download a new topographic map with terrain data to use these experiments."
+              : "Download a topographic map with terrain data to use 3D Terrain."
           )
           .padding().frame(maxHeight: .infinity)
-        } else if style == .terrain3D {
-          BicinoTerrainScene(grids: grids)
-          Text(
-            "Height surface only · drag to orbit, pinch to zoom. Navigation overlays are excluded from this experiment."
-          )
-          .font(.footnote).foregroundStyle(.secondary).padding()
         } else {
-          Toggle("Contours and elevation numbers", isOn: $contours).padding(.horizontal)
-          BicinoTerrainMap(overlay: overlay, grids: $grids, center: $terrainCenter, style: style, contours: contours)
-          Text(
-            style == .slope
-              ? "Slope: green 0° → brown 45° and steeper"
-              : style == .elevationTint
-                ? "Elevation tint: −200 m → 3,000 m · subtle hillshade"
-                : "Hillshade · northwest light at 45°"
-          )
-          .font(.footnote).foregroundStyle(.secondary).padding(8)
+          BicinoTerrainScene(grids: grids)
+          Text("Drag to orbit, pinch to zoom.")
+            .font(.footnote).foregroundStyle(.secondary).padding()
         }
       }
-      .navigationTitle("Terrain Experiments")
+      .navigationTitle("3D Terrain")
       .navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+      }
     }.task {
-      do { grids = try await overlay.terrain(near: overlay.coordinate) } catch is CancellationError
-      { return } catch { failure = true }
+      do {
+        grids = try await loadTerrain()
+      } catch is CancellationError {
+        return
+      } catch {
+        failure = true
+      }
       loading = false
     }
   }
 }
 
-final class TerrainReliefOverlay: NSObject, MKOverlay {
-  struct Cell {
-    let points: [MKMapPoint]
-    let shade: CGFloat
-    let elevation: Int
-    let slope: UInt8
-  }
-  let cells: [Cell]
-  let coordinate: CLLocationCoordinate2D
-  let boundingMapRect: MKMapRect
-  init(source: BicinoTopographyTileOverlay, grids: [TerrainGrid]) {
-    coordinate = source.coordinate
-    boundingMapRect = source.boundingMapRect
-    var result: [Cell] = []
-    for grid in grids {
-      for y in 0..<32 {
-        for x in 0..<32 {
-          let indices = [y * 33 + x, y * 33 + x + 1, (y + 1) * 33 + x + 1, (y + 1) * 33 + x]
-          guard indices.allSatisfy({ grid.nodes[$0].height != -32768 }),
-            let corners = source.reliefCorners(
-              worldX: Double(grid.x * 4096 + x * 128), worldY: Double(grid.y * 4096 + y * 128),
-              size: 128)
-          else { continue }
-          let node = grid.nodes[indices[0]]
-          result.append(
-            Cell(
-              points: corners.map(MKMapPoint.init), shade: CGFloat(node.shade) / 255,
-              elevation: node.height, slope: node.slope))
-        }
-      }
-    }
-    cells = result
-  }
-}
-
-private final class TerrainReliefRenderer: MKOverlayRenderer {
-  let style: TerrainMapStyle
-  init(overlay: TerrainReliefOverlay, style: TerrainMapStyle) {
-    self.style = style
-    super.init(overlay: overlay)
-  }
-  override func draw(_ mapRect: MKMapRect, zoomScale: MKZoomScale, in context: CGContext) {
-    guard let terrain = overlay as? TerrainReliefOverlay else { return }
-    context.saveGState()
-    context.clip(to: rect(for: mapRect))
-    context.setAllowsAntialiasing(false)
-    // Adjacent translucent polygons can cover the same rounded edge pixel.
-    // Replace those pixels within one isolated layer, then composite it once.
-    context.beginTransparencyLayer(auxiliaryInfo: nil)
-    context.setBlendMode(.copy)
-    for cell in terrain.cells {
-      let path = CGMutablePath()
-      path.addLines(between: cell.points.map { point(for: $0) })
-      path.closeSubpath()
-      guard path.boundingBoxOfPath.intersects(rect(for: mapRect)) else { continue }
-      let color: UIColor
-      if style == .hillshade {
-        color = UIColor(white: 0, alpha: (1 - cell.shade) * 0.3)
-      } else {
-        let t =
-          style == .slope
-          ? min(1, CGFloat(cell.slope) / 45) : min(1, max(0, CGFloat(cell.elevation + 200) / 3200))
-        let light: CGFloat = style == .slope ? 1 : 0.75 + cell.shade * 0.25
-        color = UIColor(
-          red: (105 + 130 * t) / 255 * light, green: (180 - 55 * t) / 255 * light,
-          blue: (110 - 25 * t) / 255 * light, alpha: 0.3)
-      }
-      context.addPath(path)
-      context.setFillColor(color.cgColor)
-      context.fillPath()
-    }
-    context.endTransparencyLayer()
-    context.restoreGState()
-  }
-}
-
-struct BicinoTerrainMap: UIViewRepresentable {
-  let overlay: BicinoTopographyTileOverlay
-  @Binding var grids: [TerrainGrid]
-  @Binding var center: CLLocationCoordinate2D?
-  let style: TerrainMapStyle
-  let contours: Bool
-  func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-  func makeUIView(context: Context) -> MKMapView {
-    let map = MKMapView()
-    map.delegate = context.coordinator
-    context.coordinator.source = overlay
-    context.coordinator.grids = grids
-    if let grid = grids.first {
-      map.setRegion(
-        MKCoordinateRegion(
-          center: center ?? overlay.coordinate(
-            worldX: Double(grid.x * 4096 + 2048), worldY: Double(grid.y * 4096 + 2048)),
-          latitudinalMeters: 4000, longitudinalMeters: 4000), animated: false)
-    }
-    return map
-  }
-  func updateUIView(_ map: MKMapView, context: Context) {
-    context.coordinator.parent = self
-    context.coordinator.applyStyle(style, contours: contours, to: map)
-  }
-
-  static func dismantleUIView(_ map: MKMapView, coordinator: Coordinator) {
-    coordinator.terrainTask?.cancel()
-    coordinator.labels.clear(on: map)
-    map.delegate = nil
-  }
-  @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
-    var parent: BicinoTerrainMap
-    init(parent: BicinoTerrainMap) {
-      self.parent = parent
-      self.source = parent.overlay
-      self.grids = parent.grids
-    }
-    var source: BicinoTopographyTileOverlay?
-    var style: TerrainMapStyle?
-    var contours = false
-    var terrainTask: Task<Void, Never>?
-    var grids: [TerrainGrid] = []
-    let labels = BicinoContourLabels()
-    func applyStyle(_ style: TerrainMapStyle, contours: Bool, to map: MKMapView) {
-      guard self.style != style || self.contours != contours, let source else { return }
-      map.removeOverlays(map.overlays)
-      self.style = style
-      self.contours = contours
-      map.addOverlay(TerrainReliefOverlay(source: source, grids: grids), level: .aboveRoads)
-      if contours { map.addOverlay(source, level: .aboveRoads) }
-      labels.update(on: map, overlay: contours ? source : nil)
-    }
-    func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-      if let relief = overlay as? TerrainReliefOverlay {
-        return TerrainReliefRenderer(overlay: relief, style: style ?? .hillshade)
-      }
-      if let tile = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: tile) }
-      return MKOverlayRenderer(overlay: overlay)
-    }
-    func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
-      labels.update(on: mapView, overlay: contours ? source : nil)
-      terrainTask?.cancel()
-      guard let source else { return }
-      let center = mapView.centerCoordinate
-      terrainTask = Task { [weak self, weak mapView] in
-        do {
-          try await Task.sleep(for: .milliseconds(100))
-          let grids = try await source.terrain(near: center)
-          try Task.checkCancellation()
-          guard let self, let mapView else { return }
-          self.grids = grids
-          self.parent.grids = grids
-          self.parent.center = center
-          mapView.removeOverlays(mapView.overlays.filter { $0 is TerrainReliefOverlay })
-          mapView.insertOverlay(
-            TerrainReliefOverlay(source: source, grids: grids), at: 0, level: .aboveRoads)
-          self.labels.update(on: mapView, overlay: self.contours ? source : nil)
-        } catch { /* Cancellation or missing data leaves the base map readable. */  }
-      }
-    }
-    func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-      guard let label = annotation as? BicinoContourLabelAnnotation else { return nil }
-      return BicinoContourLabelAnnotation.view(on: mapView, annotation: label)
-    }
-  }
-}
-
-private struct BicinoTerrainScene: UIViewRepresentable {
+struct BicinoTerrainScene: UIViewRepresentable {
   let grids: [TerrainGrid]
   func makeUIView(context: Context) -> SCNView {
     let view = SCNView()
     view.backgroundColor = .systemBackground
     view.allowsCameraControl = true
-    view.autoenablesDefaultLighting = true
     let scene = SCNScene()
     view.scene = scene
     guard let first = grids.first else { return view }
@@ -689,7 +488,7 @@ private struct BicinoTerrainScene: UIViewRepresentable {
     let base = Double(heights.min() ?? 0)
     for grid in grids {
       var vertices: [SCNVector3] = []
-      var normals: [SCNVector3] = []
+      var colors: [SIMD4<Float>] = []
       for y in 0..<33 {
         for x in 0..<33 {
           let node = grid.nodes[y * 33 + x]
@@ -698,18 +497,7 @@ private struct BicinoTerrainScene: UIViewRepresentable {
               Float((Double(grid.x * 4096 + x * 128) - originX) * groundScale),
               Float((Double(node.height == -32768 ? Int(base) : node.height) - base) / 1000),
               Float(-(Double(grid.y * 4096 + y * 128) - originY) * groundScale)))
-          let left = grid.nodes[y * 33 + max(0, x - 1)].height
-          let right = grid.nodes[y * 33 + min(32, x + 1)].height
-          let south = grid.nodes[max(0, y - 1) * 33 + x].height
-          let north = grid.nodes[min(32, y + 1) * 33 + x].height
-          let nx =
-            left == -32768 || right == -32768
-            ? 0 : Float(left - right) / Float(256 * groundScale * 1000)
-          let nz =
-            south == -32768 || north == -32768
-            ? 0 : Float(north - south) / Float(256 * groundScale * 1000)
-          let length = sqrt(nx * nx + 1 + nz * nz)
-          normals.append(SCNVector3(nx / length, 1 / length, nz / length))
+          colors.append(Self.surfaceColor(height: node.height, shade: node.shade))
         }
       }
       var indices: [UInt32] = []
@@ -724,11 +512,17 @@ private struct BicinoTerrainScene: UIViewRepresentable {
           }
         }
       }
+      let colorSource = SCNGeometrySource(
+        data: colors.withUnsafeBytes { Data($0) }, semantic: .color,
+        vectorCount: colors.count, usesFloatComponents: true,
+        componentsPerVector: 4, bytesPerComponent: MemoryLayout<Float>.size,
+        dataOffset: 0, dataStride: MemoryLayout<SIMD4<Float>>.stride)
       let geometry = SCNGeometry(
-        sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+        sources: [SCNGeometrySource(vertices: vertices), colorSource],
         elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)])
       let material = SCNMaterial()
-      material.diffuse.contents = UIColor(red: 0.55, green: 0.66, blue: 0.43, alpha: 1)
+      material.lightingModel = .constant
+      material.diffuse.contents = UIColor.white
       material.isDoubleSided = true
       geometry.materials = [material]
       scene.rootNode.addChildNode(SCNNode(geometry: geometry))
@@ -742,5 +536,15 @@ private struct BicinoTerrainScene: UIViewRepresentable {
     view.pointOfView = camera
     return view
   }
+  static func surfaceColor(height: Int, shade: UInt8) -> SIMD4<Float> {
+    let elevation = min(1, max(0, Float(height + 200) / 3200))
+    let light = (45 + 210 * Float(shade) / 255) / 255
+    return SIMD4(
+      (255 + 2 * (105 + 130 * elevation)) * light / 765,
+      (255 + 2 * (180 - 55 * elevation)) * light / 765,
+      (255 + 2 * (110 - 25 * elevation)) * light / 765,
+      1)
+  }
+
   func updateUIView(_ view: SCNView, context: Context) {}
 }

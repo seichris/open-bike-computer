@@ -912,6 +912,50 @@ describe("catalog library", () => {
     ).toBe(grant.companion!.artifact.artifactId);
   });
 
+  it("grants fine hillshade only to a compatible map reader", async () => {
+    const candidate = developmentTopographicPublication("fine-hillshade-grant");
+    const requirements = candidate.artifacts[0].readerRequirements!;
+    requirements.requiredFeatures = [
+      ...requirements.requiredFeatures,
+      "fine-hillshade",
+    ].sort();
+    await finalizePublication(
+      env,
+      candidate,
+      candidate.publicationId,
+      await sha256Hex(JSON.stringify(candidate)),
+      null,
+      verifyTestArtifact,
+    );
+    const library = await bootstrapLibrary(env);
+    await attachLibrary(
+      env,
+      candidate.publicationId,
+      library.libraryId,
+      undefined,
+      "development",
+    );
+    const grant = (features: string[]) =>
+      createLibraryDownloadGrant(
+        env,
+        library.libraryId,
+        candidate.mapEntryId,
+        "development",
+        [{ keyId: "prod", keySha256: signerSha }],
+        appIdentity,
+        {
+          ...readerCapabilities,
+          renderers: [{ renderer: "esp32-fmb", formatVersions: [4], features }],
+        },
+      );
+    await expect(grant(candidate.features)).rejects.toThrow(
+      "no compatible artifact is available",
+    );
+    const compatible = await grant(requirements.requiredFeatures);
+    expect(compatible.artifact.readerRequirements).toEqual(requirements);
+    expect(compatible.companion).toBeDefined();
+  });
+
   it("grants a combined POI and contour stream with its exact companion", async () => {
     const library = await bootstrapLibrary(env);
     const grants = [];

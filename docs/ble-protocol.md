@@ -2859,8 +2859,13 @@ Tint & Slope, and 3D Terrain. There are no new screen IDs or larger legacy masks
 The instance's UInt32 visibility field uses bits 14 hillshade, 15 elevation tint,
 16 slope shading, and 17 terrain height exploration. Tint combines bits 14+15;
 slope uses bit 16 independently. Ordinary Map and Map+Navigation defaults do not
-change. Terrain bits are valid only on Map instances; incoming production
-commands reject them. Loading a local diagnostics-era layout on production
+change. Terrain bits are valid on Map instances. Bit 17 alone is also valid on
+Map+Navigation when the firmware advertises extended bit 9
+(`navigation_terrain_3d`, client 38). Extended bit 8 (`fine_hillshade`, client
+38) announces FMH1 support. Both require bit 31. The device returns its stored
+layout unchanged, so a layout with bit 17 on Map+Navigation needs a client 38
+app; older apps are not supported. Incoming production
+commands reject terrain bits. Loading a local diagnostics-era layout on production
 masks these bits while preserving the revision, instances, and other settings.
 Signed FME1 sidecars remain accepted and fully validated on production so
 saved maps and activation recovery work across a firmware change. Production
@@ -2872,8 +2877,12 @@ cutouts require an explicit terrain opt-in instead of assuming a diagnostics pee
 
 Contour numbers follow bit 13 in both existing map screens, independently of
 street-label density. Firmware-owned numeric glyphs support existing font packs.
-3D Terrain is an isolated height-surface experiment; route/position overlays
-are suppressed because navigation has not been qualified on a draped surface.
+3D Terrain always renders with a horizontal camera, whatever the saved
+bird's-eye setting; the saved setting applies again once 3D Terrain is off. It
+draws ground within 1,728 map units of the camera origin. On Map, the route
+and position overlays are suppressed. On Map+Navigation, the route, rider and
+friends are raised onto the surface and kept one terrain cell inside that
+ground; friends beyond it show as edge badges.
 These screens must pass separate physical performance/readability gates before
 any production enablement. Old maps without FME1 sidecars remain readable.
 

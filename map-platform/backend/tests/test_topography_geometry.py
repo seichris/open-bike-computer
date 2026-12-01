@@ -148,6 +148,26 @@ class TopographyGeometryTests(unittest.TestCase):
         self.test_generated_topography_receipt_survives_full_packaging()
         self.assertEqual(len(list((self.root / "pair/device").rglob("*.fme"))), 1)
 
+    def test_fine_hillshade_survives_full_packaging(self):
+        import base64
+        from types import SimpleNamespace
+        import numpy as np
+        from map_platform.fine_hillshade import ALGORITHM as SHADE_ALGORITHM, grids_from_terrain, validate_shade
+        from map_platform.terrain import ALGORITHM, grids_from_mosaic
+
+        grid = SimpleNamespace(crs="EPSG:3857", left=-1024, top=6144, resolution=32)
+        mosaic = np.tile(np.arange(224, dtype="float32") * 8 + 100, (224, 1))
+        coarse = grids_from_mosaic(mosaic, grid, [0.001, 0.001, 0.03, 0.03])
+        self.sample.update(terrainAlgorithm=ALGORITHM, terrainGrids=coarse,
+                           hillshadeAlgorithm=SHADE_ALGORITHM,
+                           hillshadeGrids=list(grids_from_terrain(mosaic, grid, coarse, lambda: None)))
+        self.test_generated_topography_receipt_survives_full_packaging()
+        shades = list((self.root / "pair/device").rglob("*.fmh"))
+        self.assertEqual(len(shades), 1)
+        self.assertEqual(validate_shade(shades[0].read_bytes()), (0, 0))
+        self.assertIn(base64.b64decode(self.sample["hillshadeGrids"][0]),
+                      (self.root / "topography.bmap").read_bytes())
+
     def test_generated_topography_receipt_survives_full_packaging(self):
         self.sample["sources"] = [{
             "sourceId": "fixture", "datasetRelease": "test-release",
@@ -184,6 +204,10 @@ class TopographyGeometryTests(unittest.TestCase):
                                        url="https://example.invalid/map.osm.pbf",
                                        bounds=Bounds(-1, -1, 1, 1)),
         )
+        if "hillshadeGrids" in self.sample:
+            job.request["target"]["terrainProfileVersion"] = 2
+        elif "terrainGrids" in self.sample:
+            job.request["target"]["terrainProfileVersion"] = 1
         job.map_id = "test-map"
         manifest = build_manifest(job, device, PipelineMetadata(), topography=receipt)
         archive = write_pack_archive(device, manifest, self.root / "topography.zip")
@@ -233,6 +257,9 @@ class TopographyGeometryTests(unittest.TestCase):
             "algorithm": "test", "runtime": {"rasterio": "test"},
             "topographyProfileVersion": 1,
         }
+        for algorithm in ("terrainAlgorithm", "hillshadeAlgorithm"):
+            if algorithm in self.sample:
+                input_body[algorithm] = self.sample[algorithm]
         job._topography_reuse_identity = {
             **input_body,
             "identitySha256": hashlib.sha256(topography_canonical_bytes(input_body)).hexdigest(),

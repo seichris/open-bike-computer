@@ -209,16 +209,13 @@ struct AddDeviceScreenSheet: View {
                     Text(errorMessage).foregroundStyle(.red)
                 }
                 if bleManager.supportsTerrainExperiments {
-                    Section("Terrain Experiments") {
-                        ForEach([TerrainMapStyle.hillshade, .elevationTint, .terrain3D]) { style in
-                            Button(style == .elevationTint ? "Tint & Slope" : style.title) {
-                                do { try controller.addTerrainScreen(style); dismiss() }
-                                catch { errorMessage = String(describing: error) }
-                            }
-                        }
-                        Text("Independent Map screens. Download a new topographic map for terrain data. 3D is a terrain-only exploration, without navigation overlays.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
+                    terrainButton("3D Terrain", type: .map)
+                        .accessibilityIdentifier("device-screen-add-terrain-3d")
+                }
+                if bleManager.supportsNavigation3DTerrain,
+                   controller.capabilities?.supports(.mapPlusNavigation) == true {
+                    terrainButton("3D Terrain + Navigation", type: .mapPlusNavigation)
+                        .accessibilityIdentifier("device-screen-add-terrain-3d-navigation")
                 }
                 ForEach(supportedScreenTypes) { type in
                     Button(type.title) {
@@ -243,6 +240,18 @@ struct AddDeviceScreenSheet: View {
                 }
             }
         }
+    }
+
+    private func terrainButton(_ title: LocalizedStringKey, type: ConfiguredDeviceScreenType) -> some View {
+        Button(title) {
+            do {
+                try controller.add3DTerrainScreen(type: type)
+                dismiss()
+            } catch {
+                errorMessage = String(describing: error)
+            }
+        }
+        .disabled(controller.draft == nil)
     }
 
     private var supportedScreenTypes: [ConfiguredDeviceScreenType] {
@@ -302,7 +311,9 @@ private struct DeviceScreenInstanceEditorView: View {
                     supportsContinuousCamera: bleManager.supportsContinuousCamera,
                     topographicContoursAvailable:
                         bleManager.topographicContoursAvailable,
-                    supportsTerrainExperiments: bleManager.supportsTerrainExperiments,
+                    supports3DTerrain: instance.type == .map
+                        ? bleManager.supportsTerrainExperiments
+                        : instance.type == .mapPlusNavigation && bleManager.supportsNavigation3DTerrain,
                     supportsMapPois: bleManager.supportsMapPois,
                     poisAvailable: bleManager.supportsMapPois &&
                         bleManager.activeMapRendererFormat == 5 &&
@@ -396,7 +407,7 @@ private struct DeviceScreenMapProfileEditor: View {
     let supportsNavigationOrientation: Bool
     let supportsContinuousCamera: Bool
     let topographicContoursAvailable: Bool
-    let supportsTerrainExperiments: Bool
+    let supports3DTerrain: Bool
     let supportsMapPois: Bool
     let poisAvailable: Bool
 
@@ -474,17 +485,10 @@ private struct DeviceScreenMapProfileEditor: View {
             }
         }
 
-        if supportsTerrainExperiments && type == .map {
-            Section("Terrain Experiment") {
-                Picker("Terrain", selection: Binding(
-                    get: { TerrainMapStyle(rawValue: profile.visibilityMask & DeviceScreenMapProfile.terrainVisibilityMask) ?? .none },
-                    set: { value in
-                        profile.setTerrainVisibility(value.rawValue)
-                    }
-                )) {
-                    ForEach(TerrainMapStyle.allCases) { Text($0.title).tag($0) }
-                }
-                Text("Tint includes subtle hillshade. Slope uses a separate color scale. 3D shows the height surface only; it is not a navigation view.")
+        if supports3DTerrain {
+            Section {
+                Toggle("3D Terrain", isOn: $profile.shows3DTerrain)
+                Text("Download a topographic map to see elevation colors and shaded relief.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -497,14 +501,25 @@ private struct DeviceScreenMapProfileEditor: View {
             }
         }
         if supportsContinuousCamera && type == .mapPlusNavigation {
-            Section("Navigation View") {
-                Toggle("Bird’s-Eye View", isOn: $profile.birdsEyeEnabled)
-                Picker("Perspective", selection: $profile.birdsEyePerspective) {
-                    ForEach(UInt8(0)..<UInt8(5), id: \.self) { value in
-                        Text("Level \(Int(value) + 1)").tag(value)
+            // 3D Terrain draws its own horizontal view, so these settings are
+            // kept unchanged and apply again once 3D Terrain is off.
+            Section {
+                Group {
+                    Toggle("Bird’s-Eye View", isOn: $profile.birdsEyeEnabled)
+                    Picker("Perspective", selection: $profile.birdsEyePerspective) {
+                        ForEach(UInt8(0)..<UInt8(5), id: \.self) { value in
+                            Text("Level \(Int(value) + 1)").tag(value)
+                        }
                     }
+                    Toggle("3D Buildings", isOn: $profile.buildings3DEnabled)
                 }
-                Toggle("3D Buildings", isOn: $profile.buildings3DEnabled)
+                .disabled(profile.shows3DTerrain)
+            } header: {
+                Text("Navigation View")
+            } footer: {
+                if profile.shows3DTerrain {
+                    Text("3D Terrain always uses a horizontal view. Turn it off to use these settings.")
+                }
             }
         }
     }

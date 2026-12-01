@@ -10,9 +10,11 @@ source shape.
 """
 
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / "tools/tests"
@@ -110,7 +112,12 @@ def run_renderer(text, name):
         (installed / "+000+000").mkdir(parents=True)
         (installed / "assets").mkdir()
         (installed / "+000+000/0_0.fmb").write_bytes(b"FMB-test-block")
-        (installed / "+000+000/0_0.fme").write_bytes(b"terrain!")
+        terrain = struct.pack("<hBB", 400, 180, 0) * (33 * 33)
+        shade = bytes([180]) * (129 * 129)
+        (installed / "+000+000/0_0.fme").write_bytes(
+            struct.pack("<4siiI", b"FME1", 0, 0, zlib.crc32(terrain)) + terrain)
+        (installed / "+000+000/0_0.fmh").write_bytes(
+            struct.pack("<4siiI", b"FMH1", 0, 0, zlib.crc32(shade)) + shade)
         (installed / "assets/street-labels.fma").write_bytes(b"font")
         # readMapBlock's legacy ASCII parser keeps two unused locals, and glibc
         # marks closedir nonnull, an attribute GCC drops from findMapBlock's

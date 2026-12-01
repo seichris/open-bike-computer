@@ -369,7 +369,7 @@ def request_profile(
     terrain = target.get("terrainProfileVersion")
     if profile is not None and terrain is not None and (
         type(terrain) is not int
-        or terrain != 1
+        or terrain not in (1, 2)
         or TERRAIN_EXPERIMENT_LAYER not in profile.optional_layers
     ):
         return None

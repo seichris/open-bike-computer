@@ -44,7 +44,7 @@ from .topography_artifacts import (
 
 ALLOWED_PACK_FILE_RE = re.compile(
     r"VECTMAP/[A-Za-z0-9._-]+/(?:"
-    r"[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\.fm[bpe]|"
+    r"[A-Za-z0-9+._-]+/[A-Za-z0-9+._-]+\.fm[bpeh]|"
     r"assets/(?:street-labels\.fma|nearby-pois\.fpi))"
 )
 DENSE_BUILDING_MIN_FIRMWARE = (0, 3, 5)
@@ -218,6 +218,9 @@ def build_manifest(
     format_version = renderer_format_version(job.request)
     font_asset_path = f"VECTMAP/{map_id}/assets/street-labels.fma"
     file_paths = {entry["path"] for entry in files}
+    has_fine_hillshade = any(path.endswith(".fmh") for path in file_paths)
+    if has_fine_hillshade != (job.request.get("target", {}).get("terrainProfileVersion") == 2):
+        raise ValueError("fine hillshade files do not match the requested terrain profile")
     if renderer_has_labels(format_version):
         if font_asset_path not in file_paths:
             raise ValueError(

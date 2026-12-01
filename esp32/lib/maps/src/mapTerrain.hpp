@@ -8,6 +8,8 @@
 
 namespace map_terrain {
 constexpr size_t SIDE = 33, STEP = 128, BYTES = 16 + SIDE * SIDE * 4;
+constexpr size_t SHADE_STEP = 32, SHADE_SIDE = 4096 / SHADE_STEP + 1,
+                 SHADE_BYTES = 16 + SHADE_SIDE * SHADE_SIDE;
 constexpr int16_t NO_DATA = -32768;
 constexpr uint32_t HILLSHADE = 1u << 14, TINT = 1u << 15, SLOPE = 1u << 16,
                    HEIGHT = 1u << 17;
@@ -24,17 +26,21 @@ class StreamValidator {
   std::array<uint8_t, 16> header_{};
   std::array<uint8_t, 4> node_{};
   bool bad_ = false;
+  bool fineShade_;
 
 public:
+  explicit StreamValidator(bool fineShade = false) : fineShade_(fineShade) {}
+  size_t bytes() const { return fineShade_ ? SHADE_BYTES : BYTES; }
+
   bool feed(const uint8_t *data, size_t length) {
-    if (bad_ || (!data && length) || length > BYTES - count_)
+    if (bad_ || (!data && length) || length > bytes() - count_)
       return !(bad_ = true);
     for (size_t i = 0; i < length; ++i, ++count_) {
       const uint8_t v = data[i];
       if (count_ < 16) {
         header_[count_] = v;
         if (count_ == 15) {
-          if (memcmp(header_.data(), "FME1", 4))
+          if (memcmp(header_.data(), fineShade_ ? "FMH1" : "FME1", 4))
             return !(bad_ = true);
           const auto u32 = [&](size_t p) {
             return uint32_t(header_[p]) | uint32_t(header_[p + 1]) << 8 |
@@ -50,8 +56,9 @@ public:
         crc_ ^= v;
         for (int bit = 0; bit < 8; ++bit)
           crc_ = (crc_ >> 1) ^ (0xedb88320u & (0u - (crc_ & 1u)));
-        node_[(count_ - 16) % 4] = v;
-        if ((count_ - 16) % 4 == 3) {
+        if (!fineShade_)
+          node_[(count_ - 16) % 4] = v;
+        if (!fineShade_ && (count_ - 16) % 4 == 3) {
           const int16_t h =
               int16_t(uint16_t(node_[0]) | uint16_t(node_[1]) << 8);
           if (h == NO_DATA ? node_[2] || node_[3]
@@ -63,12 +70,13 @@ public:
     return true;
   }
   bool finish() {
-    return !bad_ && count_ == BYTES && (crc_ ^ 0xffffffffu) == expected_;
+    return !bad_ && count_ == bytes() && (crc_ ^ 0xffffffffu) == expected_;
   }
   bool failed() const { return bad_; }
 };
 
 struct Grid {
+  static constexpr size_t wireBytes = BYTES;
   int32_t bx = 0, by = 0;
   std::array<Node, SIDE * SIDE> nodes{};
   bool decode(const uint8_t *data, size_t size) {
@@ -112,21 +120,80 @@ struct Grid {
     return true;
   }
 };
+// Optional fine relief plane in terrain profile 2. The FME1 height/slope
+// grid stays independent so a flat style never increases the mesh size.
+struct ShadeGrid {
+  static constexpr size_t step = SHADE_STEP, side = SHADE_SIDE, wireBytes = SHADE_BYTES;
+  static constexpr uint8_t missing = 255;
+  int32_t bx = 0, by = 0;
+  std::array<uint8_t, side * side> shades{};
+
+  bool decode(const uint8_t *data, size_t size) {
+    StreamValidator check(/*fineShade=*/true);
+    if (!check.feed(data, size) || !check.finish())
+      return false;
+    const auto coordinate = [&](size_t p) {
+      return int32_t(uint32_t(data[p]) | uint32_t(data[p + 1]) << 8 |
+                     uint32_t(data[p + 2]) << 16 | uint32_t(data[p + 3]) << 24);
+    };
+    bx = coordinate(4);
+    by = coordinate(8);
+    std::memcpy(shades.data(), data + 16, shades.size());
+    return true;
+  }
+
+  bool sample(double worldX, double worldY, uint8_t &shade) const {
+    return sampleNodes((worldX - double(bx) * 4096) / step,
+                       (worldY - double(by) * 4096) / step, shade);
+  }
+
+  template <typename Coordinate>
+  bool sampleNodes(Coordinate x, Coordinate y, uint8_t &shade) const {
+    if (!(x >= 0 && x <= side - 1 && y >= 0 && y <= side - 1))
+      return false;
+    const size_t ix = std::min(side - 2, size_t(x));
+    const size_t iy = std::min(side - 2, size_t(y));
+    const float fx = float(x - ix), fy = float(y - iy);
+    const size_t p = iy * side + ix;
+    const uint8_t values[] = {shades[p], shades[p + 1],
+                              shades[p + side], shades[p + side + 1]};
+    const float weights[] = {(1 - fx) * (1 - fy), fx * (1 - fy),
+                             (1 - fx) * fy, fx * fy};
+    float value = 0;
+    for (size_t i = 0; i < 4; ++i) {
+      if (weights[i] > 0 && values[i] == missing)
+        return false;
+      value += values[i] * weights[i];
+    }
+    shade = uint8_t(std::lround(value * (255.f / 254.f)));
+    return true;
+  }
+};
+
+// Reuse the screen's ground camera. Elevations are relative to the camera
+// origin, so valleys below it must project down, and distant relief shrinks.
+inline map_projection::ProjectedPoint projectHeight(
+    map_projection::ProjectedPoint point, double relativeHeightPixels) {
+  if (point.valid)
+    point.y -= relativeHeightPixels * point.depthScale;
+  return point;
+}
+
 // A superseded render must discard the whole block, including a fully read
 // sidecar cancelled during decoding. The caller owns the bounded PSRAM buffer.
 enum class LoadResult { Complete, Unavailable, Cancelled };
-template <typename Read, typename Cancel>
-LoadResult loadGrid(uint8_t *bytes, Grid &grid, Read read, Cancel cancelled) {
+template <typename Raster, typename Read, typename Cancel>
+LoadResult loadGrid(uint8_t *bytes, Raster &grid, Read read, Cancel cancelled) {
   size_t received = 0;
-  while (received < BYTES) {
+  while (received < Raster::wireBytes) {
     if (cancelled()) return LoadResult::Cancelled;
-    const auto n = read(bytes + received, BYTES - received);
-    if (n <= 0 || size_t(n) > BYTES - received)
+    const auto n = read(bytes + received, Raster::wireBytes - received);
+    if (n <= 0 || size_t(n) > Raster::wireBytes - received)
       return cancelled() ? LoadResult::Cancelled : LoadResult::Unavailable;
     received += size_t(n);
   }
   if (cancelled()) return LoadResult::Cancelled;
-  const bool valid = grid.decode(bytes, BYTES);
+  const bool valid = grid.decode(bytes, Raster::wireBytes);
   if (cancelled()) return LoadResult::Cancelled;
   return valid ? LoadResult::Complete : LoadResult::Unavailable;
 }

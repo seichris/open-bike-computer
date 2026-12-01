@@ -604,7 +604,6 @@
         "ios-app/BikeComputer/WorkoutShared/WorkoutZoneWire.generated.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/DurableMapDownloadCoordinator.swift",
         "ios-app/BikeComputer/RideShared/RideBLEZoneDispatch.swift",
-        "ios-app/BikeComputer/BikeComputer/Models/TerrainMapStyle.swift",
         "ios-app/BikeComputer/RideShared/RouteReferenceTrack.swift"
       ],
       "groups": [
@@ -645,7 +644,6 @@
         "ios-app/BikeComputer/BikeComputer/Views/SocialMapLayer.swift",
         "ios-app/BikeComputer/BikeComputer/Models/FriendMarkerScale.swift",
         "ios-app/BikeComputer/BikeComputer/Models/SocialModels.swift",
-        "ios-app/BikeComputer/BikeComputer/Models/TerrainMapStyle.swift",
         "ios-app/BikeComputer/BikeComputer/Utilities/ContourLabelLayout.swift"
       ]
     },
@@ -771,7 +769,6 @@
         "ios-app/BikeComputer/BikeComputer/Models/TopographyCompanionStore.swift",
         "ios-app/BikeComputer/BikeComputer/Views/BicinoTopographyTileOverlay.swift",
         "ios-app/BikeComputer/BikeComputer/Utilities/ContourLabelLayout.swift",
-        "ios-app/BikeComputer/BikeComputer/Models/TerrainMapStyle.swift",
         "ios-app/BikeComputerTests/ContourLabelLifecycleTests.swift"
       ]
     },

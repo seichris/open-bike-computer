@@ -1880,6 +1880,7 @@ class MapJobService:
             "deploymentChannel": self.deployment_channel,
             "policySha256": self.generation_profile_policy.sha256,
             "generationProfiles": public_profiles,
+            "supportsFineHillshade": any(p.renderer_format_version == 4 for p in profiles),
         }
 
     def _poi_optional_features(self, installation: str | None) -> tuple[str, ...]:
@@ -2263,9 +2264,9 @@ def _validate_map_job_fields(request: dict[str, Any]) -> None:
                 raise ValueError("target rendererFormatVersion must be 1, 2, 3, 4, or 5")
             normalized_target["rendererFormatVersion"] = renderer_format_version
         if "terrainProfileVersion" in target:
-            if target.get("rendererFormatVersion") != 4 or type(target["terrainProfileVersion"]) is not int or target["terrainProfileVersion"] != 1:
+            if target.get("rendererFormatVersion") != 4 or type(target["terrainProfileVersion"]) is not int or target["terrainProfileVersion"] not in (1, 2):
                 raise ValueError("terrain requires target 4 and profile 1")
-            normalized_target["terrainProfileVersion"] = 1
+            normalized_target["terrainProfileVersion"] = target["terrainProfileVersion"]
         if "firmwareVersion" in target:
             firmware_version = target["firmwareVersion"]
             if not isinstance(firmware_version, str):

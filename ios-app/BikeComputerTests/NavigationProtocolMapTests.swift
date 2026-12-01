@@ -4282,6 +4282,14 @@ extension NavigationProtocolTests {
                     nil, "custom cutouts must not assume a diagnostics peer")
         assertEqual(try? manager.makeCustomBBoxRequest(supportsTerrainExperiments: true).target?.terrainProfileVersion,
                     1, "terrain requires an explicit compatible-peer choice")
+        let coarseRequest = try? manager.makeCustomBBoxRequest(supportsTerrainExperiments: true)
+        let fineRequest = coarseRequest?.withFineHillshade(true)
+        assertEqual(fineRequest?.target?.terrainProfileVersion, 2,
+                    "fine hillshade upgrades the terrain request")
+        assertEqual(fineRequest?.withFineHillshade(false).target?.terrainProfileVersion, 1,
+                    "an older service can use the same request with coarse terrain")
+        assertEqual(try? manager.makeCustomBBoxRequest().withFineHillshade(true).target?.terrainProfileVersion,
+                    nil, "fine hillshade preserves contour-only downloads")
         let restored = OfflineMapManager(defaults: defaults)
         assert(restored.includeTopographyInNewMaps,
                "topographic map detail remains selected on the supported production server")
@@ -11080,7 +11088,8 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
-        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 37, "capability version negotiates the two-line detour display after screen activation, the position-source record, board display metadata, POIs, route elevation, friend-marker size, group riders and terrain")
+        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 38,
+                    "capability version negotiates the fine hillshade extension")
         assertEqual(RideBLEGeneratedProtocolV1.extendedBoardDisplayMetadataFeature, 1 << 4, "extended bit 4 advertises board display metadata without reusing terrain bit 31")
         assertEqual(RideBLEGeneratedProtocolV1.extendedBoardDisplayMetadataMinimumClientVersion, 34, "board metadata requires the coordinated version 34 client")
         assertEqual(RideBLEGeneratedProtocolV1.boardDisplayTLVType, 4, "board metadata has its own TLV after the extended feature word")

@@ -246,7 +246,7 @@ inline bool isValidMapProfile(const MapProfile &profile, ScreenType type) {
   if (type == ScreenType::Map || type == ScreenType::Nearby)
     return profile.rotationMode <= 1;
   if (type == ScreenType::MapNavigation)
-    return (profile.visibilityMask & map_profile_protocol::TERRAIN_EXPERIMENT_MASK) == 0 &&
+    return (profile.visibilityMask & map_profile_protocol::NON_NAVIGATION_TERRAIN) == 0 &&
            profile.birdsEyePerspective <= 4 && profile.rotationMode <= 1;
   return false;
 }
@@ -637,9 +637,14 @@ inline DecodeResult decodeDocument(const uint8_t *input, std::size_t length,
       if (stored) {
         // Only local, CRC-checked persistence may shed unsupported experiments.
         // Wire documents still fail validation instead of silently changing.
+        const uint32_t allowedTerrain =
+            instance.type == ScreenType::Map
+                ? map_profile_protocol::VISIBILITY_TERRAIN
+                : instance.type == ScreenType::MapNavigation
+                      ? map_profile_protocol::VISIBILITY_NAVIGATION_TERRAIN
+                      : 0;
         const uint32_t remove =
-            (map_profile_protocol::TERRAIN_EXPERIMENT_MASK &
-             ~(instance.type == ScreenType::Map ? map_profile_protocol::VISIBILITY_TERRAIN : 0)) |
+            (map_profile_protocol::TERRAIN_EXPERIMENT_MASK & ~allowedTerrain) |
             (map_profile_protocol::POIS_RUNTIME_ENABLED ? 0U :
              map_profile_protocol::VISIBILITY_POI_MASK);
         if (normalized && (instance.mapProfile.visibilityMask & remove)) *normalized = true;

@@ -5138,7 +5138,11 @@ class MapBuildPipeline:
 
         cache = ElevationCache(self.paths.work_root.parent / "topography-cache", cancellation_check=cancel,
                                remote=self.preparation_store)
-        identity = topography_input_identity(policy, cache, job.geometry.bounds.to_list(), terrain=job.request.get("target", {}).get("terrainProfileVersion") == 1)
+        terrain_profile = job.request.get("target", {}).get("terrainProfileVersion")
+        identity = topography_input_identity(
+            policy, cache, job.geometry.bounds.to_list(),
+            terrain=terrain_profile in (1, 2), fine_hillshade=terrain_profile == 2,
+        )
         job._topography_reuse_identity = identity
         return identity
 
@@ -5882,12 +5886,14 @@ class MapBuildPipeline:
             cancellation_check=cancel,
             remote=self.preparation_store,
         )
+        terrain_profile = job.request.get("target", {}).get("terrainProfileVersion")
         sample = contour_sample(
             policy,
             cache,
             job.geometry.bounds.to_list(),
             maximum_tiles=256,
-            terrain=job.request.get("target", {}).get("terrainProfileVersion") == 1,
+            terrain=terrain_profile in (1, 2),
+            fine_hillshade=terrain_profile == 2,
             terrain_selection=self._topography_selection(job),
             corridor_width_m=job.geometry.corridor_width_m or 0,
         )

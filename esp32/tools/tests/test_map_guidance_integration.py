@@ -163,7 +163,12 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertNotIn("cameraStatusLabel", MAP_RENDERER_SOURCE)
         marker = function_body(MAP_RENDERER_SOURCE, "void Maps::updatePositionOverlay")
         self.assertIn("map_camera::markerAngle(visibleProjection, rider", marker)
-        self.assertIn("visibleProjection.projectWorld(rider)", marker)
+        self.assertIn("projectVisibleRider(rider)", marker)
+        rider_projection = function_body(
+            MAP_RENDERER_SOURCE, "Maps::projectVisibleRider"
+        )
+        self.assertIn("visibleProjection.projectWorld(rider)", rider_projection)
+        self.assertIn("visibleRenderResult.navigationTerrain", rider_projection)
 
     def test_epaper_services_publication_and_foreground_without_blanket_gate(self):
         prepare = function_body(
