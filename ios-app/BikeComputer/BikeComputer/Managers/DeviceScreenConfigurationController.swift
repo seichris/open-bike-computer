@@ -459,7 +459,9 @@ final class DeviceScreenConfigurationController: ObservableObject {
         guard let index = draft.instances.firstIndex(where: { $0.id == id }),
               var profile = draft.instances[index].mapProfile else { return }
         draft.instances[index].name = type == .map ? "3D Terrain" : "3D Terrain + Navigation"
-        profile.visibilityMask &= ~DeviceScreenMapProfile.poiVisibilityMask
+        profile.visibilityMask &= ~(DeviceScreenMapProfile.poiVisibilityMask |
+                                    DeviceScreenMapProfile.roadVisibilityMask |
+                                    DeviceScreenMapProfile.contoursVisibilityMask)
         profile.shows3DTerrain = true
         profile.labelDensity = 0
         draft.instances[index].mapProfile = profile.supported(by: capabilities)

@@ -126,6 +126,7 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
 
 struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     static let defaultVisibilityMask: UInt32 = 0x0fff
+    static let roadVisibilityMask: UInt32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 10) | (1 << 11)
     static let contoursVisibilityMask: UInt32 = 1 << 13
     static let poiVisibilityMask: UInt32 = 0x1f << 18
     static let terrainVisibilityMask: UInt32 = 0x3c000

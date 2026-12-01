@@ -236,7 +236,8 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
                     const SurfacePolygon &polygon,
                     const Grid &terrain, const ShadeGrid *fineShade,
                     int cellX, int cellY, int minY, int maxY, Cancel cancelled,
-                    size_t *filledPixels = nullptr) {
+                    size_t *filledPixels = nullptr, uint16_t *owners = nullptr,
+                    uint16_t cellId = 0) {
   constexpr int sampleWidth = 4;
   constexpr float shadeNodesPerCell = float(STEP) / SHADE_STEP;
   const size_t southwest = cellY * SIDE + cellX;
@@ -271,6 +272,9 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
           int end) {
         if (filledPixels)
           *filledPixels += size_t(end - start);
+        if (owners)
+          std::fill(owners + size_t(y) * surface.width + start,
+                    owners + size_t(y) * surface.width + end, cellId);
         uint16_t *row = surface.row(y);
         const float inverseWidth = 1 / (right.x - left.x);
         for (int x = start; x < end; x += sampleWidth) {
