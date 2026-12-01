@@ -298,6 +298,10 @@ struct SettingsView: View {
                         )
                     }
                     .listRowBackground(Color.clear)
+                    Link(destination: URL(string: "https://www.cyclosm.org/")!) {
+                        Label("Bike lane tiles by CyclOSM", systemImage: "bicycle")
+                    }
+                    .listRowBackground(Color.clear)
                     // Bike routes from a graph graded with elevation credit its
                     // terrain sources; shown once such a route has arrived.
                     if !bikeRouteElevationCredits.isEmpty {
