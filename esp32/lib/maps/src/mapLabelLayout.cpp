@@ -91,7 +91,8 @@ bool inside(const Rectangle &value, Bounds screen) {
 MapLabelLayoutVector<Placement>
 place(MapLabelLayoutVector<Option> options, Bounds screen, uint8_t density,
       const MapLabelLayoutVector<ReservedRegion> &reserved,
-      Diagnostics *diagnostics) {
+      Diagnostics *diagnostics,
+      const std::function<bool(const Option &)> &supportsPlacement) {
   if (diagnostics != nullptr) {
     *diagnostics = {};
     diagnostics->gathered = options.size();
@@ -191,6 +192,8 @@ place(MapLabelLayoutVector<Option> options, Bounds screen, uint8_t density,
         diagnostics->collisionRejected++;
       continue;
     }
+    if (supportsPlacement && !supportsPlacement(option))
+      continue;
     placements.push_back({option});
     occupied.push_back(candidate);
     placedLabels.insert(option.labelKey);

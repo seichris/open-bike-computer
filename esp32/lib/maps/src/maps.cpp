@@ -2742,11 +2742,23 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
     placements = labelLayoutCache.placements;
     layoutDiagnostics = labelLayoutCache.diagnostics;
   } else {
+    std::function<bool(const map_label_layout::Option &)> supportsPlacement;
+#if FIRMWARE_DIAGNOSTICS
+    if (terrain) {
+      supportsPlacement = [terrain, gutter = context.labelGutter](
+                              const map_label_layout::Option &option) {
+        return terrain->supportsLabel(int32_t(option.centerX) + gutter,
+                                      int32_t(option.centerY) + gutter,
+                                      option.width, option.height,
+                                      option.angleRadians);
+      };
+    }
+#endif
     placements = map_label_layout::place(
         std::move(options),
         {static_cast<float>(screenWidth), static_cast<float>(screenHeight),
          terrain && MAP_RENDER_ROUND_VIEWPORT},
-        style.labelDensity, reserved, &layoutDiagnostics);
+        style.labelDensity, reserved, &layoutDiagnostics, supportsPlacement);
     if (!terrain) {
       labelLayoutCache.key = cacheKey;
       labelLayoutCache.placements = placements;
@@ -2777,13 +2789,6 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
     if (centerX < 0 || centerX >= screenWidth || centerY < 0 ||
         centerY >= screenHeight)
       continue;
-#if FIRMWARE_DIAGNOSTICS
-    if (terrain && !terrain->supportsLabel(
-                       centerX + context.labelGutter,
-                       centerY + context.labelGutter, placement.option.width,
-                       placement.option.height, placement.option.angleRadians))
-      continue;
-#endif
     uint16_t fillColor = 0x0000U;
     uint16_t haloColor = 0xffffU;
     uint16_t background = 0;
