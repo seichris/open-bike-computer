@@ -3108,13 +3108,23 @@ bool Maps::readVectorMap(
              3.141592653589793)) *
         .76;
 
+    const auto scene = projection.isHorizontal()
+        ? std::optional<map_transform::WorldBounds>(projection.worldBounds())
+        : std::nullopt;
     for (size_t bi = 0; bi < memCache.blocks.size(); ++bi) {
       const auto *block = memCache.blocks[bi];
       if (block && !block->terrain.empty()) {
         terrainPackHasGrid = true;
         const auto &grid = block->terrain[0];
-        for (int y = 0; y < int(map_terrain::SIDE) - 1; ++y)
-          for (int x = 0; x < int(map_terrain::SIDE) - 1; ++x) {
+        if (shouldCancelMapRenderWork())
+          return false;
+        constexpr std::pair<int, int> fullRange{0, int(map_terrain::SIDE) - 1};
+        const auto xsRange = scene
+            ? map_terrain::sceneCellRange(scene->min.x, scene->max.x, grid.bx) : fullRange;
+        const auto ysRange = scene
+            ? map_terrain::sceneCellRange(scene->min.y, scene->max.y, grid.by) : fullRange;
+        for (int y = ysRange.first; y < ysRange.second; ++y)
+          for (int x = xsRange.first; x < xsRange.second; ++x) {
             if (shouldCancelMapRenderWork())
               return false;
             const int xs[] = {x, x + 1, x + 1, x}, ys[] = {y, y, y + 1, y + 1};
@@ -3191,6 +3201,17 @@ bool Maps::readVectorMap(
       }
       map_terrain::LineSurface lines(surface, owners.get(), projection,
                                      origin.height, heightScale);
+      // Stable Map + Navigation presents the accepted raster centered and
+      // untransformed. The physical circle also covers a shorter toolbar view.
+      const map_terrain::RoundTerrainCrop panel{
+          surface.width / 2, surface.height / 2,
+          std::max(context.labelViewportWidth, context.labelViewportHeight) / 2 +
+              MAP_RENDER_SAFETY_PIXELS};
+      const bool cropNavigation = mapNavigationActive && MAP_RENDER_ROUND_VIEWPORT &&
+          map_profile_protocol::STABLE_CAMERA_ENABLED && context.labelViewportWidth &&
+          context.labelViewportHeight &&
+          surface.width == context.labelViewportWidth + 2 * context.labelGutter &&
+          surface.height == context.labelViewportHeight + 2 * context.labelGutter;
       size_t filledPixels = 0;
       for (size_t index = firstFace; index < faces.size(); ++index) {
         const auto &face = faces[index];
@@ -3207,7 +3228,7 @@ bool Maps::readVectorMap(
                 fineShade.empty() ? nullptr : &fineShade.front(), face.x,
                 face.y, box.minY, box.maxY,
                 [] { return shouldCancelMapRenderWork(); }, &filledPixels,
-                owners.get(), cell))
+                owners.get(), cell, cropNavigation ? &panel : nullptr))
           return false;
       }
       [[maybe_unused]] const uint32_t lineStartMs = MAPIO_TIME_MS();

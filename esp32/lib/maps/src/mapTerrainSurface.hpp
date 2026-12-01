@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <utility>
 
 namespace map_terrain {
 
@@ -116,8 +117,8 @@ struct SpanEdge {
 // Calls onSpan(y, left, right, start, end) for every pixel span a face covers:
 // rows minY + 1 through maxY on the surface, even-odd pairs of edge crossings,
 // columns [start, end) clipped to the surface. drawTintedFace shades these
-// spans and faceFillPixels counts them, so the budget always measures exactly
-// what is filled. Returns false when cancelled.
+// spans and faceFillPixels counts them, so the budget measures the full source spans
+// even when the navigation panel skips shading hidden pixels. Returns false when cancelled.
 template <typename Cancel, typename OnSpan>
 bool forEachFaceSpan(const SurfacePolygon &polygon, int width, int height,
                      int minY, int maxY, Cancel cancelled, OnSpan onSpan) {
@@ -230,6 +231,31 @@ std::optional<size_t> firstFaceWithinBudget(const Faces &faces, int width,
   return first;
 }
 
+// A horizontal scene admits a terrain cell only when all four corners are
+// inside its world square. Round the search outwards and leave exact edge
+// decisions to the existing sceneContains test, including at block seams.
+inline std::pair<int, int> sceneCellRange(double low, double high, int block) {
+  const double base = double(block) * 4096;
+  const auto clampIndex = [](double index) {
+    return int(std::clamp(index, 0.0, double(SIDE - 1)));
+  };
+  return {clampIndex(std::floor((low - base) / STEP)),
+          clampIndex(std::ceil((high - base) / STEP))};
+}
+
+// Conservative horizontal span of the centered, round AMOLED panel. The
+// caller supplies the presentation safety margin. Round outwards at pixel edges.
+struct RoundTerrainCrop {
+  int centerX, centerY, radius;
+  std::pair<int, int> rowSpan(int y) const {
+    const int dy = std::abs(y - centerY);
+    if (dy > radius)
+      return {0, 0};
+    const int half = int(std::ceil(std::sqrt(float(radius * radius - dy * dy))));
+    return {centerX - half - 1, centerX + half + 2};
+  }
+};
+
 // Terrain and lighting are sampled within the same original height cell.
 template <typename Cancel>
 bool drawTintedFace(map_surface::Rgb565Surface surface,
@@ -237,7 +263,7 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
                     const Grid &terrain, const ShadeGrid *fineShade,
                     int cellX, int cellY, int minY, int maxY, Cancel cancelled,
                     size_t *filledPixels = nullptr, uint16_t *owners = nullptr,
-                    uint16_t cellId = 0) {
+                    uint16_t cellId = 0, const RoundTerrainCrop *crop = nullptr) {
   constexpr int sampleWidth = 4;
   constexpr float shadeNodesPerCell = float(STEP) / SHADE_STEP;
   const size_t southwest = cellY * SIDE + cellX;
@@ -266,14 +292,27 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
       polygon, surface.width, surface.height, minY, maxY, cancelled,
       [&](int y, const SpanEdge &left, const SpanEdge &right, int start,
           int end) {
-        if (filledPixels)
-          *filledPixels += size_t(end - start);
         if (owners)
           std::fill(owners + size_t(y) * surface.width + start,
                     owners + size_t(y) * surface.width + end, cellId);
+        // Leave ownership complete for draped roads and label placement.
+        // Keep the original sampling phase even at the circular panel edge.
+        int first = start, stop = end;
+        if (crop) {
+          const auto span = crop->rowSpan(y);
+          const int visibleStart = std::max(start, span.first);
+          const int visibleEnd = std::min(end, span.second);
+          if (visibleStart >= visibleEnd)
+            return;
+          first = start + ((visibleStart - start) / sampleWidth) * sampleWidth;
+          const int groups = (visibleEnd - start + sampleWidth - 1) / sampleWidth;
+          stop = std::min(end, start + groups * sampleWidth);
+        }
+        if (filledPixels)
+          *filledPixels += size_t(stop - first);
         uint16_t *row = surface.row(y);
         const float inverseWidth = 1 / (right.x - left.x);
-        for (int x = start; x < end; x += sampleWidth) {
+        for (int x = first; x < stop; x += sampleWidth) {
           const int next = std::min(x + sampleWidth, end);
           const float t = std::clamp(((x + next) * .5f - left.x) * inverseWidth, 0.f, 1.f);
           const float scale = lerp(left.depthScale, right.depthScale, t);
