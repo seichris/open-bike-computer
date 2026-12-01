@@ -328,7 +328,7 @@
     "terrain": "hilly",
     "reportOnly": true,
     "bbox": [-16.70, 28.06, -16.60, 28.12],
-    "extract": "europe/spain/canary-islands",
+    "extract": "africa/canary-islands",
     "adminRelations": [1311341],
     "legs": [
       {"name": "TF-28 northbound over the slot", "origin": [28.085410, -16.644520], "destination": [28.091347, -16.652506]},
