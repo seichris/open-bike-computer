@@ -10,6 +10,7 @@
 #define MAP_POIS_RUNTIME_ENABLED 1
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -18,7 +19,9 @@
 #include <fcntl.h>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <type_traits>
 #include <unistd.h>
@@ -37,18 +40,37 @@
 
 // Counted filesystem. The production code below reaches these through the
 // function-like macros defined just before it is inserted.
-unsigned fsCalls = 0;
+unsigned fsCalls = 0, dirReads = 0, dirOpens = 0, statCalls = 0;
+unsigned failReadAt = 0, cancelAt = 0;
+const char *failOpenSuffix = nullptr;
+bool failGridStat = false;
+bool endsWith(const char *value, std::string_view suffix) {
+  const std::string_view text(value);
+  return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
+}
 int countedOpen(const char *path, int flags) {
   ++fsCalls;
   return ::open(path, flags);
 }
 int countedStat(const char *path, struct stat *out) {
   ++fsCalls;
+  ++statCalls;
+  if (failGridStat && endsWith(path, ".fme")) { errno = EIO; return -1; }
   return ::stat(path, out);
 }
 DIR *countedOpendir(const char *path) {
   ++fsCalls;
+  ++dirOpens;
+  if (failOpenSuffix && endsWith(path, failOpenSuffix)) { errno = EIO; return nullptr; }
   return ::opendir(path);
+}
+
+dirent *countedReaddir(DIR *dir) {
+  ++fsCalls;
+  if (++dirReads == failReadAt) { errno = EIO; return nullptr; }
+  dirent *entry = ::readdir(dir);
+  if (entry && failGridStat) entry->d_type = DT_UNKNOWN;
+  return entry;
 }
 
 template <typename... Arguments> void discardLog(const Arguments &...) {}
@@ -216,7 +238,7 @@ public:
 std::atomic<uint32_t> gMapRenderActiveSequence{0};
 std::atomic<uint32_t> gMapRenderCancellationGeneration{0};
 bool onMapRenderWorkerTask() { return true; }
-bool shouldCancelMapRenderWork() { return false; }
+bool shouldCancelMapRenderWork() { return cancelAt && dirReads >= cancelAt; }
 bool validateMapBlockCooperatively(const std::string &, const uint8_t *, size_t,
                                    bool &interrupted) {
   interrupted = false;
@@ -293,6 +315,7 @@ public:
 
   std::atomic<bool> isMapFound{false};
   uint32_t idx = 0;
+  std::optional<bool> terrainPackHasGrid;
   String vectorMapFolder;
   map_font_asset::Asset labelFontAsset;
   std::atomic<bool> streetLabelFontHealthy{false};
@@ -343,7 +366,8 @@ public:
   probeVectorMapFolderOnStorageOwner(const std::string &folder,
                                      map_font_asset::Asset *validatedFont = nullptr);
   bool switchVectorMapFolderOnStorageOwner(
-      const std::string &folder, map_font_asset::Asset *validatedFont = nullptr);
+      const std::string &folder, map_font_asset::Asset *validatedFont = nullptr,
+      uint8_t probedBlockVersion = 0);
   map_probe_diagnostics::Result
   activateVectorMapFolderOnStorageOwner(const std::string &folder);
   bool requestStorageControl(void (*work)(void *), void *context);
@@ -355,7 +379,9 @@ public:
 #define open(...) countedOpen(__VA_ARGS__)
 #define stat(...) countedStat(__VA_ARGS__)
 #define opendir(...) countedOpendir(__VA_ARGS__)
+#define readdir(...) countedReaddir(__VA_ARGS__)
 // PRODUCTION_RENDERER
+#undef readdir
 #undef opendir
 #undef stat
 #undef open
@@ -441,7 +467,55 @@ Outcome exercise(const std::string &root, bool mapStorage) {
   return outcome;
 }
 
+void checkTerrainDiscovery(const std::string &root) {
+  storage.mapStorage = true;
+  Maps maps;
+  const std::string legacy = root + "/VECTMAP/";
+  const std::string terrain = root + "/terrain/";
+  maps.bindMapStorageRoot(root.c_str());
+  CHECK(maps.terrainPackHasGrid == false);  // Ignores nested packs and hidden files.
+  CHECK(dirOpens == 17 && dirReads >= 4096 && statCalls == 0);
+  const unsigned legacyReads = dirReads;
+  CHECK(maps.switchVectorMapFolderOnStorageOwner(legacy));
+  CHECK(dirReads == legacyReads);
+
+  // An installed non-terrain format can rule out FME from its probed block
+  // version. Even on the first selection it need not enumerate tile files.
+  const std::string installed = root + "/flat/";
+  CHECK(maps.switchVectorMapFolderOnStorageOwner(installed, nullptr, 4));
+  CHECK(maps.terrainPackHasGrid == false && dirReads == legacyReads);
+
+  // Open, enumeration, unknown-type stat and cancellation must all preserve
+  // the committed flat map. The next activation retries without a stale miss.
+  for (int fault = 0; fault < 4; ++fault) {
+    if (fault == 0) failOpenSuffix = "+000+000";
+    if (fault == 1) failReadAt = dirReads + 1;
+    if (fault == 2) failGridStat = true;
+    if (fault == 3) cancelAt = dirReads + 1;
+    CHECK(!maps.switchVectorMapFolderOnStorageOwner(terrain, nullptr, 5));
+    CHECK(maps.terrainPackHasGrid == false && maps.vectorMapFolder == String(installed.c_str()));
+    failOpenSuffix = nullptr;
+    failReadAt = cancelAt = 0;
+    failGridStat = false;
+  }
+  CHECK(maps.switchVectorMapFolderOnStorageOwner(terrain, nullptr, 5));
+  CHECK(maps.terrainPackHasGrid == true);
+  // A legacy bind has no old root to retain. It remains unknown on failure
+  // and can recover on explicit selection of that very same root.
+  failReadAt = dirReads + 1;
+  maps.bindMapStorageRoot(root.c_str());
+  CHECK(!maps.terrainPackHasGrid.has_value());
+  CHECK(maps.switchVectorMapFolderOnStorageOwner(legacy));
+  CHECK(maps.terrainPackHasGrid == false);
+  std::printf("4096 flat blocks: %u directory reads once, 0 block stats; "
+              "verified flat selection: 0 directory reads\n", legacyReads);
+}
+
 int main(int argc, char **argv) {
+  if (argc == 3 && std::string_view(argv[2]) == "terrain") {
+    checkTerrainDiscovery(argv[1]);
+    return 0;
+  }
   CHECK(argc == 2);
   const std::string root = argv[1];
 

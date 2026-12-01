@@ -490,6 +490,10 @@ private struct DeviceScreenMapProfileEditor: View {
                 Toggle("3D Terrain", isOn: $profile.shows3DTerrain)
                 Text("Download a topographic map to see elevation colors and shaded relief.")
                     .font(.footnote).foregroundStyle(.secondary)
+                if profile.shows3DTerrain {
+                    Text("Choose road classes and contours in Map Content. Show Labels adds names to visible streets.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
         if supportsContinuousCamera && (type == .map || supportsNavigationOrientation) {

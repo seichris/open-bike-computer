@@ -408,10 +408,12 @@ int main() {
     def test_activation_preserves_old_map_on_transient_metadata_failure(self):
         source = (ROOT / "lib/maps/src/maps.cpp").read_text()
         fixture = r'''
+#define FIRMWARE_DIAGNOSTICS 1
 #include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 #include <sys/stat.h>
@@ -468,10 +470,12 @@ struct MapBlock {};
 struct Cache { std::vector<MapBlock *> blocks{nullptr}; };
 struct Scene { bool invalidated = false; void invalidate() { invalidated = true; } };
 struct Clearable { unsigned clears=0; void clear() { ++clears; } };
+std::optional<bool> probeTerrainGrid(const std::string &, uint8_t) { return false; }
 bool mapFilesAvailable() { return true; } // An SD boot; see test_sd_only_map_storage.
 class Maps {
 public:
   String vectorMapFolder = "/old/";
+  std::optional<bool> terrainPackHasGrid = true;
   Cache memCache;
   Scene preparedScene;
   std::atomic<unsigned> cachedBlockCount{1};
@@ -485,7 +489,8 @@ public:
   bool isMapFound=true;
   void cancelNearbySearch() { ++cancellations; }
   bool switchVectorMapFolderOnStorageOwner(
-      const std::string &, map_font_asset::Asset *validatedFont = nullptr);
+      const std::string &, map_font_asset::Asset *validatedFont = nullptr,
+      uint8_t probedBlockVersion = 0);
 };
 '''
         fixture += fragment(source, "bool Maps::switchVectorMapFolderOnStorageOwner(")
@@ -522,6 +527,7 @@ int main(int argc, char **argv) {
     if (fault < 5) {
       assert(!committed);
       assert(maps.vectorMapFolder == "/old/");
+      assert(maps.terrainPackHasGrid.value() == true);
       assert(maps.memCache.blocks.size()==1 && maps.cachedBlockCount.load()==1);
       assert(!maps.preparedScene.invalidated && maps.cancellations==0);
       assert(maps.nearbyPoiIndexHealthy.load());
@@ -531,6 +537,7 @@ int main(int argc, char **argv) {
     } else {
       assert(committed);
       assert(maps.vectorMapFolder == std::string(argv[1])+"/");
+      assert(maps.terrainPackHasGrid == false);
       assert(maps.memCache.blocks.empty() && maps.cachedBlockCount.load()==0);
       assert(maps.preparedScene.invalidated && maps.cancellations==1);
       assert(maps.nearbyPoiIndexHealthy.load() == (fault==7));
