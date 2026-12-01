@@ -395,12 +395,6 @@ struct ContentView: View {
                             Spacer()
                             mapControlCluster
                         }
-                        // An overlay adds no height, so expanded destination
-                        // search keeps its layout. The attribution hides with
-                        // the rest of the map chrome, like MapKit's legal label.
-                        .overlay(alignment: .bottomLeading) {
-                            if bikeLanesOverlay != nil { bikeLanesAttribution }
-                        }
                         .padding(.trailing, 12)
                         .padding(
                             .bottom,
@@ -2627,17 +2621,6 @@ struct ContentView: View {
 
     private var bikeLanesOverlay: MKTileOverlay? {
         showsBikeLanes ? bikeLanesTileSource : nil
-    }
-
-    private var bikeLanesAttribution: some View {
-        Link("CyclOSM · © OpenStreetMap",
-             destination: URL(string: "https://www.openstreetmap.org/copyright")!)
-            .font(.caption2)
-            .padding(5)
-            .background(.regularMaterial, in: Capsule())
-            .padding(.leading, 12)
-            // Stay clear of the 52-point control rail at large text sizes.
-            .padding(.trailing, 64)
     }
 
     private func mapView(
