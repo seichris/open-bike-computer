@@ -3117,10 +3117,13 @@ its sidecar once production serves the new one, and expect no rollback
 between refreshes. When riders depend on the routes, keep the immediate
 previous verified graph again, which needs about 110 GB more disk. With a
 previous graph on the VPS, roll back by restoring its digest path in the
-production Compose lock and redeploying through Coolify. For an incident, Coolify can redeploy the
-last known-good release immediately, followed by the Git revert so the
-declared and running states agree. After fallback to GCC, verify Dubai still
-routes and Buenos Aires returns the expected no-route response.
+production Compose lock and redeploying through Coolify. In that
+case only, Coolify can redeploy the last known-good release at once for an
+incident, followed by the Git revert so the declared and running states
+agree. While only one graph is kept, do neither: the release before the
+current one mounts an archive that is gone, so redeploying it starts Valhalla
+without a graph and lengthens the outage. The recovery is then a new build.
+The GCC archive was deleted on 2026-12-01, so there is no fallback to it.
 
 After the verified archive and development server probes pass on Coolify,
 delete the dedicated Compute Engine instance and confirm the auto-deleting
