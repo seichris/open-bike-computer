@@ -108,7 +108,10 @@ def assemble_topographic_pack(vector_root: Path, output: Path, map_id: str,
             if key not in terrain_grids:
                 continue
             fine_shade[key] = clip_shade(data, terrain_selection, cancel) if terrain_selection is not None else data
-        if not fine_shade or fine_shade.keys() != terrain_grids.keys():
+        # Every shipped terrain block carries its shade plane. An area with no
+        # valid terrain node (offshore, a DEM void) ships neither, as with
+        # profile 1; readers derive fine-hillshade from the .fmh files.
+        if fine_shade.keys() != terrain_grids.keys():
             raise ValueError("fine hillshade requires terrain coverage")
     # Device coverage is clipped by the same selection as vector/contour data.
     keys = sorted(set(blocks) | set(compiled.sections) | set(terrain_grids))

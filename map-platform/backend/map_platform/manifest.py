@@ -218,9 +218,14 @@ def build_manifest(
     format_version = renderer_format_version(job.request)
     font_asset_path = f"VECTMAP/{map_id}/assets/street-labels.fma"
     file_paths = {entry["path"] for entry in files}
-    has_fine_hillshade = any(path.endswith(".fmh") for path in file_paths)
-    if has_fine_hillshade != (job.request.get("target", {}).get("terrainProfileVersion") == 2):
-        raise ValueError("fine hillshade files do not match the requested terrain profile")
+    shade_paths = {path for path in file_paths if path.endswith(".fmh")}
+    if job.request.get("target", {}).get("terrainProfileVersion") == 2:
+        # Profile 2 shades every terrain block. A map with no valid terrain
+        # node has neither file and declares no fine-hillshade requirement.
+        if shade_paths != {path[:-4] + ".fmh" for path in file_paths if path.endswith(".fme")}:
+            raise ValueError("fine hillshade files do not match the terrain files")
+    elif shade_paths:
+        raise ValueError("fine hillshade files require terrain profile 2")
     if renderer_has_labels(format_version):
         if font_asset_path not in file_paths:
             raise ValueError(

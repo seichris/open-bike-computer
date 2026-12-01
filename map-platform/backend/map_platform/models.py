@@ -151,6 +151,11 @@ class MapDownloadReceipt:
 
 # Artifact-metrics key for the durable map contract the producer signed.
 COMPATIBILITY_CONTRACT_METRIC = "compatibilityContract"
+# Artifact-metrics key for the reader features the producer derived from the
+# signed stream manifest (map_stream.stream_reader_features). Like the
+# contract, it lives in the metrics because every control-plane version saves
+# them verbatim and exact reuse copies them.
+STREAM_READER_FEATURES_METRIC = "streamReaderFeatures"
 
 
 @dataclass

@@ -416,6 +416,50 @@ def canonical_stream_manifest_bytes(manifest: dict[str, Any]) -> bytes:
     return canonical_manifest_bytes(_without_redundant_text_fallbacks(manifest))
 
 
+_TARGET_READER_FEATURES = {
+    1: (),
+    2: ("street-labels",),
+    3: ("3d-buildings", "street-labels"),
+    4: ("3d-buildings", "contours", "street-labels"),
+}
+
+
+def stream_reader_features(manifest: dict[str, Any]) -> tuple[str, ...]:
+    """Return the reader features a client derives from a stream manifest.
+
+    This mirrors the app's derivation in BikeMapStreamFormat.swift: the
+    renderer target's features plus those the payload files require. The app
+    rejects catalog readerRequirements that differ from it, so publication
+    must use this value, never the generation request.
+    """
+    target = manifest.get("target")
+    format_version = target.get("formatVersion") if isinstance(target, dict) else None
+    if type(format_version) is not int:
+        raise MapStreamFormatError("map stream manifest renderer target is invalid")
+    if format_version == 5:
+        requested = target.get("requestedFeatures")
+        if not isinstance(requested, list) or any(
+            not isinstance(feature, str) for feature in requested
+        ):
+            raise MapStreamFormatError("map stream manifest requested features are invalid")
+        features = set(requested)
+    elif format_version in _TARGET_READER_FEATURES:
+        features = set(_TARGET_READER_FEATURES[format_version])
+    else:
+        raise MapStreamFormatError("map stream manifest renderer target is invalid")
+    files = manifest.get("files")
+    if not isinstance(files, list) or any(
+        not isinstance(file, dict) or not isinstance(file.get("path"), str)
+        for file in files
+    ):
+        raise MapStreamFormatError("map stream manifest files are missing")
+    if any(file["path"].endswith(".fmh") for file in files):
+        from .fine_hillshade import READER_FEATURE
+
+        features.add(READER_FEATURE)
+    return tuple(sorted(features))
+
+
 def build_stream_prefix(
     manifest: bytes,
     envelope: MapStreamSignatureEnvelope,

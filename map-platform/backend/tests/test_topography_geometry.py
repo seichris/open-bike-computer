@@ -167,6 +167,95 @@ class TopographyGeometryTests(unittest.TestCase):
         self.assertEqual(validate_shade(shades[0].read_bytes()), (0, 0))
         self.assertIn(base64.b64decode(self.sample["hillshadeGrids"][0]),
                       (self.root / "topography.bmap").read_bytes())
+        self.assertEqual(self.published_reader_features(),
+                         ["3d-buildings", "contours", "fine-hillshade", "street-labels"])
+        # Shade planes follow terrain files exactly and only in profile 2.
+        device = self.root / "pair/device"
+        job = deepcopy(self.packaged_job)
+        job.request["target"]["terrainProfileVersion"] = 1
+        with self.assertRaisesRegex(ValueError, "require terrain profile 2"):
+            build_manifest(job, device, PipelineMetadata(), topography=self.receipt)
+        shades[0].unlink()
+        with self.assertRaisesRegex(ValueError, "do not match the terrain files"):
+            build_manifest(self.packaged_job, device, PipelineMetadata(), topography=self.receipt)
+
+    def test_fine_hillshade_without_terrain_packs_like_profile_one(self):
+        # An all-void or offshore DEM sample yields no terrain or shade grids.
+        self.package_fine_hillshade_without_terrain([], [])
+
+    def test_fine_hillshade_clipped_to_no_terrain_packs_like_profile_one(self):
+        # A terrain block whose valid nodes all lie outside the selection
+        # clips to no data; its shade plane is dropped with it.
+        import base64
+        from map_platform.fine_hillshade import SIDE, encode_shade
+        from map_platform.terrain import encode_grid
+        self.package_fine_hillshade_without_terrain(
+            [base64.b64encode(encode_grid(5, 0, [(100, 180, 0)] * 1089)).decode()],
+            [base64.b64encode(encode_shade(5, 0, bytes([128]) * (SIDE * SIDE))).decode()],
+        )
+
+    def test_fine_hillshade_still_requires_a_shade_plane_for_shipped_terrain(self):
+        import base64
+        from map_platform.fine_hillshade import ALGORITHM as SHADE_ALGORITHM
+        from map_platform.terrain import ALGORITHM, encode_grid
+        source = self.root / "source"
+        font = source / "VECTMAP/test-map/assets/street-labels.fma"
+        font.parent.mkdir(parents=True)
+        font.write_bytes(one_label_fma1())
+        self.sample.update(
+            terrainAlgorithm=ALGORITHM,
+            terrainGrids=[base64.b64encode(encode_grid(0, 0, [(100, 180, 0)] * 1089)).decode()],
+            hillshadeAlgorithm=SHADE_ALGORITHM, hillshadeGrids=[],
+        )
+        with self.assertRaisesRegex(ValueError, "fine hillshade requires terrain coverage"):
+            assemble_topographic_pack(source, self.root / "pair", "test-map",
+                                      compile_contours(self.sample, self.selection),
+                                      self.sample, b"Test fixture notices only\n")
+        self.assertFalse((self.root / "pair").exists())
+
+    def package_fine_hillshade_without_terrain(self, terrain_grids, hillshade_grids):
+        from map_platform.fine_hillshade import ALGORITHM as SHADE_ALGORITHM
+        from map_platform.terrain import ALGORITHM
+        self.sample.update(terrainAlgorithm=ALGORITHM, terrainGrids=terrain_grids,
+                           hillshadeAlgorithm=SHADE_ALGORITHM, hillshadeGrids=hillshade_grids)
+        self.test_generated_topography_receipt_survives_full_packaging()
+        device = self.root / "pair/device"
+        self.assertFalse(list(device.rglob("*.fme")))
+        self.assertFalse(list(device.rglob("*.fmh")))
+        self.assertEqual(self.packaged_job.request["target"]["terrainProfileVersion"], 2)
+        self.assertEqual(self.published_reader_features(),
+                         ["3d-buildings", "contours", "street-labels"])
+
+    def published_reader_features(self):
+        """Catalog requiredFeatures, checked against the signed stream as the app does."""
+        import json
+        from map_platform.catalog import publication_payload
+        from map_platform.map_stream import FIXED_HEADER_BYTES, MapStreamHeader, stream_reader_features
+        stream_record = next(artifact for artifact in self.packaged.artifacts
+                             if artifact.format == "bike-map-stream-v1")
+        stream = FileSystemArtifactStore(self.root / "artifacts").local_path(stream_record.object_key).read_bytes()
+        header = MapStreamHeader.decode(stream[:FIXED_HEADER_BYTES])
+        signed_manifest = json.loads(stream[FIXED_HEADER_BYTES:FIXED_HEADER_BYTES + header.manifest_bytes])
+        self.assertEqual(self.packaged.artifact_metrics["streamReaderFeatures"],
+                         list(stream_reader_features(signed_manifest)))
+        # The worker persists the build result's metrics with the READY job;
+        # publication reads them back from the job store.
+        from map_platform.jobs import JobStore
+        store = JobStore(self.root / "jobs")
+        store.save(deepcopy(self.packaged_job))
+        store.update_status(
+            self.packaged_job.job_id, JobStatus.READY, map_id="test-map",
+            artifacts=list(self.packaged.artifacts),
+            artifact_metrics=self.packaged.artifact_metrics, finished=True,
+        )
+        job = store.get(self.packaged_job.job_id)
+        payload = publication_payload(job, "development")
+        self.assertEqual(payload["features"], ["3d-buildings", "contours", "street-labels"])
+        published = next(artifact for artifact in payload["artifacts"]
+                         if artifact["format"] == "bike-map-stream-v1")
+        required = published["readerRequirements"]["requiredFeatures"]
+        self.assertEqual(required, list(stream_reader_features(signed_manifest)))
+        return required
 
     def test_generated_topography_receipt_survives_full_packaging(self):
         self.sample["sources"] = [{
@@ -188,6 +277,7 @@ class TopographyGeometryTests(unittest.TestCase):
         receipt = assemble_topographic_pack(
             source, output, "test-map", compile_contours(self.sample, self.selection), self.sample, notice,
         )
+        self.receipt = receipt
         device = output / "device"
         license_dir = device / "LICENSES"
         license_dir.mkdir()
@@ -269,6 +359,7 @@ class TopographyGeometryTests(unittest.TestCase):
         packaged = pipeline._package_map(job, device, self.root / "pipeline.zip", validate_final_artifact=True)
         self.assertEqual({artifact.format for artifact in packaged.artifacts},
                          {"zip-stored-v1", "bike-map-stream-v1", "topography-ios-v1"})
+        self.packaged_job, self.packaged = deepcopy(job), packaged
         self.assertTrue(packaged.artifact_metrics["finalArtifactValidation"]["zipReceiptValidated"])
         candidate = deepcopy(job)
         candidate.status = JobStatus.READY
