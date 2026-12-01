@@ -187,10 +187,20 @@ east along rows and north between rows; 0–254 encode relief and 255 means
 missing. The renderer falls back to FME1 shade at missing samples and uses
 FME1 heights for the mesh. Downloaded FMH1 sidecars are signed with the map.
 
-3D Terrain on Map defaults to bird's-eye perspective with hillshade and
-elevation tint. Elevation is projected relative to the camera origin and
+3D Terrain on Map and Map + Navigation always uses a horizontal camera with
+hillshade and elevation tint; the saved bird's-eye setting is kept for when 3D
+Terrain is off. Elevation is projected relative to the camera origin and
 scales with distance. Lighting is sampled along the projected mesh faces.
-The two screen types keep their existing rotation policy.
+The two screen types keep their existing rotation policy. The mesh covers
+1,728 map units around the camera origin; on Map + Navigation, the route,
+rider and friend markers are raised onto it and stay one cell inside it.
+
+Each frame holds at most 512 faces and 600,000 clipped bounding-box pixels.
+Both limits drop the farthest faces first, so the ground under the rider is
+never left out. They predate the textured fill and have not been measured on
+a device. Builds with `WAVESHARE_MAPIO_TIMING_LOG` print one `MAPIO: terrain`
+line per frame (faces, dropped faces, box and filled pixels, mesh and draw
+time) to set them from evidence.
 
 The app offers 3D Terrain as the single terrain preset for a bike Map
 screen and as an offline preview on iPhone. The phone's Realistic Elevation

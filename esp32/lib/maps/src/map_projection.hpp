@@ -17,6 +17,10 @@ namespace map_projection {
 enum class Mode : uint8_t { Flat = 0, BirdsEye = 1, Horizontal = 2 };
 
 constexpr double kHorizontalSceneRadius = 1728.0;
+// The terrain mesh draws only cells whose four corners lie in the scene
+// square, so the drawn ground is certain to cover the square shrunk by one
+// FME1 cell (map_terrain::STEP). Overlays on that ground stay inside it.
+constexpr double kHorizontalOverlayInset = 128.0;
 
 enum class BirdsEyePerspective : uint8_t {
   Gentle = 0,
@@ -43,12 +47,13 @@ inline constexpr BirdsEyePerspective birdsEyePerspectiveForValue(uint8_t value) 
   }
 }
 
-constexpr BirdsEyePerspective terrainPerspectiveForScreen(
-    bool guidanceScreen, uint8_t savedPerspective) {
-  const auto perspective = birdsEyePerspectiveForValue(savedPerspective);
-  if (!guidanceScreen || perspective == BirdsEyePerspective::Standard)
-    return BirdsEyePerspective::Horizontal;
-  return perspective;
+// 3D Terrain always renders with the horizontal camera, on Map and Map +
+// Navigation alike. The saved bird's-eye perspective (0 through 4) is kept
+// unchanged and applies again once 3D Terrain is turned off.
+constexpr uint8_t perspectiveForScreen(bool terrainHeight,
+                                       uint8_t savedPerspective) {
+  return terrainHeight ? static_cast<uint8_t>(BirdsEyePerspective::Horizontal)
+                       : savedPerspective;
 }
 
 inline double birdsEyeTopEdgeScale(BirdsEyePerspective perspective) {
@@ -282,6 +287,60 @@ public:
       start = intersection;
     else
       end = intersection;
+    return true;
+  }
+
+  // The horizontal camera draws ground only inside the scene square around
+  // the frame origin (worldBounds()). `inset` shrinks that square, so overlays
+  // can stay on ground the terrain mesh is certain to cover. Other modes draw
+  // the whole viewport and accept every point.
+  bool sceneContains(map_transform::WorldPoint world, double inset = 0.0) const {
+    if (!isHorizontal())
+      return true;
+    const double radius = kHorizontalSceneRadius - inset;
+    return std::fabs(world.x - config_.worldOrigin.x) <= radius &&
+           std::fabs(world.y - config_.worldOrigin.y) <= radius;
+  }
+
+  // Liang-Barsky clip of a world segment to the same (inset) scene square.
+  // Returns false when no part of the segment lies inside it.
+  bool clipWorldSegmentToScene(map_transform::WorldPoint &start,
+                               map_transform::WorldPoint &end,
+                               double inset = 0.0) const {
+    if (!isHorizontal())
+      return true;
+    const double radius = kHorizontalSceneRadius - inset;
+    if (!(radius > 0.0))
+      return false;
+    const double dx = end.x - start.x;
+    const double dy = end.y - start.y;
+    const double offsetX = start.x - config_.worldOrigin.x;
+    const double offsetY = start.y - config_.worldOrigin.y;
+    double enter = 0.0;
+    double leave = 1.0;
+    const auto clip = [&](double direction, double distance) {
+      if (direction == 0.0)
+        return distance >= 0.0;
+      const double t = distance / direction;
+      if (direction < 0.0) {
+        if (t > leave)
+          return false;
+        enter = std::max(enter, t);
+      } else {
+        if (t < enter)
+          return false;
+        leave = std::min(leave, t);
+      }
+      return true;
+    };
+    if (!clip(-dx, offsetX + radius) || !clip(dx, radius - offsetX) ||
+        !clip(-dy, offsetY + radius) || !clip(dy, radius - offsetY))
+      return false;
+    const map_transform::WorldPoint original = start;
+    if (leave < 1.0)
+      end = {original.x + dx * leave, original.y + dy * leave};
+    if (enter > 0.0)
+      start = {original.x + dx * enter, original.y + dy * enter};
     return true;
   }
 

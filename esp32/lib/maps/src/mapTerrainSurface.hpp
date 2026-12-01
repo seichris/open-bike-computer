@@ -2,6 +2,9 @@
 
 #include "mapTerrain.hpp"
 
+#include <algorithm>
+#include <cstddef>
+
 namespace map_terrain {
 
 struct SurfaceVertex {
@@ -71,12 +74,78 @@ inline SurfacePolygon projectCell(
   return polygon;
 }
 
+// Render budgets. Faces are painted far to near (ascending depth: the mean
+// screen row), so a budget must give way at the far end. Dropping a near face
+// leaves a hole under the rider that nothing paints over; dropping a far one
+// only shortens the view. The values predate the textured fill and await an
+// on-device measurement (MAPIO "terrain" log line).
+constexpr size_t kMaximumFaces = 512;
+constexpr size_t kMaximumFaceBoxPixels = 600000;
+
+struct ScreenBox {
+  int minX = 16000, minY = 16000, maxX = -16000, maxY = -16000;
+};
+
+inline ScreenBox screenBox(const SurfacePolygon &polygon) {
+  ScreenBox box;
+  for (size_t i = 0; i < polygon.count; ++i) {
+    box.minX = std::min(box.minX, int(polygon.vertices[i].x));
+    box.maxX = std::max(box.maxX, int(polygon.vertices[i].x));
+    box.minY = std::min(box.minY, int(polygon.vertices[i].y));
+    box.maxY = std::max(box.maxY, int(polygon.vertices[i].y));
+  }
+  return box;
+}
+
+inline size_t clippedBoxPixels(const ScreenBox &box, int width, int height) {
+  return size_t(std::max(0, std::min(width, box.maxX) - std::max(0, box.minX))) *
+         size_t(std::max(0, std::min(height, box.maxY) - std::max(0, box.minY)));
+}
+
+// Keeps at most `capacity` faces whatever order cells arrive in: once full, a
+// nearer face replaces the farthest one held. Returns false when a face was
+// dropped (either the new one or an evicted one).
+template <typename Faces, typename Face>
+bool keepNearestFace(Faces &faces, const Face &face, size_t capacity) {
+  if (faces.size() < capacity) {
+    faces.push_back(face);
+    return true;
+  }
+  const auto farthest = std::min_element(
+      faces.begin(), faces.end(), [](const Face &a, const Face &b) {
+        return a.polygon.depth < b.polygon.depth;
+      });
+  if (farthest != faces.end() && face.polygon.depth > farthest->polygon.depth)
+    *farthest = face;
+  return false;
+}
+
+// `faces` is sorted far to near. Returns the index of the first face to paint
+// so the nearest faces fit `budget` clipped bounding-box pixels; every face
+// before it is farther and is left out. `pixels` receives the admitted total.
+template <typename Faces>
+size_t firstFaceWithinBudget(const Faces &faces, int width, int height,
+                             size_t budget, size_t &pixels) {
+  pixels = 0;
+  size_t first = faces.size();
+  while (first > 0) {
+    const size_t area =
+        clippedBoxPixels(screenBox(faces[first - 1].polygon), width, height);
+    if (pixels + area > budget)
+      break;
+    pixels += area;
+    --first;
+  }
+  return first;
+}
+
 // Terrain and lighting are sampled within the same original height cell.
 template <typename Cancel>
 bool drawTintedFace(map_surface::Rgb565Surface surface,
                     const SurfacePolygon &polygon,
                     const Grid &terrain, const ShadeGrid *fineShade,
-                    int cellX, int cellY, int minY, int maxY, Cancel cancelled) {
+                    int cellX, int cellY, int minY, int maxY, Cancel cancelled,
+                    size_t *filledPixels = nullptr) {
   struct Intersection {
     float x;
     float u;
@@ -148,6 +217,8 @@ bool drawTintedFace(map_surface::Rgb565Surface surface,
       const int end = std::min<int>(surface.width, int(right.x));
       if (start >= end)
         continue;
+      if (filledPixels)
+        *filledPixels += size_t(end - start);
       const float inverseWidth = 1 / (right.x - left.x);
       for (int x = start; x < end; x += sampleWidth) {
         const int next = std::min(x + sampleWidth, end);

@@ -501,18 +501,25 @@ private struct DeviceScreenMapProfileEditor: View {
             }
         }
         if supportsContinuousCamera && type == .mapPlusNavigation {
-            Section("Navigation View") {
-                Toggle("Bird’s-Eye View", isOn: $profile.birdsEyeEnabled)
-                Picker("Perspective", selection: $profile.birdsEyePerspective) {
-                    ForEach(UInt8(0)..<UInt8(5), id: \.self) { value in
-                        if profile.shows3DTerrain && value == 1 {
-                            Text("Horizontal").tag(value)
-                        } else {
+            // 3D Terrain draws its own horizontal view, so these settings are
+            // kept unchanged and apply again once 3D Terrain is off.
+            Section {
+                Group {
+                    Toggle("Bird’s-Eye View", isOn: $profile.birdsEyeEnabled)
+                    Picker("Perspective", selection: $profile.birdsEyePerspective) {
+                        ForEach(UInt8(0)..<UInt8(5), id: \.self) { value in
                             Text("Level \(Int(value) + 1)").tag(value)
                         }
                     }
+                    Toggle("3D Buildings", isOn: $profile.buildings3DEnabled)
                 }
-                Toggle("3D Buildings", isOn: $profile.buildings3DEnabled)
+                .disabled(profile.shows3DTerrain)
+            } header: {
+                Text("Navigation View")
+            } footer: {
+                if profile.shows3DTerrain {
+                    Text("3D Terrain always uses a horizontal view. Turn it off to use these settings.")
+                }
             }
         }
     }

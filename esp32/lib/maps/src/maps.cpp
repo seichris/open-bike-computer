@@ -2908,13 +2908,19 @@ bool Maps::readVectorMap(
 
 #if FIRMWARE_DIAGNOSTICS
   if (style.visibilityMask & map_terrain::HEIGHT) {
+    static_assert(map_projection::kHorizontalOverlayInset ==
+                      double(map_terrain::STEP),
+                  "Route and friend overlays stay one terrain cell inside the "
+                  "horizontal scene the mesh is certain to cover.");
     struct Face {
       map_terrain::SurfacePolygon polygon;
       const MapBlock *block;
       uint8_t x, y;
     };
+    [[maybe_unused]] const uint32_t terrainMeshStartMs = MAPIO_TIME_MS();
     std::vector<Face, PsramAllocator<Face>> faces;
-    faces.reserve(512);
+    faces.reserve(map_terrain::kMaximumFaces);
+    [[maybe_unused]] size_t capDroppedFaces = 0;
     map_terrain::Node origin{};
     for (const auto *b : memCache.blocks)
       if (b && !b->terrain.empty() &&
@@ -2945,9 +2951,7 @@ bool Maps::readVectorMap(
               const map_transform::WorldPoint world{
                   double(grid.bx) * 4096 + xs[i] * map_terrain::STEP,
                   double(grid.by) * 4096 + ys[i] * map_terrain::STEP};
-              if (projection.isHorizontal() &&
-                  (std::abs(world.x - viewPort.center.x) > map_projection::kHorizontalSceneRadius ||
-                   std::abs(world.y - viewPort.center.y) > map_projection::kHorizontalSceneRadius)) {
+              if (!projection.sceneContains(world)) {
                 valid = false;
                 break;
               }
@@ -2960,23 +2964,16 @@ bool Maps::readVectorMap(
             face.polygon = map_terrain::projectCell(projection, corners);
             if (face.polygon.count == 0)
               continue;
-            int minX = 16000, maxX = -16000, minY = 16000, maxY = -16000;
-            for (size_t i = 0; i < face.polygon.count; ++i) {
-              const auto p = face.polygon.vertices[i];
-              minX = std::min(minX, int(p.x));
-              maxX = std::max(maxX, int(p.x));
-              minY = std::min(minY, int(p.y));
-              maxY = std::max(maxY, int(p.y));
-            }
-            if (maxX < 0 || maxY < 0 || minX >= surface.width ||
-                minY >= surface.height)
-              continue;
-            if (faces.size() == 512)
+            const auto box = map_terrain::screenBox(face.polygon);
+            if (box.maxX < 0 || box.maxY < 0 || box.minX >= surface.width ||
+                box.minY >= surface.height)
               continue;
             face.block = block;
             face.x = uint8_t(x);
             face.y = uint8_t(y);
-            faces.push_back(face);
+            if (!map_terrain::keepNearestFace(faces, face,
+                                              map_terrain::kMaximumFaces))
+              ++capDroppedFaces;
           }
       }
     if (!faces.empty()) {
@@ -2985,33 +2982,37 @@ bool Maps::readVectorMap(
       std::sort(faces.begin(), faces.end(), [](const Face &a, const Face &b) {
         return a.polygon.depth < b.polygon.depth;
       });
-      size_t pixels = 0;
-      for (const auto &face : faces) {
+      [[maybe_unused]] size_t boxPixels = 0;
+      const size_t firstFace = map_terrain::firstFaceWithinBudget(
+          faces, surface.width, surface.height,
+          map_terrain::kMaximumFaceBoxPixels, boxPixels);
+      [[maybe_unused]] const uint32_t terrainDrawStartMs = MAPIO_TIME_MS();
+      size_t filledPixels = 0;
+      for (size_t index = firstFace; index < faces.size(); ++index) {
+        const auto &face = faces[index];
         if (shouldCancelMapRenderWork())
           return false;
-        int minX = 16000, maxX = -16000, minY = 16000, maxY = -16000;
-        for (size_t i = 0; i < face.polygon.count; ++i) {
-          const auto p = face.polygon.vertices[i];
-          minX = std::min(minX, int(p.x));
-          maxX = std::max(maxX, int(p.x));
-          minY = std::min(minY, int(p.y));
-          maxY = std::max(maxY, int(p.y));
-        }
-        const size_t area = size_t(std::max(0, std::min(int(surface.width), maxX) -
-                                                   std::max(0, minX))) *
-                            size_t(std::max(0, std::min(int(surface.height), maxY) -
-                                                   std::max(0, minY)));
-        if (pixels + area > 600000)
-          continue;
-        pixels += area;
+        const auto box = map_terrain::screenBox(face.polygon);
         const auto &fineShade = face.block->fineShade;
         if (!map_terrain::drawTintedFace(
                 surface, face.polygon, face.block->terrain.front(),
                 fineShade.empty() ? nullptr : &fineShade.front(),
-                face.x, face.y, minY, maxY,
-                [] { return shouldCancelMapRenderWork(); }))
+                face.x, face.y, box.minY, box.maxY,
+                [] { return shouldCancelMapRenderWork(); }, &filledPixels))
           return false;
       }
+      // One line per terrain frame, for measuring the budgets on a device.
+      MAPIO_LOG("MAPIO: terrain zoom=%u surface=%ux%u faces=%u drawn=%u "
+                "capDropped=%u budgetDropped=%u boxPixels=%u filledPixels=%u "
+                "meshMs=%lu drawMs=%lu\n",
+                (unsigned)zoom, (unsigned)surface.width,
+                (unsigned)surface.height,
+                (unsigned)(faces.size() + capDroppedFaces),
+                (unsigned)(faces.size() - firstFace), (unsigned)capDroppedFaces,
+                (unsigned)firstFace, (unsigned)boxPixels,
+                (unsigned)filledPixels,
+                (unsigned long)(terrainDrawStartMs - terrainMeshStartMs),
+                (unsigned long)(MAPIO_TIME_MS() - terrainDrawStartMs));
       if (mapNavigationActive && navigationTerrain) {
         auto terrain = std::make_shared<NavigationTerrain>();
         terrain->originHeight = origin.height;
@@ -4337,12 +4338,10 @@ static bool mapUsesBirdsEye(bool guidanceScreen, uint32_t visibilityMask) {
       terrainHeightEnabled(visibilityMask));
 }
 
-static uint8_t mapBirdsEyePerspective(bool guidanceScreen, uint32_t visibilityMask) {
-  const uint8_t savedPerspective = mapRenderSettings.mapNavigationBirdsEyePerspective;
-  if (terrainHeightEnabled(visibilityMask))
-    return static_cast<uint8_t>(map_projection::terrainPerspectiveForScreen(
-        guidanceScreen, savedPerspective));
-  return savedPerspective;
+static uint8_t mapBirdsEyePerspective(uint32_t visibilityMask) {
+  return map_projection::perspectiveForScreen(
+      terrainHeightEnabled(visibilityMask),
+      mapRenderSettings.mapNavigationBirdsEyePerspective);
 }
 
 Maps::RenderContext Maps::captureRenderContextForScreen(
@@ -4375,7 +4374,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
   context.markerScale = static_cast<uint8_t>(std::min(
       std::max(static_cast<int>(context.style.positionMarkerScale), 1), 5));
   context.birdsEyePerspective =
-      mapBirdsEyePerspective(guidanceScreenActive, context.style.visibilityMask);
+      mapBirdsEyePerspective(context.style.visibilityMask);
   return context;
 }
 
@@ -4607,7 +4606,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
   const bool birdsEye = mapUsesBirdsEye(guidanceScreenActive, style.visibilityMask);
   const uint64_t currentProjection = projectionSignature(
       requestedZoom, mapScrWidth, viewportHeight, birdsEye,
-      mapBirdsEyePerspective(guidanceScreenActive, style.visibilityMask));
+      mapBirdsEyePerspective(style.visibilityMask));
   if (lastProjectionSignature == 0) {
     lastProjectionSignature = currentProjection;
   } else if (lastProjectionSignature != currentProjection) {
@@ -5026,7 +5025,7 @@ bool Maps::renderRequestStillCurrent(const RenderRequest &request) const {
          request.projectionSignature == projectionSignature(
              request.zoom, request.viewportWidth, request.viewportHeight,
              mapUsesBirdsEye(guidanceScreenActive, style.visibilityMask),
-             mapBirdsEyePerspective(guidanceScreenActive, style.visibilityMask));
+             mapBirdsEyePerspective(style.visibilityMask));
 }
 
 bool Maps::renderResultStillCurrent(const RenderResult &result) const {
@@ -8652,10 +8651,20 @@ void Maps::updateSocialOverlay() {
     bool fits=false;
     if(mapAvailable) {
       const map_transform::WorldPoint world{lon2x(r->longitude/1e6),lat2y(r->latitude/1e6)};
-      const auto p=social_riders::projectRider(visibleProjection,world,
-          w/2-ox+visibleRenderResult.overscanPixels,h/2-oy+visibleRenderResult.overscanPixels);
+      // Map + Navigation keeps each frame's terrain heights (none when the map
+      // has no terrain data and the ground is flat). Map's 3D Terrain keeps no
+      // heights and hides position overlays, so friends there are edge badges.
+      const auto *terrain=visibleRenderResult.navigationTerrain.get();
+      const auto placement=social_riders::placeRider(visibleProjection,world,
+          w/2-ox+visibleRenderResult.overscanPixels,h/2-oy+visibleRenderResult.overscanPixels,
+          terrain!=nullptr || isMapGuidanceScreenActive(),
+          [terrain](map_transform::WorldPoint at,map_projection::ProjectedPoint point) {
+            return terrain ? terrain->raise(at,point) : point;
+          });
+      const auto &p=placement.point;
       x=ox+p.x-visibleRenderResult.overscanPixels;y=oy+p.y-visibleRenderResult.overscanPixels;
-      fits=p.valid && social_riders::fits(x,y,w,h,round,badge.halfWidth(),badge.halfHeight());
+      fits=p.valid && placement.onMap &&
+          social_riders::fits(x,y,w,h,round,badge.halfWidth(),badge.halfHeight());
       if(!p.valid)continue;
     }
     double meters=0;

@@ -100,7 +100,33 @@ int main() {
       auto boundary=edge(point.x-233,point.y-233,466,466,true);
       assert((point.x-233)*(boundary.x-233)>=0);
       assert((point.y-233)*(boundary.y-233)>=0);
+      // Flat and bird's-eye frames draw ground everywhere they project.
+      bool raised=false;
+      const auto placed=placeRider(projection,world,233,233,true,
+          [&](map_transform::WorldPoint,map_projection::ProjectedPoint at){raised=true;return at;});
+      assert(!raised&&placed.point.x==point.x&&placed.point.y==point.y);
+      assert(placed.onMap==projection.projectWorld(world).valid);
     }
+  }
+  {
+    // The horizontal 3D Terrain camera draws ground only near the rider.
+    map_projection::Config horizontal=config;horizontal.mode=map_projection::Mode::Horizontal;
+    horizontal.horizontalHorizonY=75;map_projection::Projection projection(horizontal);
+    const auto lift=[](map_transform::WorldPoint,map_projection::ProjectedPoint at){at.y-=10;return at;};
+    const map_transform::WorldPoint origin=horizontal.worldOrigin;
+    const map_transform::WorldPoint near{origin.x,origin.y+800};
+    auto placed=placeRider(projection,near,233,233,true,lift);
+    assert(placed.onMap&&placed.point.valid&&placed.point.y==projection.projectWorld(near).y-10);
+    // Without known heights (Map screen), the friend becomes an edge badge.
+    placed=placeRider(projection,near,233,233,false,lift);
+    assert(!placed.onMap&&placed.point.valid);
+    // Beyond the drawn ground the point is kept only for its bearing: ahead.
+    const map_transform::WorldPoint far{origin.x,origin.y+2500};
+    placed=placeRider(projection,far,233,233,true,lift);
+    assert(!placed.onMap&&placed.point.valid&&placed.point.y<233);
+    // Behind the camera: never placed on the map.
+    placed=placeRider(projection,{origin.x,origin.y-800},233,233,true,lift);
+    assert(!placed.onMap);
   }
   reset=packet(0,10,8);s.ingest(reset.data(),reset.size(),200,hash);
   assert(!s.riders[0].present&&!s.riders[0].imageReady);

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 namespace {
 
@@ -279,6 +280,112 @@ void assertLineWidthScaling() {
   assert(projection.scaledLineWidth(48, 1.35, 48) == 48);
 }
 
+map_projection::Projection makeHorizontalProjection(double rotation = 0.0,
+                                                    uint8_t zoom = 3) {
+  // 1.75-inch render surface: 466 px viewport plus 64 px overscan per side.
+  map_projection::Config config;
+  config.viewportWidth = config.viewportHeight = 594;
+  config.worldOrigin = {100000.0, 200000.0};
+  config.zoom = zoom;
+  config.rotationRad = rotation;
+  config.anchorX = 297;
+  config.anchorY = 64 + map_projection::birdsEyeAnchorY(466);
+  config.horizontalHorizonY = 64 + 466 * .16;
+  config.mode = map_projection::Mode::Horizontal;
+  return map_projection::Projection(config);
+}
+
+void assertHorizontalSceneLimit() {
+  using map_projection::kHorizontalOverlayInset;
+  using map_projection::kHorizontalSceneRadius;
+  using map_transform::WorldPoint;
+  const auto scene = makeHorizontalProjection();
+  const WorldPoint origin = scene.config().worldOrigin;
+  const double inner = kHorizontalSceneRadius - kHorizontalOverlayInset;
+
+  assert(scene.sceneContains(origin));
+  assert(scene.sceneContains({origin.x + kHorizontalSceneRadius,
+                              origin.y - kHorizontalSceneRadius}));
+  assert(!scene.sceneContains({origin.x + kHorizontalSceneRadius + 1, origin.y}));
+  assert(scene.sceneContains({origin.x + inner, origin.y}, kHorizontalOverlayInset));
+  assert(!scene.sceneContains({origin.x + inner + 1, origin.y},
+                              kHorizontalOverlayInset));
+
+  // Flat and bird's-eye frames draw the whole viewport: nothing is clipped.
+  for (const auto mode :
+       {map_projection::Mode::Flat, map_projection::Mode::BirdsEye}) {
+    const auto other = makeProjection(mode);
+    WorldPoint start{-1e9, 0}, end{1e9, 5};
+    assert(other.sceneContains({1e9, -1e9}, kHorizontalOverlayInset));
+    assert(other.clipWorldSegmentToScene(start, end, kHorizontalOverlayInset));
+    assert(start.x == -1e9 && end.x == 1e9 && end.y == 5);
+  }
+
+  const auto clip = [&](WorldPoint start, WorldPoint end) {
+    WorldPoint a{origin.x + start.x, origin.y + start.y};
+    WorldPoint b{origin.x + end.x, origin.y + end.y};
+    const bool inside =
+        scene.clipWorldSegmentToScene(a, b, kHorizontalOverlayInset);
+    return std::make_pair(inside, std::make_pair(
+        WorldPoint{a.x - origin.x, a.y - origin.y},
+        WorldPoint{b.x - origin.x, b.y - origin.y}));
+  };
+  // Fully inside: unchanged.
+  auto result = clip({-10, 0}, {10, 5});
+  assert(result.first);
+  assertNear(result.second.first.x, -10);
+  assertNear(result.second.second.y, 5);
+  // A route leaving straight ahead ends on the inset scene edge.
+  result = clip({0, 0}, {0, 2500});
+  assert(result.first);
+  assertNear(result.second.first.y, 0);
+  assertNear(result.second.second.x, 0);
+  assertNear(result.second.second.y, inner);
+  // Crossing two opposite edges, and the diagonal through two corners.
+  result = clip({-5000, 100}, {5000, 100});
+  assert(result.first);
+  assertNear(result.second.first.x, -inner);
+  assertNear(result.second.second.x, inner);
+  result = clip({3000, 3000}, {-3000, -3000});
+  assert(result.first);
+  assertNear(result.second.first.x, inner);
+  assertNear(result.second.second.y, -inner);
+  // Passing outside: beside an edge, and across the corner region.
+  assert(!clip({inner + 1, -5000}, {inner + 1, 5000}).first);
+  assert(!clip({1500, 1800}, {1800, 1500}).first);
+
+  // Review probe (HT-002): unclipped, a route point 2,500 units ahead drew
+  // above the farthest terrain row. Clipped, it stays on drawn ground at every
+  // zoom and heading.
+  for (const uint8_t zoom : {2, 3, 5}) {
+    for (const double heading : {0.0, 30.0, 45.0}) {
+      const double rotation = heading * kPi / 180.0;
+      const auto camera = makeHorizontalProjection(rotation, zoom);
+      const double ahead = 2500;
+      // Straight ahead on screen for this map rotation.
+      const WorldPoint direction{-std::sin(rotation), std::cos(rotation)};
+      assertNear(camera.groundForWorld({origin.x + direction.x, origin.y + direction.y})
+                     .lateral,
+                 0, 1e-9);
+      WorldPoint start = origin;
+      WorldPoint end{origin.x + direction.x * ahead, origin.y + direction.y * ahead};
+      const auto unclipped = camera.projectWorld(end);
+      assert(camera.clipWorldSegmentToScene(start, end, kHorizontalOverlayInset));
+      // The farthest ground the mesh can draw along this direction.
+      const double edgeDistance =
+          kHorizontalSceneRadius /
+          std::max(std::fabs(direction.x), std::fabs(direction.y));
+      const auto edge = camera.projectWorld(
+          {origin.x + direction.x * edgeDistance,
+           origin.y + direction.y * edgeDistance});
+      const auto clipped = camera.projectWorld(end);
+      assert(unclipped.valid && edge.valid && clipped.valid);
+      assert(unclipped.y < edge.y);
+      assert(clipped.y > edge.y);
+    }
+  }
+}
+
 } // namespace
 
 int main() {
@@ -290,5 +397,6 @@ int main() {
   assertCappedInverseRoundTrip();
   assertRotationAndBlockBudget();
   assertLineWidthScaling();
+  assertHorizontalSceneLimit();
   return 0;
 }

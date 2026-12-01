@@ -123,16 +123,67 @@ int main() {
   assert(drawTintedFace(surface, east, grid, nullptr, 1, 0, 0, 16, neverCancel));
   assert(relief == fallback);
   assert(!drawTintedFace(surface, west, grid, nullptr, 0, 0, 0, 16, [] { return true; }));
+  size_t filled = 0;
+  assert(drawTintedFace(surface, west, grid, nullptr, 0, 0, 0, 16, neverCancel, &filled));
+  assert(filled > 0 && filled <= size_t(surface.width) * surface.height);
 
+  // Budgets give way at the far end. Depth is the mean screen row, so a
+  // smaller depth is farther and is painted first.
+  struct BudgetFace {
+    SurfacePolygon polygon;
+    int id = 0;
+  };
+  const auto square = [](int left, int top, int size, int id) {
+    BudgetFace face;
+    face.polygon.count = 4;
+    face.polygon.vertices[0] = {int16_t(left), int16_t(top), 1, 0, 0};
+    face.polygon.vertices[1] = {int16_t(left + size), int16_t(top), 1, 1, 0};
+    face.polygon.vertices[2] = {int16_t(left + size), int16_t(top + size), 1, 1, 1};
+    face.polygon.vertices[3] = {int16_t(left), int16_t(top + size), 1, 0, 1};
+    face.polygon.depth = top + size / 2.f;
+    face.id = id;
+    return face;
+  };
+  const auto heldIds = [](std::vector<BudgetFace> faces) {
+    std::vector<int> ids;
+    for (const auto &face : faces)
+      ids.push_back(face.id);
+    std::sort(ids.begin(), ids.end());
+    return ids;
+  };
+  // Whatever order cells arrive in, a full cap keeps the nearest faces.
+  std::vector<BudgetFace> farFirst, nearFirst;
+  for (int id = 0; id < 6; ++id)
+    assert(keepNearestFace(farFirst, square(0, id * 10, 10, id), 4) == (id < 4));
+  for (int id = 5; id >= 0; --id)
+    assert(keepNearestFace(nearFirst, square(0, id * 10, 10, id), 4) == (id > 1));
+  assert((heldIds(farFirst) == std::vector<int>{2, 3, 4, 5}));
+  assert((heldIds(nearFirst) == std::vector<int>{2, 3, 4, 5}));
+  // The pixel budget keeps the nearest faces that fit and drops farther ones.
+  std::sort(farFirst.begin(), farFirst.end(),
+            [](const BudgetFace &a, const BudgetFace &b) {
+              return a.polygon.depth < b.polygon.depth;
+            });
+  size_t admitted = 0;
+  assert(firstFaceWithinBudget(farFirst, 100, 100, 250, admitted) == 2);
+  assert(admitted == 200 && farFirst[2].id == 4 && farFirst[3].id == 5);
+  assert(firstFaceWithinBudget(farFirst, 100, 100, 400, admitted) == 0);
+  assert(admitted == 400);
+  // Off-surface parts of a face do not count against the budget.
+  std::vector<BudgetFace> edge{square(-5, 0, 10, 0), square(95, 10, 10, 1),
+                               square(200, 20, 10, 2)};
+  assert(firstFaceWithinBudget(edge, 100, 100, 100, admitted) == 0);
+  assert(admitted == 100);
+
+  // 3D Terrain always uses the horizontal camera; every saved perspective is
+  // kept for when 3D Terrain is turned off again.
   using map_projection::BirdsEyePerspective;
-  static_assert(map_projection::terrainPerspectiveForScreen(false, 4) ==
-                BirdsEyePerspective::Horizontal);
-  static_assert(map_projection::terrainPerspectiveForScreen(true, 1) ==
-                BirdsEyePerspective::Horizontal);
-  static_assert(map_projection::terrainPerspectiveForScreen(true, 0) ==
-                BirdsEyePerspective::Gentle);
-  static_assert(map_projection::terrainPerspectiveForScreen(true, 4) ==
-                BirdsEyePerspective::Maximum);
+  constexpr auto horizontalValue =
+      static_cast<uint8_t>(BirdsEyePerspective::Horizontal);
+  for (uint8_t saved = 0; saved <= 4; ++saved) {
+    assert(map_projection::perspectiveForScreen(true, saved) == horizontalValue);
+    assert(map_projection::perspectiveForScreen(false, saved) == saved);
+  }
 
   map_projection::Config horizonConfig;
   horizonConfig.viewportWidth = horizonConfig.viewportHeight = 594;
@@ -163,11 +214,15 @@ int main() {
   const auto boundary = projectHeight(horizon.projectGround({-20, nearPlane}), 10);
   assert(clipped.vertices[0].y == int16_t(boundary.y));
 
+  // Terrain selects the 3D camera on both screens, even with Bird's-Eye View
+  // off on Map + Navigation; without terrain only that preference does.
   using navigation_content_mode::usesMapBirdsEye;
   static_assert(!usesMapBirdsEye(false, true, false));
   static_assert(usesMapBirdsEye(false, false, true));
-  static_assert(!usesMapBirdsEye(true, false, true));
+  static_assert(usesMapBirdsEye(true, false, true));
+  static_assert(usesMapBirdsEye(true, true, true));
   static_assert(usesMapBirdsEye(true, true, false));
+  static_assert(!usesMapBirdsEye(true, false, false));
   const map_projection::ProjectedPoint near{100, 80, 1.0, true};
   const map_projection::ProjectedPoint far{100, 30, 0.5, true};
   assert(projectHeight(near, -20).y == 100);
