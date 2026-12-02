@@ -777,10 +777,12 @@ private:
     double baseRotation = 0.0;
     int32_t baseRasterOffsetX = 0;
     int32_t baseRasterOffsetY = 0;
+    map_drag_preview::FrontFrameDrag frontFrame{};
     map_drag_preview::Offset presentedOffset = {};
   } dragPresentation;
 
   void applyDragPreviewOffset(map_drag_preview::Offset offset);
+  Point32 dragPreviewVisibleCenter() const;
   void syncDragPreviewCenterToPresentedOffset();
   void rebaseRollingDragAtVisibleEndpoint();
   void resetDragPresentationVisuals();
