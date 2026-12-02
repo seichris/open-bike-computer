@@ -82,7 +82,7 @@ checked, and `build_elevation.py` then found all 26,475 receipts current.
 
 It was decided on 2026-11-27 to also keep the tiles of the first hybrid
 build, `bicino-valhalla-h400-261116` (see
-[the planet gate](../refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)):
+[the planet gate](../refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)):
 
 | Set | Prefix | Cells | Size |
 |---|---|---|---|
@@ -238,12 +238,17 @@ already approves, and a private bucket shares them with nobody.
 
 ## What speaks for and against it now
 
+*As put to Chris on 2026-11-26. Since then 3DEP was approved, production
+serves a graded hybrid graph, and graded builds restore the two Copernicus
+sets (see the runbook's
+[current state](../refresh-runbook.md#current-state)).*
+
 - No graded graph has shipped. The planet graded at 400 m missed the gate
   on 2026-11-26 in New York and Chicago, so the 400 m set alone will not
   ship.
-- The runbook now proposes a hybrid: USGS 3DEP in the United States and
+- The refresh history now proposes a hybrid: USGS 3DEP in the United States and
   Copernicus opened at 400 m everywhere else (see
-  [USGS 3DEP](../refresh-runbook.md#usgs-3dep-for-the-united-states-on-city-samples)).
+  [USGS 3DEP](../refresh-history.md#usgs-3dep-for-the-united-states-on-city-samples)).
   It waits for Chris's approval of 3DEP as a source. **If he approves it,
   the next planet build needs exactly the 400 m opened set**, and a kept
   copy saves that build 2 hours 20 minutes of its elevation stage. The 3DEP
@@ -251,7 +256,7 @@ already approves, and a private bucket shares them with nobody.
 - If the hybrid is not approved and another source is tried, neither
   Copernicus set is needed.
 - City samples now judge a method before a planet is built (see
-  [Tower-city samples](../refresh-runbook.md#tower-city-samples)), so fewer
+  [Tower-city samples](../refresh-history.md#tower-city-samples)), so fewer
   planet builds should be thrown away, and fewer tile sets with them.
 
 ## The choice

@@ -175,12 +175,16 @@ no `elevationAttribution`. `/healthz` reports
   leg became 5.9% longer, so it was not shipped either. On city samples a
   400 m opening kept that leg and every other flat route while hill
   avoidance still worked, at the cost of flattening short, steep hills such
-  as Lisbon's. See [Refresh and rollback](../map-platform/routing/refresh-runbook.md#elevation-sources-on-city-samples)
+  as Lisbon's. See [the refresh history](../map-platform/routing/refresh-history.md#elevation-sources-on-city-samples)
   before grading a graph again. A planet graded on 2026-11-27 with lidar
   terrain models in the United States (USGS 3DEP) and Canada (NRCan
   MRDEM-30) and the 400 m opening elsewhere met every target, and
-  development has served it since 2026-11-28; production has not (see
-  [the hybrid's gate](../map-platform/routing/refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)).
+  development and production served it from 2026-11-28 (see
+  [the hybrid's gate](../map-platform/routing/refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)).
+  The graph that serves now was built on 2026-12-01 with three more terrain
+  models, Sonny's tiles of Europe, LINZ's lidar of New Zealand and CEDD's
+  lidar of Hong Kong (see the runbook's
+  [current state](../map-platform/routing/refresh-runbook.md#current-state)).
 
 The type also sets Valhalla's default speed on smooth flat roads (road
 25 km/h, cross 20, hybrid 18, mountain 16), its per-surface speed factors, and the worst
