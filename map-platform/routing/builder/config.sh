@@ -109,7 +109,9 @@ BICINO_PLANET_DATE=${BICINO_PLANET_DATE:-}
 BICINO_TOOLS_COMMIT=${BICINO_TOOLS_COMMIT:-}
 
 # A sample run rehearses the chain on one city of elevation-probes.json. It
-# is never release evidence: the result file says so.
+# is never release evidence: the result file says so. With BICINO_PLANET_DATE
+# a sample is cut from the map as of that planet snapshot: the region is then
+# the monthly extract before it, rewound by prepare_sample.py --as-of.
 BICINO_SAMPLE_CITY=${BICINO_SAMPLE_CITY:-}
 BICINO_SAMPLE_REGION_URL=${BICINO_SAMPLE_REGION_URL:-}
 
@@ -219,6 +221,8 @@ bicino_validate_run() {
   if bicino_is_sample; then
     [[ "$BICINO_SAMPLE_REGION_URL" =~ ^https://download\.geofabrik\.de/[a-z0-9/-]+\.osm\.pbf$ ]] \
       || bicino_fail "a sample needs BICINO_SAMPLE_REGION_URL, a Geofabrik extract"
+    [[ -z "$BICINO_PLANET_DATE" || "$BICINO_PLANET_DATE" =~ ^[0-9]{6}$ ]] \
+      || bicino_fail "a sample's BICINO_PLANET_DATE, the snapshot its map is rewound to, must be YYMMDD, got: $BICINO_PLANET_DATE"
   else
     [[ "$BICINO_PLANET_DATE" =~ ^[0-9]{6}$ ]] \
       || bicino_fail "BICINO_PLANET_DATE must be the planet snapshot's YYMMDD, got: $BICINO_PLANET_DATE"

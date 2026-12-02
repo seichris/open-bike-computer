@@ -708,6 +708,37 @@ the gate `not-run`. A first Chicago run failed in both graph builds for want
 of a state boundary: the chain ended `failed`, with the two qualification
 stages and the gate `blocked`.
 
+`--as-of YYMMDD` cuts the sample from the map as it was at that planet
+snapshot, so that its gate row can be held against that planet's route by
+route. A latest extract carries the edits made since, and on 2026-12-02 they
+made three of Berlin's ungraded routes 13 to 29 m longer than the planet
+graph of 2026-11-16 (see
+[Every gate city as a sample](../refresh-history.md#every-gate-city-as-a-sample)).
+The download stage then fetches Geofabrik's extract of the first of the
+month before the snapshot, and `prepare_sample.py --as-of` applies the
+region's daily changes up to the first one that ends after the snapshot,
+cuts the history at the snapshot and restores from the OpenStreetMap API
+the nodes the cut loses. Geofabrik keeps the monthly extracts of the last
+three months, so an older snapshot cannot be rewound, and a snapshot whose
+next daily change is not out yet stops the stage.
+`export/evidence/input/sample.json` records the monthly file, the changes,
+the restored nodes and the rewound file; the result names the snapshot as
+`planetDate`. The boundaries fetched from the API for `adminWays` and
+`adminRelations` are today's either way.
+
+```sh
+map-platform/routing/builder/rehearse.sh --root /absolute/scratch --city Berlin --radius 400 \
+  --terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127 \
+  --as-of 261116
+```
+
+On 2026-12-02 `prepare_sample.py --as-of 261116` rewound Berlin's extract
+of 2026-11-01 with the region's changes 4952 to 4966 and restored 27 nodes.
+The file it wrote is byte for byte the one rewound by hand that morning,
+whose sample gave the planet's row and all eight routes to the metre. The
+whole chain with `--as-of` was stopped during its download when other
+sessions filled the Mac's disk, so the stage itself has run only in tests.
+
 With `--terrain` the rehearsal grades with the hybrid:
 
 ```sh

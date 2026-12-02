@@ -2978,9 +2978,9 @@ x8's gate report.
   the extract of 2026-11-01 with Geofabrik's daily changes up to the one
   after the snapshot (`osmium apply-changes -H`), cut at the snapshot
   (`osmium time-filter`), with the 27 nodes its ways named and it lacked
-  restored from their history on the OpenStreetMap API. The chain cannot
-  take a rewound extract yet; the run used a scratch copy of the download
-  stage.
+  restored from their history on the OpenStreetMap API. That run used a
+  scratch copy of the download stage; `builder/rehearse.sh --as-of 261116`
+  does the same since later that day.
 - **Amsterdam's Amstel leg ended on a push.** The chain had stopped before
   the gate in Amsterdam since 2026-11-27, because the smoke probe from
   Sloterdijk to the Amstel failed on both graphs. x8 fails it too: it ends
