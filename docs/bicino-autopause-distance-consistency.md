@@ -65,6 +65,17 @@ an automatically paused ride on a four-second span of Watch readings at or
 above `2.0 m/s` with fresh IMU-confirmed motion. The existing manual-start and
 manual-resume grace still applies. Neither path uses uncertain speed alone.
 
+Profile 6 applies fresh movement evidence while the board waits for the Watch
+to confirm a pause as well as while it counts down. Wheel speed at or above
+`0.5 m/s` or cadence at or above `5 rpm` blocks a pause. A stopped wheel
+retains priority over poor-position Watch speed alone. A Watch speed of at
+least `2.0 m/s` together with a moving bike IMU can veto a stuck wheel reading.
+The low-accuracy Watch span starts when the board first observes corroborating
+motion or stillness. Delayed Watch fixes cannot give that span an earlier
+start. Switching between a direct sensor and alternate GPS restarts the resume
+timer for the new source. Turning Auto-Pause off retires pending pause and
+resume requests and clears their accumulated evidence.
+
 Freshness gates the decision, not the span. The detector runs once a second
 while samples arrive on their own clock, so the newest sample can age past
 three seconds before its successor is delivered. That sample stays in the

@@ -9,7 +9,7 @@ namespace ride_automation {
 // production rollout is enabled only for the bounded control path; detailed
 // trace capture remains a separate developer-only capability.
 struct RideDetectionProfile {
-  uint16_t version = 5;
+  uint16_t version = 6;
 
   uint32_t wheelFreshnessMs = 3'000;
   uint32_t cadenceFreshnessMs = 3'000;
