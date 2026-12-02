@@ -105,6 +105,7 @@ target_include_directories(test_epaper_workout PRIVATE "{GUI}" "{build}")
 target_link_libraries(test_epaper_workout PRIVATE lvgl m)
 add_executable(test_ride_gauges "{ROOT}/tools/tests/test_ride_gauge_rendering.cpp"
  "{GUI}/rideGaugeScr.cpp" "{GUI}/rideValueFont56.c" "{GUI}/rideValueFont64.c" "{GUI}/rideSpeedFont84.c")
+target_compile_definitions(test_ride_gauges PRIVATE WAVESHARE_AMOLED_175=1)
 target_include_directories(test_ride_gauges PRIVATE "{GUI}")
 target_link_libraries(test_ride_gauges PRIVATE lvgl m)
 '''

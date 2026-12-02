@@ -1,4 +1,5 @@
 #include "rideGaugeScr.hpp"
+#include "../../board/board.hpp"
 #include "rideMetricTypography.hpp"
 
 #include <algorithm>
@@ -64,15 +65,12 @@ lv_obj_t *arc(lv_obj_t *page, int diameter, int stroke, int x, int y,
   lv_arc_set_bg_angles(obj, 0, fullCircle ? 360 : 270);
   lv_arc_set_range(obj, 0, maxValue);
   lv_arc_set_value(obj, 0);
+  const uint32_t track = board::display::monochrome ? 0xCCCCCC : 0x303039;
+  const uint32_t fill = board::display::monochrome ? 0x000000 : color;
   for (const auto part : {LV_PART_MAIN, LV_PART_INDICATOR}) {
     lv_obj_set_style_arc_width(obj, stroke, part);
     lv_obj_set_style_arc_rounded(obj, fullCircle, part);
-#ifdef WAVESHARE_EPAPER_397
-    const uint32_t ink = part == LV_PART_MAIN ? 0xCCCCCC : 0x000000;
-#else
-    const uint32_t ink = part == LV_PART_MAIN ? 0x303039 : color;
-#endif
-    lv_obj_set_style_arc_color(obj, lv_color_hex(ink), part);
+    lv_obj_set_style_arc_color(obj, lv_color_hex(part == LV_PART_MAIN ? track : fill), part);
     lv_obj_set_style_arc_opa(obj, LV_OPA_COVER, part);
   }
   return obj;
@@ -89,10 +87,7 @@ void setArc(lv_obj_t *obj, uint32_t value, bool animate) {
   lv_anim_delete(obj, arcStep);
   if (start == target)
     return;
-#ifdef WAVESHARE_EPAPER_397
-  animate = false;
-#endif
-  if (!animate) {
+  if (!animate || !board::display::animations) {
     lv_arc_set_value(obj, target);
     return;
   }
