@@ -1997,6 +1997,15 @@ class TerrainSourceTests(unittest.TestCase):
                                     (lambda value: value.update(heldBack=True), "must say why")):
                 with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                     load(change, index=5)
+            # A source the list holds back is left out of a build's sources, and read only with `held`. The
+            # checked-in list holds none back since 2026-12-01, so this is where the hold itself is tested.
+            one_held = json.loads(json.dumps(document))
+            one_held["terrain"][5]["heldBack"] = "test"
+            (root / "elevation-sources.json").write_text(json.dumps(one_held))
+            self.assertEqual([found.id for found in build_elevation.load_terrain_sources(root / "elevation-sources.json")],
+                             [value["id"] for value in document["terrain"][:5]])
+            self.assertEqual([found.id for found in build_elevation.load_terrain_sources(
+                root / "elevation-sources.json", held=True)], [value["id"] for value in document["terrain"]])
             everything = json.loads(json.dumps(document))
             for value in everything["terrain"]:
                 value["heldBack"] = "test"

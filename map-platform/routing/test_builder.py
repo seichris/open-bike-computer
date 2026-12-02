@@ -1171,6 +1171,19 @@ class ScriptTests(unittest.TestCase):
                             setup.index('sudo "$builder/install-chain.sh"'))
             for stage in sorted((BUILDER / "stages").glob("*.sh")):
                 self.assertIn("\nbicino_validate_run\n", stage.read_text(), stage.name)
+            # A source the list holds back is left out of the run: it names the others, and one that names
+            # the held source too never starts. The checked-in list holds none back since 2026-12-01.
+            held = json.loads((ROUTING / "elevation-sources.json").read_text())
+            held["terrain"][-1]["heldBack"] = "test"
+            (routing / "elevation-sources.json").unlink()
+            (routing / "elevation-sources.json").write_text(json.dumps(held))
+            others = ",".join(source["id"] for source in held["terrain"][:-1])
+            for named, expected in ((others, 0), (TERRAIN_IDS, 1)):
+                (Path(directory) / "builder.env").write_text(
+                    f"BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN={named}\n")
+                checked = self.source_config("bicino_validate_run", BICINO_SCRATCH=directory)
+                self.assertEqual(checked.returncode, expected, named + checked.stderr)
+            self.assertIn(f"elevation-sources.json holds {others}, not BICINO_TERRAIN={TERRAIN_IDS}", checked.stderr)
             # A list that cannot be read stops the run too.
             (routing / "elevation-sources.json").unlink()
             unread = self.source_config("bicino_validate_run", BICINO_SCRATCH=directory)
