@@ -232,7 +232,9 @@ LoadResult loadGrid(uint8_t *bytes, Raster &grid, Read read, Cancel cancelled) {
   return valid ? LoadResult::Complete : LoadResult::Unavailable;
 }
 
-inline uint16_t color(Node n, uint32_t mode, uint16_t base) {
+constexpr int minTintHeight = -200, maxTintHeight = 3000;
+
+constexpr uint16_t color(Node n, uint32_t mode, uint16_t base) {
   int r = (base >> 11) * 255 / 31, g = ((base >> 5) & 63) * 255 / 63,
       b = (base & 31) * 255 / 31;
   // Unfilled map areas use black. Multiplication cannot reveal relief there,
@@ -241,7 +243,8 @@ inline uint16_t color(Node n, uint32_t mode, uint16_t base) {
     r = g = b = 192;
   if (mode & (TINT | SLOPE | HEIGHT)) {
     float t = mode & SLOPE ? std::min(1.f, n.slope / 45.f)
-                           : std::clamp((n.height + 200.f) / 3200.f, 0.f, 1.f);
+                           : std::clamp(float(n.height - minTintHeight) /
+                                            (maxTintHeight - minTintHeight), 0.f, 1.f);
     int tr = int(105 + 130 * t), tg = int(180 - 55 * t), tb = int(110 - 25 * t);
     r = (r + tr * 2) / 3;
     g = (g + tg * 2) / 3;
