@@ -732,6 +732,13 @@ map-platform/routing/builder/rehearse.sh --root /absolute/scratch --city Berlin 
   --as-of 261116
 ```
 
+On 2026-12-02 `prepare_sample.py --as-of 261116` rewound Berlin's extract
+of 2026-11-01 with the region's changes 4952 to 4966 and restored 27 nodes.
+The file it wrote is byte for byte the one rewound by hand that morning,
+whose sample gave the planet's row and all eight routes to the metre. The
+whole chain with `--as-of` was stopped during its download when other
+sessions filled the Mac's disk, so the stage itself has run only in tests.
+
 With `--terrain` the rehearsal grades with the hybrid:
 
 ```sh
