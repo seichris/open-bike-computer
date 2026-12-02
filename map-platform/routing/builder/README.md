@@ -720,21 +720,34 @@ route. A latest extract carries the edits made since, and on 2026-12-02 they
 made three of Berlin's ungraded routes 13 to 29 m longer than the planet
 graph of 2026-11-16 (see
 [Every gate city as a sample](../refresh-history.md#every-gate-city-as-a-sample)).
-The download stage then fetches Geofabrik's extract of the first of the
-month before the snapshot, and `prepare_sample.py --as-of` applies the
-region's daily changes up to the first one that ends after the snapshot,
-cuts the history at the snapshot and restores from the OpenStreetMap API
-the nodes the cut loses. Geofabrik keeps the monthly extracts of the last
-three months, so an older snapshot cannot be rewound, and a snapshot whose
-next daily change is not out yet stops the stage. The last change, which
-ends after the snapshot, holds only each object's last version of its day
-and writes a deletion without its time: an object edited both before and
-after the snapshot that day keeps its older version, and a way deleted
-after the snapshot that day is left out. On 2026-12-02 that stopped Tokyo's
-rewind on a way that still named a node deleted before the snapshot (see
+The moment is the planet file's own: its header's replication timestamp,
+read from the file's first 256 KB (planet-261116 holds the map of
+2026-11-16T01:00:05Z, not of midnight). The download stage fetches
+Geofabrik's extract of the first of the month before, and
+`prepare_sample.py --as-of` applies the region's daily changes that end by
+that moment. A daily change that ends later cannot be cut: it holds only
+each object's last version of its day and writes a deletion with the
+object's old version and time, so an object edited on both sides of the
+moment keeps an older version and a way deleted after it vanishes (that
+stopped Tokyo's first rewind, see
 [Every gate city as a sample](../refresh-history.md#every-gate-city-as-a-sample)).
-`export/evidence/input/sample.json` records the monthly file, the changes,
-the restored nodes and the rewound file; the result names the snapshot as
+The hours from the last daily change to the moment come from
+OpenStreetMap's minute changes instead, which carry every version and every
+deletion with its own time. Geofabrik's daily changes and the planet dumps
+both end exactly where a minute change ends (Berlin's change 4965 at minute
+7374291, planet-261116 at minute 7374505), so the two join without a gap or
+an overlap. The minute changes cover the world, so the cut history is
+trimmed to the region's boundary as Geofabrik cuts its extracts
+(`osmium extract --strategy smart` with the region's `.poly`, which gives
+Berlin's extract back object for object). Nodes the trimmed map's ways
+still name and it lacks are restored from their history on the
+OpenStreetMap API. Anything that does not line up exactly stops the stage:
+a planet header without a timestamp, a daily or minute change that does not
+end where the next begins, more than three days of minutes, a node that did
+not exist or was deleted at the moment. Geofabrik keeps the monthly
+extracts of the last three months, so an older planet cannot be rewound.
+`export/evidence/input/sample.json` records the monthly file, the daily and
+minute changes, the boundary, the restored nodes and the rewound file; the result names the snapshot as
 `planetDate`. The boundaries fetched from the API for `adminWays` and
 `adminRelations` are today's either way.
 
@@ -744,14 +757,18 @@ map-platform/routing/builder/rehearse.sh --root /absolute/scratch --city Berlin 
   --as-of 261116
 ```
 
-On 2026-12-02 `prepare_sample.py --as-of 261116` rewound Berlin's extract
-of 2026-11-01 with the region's changes 4952 to 4966 and restored 27 nodes.
-The file it wrote is byte for byte the one rewound by hand that morning,
-whose sample gave the planet's row and all eight routes to the metre. The
-same afternoon the whole chain ran that command in 11 minutes on a laptop,
-with the rehearsal image's osmium 1.16: the same changes and the same 27
-nodes (its file differs in bytes from osmium 1.18's), and the gate row and
-all eight routes equal to the planet's to the metre.
+On 2026-12-02 Berlin's extract of 2026-11-01 rewound this way took daily
+changes 4952 to 4965 and minutes 7374292 to 7374505, and no node had to be
+restored; the first rewind of that day, which cut change 4966 at midnight,
+had to restore 27. The whole chain ran in 17 minutes on a laptop, 8 of them
+fetching some 430 small files, and the gate row and all eight routes equal
+the planet's to the metre. Kanto, whose first rewind stopped on way
+24942971, rewound with the same minutes: the way comes out as edited at
+22:32Z on 2026-11-15, without the node that edit deleted. Tokyo, rewound
+so and built with x8's own recipe (GSI held back in a scratch copy of the
+tools, as x8 was graded), gave x8's row and both routes in every field,
+where its sample from the latest extract had been 0.1 minute off on the
+ungraded Road route.
 
 With `--terrain` the rehearsal grades with the hybrid:
 

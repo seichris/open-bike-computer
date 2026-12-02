@@ -1,6 +1,7 @@
 """Tests for the planet builder's chain, its status command and its scripts."""
 
 import contextlib
+import datetime
 import fcntl
 import functools
 import gzip
@@ -2717,9 +2718,39 @@ class SampleTests(unittest.TestCase):
             self.assertEqual([command[1] for command in commands], ["extract", "tags-filter"])
             self.assertEqual(commands[1][commands[1].index("-o") + 1], str(out / "admin.osm.pbf"))
 
-    def test_a_snapshot_starts_its_day_and_takes_the_monthly_extract_made_before_it(self):
-        self.assertEqual(prepare_sample.snapshot_time("261116"), "2026-11-16T00:00:00Z")
-        # Geofabrik writes the extract of the first that evening, after a snapshot of that day.
+    def test_a_fetch_retries_a_dropped_connection_and_not_a_missing_file(self):
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        answers, slept = [], []
+
+        def urlopen(request, timeout):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return Response(answer)
+
+        with patch.object(prepare_sample.urllib.request, "urlopen", urlopen), contextlib.redirect_stdout(io.StringIO()):
+            answers[:] = [urllib.error.URLError("EOF occurred in violation of protocol"),
+                          urllib.error.HTTPError("https://x", 503, "Busy", {}, io.BytesIO()), b"body"]
+            self.assertEqual(prepare_sample.fetch("https://x", sleep=slept.append), b"body")
+            self.assertEqual(slept, [2, 4])
+            answers[:] = [b"0123456789"]
+            self.assertEqual(prepare_sample.fetch("https://x", size=4, sleep=slept.append), b"0123")
+            answers[:] = [urllib.error.HTTPError("https://x", 404, "Not Found", {}, io.BytesIO())]
+            with self.assertRaises(urllib.error.HTTPError):
+                prepare_sample.fetch("https://x", sleep=self.fail)
+            answers[:] = [ConnectionResetError()] * 4
+            with self.assertRaises(ConnectionResetError):
+                prepare_sample.fetch("https://x", sleep=slept.append)
+            self.assertEqual(answers, [])
+
+    def test_a_planet_names_the_monthly_extract_made_before_it(self):
+        # Geofabrik writes the extract of the first that evening, after a planet of that day.
         self.assertEqual([prepare_sample.monthly_date(day) for day in ("261116", "261102", "261101", "260101")],
                          ["261101", "261101", "261001", "251201"])
         for wrong in ("2611161", "26-11-16", "261132", "", None):
@@ -2734,11 +2765,24 @@ class SampleTests(unittest.TestCase):
                 prepare_sample.parse_state(text)
 
     BERLIN_UPDATES = "https://download.geofabrik.de/europe/germany/berlin/updates/000/004/"
+    MINUTES = "https://planet.openstreetmap.org/replication/minute/"
+    # In the fakes Berlin's daily change 4965 ends at minute 7374291 and the planet at minute 7374505,
+    # as on 2026-11-16; the minutes are 60 s apart.
+    FIRST_MINUTE = (7374291, "2026-11-15T21:22:28Z")
+
+    @classmethod
+    def minute_time(cls, sequence, skew=0):
+        start = datetime.datetime.fromisoformat(cls.FIRST_MINUTE[1].replace("Z", "+00:00"))
+        moment = start + datetime.timedelta(minutes=sequence - cls.FIRST_MINUTE[0], seconds=skew)
+        return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def rewind_fakes(self, made="2026-11-01T21:21:36Z", sequence="4951", ends=None, histories=None, lost=(4, 5),
-                     still=(), refs_status=None, stream="https://download.geofabrik.de/europe/germany/berlin-updates"):
-        """Fakes for a rewind of Berlin: the region's header, Geofabrik's changes and the API's node histories."""
-        ends = ends or (lambda number: f"2026-11-{number - 4950:02d}T21\\:21\\:36Z")
+                     still=(), refs_status=None, stream="https://download.geofabrik.de/europe/germany/berlin-updates",
+                     planet=None, minute=None, daily_missing=()):
+        """Fakes for a rewind of Berlin: headers, Geofabrik's and the planet's changes, the API's node histories."""
+        planet = self.minute_time(7374505) if planet is None else planet
+        minute = minute or (lambda number: (number, self.minute_time(number)))
+        ends = ends or (lambda number: f"2026-11-{number - 4950:02d}T21\\:22\\:28Z")
         histories = histories if histories is not None else {
             4: [("1", "2026-10-01T00:00:00Z", "true", "1.0"), ("2", "2026-11-10T00:00:00Z", "true", "2.0"),
                 ("3", "2026-11-20T00:00:00Z", "true", "3.0")],
@@ -2754,22 +2798,39 @@ class SampleTests(unittest.TestCase):
             command = [str(part) for part in command]
             commands.append(command)
             if command[1] == "fileinfo":
-                value = {"header.option.osmosis_replication_timestamp": made,
-                         "header.option.osmosis_replication_sequence_number": sequence,
-                         "header.option.osmosis_replication_base_url": stream}[command[3]]
+                if command[-1].endswith("-head.osm.pbf"):
+                    value = {"header.option.osmosis_replication_timestamp": planet}[command[3]]
+                else:
+                    value = {"header.option.osmosis_replication_timestamp": made,
+                             "header.option.osmosis_replication_sequence_number": sequence,
+                             "header.option.osmosis_replication_base_url": stream}[command[3]]
                 return subprocess.CompletedProcess(command, 0, value + "\n", "")
-            missing = lost if command[-1].endswith("cut.osm.pbf") else still
+            missing = lost if command[-1].endswith("trimmed.osm.pbf") else still
             status = refs_status if refs_status is not None else (1 if missing else 0)
             return subprocess.CompletedProcess(command, status, "".join(f"n{node} in w9\n" for node in missing),
                                                f"Nodes in ways missing: {len(missing)}\n")
 
         def fetch(url):
             fetched.append(url)
+            if url.startswith(self.MINUTES):
+                path = url[len(self.MINUTES):]
+                if path == "state.txt":
+                    number = 7400000
+                else:
+                    number = int(path.split(".")[0].replace("/", ""))
+                if path.endswith(".osc.gz"):
+                    return b"minute"
+                state, stamp = minute(number)
+                return f"#\nsequenceNumber={state}\ntimestamp={stamp.replace(':', chr(92) + ':')}\n".encode()
             if url.endswith(".state.txt"):
                 number = int(url.rsplit("/", 1)[-1].split(".")[0]) + 4000
+                if number in daily_missing:
+                    raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
                 return f"#\nsequenceNumber={number}\ntimestamp={ends(number)}\n".encode()
             if url.endswith(".osc.gz"):
-                return b"change"
+                return b"daily"
+            if url.endswith(".poly"):
+                return b"berlin\n1\n 13.0 52.3\nEND\nEND\n"
             if "/node/" not in url:
                 return url.encode()
             node = int(url.split("/node/")[1].split("/")[0])
@@ -2778,104 +2839,127 @@ class SampleTests(unittest.TestCase):
                                for version, stamp, visible, lat in histories[node])
             return f'<osm version="0.6">{versions}</osm>'.encode()
 
-        return run, fetch, output, commands, fetched
+        def head(url, size):
+            fetched.append(f"head {url} {size}")
+            return b"head"
 
-    def test_a_region_is_rewound_to_the_snapshot_with_the_nodes_it_lost(self):
+        return run, fetch, output, head, commands, fetched
+
+    def rewind(self, directory, **options):
+        out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
+        region.write_bytes(b"region")
+        run, fetch, output, head, commands, fetched = self.rewind_fakes(**options)
+        result = prepare_sample.rewind(self.city("Berlin"), region, "261116", out, run, fetch, output, head)
+        return result, out, region, commands, fetched
+
+    def test_a_region_is_rewound_to_the_planets_moment_through_daily_then_minute_changes(self):
         with tempfile.TemporaryDirectory() as directory:
-            out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
-            region.write_bytes(b"region")
-            run, fetch, output, commands, fetched = self.rewind_fakes()
-            rewound, record = prepare_sample.rewind(self.city("Berlin"), region, "261116", out, run, fetch, output)
+            (rewound, record), out, region, commands, fetched = self.rewind(directory)
             self.assertEqual(rewound, out / "berlin-as-of-261116.osm.pbf")
-            # Changes 4952 to 4965 end before the snapshot; 4966 ends after it and is the last.
-            states = [url for url in fetched if url.endswith(".state.txt")]
-            self.assertEqual((states[0], states[-1], len(states)),
-                             (self.BERLIN_UPDATES + "952.state.txt", self.BERLIN_UPDATES + "966.state.txt", 15))
-            self.assertEqual(record, {"planetDate": "261116", "snapshot": "2026-11-16T00:00:00Z",
-                                      "regionTimestamp": "2026-11-01T21:21:36Z",
-                                      "changes": {"url": "https://download.geofabrik.de/europe/germany/berlin/updates/",
-                                                  "first": 4952, "last": 4966, "lastEnds": "2026-11-16T21:21:36Z"},
-                                      "restoredNodes": [4, 5]})
+            planet = self.minute_time(7374505)
+            # The planet's moment comes from its own header, read with a range request.
+            self.assertEqual(fetched[0], f"head https://planet.openstreetmap.org/pbf/planet-261116.osm.pbf {256 << 10}")
+            # Daily changes 4952 to 4965 end before the planet; 4966 ends after it and is not applied.
+            daily_states = [url for url in fetched if url.startswith(self.BERLIN_UPDATES) and url.endswith(".state.txt")]
+            self.assertEqual((daily_states[0], daily_states[-1]),
+                             (self.BERLIN_UPDATES + "952.state.txt", self.BERLIN_UPDATES + "966.state.txt"))
+            self.assertNotIn(self.BERLIN_UPDATES + "966.osc.gz", fetched)
+            # The minutes from the last daily change's end, 7374291, to the planet's, 7374505.
+            minutes = [url for url in fetched if url.startswith(self.MINUTES) and url.endswith(".osc.gz")]
+            self.assertEqual((minutes[0], minutes[-1], len(minutes)),
+                             (self.MINUTES + "007/374/292.osc.gz", self.MINUTES + "007/374/505.osc.gz", 214))
             work = out / "rewind"
             applied = next(command for command in commands if command[1] == "apply-changes")
             self.assertEqual(applied[:4], ["osmium", "apply-changes", "--with-history", str(region)])
-            self.assertEqual(applied[4:-3], [str(work / f"{number}.osc.gz") for number in range(4952, 4967)])
-            self.assertIn(["osmium", "time-filter", str(work / "history.osh.pbf"), "2026-11-16T00:00:00Z",
+            self.assertEqual(applied[4:-3], [str(work / f"daily-{number}.osc.gz") for number in range(4952, 4966)]
+                             + [str(work / f"minute-{number}.osc.gz") for number in range(7374292, 7374506)])
+            self.assertIn(["osmium", "time-filter", str(work / "history.osh.pbf"), planet,
                            "-o", str(work / "cut.osm.pbf"), "--overwrite"], commands)
-            # Each lost node as it was at the snapshot: node 4's second version, not its third.
+            # Cut back to the region as Geofabrik cuts it.
+            self.assertIn("https://download.geofabrik.de/europe/germany/berlin/berlin.poly", fetched)
+            self.assertIn(["osmium", "extract", "-p", str(work / "region.poly"), "--strategy", "smart",
+                           str(work / "cut.osm.pbf"), "-o", str(work / "trimmed.osm.pbf"), "--overwrite"], commands)
+            self.assertEqual(record["snapshot"], planet)
+            self.assertEqual(record["changes"], {"url": "https://download.geofabrik.de/europe/germany/berlin/updates/",
+                                                 "first": 4952, "count": 14, "lastEnds": "2026-11-15T21:22:28Z"})
+            self.assertEqual(record["minutes"], {"url": self.MINUTES, "first": 7374292, "last": 7374505})
+            self.assertEqual((record["regionTimestamp"], record["restoredNodes"]), ("2026-11-01T21:21:36Z", [4, 5]))
+            self.assertEqual(record["boundary"]["url"], "https://download.geofabrik.de/europe/germany/berlin/berlin.poly")
+            # Each lost node as it was at the moment: node 4's second version, not its third.
             restored = (work / "restored-nodes.osm").read_text()
             self.assertIn('<node id="4" version="2" timestamp="2026-11-10T00:00:00Z" lat="2.0" lon="13.4">'
                           '<tag k="v" v="2" /></node>', restored)
             self.assertIn('<node id="5" version="1"', restored)
-            self.assertIn(["osmium", "merge", str(work / "cut.osm.pbf"), str(work / "restored-nodes.pbf"),
+            self.assertIn(["osmium", "merge", str(work / "trimmed.osm.pbf"), str(work / "restored-nodes.pbf"),
                            "-o", str(rewound), "--overwrite"], commands)
             # The rewound file is checked again; the bulky intermediates go.
             self.assertEqual(commands[-1], ["osmium", "check-refs", "--show-ids", str(rewound)])
-            self.assertEqual(sorted(path.name for path in work.iterdir()), ["restored-nodes.osm", "restored-nodes.pbf"])
+            self.assertEqual(sorted(path.name for path in work.iterdir()),
+                             ["region.poly", "restored-nodes.osm", "restored-nodes.pbf"])
 
-    def test_a_cut_that_lost_no_node_is_the_rewound_map(self):
+    def test_a_planet_may_record_a_moment_late_on_the_evening_before(self):
         with tempfile.TemporaryDirectory() as directory:
-            out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
-            region.write_bytes(b"region")
-            run, fetch, output, commands, fetched = self.rewind_fakes(lost=())
-            rewound, record = prepare_sample.rewind(self.city("Berlin"), region, "261116", out, run, fetch, output)
+            evening = self.minute_time(7374291 + 120)  # 2026-11-15T23:22:28Z
+            (_, record), _, _, _, _ = self.rewind(directory, planet=evening, lost=())
+            self.assertEqual((record["snapshot"], record["minutes"]["last"]), (evening, 7374411))
+
+    def test_a_daily_change_not_published_yet_leaves_the_rest_to_the_minutes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (rewound, record), _, _, _, fetched = self.rewind(directory, daily_missing={4965}, lost=())
+            self.assertEqual((record["changes"]["count"], record["changes"]["lastEnds"]), (13, "2026-11-14T21:22:28Z"))
+            self.assertEqual(record["minutes"], {"url": self.MINUTES, "first": 7374291 - 24 * 60 + 1, "last": 7374505})
             self.assertEqual((rewound.read_bytes(), record["restoredNodes"]), (b"made", []))
             self.assertFalse(any("/node/" in url for url in fetched))
 
-    def test_a_rewind_stops_on_anything_it_cannot_check(self):
-        not_found = urllib.error.HTTPError("https://x", 404, "Not Found", {}, io.BytesIO())
+    def test_a_rewind_stops_on_anything_that_does_not_line_up(self):
+        def skewed(number):
+            # Minutes a few seconds off the daily change's end: they cannot be joined exactly.
+            return number, self.minute_time(number, skew=3)
+
         cases = {
-            "after the snapshot": {"made": "2026-11-16T09:00:00Z"},
+            "after the planet's moment": {"made": "2026-11-16T09:00:00Z"},
             "records no replication state": {"made": ""},
             "names the change stream": {"stream": "https://download.geofabrik.de/europe/germany-updates"},
+            "names no replication timestamp": {"planet": ""},
+            "holds the map of 2026-11-17T01:00:05Z, not of around 2026-11-16": {"planet": "2026-11-17T01:00:05Z"},
+            "holds the map of 2026-11-15T11:00:00Z": {"planet": "2026-11-15T11:00:00Z"},
+            "no minute change ends at": {"minute": skewed},
+            "minute state 7374300 names itself 7374299": {
+                "minute": lambda number: (number - 1 if number == 7374300 else number, self.minute_time(number))},
             "did not exist at": {"histories": {4: [("1", "2026-11-20T00:00:00Z", "true", "1.0")], 5: []}},
             "was deleted at": {"histories": {4: [("2", "2026-11-10T00:00:00Z", "false", "2.0")], 5: []}},
             "still lacks 1 nodes": {"still": (6,)},
             "check-refs failed": {"refs_status": 2},
-            "do not reach the snapshot": {"ends": lambda number: "2026-11-15T21\\:21\\:36Z"},
+            "do not reach the planet's moment": {
+                "ends": lambda number: self.minute_time(7374291 - 1000 + number - 4952).replace(":", "\\:")},
+            "ends at 2026-11-02T21:22:28Z, not after": {"ends": lambda number: "2026-11-02T21\\:22\\:28Z"},
+            "more than 4320": {"daily_missing": {4952}, "made": self.minute_time(7374291 - 20000)},
         }
         for message, options in cases.items():
             with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
-                out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
-                region.write_bytes(b"region")
-                run, fetch, output, _, _ = self.rewind_fakes(**options)
                 with self.assertRaisesRegex(ValueError, message):
-                    prepare_sample.rewind(self.city("Berlin"), region, "261116", out, run, fetch, output)
-        # A state whose number is not the one asked for, and a change Geofabrik has not published yet.
-        with tempfile.TemporaryDirectory() as directory:
-            region = Path(directory) / "berlin-261101.osm.pbf"
-            region.write_bytes(b"region")
-            run, fetch, output, _, _ = self.rewind_fakes()
-            wrong = lambda url: fetch(url).replace(b"sequenceNumber=49", b"sequenceNumber=59")  # noqa: E731
-            with self.assertRaisesRegex(ValueError, "is of change 5952, not 4952"):
-                prepare_sample.rewind(self.city("Berlin"), region, "261116", Path(directory) / "a", run, wrong, output)
+                    self.rewind(directory, **options)
 
-            def unpublished(url):
-                if url.endswith("958.state.txt"):
-                    raise not_found
-                return fetch(url)
-            with self.assertRaisesRegex(ValueError, "no daily change 4958 yet .HTTP 404.: the map after"):
-                prepare_sample.rewind(self.city("Berlin"), region, "261116", Path(directory) / "b", run, unpublished,
-                                      output)
-
-    def test_a_sample_as_of_a_snapshot_is_cut_from_the_rewound_map(self):
+    def test_a_sample_as_of_a_planet_is_cut_from_the_rewound_map(self):
         with tempfile.TemporaryDirectory() as directory:
             out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
             region.write_bytes(b"region")
-            run, fetch, output, commands, _ = self.rewind_fakes()
+            run, fetch, output, head, commands, _ = self.rewind_fakes()
             city = self.city("Berlin")
             monthly = prepare_sample.region_url(city, "261101")
-            # Only the monthly extract before the snapshot can be rewound to it.
+            # Only the monthly extract before the planet can be rewound to it.
             for url in (prepare_sample.region_url(city), prepare_sample.region_url(city, "261001")):
                 with self.subTest(url=url), self.assertRaisesRegex(ValueError, "is rewound from .*berlin-261101"):
-                    prepare_sample.prepare(city, region, url, out, run, fetch, output, planet_date="261116")
-            sample = prepare_sample.prepare(city, region, monthly, out, run, fetch, output, planet_date="261116")
+                    prepare_sample.prepare(city, region, url, out, run, fetch, output, planet_date="261116", head=head)
+            sample = prepare_sample.prepare(city, region, monthly, out, run, fetch, output, planet_date="261116",
+                                            head=head)
             rewound = str(out / "berlin-as-of-261116.osm.pbf")
-            cut = next(command for command in commands if command[1] == "extract")
+            cut = next(command for command in commands if command[1] == "extract" and "-b" in command)
             self.assertEqual(cut[6], rewound)
             self.assertEqual(next(command for command in commands if command[1] == "tags-filter")[2], rewound)
             self.assertEqual(sample["region"], {"url": monthly, **prepare_sample.file_identity(region)})
-            self.assertEqual((sample["asOf"]["snapshot"], sample["asOf"]["restoredNodes"]), ("2026-11-16T00:00:00Z", [4, 5]))
+            self.assertEqual((sample["asOf"]["snapshot"], sample["asOf"]["restoredNodes"]),
+                             (self.minute_time(7374505), [4, 5]))
             self.assertEqual(sample["asOf"]["rewound"], prepare_sample.file_identity(Path(rewound)))
             self.assertEqual(json.loads((out / "sample.json").read_text()), sample)
             # Without a planet date nothing is rewound and the record says nothing of it.

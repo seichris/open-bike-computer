@@ -32,14 +32,21 @@ built it as a sample yet.
         --region-url https://download.geofabrik.de/north-america/us/illinois-latest.osm.pbf \\
         --out "$scratch/chicago"
 
-`--as-of YYMMDD` cuts the sample from the map as it was at that planet
-snapshot, so that it can give the planet's gate rows exactly: a latest
+`--as-of YYMMDD` cuts the sample from the map as it was when that planet
+was dumped, so that it can give the planet's gate rows exactly: a latest
 extract carries the edits made since, and they move some routes by metres.
-The region is then Geofabrik's extract of the first of the month before the
-snapshot (`monthly_date`). Its daily changes are applied up to the first one
-past the snapshot and the history is cut at the snapshot; the nodes the cut
-loses, which the region's ways still name, are restored from their history
-on the OpenStreetMap API. Anything that does not check out stops the run.
+The moment is the planet file's own replication timestamp, read from its
+first block (planet-261116 holds the map of 2026-11-16T01:00:05Z). The
+region is then Geofabrik's extract of the first of the month before
+(`monthly_date`), with the region's daily changes that end by that moment.
+A daily change that ends later keeps only each object's last version of the
+day and writes deletions with the old version, so it cannot be cut; the
+hours after the last daily change come from OpenStreetMap's minute changes
+instead, which carry every version and deletion. Those cover the world, so
+the result is cut back to the region's boundary as Geofabrik cuts it
+(`osmium extract --strategy smart` with the region's `.poly`). Nodes its
+ways still name and it lacks are restored from their history on the
+OpenStreetMap API. Anything that does not line up exactly stops the run.
 The boundaries fetched from the API (`adminWays`, `adminRelations`) are
 today's, as they are without `--as-of`.
 """
@@ -49,11 +56,13 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import math
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
@@ -63,8 +72,15 @@ SCHEMA = "bicino-routing-sample-v1"
 GEOFABRIK = "https://download.geofabrik.de/"
 OSM_API = "https://api.openstreetmap.org/api/0.6/{}/{}/full"
 NODE_HISTORY = "https://api.openstreetmap.org/api/0.6/node/{}/history"
+PLANET = "https://planet.openstreetmap.org/pbf/planet-{}.osm.pbf"
+MINUTES = "https://planet.openstreetmap.org/replication/minute/"
+# The planet file's header block is the first of the file.
+PLANET_HEAD_BYTES = 256 << 10
 # A monthly extract is at most about 31 days older than the snapshot.
 MAX_CHANGES = 40
+# Geofabrik writes a daily change each evening, so the minutes after the last
+# one are under a day unless Geofabrik is behind.
+MAX_MINUTES = 3 * 24 * 60
 # Berlin's rewind to 2026-11-16 lost 27 nodes and Greater London's 146.
 MAX_RESTORED_NODES = 2000
 
@@ -114,13 +130,20 @@ def planet_day(planet_date):
         raise ValueError(f"{planet_date} is no date") from None
 
 
-def snapshot_time(planet_date):
-    """The cut-off of planet-YYMMDD: the start of that day, UTC.
-
-    A sample rewound to it gave the gate rows of the planet of 2026-11-16 to
-    the metre (refresh history, "Every gate city as a sample").
-    """
-    return f"{planet_day(planet_date).isoformat()}T00:00:00Z"
+def planet_snapshot(planet_date, work, head, output):
+    """The moment planet-YYMMDD holds the map of: its header's replication timestamp."""
+    day = planet_day(planet_date)
+    path = work / f"planet-{planet_date}-head.osm.pbf"
+    path.write_bytes(head(PLANET.format(planet_date), PLANET_HEAD_BYTES))
+    moment = header_option(path, "osmosis_replication_timestamp", output)
+    path.unlink()
+    if not re.fullmatch(TIMESTAMP, moment):
+        raise ValueError(f"planet-{planet_date}'s header names no replication timestamp, so its moment is unknown")
+    # A dump starts around midnight of its date; planet-261116 records 01:00:05Z.
+    start = datetime.datetime.combine(day, datetime.time(), datetime.timezone.utc)
+    if not start - datetime.timedelta(hours=12) <= moment_of(moment) < start + datetime.timedelta(days=1):
+        raise ValueError(f"planet-{planet_date} holds the map of {moment}, not of around {day.isoformat()}")
+    return moment
 
 
 def monthly_date(planet_date):
@@ -166,10 +189,26 @@ def run(*command):
     subprocess.run(command, check=True)
 
 
-def fetch(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "osm-sample-prep/1"})
-    with urllib.request.urlopen(request, timeout=300) as response:
-        return response.read()
+# A rewind makes some 450 requests; a dropped connection or a server error is retried.
+FETCH_ATTEMPTS = 4
+
+
+def fetch(url, headers=None, size=None, attempts=FETCH_ATTEMPTS, sleep=time.sleep):
+    """The body at `url`, or its first `size` bytes. A missing file (4xx) fails at once."""
+    request = urllib.request.Request(url, headers={"User-Agent": "osm-sample-prep/1", **(headers or {})})
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=300) as response:
+                return response.read() if size is None else response.read(size)
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == attempts:
+                raise
+            error.close()
+        except (urllib.error.URLError, http.client.HTTPException, OSError):
+            if attempt == attempts:
+                raise
+        print(f"retrying {url} (attempt {attempt} of {attempts} failed)", flush=True)
+        sleep(2 ** attempt)
 
 
 def output(*command):
@@ -210,53 +249,114 @@ def node_at(number, snapshot, fetch=fetch):
     return kept
 
 
-def rewind(city, region, planet_date, out, run=run, fetch=fetch, output=output):
-    """The region as it was at planet-YYMMDD's snapshot, and a record of how it was made.
+def fetch_head(url, size):
+    """The first `size` bytes of a file, by an HTTP range request."""
+    return fetch(url, headers={"Range": f"bytes=0-{size - 1}"}, size=size)
 
-    `region` is an extract older than the snapshot. Its daily changes on
-    Geofabrik are applied up to the first one that ends after the snapshot,
-    and the history is cut at the snapshot. A node can leave the region's
-    area in those changes while a way that still names it stays, so the cut
-    can lack nodes; each is restored as it was at the snapshot.
+
+def moment_of(timestamp):
+    return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+
+def minute_state(sequence, fetch=fetch):
+    state, ends = parse_state(fetch(f"{MINUTES}{replication_path(sequence)}.state.txt").decode())
+    if state != sequence:
+        raise ValueError(f"minute state {sequence} names itself {state}")
+    return ends
+
+
+def minute_ending_at(moment, fetch=fetch):
+    """The sequence of the minute change that ends exactly at `moment`.
+
+    Geofabrik's daily changes and the planet dumps end where a minute change
+    ends: planet-261116 at minute 7374505, Berlin's change 4965 at 7374291.
     """
-    snapshot = snapshot_time(planet_date)
+    state, ends = parse_state(fetch(f"{MINUTES}state.txt").decode())
+    target = moment_of(moment)
+    for _ in range(30):
+        step = int((target - moment_of(ends)).total_seconds() // 60)
+        if step == 0:
+            break
+        state = max(state + step, 1)
+        ends = minute_state(state, fetch)
+    for sequence in (state, state - 1, state + 1, state - 2, state + 2):
+        if minute_state(sequence, fetch) == moment:
+            return sequence
+    raise ValueError(f"no minute change ends at {moment}, so the minutes after it cannot be joined exactly")
+
+
+def rewind(city, region, planet_date, out, run=run, fetch=fetch, output=output, head=fetch_head):
+    """The region as it was in planet-YYMMDD, and a record of how it was made.
+
+    `region` is an extract older than the planet. Its daily changes on
+    Geofabrik that end by the planet's moment are applied, then the minute
+    changes from the last of them to that moment; the history is cut at the
+    moment and trimmed to the region's boundary. A node can leave the region
+    while a way that still names it stays, so the trimmed map can lack nodes;
+    each is restored as it was at the moment.
+    """
+    work = out / "rewind"
+    work.mkdir(parents=True, exist_ok=True)
+    snapshot = planet_snapshot(planet_date, work, head, output)
     made = header_option(region, "osmosis_replication_timestamp", output)
     sequence = header_option(region, "osmosis_replication_sequence_number", output)
     if not re.fullmatch(TIMESTAMP, made) or not sequence.isdigit():
         raise ValueError(f"{region.name} records no replication state, so its daily changes cannot be found")
     if made > snapshot:
-        raise ValueError(f"{region.name} is of {made}, after the snapshot {snapshot}")
+        raise ValueError(f"{region.name} is of {made}, after the planet's moment {snapshot}")
     # The sequence numbers count the region's own change stream, which its header names.
     stream = header_option(region, "osmosis_replication_base_url", output).rstrip("/")
     if stream not in (f"{GEOFABRIK}{city['extract']}-updates", f"{GEOFABRIK}{city['extract']}/updates"):
         raise ValueError(f"{region.name} names the change stream {stream!r}, not {city['extract']}'s")
     updates = f"{GEOFABRIK}{city['extract']}/updates/"
-    work = out / "rewind"
-    work.mkdir(parents=True, exist_ok=True)
-    first, changes = int(sequence) + 1, []
+    first, daily, last_end = int(sequence) + 1, [], made
     for number in range(first, first + MAX_CHANGES):
         path = replication_path(number)
         try:
             state, ends = parse_state(fetch(f"{updates}{path}.state.txt").decode())
         except urllib.error.HTTPError as error:
-            raise ValueError(f"{city['extract']} has no daily change {number} yet (HTTP {error.code}): "
-                             f"the map after {snapshot} is not published") from None
+            if error.code != 404:
+                raise ValueError(f"daily change {number} of {city['extract']}: HTTP {error.code}") from None
+            break  # Not published yet: the minutes cover the rest.
         if state != number:
             raise ValueError(f"{updates}{path}.state.txt is of change {state}, not {number}")
-        change = work / f"{number}.osc.gz"
-        change.write_bytes(fetch(f"{updates}{path}.osc.gz"))
-        changes.append(change)
+        if ends <= last_end:
+            raise ValueError(f"daily change {number} ends at {ends}, not after {last_end}")
         if ends > snapshot:
             break
+        change = work / f"daily-{number}.osc.gz"
+        change.write_bytes(fetch(f"{updates}{path}.osc.gz"))
+        daily.append(change)
+        last_end = ends
     else:
-        raise ValueError(f"{MAX_CHANGES} daily changes after {made} do not reach the snapshot {snapshot}")
-    history, cut = work / "history.osh.pbf", work / "cut.osm.pbf"
-    run("osmium", "apply-changes", "--with-history", region, *changes, "-o", history, "--overwrite")
+        raise ValueError(f"{MAX_CHANGES} daily changes after {made} do not reach the planet's moment {snapshot}")
+    start = minute_ending_at(last_end, fetch)
+    stop = start if last_end == snapshot else minute_ending_at(snapshot, fetch)
+    if stop - start > MAX_MINUTES:
+        raise ValueError(f"{stop - start} minute changes from {last_end} to {snapshot}, more than {MAX_MINUTES}")
+    minutes, previous = [], last_end
+    for number in range(start + 1, stop + 1):
+        ends = minute_state(number, fetch)
+        if ends <= previous:
+            raise ValueError(f"minute change {number} ends at {ends}, not after {previous}")
+        change = work / f"minute-{number}.osc.gz"
+        change.write_bytes(fetch(f"{MINUTES}{replication_path(number)}.osc.gz"))
+        minutes.append(change)
+        previous = ends
+    if previous != snapshot:
+        raise ValueError(f"the minute changes end at {previous}, not at the planet's moment {snapshot}")
+    history, cut, trimmed = work / "history.osh.pbf", work / "cut.osm.pbf", work / "trimmed.osm.pbf"
+    run("osmium", "apply-changes", "--with-history", region, *daily, *minutes, "-o", history, "--overwrite")
     run("osmium", "time-filter", history, snapshot, "-o", cut, "--overwrite")
-    lost = missing_nodes(cut, output)
+    # The minute changes cover the world; keep what Geofabrik's extract of the region would hold.
+    boundary = work / "region.poly"
+    name = city["extract"].rsplit("/", 1)[-1]
+    boundary.write_bytes(fetch(f"{GEOFABRIK}{city['extract']}/{name}.poly"))
+    run("osmium", "extract", "-p", boundary, "--strategy", "smart", cut, "-o", trimmed, "--overwrite")
+    lost = missing_nodes(trimmed, output)
     if len(lost) > MAX_RESTORED_NODES:
-        raise ValueError(f"the cut at {snapshot} lacks {len(lost)} nodes, more than {MAX_RESTORED_NODES} to restore")
-    rewound = out / f"{city['extract'].rsplit('/', 1)[-1]}-as-of-{planet_date}.osm.pbf"
+        raise ValueError(f"the map at {snapshot} lacks {len(lost)} nodes, more than {MAX_RESTORED_NODES} to restore")
+    rewound = out / f"{name}-as-of-{planet_date}.osm.pbf"
     if lost:
         restored = work / "restored-nodes.osm"
         root = ElementTree.Element("osm", {"version": "0.6", "generator": "prepare_sample.py"})
@@ -264,24 +364,26 @@ def rewind(city, region, planet_date, out, run=run, fetch=fetch, output=output):
         root.extend([node_at(number, snapshot, fetch) for number in lost])
         ElementTree.ElementTree(root).write(restored, encoding="utf-8", xml_declaration=True)
         run("osmium", "sort", restored, "-o", restored.with_suffix(".pbf"), "--overwrite")
-        run("osmium", "merge", cut, restored.with_suffix(".pbf"), "-o", rewound, "--overwrite")
+        run("osmium", "merge", trimmed, restored.with_suffix(".pbf"), "-o", rewound, "--overwrite")
     else:
-        cut.replace(rewound)
+        trimmed.replace(rewound)
     still = missing_nodes(rewound, output)
     if still:
         raise ValueError(f"{rewound.name} still lacks {len(still)} nodes, such as n{still[0]}")
-    for path in (*changes, history, cut):
+    for path in (*daily, *minutes, history, cut, trimmed):
         path.unlink(missing_ok=True)
     return rewound, {
         "planetDate": planet_date,
         "snapshot": snapshot,
         "regionTimestamp": made,
-        "changes": {"url": updates, "first": first, "last": first + len(changes) - 1, "lastEnds": ends},
+        "changes": {"url": updates, "first": first, "count": len(daily), "lastEnds": last_end},
+        "minutes": {"url": MINUTES, "first": start + 1, "last": stop},
+        "boundary": {"url": f"{GEOFABRIK}{city['extract']}/{name}.poly", **file_identity(boundary)},
         "restoredNodes": lost,
     }
 
 
-def prepare(city, region, url, out, run=run, fetch=fetch, output=output, planet_date=None):
+def prepare(city, region, url, out, run=run, fetch=fetch, output=output, planet_date=None, head=fetch_head):
     check_region_url(city, url)
     if planet_date is not None and url != region_url(city, monthly_date(planet_date)):
         raise ValueError(f"the map as of {planet_date} is rewound from "
@@ -289,7 +391,7 @@ def prepare(city, region, url, out, run=run, fetch=fetch, output=output, planet_
     out.mkdir(parents=True, exist_ok=True)
     source, as_of = region, None
     if planet_date is not None:
-        source, as_of = rewind(city, region, planet_date, out, run, fetch, output)
+        source, as_of = rewind(city, region, planet_date, out, run, fetch, output, head)
     west, south, east, north = city["bbox"]
     roads, admin = out / "roads.osm.pbf", out / "admin.osm.pbf"
     run("osmium", "extract", "-b", f"{west},{south},{east},{north}", "--strategy", "complete_ways",
