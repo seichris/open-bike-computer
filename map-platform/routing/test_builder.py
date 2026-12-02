@@ -1038,6 +1038,64 @@ def journal(text, at="2026-12-01T07:10:00"):
     return f"{at}.000000+00:00 bicino-valhalla-x8-261116 systemd[1]: {text}\r\n"
 
 
+def unit_says(verb, stage, clock):
+    """systemd's line when it starts, finishes, stops or fails to start a unit of the chain, on 2026-12-01."""
+    description = re.search(r"^Description=(.*)$", (BUILDER / "units" / f"bicino-planet-{stage}.service").read_text(),
+                            re.MULTILINE).group(1)
+    return journal(f"{verb} bicino-planet-{stage}.service - {description}{'...' if verb == 'Starting' else '.'}",
+                   at=f"2026-12-01T{clock}")
+
+
+def unit_fails(stage, clock, status="1/FAILURE"):
+    """systemd's three lines for a unit whose wrapper exits with that status."""
+    unit = f"bicino-planet-{stage}.service"
+    return (journal(f"{unit}: Main process exited, code=exited, status={status}", at=f"2026-12-01T{clock}")
+            + journal(f"{unit}: Failed with result 'exit-code'.", at=f"2026-12-01T{clock}")
+            + unit_says("Failed to start", stage, clock))
+
+
+def failed_chain():
+    """Three parts of a console on which the elevation stage fails and the chain is started again.
+
+    No console of a chain that was started again has been captured. These
+    are the lines systemd is expected to write for what the units and
+    install-chain.sh do:
+
+    - the run that failed, to its end: the stages that need the elevation
+      find it missing when their turn comes, the others go on, and the
+      result unit fails with the chain;
+    - install-chain.sh --start: it stops the units of the finished stages,
+      and the result unit starts every unit that is not running, each behind
+      the units it follows. The finished stages are done at once, and the
+      elevation runs again;
+    - the rest of that run, to a result.
+    """
+    blocked = f"{run_stage.BLOCKED}/UNAVAILABLE"
+    before = console_parts("Finished bicino-planet-inputs.service")[0]
+    first = before + unit_fails("elevation", "06:20:00")
+    first += unit_says("Finished", "download", "06:41:33") + unit_says("Starting", "build-ungraded", "06:41:33")
+    for second, stage in enumerate(("crossings", "build-graded", "qualify-graded", "terrain-scan"), start=34):
+        first += unit_says("Starting", stage, f"06:41:{second}") + unit_fails(stage, f"06:41:{second}", blocked)
+    first += unit_says("Finished", "build-ungraded", "10:53:33") + unit_says("Starting", "qualify-ungraded", "10:53:33")
+    first += unit_says("Finished", "qualify-ungraded", "10:53:39")
+    first += unit_says("Starting", "gate", "10:53:39") + unit_fails("gate", "10:53:40", blocked)
+    first += unit_says("Starting", "result", "10:53:40") + unit_fails("result", "10:53:41")
+    done = ("images", "download", "inputs", "build-ungraded", "qualify-ungraded")
+    restart = "".join(unit_says("Stopped", stage, "11:30:00") for stage in done)
+    restart += unit_says("Starting", "images", "11:30:01") + unit_says("Starting", "download", "11:30:01")
+    restart += unit_says("Finished", "images", "11:30:01") + unit_says("Starting", "inputs", "11:30:01")
+    restart += unit_says("Starting", "elevation", "11:30:02") + unit_says("Finished", "download", "11:30:02")
+    restart += unit_says("Starting", "build-ungraded", "11:30:02") + unit_says("Finished", "inputs", "11:30:02")
+    restart += unit_says("Finished", "build-ungraded", "11:30:03") + unit_says("Starting", "qualify-ungraded", "11:30:03")
+    restart += unit_says("Finished", "qualify-ungraded", "11:30:03")
+    finish = unit_says("Finished", "elevation", "13:40:00")
+    for stage, started, finished in (("crossings", "13:40:00", "16:40:00"), ("build-graded", "16:40:00", "21:00:00"),
+                                     ("qualify-graded", "21:00:00", "21:00:10"), ("terrain-scan", "21:00:00", "21:29:00"),
+                                     ("gate", "21:00:10", "21:01:00"), ("result", "21:29:00", "21:29:01")):
+        finish += unit_says("Starting", stage, started) + unit_says("Finished", stage, finished)
+    return first, restart, finish
+
+
 class FakeGcloud:
     """A builder's serial console and its status; stands in for `subprocess.run`.
 
@@ -1151,7 +1209,8 @@ class SerialWatchTests(unittest.TestCase):
         self.assertEqual(len(units), len(chain_state.STAGES) + 2)
         self.assertEqual(units["bicino-planet-build-graded"],
                          {"state": "finished", "startedAt": "2026-12-01T10:40:27Z", "finishedAt": "2026-12-01T15:07:29Z",
-                          "failedAt": None, "failure": None})
+                          "failedAt": None, "failure": None, "run": 1})
+        self.assertEqual((state["run"], state["restartedAt"]), (1, None))
         # That builder's own result said "crossings done 2026-12-01T10:40:27Z, 10702 s".
         crossings = units["bicino-planet-crossings"]
         self.assertEqual(watch_serial.parse_time(crossings["finishedAt"])
@@ -1264,7 +1323,7 @@ class SerialWatchTests(unittest.TestCase):
                 self.assertEqual(state["summary"], f"{unit} failed at 2026-12-01T07:10:00Z: {failure}")
                 self.assertEqual(state["units"][unit], {"state": "failed", "startedAt": "2026-12-01T06:17:07Z",
                                                         "finishedAt": None, "failedAt": "2026-12-01T07:10:00Z",
-                                                        "failure": failure})
+                                                        "failure": failure, "run": 1})
                 self.assertEqual(self.logged()[-1].split(" ", 1)[1], f"failed, exit 5: {state['summary']}")
                 self.assertIn(f"{unit} FAILED at 2026-12-01T07:10:00Z: {failure.split('; ')[0]}",
                               self.log.read_text())
@@ -1318,6 +1377,172 @@ class SerialWatchTests(unittest.TestCase):
         elevation = self.saved()["units"]["bicino-planet-elevation"]
         self.assertEqual((elevation["state"], elevation["failedAt"], elevation["failure"]), ("finished", None, None))
 
+    def test_a_chain_started_again_no_longer_counts_the_failures_before_it(self):
+        first, restart, finish = failed_chain()
+        seen = first.index("\r\n", first.index("Failed to start bicino-planet-elevation.service")) + 2
+        failed = ["bicino-planet-build-graded", "bicino-planet-crossings", "bicino-planet-elevation", "bicino-planet-gate",
+                  "bicino-planet-qualify-graded", "bicino-planet-result", "bicino-planet-terrain-scan"]
+        # The watcher saw the stage fail and ended. Started again before the chain is, it reads that the units
+        # which need the stage, and the result unit, failed with it.
+        self.assertEqual(self.watch(FakeGcloud(first[:seen])), watch_serial.EXIT_FAILED)
+        self.assertEqual(self.watch(FakeGcloud(first[seen:], console=first[:seen])), watch_serial.EXIT_FAILED)
+        state = self.saved()
+        self.assertEqual(sorted(name for name, unit in state["units"].items() if unit["state"] == "failed"), failed)
+        self.assertEqual(state["summary"].count(" failed at "), 7)
+        # After install-chain.sh --start only the repaired stage starts at once. The units behind it and the
+        # result unit start hours later, and their failures are those of the run before.
+        between = []
+
+        def peek():
+            between.append(self.saved())
+            return ""
+
+        gcloud = FakeGcloud(restart, peek, finish, console=first)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        waiting = [name for name in failed if name != "bicino-planet-elevation"]
+        log = [line.split(" ", 1)[1] for line in self.logged()]
+        self.assertIn(f"the chain was started again at 2026-12-01T11:30:01Z: bicino-planet-images starts again after "
+                      f"it finished. The failures before it no longer count: {', '.join(failed)}", log)
+        self.assertIn(f"polled, offset {len(first + restart)}; running bicino-planet-elevation; "
+                      f"waiting {', '.join(waiting)}; 5 finished", log)
+        state, = between
+        self.assertEqual((state["verdict"], state["run"], state["restartedAt"]), ("running", 2, "2026-12-01T11:30:01Z"))
+        self.assertEqual(state["units"]["bicino-planet-crossings"],
+                         {"state": "waiting", "startedAt": "2026-12-01T06:41:34Z", "finishedAt": None,
+                          "failedAt": "2026-12-01T06:41:34Z", "run": 1,
+                          "failure": "Main process exited, code=exited, status=69/UNAVAILABLE; Failed with result "
+                                     "'exit-code'; Failed to start"})
+        self.assertRegex(watch_serial.describe(state),
+                         r"\n  bicino-planet-result +waiting +to start again, since the chain was started again at "
+                         r"2026-12-01T11:30:01Z; it failed at 2026-12-01T10:53:41Z: Main process exited")
+        state = self.saved()
+        self.assertEqual({unit["state"] for name, unit in state["units"].items() if name != watch_serial.SAMPLER_UNIT},
+                         {"finished"})
+        self.assertEqual((state["units"]["bicino-planet-result"]["finishedAt"], state["run"]), ("2026-12-01T21:29:01Z", 2))
+        # A watcher that reads the old failures again, from the console's first byte, ends the same way: in one
+        # read, in two, and when a read ends between the first unit that starts again and the repaired stage.
+        whole = first + restart + finish
+        inside = whole.index("\r\n", whole.index("Starting bicino-planet-images.service", len(first))) + 2
+        for cut in (len(whole), len(first + restart), inside):
+            with self.subTest(cut=cut):
+                gcloud = FakeGcloud(*filter(None, (whole[:cut], whole[cut:])))
+                self.assertEqual(self.watch(gcloud, "--start", "0"), watch_serial.EXIT_FINISHED)
+                self.assertEqual((gcloud.steps, self.saved()["units"]), ([], state["units"]))
+
+    def test_a_unit_that_fails_after_the_chain_started_again_ends_the_watch(self):
+        first, restart, _ = failed_chain()
+        started = restart.index("\r\n", restart.index("Starting bicino-planet-elevation.service")) + 2
+        # The repaired stage fails once more, and then a unit of the run before starts for the first time in this one.
+        again = restart[:started] + unit_fails("elevation", "11:30:03") + restart[started:]
+        self.assertIn("Starting bicino-planet-build-ungraded.service", restart[started:])
+        failure = ("bicino-planet-elevation failed at 2026-12-01T11:30:03Z: Main process exited, code=exited, "
+                   "status=1/FAILURE; Failed with result 'exit-code'; Failed to start")
+        self.assertEqual(self.watch(FakeGcloud(first)), watch_serial.EXIT_FAILED)
+        for gcloud, arguments in ((FakeGcloud(again, console=first), ()), (FakeGcloud(first + again), ("--start", "0"))):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.watch(gcloud, *arguments), watch_serial.EXIT_FAILED)
+                state = self.saved()
+                # Only the failure of this run counts and is named.
+                self.assertEqual((state["summary"], state["run"]), (failure, 2))
+                self.assertEqual(state["units"]["bicino-planet-elevation"]["startedAt"], "2026-12-01T11:30:02Z")
+                self.assertEqual({unit["state"] for unit in state["units"].values()},
+                                 {"failed", "waiting", "finished", "running"})
+        # The units behind it fail with it again, one of them without a line that it started, and the result
+        # unit fails with the chain.
+        behind = unit_says("Starting", "crossings", "11:30:04") + unit_fails("crossings", "11:30:04", "69/UNAVAILABLE")
+        behind += unit_says("Dependency failed for", "build-graded", "11:30:05")
+        behind += unit_says("Starting", "result", "11:30:09") + unit_fails("result", "11:30:09")
+        self.assertEqual(self.watch(FakeGcloud(behind, console=first + again)), watch_serial.EXIT_FAILED)
+        state = self.saved()
+        self.assertEqual([part.split(" failed at ")[0] for part in state["summary"].split("; bicino-")],
+                         ["bicino-planet-build-graded", "planet-crossings", "planet-elevation", "planet-result"])
+        self.assertEqual(state["units"]["bicino-planet-crossings"]["failedAt"], "2026-12-01T11:30:04Z")
+        # Its failure is this run's alone, not added to the one of the run before.
+        graded = state["units"]["bicino-planet-build-graded"]
+        self.assertEqual((graded["failedAt"], graded["failure"]), ("2026-12-01T11:30:05Z", "Dependency failed"))
+
+    def test_a_stage_that_starts_after_another_failed_does_not_start_the_chain_again(self):
+        first, _, _ = failed_chain()
+        seen = first.index("\r\n", first.index("Failed to start bicino-planet-elevation.service")) + 2
+        # One read holds the failure and all that followed in the same run: the build without elevation and its
+        # probes went on, the sampler restarted itself, and the result unit started last. A unit that systemd
+        # calls started while it runs has not started twice either.
+        sampler = journal("bicino-planet-sampler.service: Failed with result 'exit-code'.", at="2026-12-01T06:30:00")
+        console = first[:seen] + sampler + unit_says("Started", "sampler", "06:30:10") + first[seen:]
+        running = unit_says("Starting", "build-ungraded", "06:41:33")
+        console = console.replace(running, running + unit_says("Started", "build-ungraded", "06:41:33"))
+        self.assertEqual(self.watch(FakeGcloud(console)), watch_serial.EXIT_FAILED)
+        state = self.saved()
+        self.assertEqual((state["run"], state["restartedAt"]), (1, None))
+        self.assertEqual(state["units"]["bicino-planet-elevation"]["failedAt"], "2026-12-01T06:20:00Z")
+        self.assertTrue(state["summary"].startswith("bicino-planet-build-graded failed at 2026-12-01T06:41:35Z"))
+        self.assertIn("bicino-planet-elevation failed at 2026-12-01T06:20:00Z", state["summary"])
+        self.assertNotIn("started again", self.log.read_text())
+        self.assertEqual(state["units"]["bicino-planet-qualify-ungraded"]["state"], "finished")
+
+    def test_a_unit_that_starts_a_second_time_begins_another_run(self):
+        # The download fails while the elevation runs, and the build that needs it finds it missing at once.
+        before = console_parts("Finished bicino-planet-inputs.service")[0]
+        failed = before + unit_fails("download", "06:20:00") + unit_says("Starting", "build-ungraded", "06:20:00")
+        failed += unit_fails("build-ungraded", "06:20:01", "69/UNAVAILABLE")
+        self.assertEqual(self.watch(FakeGcloud(failed)), watch_serial.EXIT_FAILED)
+        # install-chain.sh --start while the elevation still runs: the result unit has not started in either run,
+        # the download starts at once, and the build waits for it. From there the real console goes on.
+        restart = unit_says("Stopped", "images", "06:25:00") + unit_says("Stopped", "inputs", "06:25:00")
+        restart += unit_says("Starting", "images", "06:25:01") + unit_says("Starting", "download", "06:25:01")
+        restart += unit_says("Finished", "images", "06:25:01") + unit_says("Starting", "inputs", "06:25:01")
+        restart += unit_says("Finished", "inputs", "06:25:02")
+        rest = X8_CONSOLE[len(before):]
+        gcloud = FakeGcloud(restart, rest, console=failed)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        log = [line.split(" ", 1)[1] for line in self.logged()]
+        self.assertIn("the chain was started again at 2026-12-01T06:25:01Z: bicino-planet-images starts again after it "
+                      "finished. The failures before it no longer count: bicino-planet-build-ungraded, "
+                      "bicino-planet-download", log)
+        self.assertIn(f"polled, offset {len(failed + restart)}; running bicino-planet-download, bicino-planet-elevation; "
+                      f"waiting bicino-planet-build-ungraded; 2 finished", log)
+        units = self.saved()["units"]
+        # The elevation ran through both runs; the download and the build are those of the second.
+        self.assertEqual([(units[f"bicino-planet-{stage}"]["startedAt"], units[f"bicino-planet-{stage}"]["run"])
+                          for stage in ("elevation", "download", "build-ungraded")],
+                         [("2026-12-01T06:17:07Z", 2), ("2026-12-01T06:25:01Z", 2), ("2026-12-01T06:41:33Z", 2)])
+        # A read that ends right after the first unit's second start already knows the new run.
+        whole = failed + restart + rest
+        cut = whole.index("\r\n", whole.index("Starting bicino-planet-images.service", len(failed))) + 2
+        gcloud = FakeGcloud(whole[:cut], whole[cut:])
+        self.assertEqual(self.watch(gcloud, "--start", "0"), watch_serial.EXIT_FINISHED)
+        self.assertEqual((gcloud.steps, self.saved()["units"]), ([], units))
+
+    def test_a_stage_that_starts_after_the_result_unit_begins_another_run(self):
+        first, restart, finish = failed_chain()
+        # A watcher that began late saw nothing of the run that failed but its result unit.
+        late = first.index(unit_says("Starting", "result", "10:53:40"))
+        self.assertEqual(self.watch(FakeGcloud("", console=first), "--start", str(late)), watch_serial.EXIT_FAILED)
+        self.assertEqual(sorted(self.saved()["units"]), ["bicino-planet-result"])
+        gcloud = FakeGcloud(restart, finish, console=first)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        self.assertIn("the chain was started again at 2026-12-01T11:30:01Z: bicino-planet-images starts after "
+                      "bicino-planet-result did. The failures before it no longer count: bicino-planet-result",
+                      [line.split(" ", 1)[1] for line in self.logged()])
+        # A chain that had finished, and is started again to run one stage once more, has no result until that run ends.
+        self.assertEqual(self.watch(FakeGcloud(X8_CONSOLE), "--start", "0"), watch_serial.EXIT_FINISHED)
+        rerun = unit_says("Stopped", "gate", "18:00:00") + unit_says("Starting", "images", "18:00:01")
+        rerun += unit_says("Finished", "images", "18:00:01") + unit_says("Starting", "gate", "18:00:02")
+        end = unit_says("Finished", "gate", "18:01:00") + unit_says("Starting", "result", "18:01:00")
+        end += unit_says("Finished", "result", "18:01:01")
+        gcloud = FakeGcloud(rerun, end, console=X8_CONSOLE)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        log = [line.split(" ", 1)[1] for line in self.logged()]
+        self.assertIn("the chain was started again at 2026-12-01T18:00:01Z: bicino-planet-images starts again after it "
+                      "finished. No unit was failed", log)
+        self.assertIn(f"polled, offset {len(X8_CONSOLE + rerun)}; running bicino-planet-gate; "
+                      f"waiting bicino-planet-result; 10 finished", log)
+        self.assertEqual(log[-1], "finished, exit 0: bicino-planet-result finished at 2026-12-01T18:01:01Z")
+
     def test_a_watcher_started_again_goes_on_from_its_state_file(self):
         # The session that ran the first watcher ends it in the middle of a line.
         cut = X8_CONSOLE.index("Finished bicino-planet-download.service") + 4
@@ -1337,7 +1562,7 @@ class SerialWatchTests(unittest.TestCase):
         # What the first watcher saw is kept, and the line it read half of is whole.
         self.assertEqual(state["units"]["bicino-planet-download"],
                          {"state": "finished", "startedAt": "2026-12-01T06:16:40Z", "finishedAt": "2026-12-01T06:41:33Z",
-                          "failedAt": None, "failure": None})
+                          "failedAt": None, "failure": None, "run": 1})
         self.assertEqual((state["watchingSince"], state["watcher"]["startedAt"]),
                          ("2026-12-01T06:17:00Z", "2026-12-01T09:19:00Z"))
         # A watch that has ended ends the same way when it is started again, after one read.

@@ -503,6 +503,17 @@ session and stopped with it, and the build went unwatched. So:
   reads on from the offset in its state file, keeps the units it has seen
   and keeps its deadline. `--start 0` reads the console from its beginning
   and forgets them, which a builder created again under the same name needs.
+- After a stage failed and was fixed, [start the chain again](#when-a-stage-fails)
+  and then the watcher, with the same command. `install-chain.sh --start`
+  forgets every failure and starts each unit that is not running again,
+  behind the units it follows, so the units that needed the failed stage
+  and the result unit start only hours later. The watcher knows the new
+  start from the console: a unit that had finished or failed starts again,
+  or a stage starts after the result unit has. From there the failures
+  before it no longer count, those units are `waiting` until they start,
+  and a unit that fails ends the watch again. A stage that starts for the
+  first time after another failed is the same run going on, and changes
+  nothing. Started before the chain is, the watcher ends with 5 again.
 
 A `launchd` job belongs to no terminal or session at all:
 
@@ -560,8 +571,10 @@ start the watcher again.
 `vm-stopped`) with its `exitStatus` and a `summary`; the `offset` read up
 to; `lastReadAt`, the last read that worked, and `lastOutputAt`, the last
 that brought new output; `failedReads` and `lastReadError`; the `deadline`;
-and under `units` each unit's `state` with `startedAt`, `finishedAt`,
-`failedAt` and `failure` in the journal's times. `gaps` lists bytes the
+and under `units` each unit's `state` (`running`, `finished`, `failed`, or
+`waiting` to start again) with `startedAt`, `finishedAt`, `failedAt` and
+`failure` in the journal's times. `run` counts the starts of the chain the
+watcher has seen, and `restartedAt` is the last of them. `gaps` lists bytes the
 console had dropped before they were read. Compute Engine keeps the last
 1 MB of a console; the 2026-12-01 build wrote 630 kB from boot to result.
 
@@ -857,6 +870,9 @@ the rehearsal, in Ubuntu 24.04 containers. What only a real builder can show:
   in the tests are systemd's wording and not captured ones. A VM that is
   stopped and not deleted, output the console dropped, and a console that
   begins again under the same name ran against a stand-in `gcloud` only.
+  So did a chain that is started again after a failure: no console of one
+  has been captured, and the tests use the lines systemd is expected to
+  write for what `install-chain.sh --start` does.
   The `nohup` start ran on a Mac against that stand-in and outlived the
   shell that started it; the `launchd` job was not loaded, and neither was
   tried across the restart of a desktop session.

@@ -27,6 +27,10 @@ markers. A unit also finishes when its stage was skipped, and exit 0 does not
 say whether the gate met its targets: builder_status.py and
 export/result.json do.
 
+A chain that is started again with install-chain.sh --start, after a stage
+failed, is seen on the console as well: the failures before that start no
+longer count, and a unit that fails after it ends the watch again.
+
 The script this replaces ran as the child of a desktop session and died with
 it, and an earlier watcher read eight hours of silence as "still running".
 So every poll is a line in the log, the state file is rewritten at every
@@ -134,8 +138,55 @@ def parse_line(line):
     return found["unit"], kind, at, detail
 
 
-def apply(units, event, seen):
-    """Record one event in `units`; returns the line for the log.
+def chain_started_again(state, name):
+    """How this start of a unit shows that the whole chain was started again, or None.
+
+    In one run of the chain systemd starts every unit once, each after the
+    units it follows and the result unit after all of them. So a unit that
+    starts although it has already finished or failed in this run, and a
+    stage that starts once the result unit has, belong to another run:
+    someone ran install-chain.sh --start. A stage that starts for the first
+    time after another has failed shows nothing of the kind: the stages that
+    do not need the failed one go on. Neither does the sampler, which
+    restarts itself.
+    """
+    units, run = state["units"], state["run"]
+
+    def seen(unit):
+        """Whether the unit has done anything in this run."""
+        return unit in units and units[unit].get("run", run) == run
+
+    if name == SAMPLER_UNIT:
+        return None
+    if seen(name) and units[name]["state"] in ("finished", "failed"):
+        return f"{name} starts again after it {units[name]['state']}"
+    if name != RESULT_UNIT and seen(RESULT_UNIT):
+        return f"{name} starts after {RESULT_UNIT} did"
+    return None
+
+
+def begin_run(state, sign, at):
+    """Take the chain as started again; returns the line for the log.
+
+    install-chain.sh forgets every failure before it starts the chain
+    (`systemctl reset-failed`), and the result unit then starts every unit
+    that is not running. So no failure seen so far is current: each of those
+    units waits to start again, behind the units it follows, and the result
+    unit waits for all of them, whatever its last run said. A unit that fails
+    after this is failed again.
+    """
+    units = state["units"]
+    dropped = sorted(other for other, unit in units.items() if unit["state"] == "failed" and other != SAMPLER_UNIT)
+    for other in (*dropped, RESULT_UNIT):
+        if other in units:
+            units[other]["state"] = "waiting"
+    state.update(run=state["run"] + 1, restartedAt=at)
+    return (f"the chain was started again at {at}: {sign}. "
+            + (f"The failures before it no longer count: {', '.join(dropped)}" if dropped else "No unit was failed"))
+
+
+def apply(state, event, seen):
+    """Record one event in the state; returns the lines for the log.
 
     An event without a stamp of its own gets the time it was read.
     """
@@ -144,21 +195,24 @@ def apply(units, event, seen):
     if kind == "stopped":
         # install-chain.sh --start stops the units of finished stages. A stage
         # that is stopped while it runs fails as well, and that line decides.
-        return f"{name} stopped at {at}"
-    unit = units.setdefault(name, {"state": None, "startedAt": None, "finishedAt": None, "failedAt": None,
-                                   "failure": None})
+        return [f"{name} stopped at {at}"]
+    sign = chain_started_again(state, name) if kind == "started" else None
+    lines = [begin_run(state, sign, at)] if sign else []
+    unit = state["units"].setdefault(name, {"state": None, "startedAt": None, "finishedAt": None, "failedAt": None,
+                                            "failure": None})
+    # The run of the chain in which the unit last did anything.
+    unit["run"] = state["run"]
     if kind == "started":
-        # A unit that starts again, after a fix and install-chain.sh --start, is no longer failed.
         unit.update(state="running", startedAt=at, finishedAt=None, failedAt=None, failure=None)
-        return f"{name} started at {at}"
+        return [*lines, f"{name} started at {at}"]
     if kind == "finished":
         unit.update(state="finished", finishedAt=at)
-        return f"{name} finished at {at}"
+        return [f"{name} finished at {at}"]
     # systemd says several things of one failure: keep each once.
-    earlier = unit["failure"]
-    unit.update(state="failed", failedAt=unit["failedAt"] or at,
+    earlier = unit["failure"] if unit["state"] == "failed" else None
+    unit.update(state="failed", failedAt=at if earlier is None else unit["failedAt"],
                 failure=detail if not earlier else earlier if detail in earlier else f"{earlier}; {detail}")
-    return f"{name} FAILED at {at}: {detail}"
+    return [f"{name} FAILED at {at}: {detail}"]
 
 
 def judge(units):
@@ -179,7 +233,8 @@ def position(units):
     for name, unit in units.items():
         if name != SAMPLER_UNIT or unit["state"] == "failed":
             by_state.setdefault(unit["state"], []).append(name)
-    parts = [f"{state} {', '.join(sorted(by_state[state]))}" for state in ("failed", "running") if state in by_state]
+    parts = [f"{state} {', '.join(sorted(by_state[state]))}" for state in ("failed", "running", "waiting")
+             if state in by_state]
     if "finished" in by_state:
         parts.append(f"{len(by_state['finished'])} finished")
     return "; ".join(parts) or "no unit of the chain seen yet"
@@ -254,7 +309,7 @@ def absorb(state, text, following, oldest, seen):
         # Another VM under the same name, or a console that began again.
         lines.append(f"the console ends at offset {following}, before the {state['offset']} already read: "
                      f"it began again. The units seen so far are dropped and the next read starts at 0")
-        state.update(offset=0, pending="", units={})
+        state.update(offset=0, pending="", units={}, run=1, restartedAt=None)
         return lines
     if oldest is not None and oldest > state["offset"]:
         lines.append(f"the console no longer keeps bytes {state['offset']} to {oldest}: "
@@ -270,7 +325,7 @@ def absorb(state, text, following, oldest, seen):
     for line in whole:
         event = parse_line(line)
         if event:
-            lines.append(apply(state["units"], event, seen))
+            lines.extend(apply(state, event, seen))
     state.update(offset=following, pending=pending, lastReadAt=seen)
     return lines
 
@@ -365,6 +420,10 @@ def describe(state):
     for name, unit in sorted(state["units"].items(), key=lambda item: (item[1]["startedAt"] or "", item[0])):
         if unit["state"] == "failed":
             detail = f"{unit['failedAt']}: {unit['failure']}"
+        elif unit["state"] == "waiting":
+            before = (f"failed at {unit['failedAt']}: {unit['failure']}" if unit["failedAt"]
+                      else f"finished at {unit['finishedAt']}" if unit["finishedAt"] else f"started at {unit['startedAt']}")
+            detail = f"to start again, since the chain was started again at {state.get('restartedAt')}; it {before}"
         elif unit["state"] == "finished":
             detail = f"{unit['finishedAt']}, started {unit['startedAt'] or 'before the watch'}"
         else:
@@ -475,10 +534,10 @@ def main(argv=None, runner=subprocess.run, sleep=time.sleep, clock=time.time):
         if saved is None or args.start is not None:
             state = {"schema": SCHEMA, "instance": instance, "zone": args.zone, "project": args.project,
                      "watchingSince": stamp(now), "offset": args.start or 0, "pending": "", "units": {}, "gaps": [],
-                     "lastReadAt": None, "lastOutputAt": None}
+                     "run": 1, "restartedAt": None, "lastReadAt": None, "lastOutputAt": None}
             opening = f"watching {instance} in {args.zone} of {args.project} from offset {state['offset']}"
         else:
-            state = {"watchingSince": stamp(now), "pending": "", "gaps": [], **saved}
+            state = {"watchingSince": stamp(now), "pending": "", "gaps": [], "run": 1, "restartedAt": None, **saved}
             opening = (f"watching {instance} again from offset {state['offset']}, where its state file stopped "
                        f"as {state['verdict']}")
         if deadline is None:
