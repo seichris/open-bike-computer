@@ -2957,13 +2957,14 @@ x8's gate report.
 | Amsterdam | `europe/netherlands/noord-holland` (`01c405f3aff3`) | Netherlands r2323309 | 10, 0.0%, +0.2%, 0% | 10, 0.0%, +0.2%, 0% | graded all, the Amstel leg to its new end; ungraded within 1 m | 7 min |
 | Berlin | `europe/germany/berlin` (`83908799bd9f`) | Germany r51477 | 8, 0.0%, **0.0%**, 0% | 8, 0.0%, **+0.3%**, 0% | graded all; three ungraded 13 to 29 m longer | 16 min |
 | Berlin, map of 2026-11-16 | rewound from `berlin-261101` (`6f997c73a445`) | Germany r51477 | 8, 0.0%, +0.3%, 0% | 8, 0.0%, +0.3%, 0% | all 8, to the metre | 8 min |
-| Stuttgart | `europe/germany/baden-wuerttemberg` | Germany r51477 | not run: the disk filled | 2, -1.3%, 0.0%, 31% | – | – |
+| Berlin, `rehearse.sh --as-of 261116` | rewound from `berlin-261101` (`0b08447798c7`) | Germany r51477 | 8, 0.0%, +0.3%, 0% | 8, 0.0%, +0.3%, 0% | all 8, to the metre | 11 min |
+| Stuttgart | `europe/germany/baden-wuerttemberg` (`2c210cf2e4cb`) | Germany r51477 | 2, -1.3%, 0.0%, 31% | 2, -1.3%, 0.0%, 31% | both; `use_hills` 1 of 1, climb saved 15 m, 6%+ share saved -3 points, as x8 | 25 min |
 
-- **Every sample that ran has x8's verdict, and all but Berlin's have
-  its numbers.** Copenhagen, Paris, London and Munich give every route to
-  the metre. Stuttgart's run was stopped during its download when other
-  sessions filled the Mac's disk; it gets the same relation as Berlin and
-  Munich, whose samples match.
+- **Every sample has x8's verdict, and all but Berlin's from the latest
+  extract have its numbers.** Copenhagen, Paris, London, Munich and
+  Stuttgart give every route to the metre. Stuttgart's first run was stopped
+  during its download when other sessions filled the Mac's disk; it ran
+  again later that day, from the same extract of 2026-12-01 as the others.
 - **Relations.** Each was checked on the OpenStreetMap API: its name and
   `admin_level` 2. The Netherlands' is the kingdom, r2323309; r47796 is the
   European part at `admin_level` 3.
@@ -2980,7 +2981,10 @@ x8's gate report.
   (`osmium time-filter`), with the 27 nodes its ways named and it lacked
   restored from their history on the OpenStreetMap API. That run used a
   scratch copy of the download stage; `builder/rehearse.sh --as-of 261116`
-  does the same since later that day.
+  does the same since later that day, and its run through the whole chain
+  restored the same 27 nodes and gave x8's row and routes again. Its file's
+  hash differs from the first one's because the rehearsal image writes it
+  with osmium 1.16 and the Mac with 1.18.
 - **Amsterdam's Amstel leg ended on a push.** The chain had stopped before
   the gate in Amsterdam since 2026-11-27, because the smoke probe from
   Sloterdijk to the Amstel failed on both graphs. x8 fails it too: it ends
