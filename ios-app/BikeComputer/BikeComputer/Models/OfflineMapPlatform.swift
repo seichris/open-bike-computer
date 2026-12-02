@@ -1866,8 +1866,8 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
 // While the device is busy or the next snapshot pages, Saved Maps keeps the
 // last whole inventory instead of whichever four maps the latest page holds.
 nonisolated struct DeviceMapLibraryPages {
-    private var first: DeviceMapLibrary?
-    private var entries: [DeviceInstalledMap] = []
+    private var snapshot: DeviceMapLibrary?
+    private var slots: [DeviceInstalledMap?] = []
     private var complete: DeviceMapLibrary?
     private var listed: [DeviceInstalledMap]?
 
@@ -1878,7 +1878,8 @@ nonisolated struct DeviceMapLibraryPages {
             // A busy device reports one page from whatever offset it last
             // served. Inventory changes always bump the revision, so the
             // completed snapshot stays valid for when the same revision settles.
-            first = nil; entries = []
+            snapshot = nil
+            slots = []
             if (page.offset ?? 0) == 0, page.maps.count == (page.total ?? page.maps.count) {
                 listed = page.maps
             }
@@ -1889,28 +1890,51 @@ nonisolated struct DeviceMapLibraryPages {
                 a.error == b.error && a.selectedSessionID == b.selectedSessionID &&
                 a.commandID == b.commandID && a.commandError == b.commandError && a.coverage == b.coverage
         }
-        if let complete, same(complete, page) { return (complete, nil) }
         if page.isComplete {
-            first = nil; entries = []; complete = page; listed = page.maps
+            snapshot = nil
+            slots = []
+            complete = page
+            listed = page.maps
             return (page, nil)
         }
         let offset = page.offset ?? 0
-        if offset == 0 { first = page; entries = [] }
-        guard let first, same(first, page), offset == entries.count else {
-            self.first = nil; entries = []; complete = nil
-            return (pending(page), 0)
+        if let complete, same(complete, page) {
+            guard complete.maps[offset..<(offset + page.maps.count)].elementsEqual(page.maps) else {
+                return restart(page)
+            }
+            return (complete, nil)
         }
-        entries += page.maps
-        guard Set(entries.map(\.sessionID)).count == entries.count else {
-            self.first = nil; entries = []; complete = nil
-            return (pending(page), 0)
+        if snapshot.map({ same($0, page) }) != true {
+            complete = nil
+            snapshot = page
+            slots = Array(repeating: nil, count: page.total ?? page.maps.count)
         }
-        if entries.count == (page.total ?? page.maps.count) {
-            var result = page; result.maps = entries; result.offset = 0
-            complete = result; listed = entries; self.first = nil; entries = []
-            return (result, nil)
+        // Reads and notifications can repeat or reorder the same four-map page.
+        for (index, map) in page.maps.enumerated() {
+            let slot = offset + index
+            if let previous = slots[slot], previous != map { return restart(page) }
+            slots[slot] = map
         }
-        return (pending(page), entries.count)
+        let maps = slots.compactMap { $0 }
+        guard Set(maps.map(\.sessionID)).count == maps.count else { return restart(page) }
+        if let missing = slots.firstIndex(of: nil) {
+            return (pending(page), missing)
+        }
+        var result = page
+        result.maps = maps
+        result.offset = 0
+        snapshot = nil
+        slots = []
+        complete = result
+        listed = maps
+        return (result, nil)
+    }
+
+    private mutating func restart(_ page: DeviceMapLibrary) -> (library: DeviceMapLibrary?, nextOffset: Int?) {
+        snapshot = nil
+        slots = []
+        complete = nil
+        return (pending(page), 0)
     }
 
     /// Display-only: never complete, so it cannot authorize reuse or removal.
