@@ -59,7 +59,7 @@ int16_t readLeI16(const uint8_t *p) { return static_cast<int16_t>(readLe16(p)); 
 static unsigned binaryValidations = 0;
 namespace map_block_format {
 std::optional<ValidatedBlock> ValidatedBlock::parse(const uint8_t *data, size_t,
-                                                    bool (*)()) {
+                                                    bool (*)(), bool *) {
   ++binaryValidations;
   return ValidatedBlock(data, 0, 0);
 }

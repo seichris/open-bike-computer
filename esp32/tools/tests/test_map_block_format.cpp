@@ -189,7 +189,13 @@ static void checkSharedBlock(const std::vector<uint8_t> &bytes,
   assert(!map_poi_block::decode(corrupt.data(), corrupt.size(), pois));
   assert(pois.records.empty() && contours.records.empty());
 
-  assert(!ValidatedBlock::parse(bytes.data(), bytes.size(), [] { return true; }));
+  bool wasCancelled = false;
+  static unsigned polls = 0;
+  const auto transient = [] { return ++polls == 1; };
+  assert(!ValidatedBlock::parse(bytes.data(), bytes.size(), transient, &wasCancelled));
+  assert(wasCancelled && polls == 1);
+  assert(!ValidatedBlock::parse(corrupt.data(), corrupt.size(), transient, &wasCancelled));
+  assert(!wasCancelled);
   assert(!map_contour_block::decode(*block, contours, [] { return true; }));
 }
 

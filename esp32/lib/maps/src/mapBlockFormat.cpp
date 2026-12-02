@@ -957,7 +957,9 @@ bool StreamValidator::finish() {
 }
 
 std::optional<ValidatedBlock> ValidatedBlock::parse(
-    const uint8_t *data, size_t size, bool (*cancelled)()) {
+    const uint8_t *data, size_t size, bool (*cancelled)(), bool *wasCancelled) {
+  if (wasCancelled)
+    *wasCancelled = false;
   if (data == nullptr || size > kMaximumBlockBytes)
     return std::nullopt;
   StreamValidator validator("block.fmb");
@@ -966,7 +968,12 @@ std::optional<ValidatedBlock> ValidatedBlock::parse(
   size_t offset = 0;
   while (offset < size) {
     const size_t count = std::min(size - offset, chunkBytes);
-    if ((cancelled && cancelled()) || !validator.feed(data + offset, count))
+    if (cancelled && cancelled()) {
+      if (wasCancelled)
+        *wasCancelled = true;
+      return std::nullopt;
+    }
+    if (!validator.feed(data + offset, count))
       return std::nullopt;
     offset += count;
   }

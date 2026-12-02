@@ -59,7 +59,8 @@ struct Section {
 class ValidatedBlock {
 public:
   static std::optional<ValidatedBlock> parse(const uint8_t *data, size_t size,
-                                             bool (*cancelled)() = nullptr);
+                                             bool (*cancelled)() = nullptr,
+                                             bool *wasCancelled = nullptr);
   const uint8_t *data() const { return data_; }
   uint8_t version() const { return data_[3]; }
   uint16_t polylineCount() const { return polylineCount_; }

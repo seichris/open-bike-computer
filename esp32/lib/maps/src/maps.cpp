@@ -1731,10 +1731,11 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
 Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize) {
   const uint32_t parseStartMs = MAPIO_TIME_MS();
   const auto *bytes = reinterpret_cast<const uint8_t *>(file);
+  bool validationInterrupted = false;
   const auto block = map_block_format::ValidatedBlock::parse(
-      bytes, fileSize, shouldCancelMapRenderWork);
+      bytes, fileSize, shouldCancelMapRenderWork, &validationInterrupted);
   if (!block) {
-    if (!shouldCancelMapRenderWork())
+    if (!validationInterrupted)
       ESP_LOGE(TAG, "Invalid or unsupported binary map block");
     Maps::isMapFound = false;
     return new MapBlock();
