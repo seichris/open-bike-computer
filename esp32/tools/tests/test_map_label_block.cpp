@@ -1,3 +1,4 @@
+#include "../../lib/maps/src/mapBlockFormat.hpp"
 #include "../../lib/maps/src/mapLabelBlock.hpp"
 
 #include <cassert>
@@ -107,6 +108,18 @@ int main() {
   assert(map_label_block::decode(v2.data(), v2.size(), 0, legacy, &error));
   assert(legacy.labels.empty());
   assert(!map_label_block::decode(data.data(), data.size(), 0, legacy, &error));
+
+  const auto validated = map_block_format::ValidatedBlock::parse(data.data(), data.size());
+  assert(validated && validated->polylineCount() == 1);
+  assert(map_label_block::decode(*validated, 1, block, &error));
+  assert(block.runs.size() == 3 && block.labels.size() == 1);
+  assert(!map_label_block::decode(*validated, 0, block, &error));
+
+  auto corrupt = dataV4;
+  corrupt.back() ^= 1; // A bad building CRC also invalidates the label view.
+  assert(!map_label_block::decode(corrupt.data(), corrupt.size(), 1, block, &error));
+  assert(block.labels.empty() && block.runs.empty());
+  assert(!map_label_block::decode(v2.data(), 4, 0, block, &error));
 
   std::cout << "map label block tests passed\n";
   return 0;

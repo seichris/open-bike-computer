@@ -199,7 +199,45 @@ static void checkContinuousTerrainSeams() {
   assert(row[63] == 0xabcd && row[65] != 0xabcd);
 }
 
+static void checkRoundTerrainCrop() {
+  using namespace map_terrain;
+  constexpr int width = 55, height = 37;
+  std::array<uint16_t, width * height> pixels{}, owners{};
+  map_surface::Rgb565Surface surface{pixels.data(), width, height, width};
+  Grid grid{};
+  grid.nodes[0] = {-100, 20, 0};
+  grid.nodes[1] = {2450, 250, 0};
+  grid.nodes[SIDE] = {1680, 145, 0};
+  grid.nodes[SIDE + 1] = {205, 70, 0};
+  const SurfacePolygon poly{{{{1, -2, 1, 0, 0}, {54, 0, 1, 1, 0},
+                              {51, 35, .8f, 1, 1}, {3, 36, .8f, 0, 1}}}, 4};
+  const auto neverCancel = [] { return false; };
+  size_t originalFill = 0, croppedFill = 0;
+  assert(drawTintedFace(surface, poly, grid, nullptr, 0, 0, -2, height,
+                        neverCancel, &originalFill, owners.data(), 17));
+  const auto fullPixels = pixels, fullOwners = owners;
+  pixels.fill(0);
+  owners.fill(0);
+  const RoundTerrainCrop circle{27, 18, 14};
+  assert(drawTintedFace(surface, poly, grid, nullptr, 0, 0, -2, height,
+                        neverCancel, &croppedFill, owners.data(), 17, &circle));
+  assert(croppedFill > 0 && croppedFill < originalFill && owners == fullOwners);
+  assert(originalFill == faceFillPixels(poly, width, height));
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x) {
+      const int dx = x - circle.centerX, dy = y - circle.centerY;
+      if (dx * dx + dy * dy <= circle.radius * circle.radius)
+        assert(pixels[y * width + x] == fullPixels[y * width + x]);
+    }
+
+  // An exact boundary, a fractional boundary, and a disjoint negative block.
+  assert(sceneCellRange(-4096 + 128, -4096 + 384, -1) == std::make_pair(1, 3));
+  assert(sceneCellRange(-4096 + 127.9, -4096 + 384.1, -1) == std::make_pair(0, 4));
+  assert(sceneCellRange(0, 120, -2) == std::make_pair(32, 32));
+}
+
 int main() {
+  checkRoundTerrainCrop();
   // Dense mountain packs keep entire high-priority contours and spend the
   // remaining segments on records that fit. A maximum-size record fits alone.
   std::array<unsigned, 5> contours{200, 100, 50, 5, 1};

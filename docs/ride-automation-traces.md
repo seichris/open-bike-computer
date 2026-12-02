@@ -8,7 +8,8 @@ source/build evidence.
 
 ## Privacy and schema
 
-New traces use one JSON object per line with `schema: 4` and `profile: 4`.
+New traces use one JSON object per line with `schema: 4` and `profile: 6`.
+The loader also accepts schema 4 traces from profiles 4 and 5.
 Schema 1 through 3 fixtures remain replayable; a schema-1
 positive HDOP value is
 converted at the compatibility boundary to the original `HDOP * 5 m`
@@ -22,7 +23,7 @@ second check for common private/raw field names.
 Each record has this shape:
 
 ```json
-{"schema":4,"profile":4,"label":"sensorless-stop","t_ms":5000,"lifecycle":"running","settings":{"start_mode":"ask","auto_pause":true},"evidence":{"watch_gps_mps":{"value":0.1,"age_ms":0},"watch_gps_fix_valid":true,"watch_gps_horizontal_uncertainty_m":5.0,"watch_gps_epoch":7,"watch_gps_sequence":6},"expected":"pause"}
+{"schema":4,"profile":6,"label":"sensorless-stop","t_ms":5000,"lifecycle":"running","settings":{"start_mode":"ask","auto_pause":true},"evidence":{"watch_gps_mps":{"value":0.1,"age_ms":0},"watch_gps_fix_valid":true,"watch_gps_horizontal_uncertainty_m":5.0,"watch_gps_epoch":7,"watch_gps_sequence":6},"expected":"pause"}
 ```
 
 Allowed lifecycle values are `idle`, `running`, `auto_paused`,
@@ -39,7 +40,10 @@ nonzero producer epoch/sequence values. The identity is privacy-safe and lets
 replay prove that duplicate BLE delivery did not advance a candidate.
 
 Firmware capture emits the same input fields plus an `output` object containing
-the shadow decision, evidence mask, sequence/timing, and bounded counters. Add
+the shadow decision, evidence mask, sequence/timing, and bounded counters.
+Starting with profile 6, a decision row reports the mask sent to the Watch.
+Other rows show the normalized inputs. In profile 5, a low-accuracy Watch
+decision row could omit the Watch bit that the transmitted frame carried. Add
 the human-labelled `expected` field before using a captured trace as an
 acceptance fixture; no conversion step is required.
 

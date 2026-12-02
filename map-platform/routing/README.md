@@ -5,7 +5,9 @@ Two coverages build from the same pipeline:
 - **`planet`**: the whole planet, so Create a Route's Road, Gravel and
   Everyday routes work everywhere. It takes no mask. Production has served
   it since 2026-11-24: without elevation until 2026-11-28, and since then
-  graded with elevation (`releases/2026-11-27.json`).
+  graded with elevation. The graph that serves now is
+  `releases/2026-12-01.json` (see the runbook's
+  [current state](refresh-runbook.md#current-state)).
 - **`worldwide-gap`**: only the places where Apple Maps has no cycling
   directions, plus border bands. This was the first production graph, for
   saved-route detours.
@@ -21,13 +23,17 @@ bike-accessible ferry links and crossings as retained polygons if probes show a
 route needs more space. The mask is a build input. No country list participates in
 the iPhone’s MapKit-first decision.
 
-For the procedure used for the first production rollout, see
-[Refresh and rollback](refresh-runbook.md). The
+For the procedure of a refresh, from the build to the production switch, see
+[Refresh and rollback](refresh-runbook.md); what was tried and the record of
+each planet build are in the [refresh history](refresh-history.md). The
 [first release manifest](releases/2026-11-23.json) records the source and
-graph identities. The [archived mask](releases/2026-11-23-mask.geojson.gz)
+graph identities of the worldwide-gap graph. The
+[archived mask](releases/2026-11-23-mask.geojson.gz)
 retains the exact clipping input. The
-[planet release manifest](releases/2026-11-24.json) records the graph in
-production now.
+[first planet release manifest](releases/2026-11-24.json) records the
+ungraded planet graph, and
+[releases/2026-12-01.json](releases/2026-12-01.json) the graph in production
+now.
 
 ## Build and release
 
@@ -85,16 +91,18 @@ production now.
      --work "$build_scratch/candidate" --threads 8
    ```
 
-   Grading the graph with elevation makes `use_hills` work, but no
-   production graph is graded yet. The Copernicus DEM below is a surface
+   Grading the graph with elevation makes `use_hills` work, and production
+   has served a graded graph since 2026-11-28. It took several attempts.
+   The Copernicus DEM below is a surface
    model, and on the 2026-11-24 planet it sent flat-city routes around
-   buildings and trees (see [Refresh and rollback](refresh-runbook.md)).
+   buildings and trees (see
+   [the refresh history](refresh-history.md#the-copernicus-graded-planet-of-2026-11-24)).
    Chris approved on 2026-11-25 grading the next planet with the same
    Copernicus tiles after a 200 m grey-scale morphological opening, which
    kept flat-city routes on city samples while hill avoidance still worked.
    The planet graded that way still lengthened a Midtown Manhattan leg by
    5.9% and was not shipped (see
-   [Planet gate](refresh-runbook.md#planet-gate-for-copernicus-opened-at-200-m)).
+   [Planet gate](refresh-history.md#planet-gate-for-copernicus-opened-at-200-m)).
    A planet opened at 400 m still lengthened one leg each in New York and
    Chicago. On city samples USGS 3DEP, a lidar terrain model of the United
    States, kept both. Chris approved 3DEP as an elevation source for routing
@@ -102,10 +110,14 @@ production now.
    Toronto, where the opening spreads pits of the Copernicus surface, so on
    2026-11-27 Chris also approved MRDEM-30, Natural Resources Canada's
    terrain model, for Canada. `build_elevation.py --terrain-sources` writes
-   the hybrid of both and opened Copernicus. No planet has been built with
-   it yet (see
-   [USGS 3DEP](refresh-runbook.md#usgs-3dep-for-the-united-states-on-city-samples)
-   and [MRDEM-30](refresh-runbook.md#mrdem-30-for-canada)).
+   the hybrid of both and opened Copernicus (see
+   [USGS 3DEP](refresh-history.md#usgs-3dep-for-the-united-states-on-city-samples)
+   and [MRDEM-30](refresh-history.md#mrdem-30-for-canada)). The planet built
+   with it on 2026-11-27 met the gate and went to production (see
+   [the hybrid's planet gate](refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)).
+   Four regional terrain models joined the list after it; the runbook's
+   [current state](refresh-runbook.md#current-state) names the graph that
+   serves now and the sources of the next build.
    Compare a graded planet with an ungraded one before releasing it (see
    [Compare elevation sources](#compare-elevation-sources-on-city-samples)).
 
@@ -176,7 +188,8 @@ production now.
    sources approved for routing. It is kept apart from the topography source
    policy, which accepts only Copernicus and is an input of the map-platform
    image and of the offline-map worker's identity. A build uses every source
-   of the list, each inside its own area. It holds four:
+   of the list that it does not hold back, each inside its own area. It
+   holds six:
 
    - **USGS 3DEP**, the 1/3 arc-second lidar tiles of the conterminous
      United States, approved on 2026-11-26.
@@ -309,7 +322,7 @@ production now.
 
    3DEP and MRDEM-30 meet at the border as they are. Their heights are in
    different datums, NAVD 88 and CGVD2013, and the tiles hold whole metres
-   (see [the seam](refresh-runbook.md#the-seam-between-3dep-and-mrdem-30)).
+   (see [the seam](refresh-history.md#the-seam-between-3dep-and-mrdem-30)).
 
    A hybrid cell's receipt records the opened and terrain tiles it read, and
    it is blended again when one of them changes. The manifest lists every
@@ -362,9 +375,11 @@ production now.
    `bridge=yes`, `bicino:interpolated=crossing`, through an osmChange file
    that `osmium apply-changes` applies to the roads. The terrain is not
    changed. The manifest's `crossings` records the site files, the rule and
-   what changed. It is opt-in, and no chain stage writes the planet's site
-   files yet (see
-   [False steps at crossings](refresh-runbook.md#false-steps-at-crossings)).
+   what changed. The flag is opt-in for a build by hand. In the planet
+   builder the `crossings` stage writes the planet's site files, and the
+   graded build takes its roads with `--crossings-from` (see the builder's
+   [Crossings](builder/README.md#crossings) and
+   [False steps at crossings](refresh-history.md#false-steps-at-crossings)).
 
    Use `--sample` for development input, such as a city cut from a regional
    extract by [prepare_sample.py](prepare_sample.py). A sample's relations may
@@ -442,7 +457,7 @@ Judge an elevation source on small city graphs before grading a planet.
 (Buenos Aires, Amsterdam, Houston, Berlin) and four hilly ones (Lisbon,
 San Francisco, Zurich, Wellington), each with a box and four or five legs.
 The 2026-11-25 results and the recommendation are in
-[Refresh and rollback](refresh-runbook.md#elevation-sources-on-city-samples).
+[the refresh history](refresh-history.md#elevation-sources-on-city-samples).
 Terrain models of other regions, surveyed and sampled on 2026-11-27, are in
 [Regional terrain models](elevation-sources.md).
 
@@ -483,12 +498,12 @@ Pittsburgh, added on 2026-11-27, holds a bridge over a hollow where the
 Road route across Schenley Park's Panther Hollow Bridge is 6.5% longer and
 a detour. Three flat river crossings downtown keep the city's median
 honest. It is the gate's check on false steps at crossings (see
-[False steps at crossings](refresh-runbook.md#false-steps-at-crossings)).
+[False steps at crossings](refresh-history.md#false-steps-at-crossings)).
 
 All seven tower cities build as samples since 2026-11-26. At 400 m their
 rows equalled the planet gate's in every column, and the two legs the planet
 missed are the two the samples miss (see
-[Tower-city samples](refresh-runbook.md#tower-city-samples)). Run them
+[Tower-city samples](refresh-history.md#tower-city-samples)). Run them
 before building a planet with a new elevation method.
 
 1. Download the city's Geofabrik extract, which `elevation-probes.json` names
@@ -570,11 +585,11 @@ before building a planet with a new elevation method.
    CC BY 4.0, © European Union): pass the grid's GeoTIFFs that cover the
    cells as `--heights`. It is a sample tool like the others. The rule, what
    it masks and why no data is not ready for a planet are in
-   [Switching elevation off in tower zones](refresh-runbook.md#switching-elevation-off-in-tower-zones).
+   [Switching elevation off in tower zones](refresh-history.md#switching-elevation-off-in-tower-zones).
    `--fill membrane` spans each zone with a surface from the heights around
    it instead; with its default threshold of 25 m it met the gate on the
    samples (see
-   [A membrane in place of no data](refresh-runbook.md#a-membrane-in-place-of-no-data)).
+   [A membrane in place of no data](refresh-history.md#a-membrane-in-place-of-no-data)).
 
    ```sh
    python tower_mask.py --input "$scratch/dem/new-york/opening-200" --bounds -75 40 -73 41 \
@@ -592,7 +607,7 @@ before building a planet with a new elevation method.
    `adminRelations`: it fetches `relation/148838/full` from the
    OpenStreetMap API, removes its objects from the extract's admin input
    with `osmium removeid`, and merges the two with `osmium merge` (see
-   [A sample needs the country relation](refresh-runbook.md#a-sample-needs-the-country-relation)).
+   [A sample needs the country relation](refresh-history.md#a-sample-needs-the-country-relation)).
    Amsterdam, Berlin and Stuttgart do not list their country yet.
    Serve every archive from the pinned image on its own port, and mount each
    graded graph's tiles too so that `/height` works:
@@ -615,7 +630,7 @@ before building a planet with a new elevation method.
    as a detour, where its direct route reads steep on that source.
    Otherwise it is a swap, listed under the table, and misses one only when
    it is more than 15% longer or swaps are many (see
-   [Detours and swaps](refresh-runbook.md#detours-and-swaps-how-a-longer-flat-route-is-judged)).
+   [Detours and swaps](refresh-history.md#detours-and-swaps-how-a-longer-flat-route-is-judged)).
    The same commands, without `--city`, are the planet release gate.
 
    ```sh

@@ -411,7 +411,7 @@ private:
                    std::vector<Point16, PsramAllocator<Point16>> &points);
   BBox parseBbox(String str);
   MapBlock *readMapBlock(String fileName);
-  MapBlock *readMapBlockBinary(char *buffer, size_t fileSize);
+  MapBlock *readMapBlockBinary(const char *buffer, size_t fileSize);
   bool buildPolygonGrid(
       MapBlock *mblock); // Build spatial grid for polygon culling
   bool fillPolygon(const Polygon &p,

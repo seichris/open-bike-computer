@@ -197,6 +197,31 @@ import Foundation
         precondition(safe == ["code": "transfer_failed", "reason": "transfer_failed", "phase": "request"])
     }
 
+    static func aggregateCaptureProjections() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = DiagnosticsAcquisitionStore(root: root)
+        let process = UUID().uuidString.lowercased()
+        let path = "\(process)/events-000001.jsonl"
+        let first = UUID(), second = UUID()
+        func row(_ sequence: Int, _ capture: UUID) -> Data {
+            Data("{\"source\":\"ios\",\"processId\":\"\(process)\",\"captureId\":\"\(capture.uuidString)\",\"sequence\":\(sequence)}\n".utf8)
+        }
+        let a = row(1, first), b = row(2, second), c = row(3, first)
+        for (capture, body) in [(first, a + c), (second, b)] {
+            let job = try await store.create(deviceDigest: "0123456789abcdef", captureID: capture)
+            try await store.retainAppEvidence(job.id, chunks: [path: body], omittedCaptureChunks: 0)
+            let single = try await store.exportSnapshot(acquisitionID: job.id)
+            precondition(single.appChunks[path] == body && single.manifests[0].appSnapshotOmittedChunks == 0)
+        }
+        let aggregate = try await store.exportSnapshot()
+        precondition(aggregate.appChunks[path] == a + b + c)
+        let legacy = try await store.create(deviceDigest: "0123456789abcdef", captureID: first)
+        try await store.retainAppEvidence(legacy.id, chunks: [path: a + b + c])
+        let compatible = try await store.exportSnapshot()
+        precondition(compatible.appChunks == aggregate.appChunks)
+    }
+
     static func appEvidenceTests() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -261,9 +286,9 @@ import Foundation
         let noSource = DiagnosticsPostRideJournal.Request(id: UUID(), captureID: UUID(), deviceDigest: "fedcba9876543210")
         let result = try await DiagnosticsPostRideJournal.enqueue([unjournaled, full, later, noSource], store: store) {
             switch $0 {
-            case full.captureID: return evidence($0, chunk: 1, padding: 1024)
-            case later.captureID: return evidence($0, chunk: 2)
-            default: return [:]
+            case full.captureID: return .init(chunks: evidence($0, chunk: 1, padding: 1024))
+            case later.captureID: return .init(chunks: evidence($0, chunk: 2))
+            default: return .init()
             }
         }
         precondition(result.queued == 2 && result.failures.map(\.requestID) == [nil, full.id],
@@ -328,6 +353,7 @@ import Foundation
         try await appPressureAndOversizeTests()
         try await protectedPressureAndReportingTests()
         try await appEvidenceTests()
+        try await aggregateCaptureProjections()
         for phase in [DiagnosticsAcquisitionManifest.Phase.requested, .collecting, .partial] {
             precondition(phase.canResumeAutomatically)
         }

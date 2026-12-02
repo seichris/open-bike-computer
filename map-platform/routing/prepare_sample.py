@@ -18,7 +18,7 @@ This writes the inputs `build_graph.py --sample` needs:
   - `adminRelations`: the country's relation, complete, where the extract
     is a part of the country. Without it Valhalla writes no `admin_access`
     row, the country's default access rules, and the sample takes other
-    ungraded routes than a planet graph (see the refresh runbook, "A sample
+    ungraded routes than a planet graph (see the refresh history, "A sample
     needs the country relation");
 - `probes.json`: the city's legs as smoke probes for `probe_graph.py`;
 - `sample.json`: what was cut from what, and `elevationBounds`, the

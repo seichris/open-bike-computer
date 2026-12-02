@@ -1,6 +1,7 @@
 #include "../../lib/maps/src/mapBlockFormat.hpp"
 #include "../../lib/maps/src/mapBuildingBlock.hpp"
 #include "../../lib/maps/src/mapByteOrder.hpp"
+#include "../../lib/maps/src/mapContourBlock.hpp"
 #include "../../lib/maps/src/mapPoiBlock.hpp"
 
 #include <algorithm>
@@ -158,6 +159,46 @@ static std::vector<uint8_t> withEmptyContours(
   return result;
 }
 
+static void checkSharedBlock(const std::vector<uint8_t> &bytes,
+                             const std::vector<uint8_t> &legacy) {
+  using map_block_format::SectionType;
+  using map_block_format::ValidatedBlock;
+  const auto block = ValidatedBlock::parse(bytes.data(), bytes.size());
+  const auto older = ValidatedBlock::parse(legacy.data(), legacy.size());
+  assert(block && older && block->version() == 6 && older->version() == 2);
+  assert(older->section(SectionType::Contours).length == 0);
+  map_building_block::Block buildings;
+  map_poi_block::Block pois;
+  map_contour_block::Block contours;
+  assert(map_building_block::decode(*block, buildings) && buildings.stats.records == 1);
+  assert(map_building_block::decode(*older, buildings) && buildings.buildings.empty());
+  assert(map_contour_block::decode(*block, contours) && contours.records.size() == 2);
+  assert(contours.points.size() == 5);
+  assert(map_poi_block::decode(*block, pois) && pois.records.size() == 2);
+  const size_t entry = sectionEntryOffset(bytes, 6, 6);
+  assert(pois.stats.sectionOffset == read32(bytes, entry + 4));
+  assert(pois.stats.sectionBytes == read32(bytes, entry + 8));
+
+  // A stale CRC in one section must also reject standalone decoders for other sections.
+  auto corrupt = bytes;
+  assert(ValidatedBlock::parse(corrupt.data(), corrupt.size()));
+  corrupt.back() ^= 1;
+  assert(!ValidatedBlock::parse(corrupt.data(), corrupt.size()));
+  assert(!map_building_block::decode(corrupt.data(), corrupt.size(), buildings));
+  assert(!map_contour_block::decode(corrupt.data(), corrupt.size(), contours));
+  assert(!map_poi_block::decode(corrupt.data(), corrupt.size(), pois));
+  assert(pois.records.empty() && contours.records.empty());
+
+  bool wasCancelled = false;
+  static unsigned polls = 0;
+  const auto transient = [] { return ++polls == 1; };
+  assert(!ValidatedBlock::parse(bytes.data(), bytes.size(), transient, &wasCancelled));
+  assert(wasCancelled && polls == 1);
+  assert(!ValidatedBlock::parse(corrupt.data(), corrupt.size(), transient, &wasCancelled));
+  assert(!wasCancelled);
+  assert(!map_contour_block::decode(*block, contours, [] { return true; }));
+}
+
 int main() {
   static_assert(map_block_format::kMaximumBuildings == 12288);
   static_assert(map_block_format::kMaximumDenseFmb4Buildings == 20480);
@@ -187,6 +228,8 @@ int main() {
       golden.at("fmb_v6_combined");
   const std::vector<uint8_t> &validV6FlatEmpty =
       golden.at("fmb_v6_flat_empty");
+
+  checkSharedBlock(validV6Combined, valid);
 
   assert(map_block_format::validate(validV1.data(), validV1.size()));
   for (size_t size = 0; size < validV1.size(); ++size)
@@ -247,6 +290,12 @@ int main() {
          map_block_format::kDenseFmb4BuildingsEnabled);
   if (map_block_format::kDenseFmb4BuildingsEnabled)
     assert(buildingBlock.stats.records == map_block_format::kMaximumDenseFmb4Buildings);
+  const auto multiChunk = repeatBuilding(validV4, 64);
+  static unsigned chunksPolled = 0;
+  assert(map_block_format::validate(multiChunk.data(), multiChunk.size()));
+  assert(!map_block_format::ValidatedBlock::parse(multiChunk.data(), multiChunk.size(),
+                                                   [] { return ++chunksPolled == 2; }));
+  assert(chunksPolled == 2);
   const auto tooDenseV4 =
       repeatBuilding(validV4, map_block_format::kMaximumDenseFmb4Buildings + 1);
   assert(!map_block_format::validate(tooDenseV4.data(), tooDenseV4.size()));

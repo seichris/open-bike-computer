@@ -14,6 +14,8 @@ using MapBuildingVector = std::vector<T, PsramAllocator<T>>;
 template <typename T> using MapBuildingVector = std::vector<T>;
 #endif
 
+namespace map_block_format { class ValidatedBlock; }
+
 namespace map_building_block {
 
 struct Point {
@@ -57,9 +59,10 @@ struct Block {
   size_t decodedBytes() const;
 };
 
-// Decodes the FMB v4 section type 4 from FMB v4 or v5 after strict validation.
-// Older FMB versions are valid and produce an empty block.
+// Older valid FMB versions have no building section and produce an empty result.
 bool decode(const uint8_t *data, size_t size, Block &output,
+            std::string *error = nullptr);
+bool decode(const map_block_format::ValidatedBlock &block, Block &output,
             std::string *error = nullptr);
 
 } // namespace map_building_block

@@ -1728,17 +1728,15 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
  * @brief High performance binary map block reader
  * Supports both v1 (legacy) and v2 (with typeId) formats
  */
-Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
+Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize) {
   const uint32_t parseStartMs = MAPIO_TIME_MS();
+  const auto *bytes = reinterpret_cast<const uint8_t *>(file);
   bool validationInterrupted = false;
-  if (!validateMapBlockCooperatively(
-          "block.fmb", reinterpret_cast<const uint8_t *>(file), fileSize,
-          validationInterrupted)) {
-    if (validationInterrupted) {
-      Maps::isMapFound = false;
-      return new MapBlock();
-    }
-    ESP_LOGE(TAG, "Invalid or unsupported binary map block");
+  const auto block = map_block_format::ValidatedBlock::parse(
+      bytes, fileSize, shouldCancelMapRenderWork, &validationInterrupted);
+  if (!block) {
+    if (!validationInterrupted)
+      ESP_LOGE(TAG, "Invalid or unsupported binary map block");
     Maps::isMapFound = false;
     return new MapBlock();
   }
@@ -1749,8 +1747,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     MapBlock *mblock = blockOwner.get();
     size_t offset = 0;
 
-    // Get version from 4th byte
-    uint8_t version = (uint8_t)file[3];
+    const uint8_t version = block->version();
     bool hasTypeId = (version >= 2);
     mblock->formatVersion = version;
     ESP_LOGI(TAG, "Map file version: %d (typeId: %s)", version,
@@ -1758,7 +1755,6 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     offset += 4;
 
   // Polygons
-  const auto *bytes = reinterpret_cast<const uint8_t *>(file);
   uint16_t polyCount = map_byte_order::readLe16(bytes + offset);
   offset += 2;
   mblock->polygons.reserve(polyCount);
@@ -1772,12 +1768,12 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     Polygon poly;
     poly.color = map_byte_order::readLe16(bytes + offset);
     offset += 2;
-    poly.maxZoom = *(uint8_t *)(file + offset);
+    poly.maxZoom = bytes[offset];
     offset += 1;
 
     // V2: Read typeId after maxZoom
     if (hasTypeId) {
-      poly.typeId = *(uint8_t *)(file + offset);
+      poly.typeId = bytes[offset];
       offset += 1;
     } else {
       poly.typeId = 0; // Unknown for legacy maps
@@ -1795,7 +1791,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
     offset += 2;
     poly.points.resize(pointCount);
-    memcpy(poly.points.data(), file + offset, pointCount * 4);
+    memcpy(poly.points.data(), bytes + offset, pointCount * 4);
     offset += pointCount * 4;
     mblock->polygons.push_back(poly);
   }
@@ -1814,14 +1810,14 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     Polyline line;
     line.color = map_byte_order::readLe16(bytes + offset);
     offset += 2;
-    line.width = *(uint8_t *)(file + offset);
+    line.width = bytes[offset];
     offset += 1;
-    line.maxZoom = *(uint8_t *)(file + offset);
+    line.maxZoom = bytes[offset];
     offset += 1;
 
     // V2: Read typeId after maxZoom
     if (hasTypeId) {
-      line.typeId = *(uint8_t *)(file + offset);
+      line.typeId = bytes[offset];
       offset += 1;
     } else {
       line.typeId = 0; // Unknown for legacy maps
@@ -1839,34 +1835,29 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
     offset += 2;
     line.points.resize(pointCount);
-    memcpy(line.points.data(), file + offset, pointCount * 4);
+    memcpy(line.points.data(), bytes + offset, pointCount * 4);
     offset += pointCount * 4;
     mblock->polylines.push_back(line);
   }
 
   if (version >= 3) {
     std::string labelError;
-    if (!map_label_block::decode(
-            reinterpret_cast<const uint8_t *>(file), fileSize, lineCount,
-            mblock->labelData, &labelError)) {
+    if (!map_label_block::decode(*block, lineCount, mblock->labelData, &labelError)) {
       ESP_LOGE(TAG, "Could not decode FMB v3 labels: %s", labelError.c_str());
       Maps::isMapFound = false;
       blockOwner.reset();
       return new MapBlock();
     }
   }
-  if (version >= 5 && !map_contour_block::decode(
-          reinterpret_cast<const uint8_t *>(file), fileSize,
-          mblock->contourData, shouldCancelMapRenderWork)) {
+  if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
+                                                 shouldCancelMapRenderWork)) {
     Maps::isMapFound = false;
     blockOwner.reset();
     return new MapBlock();
   }
   if (version >= 4) {
     std::string buildingError;
-    if (!map_building_block::decode(
-            reinterpret_cast<const uint8_t *>(file), fileSize,
-            mblock->buildingData, &buildingError)) {
+    if (!map_building_block::decode(*block, mblock->buildingData, &buildingError)) {
       ESP_LOGE(TAG, "Could not decode FMB v4 buildings: %s",
                buildingError.c_str());
       Maps::isMapFound = false;
@@ -1876,8 +1867,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
   }
   if (version >= 6) {
     std::string poiError;
-    if (!map_poi_block::decode(reinterpret_cast<const uint8_t *>(file),
-                               fileSize, mblock->poiData, &poiError)) {
+    if (!map_poi_block::decode(*block, mblock->poiData, &poiError)) {
       ESP_LOGE(TAG, "Could not decode FMB v6 POIs: %s", poiError.c_str());
       Maps::isMapFound = false;
       blockOwner.reset();
@@ -3180,13 +3170,23 @@ bool Maps::readVectorMap(
              3.141592653589793)) *
         .76;
 
+    const auto scene = projection.isHorizontal()
+        ? std::optional<map_transform::WorldBounds>(projection.worldBounds())
+        : std::nullopt;
     for (size_t bi = 0; bi < memCache.blocks.size(); ++bi) {
       const auto *block = memCache.blocks[bi];
       if (block && !block->terrain.empty()) {
         terrainPackHasGrid = true;
         const auto &grid = block->terrain[0];
-        for (int y = 0; y < int(map_terrain::SIDE) - 1; ++y)
-          for (int x = 0; x < int(map_terrain::SIDE) - 1; ++x) {
+        if (shouldCancelMapRenderWork())
+          return false;
+        constexpr std::pair<int, int> fullRange{0, int(map_terrain::SIDE) - 1};
+        const auto xsRange = scene
+            ? map_terrain::sceneCellRange(scene->min.x, scene->max.x, grid.bx) : fullRange;
+        const auto ysRange = scene
+            ? map_terrain::sceneCellRange(scene->min.y, scene->max.y, grid.by) : fullRange;
+        for (int y = ysRange.first; y < ysRange.second; ++y)
+          for (int x = xsRange.first; x < xsRange.second; ++x) {
             if (shouldCancelMapRenderWork())
               return false;
             const int xs[] = {x, x + 1, x + 1, x}, ys[] = {y, y, y + 1, y + 1};
@@ -3263,6 +3263,17 @@ bool Maps::readVectorMap(
       }
       map_terrain::LineSurface lines(surface, owners.get(), projection,
                                      origin.height, heightScale);
+      // Stable Map + Navigation presents the accepted raster centered and
+      // untransformed. The physical circle also covers a shorter toolbar view.
+      const map_terrain::RoundTerrainCrop panel{
+          surface.width / 2, surface.height / 2,
+          std::max(context.labelViewportWidth, context.labelViewportHeight) / 2 +
+              MAP_RENDER_SAFETY_PIXELS};
+      const bool cropNavigation = mapNavigationActive && MAP_RENDER_ROUND_VIEWPORT &&
+          map_profile_protocol::STABLE_CAMERA_ENABLED && context.labelViewportWidth &&
+          context.labelViewportHeight &&
+          surface.width == context.labelViewportWidth + 2 * context.labelGutter &&
+          surface.height == context.labelViewportHeight + 2 * context.labelGutter;
       size_t filledPixels = 0;
       for (size_t index = firstFace; index < faces.size(); ++index) {
         const auto &face = faces[index];
@@ -3279,7 +3290,7 @@ bool Maps::readVectorMap(
                 fineShade.empty() ? nullptr : &fineShade.front(), face.x,
                 face.y, box.minY, box.maxY,
                 [] { return shouldCancelMapRenderWork(); }, &filledPixels,
-                owners.get(), cell))
+                owners.get(), cell, cropNavigation ? &panel : nullptr))
           return false;
       }
       [[maybe_unused]] const uint32_t lineStartMs = MAPIO_TIME_MS();

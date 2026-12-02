@@ -13,6 +13,8 @@ template <typename T> using MapPoiVector = std::vector<T, PsramAllocator<T>>;
 template <typename T> using MapPoiVector = std::vector<T>;
 #endif
 
+namespace map_block_format { class ValidatedBlock; }
+
 namespace map_poi_block {
 
 enum class Category : uint8_t {
@@ -49,9 +51,10 @@ struct Block {
   size_t decodedBytes() const { return records.capacity() * sizeof(Record); }
 };
 
-// Decodes required FMB v6 section type 6 after strict whole-block validation.
-// Older valid FMB blocks produce an empty POI block.
+// Older valid FMB versions have no POI section and produce an empty result.
 bool decode(const uint8_t *data, size_t size, Block &output,
+            std::string *error = nullptr);
+bool decode(const map_block_format::ValidatedBlock &block, Block &output,
             std::string *error = nullptr);
 
 } // namespace map_poi_block

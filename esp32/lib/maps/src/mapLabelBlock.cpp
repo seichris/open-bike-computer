@@ -2,8 +2,6 @@
 
 #include "mapBlockFormat.hpp"
 
-#include <algorithm>
-#include <array>
 #include <limits>
 
 namespace map_label_block {
@@ -29,66 +27,6 @@ bool fail(std::string *error, const char *message) {
   if (error != nullptr)
     *error = message;
   return false;
-}
-
-bool take(size_t amount, size_t size, size_t &offset) {
-  if (amount > size - std::min(offset, size))
-    return false;
-  offset += amount;
-  return true;
-}
-
-bool baseEnd(const uint8_t *data, size_t size, size_t &offset,
-             uint16_t &actualPolylineCount) {
-  if (size < 6 || (data[3] != 3 && data[3] != 4 && data[3] != 5 && data[3] != 6))
-    return false;
-  offset = 4;
-  const uint16_t polygonCount = le16(data + offset);
-  offset += 2;
-  for (uint16_t index = 0; index < polygonCount; ++index) {
-    if (!take(12, size, offset) || !take(2, size, offset))
-      return false;
-    const uint16_t pointCount = le16(data + offset - 2);
-    if (!take(static_cast<size_t>(pointCount) * 4U, size, offset))
-      return false;
-  }
-  if (!take(2, size, offset))
-    return false;
-  actualPolylineCount = le16(data + offset - 2);
-  for (uint16_t index = 0; index < actualPolylineCount; ++index) {
-    if (!take(13, size, offset) || !take(2, size, offset))
-      return false;
-    const uint16_t pointCount = le16(data + offset - 2);
-    if (!take(static_cast<size_t>(pointCount) * 4U, size, offset))
-      return false;
-  }
-  return true;
-}
-
-struct Section {
-  size_t offset = 0;
-  size_t length = 0;
-};
-
-bool sections(const uint8_t *data, size_t size, size_t directoryOffset,
-              std::array<Section, 3> &result) {
-  const uint8_t version = data[3];
-  const size_t directoryBytes = 8U + static_cast<size_t>(version) * 16U;
-  if (directoryOffset > size || size - directoryOffset < directoryBytes ||
-      data[directoryOffset] != 'E' || data[directoryOffset + 1] != 'X' ||
-      data[directoryOffset + 2] != 'T' ||
-      data[directoryOffset + 3] != static_cast<uint8_t>('0' + version) ||
-      data[directoryOffset + 4] != version)
-    return false;
-  size_t cursor = directoryOffset + 8;
-  for (uint8_t index = 0; index < 3; ++index) {
-    if (data[cursor] != index + 1)
-      return false;
-    result[index].offset = le32(data + cursor + 4);
-    result[index].length = le32(data + cursor + 8);
-    cursor += 16;
-  }
-  return true;
 }
 
 } // namespace
@@ -143,39 +81,31 @@ bool Block::referencesResolve(uint16_t fontGlyphCount,
 
 bool decode(const uint8_t *data, size_t size, uint16_t polylineCount,
             Block &output, std::string *error) {
+  const auto block = map_block_format::ValidatedBlock::parse(data, size);
+  if (block)
+    return decode(*block, polylineCount, output, error);
   output.clear();
   if (data == nullptr || size < 4 || data[0] != 'F' || data[1] != 'M' ||
       data[2] != 'B')
     return fail(error, "invalid FMB header");
-  if (data[3] < 3)
+  return fail(error, "invalid label-aware FMB block");
+}
+
+bool decode(const map_block_format::ValidatedBlock &block, uint16_t polylineCount,
+            Block &output, std::string *error) {
+  output.clear();
+  using map_block_format::SectionType;
+  const auto strings = block.section(SectionType::Strings);
+  if (strings.length == 0)
     return true;
-  if ((data[3] != 3 && data[3] != 4 && data[3] != 5 && data[3] != 6) ||
-      !map_block_format::validate(data, size))
-    return fail(error, "invalid label-aware FMB block");
-
-  size_t directoryOffset = 0;
-  uint16_t decodedPolylineCount = 0;
-  if (!baseEnd(data, size, directoryOffset, decodedPolylineCount) ||
-      (polylineCount != std::numeric_limits<uint16_t>::max() &&
-       decodedPolylineCount != polylineCount))
+  if (polylineCount != std::numeric_limits<uint16_t>::max() &&
+      block.polylineCount() != polylineCount)
     return fail(error, "FMB geometry/label boundary mismatch");
-  std::array<Section, 3> table{};
-  if (!sections(data, size, directoryOffset, table))
-    return fail(error, "invalid FMB extension directory");
-
-  size_t cursor = table[0].offset;
-  const size_t stringEnd = cursor + table[0].length;
-  output.stringCount = le16(data + cursor);
-  cursor += 2;
-  for (uint16_t index = 0; index < output.stringCount; ++index) {
-    const uint16_t length = le16(data + cursor);
-    cursor += 2U + length;
-  }
-  if (cursor != stringEnd)
-    return fail(error, "invalid FMB string table");
-
-  cursor = table[1].offset;
-  const size_t runEnd = cursor + table[1].length;
+  const uint8_t *data = block.data();
+  output.stringCount = le16(data + strings.offset);
+  const auto runs = block.section(SectionType::ShapedRuns);
+  size_t cursor = runs.offset;
+  const size_t runEnd = cursor + runs.length;
   const uint16_t runCount = le16(data + cursor);
   cursor += 2;
   output.runs.reserve(runCount);
@@ -197,8 +127,9 @@ bool decode(const uint8_t *data, size_t size, uint16_t polylineCount,
   if (cursor != runEnd)
     return fail(error, "invalid FMB shaped-run table");
 
-  cursor = table[2].offset;
-  const size_t labelEnd = cursor + table[2].length;
+  const auto labels = block.section(SectionType::RoadLabels);
+  cursor = labels.offset;
+  const size_t labelEnd = cursor + labels.length;
   output.profileFingerprint = le32(data + cursor);
   const uint16_t labelCount = le16(data + cursor + 4);
   cursor += 6;

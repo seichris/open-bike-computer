@@ -168,8 +168,7 @@
       "modifications": "GSI's zoom-14 PNG tiles decoded, DEM5A taken where it has data and DEM10B elsewhere, laid into one Web Mercator mosaic per cell, pixels below -10 m or above 4,000 m dropped with the pixels within 15 of them, resampled bilinearly to 1 arc-second posts, cut to the area, rounded to whole metres, heights left above Japan's datum, kept as HGT tiles in the elevation bucket, and joined to Copernicus GLO-30 opened by a grey-scale morphological opening, whose posts are lifted to meet the terrain over 16 posts at the edge of its data. Not endorsed by the Geospatial Information Authority of Japan.",
       "approvedForRouting": true,
       "approvedAt": "2026-11-27",
-      "approvedBy": "Chris",
-      "heldBack": "Left out of builds since 2026-11-29: on the x6 planet build (graph 89dc6968) its fine ground beside roads in narrow valleys lowered 352 public roads in Japan into a false step, so Japan is graded from opened Copernicus alone until that is solved."
+      "approvedBy": "Chris"
     }
   ]
 }

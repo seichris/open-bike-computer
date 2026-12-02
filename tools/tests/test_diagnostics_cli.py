@@ -145,6 +145,32 @@ class DiagnosticsCLITests(unittest.TestCase):
         self.assertEqual(self.invoke('verify', self.bundle)[0], 2,
                          'later/unrelated iOS events cannot satisfy an original-capture receipt')
 
+    def test_aggregate_archive_verifies_the_original_capture_projection(self):
+        records = [event(i) for i in range(3)]
+        records[1]['captureId'] = '00000000-0000-0000-0000-000000000123'
+        lines = [(json.dumps(record) + '\n').encode() for record in records]
+        streams = {APP_STREAM_PATH: b''.join(lines)}
+        manifest = bundle_manifest(streams)
+        write_zip(self.inner, {'manifest.json': json.dumps(manifest).encode(), **streams, **required_sidecars(manifest)})
+        acquisition = v2_fixture(self.bundle, self.inner, self.chunk, claims_complete=False, index=False)
+        with zipfile.ZipFile(self.bundle) as archive:
+            members = {name: archive.read(name) for name in archive.namelist() if name != 'checksums.sha256'}
+        path = 'acquisitions/' + acquisition['id'] + '.json'
+        projected = lines[0] + lines[2]
+        claim = {'path': APP_STREAM_PATH.removeprefix('app/'), 'bytes': len(projected),
+                 'sha256': hashlib.sha256(projected).hexdigest()}
+        acquisition.update(appSnapshotOmittedChunks=1, appEvidence=[claim])
+        members[path] = json.dumps(acquisition).encode()
+        write_zip(self.bundle, members)
+        with open_evidence(self.bundle) as evidence:
+            report = evidence.coverage(required=('ios',))
+        self.assertEqual(report['delivery'][0]['appSnapshotOmittedChunks'], 1)
+        self.assertEqual(report['recordingCoverage'], 'degraded')
+        claim['sha256'] = hashlib.sha256(lines[1]).hexdigest()
+        members[path] = json.dumps(acquisition).encode()
+        write_zip(self.bundle, members)
+        self.assertEqual(self.invoke('verify', self.bundle)[0], 2)
+
     def test_cache_provenance_is_optional_boolean_and_never_delivery_proof(self):
         from bicino_diagnostics.bundle import validate_acquisition
         for flag in (True, False, None):

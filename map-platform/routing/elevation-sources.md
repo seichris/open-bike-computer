@@ -5,13 +5,15 @@ the build reads. This file is the survey of candidates behind it, and the
 record of the four regional sources approved on 2026-11-27 and how far each
 has got into the build.
 
-The planet bicycle graph is ungraded because every worldwide elevation source
-tried so far reads buildings as hills
-([Refresh and rollback](refresh-runbook.md#elevation-sources-on-city-samples)).
-The plan is a hybrid: a bare-earth terrain model where an approved one exists
-and Copernicus GLO-30 opened at 400 m elsewhere. USGS 3DEP for the United
-States and MRDEM-30 for Canada are approved and in `elevation-sources.json`;
-the build reads both (pull request 924).
+The planet bicycle graph was ungraded until 2026-11-28 because every
+worldwide elevation source tried until then reads buildings as hills
+([refresh history](refresh-history.md#elevation-sources-on-city-samples)).
+It is now graded with a hybrid: a bare-earth terrain model where an approved
+one exists and Copernicus GLO-30 opened at 400 m elsewhere. USGS 3DEP for the
+United States and MRDEM-30 for Canada were the first two in
+`elevation-sources.json` (pull request 924). The runbook's
+[current state](refresh-runbook.md#current-state) names the sources of the
+graph that serves now and of the next build.
 
 On 2026-11-27 the terrain models of other regions were surveyed from their
 publishers' pages, and five of them were tried on city samples against
@@ -28,8 +30,8 @@ passes city samples through that reader before a planet is built with it.
 All four are in the list (see [Sonny's tiles](#sonnys-tiles-in-the-build),
 [LINZ's lidar](#linzs-lidar-in-the-build),
 [CEDD's lidar](#cedds-lidar-in-the-build) and
-[GSI's tiles](#gsis-tiles-in-the-build)); builds hold GSI's back since
-2026-11-29.
+[GSI's tiles](#gsis-tiles-in-the-build)); builds held GSI's back from
+2026-11-29 to 2026-12-01.
 
 | Source | Approved area | Licence and credit | State |
 |---|---|---|---|
@@ -38,7 +40,7 @@ All four are in the list (see [Sonny's tiles](#sonnys-tiles-in-the-build),
 | GSI elevation tiles of Japan | Japan: DEM5A where it has data, DEM10B elsewhere | Public Data License 1.0; credit the GSI tiles as processed | Read by the build, from tiles kept in the elevation bucket. GSI offers no bulk file without an account, so on 2026-11-27 Chris chose one slow crawl of its PNG tiles into HGT cells kept in the bucket, which builds read instead of GSI's server |
 | CEDD LiDAR DTM 2020 of Hong Kong | The survey's coverage of Hong Kong | Government terms: reproduction and distribution, commercial use included, with the source named | Read by the build, from tiles kept in the elevation bucket. The terms list copying and distribution, not adaptation; Chris decided on 2026-11-27 to use it, on the reading that the build's processing is covered |
 
-The [pits at shorelines](refresh-runbook.md#pits-at-shorelines) found in
+The [pits at shorelines](refresh-history.md#pits-at-shorelines) found in
 MRDEM-30 apply to these too: a lidar model can hold slots a few pixels wide
 on water that lower a road beside them. A reader needs a rule for them per
 source before the source grades a planet.
@@ -117,7 +119,7 @@ as the third source of the list after 3DEP and MRDEM-30.
     on Sonny's tiles, the rule fixes 9, the 8 over holes at 0 m and
     AB-5003, and 7 of the 16 that stored 40% or more. The rest are real
     landforms, as in North America (see the
-    [hybrid planet gate](refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)):
+    [hybrid planet gate](refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)):
     barrancos on Tenerife, the Galamus gorge, river valleys in Catalonia
     and Ticino. One partly blended pit beside the road to Ciudad Real is
     99 m deep, just under the rule, and stays.
@@ -164,7 +166,44 @@ as the third source of the list after 3DEP and MRDEM-30.
   - The planet build of 2026-12-01 serves the fix: its graph stores 12% at
     most on the TF-28 and 10% on Calle Chindia, and its terrain scan lists
     no false step at the slot (see the
-    [runbook](refresh-runbook.md#planet-build-of-2026-12-01)).
+    [refresh history](refresh-history.md#planet-build-of-2026-12-01)).
+  - A second defect is in the list since 2026-12-02: two posts of tile
+    N38W001 in the middle of Xaló (Jalón), Alicante, at 38.7414° N
+    0.0106° W and 38.7408° N 0.0097° W. They stand at 104 m and 137 m in
+    ground at 184 to 187 m, and three posts beside the first are 4 to 7 m
+    low. Aerial imagery shows terraced houses and streets on all five.
+    Copernicus reads 189 to 191 m there, SRTM 189 to 194 m and the Spanish
+    IGN's 5 m terrain model 184 to 186 m; at the other posts around, that
+    model and the tile agree within 3 m. The planet build of 2026-12-01
+    stores 28% up and 32% down on Carrer Sant Joaquim, 28% on Carrer Nou
+    and 36% on Carrer del Canonge Pere Mauri. On the tile as filled the
+    five posts read 184 to 186 m, and the three streets 2% at most over
+    30 m, against 193%, 58% and 64%. No sample routes over them and no
+    build has read the boxes yet.
+  - Five more ways that build stores at 40% or more were checked the same
+    way on 2026-12-02. None is a defect of the tiles, and no box was added:
+    - Route de Galamus (D 7, 56%) is a ledge in the wall of the Agly's
+      gorge. IGN's RGE ALTI reads the road at 374 to 390 m and the river
+      at 318 m, 20 m west of it; the posts beside the road lie in the
+      gorge.
+    - Via Re (SS337, 56%) lies in Italy, outside the area, about 100 m
+      from the Swiss border, which follows the Melezzo's gorge there.
+      Sonny's own tile reads the road at 575 to 581 m and Copernicus at 579
+      to 584 m. The hybrid reads 519 to 536 m: opened Copernicus with the
+      blend from the area's edge in the gorge.
+    - The C-13 (48%) crosses the Camarasa dam and enters a tunnel in the
+      cliff at its end. Sonny, Copernicus and SRTM read the same step
+      there: 67%, 65% and 76% over 30 m.
+    - Carretera a Ciudad Real (44%) runs on a causeway between two flooded
+      quarry pits at Urda, which OpenStreetMap maps with their cliffs. The
+      Spanish IGN's 5 m model has both, within 6 m of the tile at every pit
+      post: a level surface at 730 m in one, 45 m under the road, and one
+      at 677 m in the other. It is a quarry, not the partly blended pit the
+      holes above took it for.
+    - Giebelstraße (40%) follows the rim of the Eisenbreche, the Ostrach's
+      gorge above Hinterstein, one or two posts wide and 44 to 68 m under
+      Copernicus in the tile. The Bavarian survey's relief of its own
+      terrain model shows the gorge and the road on its rim.
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a
@@ -299,16 +338,25 @@ since 2026-11-28, as the sixth source of the list: DEM5A, from airborne lidar,
 where it has data, and DEM10B, from 1:25,000 contours, elsewhere, as Chris
 approved. DEM5B and DEM5C, from photogrammetry, are not read.
 
-- **Held back since 2026-11-29.** The first planet build with GSI's tiles,
-  x6 (graph `89dc6968…`), gave 352 public-road ways in Japan a false step:
-  the fine ground beside a road in a narrow valley lies tens of metres under
-  the road, and the bilinear lookup pulls the road down into it. These are
-  real valleys, not faults in the data, and no rule that drops posts tells
-  them from the ground they stand in. The source keeps its entry, catalog,
-  area and kept tiles; `heldBack` says why builds leave it out, the loader
-  checks it like the others, and `--terrain` no longer names it. Japan is
-  graded from opened Copernicus alone, as before x6. Bringing it back needs
-  a fix for roads along narrow valleys first.
+- **Held back from 2026-11-29 to 2026-12-01.** The first planet build with
+  GSI's tiles, x6 (graph `89dc6968…`), gave 352 public-road ways in Japan a
+  false step: the fine ground beside a road in a narrow valley lies tens of
+  metres under the road, and the bilinear lookup pulls the road down into
+  it. These are real valleys, not faults in the data, and no rule that drops
+  posts tells them from the ground they stand in. The source was therefore
+  left out of the x7 and x8 builds with `heldBack`, and Japan was graded
+  from opened Copernicus alone.
+- **Back in the list since 2026-12-01.** The terrain scan counts false steps
+  only where a terrain source lies under opened Copernicus, so the 352 were
+  never compared with what Japan is graded with instead. On four mountain
+  boxes, graded both ways, opened Copernicus alone stores a 60 m section of
+  30% or more on 234, 900, 1,597 and 540 public paved roads, GSI on 31,
+  326, 428 and 201 (see
+  [GSI against opened Copernicus alone](refresh-history.md#gsi-against-opened-copernicus-alone)).
+  GSI is the better of the two and not clean: the scan will again report
+  some 350 false-step roads in Japan, and that is no regression. No planet
+  has been built with it since x6: the graph of 2026-12-01 was built
+  without it, and it takes effect with the next refresh.
 
 - **Kept tiles.** GSI publishes the heights as a pyramid of PNG tiles
   (`cyberjapandata.gsi.go.jp/xyz/dem5a_png` and `dem_png`); a bulk file
@@ -414,7 +462,7 @@ opened Copernicus.
 - **`use_hills` changes.** Hilly legs where the Everyday route differs
   between `use_hills` 0 and 1.
 - **Longest length change.** What the gate's rule for
-  [detours and swaps](refresh-runbook.md#detours-and-swaps-how-a-longer-flat-route-is-judged)
+  [detours and swaps](refresh-history.md#detours-and-swaps-how-a-longer-flat-route-is-judged)
   starts from.
 
 The first two lead. They compare heights along the same routes, where a
@@ -520,7 +568,7 @@ the same route for both `use_hills` values.
 - **Opened tiles.** `build_elevation.py --opening-radius 400`, the production
   code path with neighbour margins. Lisbon, Zurich, Wellington and Stuttgart
   reuse the tiles of the
-  [opening-radius samples](refresh-runbook.md#opening-radius-on-city-samples).
+  [opening-radius samples](refresh-history.md#opening-radius-on-city-samples).
 - **Candidate tiles.** A scratch script warped each source onto the cell's
   one arc-second posts with GDAL's bilinear kernel, which widens with the
   ratio of the grids. The cell is the candidate inside the city's box and a
@@ -539,7 +587,7 @@ the same route for both `use_hills` values.
 - **Legs.** The gate's legs for Lisbon, Zurich, Wellington, Stuttgart and
   Hong Kong. Added for the samples only, and not part of the gate: three
   flat Tokyo legs of the
-  [downtown survey](refresh-runbook.md#toronto-a-tower-downtown-the-hybrid-does-not-fix),
+  [downtown survey](refresh-history.md#toronto-a-tower-downtown-the-hybrid-does-not-fix),
   four Tokyo hill legs (Shibuya to Roppongi, Iidabashi to Waseda, Meguro to
   Nakameguro, Akasaka-mitsuke to Azabu-juban), four Hong Kong hill legs
   (Sheung Wan to Mid-Levels, Wan Chai to Happy Valley, Admiralty to Kennedy
@@ -701,7 +749,7 @@ write such tiles, and data:
   edge. There `blend_fill` carries the whole difference into the opened
   side, the datum and the opening's lowering together: a median of 4 m in
   Lisbon's box and 13.5 m in Wellington's. No leg here crosses such an edge;
-  the [3DEP samples](refresh-runbook.md#the-seam-at-the-border) measured
+  the [3DEP samples](refresh-history.md#the-seam-at-the-border) measured
   one. A source in ellipsoidal heights would need a geoid first; none here
   is.
 - **An area.** The polygon the source is approved for, as today. For a

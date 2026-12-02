@@ -6,6 +6,7 @@
 #include "map_activation_workspace.hpp"
 #include "../maps/src/mapRendererFileValidator.hpp"
 #include "../maps/src/mapFontAsset.hpp"
+#include "../maps/src/mapBlockFormat.hpp"
 #include "../maps/src/mapBuildingBlock.hpp"
 #include "../maps/src/mapLabelBlock.hpp"
 #include "../maps/src/mapPoiBlock.hpp"
@@ -4636,11 +4637,11 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
     if (!readOk || bytes.size() < 4 || bytes[3] != expectedBlockVersion)
       return fail("label_block_version",
                   "map block version does not match renderer target");
+    const auto block = map_block_format::ValidatedBlock::parse(bytes.data(), bytes.size());
     map_label_block::Block labels;
     std::string error;
-    if (!map_label_block::decode(bytes.data(), bytes.size(),
-                                 std::numeric_limits<uint16_t>::max(), labels,
-                                 &error) ||
+    if (!block || !map_label_block::decode(*block, std::numeric_limits<uint16_t>::max(),
+                                          labels, &error) ||
         labels.profileFingerprint != font.profileFingerprint() ||
         !labels.referencesResolve(font.glyphCount(), font.languageCount())) {
       return fail("label_block_contract",
@@ -4648,8 +4649,7 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
     }
     if (manifest.formatVersion >= 3) {
       map_building_block::Block buildings;
-      if (!map_building_block::decode(bytes.data(), bytes.size(), buildings,
-                                      &error))
+      if (!map_building_block::decode(*block, buildings, &error))
         return fail("building_block_contract", "FMB building section is invalid");
       buildingRecords += buildings.stats.records;
       for (size_t index = 0; index < buildingProvenance.size(); ++index)
@@ -4662,7 +4662,7 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
                                          blockX, blockY))
         return fail("poi_index_contract", "bad POI block path");
       map_poi_block::Block pois;
-      if (!map_poi_block::decode(bytes.data(), bytes.size(), pois, &error))
+      if (!map_poi_block::decode(*block, pois, &error))
         return fail("poi_block_contract", "invalid FMB POIs");
       poiRecords += pois.stats.records;
       for (size_t index = 0; index < poiCategories.size(); ++index)
@@ -4687,7 +4687,7 @@ InstallStatus MapTransferInstaller::validateLabelContracts(
 #endif
     if (manifest.formatVersion >= 4) {
       map_contour_block::Block contours;
-      if (!map_contour_block::decode(bytes.data(), bytes.size(), contours))
+      if (!map_contour_block::decode(*block, contours))
         return fail("contour_block_contract", "FMB contour section is invalid");
       if (manifest.formatVersion == 5 && !manifest.contoursIncluded) {
         if (!contours.records.empty() || !contours.points.empty() ||

@@ -334,5 +334,61 @@
       {"name": "TF-28 northbound over the slot", "origin": [28.085410, -16.644520], "destination": [28.091347, -16.652506]},
       {"name": "TF-28 southbound over the slot", "origin": [28.091347, -16.652506], "destination": [28.085410, -16.644520]}
     ]
+  },
+  {
+    "city": "Okutama",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [138.90, 35.62, 139.21, 35.95],
+    "extract": "asia/japan/kanto",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Okutama station up the Nippara road", "origin": [35.8093, 139.0966], "destination": [35.8510, 139.0390]},
+      {"name": "Ome line valley, Kori to Okutama", "origin": [35.8157, 139.1503], "destination": [35.8093, 139.0966]},
+      {"name": "Okutama lake road, Okutama to Kosuge", "origin": [35.8093, 139.0966], "destination": [35.7590, 138.9400]},
+      {"name": "Uenohara to Kosuge over the 139", "origin": [35.6290, 139.1100], "destination": [35.7590, 138.9400]}
+    ]
+  },
+  {
+    "city": "Shimanto",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [132.70, 33.20, 132.999, 33.50],
+    "extract": "asia/japan/shikoku",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Towa to the east edge", "origin": [33.24418, 132.8064], "destination": [33.32777, 132.99228]},
+      {"name": "North-west valley to the north-east", "origin": [33.4539, 132.74545], "destination": [33.41592, 132.92965]},
+      {"name": "South to north through the middle", "origin": [33.26608, 132.88999], "destination": [33.4255, 132.96888]},
+      {"name": "South-west to the north-west corner", "origin": [33.28999, 132.82388], "destination": [33.48596, 132.72553]}
+    ]
+  },
+  {
+    "city": "Shiiba",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [131.05, 32.40, 131.35, 32.70],
+    "extract": "asia/japan/kyushu",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Leg 1 between two of x6's false-step roads", "origin": [32.63188, 131.08813], "destination": [32.45572, 131.34036]},
+      {"name": "Leg 2 between two of x6's false-step roads", "origin": [32.4635, 131.1552], "destination": [32.63488, 131.33014]},
+      {"name": "Leg 3 between two of x6's false-step roads", "origin": [32.44725, 131.15789], "destination": [32.57696, 131.33003]},
+      {"name": "Leg 4 between two of x6's false-step roads", "origin": [32.54555, 131.19364], "destination": [32.68867, 131.28034]}
+    ]
+  },
+  {
+    "city": "Koya",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [135.45, 34.05, 135.75, 34.35],
+    "extract": "asia/japan/kansai",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Leg 1 between two of x6's false-step roads", "origin": [34.33942, 135.45759], "destination": [34.27049, 135.74443]},
+      {"name": "Leg 2 between two of x6's false-step roads", "origin": [34.13244, 135.52852], "destination": [34.32031, 135.74414]},
+      {"name": "Leg 3 between two of x6's false-step roads", "origin": [34.25099, 135.54652], "destination": [34.26342, 135.74348]},
+      {"name": "Leg 4 between two of x6's false-step roads", "origin": [34.278, 135.60766], "destination": [34.13778, 135.72777]}
+    ]
   }
 ]

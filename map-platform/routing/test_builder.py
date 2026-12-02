@@ -38,6 +38,7 @@ import prepare_sample  # noqa: E402
 import qualification  # noqa: E402
 import rehearse  # noqa: E402
 import run_stage  # noqa: E402
+import watch_serial  # noqa: E402
 
 SHELL_SCRIPTS = sorted(BUILDER.glob("*.sh")) + sorted((BUILDER / "stages").glob("*.sh"))
 GRADED_ENV = "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\n"
@@ -981,6 +982,827 @@ class StatusCommandTests(unittest.TestCase):
         self.assertRegex(out, r"images\s+failed\s+.*no network")
 
 
+# What gcloud printed of the serial console of bicino-valhalla-x8-261116 on 2026-12-01: the line of every unit of
+# the chain, and some of what stood between them. Each line ended in "\r\n".
+X8_CONSOLE = """\
+\r                                                   \r2026-12-01T06:16:02.156797+00:00 bicino-valhalla-x8-261116 systemd[1]: systemd-fsckd.service: Deactivated successfully.
+2026-12-01T06:16:18.379472+00:00 bicino-valhalla-x8-261116 systemd[1]: apt-daily.timer: Failed with result 'resources'.
+2026-12-01T06:16:40.606109+00:00 bicino-valhalla-x8-261116 systemd[1]: Started bicino-planet-sampler.service - Bicino planet builder: sample scratch and memory use.
+2026-12-01T06:16:40.674060+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-download.service - Bicino planet builder: download and verify the OSM snapshot...
+2026-12-01T06:16:40.674728+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-images.service - Bicino planet builder: pull the pinned images...
+2026-12-01T06:16:40.729208+00:00 bicino-valhalla-x8-261116 systemd[1]: session-3.scope: Deactivated successfully.
+2026-12-01T06:16:40.729316+00:00 bicino-valhalla-x8-261116 systemd[1]: session-3.scope: Consumed 12.489s CPU time, 873.1M memory peak, 0B memory swap peak.
+2026-12-01T06:17:07.903743+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-images.service - Bicino planet builder: pull the pinned images.
+2026-12-01T06:17:07.921116+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-elevation.service - Bicino planet builder: write and open the elevation tiles...
+2026-12-01T06:17:07.921985+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-inputs.service - Bicino planet builder: write the territory audit's inventory...
+2026-12-01T06:17:23.479142+00:00 bicino-valhalla-x8-261116 systemd[1]: docker-8a04ccd1aeb77c96bd05b203b41a44488ab347cc927221ffd431bf678ded6ad5.scope: Consumed 4.600s CPU time.
+2026-12-01T06:17:23.588825+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-inputs.service - Bicino planet builder: write the territory audit's inventory.
+2026-12-01T06:41:33.349651+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-download.service - Bicino planet builder: download and verify the OSM snapshot.
+2026-12-01T06:41:33.371193+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-build-ungraded.service - Bicino planet builder: build the graph without elevation...
+2026-12-01T06:45:38.721414+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting gce-workload-cert-refresh.service - GCE Workload Certificate refresh...
+2026-12-01T07:42:05.560705+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-elevation.service - Bicino planet builder: write and open the elevation tiles.
+2026-12-01T07:42:05.573232+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-crossings.service - Bicino planet builder: grade the roads over crossings from their ends...
+2026-12-01T10:40:27.798803+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-crossings.service - Bicino planet builder: grade the roads over crossings from their ends.
+2026-12-01T10:40:27.819199+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-build-graded.service - Bicino planet builder: build the graph with elevation...
+2026-12-01T10:53:33.163705+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-build-ungraded.service - Bicino planet builder: build the graph without elevation.
+2026-12-01T10:53:33.186221+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-qualify-ungraded.service - Bicino planet builder: probe the ungraded archive...
+2026-12-01T10:53:39.206958+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-qualify-ungraded.service - Bicino planet builder: probe the ungraded archive.
+2026-12-01T15:07:29.145411+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-build-graded.service - Bicino planet builder: build the graph with elevation.
+2026-12-01T15:07:29.155160+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-qualify-graded.service - Bicino planet builder: probe the graded archive...
+2026-12-01T15:07:29.155977+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-terrain-scan.service - Bicino planet builder: scan the graded build's terrain for artifacts and the roads they touch...
+2026-12-01T15:07:39.448287+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-qualify-graded.service - Bicino planet builder: probe the graded archive.
+2026-12-01T15:07:39.468778+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-gate.service - Bicino planet builder: compare the graded with the ungraded graph...
+2026-12-01T15:08:30.484340+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-gate.service - Bicino planet builder: compare the graded with the ungraded graph.
+2026-12-01T15:36:16.724196+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-terrain-scan.service - Bicino planet builder: scan the graded build's terrain for artifacts and the roads they touch.
+2026-12-01T15:36:16.740139+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting bicino-planet-result.service - Bicino planet builder: write the result of the chain...
+2026-12-01T15:36:16.808553+00:00 bicino-valhalla-x8-261116 python3[111066]: chain: complete, gate met  [bicino-valhalla-x8-261116.europe-west4-b.c.chiho-prod.internal at 2026-12-01T15:36:16Z]
+2026-12-01T15:36:16.808748+00:00 bicino-valhalla-x8-261116 python3[111066]: Result: /srv/bicino-routing-scratch/export/result.json
+2026-12-01T15:36:16.812213+00:00 bicino-valhalla-x8-261116 systemd[1]: bicino-planet-result.service: Deactivated successfully.
+2026-12-01T15:36:16.812258+00:00 bicino-valhalla-x8-261116 systemd[1]: Finished bicino-planet-result.service - Bicino planet builder: write the result of the chain.
+2026-12-01T15:40:13.915475+00:00 bicino-valhalla-x8-261116 systemd[1]: Starting sysstat-collect.service - system activity accounting tool...
+""".replace("\n", "\r\n")
+
+
+def console_parts(*ends):
+    """X8_CONSOLE, cut after each line that holds one of `ends`."""
+    parts, start = [], 0
+    for end in ends:
+        stop = X8_CONSOLE.index("\r\n", X8_CONSOLE.index(end)) + 2
+        parts.append(X8_CONSOLE[start:stop])
+        start = stop
+    return [*parts, X8_CONSOLE[start:]]
+
+
+def journal(text, at="2026-12-01T07:10:00"):
+    """A line of systemd's, as that console carried the journal."""
+    return f"{at}.000000+00:00 bicino-valhalla-x8-261116 systemd[1]: {text}\r\n"
+
+
+def unit_says(verb, stage, clock):
+    """systemd's line when it starts, finishes, stops or fails to start a unit of the chain, on 2026-12-01."""
+    description = re.search(r"^Description=(.*)$", (BUILDER / "units" / f"bicino-planet-{stage}.service").read_text(),
+                            re.MULTILINE).group(1)
+    return journal(f"{verb} bicino-planet-{stage}.service - {description}{'...' if verb == 'Starting' else '.'}",
+                   at=f"2026-12-01T{clock}")
+
+
+def unit_fails(stage, clock, status="1/FAILURE"):
+    """systemd's three lines for a unit whose wrapper exits with that status."""
+    unit = f"bicino-planet-{stage}.service"
+    return (journal(f"{unit}: Main process exited, code=exited, status={status}", at=f"2026-12-01T{clock}")
+            + journal(f"{unit}: Failed with result 'exit-code'.", at=f"2026-12-01T{clock}")
+            + unit_says("Failed to start", stage, clock))
+
+
+def failed_chain():
+    """Three parts of a console on which the elevation stage fails and the chain is started again.
+
+    No console of a chain that was started again has been captured. These
+    are the lines systemd is expected to write for what the units and
+    install-chain.sh do:
+
+    - the run that failed, to its end: the stages that need the elevation
+      find it missing when their turn comes, the others go on, and the
+      result unit fails with the chain;
+    - install-chain.sh --start: it stops the units of the finished stages,
+      and the result unit starts every unit that is not running, each behind
+      the units it follows. The finished stages are done at once, and the
+      elevation runs again;
+    - the rest of that run, to a result.
+    """
+    blocked = f"{run_stage.BLOCKED}/UNAVAILABLE"
+    before = console_parts("Finished bicino-planet-inputs.service")[0]
+    first = before + unit_fails("elevation", "06:20:00")
+    first += unit_says("Finished", "download", "06:41:33") + unit_says("Starting", "build-ungraded", "06:41:33")
+    for second, stage in enumerate(("crossings", "build-graded", "qualify-graded", "terrain-scan"), start=34):
+        first += unit_says("Starting", stage, f"06:41:{second}") + unit_fails(stage, f"06:41:{second}", blocked)
+    first += unit_says("Finished", "build-ungraded", "10:53:33") + unit_says("Starting", "qualify-ungraded", "10:53:33")
+    first += unit_says("Finished", "qualify-ungraded", "10:53:39")
+    first += unit_says("Starting", "gate", "10:53:39") + unit_fails("gate", "10:53:40", blocked)
+    first += unit_says("Starting", "result", "10:53:40") + unit_fails("result", "10:53:41")
+    done = ("images", "download", "inputs", "build-ungraded", "qualify-ungraded")
+    restart = "".join(unit_says("Stopped", stage, "11:30:00") for stage in done)
+    restart += unit_says("Starting", "images", "11:30:01") + unit_says("Starting", "download", "11:30:01")
+    restart += unit_says("Finished", "images", "11:30:01") + unit_says("Starting", "inputs", "11:30:01")
+    restart += unit_says("Starting", "elevation", "11:30:02") + unit_says("Finished", "download", "11:30:02")
+    restart += unit_says("Starting", "build-ungraded", "11:30:02") + unit_says("Finished", "inputs", "11:30:02")
+    restart += unit_says("Finished", "build-ungraded", "11:30:03") + unit_says("Starting", "qualify-ungraded", "11:30:03")
+    restart += unit_says("Finished", "qualify-ungraded", "11:30:03")
+    finish = unit_says("Finished", "elevation", "13:40:00")
+    for stage, started, finished in (("crossings", "13:40:00", "16:40:00"), ("build-graded", "16:40:00", "21:00:00"),
+                                     ("qualify-graded", "21:00:00", "21:00:10"), ("terrain-scan", "21:00:00", "21:29:00"),
+                                     ("gate", "21:00:10", "21:01:00"), ("result", "21:29:00", "21:29:01")):
+        finish += unit_says("Starting", stage, started) + unit_says("Finished", stage, finished)
+    return first, restart, finish
+
+
+class FakeGcloud:
+    """A builder's serial console and its status; stands in for `subprocess.run`.
+
+    Each read of the console takes the next step: the text the console has
+    grown by, a reply as (status, stdout, stderr), or an exception. A read
+    is answered as gcloud 594 answers it: the console from the byte asked
+    for and a newline on stdout, the next offset on stderr.
+    """
+
+    NEXT = ("\nSpecify --start={} in the next get-serial-port-output invocation to get only the new output "
+            "starting from here.\n")
+    LOST = ("WARNING: Some serial port output was lost due to a limited buffer. The oldest byte of output returned "
+            "was at offset {}.\n")
+    # gcloud's two answers for bicino-valhalla-x8-261116 on 2026-12-02, the day after it was deleted.
+    NO_CONSOLE = ("ERROR: (gcloud.compute.instances.get-serial-port-output) Could not fetch serial port output: The "
+                  "resource 'projects/chiho-prod/zones/europe-west4-b/instances/bicino-valhalla-x8-261116' was not "
+                  "found\n")
+    NO_VM = ("ERROR: (gcloud.compute.instances.describe) Could not fetch resource:\n - The resource "
+             "'projects/chiho-prod/zones/europe-west4-b/instances/bicino-valhalla-x8-261116' was not found\n\n")
+
+    def __init__(self, *steps, console="", first=0, statuses=()):
+        self.steps = list(steps)
+        # The console the VM still keeps, and the offset of its first byte.
+        self.console = console
+        self.first = first
+        self.statuses = list(statuses)
+        self.commands = []
+
+    def __call__(self, command, **options):
+        self.commands.append(command)
+        self.options = options
+        if "describe" in command:
+            reply = self.statuses.pop(0) if self.statuses else "RUNNING"
+            if isinstance(reply, str):
+                reply = (0, f"{reply}\n", "")
+        else:
+            if not self.steps:
+                raise AssertionError("the watcher read the console more often than the test expects")
+            reply = self.steps.pop(0)
+            if callable(reply):
+                reply = reply()
+            if isinstance(reply, str):
+                self.console += reply
+                asked = int(command[-1].split("=")[1])
+                oldest = max(asked, self.first)
+                reply = (0, self.console[oldest - self.first:] + "\n",
+                         (self.LOST.format(oldest) if oldest != asked else "")
+                         + self.NEXT.format(self.first + len(self.console)))
+        if isinstance(reply, BaseException):
+            raise reply
+        status, out, err = reply
+        # Bytes, as subprocess.run gives them when it is not asked for text.
+        return subprocess.CompletedProcess(command, status, out.encode(), err.encode())
+
+
+class SerialWatchTests(unittest.TestCase):
+    VM = "bicino-valhalla-x8-261116"
+    FAILED = "bicino-planet-elevation.service: Failed with result 'exit-code'."
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state = Path(directory.name) / "x8-261116" / "state.json"
+        self.log = self.state.with_name("watch.log")
+        self.clock = Clock(watch_serial.parse_time("2026-12-01T06:17:00Z"))
+        # The console when the first four units have started and one has finished.
+        self.early = console_parts("Starting bicino-planet-inputs.service")[0]
+
+    def watch(self, gcloud, *arguments, job=("--job", "x8-261116")):
+        """Run the watcher on the stand-in, each sleep moving the clock; returns its exit status."""
+        def sleep(seconds):
+            self.clock.now += seconds
+
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            code = watch_serial.main([*job, "--log", str(self.log), "--state", str(self.state), *arguments],
+                                     runner=gcloud, sleep=sleep, clock=self.clock)
+        self.said = said.getvalue()
+        return code
+
+    def show(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = watch_serial.main(["--state", str(self.state), "--show"], clock=self.clock)
+        return code, out.getvalue(), err.getvalue()
+
+    def saved(self):
+        return json.loads(self.state.read_text())
+
+    def logged(self):
+        return self.log.read_text().splitlines()
+
+    @staticmethod
+    def reads(gcloud):
+        return [command[-1] for command in gcloud.commands if "get-serial-port-output" in command]
+
+    def test_a_real_console_is_read_as_systemd_wrote_it(self):
+        gcloud = FakeGcloud(X8_CONSOLE)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.commands, [["gcloud", "compute", "instances", "get-serial-port-output", self.VM,
+                                            "--zone", "europe-west4-b", "--project", "chiho-prod", "--start=0"]])
+        self.assertEqual((gcloud.options["timeout"], gcloud.options["stdin"]), (120, subprocess.DEVNULL))
+        state = self.saved()
+        self.assertEqual((state["verdict"], state["exitStatus"], state["offset"]), ("finished", 0, len(X8_CONSOLE)))
+        self.assertEqual((state["lastReadAt"], state["deadline"]), ("2026-12-01T06:17:00Z", "2026-12-02T06:17:00Z"))
+        units = state["units"]
+        # Every unit file of the chain was seen under its name, and only the sampler goes on.
+        self.assertEqual({name: unit["state"] for name, unit in units.items()},
+                         {path.stem: "running" if path.stem == watch_serial.SAMPLER_UNIT else "finished"
+                          for path in (BUILDER / "units").glob("*.service")})
+        self.assertEqual(len(units), len(chain_state.STAGES) + 2)
+        self.assertEqual(units["bicino-planet-build-graded"],
+                         {"state": "finished", "startedAt": "2026-12-01T10:40:27Z", "finishedAt": "2026-12-01T15:07:29Z",
+                          "failedAt": None, "failure": None, "run": 1})
+        self.assertEqual((state["run"], state["restartedAt"]), (1, None))
+        # That builder's own result said "crossings done 2026-12-01T10:40:27Z, 10702 s".
+        crossings = units["bicino-planet-crossings"]
+        self.assertEqual(watch_serial.parse_time(crossings["finishedAt"])
+                         - watch_serial.parse_time(crossings["startedAt"]), 10702)
+        log = self.logged()
+        self.assertIn("2026-12-01T06:17:00Z bicino-planet-terrain-scan finished at 2026-12-01T15:36:16Z", log)
+        self.assertEqual(log[-1], "2026-12-01T06:17:00Z finished, exit 0: bicino-planet-result finished at "
+                                  "2026-12-01T15:36:16Z")
+        # The timer that failed on that console is none of the chain's.
+        self.assertNotIn("FAILED", self.log.read_text())
+
+    def test_a_line_is_an_event_only_when_systemd_says_it_of_a_chain_unit(self):
+        line = journal("Finished bicino-planet-gate.service - Bicino planet builder: compare the graded with the "
+                       "ungraded graph.", at="2026-12-01T15:08:30")
+        event = ("bicino-planet-gate", "finished", "2026-12-01T15:08:30Z", None)
+        self.assertEqual(watch_serial.parse_line(line), event)
+        # The stamp is the journal's, wherever it stands in the line and whatever its zone.
+        self.assertEqual(watch_serial.parse_line(" " * 51 + line), event)
+        self.assertEqual(watch_serial.parse_line(line.replace("15:08:30.000000+00:00", "17:08:30.5+02:00")), event)
+        self.assertEqual(watch_serial.parse_line(line.replace("15:08:30.000000+00:00", "09:38:30.000000-05:30")), event)
+        # Without a stamp the event still counts; the watcher gives it the time of the read.
+        self.assertEqual(watch_serial.parse_line("[   41.250113] systemd[1]: Starting bicino-planet-images.service - x..."),
+                         ("bicino-planet-images", "started", None, None))
+        for text in ("Starting sysstat-collect.service - system activity accounting tool...",
+                     "apt-daily.timer: Failed with result 'resources'.",
+                     "bicino-planet-result.service: Deactivated successfully.",
+                     "bicino-planet-build-graded.service: Consumed 1d 5h 40min 33.339s CPU time.",
+                     "bicino-planet-elevation.service: Main process exited, code=exited, status=0/SUCCESS",
+                     "Stopping bicino-planet-images.service - Bicino planet builder: pull the pinned images...",
+                     "Reloading requested from client PID 3673 ('systemctl') (unit bicino-planet-x.service)..."):
+            self.assertIsNone(watch_serial.parse_line(journal(text)), text)
+        # What a stage prints reaches the journal too, and is not systemd's word.
+        said = journal(self.FAILED).replace("systemd[1]: ", "python3[111066]: ")
+        self.assertIsNone(watch_serial.parse_line(said))
+        self.assertIsNone(watch_serial.parse_line(journal(self.FAILED).replace("systemd[1]", "systemd[2050]")))
+
+    def test_every_poll_is_a_line_and_reads_on_from_the_last(self):
+        early, middle, late = console_parts("Finished bicino-planet-images.service",
+                                            "Starting bicino-planet-build-ungraded.service")
+        between = []
+
+        def peek():
+            between.append(self.saved())
+            return middle
+
+        gcloud = FakeGcloud(early, "", peek, late)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(self.reads(gcloud), ["--start=0", f"--start={len(early)}", f"--start={len(early)}",
+                                              f"--start={len(early + middle)}"])
+        # The VM's status is asked after every read that does not end the watch.
+        self.assertEqual(len(gcloud.commands), 4 + 3)
+        self.assertEqual([line for line in self.logged() if " polled, " in line], [
+            f"2026-12-01T06:17:00Z polled, offset {len(early)}; running bicino-planet-download; 1 finished",
+            f"2026-12-01T06:19:00Z polled, offset {len(early)}; running bicino-planet-download; 1 finished",
+            f"2026-12-01T06:21:00Z polled, offset {len(early + middle)}; running bicino-planet-build-ungraded, "
+            f"bicino-planet-elevation; 3 finished"])
+        self.assertEqual(self.logged()[0], f"2026-12-01T06:17:00Z watching {self.VM} in europe-west4-b of chiho-prod "
+                                           f"from offset 0 until 2026-12-02T06:17:00Z, every 120 s")
+        # Between two polls the state file says where the build stands and who watches.
+        state, = between
+        self.assertEqual((state["verdict"], state["exitStatus"], state["offset"], state["failedReads"]),
+                         ("running", None, len(early), 0))
+        self.assertEqual((state["lastReadAt"], state["lastOutputAt"]), ("2026-12-01T06:19:00Z", "2026-12-01T06:17:00Z"))
+        self.assertEqual(state["summary"], "running bicino-planet-download; 1 finished")
+        self.assertEqual(state["units"]["bicino-planet-download"]["state"], "running")
+        self.assertEqual(state["watcher"], {"pid": os.getpid(), "startedAt": "2026-12-01T06:17:00Z",
+                                            "intervalSeconds": 120, "timeoutSeconds": 120})
+        self.assertEqual(state["updatedAt"], "2026-12-01T06:19:00Z")
+        self.assertEqual([path.name for path in self.state.parent.iterdir() if "partial" in path.name], [])
+
+    def test_a_line_cut_by_a_read_is_whole_with_the_next(self):
+        self.assertEqual(self.watch(FakeGcloud(X8_CONSOLE)), watch_serial.EXIT_FINISHED)
+        whole = self.saved()["units"]
+        line = X8_CONSOLE.index("Finished bicino-planet-result.service")
+        # In the stamp, in the word, in the unit's name, and between the "\r" and the "\n" of the line before.
+        for cut in (line - 60, line + 4, line + 30, X8_CONSOLE.rindex("\r\n", 0, line) + 1):
+            with self.subTest(cut=X8_CONSOLE[cut - 6:cut + 6]):
+                gcloud = FakeGcloud(X8_CONSOLE[:cut], X8_CONSOLE[cut:])
+                self.assertEqual(self.watch(gcloud, "--start", "0"), watch_serial.EXIT_FINISHED)
+                self.assertEqual((gcloud.steps, self.saved()["units"]), ([], whole))
+        # The capture's first line holds two "\r" of its own; they end a line as well.
+        self.assertEqual(X8_CONSOLE.count("\r"), X8_CONSOLE.count("\r\n") + 2)
+
+    def test_a_failed_unit_ends_the_watch_and_is_named(self):
+        unit = "bicino-planet-elevation"
+        started = f"Failed to start {unit}.service - Bicino planet builder: write and open the elevation tiles."
+        # systemd 255's words for a oneshot unit; no chain unit has failed on a watched console yet.
+        cases = [
+            ([f"{unit}.service: Main process exited, code=exited, status=1/FAILURE", self.FAILED, started],
+             "Main process exited, code=exited, status=1/FAILURE; Failed with result 'exit-code'; Failed to start"),
+            ([f"{unit}.service: start operation timed out. Terminating.",
+              f"{unit}.service: Main process exited, code=killed, status=15/TERM",
+              f"{unit}.service: Failed with result 'timeout'.", started],
+             "start operation timed out. Terminating; Main process exited, code=killed, status=15/TERM; "
+             "Failed with result 'timeout'; Failed to start"),
+            ([f"{unit}.service: A process of this unit has been killed by the OOM killer.",
+              f"{unit}.service: Main process exited, code=killed, status=9/KILL",
+              f"{unit}.service: Failed with result 'oom-kill'."],
+             "Main process exited, code=killed, status=9/KILL; Failed with result 'oom-kill'"),
+            ([self.FAILED], "Failed with result 'exit-code'"),
+            ([f"Dependency failed for {unit}.service - Bicino planet builder: write and open the elevation tiles."],
+             "Dependency failed"),
+        ]
+        for lines, failure in cases:
+            with self.subTest(failure=failure):
+                gcloud = FakeGcloud(self.early, "".join(map(journal, lines)))
+                self.assertEqual(self.watch(gcloud, "--start", "0"), watch_serial.EXIT_FAILED)
+                state = self.saved()
+                self.assertEqual((state["verdict"], state["exitStatus"]), ("failed", 5))
+                self.assertEqual(state["summary"], f"{unit} failed at 2026-12-01T07:10:00Z: {failure}")
+                self.assertEqual(state["units"][unit], {"state": "failed", "startedAt": "2026-12-01T06:17:07Z",
+                                                        "finishedAt": None, "failedAt": "2026-12-01T07:10:00Z",
+                                                        "failure": failure, "run": 1})
+                self.assertEqual(self.logged()[-1].split(" ", 1)[1], f"failed, exit 5: {state['summary']}")
+                self.assertIn(f"{unit} FAILED at 2026-12-01T07:10:00Z: {failure.split('; ')[0]}",
+                              self.log.read_text())
+        # The result unit fails with the chain, and every failed unit is named.
+        end = journal(self.FAILED) + journal("bicino-planet-result.service: Failed with result 'exit-code'.",
+                                             at="2026-12-01T07:10:02")
+        self.assertEqual(self.watch(FakeGcloud(self.early + end), "--start", "0"), watch_serial.EXIT_FAILED)
+        self.assertEqual(self.saved()["summary"],
+                         "bicino-planet-elevation failed at 2026-12-01T07:10:00Z: Failed with result 'exit-code'; "
+                         "bicino-planet-result failed at 2026-12-01T07:10:02Z: Failed with result 'exit-code'")
+
+    def test_the_sampler_and_other_units_decide_nothing(self):
+        sampler = "bicino-planet-sampler.service"
+        noise = "".join(map(journal, [
+            f"{sampler}: Main process exited, code=exited, status=1/FAILURE",
+            f"{sampler}: Failed with result 'exit-code'.",
+            f"{sampler}: Scheduled restart job, restart counter is at 1.",
+            "docker-8a04ccd1aeb7.scope: Failed with result 'exit-code'.",
+            "bicino-planet-images.service: Deactivated successfully.",
+            "Stopped bicino-planet-images.service - Bicino planet builder: pull the pinned images.",
+            "bicino-planet-elevation.service: Main process exited, code=exited, status=0/SUCCESS"]))
+        gcloud = FakeGcloud(self.early + noise, "", X8_CONSOLE[len(self.early):])
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        log = self.logged()
+        self.assertIn("2026-12-01T06:17:00Z bicino-planet-sampler FAILED at 2026-12-01T07:10:00Z: "
+                      "Failed with result 'exit-code'", log)
+        self.assertIn("2026-12-01T06:17:00Z bicino-planet-images stopped at 2026-12-01T07:10:00Z", log)
+        # A sampler that stays failed is said in every poll, and still decides nothing.
+        self.assertIn(f"2026-12-01T06:19:00Z polled, offset {len(self.early + noise)}; failed bicino-planet-sampler; "
+                      f"running bicino-planet-download, bicino-planet-elevation, bicino-planet-inputs; 1 finished", log)
+        self.assertEqual(self.saved()["units"]["bicino-planet-images"]["state"], "finished")
+
+    def test_a_unit_that_starts_again_is_no_longer_failed(self):
+        failed = self.early + journal(self.FAILED)
+        again = journal("Stopped bicino-planet-images.service - Bicino planet builder: pull the pinned images.",
+                        at="2026-12-01T07:30:00")
+        again += journal("Starting bicino-planet-elevation.service - Bicino planet builder: write and open the "
+                         "elevation tiles...", at="2026-12-01T07:30:01")
+        rest = X8_CONSOLE[len(self.early):]
+        # A watcher that starts after install-chain.sh --start reads the failure and the new start at once.
+        self.assertEqual(self.watch(FakeGcloud(failed + again, rest)), watch_serial.EXIT_FINISHED)
+        self.assertIn("2026-12-01T06:17:00Z bicino-planet-elevation FAILED at 2026-12-01T07:10:00Z: "
+                      "Failed with result 'exit-code'", self.logged())
+        # One that saw the failure says so again for as long as the unit has not started again,
+        self.assertEqual(self.watch(FakeGcloud(failed), "--start", "0"), watch_serial.EXIT_FAILED)
+        still = FakeGcloud("", console=failed)
+        self.assertEqual(self.watch(still), watch_serial.EXIT_FAILED)
+        self.assertEqual(self.reads(still), [f"--start={len(failed)}"])
+        # and then follows the chain to its end.
+        self.assertEqual(self.watch(FakeGcloud(again, rest, console=failed)), watch_serial.EXIT_FINISHED)
+        elevation = self.saved()["units"]["bicino-planet-elevation"]
+        self.assertEqual((elevation["state"], elevation["failedAt"], elevation["failure"]), ("finished", None, None))
+
+    def test_a_chain_started_again_no_longer_counts_the_failures_before_it(self):
+        first, restart, finish = failed_chain()
+        seen = first.index("\r\n", first.index("Failed to start bicino-planet-elevation.service")) + 2
+        failed = ["bicino-planet-build-graded", "bicino-planet-crossings", "bicino-planet-elevation", "bicino-planet-gate",
+                  "bicino-planet-qualify-graded", "bicino-planet-result", "bicino-planet-terrain-scan"]
+        # The watcher saw the stage fail and ended. Started again before the chain is, it reads that the units
+        # which need the stage, and the result unit, failed with it.
+        self.assertEqual(self.watch(FakeGcloud(first[:seen])), watch_serial.EXIT_FAILED)
+        self.assertEqual(self.watch(FakeGcloud(first[seen:], console=first[:seen])), watch_serial.EXIT_FAILED)
+        state = self.saved()
+        self.assertEqual(sorted(name for name, unit in state["units"].items() if unit["state"] == "failed"), failed)
+        self.assertEqual(state["summary"].count(" failed at "), 7)
+        # After install-chain.sh --start only the repaired stage starts at once. The units behind it and the
+        # result unit start hours later, and their failures are those of the run before.
+        between = []
+
+        def peek():
+            between.append(self.saved())
+            return ""
+
+        gcloud = FakeGcloud(restart, peek, finish, console=first)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        waiting = [name for name in failed if name != "bicino-planet-elevation"]
+        log = [line.split(" ", 1)[1] for line in self.logged()]
+        self.assertIn(f"the chain was started again at 2026-12-01T11:30:01Z: bicino-planet-images starts again after "
+                      f"it finished. The failures before it no longer count: {', '.join(failed)}", log)
+        self.assertIn(f"polled, offset {len(first + restart)}; running bicino-planet-elevation; "
+                      f"waiting {', '.join(waiting)}; 5 finished", log)
+        state, = between
+        self.assertEqual((state["verdict"], state["run"], state["restartedAt"]), ("running", 2, "2026-12-01T11:30:01Z"))
+        self.assertEqual(state["units"]["bicino-planet-crossings"],
+                         {"state": "waiting", "startedAt": "2026-12-01T06:41:34Z", "finishedAt": None,
+                          "failedAt": "2026-12-01T06:41:34Z", "run": 1,
+                          "failure": "Main process exited, code=exited, status=69/UNAVAILABLE; Failed with result "
+                                     "'exit-code'; Failed to start"})
+        self.assertRegex(watch_serial.describe(state),
+                         r"\n  bicino-planet-result +waiting +to start again, since the chain was started again at "
+                         r"2026-12-01T11:30:01Z; it failed at 2026-12-01T10:53:41Z: Main process exited")
+        state = self.saved()
+        self.assertEqual({unit["state"] for name, unit in state["units"].items() if name != watch_serial.SAMPLER_UNIT},
+                         {"finished"})
+        self.assertEqual((state["units"]["bicino-planet-result"]["finishedAt"], state["run"]), ("2026-12-01T21:29:01Z", 2))
+        # A watcher that reads the old failures again, from the console's first byte, ends the same way: in one
+        # read, in two, and when a read ends between the first unit that starts again and the repaired stage.
+        whole = first + restart + finish
+        inside = whole.index("\r\n", whole.index("Starting bicino-planet-images.service", len(first))) + 2
+        for cut in (len(whole), len(first + restart), inside):
+            with self.subTest(cut=cut):
+                gcloud = FakeGcloud(*filter(None, (whole[:cut], whole[cut:])))
+                self.assertEqual(self.watch(gcloud, "--start", "0"), watch_serial.EXIT_FINISHED)
+                self.assertEqual((gcloud.steps, self.saved()["units"]), ([], state["units"]))
+
+    def test_a_unit_that_fails_after_the_chain_started_again_ends_the_watch(self):
+        first, restart, _ = failed_chain()
+        started = restart.index("\r\n", restart.index("Starting bicino-planet-elevation.service")) + 2
+        # The repaired stage fails once more, and then a unit of the run before starts for the first time in this one.
+        again = restart[:started] + unit_fails("elevation", "11:30:03") + restart[started:]
+        self.assertIn("Starting bicino-planet-build-ungraded.service", restart[started:])
+        failure = ("bicino-planet-elevation failed at 2026-12-01T11:30:03Z: Main process exited, code=exited, "
+                   "status=1/FAILURE; Failed with result 'exit-code'; Failed to start")
+        self.assertEqual(self.watch(FakeGcloud(first)), watch_serial.EXIT_FAILED)
+        for gcloud, arguments in ((FakeGcloud(again, console=first), ()), (FakeGcloud(first + again), ("--start", "0"))):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(self.watch(gcloud, *arguments), watch_serial.EXIT_FAILED)
+                state = self.saved()
+                # Only the failure of this run counts and is named.
+                self.assertEqual((state["summary"], state["run"]), (failure, 2))
+                self.assertEqual(state["units"]["bicino-planet-elevation"]["startedAt"], "2026-12-01T11:30:02Z")
+                self.assertEqual({unit["state"] for unit in state["units"].values()},
+                                 {"failed", "waiting", "finished", "running"})
+        # The units behind it fail with it again, one of them without a line that it started, and the result
+        # unit fails with the chain.
+        behind = unit_says("Starting", "crossings", "11:30:04") + unit_fails("crossings", "11:30:04", "69/UNAVAILABLE")
+        behind += unit_says("Dependency failed for", "build-graded", "11:30:05")
+        behind += unit_says("Starting", "result", "11:30:09") + unit_fails("result", "11:30:09")
+        self.assertEqual(self.watch(FakeGcloud(behind, console=first + again)), watch_serial.EXIT_FAILED)
+        state = self.saved()
+        self.assertEqual([part.split(" failed at ")[0] for part in state["summary"].split("; bicino-")],
+                         ["bicino-planet-build-graded", "planet-crossings", "planet-elevation", "planet-result"])
+        self.assertEqual(state["units"]["bicino-planet-crossings"]["failedAt"], "2026-12-01T11:30:04Z")
+        # Its failure is this run's alone, not added to the one of the run before.
+        graded = state["units"]["bicino-planet-build-graded"]
+        self.assertEqual((graded["failedAt"], graded["failure"]), ("2026-12-01T11:30:05Z", "Dependency failed"))
+
+    def test_a_stage_that_starts_after_another_failed_does_not_start_the_chain_again(self):
+        first, _, _ = failed_chain()
+        seen = first.index("\r\n", first.index("Failed to start bicino-planet-elevation.service")) + 2
+        # One read holds the failure and all that followed in the same run: the build without elevation and its
+        # probes went on, the sampler restarted itself, and the result unit started last. A unit that systemd
+        # calls started while it runs has not started twice either.
+        sampler = journal("bicino-planet-sampler.service: Failed with result 'exit-code'.", at="2026-12-01T06:30:00")
+        console = first[:seen] + sampler + unit_says("Started", "sampler", "06:30:10") + first[seen:]
+        running = unit_says("Starting", "build-ungraded", "06:41:33")
+        console = console.replace(running, running + unit_says("Started", "build-ungraded", "06:41:33"))
+        self.assertEqual(self.watch(FakeGcloud(console)), watch_serial.EXIT_FAILED)
+        state = self.saved()
+        self.assertEqual((state["run"], state["restartedAt"]), (1, None))
+        self.assertEqual(state["units"]["bicino-planet-elevation"]["failedAt"], "2026-12-01T06:20:00Z")
+        self.assertTrue(state["summary"].startswith("bicino-planet-build-graded failed at 2026-12-01T06:41:35Z"))
+        self.assertIn("bicino-planet-elevation failed at 2026-12-01T06:20:00Z", state["summary"])
+        self.assertNotIn("started again", self.log.read_text())
+        self.assertEqual(state["units"]["bicino-planet-qualify-ungraded"]["state"], "finished")
+
+    def test_a_unit_that_starts_a_second_time_begins_another_run(self):
+        # The download fails while the elevation runs, and the build that needs it finds it missing at once.
+        before = console_parts("Finished bicino-planet-inputs.service")[0]
+        failed = before + unit_fails("download", "06:20:00") + unit_says("Starting", "build-ungraded", "06:20:00")
+        failed += unit_fails("build-ungraded", "06:20:01", "69/UNAVAILABLE")
+        self.assertEqual(self.watch(FakeGcloud(failed)), watch_serial.EXIT_FAILED)
+        # install-chain.sh --start while the elevation still runs: the result unit has not started in either run,
+        # the download starts at once, and the build waits for it. From there the real console goes on.
+        restart = unit_says("Stopped", "images", "06:25:00") + unit_says("Stopped", "inputs", "06:25:00")
+        restart += unit_says("Starting", "images", "06:25:01") + unit_says("Starting", "download", "06:25:01")
+        restart += unit_says("Finished", "images", "06:25:01") + unit_says("Starting", "inputs", "06:25:01")
+        restart += unit_says("Finished", "inputs", "06:25:02")
+        rest = X8_CONSOLE[len(before):]
+        gcloud = FakeGcloud(restart, rest, console=failed)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        log = [line.split(" ", 1)[1] for line in self.logged()]
+        self.assertIn("the chain was started again at 2026-12-01T06:25:01Z: bicino-planet-images starts again after it "
+                      "finished. The failures before it no longer count: bicino-planet-build-ungraded, "
+                      "bicino-planet-download", log)
+        self.assertIn(f"polled, offset {len(failed + restart)}; running bicino-planet-download, bicino-planet-elevation; "
+                      f"waiting bicino-planet-build-ungraded; 2 finished", log)
+        units = self.saved()["units"]
+        # The elevation ran through both runs; the download and the build are those of the second.
+        self.assertEqual([(units[f"bicino-planet-{stage}"]["startedAt"], units[f"bicino-planet-{stage}"]["run"])
+                          for stage in ("elevation", "download", "build-ungraded")],
+                         [("2026-12-01T06:17:07Z", 2), ("2026-12-01T06:25:01Z", 2), ("2026-12-01T06:41:33Z", 2)])
+        # A read that ends right after the first unit's second start already knows the new run.
+        whole = failed + restart + rest
+        cut = whole.index("\r\n", whole.index("Starting bicino-planet-images.service", len(failed))) + 2
+        gcloud = FakeGcloud(whole[:cut], whole[cut:])
+        self.assertEqual(self.watch(gcloud, "--start", "0"), watch_serial.EXIT_FINISHED)
+        self.assertEqual((gcloud.steps, self.saved()["units"]), ([], units))
+
+    def test_a_stage_that_starts_after_the_result_unit_begins_another_run(self):
+        first, restart, finish = failed_chain()
+        # A watcher that began late saw nothing of the run that failed but its result unit.
+        late = first.index(unit_says("Starting", "result", "10:53:40"))
+        self.assertEqual(self.watch(FakeGcloud("", console=first), "--start", str(late)), watch_serial.EXIT_FAILED)
+        self.assertEqual(sorted(self.saved()["units"]), ["bicino-planet-result"])
+        gcloud = FakeGcloud(restart, finish, console=first)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        self.assertIn("the chain was started again at 2026-12-01T11:30:01Z: bicino-planet-images starts after "
+                      "bicino-planet-result did. The failures before it no longer count: bicino-planet-result",
+                      [line.split(" ", 1)[1] for line in self.logged()])
+        # A chain that had finished, and is started again to run one stage once more, has no result until that run ends.
+        self.assertEqual(self.watch(FakeGcloud(X8_CONSOLE), "--start", "0"), watch_serial.EXIT_FINISHED)
+        rerun = unit_says("Stopped", "gate", "18:00:00") + unit_says("Starting", "images", "18:00:01")
+        rerun += unit_says("Finished", "images", "18:00:01") + unit_says("Starting", "gate", "18:00:02")
+        end = unit_says("Finished", "gate", "18:01:00") + unit_says("Starting", "result", "18:01:00")
+        end += unit_says("Finished", "result", "18:01:01")
+        gcloud = FakeGcloud(rerun, end, console=X8_CONSOLE)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.steps, [])
+        log = [line.split(" ", 1)[1] for line in self.logged()]
+        self.assertIn("the chain was started again at 2026-12-01T18:00:01Z: bicino-planet-images starts again after it "
+                      "finished. No unit was failed", log)
+        self.assertIn(f"polled, offset {len(X8_CONSOLE + rerun)}; running bicino-planet-gate; "
+                      f"waiting bicino-planet-result; 10 finished", log)
+        self.assertEqual(log[-1], "finished, exit 0: bicino-planet-result finished at 2026-12-01T18:01:01Z")
+
+    def test_a_watcher_started_again_goes_on_from_its_state_file(self):
+        # The session that ran the first watcher ends it in the middle of a line.
+        cut = X8_CONSOLE.index("Finished bicino-planet-download.service") + 4
+        self.assertEqual(self.watch(FakeGcloud(X8_CONSOLE[:cut], KeyboardInterrupt())), 130)
+        left = self.saved()
+        self.assertEqual((left["verdict"], left["offset"], left["lastReadAt"]), ("running", cut, "2026-12-01T06:17:00Z"))
+        self.assertTrue(left["pending"].endswith("systemd[1]: Fini"), left["pending"])
+        self.assertEqual(left["units"]["bicino-planet-download"]["state"], "running")
+        self.assertEqual(self.logged()[-1], "2026-12-01T06:19:00Z stopped by hand: the build is no longer watched")
+        self.clock.now += 3 * 3600
+        again = FakeGcloud(X8_CONSOLE[cut:], console=X8_CONSOLE[:cut])
+        self.assertEqual(self.watch(again), watch_serial.EXIT_FINISHED)
+        self.assertEqual(self.reads(again), [f"--start={cut}"])
+        self.assertIn(f"2026-12-01T09:19:00Z watching {self.VM} again from offset {cut}, where its state file "
+                      f"stopped as running until 2026-12-02T06:17:00Z, every 120 s", self.logged())
+        state = self.saved()
+        # What the first watcher saw is kept, and the line it read half of is whole.
+        self.assertEqual(state["units"]["bicino-planet-download"],
+                         {"state": "finished", "startedAt": "2026-12-01T06:16:40Z", "finishedAt": "2026-12-01T06:41:33Z",
+                          "failedAt": None, "failure": None, "run": 1})
+        self.assertEqual((state["watchingSince"], state["watcher"]["startedAt"]),
+                         ("2026-12-01T06:17:00Z", "2026-12-01T09:19:00Z"))
+        # A watch that has ended ends the same way when it is started again, after one read.
+        ended = FakeGcloud("", console=X8_CONSOLE)
+        self.assertEqual(self.watch(ended), watch_serial.EXIT_FINISHED)
+        self.assertEqual(self.reads(ended), [f"--start={len(X8_CONSOLE)}"])
+        # --start reads from that byte and forgets the units seen before it.
+        late = X8_CONSOLE.index("\r\n", X8_CONSOLE.index("Finished bicino-planet-gate.service")) + 2
+        fresh = FakeGcloud("", console=X8_CONSOLE)
+        self.assertEqual(self.watch(fresh, "--start", str(late)), watch_serial.EXIT_FINISHED)
+        self.assertEqual(self.reads(fresh), [f"--start={late}"])
+        self.assertEqual(sorted(self.saved()["units"]), ["bicino-planet-result", "bicino-planet-terrain-scan"])
+        self.assertEqual(self.saved()["units"]["bicino-planet-terrain-scan"]["startedAt"], None)
+
+    def test_a_state_file_is_never_taken_over(self):
+        self.assertEqual(self.watch(FakeGcloud(X8_CONSOLE)), watch_serial.EXIT_FINISHED)
+        kept = self.state.read_text()
+        gcloud = FakeGcloud()
+        for job in (("--job", "x9-261116"), ("--job", "x8-261116", "--zone", "europe-west4-a"),
+                    ("--instance", "bicino-valhalla-x8-261116", "--project", "elsewhere")):
+            self.assertEqual(self.watch(gcloud, job=job), watch_serial.EXIT_USAGE)
+            self.assertIn(f"holds the watch of {self.VM} in europe-west4-b of chiho-prod", self.said)
+        self.assertEqual(self.state.read_text(), kept)
+        # Two watchers never write one file.
+        held = watch_serial.take_lock(self.state)
+        self.addCleanup(held.close)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_USAGE)
+        self.assertIn("another watcher is writing", self.said)
+        held.close()
+        for other in ("{}", "not JSON", json.dumps({**json.loads(kept), "schema": "bicino-planet-builder-result-v1"})):
+            self.state.write_text(other)
+            self.assertEqual(self.watch(gcloud), watch_serial.EXIT_USAGE)
+            self.assertIn("Move it away or name another --state", self.said)
+            self.assertEqual(self.state.read_text(), other)
+        self.assertEqual(gcloud.commands, [])
+
+    def test_a_console_that_cannot_be_read_is_never_progress(self):
+        signed_out = ("ERROR: (gcloud.compute.instances.get-serial-port-output) There was a problem refreshing your "
+                      "current auth tokens: Reauthentication failed.\nPlease run:\n\n  $ gcloud auth login\n\n"
+                      "to obtain new credentials.\n")
+        silent = [((1, "", signed_out), "gcloud exited with status 1: ERROR: ", "$ gcloud auth login | to obtain"),
+                  (subprocess.TimeoutExpired("gcloud", 120, stderr=b"still asking"), "no answer within 120 s: still asking"),
+                  (FileNotFoundError(2, "No such file or directory: 'gcloud'"), "could not run gcloud"),
+                  ((0, "a console, but from where?\n", ""), "gcloud named no next offset"),
+                  ((1, "", ""), "gcloud exited with status 1: it printed nothing")]
+        gcloud = FakeGcloud(self.early, *(reply for reply, *_ in silent))
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_UNREADABLE)
+        failed = [line for line in self.logged() if " read failed " in line]
+        self.assertEqual(len(failed), 5)
+        for number, (line, (_, *words)) in enumerate(zip(failed, silent), start=1):
+            self.assertIn(f"read failed ({number} of 5 in a row): ", line)
+            for word in words:
+                self.assertIn(word, line)
+        state = self.saved()
+        self.assertEqual((state["verdict"], state["exitStatus"], state["failedReads"]), ("unreadable", 7, 5))
+        # The last read that worked was the first, ten minutes before.
+        self.assertEqual((state["lastReadAt"], watch_serial.stamp(self.clock.now)),
+                         ("2026-12-01T06:17:00Z", "2026-12-01T06:27:00Z"))
+        self.assertIn("5 reads in a row failed", state["summary"])
+        self.assertIn("Not known to be running. Last read 2026-12-01T06:17:00Z: running bicino-planet-download",
+                      state["summary"])
+        self.assertTrue(state["lastReadError"].startswith("2026-12-01T06:27:00Z gcloud exited with status 1"))
+        self.assertEqual(self.reads(gcloud), ["--start=0"] + [f"--start={len(self.early)}"] * 5)
+
+        # A read that works starts the count again.
+        broken = (1, "", "ERROR: (gcloud.compute.instances.get-serial-port-output) HTTPSConnectionPool: timed out\n")
+        gcloud = FakeGcloud(*[broken] * 4, self.early, *[broken] * 4, X8_CONSOLE[len(self.early):])
+        self.assertEqual(self.watch(gcloud, "--start", "0"), watch_serial.EXIT_FINISHED)
+        self.assertEqual(self.saved()["failedReads"], 0)
+        self.assertIn("read failed (4 of 5 in a row)", self.log.read_text())
+        # A console that was never read says so.
+        self.assertEqual(self.watch(FakeGcloud(broken, broken), "--start", "0", "--max-failed-reads", "2"),
+                         watch_serial.EXIT_UNREADABLE)
+        self.assertIn("Last read never: no unit of the chain seen yet", self.saved()["summary"])
+        # The VM's status belongs to the read: without it nobody knows that the VM still runs.
+        for status in ((1, "", "ERROR: (gcloud.compute.instances.describe) HTTPSConnectionPool: timed out\n"), (0, "\n", "")):
+            gcloud = FakeGcloud(self.early, "", statuses=[status] * 2)
+            self.assertEqual(self.watch(gcloud, "--start", "0", "--max-failed-reads", "2"), watch_serial.EXIT_UNREADABLE)
+            self.assertIn("status", self.saved()["lastReadError"])
+            self.assertEqual(self.saved()["lastReadAt"], watch_serial.stamp(self.clock.now))
+
+    def test_a_vm_that_is_gone_is_an_outcome_of_its_own(self):
+        gcloud = FakeGcloud(self.early, (1, "", FakeGcloud.NO_CONSOLE))
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_GONE)
+        state = self.saved()
+        self.assertEqual((state["verdict"], state["exitStatus"], state["failedReads"]), ("vm-gone", 8, 0))
+        self.assertTrue(state["summary"].startswith(f"{self.VM} does not exist in europe-west4-b of chiho-prod: "
+                                                    f"deleted, past its 24 h limit, or never created"), state["summary"])
+        self.assertIn("Seen before: running bicino-planet-download, bicino-planet-elevation, bicino-planet-inputs; "
+                      "1 finished. gcloud: ERROR: (gcloud.compute.instances.get-serial-port-output)", state["summary"])
+        # Asked once, not until the reads run out.
+        self.assertEqual(len(self.reads(gcloud)), 2)
+        self.assertNotIn("read failed", self.log.read_text())
+        self.assertEqual(self.logged()[-1].split(" ", 1)[1], f"vm-gone, exit 8: {state['summary']}")
+        # Deleted between the read of its console and of its status.
+        self.assertEqual(self.watch(FakeGcloud(self.early, statuses=[(1, "", FakeGcloud.NO_VM)]), "--start", "0"),
+                         watch_serial.EXIT_GONE)
+        self.assertEqual(self.saved()["verdict"], "vm-gone")
+        # Something else that is not found is a read that failed.
+        zone = FakeGcloud.NO_CONSOLE.replace(f"/instances/{self.VM}", "")
+        self.assertEqual(self.watch(FakeGcloud(*[(1, "", zone)] * 5), "--start", "0"), watch_serial.EXIT_UNREADABLE)
+        # A VM that exists and no longer runs builds nothing either.
+        for status in ("TERMINATED", "STOPPING", "SUSPENDED"):
+            self.assertEqual(self.watch(FakeGcloud(self.early, statuses=[status]), "--start", "0"), watch_serial.EXIT_GONE)
+            state = self.saved()
+            self.assertEqual(state["verdict"], "vm-stopped")
+            self.assertTrue(state["summary"].startswith(f"{self.VM} is {status}, not running. Seen before: running"))
+        # One that is still being created is watched.
+        self.assertEqual(self.watch(FakeGcloud("", X8_CONSOLE, statuses=["STAGING"]), "--start", "0"),
+                         watch_serial.EXIT_FINISHED)
+
+    def test_the_deadline_ends_a_watch_that_has_no_result(self):
+        for deadline in (("--deadline", "2026-12-01T06:21:00Z"), ("--deadline", "2026-12-01 10:21+04:00"),
+                         ("--max-hours", "0.05")):
+            with self.subTest(deadline=deadline):
+                self.clock.now = watch_serial.parse_time("2026-12-01T06:17:00Z")
+                gcloud = FakeGcloud(self.early, "", "")
+                self.assertEqual(self.watch(gcloud, "--start", "0", *deadline), watch_serial.EXIT_DEADLINE)
+                state = self.saved()
+                expected = "2026-12-01T06:20:00Z" if deadline[0] == "--max-hours" else "2026-12-01T06:21:00Z"
+                self.assertEqual((state["verdict"], state["exitStatus"], state["deadline"]), ("deadline", 6, expected))
+                self.assertEqual(state["summary"], f"no result by {expected}: running bicino-planet-download, "
+                                                   f"bicino-planet-elevation, bicino-planet-inputs; 1 finished")
+                self.assertEqual(watch_serial.stamp(self.clock.now), "2026-12-01T06:21:00Z")
+        # --max-hours counts from the first start, so a watcher that is started again does not move the deadline.
+        self.clock.now += 3600
+        late = FakeGcloud("", console=self.early)
+        self.assertEqual(self.watch(late, "--max-hours", "0.05"), watch_serial.EXIT_DEADLINE)
+        self.assertEqual((len(self.reads(late)), self.saved()["deadline"]), (1, "2026-12-01T06:20:00Z"))
+        # A result that the last read brings still counts.
+        done = FakeGcloud(X8_CONSOLE[len(self.early):], console=self.early)
+        self.assertEqual(self.watch(done, "--max-hours", "0.05"), watch_serial.EXIT_FINISHED)
+
+    def test_offsets_are_gclouds_and_lost_output_is_said(self):
+        # A console that has dropped its first 250,000 bytes, as it does beyond 1 MB.
+        gcloud = FakeGcloud(X8_CONSOLE, first=250_000)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        state = self.saved()
+        self.assertEqual(state["offset"], 250_000 + len(X8_CONSOLE))
+        self.assertEqual(state["gaps"], [{"from": 0, "to": 250_000, "seenAt": "2026-12-01T06:17:00Z"}])
+        self.assertIn("2026-12-01T06:17:00Z the console no longer keeps bytes 0 to 250000: what the units did in "
+                      "them was not seen", self.logged())
+        # Output lost between two reads is named by its bytes, and what it held stays unknown.
+        cut = X8_CONSOLE.index("Finished bicino-planet-images.service") + 4
+        self.assertEqual(self.watch(FakeGcloud(X8_CONSOLE[:cut], KeyboardInterrupt()), "--start", "0"), 130)
+        rest = X8_CONSOLE[X8_CONSOLE.index("\r\n", cut) + 2:]
+        gcloud = FakeGcloud("", console=rest, first=len(X8_CONSOLE) - len(rest))
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        state = self.saved()
+        self.assertEqual(state["gaps"], [{"from": cut, "to": len(X8_CONSOLE) - len(rest), "seenAt": "2026-12-01T06:19:00Z"}])
+        self.assertEqual(state["units"]["bicino-planet-images"]["state"], "running")
+        # A console that ends before the byte already read began again, with another VM under the name.
+        gcloud = FakeGcloud((0, "\n", FakeGcloud.NEXT.format(1200)), X8_CONSOLE)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(self.reads(gcloud), [f"--start={len(X8_CONSOLE)}", "--start=0"])
+        self.assertIn(f"the console ends at offset 1200, before the {len(X8_CONSOLE)} already read: it began again. "
+                      f"The units seen so far are dropped and the next read starts at 0",
+                      [line.split(" ", 1)[1] for line in self.logged()])
+        self.assertEqual(self.saved()["units"]["bicino-planet-images"]["state"], "finished")
+
+    def test_show_tells_a_watch_that_runs_from_one_nobody_holds(self):
+        code, out, err = self.show()
+        self.assertEqual((code, out), (watch_serial.EXIT_UNREADABLE, ""))
+        self.assertIn("no usable state: cannot read", err)
+        # A watcher that was stopped leaves a file that says "running".
+        self.assertEqual(self.watch(FakeGcloud(self.early, KeyboardInterrupt())), 130)
+        code, out, err = self.show()
+        self.assertEqual(code, watch_serial.EXIT_UNREADABLE)
+        self.assertIn(f"NOT WATCHED: {self.state} says running, but no watcher holds it (the last was process "
+                      f"{os.getpid()}). The build is not known to be running.", err)
+        self.assertEqual(out.splitlines()[:2], [
+            f"{self.VM}: running. running bicino-planet-download, bicino-planet-elevation, bicino-planet-inputs; "
+            f"1 finished",
+            f"  console read 2026-12-01T06:17:00Z up to offset {len(self.early)}, its last new output "
+            f"2026-12-01T06:17:00Z; deadline 2026-12-02T06:17:00Z"])
+        self.assertRegex(out, r"\n  bicino-planet-images +finished +2026-12-01T06:17:07Z, started 2026-12-01T06:16:40Z\n")
+        self.assertRegex(out, r"\n  bicino-planet-elevation +running +since 2026-12-01T06:17:07Z\n")
+        # While a watcher holds the file, the watch runs.
+        held = watch_serial.take_lock(self.state)
+        self.addCleanup(held.close)
+        code, out, err = self.show()
+        self.assertEqual((code, err), (watch_serial.EXIT_RUNNING, ""))
+        self.assertEqual(out.splitlines()[-1], f"  watcher {os.getpid()} is polling every 120 s, the last time at "
+                                               f"2026-12-01T06:17:00Z")
+        # A watcher that holds the file and has stopped writing it watches nothing: its Mac sleeps.
+        self.clock.now += 120 + 2 * 120 + 31
+        code, out, err = self.show()
+        self.assertEqual(code, watch_serial.EXIT_UNREADABLE)
+        self.assertIn(f"NOT POLLING: watcher {os.getpid()} holds {self.state} but last wrote it at "
+                      f"2026-12-01T06:17:00Z. The build is not known to be running.", err)
+        held.close()
+        # A watch that ended keeps its exit status and its reason, whoever asks and whenever.
+        unreadable = (1, "", "ERROR: (gcloud.compute.instances.get-serial-port-output) HTTPSConnectionPool: timed out\n")
+        endings = [(FakeGcloud(journal(self.FAILED), console=self.early), watch_serial.EXIT_FAILED,
+                    r"\n  bicino-planet-elevation +failed +2026-12-01T07:10:00Z: Failed with result 'exit-code'\n"),
+                   (FakeGcloud(*[unreadable] * 5), watch_serial.EXIT_UNREADABLE,
+                    r"\n  5 failed reads in a row, the last: 2026-12-01T\S+ gcloud exited with status 1: ERROR: "),
+                   (FakeGcloud((1, "", FakeGcloud.NO_CONSOLE)), watch_serial.EXIT_GONE, rf"^{self.VM}: vm-gone\. "),
+                   (FakeGcloud(X8_CONSOLE), watch_serial.EXIT_FINISHED,
+                    rf"^{self.VM}: finished\. bicino-planet-result finished at 2026-12-01T15:36:16Z\n")]
+        for gcloud, status, text in endings:
+            arguments = () if status == watch_serial.EXIT_FAILED else ("--start", "0")
+            self.assertEqual(self.watch(gcloud, *arguments), status)
+            code, out, err = self.show()
+            self.assertEqual((code, err), (status, ""))
+            self.assertRegex(out, text)
+
+    def test_the_vm_is_named_and_found_as_provision_names_it(self):
+        provision = (BUILDER / "provision.sh").read_text()
+        self.assertIn("name=bicino-valhalla-$job\n", provision)
+        defaults = dict(re.findall(r"^(project|zone)=(\S+)$", provision, re.MULTILINE))
+        gcloud = FakeGcloud(X8_CONSOLE)
+        self.assertEqual(self.watch(gcloud), watch_serial.EXIT_FINISHED)
+        self.assertEqual(gcloud.commands[0][4:9], [self.VM, "--zone", defaults["zone"], "--project", defaults["project"]])
+        # Another VM, with no files: the lines are printed.
+        gcloud = FakeGcloud("", X8_CONSOLE)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = watch_serial.main(["--instance", "some-builder", "--zone", "us-central1-a", "--project", "elsewhere",
+                                      "--interval", "30", "--timeout", "45"],
+                                     runner=gcloud, sleep=lambda _seconds: None, clock=self.clock)
+        self.assertEqual((code, gcloud.options["timeout"]), (watch_serial.EXIT_FINISHED, 45))
+        self.assertEqual(gcloud.commands[1], ["gcloud", "compute", "instances", "describe", "some-builder", "--zone",
+                                              "us-central1-a", "--project", "elsewhere", "--format=value(status)"])
+        self.assertEqual(out.getvalue().splitlines()[0], "2026-12-01T06:17:00Z watching some-builder in us-central1-a "
+                         "of elsewhere from offset 0 until 2026-12-02T06:17:00Z, every 30 s")
+        self.assertEqual(len(out.getvalue().splitlines()), 1 + 1 + 25 + 1)
+        asked = len(gcloud.commands)
+        for arguments in (["--job", "X8"], ["--job", "x8 --zone=elsewhere"], ["--job", "x8", "--instance", "other"], [],
+                          ["--job", "x8", "--interval", "1"], ["--job", "x8", "--max-failed-reads", "0"],
+                          ["--job", "x8", "--start", "-200"], ["--job", "x8", "--max-hours", "0"],
+                          ["--job", "x8", "--deadline", "2026-12-01T19:30"], ["--job", "x8", "--deadline", "tonight"],
+                          ["--job", "x8", "--deadline", "2026-12-01T19:30:00Z", "--max-hours", "3"], ["--show"]):
+            with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as refused:
+                watch_serial.main(arguments, runner=gcloud)
+            self.assertEqual(refused.exception.code, 2)
+        self.assertEqual(len(gcloud.commands), asked)
+
+
 class QualificationTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -1053,7 +1875,7 @@ class ScriptTests(unittest.TestCase):
                 if script.name != "config.sh":
                     self.assertTrue(script.stat().st_mode & stat.S_IXUSR, script.name)
         for tool in ("chain_state.py", "run_stage.py", "builder_status.py", "qualification.py", "rehearse.py",
-                     "elevation_cache.py"):
+                     "elevation_cache.py", "watch_serial.py"):
             self.assertTrue((BUILDER / tool).stat().st_mode & stat.S_IXUSR, tool)
 
     @unittest.skipUnless(shutil.which("shellcheck") or os.environ.get("BICINO_REQUIRE_SHELLCHECK"),
@@ -1144,8 +1966,8 @@ class ScriptTests(unittest.TestCase):
                      "BICINO_PLANET_DATE=2026-11-16\n": 1,
                      "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=4e2\n": 1,
                      # Terrain: every source of the list, in its order, over opened tiles.
-                     "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\n": 0,
-                     "BICINO_PLANET_DATE=261116\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\n": 1,
+                     "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\n": 0,
+                     "BICINO_PLANET_DATE=261116\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\n": 1,
                      "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13\n": 1,
                      "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30\n": 1,
                      "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=nrcan-mrdem-30,usgs-3dep-13\n": 1,
@@ -1164,13 +1986,26 @@ class ScriptTests(unittest.TestCase):
             (Path(directory) / "builder.env").write_text(
                 "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13\n")
             wrong = self.source_config("bicino_validate_run", BICINO_SCRATCH=directory)
-            self.assertIn("elevation-sources.json holds usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020, not BICINO_TERRAIN=usgs-3dep-13",
+            self.assertIn("elevation-sources.json holds usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127, not BICINO_TERRAIN=usgs-3dep-13",
                           wrong.stderr)
             setup = (BUILDER / "setup.sh").read_text()
             self.assertLess(setup.index('(. "$builder/config.sh" && bicino_validate_run)'),
                             setup.index('sudo "$builder/install-chain.sh"'))
             for stage in sorted((BUILDER / "stages").glob("*.sh")):
                 self.assertIn("\nbicino_validate_run\n", stage.read_text(), stage.name)
+            # A source the list holds back is left out of the run: it names the others, and one that names
+            # the held source too never starts. The checked-in list holds none back since 2026-12-01.
+            held = json.loads((ROUTING / "elevation-sources.json").read_text())
+            held["terrain"][-1]["heldBack"] = "test"
+            (routing / "elevation-sources.json").unlink()
+            (routing / "elevation-sources.json").write_text(json.dumps(held))
+            others = ",".join(source["id"] for source in held["terrain"][:-1])
+            for named, expected in ((others, 0), (TERRAIN_IDS, 1)):
+                (Path(directory) / "builder.env").write_text(
+                    f"BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN={named}\n")
+                checked = self.source_config("bicino_validate_run", BICINO_SCRATCH=directory)
+                self.assertEqual(checked.returncode, expected, named + checked.stderr)
+            self.assertIn(f"elevation-sources.json holds {others}, not BICINO_TERRAIN={TERRAIN_IDS}", checked.stderr)
             # A list that cannot be read stops the run too.
             (routing / "elevation-sources.json").unlink()
             unread = self.source_config("bicino_validate_run", BICINO_SCRATCH=directory)
@@ -1378,17 +2213,17 @@ done
             self.assertFalse((root / "elevation-terrain").exists())
             # Hong Kong's tiles are kept in the bucket alone, so a run may not read every file from its origin.
             told, runs = self.run_elevation_stage(
-                root, "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\n"
+                root, "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\n"
                       "BICINO_TERRAIN_MIRROR_ENDPOINT=none\n")
             self.assertEqual((told.returncode, runs), (1, []))
-            self.assertIn("BICINO_TERRAIN_MIRROR_ENDPOINT=none cannot read cedd-hk-lidar-dtm-2020: their tiles are "
+            self.assertIn("BICINO_TERRAIN_MIRROR_ENDPOINT=none cannot read cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127: their tiles are "
                           "kept in the bucket alone", told.stderr)
             # A sample reads a stand-in for the bucket, which holds none of Berlin's files.
             (root / "bucket").mkdir()
             server, endpoint = rehearse.serve_bucket(root / "bucket", "bicino-routing-elevation")
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
-            hybrid, runs = self.run_elevation_stage(root, self.BERLIN + f"BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\n"
+            hybrid, runs = self.run_elevation_stage(root, self.BERLIN + f"BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\n"
                                                     f"BICINO_TERRAIN_MIRROR_ENDPOINT={endpoint}\n")
             self.assertEqual(hybrid.returncode, 0, hybrid.stdout + hybrid.stderr)
             self.assertIn("terrain source usgs-3dep-13: 955 cells", hybrid.stdout)
@@ -1396,8 +2231,7 @@ done
             self.assertIn("terrain source sonny-dtm-europe-1s-v25: 848 cells", hybrid.stdout)
             self.assertIn("terrain source linz-nz-lidar-1m-dem: 60 cells", hybrid.stdout)
             self.assertIn("terrain source cedd-hk-lidar-dtm-2020: 2 cells", hybrid.stdout)
-            # Japan's source is held back: checked, not read.
-            self.assertNotIn("gsi-japan-dem5a-dem10b-20261127", hybrid.stdout)
+            self.assertIn("terrain source gsi-japan-dem5a-dem10b-20261127: 122 cells", hybrid.stdout)
             self.assertIn(f"-v {root}/elevation-opened:/opened -v {root}/elevation-terrain:/terrain", runs[0])
             self.assertIn("/routing/build_elevation.py --raw /raw --out /out --opening-radius 400 "
                           "--terrain-sources /routing/elevation-sources.json --terrain /terrain --opened /opened "
@@ -1412,7 +2246,7 @@ done
                 unknown, runs = self.run_elevation_stage(
                     root, f"BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN={named}\n")
                 self.assertEqual((unknown.returncode, runs), (1, []), named)
-                self.assertIn(f"elevation-sources.json holds usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020, not BICINO_TERRAIN={named}",
+                self.assertIn(f"elevation-sources.json holds usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127, not BICINO_TERRAIN={named}",
                               unknown.stderr)
 
     def test_the_elevation_stage_fetches_terrain_files_from_their_bucket_copy_first(self):
@@ -1424,7 +2258,7 @@ done
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
             ran, runs = self.run_elevation_stage(
-                root, self.BERLIN + f"BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\nBICINO_TERRAIN_MIRROR_ENDPOINT={endpoint}\n")
+                root, self.BERLIN + f"BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\nBICINO_TERRAIN_MIRROR_ENDPOINT={endpoint}\n")
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             # Berlin's cells and the ring the blend reads, all Sonny's.
             self.assertIn("terrain files: 9 in the bucket copies, 0 here already, 9 to fetch", ran.stdout)
@@ -1437,7 +2271,7 @@ done
             stopped, runs = self.run_elevation_stage(
                 root, "BICINO_SAMPLE_CITY=Hong Kong\n"
                       "BICINO_SAMPLE_REGION_URL=https://download.geofabrik.de/asia/china/hong-kong-latest.osm.pbf\n"
-                      f"BICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\nBICINO_TERRAIN_MIRROR_ENDPOINT={endpoint}\n")
+                      f"BICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\nBICINO_TERRAIN_MIRROR_ENDPOINT={endpoint}\n")
             self.assertEqual((stopped.returncode, runs), (1, []), stopped.stdout + stopped.stderr)
             self.assertIn("2 kept terrain tiles were not fetched, and no build can read them from anywhere else: "
                           "N22E113.hgt.gz N22E114.hgt.gz", stopped.stderr)
@@ -1496,7 +2330,7 @@ done
         with tempfile.TemporaryDirectory() as directory:
             # Under a terrain source the opened tiles lie beside the hybrid, which is always built.
             root, endpoint = self.kept_tiles_scratch(directory)
-            ran, runs = self.run_elevation_stage(root, self.KEPT_ENV + "BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\n"
+            ran, runs = self.run_elevation_stage(root, self.KEPT_ENV + "BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\n"
                                                  f"BICINO_ELEVATION_CACHE_ENDPOINT={endpoint}\n")
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
             self.assertTrue((root / "elevation-opened" / "N52" / "N52E013.hgt.gz").exists())
@@ -1504,7 +2338,7 @@ done
             # What a restore for a run without the terrain source left beside elevation/ is not this run's.
             (root / "elevation.restoring" / "N52").mkdir(parents=True)
             (root / "elevation-opened.restoring").mkdir()
-            again, _ = self.run_elevation_stage(root, self.KEPT_ENV + "BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020\n"
+            again, _ = self.run_elevation_stage(root, self.KEPT_ENV + "BICINO_TERRAIN=usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127\n"
                                                 f"BICINO_ELEVATION_CACHE_ENDPOINT={endpoint}\n")
             self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
             self.assertFalse((root / "elevation.restoring").exists())

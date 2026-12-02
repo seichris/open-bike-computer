@@ -36,31 +36,93 @@ enum RideDiagnosticsHostTests {
         }
     }
 
-    static func oversizedAppSnapshotReportsCacheFull() async throws {
+    @MainActor
+    static func oversizedAppSnapshotKeepsRideAndQueuesBoard() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let recorder = RideDiagnosticsRecorder(rootURL: root)
         recorder.record(category: .lifecycle, event: "snapshot_limit")
         recorder.flush()
         let capture = try require(recorder.currentCaptureID)
-        let original = try await recorder.appEvidenceSnapshot(captureID: capture)
+        let original = try await recorder.appEvidenceSnapshot(captureID: capture).chunks
         let path = try require(original.keys.sorted().first)
         let data = try require(original[path])
         let directory = root.appendingPathComponent("app").appendingPathComponent(path).deletingLastPathComponent()
-        // Valid, original-capture chunks reach the request-count bound before
-        // the acquisition store or network can be entered.
+        let other = UUID().uuidString.lowercased()
+        let unrelated = Data(String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: capture.uuidString.lowercased(), with: other).utf8)
         for chunk in 1...257 {
-            try data.write(to: directory.appendingPathComponent(String(format: "events-%06d.jsonl", chunk)))
+            let file = directory.appendingPathComponent(String(format: "events-%06d.jsonl", chunk))
+            try (data + unrelated).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(Double(chunk))],
+                                                  ofItemAtPath: file.path)
         }
-        do {
-            _ = try await recorder.appEvidenceSnapshot(captureID: capture)
-            preconditionFailure("oversized app snapshot admitted")
-        } catch {
-            precondition((error as? DiagnosticsAcquisitionStore.Failure) == .storageFull)
-            precondition(DiagnosticsAcquisitionFailureReporting.code(for: error) == "cache_full")
+        let store = DiagnosticsAcquisitionStore(root: root.appendingPathComponent("cache"))
+        let request = DiagnosticsPostRideJournal.Request(id: UUID(), captureID: capture,
+                                                        deviceDigest: "0123456789abcdef")
+        let queued = try await DiagnosticsPostRideJournal.enqueue([request], store: store) {
+            try await recorder.appEvidenceSnapshot(captureID: $0)
         }
-        let retained = try Data(contentsOf: root.appendingPathComponent("app").appendingPathComponent(path))
-        precondition(retained == data, "snapshot refusal must preserve original recorder evidence")
+        precondition(queued.queued == 1 && queued.failures.isEmpty)
+        let job = try await store.load(request.id)
+        precondition(job.canResumeAutomatically(postRideEnabled: true) && job.appSnapshotOmittedChunks == 1)
+        let snapshot = try await store.exportSnapshot(acquisitionID: job.id)
+        precondition(snapshot.appChunks.count == 256 && snapshot.appChunks.values.allSatisfy { $0 == data })
+        precondition(snapshot.appChunks[path] == nil, "drop only the oldest projected chunk")
+        let retained = try Data(contentsOf: directory.appendingPathComponent("events-000001.jsonl"))
+        precondition(retained == data + unrelated, "collection must preserve the rolling recorder")
+        let newest = directory.appendingPathComponent("events-000257.jsonl")
+        try (data + unrelated + Data("{\"schema".utf8)).write(to: newest)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(257)],
+                                              ofItemAtPath: newest.path)
+        let clipped = try await recorder.appEvidenceSnapshot(captureID: capture)
+        precondition(clipped.omittedCaptureChunks == 2, "count the oldest file and the retained file with a clipped tail")
+    }
+
+    static func largeMixedFilesKeepAllRideEvents() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let recorder = RideDiagnosticsRecorder(rootURL: root)
+        recorder.flush()
+        let target = UUID()
+        let process = UUID().uuidString.lowercased()
+        let directory = root.appendingPathComponent("app").appendingPathComponent(process)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let other = UUID().uuidString.lowercased()
+        var expected: [String: Data] = [:]
+        for chunk in 0..<132 {
+            let firstSequence = chunk * 33
+            func row(_ capture: String, _ sequence: Int, _ padding: Int = 0) -> Data {
+                let fields = String(repeating: "x", count: padding)
+                return Data("{\"source\":\"ios\",\"processId\":\"\(process)\",\"captureId\":\"\(capture)\",\"sequence\":\(sequence),\"fields\":{\"note\":\"\(fields)\"}}\n".utf8)
+            }
+            let event = RideDiagnosticEvent(schema: 1, source: "ios", sequence: firstSequence,
+                level: .info, category: .workout, event: "state_changed",
+                wallTime: "2026-01-01T00:00:00.000Z", uptimeMs: firstSequence,
+                processId: process, captureId: target.uuidString.lowercased(), fields: ["state": "running"])
+            let own = try JSONEncoder().encode(event) + Data([10])
+            var body = own
+            for offset in 1...32 { body.append(row(other, firstSequence + offset, 7900)) }
+            let name = String(format: "events-%06d.jsonl", chunk + 1)
+            try body.write(to: directory.appendingPathComponent(name))
+            expected["\(process)/\(name)"] = own
+        }
+        let snapshot = try await recorder.appEvidenceSnapshot(captureID: target)
+        precondition(snapshot.chunks == expected && snapshot.omittedCaptureChunks == 0,
+                     "an oversized mixed ride must retain every matching record byte for byte")
+        let last = directory.appendingPathComponent("events-000132.jsonl")
+        try (Data(contentsOf: last) + Data("{\"schema".utf8)).write(to: last)
+        let failed = DiagnosticsAcquisitionManifest(schema: 2, id: UUID(), captureID: target,
+            deviceDigest: "0123456789abcdef", createdAt: Date(), updatedAt: Date(), phase: .partial,
+            expected: [], verified: [], failureCode: "cache_full")
+        let export = try await recorder.exportAcquisitionBundleAsync(manifests: [failed], deviceChunks: [:], appChunks: [:])
+        defer { try? FileManager.default.removeItem(at: export.url) }
+        let receipt = try require(export.manifests.first)
+        precondition(receipt.appSnapshotOmittedChunks == 1 && receipt.appEvidence?.count == expected.count)
+        for chunk in receipt.appEvidence ?? [] {
+            let body = try require(expected[chunk.path])
+            precondition(chunk.sha256 == SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined())
+        }
     }
 
     static func cacheAdmissionFailureIsRecorded() async throws {
@@ -72,7 +134,7 @@ enum RideDiagnosticsHostTests {
         let capture = try require(recorder.currentCaptureID)
         let store = DiagnosticsAcquisitionStore(root: root.appendingPathComponent("cache"), maximumEvidenceBytes: 1)
         let job = try await store.create(deviceDigest: "0123456789abcdef", captureID: capture)
-        let chunks = try await recorder.appEvidenceSnapshot(captureID: capture)
+        let chunks = try await recorder.appEvidenceSnapshot(captureID: capture).chunks
         do {
             try await store.retainAppEvidence(job.id, chunks: chunks)
             preconditionFailure("original app evidence should exceed this cache")
@@ -157,7 +219,7 @@ enum RideDiagnosticsHostTests {
         sourceRecorder.record(category: .ble, event: "retained_capture")
         sourceRecorder.flush()
         let originalCapture = try require(sourceRecorder.currentCaptureID)
-        var appEvidence = try await sourceRecorder.appEvidenceSnapshot(captureID: originalCapture)
+        var appEvidence = try await sourceRecorder.appEvidenceSnapshot(captureID: originalCapture).chunks
         precondition(!appEvidence.isEmpty)
         // Simulate a previous process ending mid-record. Cache/export must
         // preserve the raw tail and its degraded-coverage result, not discard it.
@@ -328,7 +390,7 @@ enum RideDiagnosticsHostTests {
         recorder.record(category: .ble, event: "before_deletion")
         recorder.flush()
         let oldCapture = try require(recorder.currentCaptureID)
-        let old = try await recorder.appEvidenceSnapshot(captureID: oldCapture)
+        let old = try await recorder.appEvidenceSnapshot(captureID: oldCapture).chunks
         let store = DiagnosticsAcquisitionStore(root: root.appendingPathComponent("v2"))
         let job = try await store.create(deviceDigest: "0123456789abcdef", captureID: oldCapture)
         try await store.retainAppEvidence(job.id, chunks: old)
@@ -339,7 +401,7 @@ enum RideDiagnosticsHostTests {
         }
         precondition(!recorder.recentEvents.contains { $0.event == "before_deletion" })
         let newCapture = try require(recorder.currentCaptureID)
-        let replacement = try await recorder.appEvidenceSnapshot(captureID: newCapture)
+        let replacement = try await recorder.appEvidenceSnapshot(captureID: newCapture).chunks
         precondition(Set(old.keys).isDisjoint(with: replacement.keys))
         // Even an independently retained pre-deletion snapshot cannot collide.
         let exported = try recorder.exportBundle(additionalAppChunks: old)
@@ -364,7 +426,7 @@ enum RideDiagnosticsHostTests {
         let legacy = DiagnosticsAcquisitionManifest(schema: 2, id: UUID(), captureID: capture,
             deviceDigest: "0123456789abcdef", createdAt: Date(), updatedAt: Date(), phase: .complete,
             indexData: Data(), expected: [item], verified: [item.key], failureCode: nil)
-        let archive = try await recorder.exportAcquisitionBundleAsync(manifests: [legacy], deviceChunks: [:], appChunks: [:])
+        let archive = try await recorder.exportAcquisitionBundleAsync(manifests: [legacy], deviceChunks: [:], appChunks: [:]).url
         defer { try? FileManager.default.removeItem(at: archive) }
         let bytes = try Data(contentsOf: archive)
         precondition(bytes.range(of: data) != nil && bytes.range(of: Data("legacy_original_app".utf8)) != nil,
@@ -611,7 +673,8 @@ enum RideDiagnosticsHostTests {
         try queueOverflowRetainsCriticalEvidenceAndReportsLoss()
         try routineCheckpointsAvoidHistoricalInventory()
         try storedZIPChecksumsMatchKnownVectors()
-        try await oversizedAppSnapshotReportsCacheFull()
+        try await oversizedAppSnapshotKeepsRideAndQueuesBoard()
+        try await largeMixedFilesKeepAllRideEvents()
         try await cacheAdmissionFailureIsRecorded()
         try await acquisitionSurvivesCaptureRetention()
         try occurrenceTimeSurvivesWriterDelay()
