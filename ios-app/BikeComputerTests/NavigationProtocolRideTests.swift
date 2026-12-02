@@ -6041,7 +6041,7 @@ extension NavigationProtocolTests {
                 assertEqual(sessionController.exitCount, 2, "cache failure still cleans up the entered session")
                 recorder.flush()
                 let capture = recorder.currentCaptureID!
-                let chunks = try await recorder.appEvidenceSnapshot(captureID: capture)
+                let chunks = try await recorder.appEvidenceSnapshot(captureID: capture).chunks
                 let records = chunks.values.flatMap { data in
                     data.split(separator: 10).compactMap {
                         try? JSONDecoder().decode(RideDiagnosticEvent.self, from: Data($0))
