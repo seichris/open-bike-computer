@@ -2961,6 +2961,8 @@ x8's gate report.
 | Stuttgart | `europe/germany/baden-wuerttemberg` (`2c210cf2e4cb`) | Germany r51477 | 2, -1.3%, 0.0%, 31% | 2, -1.3%, 0.0%, 31% | both; `use_hills` 1 of 1, climb saved 15 m, 6%+ share saved -3 points, as x8 | 25 min |
 | Tokyo, GSI held back as on x8 | `asia/japan/kanto` (`9de3759cd783`) | Japan r382313, listed since 2026-11-26 | 2, 0.0%, 0.0%, 3% | 2, 0.0%, 0.0%, 3% | graded both, ungraded Everyday; ungraded Road the same 4.174 km, 10.5 min against 10.4 | 11 min |
 | Shanghai | `asia/china/shanghai` (`da27a962971d`) | China r270056, listed since 2026-11-26 | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | all 4, to the metre | 3 min |
+| Berlin, `--as-of 261116` with minute changes | rewound from `berlin-261101` (`ba2acdbe18c3`) | Germany r51477 | 8, 0.0%, +0.3%, 0% | 8, 0.0%, +0.3%, 0% | all 8, to the metre | 17 min |
+| Tokyo, `--as-of 261116` with minute changes, GSI held back | rewound from `kanto-261101` (`eb1232b1f29e`) | Japan r382313 | 2, 0.0%, 0.0%, 3% | 2, 0.0%, 0.0%, 3% | both, in every field | 26 min |
 
 - **Every sample has x8's verdict, and all but Berlin's from the latest
   extract have its numbers.** Copenhagen, Paris, London, Munich and
@@ -3004,7 +3006,26 @@ x8's gate report.
   deletion, so a way deleted after the snapshot within that change is
   missing from the rewound map too; change 3490 deletes 60 ways. Both
   errors lie in the last change only, and Berlin's rewind, which met
-  neither, gave x8's routes to the metre. The rewind is not fixed yet.
+  neither, gave x8's routes to the metre. The rewind was fixed the same day
+  (see the next point).
+- **The rewind since then.** `--as-of` now takes the planet's moment from
+  the planet file's header: planet-261116 holds the map of
+  2026-11-16T01:00:05Z, not of midnight. It applies the daily changes that
+  end by that moment and fills the hours after the last one with
+  OpenStreetMap's minute changes, which carry every version and every
+  deletion with its own time. Geofabrik's daily changes and the planet end
+  exactly where a minute change ends (Berlin's change 4965 and Kanto's 3489
+  at minute 7374291, the planet at 7374505), so the two join without a gap.
+  The minute changes cover the world, and the result is trimmed to the
+  region's `.poly` with `osmium extract --strategy smart`, which gives
+  Berlin's extract of 2026-11-01 back object for object. Rewound so, Berlin
+  needed no node restored, and its sample through the whole chain gave x8's
+  row and all eight routes to the metre again; Kanto rewound with way
+  24942971 at its edit of 22:32Z on 11-15, and Tokyo rewound so, with x8's
+  recipe, gave x8's row and both routes in every field, where its sample
+  from the latest extract had been 0.1 minute off on the ungraded Road
+  route. The rows above made with the midnight cut met x8 because nothing
+  on Berlin's routes changed in that hour.
 - **Relations.** Each was checked on the OpenStreetMap API: its name and
   `admin_level` 2. The Netherlands' is the kingdom, r2323309; r47796 is the
   European part at `admin_level` 3.
