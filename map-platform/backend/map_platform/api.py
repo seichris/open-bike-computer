@@ -50,6 +50,7 @@ from .catalog import (
 )
 from .building_tasks import BuildingTaskStore
 from .building_operations import building_plan_alerts
+from .komoot import KomootError, KomootPartner, Publications, tour_link
 from .downloads import DownloadSigner, DownloadTokenError
 from .generation_profiles import (
     configured_deployment_channel,
@@ -176,6 +177,7 @@ def create_app(
     *,
     strava_transport: StravaTransport | None = None,
     strava_clock=time.time,
+    komoot_transport=None,
     app_attest_verifier: AppAttestationVerifying | None = None,
     route_elevation_transport: ElevationTransport | None = None,
     bicycle_routing_transport: ElevationTransport | None = None,
@@ -251,6 +253,10 @@ def create_app(
             os.environ.get("MAP_PLATFORM_ESTIMATE_MAX_REVISIONS_PER_JOB", "16")
         ),
     )
+    komoot_partner = KomootPartner(data_root, komoot_transport)
+    komoot_catalog = Publications(data_root)
+    komoot_start_limit = RateLimitPolicy("komoot-connect", 10, 3600)
+    komoot_limit = RateLimitPolicy("komoot-installation", 90, 60)
     strava_bridge = StravaDevelopmentBridge.from_environment(deployment_channel)
     strava_integration = StravaIntegrationService.from_environment(
         data_root=data_root,
@@ -526,6 +532,7 @@ def create_app(
         RequestBodyLimitMiddleware,
         max_body_bytes=max_request_body_bytes,
         body_limits={
+            ("POST", "/v1/integrations/komoot/routes/import"): 8192,
             ("POST", "/v1/route-elevation-profiles"): 1024 * 1024,
             ("POST", "/v1/bicycle-detours"): 16 * 1024,
             ("POST", "/v1/bicycle-routes"): 16 * 1024,
@@ -629,6 +636,7 @@ def create_app(
                 "/v1/installations",
                 "/v1/installations/app-attest/challenges",
             }
+            or path.startswith("/v1/integrations/komoot/")
             or path == "/v1/capabilities"
             or path == "/v1/integrations/strava/oauth/callback"
             or path == "/v1/source-regions"
@@ -1342,6 +1350,50 @@ def create_app(
             "appAttestKeyId": key_id,
         }
         return result
+
+    @app.exception_handler(KomootError)
+    async def komoot_error(request: Request, exc: KomootError):
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status,
+                            headers={"Cache-Control": "private, no-store"})
+
+    def komoot_caller(clientInstallationId: str, x_installation_token: str | None = Header(default=None)):
+        installation = verify_registered_installation(clientInstallationId, x_installation_token)
+        enforce_rate_limits((komoot_limit, installation))
+        return installation
+
+    @app.post("/v1/integrations/komoot/routes/import")
+    def import_komoot_route(payload: dict, installation: str = Depends(komoot_caller)):
+        route, token = tour_link(payload.get("link"))
+        gpx = komoot_catalog.find(route, token)
+        if gpx is None:
+            gpx = komoot_partner.download(installation, route, token)
+        return Response(gpx, media_type="application/gpx+xml", headers={
+            "Cache-Control": "private, no-store",
+            "Content-Disposition": f'attachment; filename="Komoot-{route}.gpx"',
+        })
+
+    @app.post("/v1/integrations/komoot/connection/start")
+    def start_komoot_connection(installation: str = Depends(komoot_caller)):
+        enforce_rate_limits((komoot_start_limit, installation))
+        return JSONResponse(komoot_partner.start(installation), headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/integrations/komoot/connection/poll")
+    def poll_komoot_connection(installation: str = Depends(komoot_caller)):
+        connected = komoot_partner.poll(installation)
+        return JSONResponse({"connected": connected}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/integrations/komoot/connection")
+    def komoot_connection(installation: str = Depends(komoot_caller)):
+        connected = False
+        if komoot_partner.cipher:
+            with komoot_partner.record(installation) as (state, _):
+                connected = "grant" in state
+        return JSONResponse({"connected": connected}, headers={"Cache-Control": "no-store"})
+
+    @app.delete("/v1/integrations/komoot/connection", status_code=204)
+    def remove_komoot_connection(installation: str = Depends(komoot_caller)):
+        komoot_partner.disconnect(installation)
+        return Response(status_code=204)
 
     def verify_strava_caller(
         request: Request, installation_id: str, installation_token: str | None

@@ -162,7 +162,7 @@ enum GPXRouteImporterV1 {
             throw GPXRouteImporterError.noUsableRoute
         }
 
-        let pointsWithNames = deduplicated(selected.points)
+        let pointsWithNames = try pointsForDevice(selected.points)
         let points = pointsWithNames.map(\.coordinate)
         let elevations = pointsWithNames.map(\.elevation)
         guard points.count <= NavigationRouteLimitsV1.production.maximumPoints
@@ -276,6 +276,40 @@ enum GPXRouteImporterV1 {
                 )
             ))
             startIndex = endIndex
+        }
+        return result
+    }
+
+    /// Keep every original vertex. Long straight GPX legs can exceed the device
+    /// window's signed 16-bit delta even on an ordinary road ride.
+    private static func pointsForDevice(_ points: [GPXPoint]) throws -> [GPXPoint] {
+        guard let first = points.first else { return [] }
+        let limit = NavigationRouteLimitsV1.production.maximumPoints
+        var result = [first]
+        var total = points.count
+        for (previous, next) in zip(points, points.dropFirst()) {
+            let a = previous.coordinate
+            let b = next.coordinate
+            if !NavigationGeometryV1.isRouteWindowDeltaEncodable(from: a, to: b) {
+                let dy = b.latitude - a.latitude
+                let dx = b.longitude - a.longitude
+                // The current device encoding cannot wrap across the antimeridian.
+                guard abs(dx) <= 180 else { throw GPXRouteImporterError.invalidRoute }
+                // Reserve a microdegree for rounding each inserted vertex.
+                let span = max(abs(dx), abs(dy)) * 1_000_000
+                let pieces = Int(ceil(span / Double(Int16.max - 1)))
+                total += pieces - 1
+                guard total <= limit else { throw GPXRouteImporterError.tooManyPoints }
+                for i in 1..<pieces {
+                    let fraction = Double(i) / Double(pieces)
+                    let coordinate = RouteCoordinateV1(
+                        latitude: a.latitude + dy * fraction,
+                        longitude: a.longitude + dx * fraction
+                    )
+                    result.append(GPXPoint(coordinate: coordinate, name: nil))
+                }
+            }
+            result.append(next)
         }
         return result
     }

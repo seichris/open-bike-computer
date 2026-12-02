@@ -739,6 +739,20 @@ enum RideSharedTests {
             "the longest usable track segment is selected without joining gaps"
         )
 
+        let longLeg = Data("""
+        <gpx><trk><trkseg>
+        <trkpt lat="25" lon="55"><ele>12</ele></trkpt>
+        <trkpt lat="25" lon="55.033909"><ele>16</ele></trkpt>
+        </trkseg></trk></gpx>
+        """.utf8)
+        let spaced = try GPXRouteImporterV1.importRoute(
+            data: longLeg, fallbackName: "Long straight.gpx", source: .local(createdAt: createdAt)
+        )
+        expect(spaced.archive.route.points.count == 3 &&
+               spaced.vertexElevations == [12, nil, 16] &&
+               spaced.archive.route.points.last?.longitude == 55.033909,
+               "GPX legs outside the signed device delta preserve endpoints and raw elevation alignment")
+
         expectThrows(
             GPXRouteImporterError.invalidCoordinate,
             "invalid GPX coordinates fail closed"
