@@ -350,7 +350,7 @@ public:
   bool recoverRenderWorkerIfNeeded() { return true; }
   void cancelNearbySearch() {}
   void pauseNearbySearchOnStorageOwner() { activeNearbyCursor.reset(); }
-  MapBlock *readMapBlockBinary(char *, size_t) {
+  MapBlock *readMapBlockBinary(const char *, size_t) {
     auto *block = new MapBlock();
     block->formatVersion = binaryFormatVersion;
     isMapFound = true;

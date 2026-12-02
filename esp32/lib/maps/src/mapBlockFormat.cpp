@@ -956,9 +956,35 @@ bool StreamValidator::finish() {
          (format_ == Format::Ascii && asciiState_ == AsciiState::Complete);
 }
 
-bool validate(const uint8_t *data, size_t size) {
+std::optional<ValidatedBlock> ValidatedBlock::parse(
+    const uint8_t *data, size_t size, bool (*cancelled)()) {
+  if (data == nullptr || size > kMaximumBlockBytes)
+    return std::nullopt;
   StreamValidator validator("block.fmb");
-  return validator.feed(data, size) && validator.finish();
+  constexpr size_t kCancellationChunkBytes = 1024;
+  const size_t chunkBytes = cancelled ? kCancellationChunkBytes : size;
+  size_t offset = 0;
+  while (offset < size) {
+    const size_t count = std::min(size - offset, chunkBytes);
+    if ((cancelled && cancelled()) || !validator.feed(data + offset, count))
+      return std::nullopt;
+    offset += count;
+  }
+  if (!validator.finish())
+    return std::nullopt;
+  return ValidatedBlock(data, validator.v3DirectoryStart_, validator.binaryPolylineCount_);
+}
+
+Section ValidatedBlock::section(SectionType type) const {
+  const uint8_t id = static_cast<uint8_t>(type);
+  if (version() < 3 || id == 0 || id > version())
+    return {};
+  const uint8_t *entry = data_ + directoryOffset_ + 8U + (id - 1U) * 16U;
+  return {littleEndian32(entry + 4), littleEndian32(entry + 8)};
+}
+
+bool validate(const uint8_t *data, size_t size) {
+  return ValidatedBlock::parse(data, size).has_value();
 }
 
 } // namespace map_block_format

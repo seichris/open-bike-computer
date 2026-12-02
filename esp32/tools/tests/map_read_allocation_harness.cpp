@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+#include "maps/src/mapBlockFormat.hpp"
 #include "maps/src/mapPoiBlock.hpp"
 
 static bool failNextAllocation=false, failFilename=false;
@@ -54,11 +55,20 @@ namespace map_byte_order {
 uint16_t readLe16(const uint8_t *p) { return p[0] | (p[1] << 8); }
 int16_t readLeI16(const uint8_t *p) { return static_cast<int16_t>(readLe16(p)); }
 }
-namespace map_label_block { bool decode(const uint8_t *,size_t,uint16_t,int &,std::string *) { return true; } }
-namespace map_contour_block { bool decode(const uint8_t *,size_t,int &,bool (*)()) { return true; } }
-namespace map_building_block { bool decode(const uint8_t *,size_t,int &,std::string *) { return true; } }
+// Validation and layer decoding are fault-injection boundaries in this harness.
+static unsigned binaryValidations = 0;
+namespace map_block_format {
+std::optional<ValidatedBlock> ValidatedBlock::parse(const uint8_t *data, size_t,
+                                                    bool (*)()) {
+  ++binaryValidations;
+  return ValidatedBlock(data, 0, 0);
+}
+}
+namespace map_label_block { bool decode(const map_block_format::ValidatedBlock &,uint16_t,int &,std::string *) { return true; } }
+namespace map_contour_block { bool decode(const map_block_format::ValidatedBlock &,int &,bool (*)()) { return true; } }
+namespace map_building_block { bool decode(const map_block_format::ValidatedBlock &,int &,std::string *) { return true; } }
 namespace map_poi_block {
-bool decode(const uint8_t *,size_t,Block &output,std::string *) {
+bool decode(const map_block_format::ValidatedBlock &,Block &output,std::string *) {
   ++poiCalls;
   if (throwPoi) throw std::bad_alloc();
   if (rejectPoi) return false;
@@ -66,7 +76,6 @@ bool decode(const uint8_t *,size_t,Block &output,std::string *) {
   return true;
 }
 }
-namespace map_block_format { constexpr size_t kMaximumBlockBytes=2*1024*1024; }
 namespace runtime_watchdog_diagnostics {
 enum class Role { MapRender }; enum class Phase { MapBlockIo,MapBlockParse };
 void notePhase(Role,Phase,unsigned) {}
@@ -99,9 +108,9 @@ public:
   unsigned idx=0;
   MapBlock *readMapBlock(String);
 #ifdef REAL_BINARY_READER
-  MapBlock *readMapBlockBinary(char *,size_t);
+  MapBlock *readMapBlockBinary(const char *,size_t);
 #else
-  MapBlock *readMapBlockBinary(char *,size_t) {
+  MapBlock *readMapBlockBinary(const char *,size_t) {
     if (failBinary) throw std::bad_alloc();
     return new MapBlock();
   }
@@ -133,6 +142,7 @@ int main(int argc,char **argv) {
     assert(rejectPoi || throwPoi || fault=="poi-success");
   }
   Maps::MapBlock *block=maps.readMapBlockBinary(bytes,sizeof(bytes));
+  assert(binaryValidations == 1);
   const bool success=fault=="poi-success";
   assert(maps.isMapFound==success);
   assert(block->formatVersion==(success ? 6:1));

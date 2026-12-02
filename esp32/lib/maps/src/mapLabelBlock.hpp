@@ -13,6 +13,8 @@ using MapLabelVector = std::vector<T, PsramAllocator<T>>;
 template <typename T> using MapLabelVector = std::vector<T>;
 #endif
 
+namespace map_block_format { class ValidatedBlock; }
+
 namespace map_label_block {
 
 struct GlyphPlacement {
@@ -66,9 +68,10 @@ struct Block {
                          uint8_t fontLanguageCount) const;
 };
 
-// Decodes the label extension after the complete block has passed the strict
-// map_block_format validator. v1/v2 are valid and produce an empty result.
+// Older valid FMB versions have no label section and produce an empty result.
 bool decode(const uint8_t *data, size_t size, uint16_t polylineCount,
+            Block &output, std::string *error = nullptr);
+bool decode(const map_block_format::ValidatedBlock &block, uint16_t polylineCount,
             Block &output, std::string *error = nullptr);
 
 } // namespace map_label_block

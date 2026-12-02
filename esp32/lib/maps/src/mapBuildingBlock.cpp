@@ -14,51 +14,10 @@ int16_t sle16(const uint8_t *bytes) {
   return static_cast<int16_t>(le16(bytes));
 }
 
-uint32_t le32(const uint8_t *bytes) {
-  return static_cast<uint32_t>(bytes[0]) |
-         (static_cast<uint32_t>(bytes[1]) << 8U) |
-         (static_cast<uint32_t>(bytes[2]) << 16U) |
-         (static_cast<uint32_t>(bytes[3]) << 24U);
-}
-
 bool fail(std::string *error, const char *message) {
   if (error != nullptr)
     *error = message;
   return false;
-}
-
-bool take(size_t amount, size_t size, size_t &offset) {
-  if (offset > size || amount > size - offset)
-    return false;
-  offset += amount;
-  return true;
-}
-
-bool baseEnd(const uint8_t *data, size_t size, size_t &offset) {
-  // FMB v5/v6 preserve the v4 base geometry and building section layout.
-  if (size < 6 || (data[3] != 4 && data[3] != 5 && data[3] != 6))
-    return false;
-  offset = 4;
-  const uint16_t polygonCount = le16(data + offset);
-  offset += 2;
-  for (uint16_t index = 0; index < polygonCount; ++index) {
-    if (!take(14, size, offset))
-      return false;
-    const uint16_t pointCount = le16(data + offset - 2);
-    if (!take(static_cast<size_t>(pointCount) * 4U, size, offset))
-      return false;
-  }
-  if (!take(2, size, offset))
-    return false;
-  const uint16_t polylineCount = le16(data + offset - 2);
-  for (uint16_t index = 0; index < polylineCount; ++index) {
-    if (!take(15, size, offset))
-      return false;
-    const uint16_t pointCount = le16(data + offset - 2);
-    if (!take(static_cast<size_t>(pointCount) * 4U, size, offset))
-      return false;
-  }
-  return true;
 }
 
 } // namespace
@@ -77,30 +36,25 @@ size_t Block::decodedBytes() const {
 
 bool decode(const uint8_t *data, size_t size, Block &output,
             std::string *error) {
+  const auto block = map_block_format::ValidatedBlock::parse(data, size);
+  if (block)
+    return decode(*block, output, error);
   output.clear();
   if (data == nullptr || size < 4 || data[0] != 'F' || data[1] != 'M' ||
       data[2] != 'B')
     return fail(error, "invalid FMB header");
-  if (data[3] < 4)
-    return map_block_format::validate(data, size)
-               ? true
-               : fail(error, "invalid legacy FMB block");
-  if ((data[3] != 4 && data[3] != 5 && data[3] != 6) || !map_block_format::validate(data, size))
-    return fail(error, "invalid FMB v4 block");
+  return fail(error, data[3] < 4 ? "invalid legacy FMB block" : "invalid FMB v4 block");
+}
 
-  size_t directoryOffset = 0;
-  if (!baseEnd(data, size, directoryOffset) || directoryOffset > size ||
-      size - directoryOffset <
-          8U + static_cast<size_t>(data[3]) * 16U)
-    return fail(error, "invalid building-aware FMB geometry boundary");
-  const size_t entry = directoryOffset + 8U + 3U * 16U;
-  if (data[entry] != 4)
-    return fail(error, "missing FMB v4 building section");
-  size_t cursor = le32(data + entry + 4);
-  const size_t length = le32(data + entry + 8);
-  if (cursor > size || length > size - cursor || length < 8)
-    return fail(error, "invalid FMB v4 building section range");
-  const size_t end = cursor + length;
+bool decode(const map_block_format::ValidatedBlock &block, Block &output,
+            std::string *error) {
+  output.clear();
+  const auto section = block.section(map_block_format::SectionType::Buildings);
+  if (section.length == 0)
+    return true;
+  const uint8_t *data = block.data();
+  size_t cursor = section.offset;
+  const size_t end = cursor + section.length;
   const uint16_t count = le16(data + cursor);
   cursor += 8;
   output.buildings.reserve(count);
