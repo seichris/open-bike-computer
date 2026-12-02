@@ -49,7 +49,8 @@ constexpr uint32_t screenTypeBit(ScreenType type) {
 constexpr uint32_t SUPPORTED_SCREEN_TYPES =
     screenTypeBit(ScreenType::Map) |
     screenTypeBit(ScreenType::Navigation) |
-    screenTypeBit(ScreenType::RideStats) |
+    screenTypeBit(ScreenType::RideStats) | screenTypeBit(ScreenType::Speed) |
+    screenTypeBit(ScreenType::PowerCadence) |
     screenTypeBit(ScreenType::MapNavigation) |
     screenTypeBit(ScreenType::BatteryStatus) |
     (world_radio_config::ENABLED ? screenTypeBit(ScreenType::WorldRadio) : 0) |
@@ -222,8 +223,7 @@ inline bool isValidUtf8Name(const char *value, std::size_t length) {
 
 inline bool isSupportedScreenType(ScreenType type) {
   const uint8_t raw = static_cast<uint8_t>(type);
-  // Nearby (7) is the highest raw type; Elevation (6) precedes it.
-  return raw <= static_cast<uint8_t>(ScreenType::Nearby) &&
+  return raw <= static_cast<uint8_t>(ScreenType::PowerCadence) &&
          (SUPPORTED_SCREEN_TYPES & (1UL << raw)) != 0;
 }
 
@@ -412,6 +412,8 @@ inline std::size_t payloadSize(ScreenType type) {
     return RIDE_STATS_PAYLOAD_BYTES;
   case ScreenType::Navigation:
   case ScreenType::BatteryStatus:
+  case ScreenType::PowerCadence:
+  case ScreenType::Speed:
   case ScreenType::WorldRadio:
   case ScreenType::Elevation:
     return EMPTY_PAYLOAD_BYTES;
@@ -460,6 +462,8 @@ inline bool encodePayload(Writer &writer, const ScreenInstance &instance) {
     return true;
   case ScreenType::Navigation:
   case ScreenType::BatteryStatus:
+  case ScreenType::PowerCadence:
+  case ScreenType::Speed:
   case ScreenType::WorldRadio:
   case ScreenType::Elevation:
     return writer.byte(PAYLOAD_VERSION);
@@ -673,6 +677,8 @@ inline DecodeResult decodeDocument(const uint8_t *input, std::size_t length,
     }
     case ScreenType::Navigation:
     case ScreenType::BatteryStatus:
+    case ScreenType::PowerCadence:
+    case ScreenType::Speed:
     case ScreenType::WorldRadio:
     case ScreenType::Elevation: {
       uint8_t version = 0;
@@ -896,7 +902,7 @@ inline ActivationDecode decodeActivationRequest(const uint8_t *data,
     return ActivationDecode::Malformed;
   for (uint8_t index = 0; index < typeCount; ++index) {
     const uint8_t rawType = data[ACTIVATION_HEADER_BYTES + index];
-    if (rawType > static_cast<uint8_t>(ScreenType::Nearby))
+    if (rawType > static_cast<uint8_t>(ScreenType::PowerCadence))
       return ActivationDecode::Malformed;
     request.types[index] = static_cast<ScreenType>(rawType);
   }

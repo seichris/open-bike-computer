@@ -69,6 +69,8 @@ int main() {
   static_assert(normalizedDefault(7, 0xFF) == 3);
   assert(nextEnabled(MAP, SUPPORTED_MASK) == NAV);
 #endif
+  static_assert(tileForDeviceScreen(8) == SPEED && tileForDeviceScreen(9) == POWER_CADENCE);
+  static_assert(!isEnabled(SPEED, 0xFF) && !isEnabled(POWER_CADENCE, 0xFF));
   static_assert(isMapBacked(MAP));
   static_assert(DEFAULT_MASK == 0x1F);
   static_assert(normalizedMask(0) == DEFAULT_MASK);

@@ -88,7 +88,7 @@ void assertResultPreservesState(Reducer &reducer, const uint8_t *bytes,
 int main() {
   {
     ride_telemetry_presenter::LegacyRideTelemetry staleGps{};
-    staleGps.speedKilometersPerHour = 36;
+    staleGps.speedTenthsKmh = 360;
     staleGps.gpsFresh = false;
     const auto model = ride_telemetry_presenter::makeViewModel({}, staleGps);
     assert(!model.speedTenthsKmh.available && model.stale);
@@ -165,6 +165,33 @@ int main() {
   assert(reducer.state().currentHeartRateZone.value == 4);
   assert(reducer.state().heartRateZoneCount.value == 5);
   assert(reducer.state().altitudeMeters.value == -12);
+  {
+    // Cadence belongs to the ride even while the power page is hidden.
+    Reducer samples(reducer.state());
+    uint8_t nextCore[sizeof(core)], nextExtended[sizeof(extended)];
+    std::memcpy(nextCore, core, sizeof(core));
+    std::memcpy(nextExtended, extended, sizeof(extended));
+    auto accept = [&](uint32_t seconds, uint16_t rpmTenths, SessionState state) {
+      nextCore[1] = static_cast<uint8_t>(state);
+      writeUInt32LE(nextCore, 4, seconds);
+      writeUInt16LE(nextExtended, 10, rpmTenths);
+      assert(samples.applyFrame(nextCore, sizeof(nextCore), 400, true) == ApplyResult::Applied);
+      assert(samples.applyFrame(nextExtended, sizeof(nextExtended), 401, true) == ApplyResult::Applied);
+    };
+    accept(3661, 876, SessionState::Running); // replay
+    accept(3662, 0, SessionState::Running);   // coasting counts
+    accept(3663, UINT16_MAX, SessionState::Running);
+    accept(3664, 900, SessionState::Paused);
+    assert(samples.state().cadenceSampleCount == 2);
+    const auto snapshot = workout_telemetry::makeSnapshot(samples.state(), 401);
+    assert(ride_telemetry_presenter::makeViewModel(snapshot, {}).averageCadenceTenthsRpm.value == 438);
+    assert(!snapshot.sensorsStale);
+    assert(samples.applyFrame(nextCore, sizeof(nextCore), 10401, true) == ApplyResult::Applied);
+    const auto expired = workout_telemetry::makeSnapshot(samples.state(), 10401);
+    assert(!expired.stale && expired.sensorsStale);
+    samples.reset();
+    assert(!ride_telemetry_presenter::makeViewModel({samples.state()}, {}).averageCadenceTenthsRpm.available);
+  }
   uint8_t unavailableWallOrigin[sizeof(origin)];
   std::memcpy(unavailableWallOrigin, origin, sizeof(origin));
   unavailableWallOrigin[4] = unavailableWallOrigin[5] =
@@ -388,7 +415,7 @@ int main() {
   assert(!workout_telemetry::isStale(reducer.state(), 18999));
 
   const ride_telemetry_presenter::LegacyRideTelemetry legacy{
-      27, 88, 8000, 3723, true, 1500};
+      270, 88, 8000, 3723, true, 1500};
   auto pausedModel = ride_telemetry_presenter::makeViewModel(
       workout_telemetry::makeSnapshot(reducer.state(), 9001), legacy);
   assert(pausedModel.usesWorkout);

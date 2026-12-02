@@ -144,7 +144,7 @@ static void testScreenActivationFrames() {
   assert(decoded.requestID == 0x01020304);
   assert(decodeActivationRequest(malformed, 13, decoded) ==
          ActivationDecode::Malformed);
-  malformed[11] = static_cast<uint8_t>(ScreenType::Nearby) + 1;
+  malformed[11] = static_cast<uint8_t>(ScreenType::PowerCadence) + 1;
   assert(decodeActivationRequest(malformed, 12, decoded) ==
          ActivationDecode::Malformed);
   malformed[11] = static_cast<uint8_t>(ScreenType::Nearby);
@@ -320,7 +320,7 @@ static void testStoredNearbyScreens() {
   assert(unknown[instanceOffset(unknown, 1) + 4] ==
          static_cast<uint8_t>(ScreenType::Nearby));
   unknown[instanceOffset(unknown, 1) + 4] =
-      static_cast<uint8_t>(ScreenType::Nearby) + 1;
+      static_cast<uint8_t>(ScreenType::PowerCadence) + 1;
   resealDocument(unknown, size);
   assert(decodeDocument(unknown.data(), size, decoded, true, &normalized) ==
          DecodeResult::Unsupported);

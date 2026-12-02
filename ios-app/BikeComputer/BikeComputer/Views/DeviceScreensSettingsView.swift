@@ -190,6 +190,8 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         case .batteryStatus: return "battery.100percent"
         case .worldRadio: return "radio"
         case .elevation: return "mountain.2"
+        case .speed: return "speedometer"
+        case .powerCadence: return "bolt.circle"
         case .nearby: return "mappin.and.ellipse"
         }
     }

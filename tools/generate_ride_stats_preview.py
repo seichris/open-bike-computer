@@ -103,6 +103,10 @@ add_executable(test_epaper_workout "{ROOT}/tools/tests/test_epaper_workout_rende
 target_compile_definitions(test_epaper_workout PRIVATE WAVESHARE_EPAPER_397=1)
 target_include_directories(test_epaper_workout PRIVATE "{GUI}" "{build}")
 target_link_libraries(test_epaper_workout PRIVATE lvgl m)
+add_executable(test_ride_gauges "{ROOT}/tools/tests/test_ride_gauge_rendering.cpp"
+ "{GUI}/rideGaugeScr.cpp" "{GUI}/rideValueFont56.c" "{GUI}/rideValueFont64.c" "{GUI}/rideSpeedFont84.c")
+target_include_directories(test_ride_gauges PRIVATE "{GUI}")
+target_link_libraries(test_ride_gauges PRIVATE lvgl m)
 '''
     (build / 'CMakeLists.txt').write_text(cmake)
     subprocess.run(['cmake', '-S', str(build), '-B', str(build / 'out'),
@@ -110,6 +114,7 @@ target_link_libraries(test_epaper_workout PRIVATE lvgl m)
     subprocess.run(['cmake', '--build', str(build / 'out'), '-j', '4'], check=True)
     subprocess.run([str(build / 'out/test_epaper_workout')], check=True)
     if not epaper_only:
+        subprocess.run([str(build / 'out/test_ride_gauges')], check=True)
         subprocess.run([str(build / 'out/emit_preview'), str(output)], check=True)
 
 
