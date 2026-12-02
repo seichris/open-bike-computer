@@ -207,7 +207,9 @@ public:
       saturatingIncrement(counters_.sourceConflict);
 
     if (pendingTransition_ != Transition::None) {
-      if (pendingEvidenceContradicted(evidence)) {
+      const bool pauseResumeDisabled = !settings.autoPauseEnabled &&
+                                      pendingTransition_ != Transition::Start;
+      if (pauseResumeDisabled || pendingEvidenceContradicted(evidence)) {
         pendingTransition_ = Transition::None;
         pendingCancellation_ = true;
         clearCandidateLatches();
@@ -225,7 +227,7 @@ public:
     case ConfirmedLifecycle::Running:
       return evaluatePause(nowMs, evidence, settings);
     case ConfirmedLifecycle::AutomaticallyPaused:
-      return evaluateResume(nowMs, evidence);
+      return evaluateResume(nowMs, evidence, settings);
     case ConfirmedLifecycle::ManuallyPaused:
     case ConfirmedLifecycle::Finished:
       clearCandidateLatches();
@@ -330,15 +332,15 @@ private:
     case Transition::Start:
       return hasConfirmedStoppedEvidence(evidence);
     case Transition::Pause:
-      return hasConfirmedMovingEvidence(evidence) ||
-             (pendingUsedWatchSpeedAndImu_ &&
+      return pauseMotionVeto(evidence) ||
+             (pendingPauseUsedWatchSpeedAndImu_ &&
               (evidence.imuMoving ||
                (evidence.watchSpeedFresh && !evidence.watchSpeedStopped)));
     case Transition::Resume:
+      if (pauseMotionVeto(evidence))
+        return false;
       return hasConfirmedStoppedEvidence(evidence) ||
-             (pendingUsedWatchSpeedAndImu_ &&
-              !hasConfirmedMovingEvidence(evidence) &&
-              mayUseWatchSpeedWithImu(evidence) && evidence.watchSpeedFresh &&
+             (mayUseWatchSpeedWithImu(evidence) && evidence.watchSpeedFresh &&
               evidence.watchSpeedStopped && evidence.imuStopped);
     case Transition::None:
       return false;
@@ -355,6 +357,20 @@ private:
 
   static bool mayUseWatchSpeedWithImu(const Normalized &evidence) {
     return !evidence.wheelKnown && !evidence.gpsKnown;
+  }
+
+  // Use the same movement veto before emission and while the Watch confirms.
+  static bool pauseMotionVeto(const Normalized &evidence) {
+    if ((evidence.wheelKnown && !evidence.wheelStopped) ||
+        (evidence.cadenceKnown && !evidence.cadenceStopped) ||
+        (evidence.gpsResumeMoving && evidence.imuMoving))
+      return true;
+    if (!evidence.watchSpeedFresh || evidence.watchSpeedStopped)
+      return false;
+    // A stopped wheel can outweigh uncertain Watch speed alone. Two
+    // independent moving sources can also expose a wheel stuck at zero.
+    return evidence.watchGpsKnown || !evidence.wheelStopped ||
+           (evidence.watchSpeedMoving && evidence.imuMoving);
   }
 
   static bool hasConfirmedStoppedEvidence(const Normalized &evidence) {
@@ -639,10 +655,7 @@ private:
 
   Decision evaluateStart(uint32_t nowMs, const Normalized &evidence,
                          const Settings &settings) {
-    pauseLatch_.reset();
-    resumeLatch_.reset();
-    watchPauseLatch_.reset();
-    watchResumeLatch_.reset();
+    clearCandidateLatches();
     if (settings.startMode == StartMode::Off || !suppressionElapsed(nowMs) ||
         !startSuppressionElapsed(nowMs, evidence)) {
       if (settings.startMode != StartMode::Off &&
@@ -717,7 +730,7 @@ private:
       return {};
     }
     clearResumeLatches();
-    if (evidence.directConflict || hasConfirmedMovingEvidence(evidence)) {
+    if (pauseMotionVeto(evidence)) {
       clearPauseLatches();
       return {};
     }
@@ -746,24 +759,16 @@ private:
     // or unavailable. A slow or moving Watch sample resets this span.
     const bool watchSpeedImuReady = watchSpeedImuPauseLatch_.update(
         mayUseWatchSpeedWithImu(evidence) && evidence.imuStopped &&
-            (!evidence.cadenceKnown || evidence.cadenceStopped) &&
             evidence.watchSpeedCandidateAvailable,
         evidence.watchSpeedStopped, evidence.watchGpsSampleEpoch,
         evidence.watchGpsSampleSequence, evidence.watchGpsCapturedAtMs,
-        profile_.watchSpeedImuPauseMs, profile_.watchGpsMaximumSampleGapMs);
+        profile_.watchSpeedImuPauseMs, profile_.watchGpsMaximumSampleGapMs,
+        nowMs);
     if (watchSpeedImuReady && evidence.watchSpeedFresh) {
       return emit(Transition::Pause, nowMs,
                   evidence.mask | EvidenceWatchGpsStopped,
                   evidence.sourceHealthMask,
                   watchSpeedImuPauseLatch_.beganAtMs(), true);
-    }
-
-    if (evidence.watchGpsKnown && !evidence.watchGpsStopped) {
-      // Fresh Watch GPS between the stopped and moving thresholds outranks
-      // the fallback sources: a slow crawl is not a stop.
-      pauseLatch_.reset();
-      pausePath_ = PausePath::None;
-      return {};
     }
 
     // The fallback sources keep accumulating beside a Watch feed that is
@@ -776,18 +781,14 @@ private:
         pauseLatch_.reset();
         pausePath_ = PausePath::Direct;
       }
-      condition = evidence.wheelStopped &&
-                  (!evidence.cadenceKnown || evidence.cadenceStopped);
+      condition = evidence.wheelStopped;
       requiredMs = profile_.sensorPauseMs;
     } else if (evidence.gpsKnown && evidence.imuKnown) {
       if (pausePath_ != PausePath::GpsImu) {
         pauseLatch_.reset();
         pausePath_ = PausePath::GpsImu;
       }
-      // Even an inaccurate Watch position can carry evidence of a crawl.
-      // Let that speed veto a GPS-based pause, never a confirmed wheel stop.
-      condition = evidence.gpsStopped && evidence.imuStopped &&
-                  (!evidence.watchSpeedFresh || evidence.watchSpeedStopped);
+      condition = evidence.gpsStopped && evidence.imuStopped;
       requiredMs = profile_.gpsImuPauseMs;
     } else {
       pauseLatch_.reset();
@@ -813,9 +814,10 @@ private:
     return {};
   }
 
-  Decision evaluateResume(uint32_t nowMs, const Normalized &evidence) {
+  Decision evaluateResume(uint32_t nowMs, const Normalized &evidence,
+                          const Settings &settings) {
     clearPauseLatches();
-    if (!suppressionElapsed(nowMs)) {
+    if (!settings.autoPauseEnabled || !suppressionElapsed(nowMs)) {
       clearResumeLatches();
       return {};
     }
@@ -833,10 +835,15 @@ private:
             evidence.watchSpeedCandidateAvailable,
         evidence.watchSpeedMoving, evidence.watchGpsSampleEpoch,
         evidence.watchGpsSampleSequence, evidence.watchGpsCapturedAtMs,
-        profile_.watchSpeedImuResumeMs, profile_.watchGpsMaximumSampleGapMs);
+        profile_.watchSpeedImuResumeMs, profile_.watchGpsMaximumSampleGapMs,
+        nowMs);
     const bool gpsPath = !evidence.watchGpsKnown && !evidence.wheelKnown &&
                          !evidence.cadenceMoving &&
                          evidence.gpsResumeMoving && evidence.imuMoving;
+    if (directPath != resumeUsesDirectSensor_) {
+      resumeLatch_.reset();
+      resumeUsesDirectSensor_ = directPath;
+    }
     const uint32_t requiredMs =
         directPath ? profile_.sensorResumeMs : profile_.gpsImuResumeMs;
     const bool fallbackReady = resumeLatch_.update(
@@ -846,7 +853,7 @@ private:
       return emit(Transition::Resume, nowMs,
                   evidence.mask | EvidenceWatchGpsMoving,
                   evidence.sourceHealthMask,
-                  watchSpeedImuResumeLatch_.beganAtMs(), true);
+                  watchSpeedImuResumeLatch_.beganAtMs());
     }
     if (!watchReady && !fallbackReady) {
       if (watchResumeLatch_.active() || watchSpeedImuResumeLatch_.active() ||
@@ -872,9 +879,9 @@ private:
   Decision emit(Transition transition, uint32_t nowMs, uint16_t evidenceMask,
                 uint16_t sourceHealthMask,
                 uint32_t candidateBeganAtMs,
-                bool usedWatchSpeedAndImu = false) {
+                bool pauseUsedWatchSpeedAndImu = false) {
     pendingTransition_ = transition;
-    pendingUsedWatchSpeedAndImu_ = usedWatchSpeedAndImu;
+    pendingPauseUsedWatchSpeedAndImu_ = pauseUsedWatchSpeedAndImu;
     detectorStatus_ = {DetectorPhase::AwaitingConfirmation, 100};
     if (++nextSequence_ == 0)
       ++nextSequence_;
@@ -937,6 +944,7 @@ private:
 
   void clearResumeLatches() {
     resumeLatch_.reset();
+    resumeUsesDirectSensor_ = false;
     watchResumeLatch_.reset();
     watchSpeedImuResumeLatch_.reset();
   }
@@ -949,12 +957,13 @@ private:
   SampleSpanLatch watchSpeedImuPauseLatch_;
   PausePath pausePath_ = PausePath::None;
   DurationLatch resumeLatch_;
+  bool resumeUsesDirectSensor_ = false;
   SampleSpanLatch watchResumeLatch_;
   SampleSpanLatch watchSpeedImuResumeLatch_;
   bool lifecycleInitialized_ = false;
   ConfirmedLifecycle lastLifecycle_ = ConfirmedLifecycle::Idle;
   Transition pendingTransition_ = Transition::None;
-  bool pendingUsedWatchSpeedAndImu_ = false;
+  bool pendingPauseUsedWatchSpeedAndImu_ = false;
   bool pendingCancellation_ = false;
   uint32_t nextSequence_ = 0;
   bool suppressionActive_ = false;

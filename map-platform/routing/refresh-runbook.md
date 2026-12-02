@@ -5,6 +5,26 @@ Maps Cycling. The iPhone still tries MapKit for each request. Follow the
 [build procedure](README.md) for the commands and use this runbook to reproduce
 the infrastructure, transfer, and deployment that passed qualification.
 
+## When to refresh
+
+Since the 2026-12-01 build the terrain recipe is frozen: the sources, the
+400 m opening, the crossings stage and the lists of known defects change
+only through reviewed pull requests, and a merged change waits for the next
+refresh. A finding from a terrain scan or from a ride goes on the list in
+[elevation sources](elevation-sources.md) or into an issue, not into a build
+of its own. Seven planet builds in eight days ended with a build that
+cleared seven roads at one spot; the review of 2026-12-01 counted about 13
+hours from a fix to production for each.
+
+Refresh about once a month, from the newest OpenStreetMap planet snapshot,
+with whatever has been merged since the last build. Every build up to
+2026-12-01 used planet-261116, so the next refresh is also the first that
+brings newer roads. A refresh costs about ten hours of builder time and two
+hours of transfer, so the owner starts it.
+
+Build out of turn only for a fault riders meet: routes that go wrong in a
+city, or a wall stored on a road people ride.
+
 ## Build on an ephemeral VM
 
 A planet build runs from the scripts in [builder/](builder/README.md): one
@@ -2836,16 +2856,10 @@ lists each `bicino-planet-*` unit as it starts, finishes or fails.
 - **Credits:** the [development lock](../deploy/compose.development.yaml)
   names the graph's seven sources, so answers carry twelve credit lines.
 
-Roll development back by moving the alias:
-
-```sh
-net=msvncw7r45jfrz8dbvh0yp7p
-docker network disconnect "$net" bicino-valhalla-dev-acceptance
-docker network connect --alias bicino-valhalla-dev-acceptance "$net" bicino-valhalla-dev-h400-261127
-```
-
-and set the development lock's sources back to
-`usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021`.
+Until 2026-12-01 development could go back to `4e8a22e5…` by moving the
+alias to `bicino-valhalla-dev-h400-261127`. That sidecar and its archive were
+deleted that day (see
+[Development since 2026-12-01](#development-since-2026-12-01)).
 
 #### Production since 2026-11-30
 
@@ -2886,13 +2900,111 @@ and set the development lock's sources back to
   `bicino.valhalla` provider and twelve credit lines. Unauthenticated route
   and detour requests get 401. Valhalla uses 458 MiB of its 2 GiB.
 
-Roll production back by restoring the `4e8a22e5…` bind in the
-[production lock](../deploy/compose.yaml) and setting its
-`MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES` to
-`usgs-3dep-13,nrcan-mrdem-30,copernicus-glo30-public-2021,copernicus-glo90-2021`
-in the same PR (the lock test checks both against
-[releases/2026-11-27.json](releases/2026-11-27.json)). That archive stays in
-the production root and development keeps its sidecar running, detached.
+Until 2026-12-01 production could go back to `4e8a22e5…` and its four
+sources ([releases/2026-11-27.json](releases/2026-11-27.json)). That archive
+was deleted that day, and this graph went when production moved to the next
+(see [Production since 2026-12-01](#production-since-2026-12-01)).
+
+### Planet build of 2026-12-01
+
+The 2026-11-30 graph built again with one change, the tools commit:
+`9eb8aff1` has the [known defects](elevation-sources.md) of Sonny's tile
+N28W017 ([#974](https://github.com/seichris/open-bike-computer/pull/974)),
+which stored 68% on Tenerife's TF-28. Job `x8-261116` (planet 261116, opening
+radius 400 m, kept tiles of `elevation-cache-2026-11-26.json`, the same five
+terrain models) ran on 2026-12-01 in 9 hours 20 minutes:
+
+- **Gate met.** The 28 cities of the 2026-11-30 gate have the same rows, and
+  the new report-only sample Valle San Lorenzo keeps every ungraded route.
+  Qualification 17/17, 4/4, 281/298 and 5/5 on both archives.
+- **Graded archive** `060311aa1cb73b1296c2ab336c232192e342a44ffee4a1c1124dd11bb5780c5c`,
+  107,642,808,320 bytes, the size of the 2026-11-30 archive. The ungraded
+  archive was not kept.
+- **Elevation:** the log reads `N28W017: dropped 210 posts of Sonny's tile
+  in known defects and filled 210 from the posts around`. The crossings
+  stage graded one piece fewer from its ends (585,374).
+- **Terrain scan:** 126 public-road ways with a false step (x7: 133).
+  Matched by where the dip lies, the seven that went are all at the defect
+  (the TF-28 twice, Camino la Fuente twice, Calle Chindia, Calle Virtud and
+  Callejón el Almendro) and no new one appears. Five of Sonny's ways still
+  store 40% or more (x7: nine): Route de Galamus, Via Re, the C-13,
+  Carretera a Ciudad Real and Giebelstraße.
+- **Stored slopes at the defect,** read from both graphs with `/locate`
+  (the steepest slope an edge stores):
+
+  | Road | 2026-11-30 | 2026-12-01 |
+  |---|---|---|
+  | TF-28, its two ways | 68% and 68% | 12% and 8% |
+  | Calle Chindia | 60% | 10% |
+  | Camino Luciano (a service road) | 60% | 15% |
+  | Calle Virtud | 52% | 14% |
+  | Callejón el Almendro | 24% | 15% |
+
+- **Times:** elevation 1 h 25 min, crossings 2 h 58 min, the ungraded build
+  4 h 12 min, the graded build 4 h 27 min, the terrain scan 29 min. Scratch
+  peaked at 1,220 GB and memory at 174 GB.
+
+The chain was watched from the builder's serial console for the whole run.
+The watcher ran as a child of the assistant session, stopped when that
+session restarted and had to be started again from its offset; the build
+itself was never touched.
+
+#### Development since 2026-12-01
+
+- **Room.** The server holds one graph and little more, and nobody uses the
+  feature yet, so Chris decided on 2026-12-01 that no earlier graph is kept.
+  `4e8a22e5…` (both roots), the GCC archive `a1911ad2…` and their two
+  detached sidecars were deleted before the transfer; free space went from
+  45 GB to 154 GB.
+- **A reboot.** The server restarted for maintenance at 15:35:49Z, as the
+  chain finished (a one-off `coolify-maintenance-reboot-20261201` timer set
+  for another project). The map API was unreachable for about six minutes,
+  in development and production. The development sidecar had restart policy
+  `no`, so Docker did not bring it back; it was running again from
+  15:41:40Z because something outside Docker started it.
+- **Transfer:** `stage_graph.py --compress-transfer` installed
+  `/var/lib/bicino-valhalla/graphs/060311aa…/` after its checksum in 1 hour
+  41 minutes (the copy took 79 minutes, about 22 MB/s). The builder was
+  deleted with `teardown.sh --delete` and its keys removed.
+- **Sidecar:** a second development Valhalla on the archive passed smoke
+  17/17, cross-border 4/4 and the profile probe with no failures, and the
+  development API's own route service routed all 28 legs and the three
+  detours through it. The switch at 17:30:17Z gave it the name and alias
+  `bicino-valhalla-dev-acceptance`, now with restart policy
+  `unless-stopped`. The same checks passed again through the live alias
+  (the 140 km Munich–Salzburg Road leg 8.3 s cold, 3.7 s warm). Valhalla
+  uses about 1 GiB of its 2 GiB.
+
+Development has no graph to roll back to.
+
+#### Production since 2026-12-01
+
+- **No phone replay.** The app and the API are unchanged, and the graph
+  differs from the one the three replays passed on by 210 posts of one tile
+  on Tenerife. Development's detour answers for Dubai, Amsterdam and Buenos
+  Aires were ready through the API.
+- **Staging.** The archive was hard-linked into the production root (same
+  inode as development's copy, 2 links, mode 0444, manifest copied). A
+  temporary Valhalla on that exact path passed smoke 17/17 and cross-border
+  4/4.
+- **Switch.** [#984](https://github.com/seichris/open-bike-computer/pull/984)
+  (merge `4485c75b`) moved the Valhalla bind to `060311aa…` and added
+  [releases/2026-12-01.json](releases/2026-12-01.json), the graph's
+  manifest. The elevation sources are the same seven. Coolify ran the
+  deployment from 17:41:00Z to 17:46:17Z, and the new Valhalla was healthy
+  at 17:46:41Z, after about a minute and a half without routing.
+- **Checks on production.** The live sidecar mounts the archive read-only
+  and passed smoke 17/17, cross-border 4/4 and the profile probes (no
+  failures). Inside the API container, `api_check.py` passed 31 of 31 (28
+  legs and 3 detours; the 140 km Munich–Salzburg Road leg took 6.0 s).
+  Route and detour requests without attestation get 401. Valhalla uses
+  453 MiB of its 2 GiB.
+- **Cleanup.** The 2026-11-30 archive and its detached sidecar were deleted
+  at 17:48Z; 229 GB are free.
+
+Production has no graph to roll back to either: `060311aa…` is the only
+archive on the server. If it fails there is nothing to revert to: the way
+back is a new build, about 13 hours.
 
 ### GSI against opened Copernicus alone
 
@@ -3068,12 +3180,20 @@ python3 stage_graph.py --root "$root" --manifest "$manifest" \
 
 ## Rollback and cleanup
 
-Keep the immediate previous verified graph and the original GCC archive on the
-VPS. Roll back by restoring the previous digest path in the production Compose
-lock and redeploying through Coolify. For an incident, Coolify can redeploy the
-last known-good release immediately, followed by the Git revert so the
-declared and running states agree. After fallback to GCC, verify Dubai still
-routes and Buenos Aires returns the expected no-route response.
+While the feature has no users, the VPS keeps only the graph it serves
+(Chris, 2026-12-01): the disk holds one planet archive and the transfer of
+the next, not two archives and a transfer. So delete the previous graph and
+its sidecar once production serves the new one, and expect no rollback
+between refreshes. When riders depend on the routes, keep the immediate
+previous verified graph again, which needs about 110 GB more disk. With a
+previous graph on the VPS, roll back by restoring its digest path in the
+production Compose lock and redeploying through Coolify. In that
+case only, Coolify can redeploy the last known-good release at once for an
+incident, followed by the Git revert so the declared and running states
+agree. While only one graph is kept, do neither: the release before the
+current one mounts an archive that is gone, so redeploying it starts Valhalla
+without a graph and lengthens the outage. The recovery is then a new build.
+The GCC archive was deleted on 2026-12-01, so there is no fallback to it.
 
 After the verified archive and development server probes pass on Coolify,
 delete the dedicated Compute Engine instance and confirm the auto-deleting
@@ -3089,4 +3209,4 @@ build can [restore them](builder/README.md#kept-elevation-tiles); tiles of
 another method are not kept. Revoke and
 remove the one-time transfer keys and remove
 transfer segments and unused development sample archives from the VPS. Keep
-the active graph, rollback archives, release manifest, and small test records.
+the active graph, the release manifest, and small test records.

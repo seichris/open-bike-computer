@@ -51,10 +51,10 @@ services:
       # Whole planet graded with elevation (USGS 3DEP, NRCan MRDEM-30, Sonny's
       # LiDAR DTMs of Europe, LINZ and CEDD over Copernicus opened at 400 m),
       # built from OSM planet-261116 with stream crossings graded
-      # (map-platform/routing/releases/2026-11-30.json). The API credits its
+      # (map-platform/routing/releases/2026-12-01.json). The API credits its
       # elevation sources through MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES.
       - type: bind
-        source: /var/lib/bicino-valhalla-production/graphs/045cb3e4d0c1eedec459b07ec3a0b8d86cdb244457c85e398629256c79e4730a
+        source: /var/lib/bicino-valhalla-production/graphs/060311aa1cb73b1296c2ab336c232192e342a44ffee4a1c1124dd11bb5780c5c
         target: /graph
         read_only: true
         bind:

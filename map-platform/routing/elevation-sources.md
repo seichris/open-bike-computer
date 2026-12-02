@@ -161,6 +161,10 @@ as the third source of the list after 3DEP and MRDEM-30.
     graded sample stores 2 to 5% on the TF-28 over the slot (x7: 68%), 12%
     at most on its real climb south of it, 2% on Camino la Fuente (60%) and
     16% on Calle Chindia (60%).
+  - The planet build of 2026-12-01 serves the fix: its graph stores 12% at
+    most on the TF-28 and 10% on Calle Chindia, and its terrain scan lists
+    no false step at the slot (see the
+    [runbook](refresh-runbook.md#planet-build-of-2026-12-01)).
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a

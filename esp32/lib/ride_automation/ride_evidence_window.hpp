@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace ride_automation {
 
@@ -175,13 +176,14 @@ class SampleSpanLatch {
 public:
   bool update(bool known, bool condition, uint16_t epoch, uint32_t sequence,
               uint32_t capturedAtMs, uint32_t requiredMs,
-              uint32_t maximumGapMs) {
+              uint32_t maximumGapMs,
+              std::optional<uint32_t> corroboratedAtMs = std::nullopt) {
     if (!known || !condition || epoch == 0 || sequence == 0) {
       reset();
       return false;
     }
     if (!active_ || epoch != epoch_) {
-      begin(epoch, sequence, capturedAtMs);
+      begin(epoch, sequence, capturedAtMs, corroboratedAtMs.value_or(capturedAtMs));
       return requiredMs == 0;
     }
 
@@ -195,7 +197,7 @@ public:
 
     const uint32_t gapMs = elapsedMs(capturedAtMs, lastCapturedAtMs_);
     if (gapMs > maximumGapMs || gapMs >= 0x80000000UL) {
-      begin(epoch, sequence, capturedAtMs);
+      begin(epoch, sequence, capturedAtMs, corroboratedAtMs.value_or(capturedAtMs));
       return requiredMs == 0;
     }
     lastSequence_ = sequence;
@@ -217,16 +219,20 @@ public:
   bool active() const { return active_; }
   uint32_t beganAtMs() const { return beganAtMs_; }
   uint32_t spanMs() const {
-    return active_ ? elapsedMs(lastCapturedAtMs_, beganAtMs_) : 0;
+    // A delayed Watch fix can predate the first corroborating board tick.
+    // Only distinct captures after both sources joined count toward the span.
+    const uint32_t span = elapsedMs(lastCapturedAtMs_, beganAtMs_);
+    return active_ && span < 0x80000000UL ? span : 0;
   }
   uint32_t largestGapMs() const { return largestGapMs_; }
 
 private:
-  void begin(uint16_t epoch, uint32_t sequence, uint32_t capturedAtMs) {
+  void begin(uint16_t epoch, uint32_t sequence, uint32_t capturedAtMs,
+             uint32_t beganAtMs) {
     active_ = true;
     epoch_ = epoch;
     lastSequence_ = sequence;
-    beganAtMs_ = capturedAtMs;
+    beganAtMs_ = beganAtMs;
     lastCapturedAtMs_ = capturedAtMs;
     largestGapMs_ = 0;
   }

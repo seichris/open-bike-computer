@@ -73,6 +73,13 @@ RideEvidenceObservation watchGps(float metersPerSecond, uint32_t nowMs,
   return observation;
 }
 
+RideEvidenceObservation watchSpeedWithImu(float speed, float motion,
+                                         uint32_t t, uint32_t sequence) {
+  auto observation = watchGps(speed, t, sequence, 30.0F);
+  observation.imuMotionScore = metric(motion, t);
+  return observation;
+}
+
 Decision runSeconds(RideAutomationPolicy &policy, uint32_t startMs,
                     uint8_t seconds, ConfirmedLifecycle lifecycle,
                     const Settings &settings, float wheelSpeed) {
@@ -609,12 +616,131 @@ void testWheelBesideWatchGps() {
   assert(decision.candidateBeganAtMs == 5'000);
 }
 
+void testPauseMovementVeto() {
+  const Settings settings;
+  const auto running = ConfirmedLifecycle::Running;
+  RideAutomationPolicy rolling, turningCranks, stuckWheel, quietStoppedWheel;
+  for (uint32_t t = 0; t <= 10'000; t += 1'000) {
+    auto stopped = watchGps(0.0F, t, t / 1'000 + 1);
+    stopped.wheelSpeedMetersPerSecond = metric(1.0F, t);
+    assert(!rolling.update(t, stopped, running, settings));
+    stopped.wheelSpeedMetersPerSecond = {};
+    stopped.cadenceRpm = metric(10.0F, t);
+    assert(!turningCranks.update(t, stopped, running, settings));
+
+    auto moving = watchSpeedWithImu(4.0F, 0.8F, t, t / 1'000 + 1);
+    moving.wheelSpeedMetersPerSecond = metric(0.0F, t);
+    assert(!stuckWheel.update(t, moving, running, settings));
+    moving.imuMotionScore = metric(0.1F, t);
+    const auto decision = quietStoppedWheel.update(t, moving, running, settings);
+    assert((decision.transition == Transition::Pause) == (t == 5'000));
+    assert(!quietStoppedWheel.takePendingCancellation());
+  }
+}
+
+void testMovementReversesPendingTransitions() {
+  const Settings settings;
+  const auto running = ConfirmedLifecycle::Running;
+  const auto paused = ConfirmedLifecycle::AutomaticallyPaused;
+  RideAutomationPolicy goodPause, gpsPause, weakPause, goodResume;
+  for (uint32_t t = 0; t <= 10'000; t += 1'000) {
+    const auto seq = t / 1'000 + 1;
+    if (t <= 5'000) {
+      const auto request = goodPause.update(t, watchGps(0.1F, t, seq), running, settings);
+      assert((request.transition == Transition::Pause) == (t == 5'000));
+    }
+    if (t <= 2'000) {
+      const auto request = goodResume.update(t, watchGps(4.0F, t, seq), paused, settings);
+      assert((request.transition == Transition::Resume) == (t == 2'000));
+    }
+    const auto alternate = gpsImu(0.1F, 0.1F, 0.0F, t, true);
+    const auto request = gpsPause.update(t, alternate, running, settings);
+    assert((request.transition == Transition::Pause) == (t == 10'000));
+    const auto weakRequest = weakPause.update(
+        t, watchSpeedWithImu(0.1F, 0.1F, t, seq), running, settings);
+    assert((weakRequest.transition == Transition::Pause) == (t == 10'000));
+  }
+  const auto crawl = watchGps(1.1F, 6'000, 7, 30.0F);
+  assert(!goodPause.update(6'000, crawl, running, settings));
+  assert(goodPause.takePendingCancellation());
+  const auto movingWatch = watchGps(4.0F, 11'000, 12, 30.0F);
+  assert(!gpsPause.update(11'000, withWatchGps(gpsImu(0.1F, 0.1F, 0, 11'000, true),
+                                              movingWatch), running, settings));
+  assert(gpsPause.takePendingCancellation());
+  assert(!weakPause.update(11'000, cadence(10.0F, 11'000), running, settings));
+  assert(weakPause.takePendingCancellation());
+  auto rolling = watchGps(0.1F, 3'000, 4);
+  rolling.wheelSpeedMetersPerSecond = metric(1.0F, 3'000);
+  assert(!goodResume.update(3'000, rolling, paused, settings));
+  assert(!goodResume.takePendingCancellation());
+  assert(!goodResume.update(4'000, watchSpeedWithImu(0.1F, 0.1F, 4'000, 5),
+                            paused, settings));
+  assert(goodResume.takePendingCancellation());
+}
+
+void testCorroborationTiming(uint32_t startMs) {
+  const Settings settings;
+  for (const auto state : {ConfirmedLifecycle::Running, ConfirmedLifecycle::AutomaticallyPaused}) {
+    const bool stopping = state == ConfirmedLifecycle::Running;
+    const uint32_t required = stopping ? 10'000 : 4'000;
+    RideAutomationPolicy policy;
+    for (uint32_t elapsed = 0; elapsed <= required + 1'000; elapsed += 1'000) {
+      const uint32_t now = startMs + elapsed;
+      // The first confirming bike tick sees a three-second-old Watch fix.
+      // Subsequent fresh fixes catch up without exceeding the sample gap.
+      const uint32_t age = elapsed == 0 ? 3'000 : elapsed == 1'000 ? 1'000 : 0;
+      auto observation = watchGps(stopping ? 0.1F : 4.0F, now - age,
+                                  elapsed / 1'000 + 1, 30.0F);
+      observation.imuMotionScore = metric(stopping ? 0.1F : 0.8F, now);
+      const auto decision = policy.update(now, observation, state, settings);
+      assert(static_cast<bool>(decision) == (elapsed == required));
+      if (decision) {
+        assert(decision.transition == (stopping ? Transition::Pause : Transition::Resume));
+        assert(decision.candidateBeganAtMs == startMs);
+      }
+    }
+  }
+}
+
+void testResumeSourceSwitchAndDisable() {
+  const Settings enabled;
+  Settings disabled = enabled;
+  disabled.autoPauseEnabled = false;
+  const auto paused = ConfirmedLifecycle::AutomaticallyPaused;
+  const auto running = ConfirmedLifecycle::Running;
+  RideAutomationPolicy toWheel, toGps, pauseOff, resumeOff;
+  for (uint32_t t = 0; t <= 7'000; t += 1'000) {
+    const auto gps = gpsImu(4.0F, 0.8F, 0, t);
+    const auto direct = wheel(4.0F, t);
+    const auto wheelRequest = toWheel.update(t, t < 2'000 ? gps : direct, paused, enabled);
+    assert((wheelRequest.transition == Transition::Resume) == (t == 4'000));
+    const auto gpsRequest = toGps.update(t, t < 2'000 ? direct : gps, paused, enabled);
+    assert((gpsRequest.transition == Transition::Resume) == (t == 6'000));
+    const auto stop = watchGps(0.1F, t, t / 1'000 + 1);
+    const auto pauseRequest = pauseOff.update(t, stop, running, t <= 5'000 ? enabled : disabled);
+    assert((pauseRequest.transition == Transition::Pause) == (t == 5'000));
+    assert(pauseOff.takePendingCancellation() == (t == 6'000));
+    const auto resumeRequest = resumeOff.update(t, direct, paused, t < 3'000 ? enabled : disabled);
+    assert((resumeRequest.transition == Transition::Resume) == (t == 2'000));
+    assert(resumeOff.takePendingCancellation() == (t == 3'000));
+  }
+  assert(!resumeOff.update(8'000, wheel(4.0F, 8'000), paused, enabled));
+  assert(!resumeOff.update(9'000, wheel(4.0F, 9'000), paused, enabled));
+  assert(resumeOff.update(10'000, wheel(4.0F, 10'000), paused, enabled).transition ==
+         Transition::Resume);
+}
+
 } // namespace
 
 int main() {
   testOutstandingDecisionTracker();
   testWatchGpsDeliveryTolerance();
   testWheelBesideWatchGps();
+  testPauseMovementVeto();
+  testMovementReversesPendingTransitions();
+  testCorroborationTiming(5'000);
+  testCorroborationTiming(UINT32_MAX - 1'500);
+  testResumeSourceSwitchAndDisable();
   assert(!ride_automation_runtime::decisionTransportExpired(30'999, 1'000));
   assert(ride_automation_runtime::decisionTransportExpired(31'000, 1'000));
   assert(ride_automation_runtime::decisionTransportExpired(29'999, UINT32_MAX));
@@ -716,7 +842,7 @@ int main() {
                               ConfirmedLifecycle::Idle, ask);
   assert(decision.transition == Transition::Start);
   assert(decision.sequence != 0);
-  assert(decision.profileVersion == 5);
+  assert(decision.profileVersion == 6);
   assert(sensorAsk.detectorStatus().phase ==
          DetectorPhase::AwaitingConfirmation);
   assert(sensorAsk.detectorStatus().progressPercent == 100);
@@ -1089,12 +1215,6 @@ int main() {
         ConfirmedLifecycle::Running, ask));
   }
 
-  const auto watchSpeedWithImu = [](float speed, float motion, uint32_t t,
-                                    uint32_t sequence) {
-    auto observation = watchGps(speed, t, sequence, 30.0F);
-    observation.imuMotionScore = metric(motion, t);
-    return observation;
-  };
   RideAutomationPolicy watchSpeedImuPause;
   for (uint32_t tick = 0; tick < 10; ++tick) {
     assert(!watchSpeedImuPause.update(
@@ -1464,7 +1584,7 @@ int main() {
   const int length = formatTraceJsonLine(trace, json, sizeof(json));
   assert(length > 0 && static_cast<std::size_t>(length) < sizeof(json));
   assert(std::strstr(json, "\"schema\":4") != nullptr);
-  assert(std::strstr(json, "\"profile\":5") != nullptr);
+  assert(std::strstr(json, "\"profile\":6") != nullptr);
   assert(std::strstr(json, "\"watch_gps_sequence\":null") != nullptr);
   assert(std::strstr(json, "\"gps_horizontal_uncertainty_m\"") !=
          nullptr);
@@ -1474,6 +1594,14 @@ int main() {
   assert(std::strstr(json, "\"source_health_mask\":1") != nullptr);
   assert(std::strstr(json, "latitude") == nullptr);
   assert(std::strstr(json, "accelerometer") == nullptr);
+  trace.evidenceMask = EvidenceImuStopped;
+  trace.decision = Decision{Transition::Pause, 10, EvidenceWatchGpsStopped | EvidenceImuStopped,
+                            SourceHealthImuFresh, 6, 0, 10'000};
+  assert(formatTraceJsonLine(trace, json, sizeof(json)) > 0);
+  assert(std::strstr(json, "\"evidence_mask\":2176,") != nullptr);
+  trace.decision = {};
+  assert(formatTraceJsonLine(trace, json, sizeof(json)) > 0);
+  assert(std::strstr(json, "\"evidence_mask\":128,") != nullptr);
   char tooSmall[8];
   assert(formatTraceJsonLine(trace, tooSmall, sizeof(tooSmall)) == -1);
 

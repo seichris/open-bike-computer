@@ -16,7 +16,7 @@ from typing import Any, Iterable
 
 SCHEMA_VERSION = 4
 SUPPORTED_SCHEMA_VERSIONS = {1, 2, 3, 4}
-SUPPORTED_PROFILES_BY_SCHEMA = {1: {1}, 2: {2}, 3: {3}, 4: {4, 5}}
+SUPPORTED_PROFILES_BY_SCHEMA = {1: {1}, 2: {2}, 3: {3}, 4: {4, 5, 6}}
 FORBIDDEN_KEYS = {
     "latitude",
     "longitude",
