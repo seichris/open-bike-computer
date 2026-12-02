@@ -241,6 +241,12 @@ the bridge flag. The record and `fixed-sites.json.gz` are copied to
 The stage needs about 150 GB of scratch beyond the planet's: the filtered
 planet, the extracts (deleted before the split) and the rewritten planet.
 
+A city sample that no terrain source covers, such as Buenos Aires, Dubai,
+Singapore or Shanghai, has terrain tiles whose `cells.txt` lists no cell.
+The stage then finds no crossing and hands the sample's roads on unchanged,
+with a record that says `0 terrain cells`, and the terrain scan scans no
+cell. A planet whose list is empty fails both stages.
+
 On 2026-11-28 Pittsburgh ran through the chain with all six terrain sources
 at 400 m. Its 12 terrain cells made 4 blocks; the city lies on the block
 edge at 80 degrees west, so two blocks found its sites (270 and 227), and
@@ -720,7 +726,13 @@ region's daily changes up to the first one that ends after the snapshot,
 cuts the history at the snapshot and restores from the OpenStreetMap API
 the nodes the cut loses. Geofabrik keeps the monthly extracts of the last
 three months, so an older snapshot cannot be rewound, and a snapshot whose
-next daily change is not out yet stops the stage.
+next daily change is not out yet stops the stage. The last change, which
+ends after the snapshot, holds only each object's last version of its day
+and writes a deletion without its time: an object edited both before and
+after the snapshot that day keeps its older version, and a way deleted
+after the snapshot that day is left out. On 2026-12-02 that stopped Tokyo's
+rewind on a way that still named a node deleted before the snapshot (see
+[Every gate city as a sample](../refresh-history.md#every-gate-city-as-a-sample)).
 `export/evidence/input/sample.json` records the monthly file, the changes,
 the restored nodes and the rewound file; the result names the snapshot as
 `planetDate`. The boundaries fetched from the API for `adminWays` and

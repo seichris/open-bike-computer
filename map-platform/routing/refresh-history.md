@@ -2959,12 +2959,52 @@ x8's gate report.
 | Berlin, map of 2026-11-16 | rewound from `berlin-261101` (`6f997c73a445`) | Germany r51477 | 8, 0.0%, +0.3%, 0% | 8, 0.0%, +0.3%, 0% | all 8, to the metre | 8 min |
 | Berlin, `rehearse.sh --as-of 261116` | rewound from `berlin-261101` (`0b08447798c7`) | Germany r51477 | 8, 0.0%, +0.3%, 0% | 8, 0.0%, +0.3%, 0% | all 8, to the metre | 11 min |
 | Stuttgart | `europe/germany/baden-wuerttemberg` (`2c210cf2e4cb`) | Germany r51477 | 2, -1.3%, 0.0%, 31% | 2, -1.3%, 0.0%, 31% | both; `use_hills` 1 of 1, climb saved 15 m, 6%+ share saved -3 points, as x8 | 25 min |
+| Tokyo, GSI held back as on x8 | `asia/japan/kanto` (`9de3759cd783`) | Japan r382313, listed since 2026-11-26 | 2, 0.0%, 0.0%, 3% | 2, 0.0%, 0.0%, 3% | graded both, ungraded Everyday; ungraded Road the same 4.174 km, 10.5 min against 10.4 | 11 min |
+| Shanghai | `asia/china/shanghai` (`da27a962971d`) | China r270056, listed since 2026-11-26 | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | all 4, to the metre | 3 min |
 
 - **Every sample has x8's verdict, and all but Berlin's from the latest
   extract have its numbers.** Copenhagen, Paris, London, Munich and
   Stuttgart give every route to the metre. Stuttgart's first run was stopped
   during its download when other sessions filled the Mac's disk; it ran
   again later that day, from the same extract of 2026-12-01 as the others.
+- **Tokyo needs x8's recipe to be held against x8.** x8 graded Japan from
+  opened Copernicus alone, because GSI's tiles were held back from
+  2026-11-29 to 2026-12-01, and the chain now takes only the six-source
+  list. Tokyo therefore ran from a scratch copy of the tools with GSI's
+  entry held back again (`heldBack`) and the other five sources in
+  `--terrain`. Its row is x8's: both graded routes and the ungraded
+  Everyday route are x8's to the metre, and the ungraded Road route is the
+  same 4.174 km, 0.1 minute slower, which a map edit made after the
+  snapshot would explain; the run as of the snapshot stopped (below). With the six
+  sources a Tokyo sample gives the next build's row instead: on 2026-11-27
+  the longer route was 1.4% longer graded (see
+  [Regional terrain models](elevation-sources.md)).
+- **A sample under no terrain source could not run the hybrid chain.** That
+  Tokyo run first stopped in the crossings stage. No terrain source covers
+  its cells, so the terrain tiles' `cells.txt` lists none, and the
+  crossings stage, `crossing_stage.py` and the terrain scan each refused
+  such tiles. With the six sources Buenos Aires, Dubai, Singapore and
+  Shanghai lie under no terrain source either, so none of the four could
+  have rehearsed the hybrid chain since the crossings stage was added on
+  2026-11-28. A sample whose list is empty now runs through: the crossings
+  stage finds no crossing and hands the roads on unchanged, and the scan
+  scans no cell. A planet whose list is empty still fails both stages.
+  Shanghai then ran with the six sources, found 0 terrain cells and gave
+  x8's four routes to the metre.
+- **`--as-of` stopped on Kanto.** `rehearse.sh --city Tokyo --as-of 261116`
+  stopped in the download stage: "node 3815617521 was deleted at
+  2026-11-16T00:00:00Z, yet a way of the map then names it". A Geofabrik
+  daily change holds only each object's last version of its day. Way
+  24942971, the Fukaya-Higashimatsuyama Line in Saitama, was edited at
+  22:32Z on 11-15, which removed that node and deleted it, and again at
+  07:05Z on 11-16. Change 3490, the first to end after the snapshot,
+  carries only the second edit, so the cut at the snapshot keeps the way's
+  version of 2020, which still names the node. A change also writes a
+  deleted object with its last version and timestamp, not the time of the
+  deletion, so a way deleted after the snapshot within that change is
+  missing from the rewound map too; change 3490 deletes 60 ways. Both
+  errors lie in the last change only, and Berlin's rewind, which met
+  neither, gave x8's routes to the metre. The rewind is not fixed yet.
 - **Relations.** Each was checked on the OpenStreetMap API: its name and
   `admin_level` 2. The Netherlands' is the kingdom, r2323309; r47796 is the
   European part at `admin_level` 3.
@@ -3012,4 +3052,6 @@ x8's gate report.
 
 The runs' result files, logs and gate reports, x8's gate report, the
 route-by-route comparison and the rewind script are in the sessions' notes
-folder on Chris's Mac under `gate-city-samples-20261202/`.
+folder on Chris's Mac under `gate-city-samples-20261202/`; Tokyo's, the
+stopped `--as-of` run's with its change 3490, and Shanghai's under
+`gate-city-samples-tokyo-20261202/`.
