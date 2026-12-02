@@ -260,8 +260,9 @@ normally preserve complete source chunks. When matching chunks exceed 32 MiB or
 256 files, the collector copies complete JSONL records for the ride capture,
 preserving their original sequences and bytes. If those records still exceed
 the limit, it keeps the newest whole filtered chunks. The acquisition receipt
-reports the number of omitted capture chunks in `appSnapshotOmittedChunks`,
-including zero when every attributable record fits. Process sequence gaps can
+reports the number of source chunks omitted wholly or in part in `appSnapshotOmittedChunks`.
+A clipped final record with unknown capture identity counts as a partial omission,
+and zero means all matching records fit without a clipped tail. Process sequence gaps can
 include records belonging to other captures. Board collection proceeds with
 its usual authenticated inventory. All outstanding immutable firmware inventories are
 reserved before body download. A supported cutoff can contain 32 MiB firmware

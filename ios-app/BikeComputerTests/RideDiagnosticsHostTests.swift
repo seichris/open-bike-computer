@@ -71,7 +71,12 @@ enum RideDiagnosticsHostTests {
         precondition(snapshot.appChunks[path] == nil, "drop only the oldest projected chunk")
         let retained = try Data(contentsOf: directory.appendingPathComponent("events-000001.jsonl"))
         precondition(retained == data + unrelated, "collection must preserve the rolling recorder")
-
+        let newest = directory.appendingPathComponent("events-000257.jsonl")
+        try (data + unrelated + Data("{\"schema".utf8)).write(to: newest)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(257)],
+                                              ofItemAtPath: newest.path)
+        let clipped = try await recorder.appEvidenceSnapshot(captureID: capture)
+        precondition(clipped.omittedCaptureChunks == 2, "count the oldest file and the retained file with a clipped tail")
     }
 
     static func largeMixedFilesKeepAllRideEvents() async throws {
@@ -91,7 +96,11 @@ enum RideDiagnosticsHostTests {
                 let fields = String(repeating: "x", count: padding)
                 return Data("{\"source\":\"ios\",\"processId\":\"\(process)\",\"captureId\":\"\(capture)\",\"sequence\":\(sequence),\"fields\":{\"note\":\"\(fields)\"}}\n".utf8)
             }
-            let own = row(target.uuidString.lowercased(), firstSequence)
+            let event = RideDiagnosticEvent(schema: 1, source: "ios", sequence: firstSequence,
+                level: .info, category: .workout, event: "state_changed",
+                wallTime: "2026-01-01T00:00:00.000Z", uptimeMs: firstSequence,
+                processId: process, captureId: target.uuidString.lowercased(), fields: ["state": "running"])
+            let own = try JSONEncoder().encode(event) + Data([10])
             var body = own
             for offset in 1...32 { body.append(row(other, firstSequence + offset, 7900)) }
             let name = String(format: "events-%06d.jsonl", chunk + 1)
@@ -101,6 +110,19 @@ enum RideDiagnosticsHostTests {
         let snapshot = try await recorder.appEvidenceSnapshot(captureID: target)
         precondition(snapshot.chunks == expected && snapshot.omittedCaptureChunks == 0,
                      "an oversized mixed ride must retain every matching record byte for byte")
+        let last = directory.appendingPathComponent("events-000132.jsonl")
+        try (Data(contentsOf: last) + Data("{\"schema".utf8)).write(to: last)
+        let failed = DiagnosticsAcquisitionManifest(schema: 2, id: UUID(), captureID: target,
+            deviceDigest: "0123456789abcdef", createdAt: Date(), updatedAt: Date(), phase: .partial,
+            expected: [], verified: [], failureCode: "cache_full")
+        let export = try await recorder.exportAcquisitionBundleAsync(manifests: [failed], deviceChunks: [:], appChunks: [:])
+        defer { try? FileManager.default.removeItem(at: export.url) }
+        let receipt = try require(export.manifests.first)
+        precondition(receipt.appSnapshotOmittedChunks == 1 && receipt.appEvidence?.count == expected.count)
+        for chunk in receipt.appEvidence ?? [] {
+            let body = try require(expected[chunk.path])
+            precondition(chunk.sha256 == SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined())
+        }
     }
 
     static func cacheAdmissionFailureIsRecorded() async throws {
@@ -404,7 +426,7 @@ enum RideDiagnosticsHostTests {
         let legacy = DiagnosticsAcquisitionManifest(schema: 2, id: UUID(), captureID: capture,
             deviceDigest: "0123456789abcdef", createdAt: Date(), updatedAt: Date(), phase: .complete,
             indexData: Data(), expected: [item], verified: [item.key], failureCode: nil)
-        let archive = try await recorder.exportAcquisitionBundleAsync(manifests: [legacy], deviceChunks: [:], appChunks: [:])
+        let archive = try await recorder.exportAcquisitionBundleAsync(manifests: [legacy], deviceChunks: [:], appChunks: [:]).url
         defer { try? FileManager.default.removeItem(at: archive) }
         let bytes = try Data(contentsOf: archive)
         precondition(bytes.range(of: data) != nil && bytes.range(of: Data("legacy_original_app".utf8)) != nil,

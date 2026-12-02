@@ -1424,13 +1424,14 @@ final class RideDiagnosticsRecorder:
                         guard !source.isEmpty, source.count <= Self.chunkLimit else {
                             throw RideDiagnosticsError.unavailable("Invalid app evidence chunk size.")
                         }
-                        let data = scopeToRide ? try Self.captureRecords(in: source, capture: capture) : source
+                        let (data, omittedTail) = scopeToRide ? try Self.captureRecords(in: source, capture: capture) : (source, false)
                         guard !data.isEmpty else { continue }
                         if result.chunks.count == 256 || data.count > remaining {
                             result.omittedCaptureChunks = (result.omittedCaptureChunks ?? 0) + 1
                             remaining = 0
                             continue
                         }
+                        if omittedTail { result.omittedCaptureChunks = (result.omittedCaptureChunks ?? 0) + 1 }
                         result.chunks[path] = data
                         remaining -= data.count
                     }
@@ -1440,13 +1441,13 @@ final class RideDiagnosticsRecorder:
         }
     }
 
-    nonisolated private static func captureRecords(in data: Data, capture: String) throws -> Data {
+    nonisolated private static func captureRecords(in data: Data, capture: String) throws -> (Data, Bool) {
         var result = Data()
         for line in data.split(separator: 10, omittingEmptySubsequences: false) {
             if line.isEmpty && line.startIndex == data.endIndex { continue }
             guard let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
                 // A clipped last row has no reliable capture identity.
-                if line.endIndex == data.endIndex && data.last != 10 { break }
+                if line.endIndex == data.endIndex && data.last != 10 { return (result, true) }
                 throw DiagnosticsAcquisitionStore.Failure.invalidManifest
             }
             if (event["captureId"] as? String)?.lowercased() == capture {
@@ -1454,7 +1455,7 @@ final class RideDiagnosticsRecorder:
                 if line.endIndex < data.endIndex { result.append(10) }
             }
         }
-        return result
+        return (result, false)
     }
 
     func exportBundle(additionalDeviceChunks: [String: Data] = [:], additionalAppChunks: [String: Data] = [:], acquisitionOnly: Bool = false) throws -> URL {
@@ -1465,10 +1466,12 @@ final class RideDiagnosticsRecorder:
     /// Old manifests predate cache ownership. Recover only their referenced
     /// bytes and original capture from ordinary retention, never unrelated rides.
     func exportAcquisitionBundleAsync(manifests: [DiagnosticsAcquisitionManifest],
-                                      deviceChunks: [String: Data], appChunks: [String: Data]) async throws -> URL {
+                                      deviceChunks: [String: Data], appChunks: [String: Data]) async throws
+        -> (url: URL, manifests: [DiagnosticsAcquisitionManifest]) {
+        var receipts = manifests
         var device = deviceChunks, app = appChunks
         var bytes = device.values.reduce(0) { $0 + $1.count } + app.values.reduce(0) { $0 + $1.count }
-        for value in manifests where value.evidenceRetained != true {
+        for (index, value) in manifests.enumerated() where value.evidenceRetained != true {
             for item in value.expected where value.verified.contains(item.key) {
                 let name = String(format: "events-%06u-%@.jsonl", item.chunk, String(item.sha256.prefix(16)))
                 let path = "\(value.deviceDigest)/\(item.bootSequence)/\(name)"
@@ -1482,7 +1485,14 @@ final class RideDiagnosticsRecorder:
                 }
             }
             if value.appEvidence == nil, let capture = value.captureID {
-                for (path, data) in try await appEvidenceSnapshot(captureID: capture).chunks {
+                let snapshot = try await appEvidenceSnapshot(captureID: capture)
+                if let omitted = snapshot.omittedCaptureChunks {
+                    receipts[index].appSnapshotOmittedChunks = omitted
+                    receipts[index].appEvidence = snapshot.chunks.map { path, body in
+                        DiagnosticsAppChunkReceipt(path: path, bytes: body.count, sha256: Self.sha256(body))
+                    }.sorted { $0.path < $1.path }
+                }
+                for (path, data) in snapshot.chunks {
                     let previousSize = app[path]?.count ?? 0
                     try DiagnosticsAppSnapshot.merge(data, at: path, into: &app)
                     bytes += (app[path]?.count ?? 0) - previousSize
@@ -1490,8 +1500,9 @@ final class RideDiagnosticsRecorder:
                 }
             }
         }
-        return try await exportBundleAsync(additionalDeviceChunks: device,
+        let url = try await exportBundleAsync(additionalDeviceChunks: device,
             additionalAppChunks: app, acquisitionOnly: true)
+        return (url, receipts)
     }
 
     func exportBundleAsync(additionalDeviceChunks: [String: Data] = [:], additionalAppChunks: [String: Data] = [:], acquisitionOnly: Bool = false) async throws -> URL {

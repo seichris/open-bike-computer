@@ -328,14 +328,15 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
             throw DiagnosticsAcquisitionStore.Failure.invalidManifest
         }
         let evidenceURL: URL
+        let acquisitions: [DiagnosticsAcquisitionManifest]
         if snapshot.manifests.isEmpty {
+            acquisitions = []
             evidenceURL = try await recorder.exportBundleAsync()
         } else {
-            evidenceURL = try await recorder.exportAcquisitionBundleAsync(manifests: snapshot.manifests,
+            (evidenceURL, acquisitions) = try await recorder.exportAcquisitionBundleAsync(manifests: snapshot.manifests,
                 deviceChunks: snapshot.chunks, appChunks: snapshot.appChunks)
         }
         defer { try? FileManager.default.removeItem(at: evidenceURL) }
-        let acquisitions = snapshot.manifests
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("bicino-diagnostics-\(UUID().uuidString).zip")
         return try await Task.detached(priority: .utility) {
