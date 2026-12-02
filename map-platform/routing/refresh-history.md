@@ -3188,8 +3188,8 @@ and asked for the same legs.
 
 The Florence, Paris and second Dubai legs are the largest cases of #1010's
 survey. Lisbon's leg comes out the same in all four modes, on Largo do Corpo
-Santo and Rua do Arsenal; the others move in all four modes too, by other
-amounts.
+Santo and Rua do Arsenal; Florence's and Paris's move in all four modes too,
+by other amounts.
 
 Then 30 random Everyday legs of 1.5 to 5 km in a box over each centre (seed
 20261202), the same legs on both graphs:
@@ -3225,9 +3225,10 @@ Then 30 random Everyday legs of 1.5 to 5 km in a box over each centre (seed
   `bicycle=dismount` streets that lost the mark. The surveys met no more
   such routes than before. One fixed leg did: the second Florence leg in
   Mountain is 6,715 m on x8's rules and 5,098 m with a 102 m push on the
-  changed ones, which the service would refuse. The same 102 m stretch
-  already refuses another Florence leg in all four modes on both graphs, so
-  the limit and that stretch want a look of their own
+  changed ones, which the service would refuse. Another Florence leg is
+  refused for a 102 m push in all four modes on both graphs. Both lines
+  cross the Ponte Vecchio, so the limit and that stretch want a look of
+  their own
   ([#1000](https://github.com/seichris/open-bike-computer/issues/1000)).
 
 What the rule changes in each sample's map, counted on tags:
@@ -3244,3 +3245,67 @@ Lisbon are `access=customers`, `bicycle=no`). The ways that gained it are
 `bicycle=private`, `destination` or `customers`. Dubai's gates are 955
 community gates tagged `access=private`, `motorcar=yes`, `bicycle=yes`; the
 roads behind them stay private, and no leg moved.
+
+The gate's own legs move too, so the gate was run with the changed rules
+before any planet is built with them. A screen on x8 first asked for every
+leg of [elevation-probes.json](elevation-probes.json), in both gate
+profiles and for hilly cities with `use_hills` 0 and 1, as served and with
+both penalties at 0: 50 of 284 routes took another line, an upper bound,
+since the rule clears only some of the marks. Ten cities that count toward
+a target had such a leg: Lisbon, San Francisco, Zurich and Stuttgart among
+the hilly ones, and Amsterdam, Berlin, London, Munich, Calgary and Buenos
+Aires. Each was one run of `builder/rehearse.sh --radius 400 --terrain`
+with the six sources, from Geofabrik's extracts of 2026-12-01. Amsterdam's,
+Berlin's, London's, Munich's, Stuttgart's and Paris's are the files that
+gave x8's rows with x8's rules (see
+[Every gate city as a sample](#every-gate-city-as-a-sample)). The last
+column counts the routes whose length is not x8's. It mixes the rule with
+the map edits made since x8's snapshot of 2026-11-16, which alone made
+three of Berlin's routes 13 to 29 m longer.
+
+| City | Changed rules: routes, median, longest, median 6%+ share | x8 | Routes that differ from x8's |
+|---|---|---|---|
+| Lisbon | 8, +2.0%, +27.2%, 24%; `use_hills` 2 of 4, climb saved 15 m, 6%+ share saved +15 points | 8, +1.6%, +40.8%, 42%; 2 of 4, 11.5 m, +16 points | 10 of 16 |
+| San Francisco | 8, +0.8%, +3.5%, 21%; 2 of 4, 6.5 m, +9 points | 8, +0.8%, +3.4%, 20%; 2 of 4, 4.5 m, +9 points | 16 of 16 |
+| Zurich | 8, +0.4%, +25.9%, 11%; 2 of 4, -2 m, +11 points | 8, +0.4%, +17.5%, 10%; 2 of 4, 1.5 m, +9 points | 5 of 16 |
+| Stuttgart | 2, -0.9%, +1.7%, 31%; 1 of 1, 1 worse, -5 m, -6 points | 2, -1.3%, 0.0%, 31%; 1 of 1, 1 worse, 15 m, -3 points | 4 of 4 |
+| Amsterdam | 10, 0.0%, +1.6%, 0% | 10, 0.0%, +0.2%, 0% | 11 of 20 |
+| Berlin | 8, 0.0%, 0.0%, 0% | 8, 0.0%, +0.3%, 0% | 12 of 16 |
+| London | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | 2 of 8 |
+| Munich | 2, 0.0%, 0.0%, 0% | 2, 0.0%, 0.0%, 0% | 4 of 4 |
+| Calgary | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | 8 of 8 |
+| Buenos Aires | 8, 0.0%, +0.3%, 2% | 8, 0.0%, +0.3%, 2% | 7 of 16 |
+| Paris | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | 0 of 8 |
+| Dubai | 6, 0.0%, 0.0%, 0% | 6, 0.0%, 0.0%, 0% | 0 of 12 |
+
+- **Every sample but Stuttgart's meets the targets by itself.** The flat
+  cities' rows hardly move: a route moves on both graphs alike, and the
+  longest graded route is 1.6% longer than its ungraded twin, in Amsterdam.
+- **Hill avoidance holds.** The same legs change with `use_hills` as on x8:
+  2 of 4 in Lisbon, San Francisco and Zurich and Stuttgart's one, so 10 of
+  the gate's 17 hilly legs with Wellington's three, where no leg moved. Over
+  those ten the hill-avoiding route has 7.2 points less of its length on
+  6%+ grades at the median, as on x8. Stuttgart's leg reads worse, at -6.2
+  points against -3.5, and Zurich's to ETH Hönggerberg goes from +3.3 to
+  -0.2; Zurich's to Fluntern goes from +15.1 to +22.5, and the other seven
+  stay within 2 points.
+- **Stuttgart misses alone, as its x8 row would.** A sample is judged on its
+  own legs, and Stuttgart has one hilly leg whose hill-avoiding route reads
+  steeper; x8's -3 points would miss the same way. The planet gate takes the
+  median over every hilly leg that changes.
+- **The planet gate, projected, meets the targets.** x8's gate report with
+  these twelve cities' rows in place of its own, summarised by
+  `compare_elevation.py summary`, meets every target. It is a projection:
+  the next planet has newer roads and grades Japan from GSI's tiles, and the
+  report-only boxes Okutama, Shiiba and Koya, where the screen moved five
+  routes by up to 0.6%, were not built again.
+- **Both graphs of every run record the same rules.** The manifests name the
+  two changes and the rules' SHA-256 `243863bd…`, 85,740 bytes, and each
+  build's self-check asked its 31 questions.
+
+The scripts, each city's gate report, survey, way tags, edge marks and
+counts, x8's gate report and the projected one are on Chris's Mac under
+`~/Library/Application Support/OpenBikeComputer/bicycle-private-access-20261202/`.
+The first round, with the private rule alone, is not kept: its Lisbon rows
+equal the final ones, and Florence's survey had 21 legs on another line, one
+of them longer.
