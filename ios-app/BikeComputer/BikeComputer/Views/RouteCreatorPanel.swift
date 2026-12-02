@@ -582,10 +582,11 @@ enum RouteCreatorFormat {
         let formatter = MeasurementFormatter()
         formatter.unitOptions = .providedUnit
         formatter.numberFormatter.maximumFractionDigits = 1
-        var parts = [formatter.string(from: Measurement(
+        let distance = formatter.string(from: Measurement(
             value: distanceMeters / 1_000,
             unit: UnitLength.kilometers
-        ))]
+        ))
+        var parts = [distance]
         if let travelTime, travelTime.isFinite, travelTime > 0 {
             let duration = DateComponentsFormatter()
             duration.unitsStyle = .abbreviated
