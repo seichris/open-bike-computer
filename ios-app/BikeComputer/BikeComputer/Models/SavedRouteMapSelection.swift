@@ -8,6 +8,9 @@ struct SavedRouteMapSelection {
     let route: NavigationRouteV1
     let createdAt: Date
     let deleteAfter: Date?
+    /// The climb a saved Bicino bike route was planned with, read from the
+    /// route's phone-only sidecar. It is not part of the archive.
+    var plannedClimb: RouteClimbV1? = nil
 }
 
 nonisolated enum SavedRouteMapError: LocalizedError {

@@ -19,6 +19,10 @@ struct MultiStopRoutePlan: Identifiable {
     let selectedOptions: [Int]
     /// The selected legs' surfaces added up, when every leg has a breakdown.
     let surfaces: RouteSurfaceBreakdownV1?
+    /// The selected legs' climb and descent added up, when every leg has
+    /// them: Bicino's bicycle route service on a graph with heights. Apple
+    /// Maps legs have none, so Walk and an Apple Maps fallback show no climb.
+    let climb: RouteClimbV1?
     /// The stitched active-only route shown in the preview.
     let route: NavigationRouteV1
     /// The same route with the explicit phone-only saved scope.
@@ -137,6 +141,7 @@ final class MultiStopRoutePlanner: ObservableObject {
         var usesCarDirections = false
         var usesHighwaysOrTolls = false
         var surfaces: RouteSurfaceBreakdownV1?
+        var climb: RouteClimbV1?
     }
 
     /// A calculated leg: the routes its provider offered, preferred first,
@@ -444,7 +449,7 @@ final class MultiStopRoutePlanner: ObservableObject {
                     return
                 }
                 let planned = PlannedLeg(options: routes.filter { isBicycleRoute($0.route) }.map {
-                    LegOption(route: $0.route, surfaces: $0.surfaces)
+                    LegOption(route: $0.route, surfaces: $0.surfaces, climb: $0.climb)
                 })
                 self.store(planned, for: self.legKey(
                     from: source,
@@ -531,7 +536,8 @@ final class MultiStopRoutePlanner: ObservableObject {
                 limits: limits
             )
             let createdAt = now()
-            let draft = try OfflineRouteSaveDraft.plannedRoute(route, createdAt: createdAt)
+            let climb = RouteClimbV1.total(of: chosen.map(\.climb))
+            let draft = try OfflineRouteSaveDraft.plannedRoute(route, createdAt: createdAt, climb: climb)
             // Reject a plan the library could not store before offering Save.
             _ = try draft.archive.encoded(
                 purpose: .offlineNavigation,
@@ -547,6 +553,7 @@ final class MultiStopRoutePlanner: ObservableObject {
                 surfaces: surfaces.contains { $0 == nil }
                     ? nil
                     : surfaces.compactMap { $0 }.reduce(.zero, +),
+                climb: draft.plannedClimb,
                 route: route,
                 draft: draft,
                 carDirectionLegs: chosen.indices.filter { chosen[$0].usesCarDirections },

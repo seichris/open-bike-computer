@@ -143,6 +143,7 @@ extension OfflineRouteSaveTests {
         try multiStopBicycleRouteFallbacks()
         try multiStopBicycleRouteDecoding()
         try multiStopRouteAlternativesAndSurfaces()
+        try multiStopRouteClimb()
         try multiStopShortestPathAndTravelModes()
     }
 
@@ -839,6 +840,190 @@ extension OfflineRouteSaveTests {
         session.selectAlternative(routeID: good.legOptions[0][1].id)
         check(session.notice == nil, "A session only picks routes of its own plan")
         session.end()
+    }
+
+    /// Bicino bike legs carry their climb: the plan adds it up over its legs,
+    /// follows the picked alternative without a request, and saves it beside
+    /// the route. Apple Maps plans have none.
+    static func multiStopRouteClimb() throws {
+        let query = BicycleRouteQueryV1(
+            origin: RouteCoordinateV1(latitude: 25.2066, longitude: 55.2692),
+            destination: RouteCoordinateV1(latitude: 25.2258, longitude: 55.2631),
+            originLabel: "Home", destinationLabel: "Office", profile: .everyday, localeIdentifier: "en_AE",
+            alternatives: 2, surfaces: true
+        )
+        let origin = CLLocationCoordinate2D(latitude: 25.2066, longitude: 55.2692)
+        let destination = CLLocationCoordinate2D(latitude: 25.2258, longitude: 55.2631)
+        func routeObject(via: CLLocationCoordinate2D, extras: [String: Any]) throws -> [String: Any] {
+            let route = serviceRoute(origin, via: via, to: destination)
+            var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(route)) as! [String: Any]
+            object["profile"] = "everyday"
+            object.merge(extras) { _, new in new }
+            return object
+        }
+        func options(main: [String: Any], alternatives: [[String: Any]] = []) throws -> [BicycleRouteOptionV1] {
+            let body: [String: Any] = [
+                "schema": BicycleRouteServiceContractV1.responseSchema, "status": "ready", "reason": NSNull(),
+                "route": try routeObject(via: CLLocationCoordinate2D(latitude: 25.21, longitude: 55.27), extras: main),
+                "alternatives": try alternatives.enumerated().map { index, extras in
+                    try routeObject(via: CLLocationCoordinate2D(latitude: 25.22, longitude: 55.26 + Double(index) / 100),
+                                    extras: extras)
+                }
+            ]
+            let http = BicycleDetourHTTPResponseV1(
+                statusCode: 200, cacheControl: "private, no-store", contentType: "application/json",
+                retryAfter: nil, body: try JSONSerialization.data(withJSONObject: body)
+            )
+            guard case .routes(let options) = BicycleRouteServiceDecoderV1.outcome(for: http, query: query) else {
+                preconditionFailure("Expected routes")
+            }
+            return options
+        }
+        let decoded = try options(
+            main: ["ascentMeters": 117.8, "descentMeters": 38.1],
+            alternatives: [["ascentMeters": 92.9, "descentMeters": 10.6], [:]]
+        )
+        check(decoded.count == 3 &&
+            decoded[0].climb == RouteClimbV1(ascentMeters: 117.8, descentMeters: 38.1) &&
+            decoded[1].climb == RouteClimbV1(ascentMeters: 92.9, descentMeters: 10.6) &&
+            decoded[2].climb == nil,
+            "Each route and alternative decodes its own climb; a route without one has none")
+        let malformed: [[String: Any]] = [
+            ["ascentMeters": 117.8],
+            ["descentMeters": 38.1],
+            ["ascentMeters": "a lot", "descentMeters": 38.1],
+            ["ascentMeters": -1.0, "descentMeters": 38.1],
+            ["ascentMeters": 117.8, "descentMeters": 200_000.0],
+            ["ascentMeters": NSNull(), "descentMeters": NSNull()]
+        ]
+        for extras in malformed {
+            let routes = try options(main: extras)
+            check(routes.count == 1 && routes[0].climb == nil && routes[0].route.distanceMeters == 260,
+                "A malformed climb is dropped, not the route: \(extras.keys.sorted())")
+        }
+        let english = Locale(identifier: "en_US")
+        check(decoded[0].climb?.climbText(usesMetricSystem: true, locale: english) == "118 m climb" &&
+            decoded[0].climb?.climbText(usesMetricSystem: false, locale: english) == "386 ft climb",
+            "The climb reads in the rider's units")
+
+        // The plan adds the legs' climbs up and follows the picked alternative.
+        let f = MultiStopFixture(); defer { f.cleanup() }
+        let service = FakeBicycleRoutes()
+        let planner = MultiStopRoutePlanner(
+            directionsFactory: f.factory.makeTask, bicycleRoutes: service, now: { f.now }
+        )
+        var request = Stops.request([Stops.home, Stops.bakery, Stops.office])
+        request.bicycleProfile = .everyday
+        planner.plan(request)
+        _ = pump { service.queries.count == 1 }
+        let firstMain = try serviceLeg(service.queries[0], via: Stops.canalPoint)
+        let firstOther = try serviceLeg(service.queries[0], via: CLLocationCoordinate2D(latitude: 51.5010, longitude: -0.0990))
+        let hilly = RouteClimbV1(ascentMeters: 117.8, descentMeters: 38.1)
+        let gentle = RouteClimbV1(ascentMeters: 81.8, descentMeters: 0)
+        let second = RouteClimbV1(ascentMeters: 12.4, descentMeters: 20)
+        service.answers[0].resume(returning: .routes([
+            BicycleRouteOptionV1(route: firstMain, surfaces: nil, climb: hilly),
+            BicycleRouteOptionV1(route: firstOther, surfaces: nil, climb: gentle)
+        ]))
+        _ = pump { service.queries.count == 2 }
+        let secondMain = try serviceLeg(service.queries[1], via: Stops.stationPoint)
+        service.answers[1].resume(returning: .routes([
+            BicycleRouteOptionV1(route: secondMain, surfaces: nil, climb: second)
+        ]))
+        guard pump(until: { planner.readyPlan != nil }), let plan = planner.readyPlan else {
+            preconditionFailure("Expected a plan with climbs")
+        }
+        check(plan.climb == hilly + second && plan.draft.plannedClimb == plan.climb &&
+            plan.climb?.climbText(usesMetricSystem: true, locale: english) == "130 m climb",
+            "A plan's climb is the sum over its legs, and its save draft carries it")
+        let plain = try OfflineRouteSaveDraft.plannedRoute(plan.route, createdAt: f.now)
+        check(plain.plannedClimb == nil && plain.archive.contentHash == plan.draft.archive.contentHash &&
+            plain.archive == plan.draft.archive,
+            "The climb is kept beside the route, never inside its hashed archive")
+
+        planner.selectAlternative(routeID: firstOther.id)
+        guard let switched = planner.readyPlan else { preconditionFailure("Expected the switched plan") }
+        check(service.queries.count == 2 && switched.legs.map(\.id) == [firstOther.id, secondMain.id] &&
+            switched.climb == gentle + second && switched.draft.plannedClimb == gentle + second,
+            "Picking the other line shows that line's climb without a request")
+
+        // Saving keeps the climb with the route, across a reload.
+        let saved = try f.library.saveOffline(switched.draft, name: "Graça the gentle way")
+        let selection = try f.makeLibrary().mapSelection(for: saved.summary)
+        check(!saved.alreadySaved && selection.plannedClimb == gentle + second &&
+            selection.route.provider == RouteProviderPolicyV1.valhallaSavedOnPhone,
+            "A saved Bicino plan reloads with the climb it was planned with")
+        let again = try f.library.saveOffline(
+            try OfflineRouteSaveDraft.plannedRoute(switched.route, createdAt: f.now, climb: hilly), name: "Again")
+        let keptClimb = try f.library.mapSelection(for: again.summary).plannedClimb
+        check(again.alreadySaved && keptClimb == gentle + second,
+            "Saving the same plan again keeps the first climb")
+
+        // A plan saved before climbs were kept gets one when saved again.
+        planner.selectAlternative(routeID: firstMain.id)
+        guard let back = planner.readyPlan else { preconditionFailure("Expected the first plan again") }
+        let before = try f.library.saveOffline(
+            try OfflineRouteSaveDraft.plannedRoute(back.route, createdAt: f.now), name: "Saved earlier")
+        let climbBefore = try f.library.mapSelection(for: before.summary).plannedClimb
+        check(!before.alreadySaved && climbBefore == nil, "A plan saved without a climb shows none")
+        let after = try f.library.saveOffline(back.draft, name: "Saved earlier")
+        let climbAfter = try f.library.mapSelection(for: after.summary).plannedClimb
+        check(after.alreadySaved && climbAfter == hilly + second, "Saving that plan again attaches its climb")
+
+        // One leg without a climb leaves the plan without one.
+        request = Stops.request([Stops.office, Stops.bakery, Stops.home])
+        request.bicycleProfile = .everyday
+        planner.plan(request)
+        _ = pump { service.queries.count == 3 }
+        service.answers[2].resume(returning: .routes([
+            BicycleRouteOptionV1(route: try serviceLeg(service.queries[2], via: Stops.stationPoint),
+                                 surfaces: nil, climb: hilly)
+        ]))
+        _ = pump { service.queries.count == 4 }
+        service.answers[3].resume(returning: answer(try serviceLeg(service.queries[3], via: Stops.canalPoint)))
+        guard pump(until: { planner.readyPlan?.request == request }), let partial = planner.readyPlan else {
+            preconditionFailure("Expected a plan with one leg without a climb")
+        }
+        check(partial.usesBicycleRouteService && partial.climb == nil && partial.draft.plannedClimb == nil,
+            "A plan with a leg that has no climb shows none rather than part of it")
+
+        // Walk and an Apple Maps fallback come from Apple Maps: no figure.
+        let mapKitPlanner = f.makePlanner()
+        let tasksBefore = f.factory.tasks.count
+        mapKitPlanner.plan(Stops.request([Stops.home, Stops.office]))
+        f.factory.tasks[tasksBefore].succeed(with: [Stops.homeToOffice])
+        guard let mapKitPlan = mapKitPlanner.readyPlan else { preconditionFailure("Expected a MapKit plan") }
+        let appleDraft = try OfflineRouteSaveDraft.plannedRoute(mapKitPlan.route, createdAt: f.now, climb: hilly)
+        check(mapKitPlan.climb == nil && mapKitPlan.draft.plannedClimb == nil && appleDraft.plannedClimb == nil,
+            "An Apple Maps plan has no climb, and its save draft refuses one")
+        let appleSaved = try f.library.saveOffline(mapKitPlan.draft, name: "Apple way")
+        let appleClimb = try f.library.mapSelection(for: appleSaved.summary).plannedClimb
+        check(appleClimb == nil, "A saved Apple Maps plan shows no climb")
+
+        let fallbackService = FakeBicycleRoutes()
+        let fallbackPlanner = MultiStopRoutePlanner(
+            directionsFactory: f.factory.makeTask, bicycleRoutes: fallbackService, now: { f.now }
+        )
+        var fallback = Stops.request([Stops.home, Stops.office])
+        fallback.bicycleProfile = .road
+        fallbackPlanner.plan(fallback)
+        _ = pump { fallbackService.queries.count == 1 }
+        let fallbackTasks = f.factory.tasks.count
+        fallbackService.answers[0].resume(returning: .noBicycleRoute)
+        _ = pump { f.factory.tasks.count == fallbackTasks + 1 }
+        f.factory.tasks[fallbackTasks].succeed(with: [Stops.homeToOffice])
+        guard pump(until: { fallbackPlanner.readyPlan != nil }), let fallbackPlan = fallbackPlanner.readyPlan else {
+            preconditionFailure("Expected an Apple Maps fallback plan")
+        }
+        check(!fallbackPlan.usesBicycleRouteService && fallbackPlan.bicycleProfileNotice != nil &&
+            fallbackPlan.climb == nil,
+            "A Road plan that fell back to Apple Maps shows no climb")
+
+        let creator = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/RouteCreatorPanel.swift", encoding: .utf8)
+        check(creator.components(separatedBy: "climb: plan.climb").count == 3 &&
+            creator.contains("parts.append(climb.climbText(usesMetricSystem: usesMetricSystem))") &&
+            creator.contains("return parts.joined(separator: \" · \")"),
+            "The panel shows the plan's climb beside distance and time, expanded and collapsed")
     }
 
     /// Shortest Path keeps the start and destination; the modes are Road,

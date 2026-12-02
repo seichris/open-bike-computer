@@ -423,6 +423,21 @@ private func testSidecarStore() {
     let raw = try! String(contentsOf: directory.appendingPathComponent(
         binding.routeID.uuidString.lowercased() + ".json"), encoding: .utf8)
     expect(!raw.contains("latitude") && !raw.contains("coordinates"), "sidecars hold no coordinates")
+    expect(loaded?.plannedClimb == nil && !raw.contains("plannedClimb"),
+           "a sidecar without a planned climb stores none")
+    let climb = RouteClimbV1(ascentMeters: 117.8, descentMeters: 38.1)
+    try! store.save(sidecar.replacingPlannedClimb(climb))
+    let withClimb = store.load(binding)
+    expect(withClimb?.plannedClimb == climb && withClimb?.gpxVertexElevations == [12.3, nil, -3.3],
+           "a sidecar keeps the planned climb beside its heights")
+    expect(withClimb?.replacingServiceProfile(nil).plannedClimb == climb,
+           "a new service profile keeps the planned climb")
+    expect(sidecar.replacingPlannedClimb(RouteClimbV1(ascentMeters: .nan, descentMeters: 0)).plannedClimb == nil &&
+           sidecar.replacingPlannedClimb(RouteClimbV1(ascentMeters: 5, descentMeters: -1)).plannedClimb == nil,
+           "a figure that is not a climb is not stored")
+    expect(RouteClimbV1.total(of: [climb, climb]) == RouteClimbV1(ascentMeters: 235.6, descentMeters: 76.2) &&
+           RouteClimbV1.total(of: [climb, nil]) == nil && RouteClimbV1.total(of: []) == nil,
+           "legs add up only when every leg has a climb")
     let other = RouteElevationArchiveBindingV1(routeID: UUID(), revision: 1, contentHash: "x")
     try! store.save(RouteElevationSidecarV1(binding: other, geometryDigest: "d", gpxVertexElevations: nil,
                                             serviceProfile: nil))

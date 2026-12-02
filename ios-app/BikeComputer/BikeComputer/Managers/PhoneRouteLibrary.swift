@@ -318,6 +318,7 @@ final class PhoneRouteLibrary: ObservableObject {
             }
             let verified = try offlineArchive(for: existing.summary)
             attachMissingGPXElevations(draft, to: verified)
+            attachMissingPlannedClimb(draft, to: verified)
             return OfflineRouteSaveResult(summary: PlannedRouteSummaryV1(archive: verified), alreadySaved: true)
         }
         if let duplicate = store.records(now: now()).first(where: {
@@ -326,6 +327,7 @@ final class PhoneRouteLibrary: ObservableObject {
             // Re-read the exact identity, also covering expiry/corruption races.
             let verified = try offlineArchive(for: duplicate.summary)
             attachMissingGPXElevations(draft, to: verified)
+            attachMissingPlannedClimb(draft, to: verified)
             reload()
             return OfflineRouteSaveResult(summary: PlannedRouteSummaryV1(archive: verified), alreadySaved: true)
         }
@@ -333,6 +335,9 @@ final class PhoneRouteLibrary: ObservableObject {
         let saved = try offlineArchive(for: summary)
         if let elevations = draft.gpxVertexElevations {
             saveGPXElevations(elevations, for: saved)
+        }
+        if let climb = draft.plannedClimb {
+            savePlannedClimb(climb, for: saved)
         }
         return OfflineRouteSaveResult(summary: summary, alreadySaved: false)
     }
@@ -372,6 +377,45 @@ final class PhoneRouteLibrary: ObservableObject {
         ))
     }
 
+    /// Saving the same plan again gives a route saved before its climb was
+    /// kept the figure. A kept climb is never replaced.
+    private func attachMissingPlannedClimb(_ draft: OfflineRouteSaveDraft, to archive: NavigationRouteArchiveV1) {
+        guard let climb = draft.plannedClimb,
+              draft.archive.route.points == archive.route.points,
+              plannedClimb(for: archive) == nil else { return }
+        savePlannedClimb(climb, for: archive)
+    }
+
+    /// The climb Bicino's bicycle route service gave a Create a Route plan,
+    /// kept beside the saved route for its card. Only a saved Bicino route
+    /// has one. It is optional: a failed sidecar write never fails the save.
+    func savePlannedClimb(_ climb: RouteClimbV1, for archive: NavigationRouteArchiveV1) {
+        guard climb.isValid,
+              archive.route.provider == RouteProviderPolicyV1.valhallaSavedOnPhone,
+              let geometry = try? RouteElevationProcessorV1.geometry(
+                  points: archive.route.points,
+                  maximumPoints: NavigationRouteLimitsV1.production.maximumPoints
+              ) else { return }
+        let binding = Self.elevationBinding(for: archive)
+        let sidecar = elevationSidecars.load(binding)?.replacingPlannedClimb(climb) ?? RouteElevationSidecarV1(
+            binding: binding,
+            geometryDigest: geometry.digest,
+            gpxVertexElevations: nil,
+            serviceProfile: nil,
+            plannedClimb: climb
+        )
+        try? elevationSidecars.save(sidecar)
+    }
+
+    /// The climb a saved Bicino route was planned with, or nil: another
+    /// provider's route, a route saved before climbs were kept, or a sidecar
+    /// that belongs to another revision.
+    func plannedClimb(for archive: NavigationRouteArchiveV1) -> RouteClimbV1? {
+        guard archive.route.provider == RouteProviderPolicyV1.valhallaSavedOnPhone else { return nil }
+        return elevationSidecars.load(Self.elevationBinding(for: archive))?.plannedClimb
+            .flatMap { $0.isValid ? $0 : nil }
+    }
+
     /// Bindings come from live archives and a sidecar loads only for its exact
     /// binding; deletion and reload pruning remove the rest.
     func elevationSidecar(for binding: RouteElevationArchiveBindingV1) -> RouteElevationSidecarV1? {
@@ -391,15 +435,18 @@ final class PhoneRouteLibrary: ObservableObject {
         ), RouteProviderPolicyV1.allowsDurableStorage(record.archive.route.provider) else { return }
         // A sidecar without GPX heights holds only the service profile, so it
         // follows the profile's geometry. A version-1 Apple Maps route read
-        // with version 2 keeps its binding but not its old geometry.
-        let existing = elevationSidecars.load(binding).flatMap {
+        // with version 2 keeps its binding but not its old geometry. The
+        // planned climb belongs to the archive and is kept either way.
+        let stored = elevationSidecars.load(binding)
+        let existing = stored.flatMap {
             $0.gpxVertexElevationsDecimeters == nil && $0.geometryDigest != profile.geometry.digest ? nil : $0
         }
         let sidecar = existing?.replacingServiceProfile(profile) ?? RouteElevationSidecarV1(
             binding: binding,
             geometryDigest: profile.geometry.digest,
             gpxVertexElevations: nil,
-            serviceProfile: profile
+            serviceProfile: profile,
+            plannedClimb: stored?.plannedClimb
         )
         try? elevationSidecars.save(sidecar)
     }
@@ -708,7 +755,8 @@ final class PhoneRouteLibrary: ObservableObject {
                 displayName: displayName(for: record.summary),
                 route: record.archive.route,
                 createdAt: record.archive.createdAt,
-                deleteAfter: record.archive.deleteAfter
+                deleteAfter: record.archive.deleteAfter,
+                plannedClimb: plannedClimb(for: record.archive)
             )
         } catch {
             // Publish deletion, corruption, or replacement to any open preview

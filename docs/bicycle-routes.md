@@ -445,6 +445,13 @@ profile and locale, so editing one stop re-asks only the legs that changed.
 - **Surfaces:** when every chosen leg has a breakdown, the panel adds them up
   under the leg count as a bar and "81% paved · 13% gravel · 5% unpaved".
   Apple Maps legs have no breakdown, so the line is hidden for them.
+- **Climb:** when every chosen leg carries `ascentMeters` and
+  `descentMeters`, the panel adds the ascents up and shows the sum beside
+  distance and time, "11.6 km · 40m · 118 m climb", expanded and collapsed.
+  It reads in metres, or in feet on an iPhone set to miles. Tapping another
+  line shows that line's climb without a new request, like the route itself.
+  A plan with a leg that has no figure shows none rather than part of the
+  climb, and Walk plans and the Apple Maps fallback never have one.
 - **Shortest Path:** with two or more stops between the start and the
   destination, it keeps both ends and visits the stops in the order with the
   shortest straight-line ride (exact, Held-Karp over at most eight stops).
@@ -464,6 +471,17 @@ profile and locale, so editing one stop re-asks only the legs that changed.
   supported by the server. Its existing archive scope excludes Watch transfer
   and social sharing. It gets route elevation with the `saved` source and
   detours with the `valhalla` source.
+- **Saved climb:** saving keeps the plan's climb and descent beside the
+  route, in its phone-only elevation sidecar (`plannedClimb`) and never in
+  the hashed archive, so the route's identity does not change. The saved
+  route's card shows it beside the distance, "2.6 km · 118 m climb". Only a
+  saved Bicino route has one; it goes when the route is deleted. A route
+  saved before climbs were kept gets its figure when the same plan is saved
+  again, and a kept figure is never replaced. It is the planned figure from
+  the routing graph. The card's Elevation section, where it appears, comes
+  from the route elevation service's own terrain data and counts ascent with
+  a 5 m threshold, so the two can differ. The figure is not sent with the
+  account library's copy of the route.
 - **Elevation credits:** the app keeps the last `elevationAttribution` a
   route or detour answer carried (`BicycleRoutingElevationCreditsV1`) and
   lists it in Settings under "Elevation data for bike routes", beside the
