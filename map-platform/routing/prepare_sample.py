@@ -226,6 +226,10 @@ def rewind(city, region, planet_date, out, run=run, fetch=fetch, output=output):
         raise ValueError(f"{region.name} records no replication state, so its daily changes cannot be found")
     if made > snapshot:
         raise ValueError(f"{region.name} is of {made}, after the snapshot {snapshot}")
+    # The sequence numbers count the region's own change stream, which its header names.
+    stream = header_option(region, "osmosis_replication_base_url", output).rstrip("/")
+    if stream not in (f"{GEOFABRIK}{city['extract']}-updates", f"{GEOFABRIK}{city['extract']}/updates"):
+        raise ValueError(f"{region.name} names the change stream {stream!r}, not {city['extract']}'s")
     updates = f"{GEOFABRIK}{city['extract']}/updates/"
     work = out / "rewind"
     work.mkdir(parents=True, exist_ok=True)

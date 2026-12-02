@@ -2700,7 +2700,7 @@ class SampleTests(unittest.TestCase):
     BERLIN_UPDATES = "https://download.geofabrik.de/europe/germany/berlin/updates/000/004/"
 
     def rewind_fakes(self, made="2026-11-01T21:21:36Z", sequence="4951", ends=None, histories=None, lost=(4, 5),
-                     still=(), refs_status=None):
+                     still=(), refs_status=None, stream="https://download.geofabrik.de/europe/germany/berlin-updates"):
         """Fakes for a rewind of Berlin: the region's header, Geofabrik's changes and the API's node histories."""
         ends = ends or (lambda number: f"2026-11-{number - 4950:02d}T21\\:21\\:36Z")
         histories = histories if histories is not None else {
@@ -2719,7 +2719,8 @@ class SampleTests(unittest.TestCase):
             commands.append(command)
             if command[1] == "fileinfo":
                 value = {"header.option.osmosis_replication_timestamp": made,
-                         "header.option.osmosis_replication_sequence_number": sequence}[command[3]]
+                         "header.option.osmosis_replication_sequence_number": sequence,
+                         "header.option.osmosis_replication_base_url": stream}[command[3]]
                 return subprocess.CompletedProcess(command, 0, value + "\n", "")
             missing = lost if command[-1].endswith("cut.osm.pbf") else still
             status = refs_status if refs_status is not None else (1 if missing else 0)
@@ -2790,6 +2791,7 @@ class SampleTests(unittest.TestCase):
         cases = {
             "after the snapshot": {"made": "2026-11-16T09:00:00Z"},
             "records no replication state": {"made": ""},
+            "names the change stream": {"stream": "https://download.geofabrik.de/europe/germany-updates"},
             "did not exist at": {"histories": {4: [("1", "2026-11-20T00:00:00Z", "true", "1.0")], 5: []}},
             "was deleted at": {"histories": {4: [("2", "2026-11-10T00:00:00Z", "false", "2.0")], 5: []}},
             "still lacks 1 nodes": {"still": (6,)},
