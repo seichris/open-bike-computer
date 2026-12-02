@@ -351,18 +351,35 @@ now.
    sources used and the `method`: null for raw tiles, or the opening with
    its radius and the identity of the raw manifest it opened.
 
-   Valhalla grades a bridge from the heights at its two ends, but its
-   tagging rules call a way a bridge only when `bridge` is `yes` or `1`. A
-   `movable`, `viaduct` or `boardwalk` bridge is graded from what lies under
-   the deck, and a terrain model holds the water or the ground there. Pass
-   `--all-bridges` when the elevation holds a terrain model, and to the
-   ungraded build it is compared with; `build_graph.py` stops when a hybrid
-   elevation set comes without the flag. [graph_lua.py](graph_lua.py) then
-   writes out the rules the pinned image carries, with every `bridge` value
-   but `no`, `false` and `0` made a bridge, and the build stops unless
-   Valhalla's log shows it read them. The rules are checked against the SHA-256 of the image's
-   own, so a new image needs the change reviewed again. The manifest's
-   `builder.graphLua` records the changed rules.
+   Every build uses the tagging rules the pinned image carries as
+   [graph_lua.py](graph_lua.py) changes them, and stops unless Valhalla's
+   log shows it read them. The rules are checked against the SHA-256 of the
+   image's own, so a new image needs the changes reviewed again. The
+   manifest's `builder.graphLua` records the changes and the changed rules.
+
+   - **Private access as it applies to a bicycle, in every build.** Valhalla
+     marks a way destination-only, and a gate or bollard private, from
+     `access` and from the tags of motor vehicles, and bicycle costing
+     charges 600 to enter such a way and 450 to pass such a barrier. A
+     street closed to private cars and open to bicycles, such as a bus and
+     taxi street or a limited-traffic zone, was avoided like a private
+     road. The changed rules read `bicycle` when the way or barrier has it,
+     else `vehicle`, else `access`; `motor_vehicle` and `motorcar` no longer
+     count, and `bicycle=yes` clears a way that `access` restricts. A
+     driveway, a parking aisle and a drive-through keep the mark, which
+     Valhalla sets from the way's use. Before it writes the rules,
+     `graph_lua.py` asks them the questions of its `CASES` through the
+     image's own LuaJIT and stops on another answer (see
+     [Streets closed to private cars](refresh-history.md#streets-closed-to-private-cars)).
+   - **Every bridge, with `--all-bridges`.** Valhalla grades a bridge from
+     the heights at its two ends, but its rules call a way a bridge only
+     when `bridge` is `yes` or `1`. A `movable`, `viaduct` or `boardwalk`
+     bridge is graded from what lies under the deck, and a terrain model
+     holds the water or the ground there. Pass `--all-bridges` when the
+     elevation holds a terrain model, and to the ungraded build it is
+     compared with; `build_graph.py` stops when a hybrid elevation set
+     comes without the flag. Every `bridge` value but `no`, `false` and `0`
+     is then a bridge.
 
    A terrain model also holds the ground at a bridge's ends, which are often
    mapped on the channel's bank, and the channel it cuts through a road's
