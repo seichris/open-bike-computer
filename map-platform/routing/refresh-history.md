@@ -2954,17 +2954,17 @@ x8's gate report.
 | Paris | `europe/france/ile-de-france` (`c1a6711ff324`) | France r2202162 | 4, +0.0%, +0.0%, 0% | 4, +0.0%, +0.0%, 0% | all 4 | 12 min |
 | London | `europe/united-kingdom/england/greater-london` (`f9b77c638400`) | United Kingdom r62149 | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | all 4 | 11 min |
 | Munich | `europe/germany/bayern/oberbayern` (`1df36c9dfe42`) | Germany r51477 | 2, 0.0%, 0.0%, 0% | 2, 0.0%, 0.0%, 0% | both | 10 min |
-| Amsterdam | `europe/netherlands/noord-holland` (`01c405f3aff3`) | Netherlands r2323309 | 10, 0.0%, +0.2%, 0% | 10, 0.0%, +0.2%, 0% | graded all; ungraded within 1 m | 7 min |
+| Amsterdam | `europe/netherlands/noord-holland` (`01c405f3aff3`) | Netherlands r2323309 | 10, 0.0%, +0.2%, 0% | 10, 0.0%, +0.2%, 0% | graded all, the Amstel leg to its new end; ungraded within 1 m | 7 min |
 | Berlin | `europe/germany/berlin` (`83908799bd9f`) | Germany r51477 | 8, 0.0%, **0.0%**, 0% | 8, 0.0%, **+0.3%**, 0% | graded all; three ungraded 13 to 29 m longer | 16 min |
 | Berlin, map of 2026-11-16 | rewound from `berlin-261101` (`6f997c73a445`) | Germany r51477 | 8, 0.0%, +0.3%, 0% | 8, 0.0%, +0.3%, 0% | all 8, to the metre | 8 min |
 | Stuttgart | `europe/germany/baden-wuerttemberg` | Germany r51477 | not run: the disk filled | 2, -1.3%, 0.0%, 31% | – | – |
 
-- **Every row run has x8's verdict, and all but Berlin's have its
-  numbers.** Copenhagen, Paris, London and Munich give every route to the
-  metre. Stuttgart's run was stopped during its download when other
+- **Every sample that ran has x8's verdict, and all but Berlin's have
+  its numbers.** Copenhagen, Paris, London and Munich give every route to
+  the metre. Stuttgart's run was stopped during its download when other
   sessions filled the Mac's disk; it gets the same relation as Berlin and
   Munich, whose samples match.
-  Each relation was checked on the OpenStreetMap API: its name and
+- **Relations.** Each was checked on the OpenStreetMap API: its name and
   `admin_level` 2. The Netherlands' is the kingdom, r2323309; r47796 is the
   European part at `admin_level` 3.
 - **Berlin's difference is the map's date.** Its graded routes are x8's,
@@ -2977,17 +2977,18 @@ x8's gate report.
   metre. Geofabrik keeps no extract of that day, so the map was rewound:
   the extract of 2026-11-01 with Geofabrik's daily changes up to the one
   after the snapshot (`osmium apply-changes -H`), cut at the snapshot
-  (`osmium time-filter`), with the 27 nodes the cut loses (nodes that left
-  the region's area in the changes) restored from their history on the
-  OpenStreetMap API. The chain cannot take a rewound extract yet; the run
-  used a scratch copy of the download stage.
+  (`osmium time-filter`), with the 27 nodes its ways named and it lacked
+  restored from their history on the OpenStreetMap API. The chain cannot
+  take a rewound extract yet; the run used a scratch copy of the download
+  stage.
 - **Amsterdam's Amstel leg ended on a push.** The chain had stopped before
   the gate in Amsterdam since 2026-11-27, because the smoke probe from
   Sloterdijk to the Amstel failed on both graphs. x8 fails it too: it ends
   that leg with a 135 m push over Julianaplein in front of the station,
   with the default costing and with the gate's Road and Everyday requests,
   and the route service refuses a push of more than 100 m. The planet's
-  smoke probes are a fixed list, so no planet run had tried this leg. Its
+  smoke probes are a fixed list, and the gate routes a leg without
+  checking its pushes, so no planet run had caught it. Its
   destination moved 90 m east, from 52.3466, 4.9177 to the Julianaplein
   cycleway at 52.3469, 4.9190, which x8 reaches by bicycle alone: 9.367 km
   by Road and 9.248 km Everyday. The sample's graded routes there are
@@ -2995,15 +2996,15 @@ x8's gate report.
   its other four legs keep x8's graded routes; the next planet gate
   measures the new end.
 - **A cut state is harmless with the country.** Greater London cuts
-  England, Scotland, Wales and Northern Ireland, Upper Bavaria cuts the
-  German states, Noord-Holland the other provinces. Valhalla warns that
+  England, Scotland, Wales and Northern Ireland, Upper Bavaria cuts
+  Bavaria and the other German states, Noord-Holland the other provinces. Valhalla warns that
   each lacks members and drops its polygon, keeps the country's, and the
   routes are the planet's. A test now requires the country's relation of
   every extract below a country that Geofabrik splits into regions.
 - **Disk.** Each run needs 1 to 2 GB below its root, besides the
-  map-platform and Valhalla images (2.9 GB). The Mac is shared, and other
-  sessions' builds took its free space from 13 GB to 2 GB during one run,
-  which a guard then stopped.
+  map-platform and Valhalla images (2.9 GB). The Mac is shared: other
+  sessions' builds took its free space from 13 GB to 2 GB within an hour,
+  and a guard stopped two runs at 2.5 GB.
 
 The runs' result files, logs and gate reports, x8's gate report, the
 route-by-route comparison and the rewind script are in the sessions' notes
