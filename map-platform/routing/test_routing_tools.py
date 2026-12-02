@@ -1391,6 +1391,30 @@ class ElevationHybridTests(ElevationOpeningTests):
         self.assertEqual((read["defectPosts"], read["defectFilledPosts"]), (0, 0))
         np.testing.assert_array_equal(posts, heights)
 
+    def test_two_defect_boxes_that_share_a_post_drop_it_once(self):
+        import numpy as np
+
+        cell = (-1, 38)
+        # Ground rising a metre a row, as under the town of Xaló, with two single posts 81 m and 49 m low and a post
+        # beside the first 7 m low. Each box holds a post beyond its defect on every side, and the two share one.
+        slope = np.add.outer(np.arange(self.POSTS), np.zeros(self.POSTS, dtype=int)) + 164
+        heights = slope.astype("int16")
+        heights[21, 12] -= 81
+        heights[20, 13] -= 7
+        heights[23, 15] -= 49
+        boxes = ((18, 22, 11, 14), (22, 24, 14, 16))
+        with patch.dict(build_elevation.SONNY_DEFECTS, {cell: boxes}, clear=True):
+            posts, read = build_elevation.sonny_posts(self.sonny_zip("N38W001.hgt", heights), cell)
+        dropped = 5 * 4 + 3 * 3 - 1
+        self.assertEqual({key: read[key] for key in ("defectPosts", "defectFilledPosts", "holePosts", "rejectedPixels")},
+                         {"defectPosts": dropped, "defectFilledPosts": dropped, "holePosts": 0, "rejectedPixels": 0})
+        # Both boxes take the slope their rims span, and no post outside them changes.
+        np.testing.assert_allclose(posts, slope, atol=0.01)
+        outside = np.ones(posts.shape, dtype=bool)
+        for first_row, last_row, first_column, last_column in boxes:
+            outside[first_row:last_row + 1, first_column:last_column + 1] = False
+        np.testing.assert_array_equal(posts[outside], heights[outside])
+
     def test_posts_filled_from_around_take_the_surface_their_rim_spans(self):
         import numpy as np
 
@@ -1899,6 +1923,8 @@ class TerrainSourceTests(unittest.TestCase):
         self.assertEqual(europe.pin((-17, 28))["rejects"], {
             "below": -10, "above": 7000, "pixelsAround": 4, "holes": SONNY_HOLES,
             "defects": [[3261, 3274, 1257, 1264], [3275, 3288, 1259, 1265]]})
+        # Two posts under the houses of Xaló, Alicante.
+        self.assertEqual(europe.pin((-1, 38))["rejects"]["defects"], [[928, 932, 3561, 3564], [932, 934, 3564, 3566]])
         for cell, boxes in build_elevation.SONNY_DEFECTS.items():
             self.assertIn(cell, europe.tiles)
             for first_row, last_row, first_column, last_column in boxes:
