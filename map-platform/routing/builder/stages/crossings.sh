@@ -6,7 +6,7 @@
 # culverts read steps they do not have. crossing_stage.py finds every
 # crossing inside a terrain source's area, block by block, and rewrites the
 # build's OSM input once so that Valhalla grades each such stretch from its
-# ends, as it grades a bridge (refresh-runbook.md, "False steps at
+# ends, as it grades a bridge (refresh-history.md, "False steps at
 # crossings"). The graded build takes the rewritten roads with
 # build_graph.py --crossings-from, which checks that they were made of its
 # own input and tiles. It runs in the map-platform image, which has the
