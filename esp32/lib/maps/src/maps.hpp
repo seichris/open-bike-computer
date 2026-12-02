@@ -51,6 +51,7 @@
 
 // Forward declarations
 struct MapSettings;
+namespace map_terrain { class LineSurface; }
 
 class Maps {
 public:
@@ -346,6 +347,10 @@ private:
   MemCache memCache;               // Worker-owned memory cache
   map_camera::PreparedScene preparedScene;
   std::atomic<size_t> cachedBlockCount{0};
+#if FIRMWARE_DIAGNOSTICS
+  // Classified by the storage owner. An incomplete legacy probe is unknown.
+  std::optional<bool> terrainPackHasGrid;
+#endif
   // Set by bindMapStorageRoot() in setup(), before any render or probe.
   String vectorMapFolder;
   map_font_asset::Asset labelFontAsset;
@@ -474,16 +479,28 @@ private:
   };
   bool admitContours(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
                      std::array<ContourCandidate, 128> &admitted,
-                     size_t &admittedCount, uint32_t &candidates);
+                     size_t &admittedCount, uint32_t &candidates,
+                     const map_terrain::LineSurface *terrain = nullptr);
   bool drawContourLabels(
       ViewPort &viewPort, MemCache &memCache, map_surface::LabelSurface surface,
       uint8_t zoom, double rotation, const RenderContext &context,
       const map_projection::Projection *projection,
       const MapLabelLayoutVector<map_label_layout::Placement> &streets = {});
+  bool drawFrameLabels(ViewPort &viewPort, MemCache &memCache,
+                       map_surface::Rgb565Surface surface, uint8_t zoom,
+                       double rotation, const RenderContext &context,
+                       const map_projection::Projection &projection,
+                       const map_terrain::LineSurface *terrain = nullptr);
+#if FIRMWARE_DIAGNOSTICS
+  bool drawTerrainLines(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
+                        const RenderContext &context, map_terrain::LineSurface &lines,
+                        bool names, RasterDiagnostics *diagnostics);
+#endif
   bool drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                         map_surface::LabelSurface surface, uint8_t zoom,
                         double rotation, const RenderContext &context,
-                        const map_projection::Projection *projection = nullptr);
+                        const map_projection::Projection *projection = nullptr,
+                        const map_terrain::LineSurface *terrain = nullptr);
   bool drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                         lv_obj_t *canvas, uint8_t zoom, double rotation,
                         const ScreenMapRenderSettings &style);
@@ -518,7 +535,8 @@ private:
   probeVectorMapFolderOnStorageOwner(const std::string &folder,
                                      map_font_asset::Asset *validatedFont = nullptr);
   bool switchVectorMapFolderOnStorageOwner(
-      const std::string &folder, map_font_asset::Asset *validatedFont = nullptr);
+      const std::string &folder, map_font_asset::Asset *validatedFont = nullptr,
+      uint8_t probedBlockVersion = 0);
   // Probe, then switch when loadable, validating the label font once.
   map_probe_diagnostics::Result
   activateVectorMapFolderOnStorageOwner(const std::string &folder);

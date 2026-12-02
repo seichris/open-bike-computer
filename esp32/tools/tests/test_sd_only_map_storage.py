@@ -85,6 +85,8 @@ def definition(text, signature):
 RENDERER_ENTRY_POINTS = (
     "bool mapFilesAvailable()",
     "bool findMapBlock(",
+    "bool isTerrainTileFolder(",
+    "std::optional<bool> probeTerrainGrid(",
     "Maps::MapBlock *Maps::readMapBlock(String fileName)",
     "map_probe_diagnostics::Result\nMaps::activateVectorMapFolderOnStorageOwner(",
     "map_probe_diagnostics::Result\nMaps::probeVectorMapFolderOnStorageOwner(",
@@ -345,6 +347,29 @@ class SdOnlyRendererStorageTests(unittest.TestCase):
         result = run_renderer(renderer_harness(), "map_storage")
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_terrain_capability_is_scoped_to_successful_storage_selection(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            legacy = base / "VECTMAP"
+            for group in range(16):
+                folder = legacy / f"{group:+04d}+000"
+                folder.mkdir(parents=True)
+                for tile in range(256):
+                    (folder / f"{tile // 16}_{tile % 16}.fmb").touch()
+            (legacy / "+000+000/._0_0.fme").touch()
+            nested = legacy / "other-map/+000+000"
+            nested.mkdir(parents=True)
+            (nested / "0_0.fme").touch()
+            (base / "flat").mkdir()
+            (base / "flat/.verified.sha256").write_text("a" * 64)
+            (base / "terrain/+000+000").mkdir(parents=True)
+            (base / "terrain/+000+000/0_0.fme").touch()
+            (base / "terrain/.verified.sha256").write_text("b" * 64)
+            result = run_harness(renderer_harness(), "terrain_selection", (root, "terrain"),
+                                 ("-Wno-unused-variable", "-Wno-unused-but-set-variable",
+                                  "-Wno-ignored-attributes"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_reintroduced_map_io_without_removable_storage_is_detected(self):
         gate = "if (!mapFilesAvailable())"
         mutations = {
@@ -361,8 +386,8 @@ class SdOnlyRendererStorageTests(unittest.TestCase):
                 "map_probe_diagnostics::Result result;\n  " + gate,
                 "map_probe_diagnostics::Result result;\n  if (false)"),
             "root switch loads fonts and indexes": (
-                "map_font_asset::Asset *validatedFont) {\n  " + gate,
-                "map_font_asset::Asset *validatedFont) {\n  if (false)"),
+                "[[maybe_unused]] uint8_t probedBlockVersion) {\n  " + gate,
+                "[[maybe_unused]] uint8_t probedBlockVersion) {\n  if (false)"),
             "queued storage work is admitted": (
                 "  if (!mapFilesAvailable()) return false;\n"
                 "  if (work == nullptr",
@@ -384,6 +409,11 @@ class SdOnlyRendererStorageTests(unittest.TestCase):
 
 class SdOnlyMapCallerContractTests(unittest.TestCase):
     """Source contracts for the callers the harnesses cannot compile."""
+
+    def test_terrain_frame_does_not_discover_pack_files(self):
+        frame = definition(source("lib/maps/src/maps.cpp"), "bool Maps::readVectorMap(\n")
+        for entry in ("findMapBlock(", "probeTerrainGrid(", "::opendir(", "::readdir("):
+            self.assertNotIn(entry, frame)
 
     def test_map_code_takes_its_root_from_storage(self):
         files = [path for path in (ROOT / "lib/maps/src").iterdir()

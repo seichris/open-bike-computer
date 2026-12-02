@@ -63,9 +63,21 @@ bool intersects(const Rectangle &lhs, const Rectangle &rhs) {
 }
 
 bool inside(const Rectangle &value, Bounds screen) {
-  const float extentX =
-      std::fabs(value.horizontal.x) * value.halfWidth +
-      std::fabs(value.vertical.x) * value.halfHeight;
+  if (screen.round) {
+    // The viewport is centered in the panel. In the label's axes the
+    // farthest corner is one half-extent beyond the center on each axis.
+    const float dx = value.centerX - screen.width / 2;
+    const float dy = value.centerY - screen.height / 2;
+    const float u =
+        std::abs(dx * value.horizontal.x + dy * value.horizontal.y) +
+        value.halfWidth;
+    const float v = std::abs(dx * value.vertical.x + dy * value.vertical.y) +
+                    value.halfHeight;
+    if (u * u + v * v > screen.width * screen.width / 4)
+      return false;
+  }
+  const float extentX = std::fabs(value.horizontal.x) * value.halfWidth +
+                        std::fabs(value.vertical.x) * value.halfHeight;
   const float extentY =
       std::fabs(value.horizontal.y) * value.halfWidth +
       std::fabs(value.vertical.y) * value.halfHeight;
@@ -79,7 +91,8 @@ bool inside(const Rectangle &value, Bounds screen) {
 MapLabelLayoutVector<Placement>
 place(MapLabelLayoutVector<Option> options, Bounds screen, uint8_t density,
       const MapLabelLayoutVector<ReservedRegion> &reserved,
-      Diagnostics *diagnostics) {
+      Diagnostics *diagnostics,
+      const std::function<bool(const Option &)> &supportsPlacement) {
   if (diagnostics != nullptr) {
     *diagnostics = {};
     diagnostics->gathered = options.size();
@@ -179,6 +192,8 @@ place(MapLabelLayoutVector<Option> options, Bounds screen, uint8_t density,
         diagnostics->collisionRejected++;
       continue;
     }
+    if (supportsPlacement && !supportsPlacement(option))
+      continue;
     placements.push_back({option});
     occupied.push_back(candidate);
     placedLabels.insert(option.labelKey);
