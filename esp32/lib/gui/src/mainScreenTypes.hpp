@@ -15,4 +15,6 @@ enum tileName {
   WORLD_RADIO = 7,
   ELEVATION = 8,
   NEARBY = 9,
+  SPEED = 10,
+  POWER_CADENCE = 11,
 };

@@ -1228,8 +1228,18 @@ MaximumDocumentBytes: UInt16LE (=4096)
 ```
 
 Screen types are `0=Map`, `1=Navigation`, `2=Ride Stats`, `3=Map +
-Navigation`, `4=Battery Status`, optional `5=World Radio`, `6=Elevation`
-and `7=Nearby`. Nearby is advertised in `SupportedScreenTypes` only by the
+Navigation`, `4=Battery Status`, optional `5=World Radio`, `6=Elevation`,
+`7=Nearby`, `8=Speed`, and `9=Power & Cadence`. Development firmware advertises the two
+gauge screens as opt-in instances with version-only payloads. Production
+firmware excludes both pending per-board display and sensor qualification. Legacy settings 13 and 14
+cannot select them. Speed displays the current and average speed in km/h. Power &
+Cadence displays current watts and rpm, elapsed time, and the mean of the
+cadence readings received by the device while running (one per workout second
+with data, including zero). Gauge ranges are 50 km/h, 600 W, and 140 rpm.
+Above those ranges the ring stays full while the number continues to update.
+Missing live metrics show a dash and an empty ring.
+
+Nearby is advertised in `SupportedScreenTypes` only by the
 POI-enabled development firmware; production keeps it hidden pending hardware
 acceptance. Multiple instances may use the same type.
 Each instance has a nonzero stable `UInt32` ID, an independent enabled flag and

@@ -126,14 +126,21 @@ const ScreenInstance *primaryInstance(const Document &document,
   return nullptr;
 }
 
-uint8_t screenMask(const Document &document) {
+void projectLegacyScreens(const Document &document, MapRenderSettings &settings) {
+  uint8_t defaultType = DEVICE_SCREEN_RIDE_STATS;
   uint8_t mask = 0;
   for (uint8_t index = 0; index < document.instanceCount; ++index) {
     const ScreenInstance &instance = document.instances[index];
-    if (instance.enabled)
-      mask |= static_cast<uint8_t>(1U << static_cast<uint8_t>(instance.type));
+    const auto type = static_cast<uint8_t>(instance.type);
+    if (!instance.enabled || type >= 8)
+      continue;
+    if (mask == 0 || instance.id == document.defaultInstanceID)
+      defaultType = type;
+    mask |= static_cast<uint8_t>(1U << type);
   }
-  return mask;
+  // Older clients need a representable default even for a Speed-only document.
+  settings.enabledScreensMask = mask != 0 ? mask : (1U << DEVICE_SCREEN_RIDE_STATS);
+  settings.defaultScreen = defaultType;
 }
 
 uint32_t legacyDigest(const MapRenderSettings &settings) {
@@ -188,11 +195,7 @@ void projectDocument(const Document &document, MapRenderSettings &settings) {
     settings.mapNavigation3DBuildingsEnabled =
         profile.buildings3DEnabled;
   }
-  settings.enabledScreensMask = screenMask(document);
-  const uint8_t defaultIndex = defaultInstanceIndex(document);
-  if (defaultIndex != kInvalidInstanceIndex)
-    settings.defaultScreen =
-        static_cast<uint8_t>(document.instances[defaultIndex].type);
+  projectLegacyScreens(document, settings);
   const ScreenInstance *overlaySource =
       primaryInstance(document, ScreenType::Map);
   if (overlaySource == nullptr)
@@ -437,6 +440,8 @@ void importLegacy(Document &document, const MapRenderSettings &legacy,
   for (uint8_t index = 0; index < document.instanceCount; ++index) {
     ScreenInstance &instance = document.instances[index];
     const uint8_t rawType = static_cast<uint8_t>(instance.type);
+    if (rawType >= SCREEN_TYPE_COUNT)
+      continue;
     represented[rawType] = true;
     if (importMask)
       instance.enabled = (mask & (1U << rawType)) != 0;
@@ -462,6 +467,7 @@ void importLegacy(Document &document, const MapRenderSettings &legacy,
     case ScreenType::WorldRadio: name = "World Radio"; break;
     case ScreenType::Elevation: name = "Elevation"; break;
     case ScreenType::Nearby: name = "Nearby"; break;
+    default: break;
     }
     (void)screen_configuration_protocol::setName(instance, name,
                                                   std::strlen(name));
@@ -647,12 +653,11 @@ bool initialize(const MapRenderSettings &legacy) {
     }
   } else if (currentLegacyDigest != activeLegacyDigest) {
     Document imported = active.document;
-    const uint8_t defaultIndex = defaultInstanceIndex(imported);
+    auto projected = legacy;
+    projectLegacyScreens(imported, projected);
     importLegacy(imported, legacy,
-                 legacy.enabledScreensMask != screenMask(imported),
-                 defaultIndex == kInvalidInstanceIndex ||
-                     legacy.defaultScreen != static_cast<uint8_t>(
-                         imported.instances[defaultIndex].type));
+                 legacy.enabledScreensMask != projected.enabledScreensMask,
+                 legacy.defaultScreen != projected.defaultScreen);
     const uint32_t request = ++internalRequestID;
     const std::size_t length = screen_configuration_protocol::encodeDocument(
         imported, documentBuffer.data(), documentBuffer.size());

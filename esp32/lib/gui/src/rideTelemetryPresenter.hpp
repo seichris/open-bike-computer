@@ -11,7 +11,7 @@ namespace ride_telemetry_presenter {
 using SessionState = workout_telemetry_protocol::SessionState;
 
 struct LegacyRideTelemetry {
-  uint16_t speedKilometersPerHour = 0;
+  uint16_t speedTenthsKmh = 0;
   int16_t altitudeMeters = 0;
   uint32_t distanceMeters = 0;
   uint32_t elapsedSeconds = 0;
@@ -29,6 +29,7 @@ struct ViewModel {
   bool usesWorkout = false;
   bool hasActiveNavigation = false;
   bool stale = false;
+  bool sensorsStale = false;
   workout_zones::State zones{};
   SessionState sessionState = SessionState::Idle;
   uint8_t sourceFlags = 0;
@@ -49,6 +50,7 @@ struct ViewModel {
       activeEnergyTenthsKilocalorie{};
   workout_telemetry::OptionalMetric<uint16_t> cyclingPowerWatts{};
   workout_telemetry::OptionalMetric<uint16_t> cyclingCadenceTenthsRpm{};
+  workout_telemetry::OptionalMetric<uint16_t> averageCadenceTenthsRpm{};
   workout_telemetry::OptionalMetric<int16_t> altitudeMeters{};
   workout_telemetry::OptionalMetric<uint32_t> routeRemainingMeters{};
 };
@@ -112,6 +114,7 @@ inline ViewModel makeViewModel(
   if (state.coreReceived && state.sessionState != SessionState::Idle) {
     model.usesWorkout = true;
     model.stale = workout.stale;
+    model.sensorsStale = workout.sensorsStale;
     model.sessionState = state.sessionState;
     model.sourceFlags = state.sourceFlags;
     model.zones = state.zones;
@@ -136,6 +139,11 @@ inline ViewModel makeViewModel(
         state.activeEnergyTenthsKilocalorie;
     model.cyclingPowerWatts = state.cyclingPowerWatts;
     model.cyclingCadenceTenthsRpm = state.cyclingCadenceTenthsRpm;
+    if (state.cadenceSampleCount != 0) {
+      model.averageCadenceTenthsRpm = {true, static_cast<uint16_t>(
+          (state.cadenceSumTenthsRpm + state.cadenceSampleCount / 2U) /
+          state.cadenceSampleCount)};
+    }
     model.altitudeMeters = state.altitudeMeters;
     return model;
   }
@@ -143,13 +151,14 @@ inline ViewModel makeViewModel(
   model.stale = !legacy.gpsFresh;
   model.speedTenthsKmh = {
       legacy.gpsFresh && legacy.speedAvailable,
-      static_cast<uint32_t>(legacy.speedKilometersPerHour) * 10U};
+      legacy.speedTenthsKmh};
   model.altitudeMeters = {true, legacy.altitudeMeters};
   // Without fresh phone totals the values are frozen, not live: show them as
   // unavailable rather than as a ride that stopped counting.
   if (legacy.totalsFresh) {
     model.distanceMeters = {true, legacy.distanceMeters};
     model.elapsedSeconds = {true, legacy.elapsedSeconds};
+    model.averageSpeedTenthsKmh = averageSpeed(model.distanceMeters, model.elapsedSeconds);
   }
   return model;
 }

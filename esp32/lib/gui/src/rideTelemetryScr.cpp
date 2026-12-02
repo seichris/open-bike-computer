@@ -920,25 +920,6 @@ void updateMetricLayout(const ride_telemetry_presenter::ViewModel &model) {
   setStartWorkoutHidden(false);
 }
 
-ride_telemetry_presenter::ViewModel currentViewModel() {
-  const workout_telemetry::Snapshot workout =
-      workout_telemetry_runtime::snapshot(millis());
-  const auto gpsSource = gps_input_freshness::presentationSample(
-      gps.presentationSample, bleNavServer.getDebugStats().gpsSource);
-  const ride_telemetry_presenter::LegacyRideTelemetry legacy{
-      gps.gpsData.speed,
-      gps.gpsData.altitude,
-      gps.gpsData.distanceTraveled,
-      gps.gpsData.elapsedSeconds,
-      gps.gpsData.hasRouteRemaining,
-      gps.gpsData.routeRemaining,
-      gpsSource.fresh(millis()),
-      gpsSource.speedAvailable,
-      phoneRideTotalsFresh(millis()),
-  };
-  return ride_telemetry_presenter::makeViewModel(workout, legacy);
-}
-
 void updateStatusLabel(lv_obj_t *label,
                        const ride_telemetry_presenter::ViewModel &model) {
   const char *statusText = ride_telemetry_presenter::statusLabel(model);
@@ -980,6 +961,25 @@ void updateBottomMetric(
 }
 
 } // namespace
+
+ride_telemetry_presenter::ViewModel currentRideViewModel() {
+  const workout_telemetry::Snapshot workout =
+      workout_telemetry_runtime::snapshot(millis());
+  const auto gpsSource = gps_input_freshness::presentationSample(
+      gps.presentationSample, bleNavServer.getDebugStats().gpsSource);
+  const ride_telemetry_presenter::LegacyRideTelemetry legacy{
+      gpsSource.speedTenthsKmh,
+      gps.gpsData.altitude,
+      gps.gpsData.distanceTraveled,
+      gps.gpsData.elapsedSeconds,
+      gps.gpsData.hasRouteRemaining,
+      gps.gpsData.routeRemaining,
+      gpsSource.fresh(millis()),
+      gpsSource.speedAvailable,
+      phoneRideTotalsFresh(millis()),
+  };
+  return ride_telemetry_presenter::makeViewModel(workout, legacy);
+}
 
 void rideTelemetryScr(_lv_obj_t *screen) {
   lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
@@ -1083,7 +1083,7 @@ void rideTelemetryScr(_lv_obj_t *screen) {
 }
 
 void updateRideTelemetryEvent(lv_event_t *) {
-  const ride_telemetry_presenter::ViewModel model = currentViewModel();
+  const ride_telemetry_presenter::ViewModel model = currentRideViewModel();
   updateMetricLayout(model);
   const WorkoutStartRequestPresentation startWorkoutPresentation =
       bleNavServer.workoutStartRequestPresentation();

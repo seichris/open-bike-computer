@@ -10,6 +10,7 @@
 #include "mainScreenRegistry.hpp"
 #include "worldRadioScr.hpp"
 #include "elevationScr.hpp"
+#include "rideGaugeScr.hpp"
 #include "../../ble_navigation/ble_navigation.hpp" // Access mapRenderSettings
 #include "../../ble_navigation/gps_input_freshness.hpp"
 #include "../../ble_navigation/screen_configuration.hpp"
@@ -71,6 +72,8 @@ lv_obj_t *tilesScreen;
 lv_obj_t *compassTile;
 lv_obj_t *navTile;
 lv_obj_t *rideStatsTile;
+static lv_obj_t *speedTile;
+static lv_obj_t *powerCadenceTile;
 lv_obj_t *batteryStatusTile;
 lv_obj_t *worldRadioTile;
 lv_obj_t *elevationTile;
@@ -247,6 +250,7 @@ uint64_t gpsSignature(uint32_t nowMs) {
   hashScalar(hash, isGpsFixed);
   hashScalar(hash, gps.gpsData.altitude);
   hashScalar(hash, gps.gpsData.speed);
+  hashScalar(hash, sourceSample.speedTenthsKmh);
   hashScalar(hash, gps.gpsData.distanceTraveled);
   hashScalar(hash, gps.gpsData.elapsedSeconds);
   hashScalar(hash, gps.gpsData.routeRemaining);
@@ -305,6 +309,7 @@ uint64_t workoutSignature(uint32_t nowMs) {
   hashOptionalMetric(hash, state.altitudeMeters);
   hashOptionalMetric(hash, state.heartRateZoneCount);
   hashScalar(hash, snapshot.stale);
+  hashScalar(hash, snapshot.sensorsStale);
   const ride_automation_runtime::UiSnapshot automation =
       ride_automation_runtime::uiSnapshot(nowMs);
   hashScalar(hash, automation.phase);
@@ -1372,6 +1377,20 @@ static bool prepareVisibleMapUpdate(uint32_t nowMs) {
   return navigationOverlayChanged;
 }
 
+static void updateRidePage(tileName tile, bool animate) {
+  switch (tile) {
+  case SPEED:
+    ride_gauge::showSpeed(speedTile, currentRideViewModel(), animate);
+    break;
+  case POWER_CADENCE:
+    ride_gauge::showPowerCadence(powerCadenceTile, currentRideViewModel(), animate);
+    break;
+  default:
+    lv_obj_send_event(rideStatsTile, LV_EVENT_VALUE_CHANGED, nullptr);
+    break;
+  }
+}
+
 /**
  * @brief Update Main Screen
  *
@@ -1422,6 +1441,8 @@ void updateMainScreen(lv_timer_t *t) {
       }
       break;
 
+    case SPEED:
+    case POWER_CADENCE:
     case RIDESTATS: {
       constexpr uint32_t rideSources =
           ui_update_policy::sourceMask(ui_update_policy::Source::Gps) |
@@ -1431,7 +1452,7 @@ void updateMainScreen(lv_timer_t *t) {
               nowMs, lastRideStatsUpdateMs,
               ui_update_policy::kRideStatsPeriodMs)) {
         (void)uiChangeTracker.take(rideSources);
-        lv_obj_send_event(rideStatsTile, LV_EVENT_VALUE_CHANGED, NULL);
+        updateRidePage(static_cast<tileName>(activeTile), true);
       }
       break;
     }
@@ -2733,6 +2754,8 @@ static void serviceNearbyScreen(uint32_t nowMs) {
 #endif
 
 static void showMainTile(tileName tile) {
+  if (!screen_configuration_protocol::RIDE_GAUGES_ENABLED &&
+      (tile == SPEED || tile == POWER_CADENCE)) return;
   if (!mapTile || !navTile || !rideStatsTile || !batteryStatusTile ||
       (world_radio_config::ENABLED && !worldRadioTile) ||
       (route_elevation_config::ENABLED && !elevationTile) ||
@@ -2808,6 +2831,10 @@ static void showMainTile(tileName tile) {
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(rideStatsTile, LV_OBJ_FLAG_HIDDEN);
+    if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
+      lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
+    }
     if (worldRadioTile != nullptr) {
       lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
     }
@@ -2839,17 +2866,22 @@ static void showMainTile(tileName tile) {
     (void)uiChangeTracker.take(ui_update_policy::Source::Navigation);
     log_i("UI: switched to navigation instruction screen");
     break;
-  case RIDESTATS:
+  case SPEED:
+  case POWER_CADENCE:
+  case RIDESTATS: {
     uiChangeTracker.mark(ui_update_policy::Source::Gps);
     uiChangeTracker.mark(ui_update_policy::Source::Workout);
-    lv_obj_clear_flag(rideStatsTile, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_send_event(rideStatsTile, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_t *page = tile == SPEED ? speedTile :
+                     tile == POWER_CADENCE ? powerCadenceTile : rideStatsTile;
+    lv_obj_clear_flag(page, LV_OBJ_FLAG_HIDDEN);
+    updateRidePage(tile, false);
     (void)uiChangeTracker.take(
         ui_update_policy::sourceMask(ui_update_policy::Source::Gps) |
         ui_update_policy::sourceMask(ui_update_policy::Source::Workout));
     lastRideStatsUpdateMs = millis();
-    log_i("UI: switched to ride telemetry screen");
+    log_i("UI: switched to %s screen", main_screen_registry::descriptorForTile(tile)->debugName);
     break;
+  }
   case BATTERY_STATUS:
     uiChangeTracker.mark(ui_update_policy::Source::PhoneBattery);
     uiChangeTracker.mark(ui_update_policy::Source::DeviceBattery);
@@ -2916,6 +2948,10 @@ static void revealPendingMapTileIfReady() {
 
   lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(rideStatsTile, LV_OBJ_FLAG_HIDDEN);
+  if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
+    lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
+  }
   if (worldRadioTile != nullptr) {
     lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
   }
@@ -3187,6 +3223,19 @@ void createMainScr() {
   lv_obj_add_event_cb(navTile, updateNavEvent, LV_EVENT_VALUE_CHANGED, NULL);
   lv_obj_add_event_cb(navTile, tapCycleScreenEvent, LV_EVENT_CLICKED, NULL);
   lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
+
+  if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
+    for (auto **slot : {&speedTile, &powerCadenceTile}) {
+      *slot = lv_obj_create(mainScreen);
+      lv_obj_remove_style_all(*slot);
+      lv_obj_set_size(*slot, TFT_WIDTH, TFT_HEIGHT);
+      lv_obj_set_pos(*slot, 0, 0);
+      lv_obj_clear_flag(*slot, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_add_flag(*slot, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_add_event_cb(*slot, tapCycleScreenEvent, LV_EVENT_CLICKED, nullptr);
+      lv_obj_add_flag(*slot, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
 
   rideStatsTile = lv_obj_create(mainScreen);
   lv_obj_remove_style_all(rideStatsTile);
