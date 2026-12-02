@@ -131,11 +131,15 @@ def load_contract() -> dict:
     if any(screen_types.get(name) != value
            for value, name in enumerate(legacy_screen_types)):
         raise SystemExit("legacy screen setting IDs 0...6 must remain unchanged")
+    configurable_types = ("nearby", "speed", "power_cadence")
+    if any(screen_types.get(name) != value
+           for value, name in enumerate(configurable_types, start=7)):
+        raise SystemExit("configurable screen IDs 7 through 9 must remain unchanged")
     values = list(screen_types.values())
     if (not screen_types or len(values) != len(set(values))
-            or any(type(value) is not int or not 0 <= value < 8 for value in values)
+            or any(type(value) is not int or not 0 <= value < 32 for value in values)
             or any(not re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in screen_types)):
-        raise SystemExit("screen types must have unique legacy-mask UInt8 bit positions")
+        raise SystemExit("screen types must have unique configurable-screen UInt32 bit positions")
     screen_configuration = contract["screen_configuration"]
     if screen_configuration["schema_version"] != 1:
         raise SystemExit("unsupported screen configuration schema")
@@ -324,7 +328,7 @@ def render_swift(contract: dict) -> str:
         lines.append(f"    case {camel(name)} = {value}")
     lines.extend(["}", ""])
     # The legacy screen-settings channel carries the released screens through
-    # Elevation. Nearby is configurable-screen wire-only and must never leak
+    # Elevation. Newer types are configurable-screen only and must never leak
     # into the old screen-settings channel.
     legacy_screen_types = ("map", "navigation", "ride_stats",
                            "map_plus_navigation", "battery_status", "world_radio",

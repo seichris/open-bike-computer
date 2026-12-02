@@ -115,7 +115,9 @@
     "battery_status": 4,
     "world_radio": 5,
     "elevation": 6,
-    "nearby": 7
+    "nearby": 7,
+    "speed": 8,
+    "power_cadence": 9
   },
   "screen_configuration": {
     "schema_version": 1,

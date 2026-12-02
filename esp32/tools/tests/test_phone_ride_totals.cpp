@@ -65,7 +65,7 @@ gps_position_protocol::Packet idlePacket() {
 // receiver keeping the position fresh throughout.
 LegacyRideTelemetry legacyFrom(const RideData &data, bool totalsFresh) {
   LegacyRideTelemetry legacy;
-  legacy.speedKilometersPerHour = 18;
+  legacy.speedTenthsKmh = 180;
   legacy.altitudeMeters = data.altitude;
   legacy.distanceMeters = data.distanceTraveled;
   legacy.elapsedSeconds = data.elapsedSeconds;
@@ -303,7 +303,7 @@ void testWatchStationaryKeepsTotalsWhileLeaseRenews() {
 
 void testLegacyInitializerKeepsConnectedBehavior() {
   // Existing positional initializers (and the default) still mean live.
-  const LegacyRideTelemetry legacy{27, 88, 8'000, 3'723, true, 1'500};
+  const LegacyRideTelemetry legacy{270, 88, 8'000, 3'723, true, 1'500};
   const ViewModel model =
       makeViewModel(workout_telemetry::Snapshot{}, legacy);
   assert(model.hasActiveNavigation);

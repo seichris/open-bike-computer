@@ -250,6 +250,16 @@ func testDeviceScreenConfigurationCodecAndValidation() {
         )) == nil,
         "Nearby is rejected before the device advertises screen type 6"
     )
+    for type in [ConfiguredDeviceScreenType.speed, .powerCadence] {
+        let gauge = DeviceScreenConfigurationDocument(
+            defaultInstanceID: 42, instances: [.defaults(id: 42, type: type)]
+        )
+        assertEqual(
+            try? DeviceScreenConfigurationCodec.decode(DeviceScreenConfigurationCodec.encode(gauge)),
+            gauge, "gauge pages round trip as independent screens"
+        )
+        assert((try? DeviceScreenConfigurationCodec.encode(gauge, capabilities: legacyCapabilities)) == nil)
+    }
     let radioDocument = DeviceScreenConfigurationDocument(
         defaultInstanceID: 6,
         instances: [.defaults(id: 6, type: .worldRadio)]

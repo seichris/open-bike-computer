@@ -18,7 +18,9 @@ inline SourceSample sourceSampleFrom(const gps_position_protocol::Packet &packet
   return {packet.hasSampleAge, packet.hasSpeed &&
               (!packet.hasRideDetectionQuality || packet.fixValid),
           packet.hasSampleAge ? arrivalMs - packet.sampleAgeMs : arrivalMs,
-          RidePositionSource::AuthenticatedBle};
+          RidePositionSource::AuthenticatedBle,
+          static_cast<uint16_t>(packet.hasSpeed
+              ? (packet.speedCentimetersPerSecond * 36U + 50U) / 100U : 0U)};
 }
 
 // Lease/session invalidation is published through the synchronized BLE slot;
