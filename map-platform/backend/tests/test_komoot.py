@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from app_attest_support import AppAttestTestClient
 from map_platform.api import create_app
-from map_platform.komoot import KomootError, Publications, chrome_export, tour_link
+from map_platform.komoot import KomootError, KomootPartner, Publications, chrome_export, tour_link
 from map_platform.strava_client import StravaHTTPResponse
 
 LINK = "https://www.komoot.com/de-de/tour/123?share_token=private-share&ref=wtd"
@@ -44,6 +44,7 @@ class KomootTests(unittest.TestCase):
                 "MAP_PLATFORM_DOWNLOAD_SECRET": "test-download-secret-32-bytes-minimum",
                 "MAP_PLATFORM_DEPLOYMENT_CHANNEL": "development",
                 "MAP_PLATFORM_ARTIFACT_STORE": "filesystem",
+                "MAP_PLATFORM_KOMOOT_ROUTE_IMPORT_LIMIT_PER_HOUR": "4",
                 "KOMOOT_CLIENT_ID": "bicino-test",
                 "KOMOOT_CLIENT_SECRET": "mock-client-secret",
                 "KOMOOT_TOKEN_KEY": Fernet.generate_key().decode(),
@@ -139,6 +140,8 @@ class KomootTests(unittest.TestCase):
             [
                 (200, device),
                 (204, b""),
+                (400, {"error": "authorization_pending"}),
+                (400, {"error": "slow_down"}),
                 (200, grant),
                 (401, b""),
                 (200, {**grant, "access_token": "renewed"}),
@@ -156,6 +159,13 @@ class KomootTests(unittest.TestCase):
             clock.return_value = 103
             self.assertFalse(self.call("connection/poll").json()["connected"])
             clock.return_value = 106
+            self.assertFalse(self.call("connection/poll").json()["connected"])
+            clock.return_value = 108
+            self.assertFalse(self.call("connection/poll").json()["connected"])
+            clock.return_value = 114
+            self.assertFalse(self.call("connection/poll").json()["connected"])
+            self.assertEqual(len(self.transport.requests), 4)
+            clock.return_value = 115
             self.assertTrue(self.call("connection/poll").json()["connected"])
             with patch.object(self, "credentials", second):
                 self.assertFalse(
@@ -180,3 +190,58 @@ class KomootTests(unittest.TestCase):
             self.assertEqual(
                 self.call("routes/import", {"link": LINK}).status_code, 409
             )
+
+    def test_import_quota_is_separate_from_connection_requests(self):
+        self.catalog.publish(LINK, GPX)
+        for _ in range(4):
+            self.assertEqual(self.call("routes/import", {"link": LINK}).status_code, 200)
+        self.assertEqual(self.call("routes/import", {"link": LINK}).status_code, 429)
+        self.assertEqual(self.call("connection", method="GET").status_code, 200)
+
+    def test_record_contention_and_recovery(self):
+        partner = KomootPartner(self.root)
+        installation = self.credentials["clientInstallationId"]
+        with partner.locked_path(installation) as path:
+            self.assertEqual(self.call("connection", method="GET").status_code, 429)
+        for raw in (b"truncated", partner.cipher.encrypt(b"{")):
+            with self.subTest(raw_length=len(raw)):
+                path.write_bytes(raw)
+                with self.assertLogs("map_platform.komoot", level="WARNING"):
+                    self.assertEqual(self.call("routes/import", {"link": LINK}).status_code, 409)
+                self.assertEqual(self.call("connection", method="DELETE").status_code, 204)
+                self.assertFalse(path.exists())
+
+    def test_gpx_fetch_releases_lock_and_reuses_rotated_token(self):
+        partner = KomootPartner(self.root, self.transport)
+        installation = self.credentials["clientInstallationId"]
+        with partner.record(installation) as (state, save):
+            state["grant"] = {"access": "old", "refresh": "old-refresh", "expires": 4e9}
+            save()
+
+        def fetch(**kw):
+            if kw["headers"]["Authorization"] == "Bearer old":
+                with partner.record(installation) as (state, save):
+                    state["grant"].update(access="rotated", refresh="new-refresh")
+                    save()
+                return StravaHTTPResponse(401, {}, b"", kw["url"])
+            self.assertEqual(kw["headers"]["Authorization"], "Bearer rotated")
+            with partner.locked_path(installation):
+                return StravaHTTPResponse(200, {}, GPX, kw["url"])
+
+        with patch.object(self.transport, "request", side_effect=fetch):
+            self.assertEqual(partner.download(installation, *tour_link(LINK)), GPX)
+
+    def test_denied_and_expired_codes_clear_only_pending_state(self):
+        partner = KomootPartner(self.root, self.transport)
+        for reason, status in (("access_denied", 403), ("expired_token", 410)):
+            with partner.record("installation") as (state, save):
+                state.update(grant={"access": "existing"}, pending={
+                    "code": "pending", "next": 0, "interval": 2, "expires": 4e9,
+                })
+                save()
+            self.transport.responses.append((400, {"error": reason}))
+            with self.assertRaises(KomootError) as error:
+                partner.poll("installation")
+            self.assertEqual(error.exception.status, status)
+            with partner.record("installation") as (state, _):
+                self.assertEqual(state, {"grant": {"access": "existing"}})

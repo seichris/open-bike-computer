@@ -256,6 +256,11 @@ def create_app(
     komoot_partner = KomootPartner(data_root, komoot_transport)
     komoot_catalog = Publications(data_root)
     komoot_start_limit = RateLimitPolicy("komoot-connect", 10, 3600)
+    komoot_import_limit = RateLimitPolicy(
+        "komoot-route-import",
+        int(os.getenv("MAP_PLATFORM_KOMOOT_ROUTE_IMPORT_LIMIT_PER_HOUR", "30")),
+        3600,
+    )
     komoot_limit = RateLimitPolicy("komoot-installation", 90, 60)
     strava_bridge = StravaDevelopmentBridge.from_environment(deployment_channel)
     strava_integration = StravaIntegrationService.from_environment(
@@ -1363,6 +1368,7 @@ def create_app(
 
     @app.post("/v1/integrations/komoot/routes/import")
     def import_komoot_route(payload: dict, installation: str = Depends(komoot_caller)):
+        enforce_rate_limits((komoot_import_limit, installation))
         route, token = tour_link(payload.get("link"))
         gpx = komoot_catalog.find(route, token)
         if gpx is None:

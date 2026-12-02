@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +17,7 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from xml.etree import ElementTree
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from .strava_client import StravaClientError, UrllibStravaTransport
 
@@ -140,7 +141,7 @@ class KomootPartner:
         self.transport = transport or UrllibStravaTransport()
 
     @contextmanager
-    def record(self, installation):
+    def locked_path(self, installation):
         if not self.cipher:
             raise KomootError(
                 404,
@@ -150,12 +151,24 @@ class KomootPartner:
         path = self.root / hashlib.sha256(installation.encode()).hexdigest()
         # Refresh tokens can rotate. Serialize each installation across API processes.
         with path.with_suffix(".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            state = (
-                json.loads(self.cipher.decrypt(path.read_bytes()))
-                if path.exists()
-                else {}
-            )
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise KomootError(429, "This Komoot connection is busy. Try again shortly.") from None
+            yield path
+
+    @contextmanager
+    def record(self, installation):
+        with self.locked_path(installation) as path:
+            try:
+                state = json.loads(self.cipher.decrypt(path.read_bytes()))
+                if not isinstance(state, dict):
+                    raise ValueError()
+            except FileNotFoundError:
+                state = {}
+            except (InvalidToken, ValueError, UnicodeError):
+                logging.getLogger(__name__).warning("Unreadable Komoot connection record")
+                state = {}
 
             def save():
                 if not state:
@@ -274,52 +287,69 @@ class KomootPartner:
             if reply.status_code == 204:
                 return False
             if reply.status_code == 400:
-                del state["pending"]
-                save()
-                raise KomootError(403, "Komoot did not approve this connection.")
+                error = self.oauth_error(reply.body)
+                if error == "authorization_pending":
+                    return False
+                if error == "slow_down":
+                    pending["interval"] += 5
+                    pending["next"] = time.time() + pending["interval"]
+                    save()
+                    return False
+                if error in ("access_denied", "expired_token"):
+                    del state["pending"]
+                    save()
+                    if error == "expired_token":
+                        raise KomootError(410, "The connection code expired. Connect again.")
+                    raise KomootError(403, "Komoot did not approve this connection.")
             state["grant"] = self.grant(reply)
             del state["pending"]
             save()
             return True
 
     def disconnect(self, installation):
-        with self.record(installation) as (state, save):
-            state.clear()
-            save()
+        with self.locked_path(installation) as path:
+            path.unlink(missing_ok=True)
 
     def download(self, installation, route, token):
         url = f"{API}/tours/{route}.gpx"
         if token:
             url += "?" + urlencode({"share_token": token})
+        access = self.access_token(installation)
+        reply = self.send(url, token=access)
+        if reply.status_code == 401:
+            access = self.access_token(installation, rejected=access)
+            reply = self.send(url, token=access)
+        return self.route_data(reply)
+
+    def access_token(self, installation, rejected=None):
         with self.record(installation) as (state, save):
             grant = state.get("grant")
             if not grant:
                 raise KomootError(
                     409, "Connect your Komoot account to import this route."
                 )
-            if time.time() + 5 < grant["expires"]:
-                reply = self.send(url, token=grant["access"])
-                if reply.status_code != 401:
-                    return self.route_data(reply)
+            # Another request may already have rotated the rejected token.
+            if grant["access"] != rejected and time.time() + 5 < grant["expires"]:
+                return grant["access"]
             reply = self.send(
                 AUTH + "/oauth/token",
                 form={"grant_type": "refresh_token", "refresh_token": grant["refresh"]},
             )
-            if reply.status_code == 400 and self.invalid_grant(reply.body):
+            if reply.status_code == 400 and self.oauth_error(reply.body) == "invalid_grant":
                 del state["grant"]
                 save()
                 raise KomootError(409, "Reconnect your Komoot account.")
             state["grant"] = self.grant(reply, grant["refresh"])
             save()
-            return self.route_data(self.send(url, token=state["grant"]["access"]))
+            return state["grant"]["access"]
 
     @staticmethod
-    def invalid_grant(body):
+    def oauth_error(body):
         try:
             data = json.loads(body)
-            return isinstance(data, dict) and data.get("error") == "invalid_grant"
+            return data.get("error") if isinstance(data, dict) else None
         except (ValueError, UnicodeError):
-            return False
+            return None
 
     @staticmethod
     def route_data(reply):

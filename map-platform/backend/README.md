@@ -746,6 +746,9 @@ requires withdrawing the Bicino publication to stop new imports. Riders who
 already saved a GPX keep their copy. The API volume stores route bytes and a
 hash of the share token. Chrome manages its own account session.
 
+Each installation can request 30 Komoot route imports per hour by default. Set
+`MAP_PLATFORM_KOMOOT_ROUTE_IMPORT_LIMIT_PER_HOUR` to adjust the limit.
+
 For partner-authorized imports, configure the API service's `KOMOOT_CLIENT_ID`,
 `KOMOOT_CLIENT_SECRET`, and `KOMOOT_TOKEN_KEY` (a stable Fernet key). Leave
 all three unset to serve publications only. An unpublished link prompts the
