@@ -47,6 +47,11 @@ graph updates this block.
   A build names every source the list does not hold back, in the list's
   order, so the next one runs with
   `--terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127`.
+  It is also the first build that reads private access from the tags that
+  apply to a bicycle, so that a street closed to private cars is no longer
+  avoided like a private road; the serving graph still has Valhalla's own
+  rule (see
+  [Streets closed to private cars](refresh-history.md#streets-closed-to-private-cars)).
 - **History.** The [refresh history](refresh-history.md) holds the dated
   records, the newest at the end: the source experiments on city samples,
   the planet gates, and each planet build with its development and

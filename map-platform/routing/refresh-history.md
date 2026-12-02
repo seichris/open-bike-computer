@@ -32,6 +32,7 @@ serves now and the sources of the next build.
 | 2026-12-01 | [Planet build of 2026-12-01](#planet-build-of-2026-12-01), then [development](#development-since-2026-12-01) and [production](#production-since-2026-12-01) |
 | 2026-12-01 | [GSI against opened Copernicus alone](#gsi-against-opened-copernicus-alone) |
 | 2026-12-02 | [Every gate city as a sample](#every-gate-city-as-a-sample) |
+| 2026-12-02 | [Streets closed to private cars](#streets-closed-to-private-cars) |
 
 ## Build times and sizes before the unattended chain
 
@@ -3076,3 +3077,235 @@ route-by-route comparison and the rewind script are in the sessions' notes
 folder on Chris's Mac under `gate-city-samples-20261202/`; Tokyo's, the
 stopped `--as-of` run's with its change 3490, and Shanghai's under
 `gate-city-samples-tokyo-20261202/`.
+
+### Streets closed to private cars
+
+On 2026-12-02 a phone check of Create a Route showed Lisbon's main route
+climbing over Chiado, with the shorter line along the river only as an
+alternative ([#1000](https://github.com/seichris/open-bike-computer/issues/1000),
+finding 2). On the serving graph, x8, every mode took the same line from
+Cais do Sodré to the Miradouro da Graça: 2,732 m with 120 m of climb, where
+the line along Rua do Arsenal is 2,158 m with 79 m. `use_hills`, `use_roads`
+and `avoid_bad_surfaces` did not move it; `destination_only_penalty` 60 or 0
+moved all four modes
+([#1010](https://github.com/seichris/open-bike-computer/issues/1010)).
+
+- **The cause is one mark for every travel mode.** Largo do Corpo Santo and
+  Rua do Arsenal are `motor_vehicle=private`, `psv=designated`: closed to
+  private cars, with nothing said about bicycles. Valhalla's rules mark a
+  way destination-only when `access`, `motor_vehicle`, `motorcar` or
+  `vehicle` is `private`, `destination`, `customers`, `delivery`, `permit`
+  or `residents`, and a gate or bollard private when `access` or
+  `motor_vehicle` is. A second rule, no through traffic, sets the same mark
+  from `access` alone, for every one of those values but `private`. Bicycle
+  costing then charges 600 to enter the way and
+  450 to pass the barrier. Priced edge by edge under Everyday's options the
+  Arsenal line cost 2,466 against 2,313 for the line over Chiado, and 661 of
+  that was the 70 m of Largo do Corpo Santo.
+- **Lowering the penalty is not the fix.** The same 600 keeps routes off
+  private roads and car parks. With it at 0 on x8, Dubai Mall to Kite Beach
+  in Everyday grew from 13.1 to 15.1 km: it entered an `access=private`
+  service road and a driveway to reach the Canal Walk cycleway.
+- **The rule now follows the bicycle's tags.** [graph_lua.py](graph_lua.py)
+  changes the three rules the same way, in every build: each mark comes
+  from `bicycle` when the way or barrier has it, else from `vehicle`, else
+  from `access`, the order Valhalla itself takes them in for bicycle access.
+  `motor_vehicle` and `motorcar` no longer count, and `bicycle=yes` clears
+  a way that `access` restricts. A driveway, a parking
+  aisle and a drive-through keep the mark, because Valhalla sets it from
+  the way's use and not from these rules. The truck's mark follows the same
+  line; no truck is routed on this graph. The change is in no serving graph:
+  it takes effect with the next refresh (see
+  [When to refresh](refresh-runbook.md#when-to-refresh)).
+
+The rule was first run on tags alone, through the LuaJIT the image's
+Valhalla links, with the image's rules and with the changed ones:
+
+| Tags of a way | Marked before | Marked after |
+|---|---|---|
+| `motor_vehicle=private`, `psv=designated` (Rua do Arsenal) | yes | no |
+| `motor_vehicle=destination` | yes | no |
+| `motorcar=permit` (a limited-traffic zone) | yes | no |
+| `motor_vehicle=destination;permit` (Rue du Louvre, Paris) | yes | no |
+| `motor_vehicle=permit`, `bicycle=yes` (Lungarno Torrigiani, Florence) | yes | no |
+| `highway=pedestrian`, `motor_vehicle=destination`, `bicycle=yes` (Borgo San Iacopo, Florence) | yes | no |
+| `access=no`, `motor_vehicle=private`, `bicycle=yes` | yes | no |
+| `highway=pedestrian`, `access=permit`, `bicycle=yes` (Via della Ninna, Florence) | yes | no |
+| `access=destination`, `bicycle=yes` | yes | no |
+| `access=private`, `bicycle=yes` | yes | no |
+| `vehicle=destination`, `bicycle=yes` | yes | no |
+| `access=private` | yes | yes |
+| `access=customers` | yes | yes |
+| `access=destination` | yes | yes |
+| `vehicle=destination` | yes | yes |
+| `access=private`, `motor_vehicle=yes` | yes | yes |
+| `bicycle=destination` | no | yes |
+| `highway=path`, `bicycle=private` | no | yes |
+| no access tag | no | no |
+
+| Tags of a gate or bollard | Private before | Private after |
+|---|---|---|
+| `motor_vehicle=private` | yes | no |
+| `motor_vehicle=permit`, `bicycle=yes` | yes | no |
+| `access=private`, `bicycle=yes` | yes | no |
+| `access=private` | yes | yes |
+| `access=no`, `bicycle=yes`, `foot=yes` | no | no |
+| `bicycle=private` | no | yes |
+
+A way is marked when either of its two rules says so. `graph_lua.py` keeps
+25 such questions as `CASES`, with six for the bridge rule, and asks them
+the same way before it writes the rules of a build, so rules that answer
+otherwise stop the build.
+
+- **The second rule was found on a sample.** The first version changed the
+  private rule alone. On the Florence sample one leg then came out 700 m
+  longer than before: it went around Via della Ninna (`highway=pedestrian`,
+  `access=permit`, `bicycle=yes`), which still cost 600 to enter through
+  the no-through rule. The samples below were built again with all three
+  rules changed.
+
+Four cities were then built twice from the same roads, crossings and hybrid
+tiles, on a laptop: with the changed rules through `builder/rehearse.sh
+--radius 400 --terrain` and the six sources, and with x8's rules
+(`graph.lua` `44e4060a…`) through `build_graph.py` of the main branch at
+`b0970473` with the chain's own arguments. The extracts are Geofabrik's of
+2026-12-01: Portugal (`74ace2b39e72`), Île-de-France (`c1a6711ff324`), the
+GCC states (`99a8a9d02d20`) and, for Florence, central Italy
+(`4ada33921933`). Florence is no gate city; it ran from a copy of the tools
+whose probes list it (11.18 to 11.33 E, 43.73 to 43.82 N, with Italy's
+relation r365331). Both graphs of a city were served with the hybrid tiles
+and asked for the same legs.
+
+| City | Leg, Everyday | x8's rules | Changed rules |
+|---|---|---|---|
+| Lisbon | Cais do Sodré to the Miradouro da Graça | 2,732 m, 120 m up, 11.2 min | 2,158 m, 79 m up, 9.3 min |
+| Florence | 43.77513, 11.25505 to 43.77212, 11.23568 | 3,153 m, 11.4 min | 2,094 m, 7.6 min |
+| Florence | 43.77787, 11.26219 to 43.76269, 11.23656 | 6,494 m, 25.0 min | 4,722 m, 18.3 min |
+| Paris | 48.87264, 2.34867 to 48.86442, 2.32210 | 4,260 m, 15.1 min | 2,617 m, 9.1 min |
+| Paris | 48.84687, 2.32670 to 48.87277, 2.33812 | 5,034 m, 18.4 min | 3,550 m, 12.8 min |
+| Dubai | Dubai Mall to Kite Beach | 13,070 m, 45.0 min | the same line |
+| Dubai | 25.12822, 55.30205 to 25.15985, 55.28064 | 8,315 m, 28.5 min | the same line |
+
+The Florence, Paris and second Dubai legs are the largest cases of #1010's
+survey. Lisbon's leg comes out the same in all four modes, on Largo do Corpo
+Santo and Rua do Arsenal; Florence's and Paris's move in all four modes too,
+by other amounts.
+
+Then 30 random Everyday legs of 1.5 to 5 km in a box over each centre (seed
+20261202), the same legs on both graphs:
+
+| City | Take another line | Shorter by 20 m or more | Longer | Those legs together | Legs the two penalties still decide, before and after | Legs with over 100 m on foot, before and after |
+|---|---|---|---|---|---|---|
+| Lisbon | 6 | 6 | 0 | 6.6% shorter, 6.1% faster, 21% less climb | 9, 3 | 0, 0 |
+| Florence | 20 | 20 | 0 | 24.7% shorter, 26.9% faster | 20, 1 | 2, 2 |
+| Paris | 14 | 10 | 4 | 10.5% shorter, 10.9% faster | 14, 0 | 0, 0 |
+| Dubai | 0 | | | | 4, 4 | the same routes |
+
+- **The streets that lost the mark are the ones meant.** Along the routes:
+  in Lisbon eight ways, `motor_vehicle=private` or `destination` and one
+  `access=private`, `bicycle=yes`; in Florence 34, of which 31 are
+  `motor_vehicle=permit` (25 of them with `bicycle=yes`) and two
+  `access=permit`, `bicycle=yes`; in Paris 20, of which 15 are
+  `motor_vehicle=destination;permit`. None gained it.
+- **Private roads keep it.** Read from the built graphs with `/locate`, up to
+  twelve ways of each kind per city: `access=private`, `access=customers`,
+  `access=destination`, driveways and parking aisles are destination-only
+  on both graphs; `motor_vehicle=private`, `motor_vehicle=destination`,
+  and `access` restricted with `bicycle=yes` are destination-only on x8's
+  rules and not on the changed ones. Dubai shows the other side: no leg
+  moved, and Dubai Mall to Kite Beach does not take the 15.1 km line
+  through the private service road that a penalty of 0 opened.
+- **A leg can get longer.** Paris's four are 428 m, 93 m, 22 m and 10 m
+  longer. The two largest now follow the separated cycleway of Rue de
+  Rivoli, which the penalty on its side streets had cut off; Valhalla costs
+  that line lower (932 against 975), so it is Everyday's own preference for
+  cycleways.
+- **Stretches on foot did not grow.** The route service refuses a route with
+  more than 100 m on foot in one stretch, and Paris has several hundred
+  `bicycle=dismount` streets that lost the mark. The surveys met no more
+  such routes than before. One fixed leg did: the second Florence leg in
+  Mountain is 6,715 m on x8's rules and 5,098 m with a 102 m push on the
+  changed ones, which the service would refuse. Another Florence leg is
+  refused for a 102 m push in all four modes on both graphs. Both lines
+  cross the Ponte Vecchio, so the limit and that stretch want a look of
+  their own
+  ([#1000](https://github.com/seichris/open-bike-computer/issues/1000)).
+
+What the rule changes in each sample's map, counted on tags:
+
+| City | Highway ways | Marked on x8's rules | Marked on the changed rules | Lost | Gained | Gates and bollards: private before, after |
+|---|---|---|---|---|---|---|
+| Lisbon | 70,564 | 2,319 | 1,925 | 396 | 2 | 259, 211 of 2,540 |
+| Florence | 35,216 | 2,912 | 2,137 | 780 | 5 | 232, 224 of 1,532 |
+| Paris | 226,709 | 14,604 | 11,787 | 2,895 | 78 | 2,430, 2,230 of 17,153 |
+| Dubai | 101,689 | 11,287 | 11,189 | 99 | 1 | 1,623, 641 of 7,663 |
+
+Some of the ways that lost the mark are closed to bicycles anyway (134 in
+Lisbon are `access=customers`, `bicycle=no`). The ways that gained it are
+`bicycle=private`, `destination` or `customers`. Dubai's gates are 955
+community gates tagged `access=private`, `motorcar=yes`, `bicycle=yes`; the
+roads behind them stay private, and no leg moved.
+
+The gate's own legs move too, so the gate was run with the changed rules
+before any planet is built with them. A screen on x8 first asked for every
+leg of [elevation-probes.json](elevation-probes.json), in both gate
+profiles and for hilly cities with `use_hills` 0 and 1, as served and with
+both penalties at 0: 50 of 284 routes took another line, an upper bound,
+since the rule clears only some of the marks. Ten cities that count toward
+a target had such a leg: Lisbon, San Francisco, Zurich and Stuttgart among
+the hilly ones, and Amsterdam, Berlin, London, Munich, Calgary and Buenos
+Aires. Each was one run of `builder/rehearse.sh --radius 400 --terrain`
+with the six sources, from Geofabrik's extracts of 2026-12-01. Amsterdam's,
+Berlin's, London's, Munich's, Stuttgart's and Paris's are the files that
+gave x8's rows with x8's rules (see
+[Every gate city as a sample](#every-gate-city-as-a-sample)). The last
+column counts the routes whose length is not x8's. It mixes the rule with
+the map edits made since x8's snapshot of 2026-11-16, which alone made
+three of Berlin's routes 13 to 29 m longer.
+
+| City | Changed rules: routes, median, longest, median 6%+ share | x8 | Routes that differ from x8's |
+|---|---|---|---|
+| Lisbon | 8, +2.0%, +27.2%, 24%; `use_hills` 2 of 4, climb saved 15 m, 6%+ share saved +15 points | 8, +1.6%, +40.8%, 42%; 2 of 4, 11.5 m, +16 points | 10 of 16 |
+| San Francisco | 8, +0.8%, +3.5%, 21%; 2 of 4, 6.5 m, +9 points | 8, +0.8%, +3.4%, 20%; 2 of 4, 4.5 m, +9 points | 16 of 16 |
+| Zurich | 8, +0.4%, +25.9%, 11%; 2 of 4, -2 m, +11 points | 8, +0.4%, +17.5%, 10%; 2 of 4, 1.5 m, +9 points | 5 of 16 |
+| Stuttgart | 2, -0.9%, +1.7%, 31%; 1 of 1, 1 worse, -5 m, -6 points | 2, -1.3%, 0.0%, 31%; 1 of 1, 1 worse, 15 m, -3 points | 4 of 4 |
+| Amsterdam | 10, 0.0%, +1.6%, 0% | 10, 0.0%, +0.2%, 0% | 11 of 20 |
+| Berlin | 8, 0.0%, 0.0%, 0% | 8, 0.0%, +0.3%, 0% | 12 of 16 |
+| London | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | 2 of 8 |
+| Munich | 2, 0.0%, 0.0%, 0% | 2, 0.0%, 0.0%, 0% | 4 of 4 |
+| Calgary | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | 8 of 8 |
+| Buenos Aires | 8, 0.0%, +0.3%, 2% | 8, 0.0%, +0.3%, 2% | 7 of 16 |
+| Paris | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | 0 of 8 |
+| Dubai | 6, 0.0%, 0.0%, 0% | 6, 0.0%, 0.0%, 0% | 0 of 12 |
+
+- **Every sample but Stuttgart's meets the targets by itself.** The flat
+  cities' rows hardly move: a route moves on both graphs alike, and the
+  longest graded route is 1.6% longer than its ungraded twin, in Amsterdam.
+- **Hill avoidance holds.** The same legs change with `use_hills` as on x8:
+  2 of 4 in Lisbon, San Francisco and Zurich and Stuttgart's one, so 10 of
+  the gate's 17 hilly legs with Wellington's three, where no leg moved. Over
+  those ten the hill-avoiding route has 7.2 points less of its length on
+  6%+ grades at the median, as on x8. Stuttgart's leg reads worse, at -6.2
+  points against -3.5, and Zurich's to ETH Hönggerberg goes from +3.3 to
+  -0.2; Zurich's to Fluntern goes from +15.1 to +22.5, and the other seven
+  stay within 2 points.
+- **Stuttgart misses alone, as its x8 row would.** A sample is judged on its
+  own legs, and Stuttgart has one hilly leg whose hill-avoiding route reads
+  steeper; x8's -3 points would miss the same way. The planet gate takes the
+  median over every hilly leg that changes.
+- **The planet gate, projected, meets the targets.** x8's gate report with
+  these twelve cities' rows in place of its own, summarised by
+  `compare_elevation.py summary`, meets every target. It is a projection:
+  the next planet has newer roads and grades Japan from GSI's tiles, and the
+  report-only boxes Okutama, Shiiba and Koya, where the screen moved five
+  routes by up to 0.6%, were not built again.
+- **Both graphs of every run record the same rules.** The manifests name the
+  two changes and the rules' SHA-256 `243863bd…`, 85,740 bytes, and each
+  build's self-check asked its 31 questions.
+
+The scripts, each city's gate report, survey, way tags, edge marks and
+counts, x8's gate report and the projected one are on Chris's Mac under
+`~/Library/Application Support/OpenBikeComputer/bicycle-private-access-20261202/`.
+The first round, with the private rule alone, is not kept: its Lisbon rows
+equal the final ones, and Florence's survey had 21 legs on another line, one
+of them longer.

@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import io
 import json
@@ -2712,69 +2713,202 @@ class ElevationManifestTests(unittest.TestCase):
     def test_build_fails_when_valhalla_skips_the_elevation_stage(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            skipped = "[WARN] Elevation storage directory does not exist\n"
+            (work / "graph.lua").write_bytes(b"rules")
+            skipped = "[INFO] Using LUA script: /work/graph.lua\n[WARN] Elevation storage directory does not exist\n"
             with patch("build_graph.run_valhalla", return_value=(work / "valhalla-build.log", skipped)):
                 with self.assertRaisesRegex(ValueError, "elevation tiles"):
                     valhalla_build(work, Path("admin.osm.pbf"), Path("roads.osm.pbf"), 4, work)
 
 
-class BridgeRuleTests(unittest.TestCase):
+class TaggingRuleTests(unittest.TestCase):
+    # The image's four rules in the order graph.lua has them: a way's private mark, its no-through mark and its
+    # bridge, then a node's private mark.
     LUA = (b"bridge = {\n[\"yes\"] = \"true\",\n[\"no\"] = \"false\"\n}\nfunction ways_proc (kv, nokeys)\n"
-           + graph_lua.BRIDGE_RULE + b"  return 0, kv\nend\n")
+           + graph_lua.PRIVATE_WAY_RULE + b"  kv[\"private_hgv\"] = any_in(private, kv[\"hgv\"]) or kv[\"private\"]\n"
+           + graph_lua.NO_THROUGH_RULE + graph_lua.BRIDGE_RULE
+           + b"  return 0, kv\nend\nfunction nodes_proc (kv, nokeys)\n"
+           + graph_lua.PRIVATE_NODE_RULE + b"  return 0, kv\nend\n")
 
-    def test_the_images_rules_are_written_out_with_every_bridge_a_bridge(self):
+    def test_the_images_rules_are_written_out_changed_for_a_bicycle_graph(self):
         binary = b"\x7fELF\0other strings\0" + self.LUA + b"\0more\0"
         pinned = hashlib.sha256(self.LUA).hexdigest()
         self.assertEqual(graph_lua.embedded_lua(binary), self.LUA)
-        changed = graph_lua.all_bridges_lua(binary, pinned)
-        self.assertEqual(changed.count(graph_lua.ALL_BRIDGES_RULE), 1)
-        self.assertEqual(changed.replace(graph_lua.ALL_BRIDGES_RULE, graph_lua.BRIDGE_RULE), self.LUA)
-        # Rules of another image, with or without the line, stop the build.
-        with self.assertRaisesRegex(ValueError, "this change was written for"):
-            graph_lua.all_bridges_lua(binary)
+        # Every build: all three marks follow the bicycle's tags. The bridge rule stays the image's.
+        plain = graph_lua.changed_lua(binary, False, pinned)
+        self.assertEqual(plain, self.LUA.replace(graph_lua.PRIVATE_WAY_RULE, graph_lua.BICYCLE_PRIVATE_RULE)
+                         .replace(graph_lua.NO_THROUGH_RULE, graph_lua.BICYCLE_NO_THROUGH_RULE)
+                         .replace(graph_lua.PRIVATE_NODE_RULE, graph_lua.BICYCLE_PRIVATE_RULE))
+        self.assertEqual((plain.count(graph_lua.BICYCLE_PRIVATE_RULE), plain.count(graph_lua.BICYCLE_NO_THROUGH_RULE),
+                          plain.count(graph_lua.BRIDGE_RULE)), (2, 1, 1))
+        self.assertNotIn(b"motor_vehicle", plain)
+        self.assertNotIn(b"motorcar", plain)
+        # No mark reads `access` on its own any more.
+        self.assertNotIn(b', kv["access"])', plain)
+        # With --all-bridges the bridge rule changes too, and nothing else.
+        bridges = graph_lua.changed_lua(binary, True, pinned)
+        self.assertEqual(bridges, plain.replace(graph_lua.BRIDGE_RULE, graph_lua.ALL_BRIDGES_RULE))
+        self.assertEqual(bridges.count(graph_lua.ALL_BRIDGES_RULE), 1)
+        self.assertEqual(graph_lua.rules(), [graph_lua.BICYCLE_PRIVATE])
+        self.assertEqual(graph_lua.rules(True), [graph_lua.BICYCLE_PRIVATE, graph_lua.ALL_BRIDGES])
+
+    def test_rules_of_another_image_stop_the_build(self):
+        binary = b"\0" + self.LUA + b"\0"
+        pinned = hashlib.sha256(self.LUA).hexdigest()
+        with self.assertRaisesRegex(ValueError, "these changes were written for"):
+            graph_lua.changed_lua(binary)
         with self.assertRaisesRegex(ValueError, "no graph.lua"):
-            graph_lua.all_bridges_lua(b"\0bridge = {}\0", pinned)
-        twice = b"\0" + self.LUA + graph_lua.BRIDGE_RULE + b"\0"
-        with self.assertRaisesRegex(ValueError, "more than once"):
-            graph_lua.all_bridges_lua(twice, hashlib.sha256(twice[1:-1]).hexdigest())
+            graph_lua.changed_lua(b"\0bridge = {}\0", False, pinned)
+        # A rule that is there twice, or not at all, is not the rule the change was read against.
+        for extra, name in ((graph_lua.BRIDGE_RULE, graph_lua.ALL_BRIDGES),
+                            (graph_lua.PRIVATE_WAY_RULE, graph_lua.BICYCLE_PRIVATE),
+                            (graph_lua.NO_THROUGH_RULE, graph_lua.BICYCLE_PRIVATE),
+                            (graph_lua.PRIVATE_NODE_RULE, graph_lua.BICYCLE_PRIVATE)):
+            twice = self.LUA + extra
+            with self.assertRaisesRegex(ValueError, f'"{name}" 2 times, not once'):
+                graph_lua.changed_lua(b"\0" + twice + b"\0", True, hashlib.sha256(twice).hexdigest())
+        for missing in (graph_lua.PRIVATE_WAY_RULE, graph_lua.NO_THROUGH_RULE, graph_lua.PRIVATE_NODE_RULE):
+            without = self.LUA.replace(missing, b"")
+            with self.assertRaisesRegex(ValueError, f'"{graph_lua.BICYCLE_PRIVATE}" 0 times, not once'):
+                graph_lua.changed_lua(b"\0" + without + b"\0", False, hashlib.sha256(without).hexdigest())
+        # The bridge rule is only read against the image's when it is changed.
+        twice = self.LUA + graph_lua.BRIDGE_RULE
+        graph_lua.changed_lua(b"\0" + twice + b"\0", False, hashlib.sha256(twice).hexdigest())
+
+    def test_the_changed_lines_say_what_the_rules_are(self):
         # yes, 1 and no keep the table's answer. Any other value that is present becomes a bridge,
         # unless it is false or 0.
         self.assertEqual(graph_lua.ALL_BRIDGES_RULE, b'  kv["bridge"] = bridge[kv["bridge"]] or (kv["bridge"] and '
                          b'kv["bridge"] ~= "false" and kv["bridge"] ~= "0" and "true") or "false"\n')
+        # One tag decides, the most specific the way or barrier has: bicycle=yes on access=private is not
+        # private, and motor_vehicle=private alone is not either. Lua's `or` takes the first tag that is set.
+        self.assertEqual(graph_lua.BICYCLE_PRIVATE_RULE,
+                         b'  kv["private"] = any_in(private, kv["bicycle"] or kv["vehicle"] or kv["access"]) or "false"\n')
+        # A way is destination-only by either mark, so no through traffic reads the same tag.
+        self.assertEqual(graph_lua.BICYCLE_NO_THROUGH_RULE, b'  kv["no_thru_traffic"] = any_in(no_thru_traffic, '
+                         b'kv["bicycle"] or kv["vehicle"] or kv["access"]) or "false"\n')
+        self.assertEqual(graph_lua.NO_THROUGH_RULE,
+                         b'  kv["no_thru_traffic"] = any_in(no_thru_traffic, kv["access"]) or "false"\n')
+        # The image's lines, as Valhalla 3.9.2 has them, for ways and for nodes.
+        self.assertEqual(graph_lua.PRIVATE_WAY_RULE.decode().split(), (
+            'kv["private"] = any_in(private, kv["access"]) or any_in(private, kv["motor_vehicle"]) or '
+            'any_in(private, kv["motorcar"]) or any_in(private, kv["vehicle"]) or "false"').split())
+        self.assertEqual(graph_lua.PRIVATE_NODE_RULE.decode().split(), (
+            'kv["private"] = any_in(private, kv["access"]) or any_in(private, kv["motor_vehicle"]) or '
+            '"false"').split())
 
-    def test_all_bridges_builds_with_the_changed_rules_and_records_them(self):
+    def test_the_tool_writes_a_new_file_and_takes_the_bridge_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "valhalla_build_tiles"
+            binary.write_bytes(b"\0" + self.LUA + b"\0")
+            pinned = hashlib.sha256(self.LUA).hexdigest()
+            with patch.object(graph_lua, "GRAPH_LUA_SHA256", pinned), \
+                    patch.object(graph_lua, "lua_answers", self.as_described):
+                for name, flags in (("plain.lua", []), ("bridges.lua", ["--all-bridges"])):
+                    with patch("sys.argv", ["graph_lua.py", str(binary), str(Path(tmp) / name), *flags]), \
+                            contextlib.redirect_stdout(io.StringIO()) as printed:
+                        graph_lua.main()
+                    self.assertIn(hashlib.sha256((Path(tmp) / name).read_bytes()).hexdigest(), printed.getvalue())
+                    self.assertIn(f"{31 if flags else 25} cases checked", printed.getvalue())
+                self.assertEqual((Path(tmp) / "plain.lua").read_bytes(), graph_lua.changed_lua(binary.read_bytes()))
+                self.assertEqual((Path(tmp) / "bridges.lua").read_bytes(),
+                                 graph_lua.changed_lua(binary.read_bytes(), True))
+                # It never writes over rules that are there: a second build needs a new directory.
+                with patch("sys.argv", ["graph_lua.py", str(binary), str(Path(tmp) / "plain.lua")]), \
+                        self.assertRaises(FileExistsError):
+                    graph_lua.main()
+
+    @staticmethod
+    def as_described(lua, cases):
+        return [expected for _, _, _, expected in cases]
+
+    def test_the_changed_rules_must_answer_the_cases_before_they_are_written(self):
+        # The cases run in the build container, on the LuaJIT Valhalla links; here the answers are given.
+        with patch.object(graph_lua, "lua_answers", self.as_described):
+            self.assertEqual((graph_lua.check(b"rules"), graph_lua.check(b"rules", True)), (25, 31))
+        seen = []
+
+        def cars_still_count(lua, cases):
+            seen.extend(cases)
+            return ["true" if "motor_vehicle" in tags else expected for _, tags, _, expected in cases]
+
+        with patch.object(graph_lua, "lua_answers", cars_still_count), \
+                self.assertRaisesRegex(ValueError, r"ways_proc \{'highway': 'residential', 'motor_vehicle': 'private', "
+                                                   r"'psv': 'designated'\} gives private=true, not false"):
+            graph_lua.check(b"rules")
+        self.assertEqual(seen, list(graph_lua.CASES[graph_lua.BICYCLE_PRIVATE]))
+        with patch.object(graph_lua, "lua_answers", lambda lua, cases: ["false"]), \
+                self.assertRaisesRegex(ValueError, "answered 1 of 25 cases"):
+            graph_lua.check(b"rules")
+        # The private cases ask both functions for both answers, with and without a tag of motor vehicles.
+        private = graph_lua.CASES[graph_lua.BICYCLE_PRIVATE]
+        self.assertEqual({(function, field, expected) for function, _, field, expected in private},
+                         {(function, field, answer) for function, field in (
+                             ("ways_proc", "private"), ("ways_proc", "no_thru_traffic"), ("nodes_proc", "private"))
+                          for answer in ("true", "false")})
+        # access=permit with bicycle=yes must clear both of a way's marks.
+        cleared = {field for _, tags, field, expected in private
+                   if tags == {"highway": "pedestrian", "access": "permit", "bicycle": "yes"} and expected == "false"}
+        self.assertEqual(cleared, {"private", "no_thru_traffic"})
+        for function in ("ways_proc", "nodes_proc"):
+            self.assertTrue(any(function == name and expected == "false" and {"motor_vehicle", "motorcar"} & set(tags)
+                                for name, tags, _, expected in private))
+        self.assertEqual({(tags.get("bridge"), expected) for _, tags, _, expected in graph_lua.CASES[graph_lua.ALL_BRIDGES]},
+                         {(None, "false"), ("yes", "true"), ("movable", "true"), ("viaduct", "true"), ("no", "false"),
+                          ("0", "false")})
+        # Rules that fail a case are not written.
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "valhalla_build_tiles"
+            binary.write_bytes(b"\0" + self.LUA + b"\0")
+            with patch.object(graph_lua, "GRAPH_LUA_SHA256", hashlib.sha256(self.LUA).hexdigest()), \
+                    patch.object(graph_lua, "lua_answers", cars_still_count), \
+                    patch("sys.argv", ["graph_lua.py", str(binary), str(Path(tmp) / "graph.lua")]), \
+                    self.assertRaisesRegex(ValueError, "do not answer as graph_lua.py says"):
+                graph_lua.main()
+            self.assertFalse((Path(tmp) / "graph.lua").exists())
+
+    def test_every_build_uses_the_changed_rules_and_records_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             calls = []
 
             def run_valhalla(work, script, threads, log_name, volumes):
                 calls.append((script, volumes))
-                if "graph_lua.py" in script:
-                    (work / "graph.lua").write_bytes(b"rules")
+                (work / "graph.lua").write_bytes(b"rules")
                 with sqlite3.connect(work / "admin.sqlite") as database:
                     database.execute("CREATE TABLE IF NOT EXISTS admins (name TEXT)")
                     database.execute("INSERT INTO admins VALUES ('United States')")
-                used = "[INFO] Using LUA script: /work/graph.lua\n" if "graph_lua.py" in script else ""
-                return work / "valhalla-build.log", used
+                return work / "valhalla-build.log", "[INFO] Using LUA script: /work/graph.lua\n"
 
             with patch("build_graph.run_valhalla", run_valhalla):
                 valhalla_build(work, Path("admin.osm.pbf"), Path("roads.osm.pbf"), 4)
                 valhalla_build(work, Path("admin.osm.pbf"), Path("roads.osm.pbf"), 4, None, True)
-            plain, changed = calls
-            self.assertNotIn("graph-lua", plain[0])
-            self.assertEqual([target for _, target in plain[1]], ["/input/admin.osm.pbf", "/input/roads.osm.pbf"])
-            self.assertTrue(changed[0].startswith(
+            plain, bridges = calls
+            self.assertTrue(plain[0].startswith(
                 "python3 /tools/graph_lua.py /usr/local/bin/valhalla_build_tiles /work/graph.lua\n"))
-            self.assertIn("--additional-data-elevation /elevation --mjolnir-graph-lua-name /work/graph.lua >",
-                          changed[0])
-            self.assertIn((Path(graph_lua.__file__).resolve(), "/tools/graph_lua.py"), changed[1])
+            self.assertTrue(bridges[0].startswith(
+                "python3 /tools/graph_lua.py /usr/local/bin/valhalla_build_tiles /work/graph.lua --all-bridges\n"))
+            for script, volumes in calls:
+                self.assertIn("--additional-data-elevation /elevation \\\n"
+                              "  --mjolnir-graph-lua-name /work/graph.lua > /work/valhalla.json\n", script)
+                self.assertEqual([target for _, target in volumes],
+                                 ["/input/admin.osm.pbf", "/input/roads.osm.pbf", "/tools/graph_lua.py"])
+                self.assertIn((Path(graph_lua.__file__).resolve(), "/tools/graph_lua.py"), volumes)
             identity = graph_lua_identity(work)
             self.assertEqual((identity["baseSha256"], identity["sha256"], identity["bytes"]),
                              (graph_lua.GRAPH_LUA_SHA256, hashlib.sha256(b"rules").hexdigest(), 5))
-            # A build whose log does not show Valhalla reading the changed rules is not passed off as one.
-            with patch("build_graph.run_valhalla", lambda work, *rest: (work / "valhalla-build.log", "")), \
+            self.assertEqual(identity["rules"], [graph_lua.BICYCLE_PRIVATE])
+            self.assertEqual(graph_lua_identity(work, True)["rules"], [graph_lua.BICYCLE_PRIVATE, graph_lua.ALL_BRIDGES])
+            # A build whose log does not show Valhalla reading the changed rules is not passed off as one,
+            # with the bridge flag or without it.
+            for all_bridges in (False, True):
+                with patch("build_graph.run_valhalla", lambda work, *rest: (work / "valhalla-build.log", "")), \
+                        self.assertRaisesRegex(ValueError, "changed tagging rules"):
+                    valhalla_build(work, Path("admin.osm.pbf"), Path("roads.osm.pbf"), 4, None, all_bridges)
+            (work / "graph.lua").unlink()
+            with patch("build_graph.run_valhalla",
+                       lambda work, *rest: (work / "valhalla-build.log", "[INFO] Using LUA script: /work/graph.lua\n")), \
                     self.assertRaisesRegex(ValueError, "changed tagging rules"):
-                valhalla_build(work, Path("admin.osm.pbf"), Path("roads.osm.pbf"), 4, None, True)
+                valhalla_build(work, Path("admin.osm.pbf"), Path("roads.osm.pbf"), 4)
 
 
 class ProbeExpectationTests(unittest.TestCase):

@@ -118,20 +118,21 @@ def valhalla_build(work, admin_input, roads, threads, elevation=None, all_bridge
     not give the same graph: on 2026-11-24 such a graph answered some
     /locate calls with HTTP 500.
 
-    `all_bridges` builds with the image's tagging rules changed so that every
-    `bridge` value but `no`, `false` and `0` is a bridge (see graph_lua.py). A graph graded
-    with a terrain model needs it; its ungraded twin needs it too, so that
-    the two differ in elevation alone.
+    Every build uses the image's tagging rules as graph_lua.py changes them
+    for a bicycle graph: a way or barrier is private by the tags that apply
+    to a bicycle. `all_bridges` also makes every `bridge` value but `no`,
+    `false` and `0` a bridge. A graph graded with a terrain model needs it;
+    its ungraded twin needs it too, so that the two differ in elevation
+    alone.
     """
-    rules = ""
-    volumes = [(admin_input, "/input/admin.osm.pbf"), (roads, "/input/roads.osm.pbf")]
-    if all_bridges:
-        rules = f" --mjolnir-graph-lua-name /work/{GRAPH_LUA}"
-        volumes.append((Path(graph_lua.__file__).resolve(), "/tools/graph_lua.py"))
-    script = (f"python3 /tools/graph_lua.py /usr/local/bin/valhalla_build_tiles /work/{GRAPH_LUA}\n" if all_bridges
-              else "") + f"""valhalla_build_config --mjolnir-tile-dir /work/tiles \\
+    volumes = [(admin_input, "/input/admin.osm.pbf"), (roads, "/input/roads.osm.pbf"),
+               (Path(graph_lua.__file__).resolve(), "/tools/graph_lua.py")]
+    flag = " --all-bridges" if all_bridges else ""
+    script = f"""python3 /tools/graph_lua.py /usr/local/bin/valhalla_build_tiles /work/{GRAPH_LUA}{flag}
+valhalla_build_config --mjolnir-tile-dir /work/tiles \\
   --mjolnir-tile-extract /work/valhalla_tiles.tar --mjolnir-admin /work/admin.sqlite \\
-  --mjolnir-concurrency "$1" --additional-data-elevation /elevation{rules} > /work/valhalla.json
+  --mjolnir-concurrency "$1" --additional-data-elevation /elevation \\
+  --mjolnir-graph-lua-name /work/{GRAPH_LUA} > /work/valhalla.json
 valhalla_build_admins -c /work/valhalla.json /input/admin.osm.pbf
 test -s /work/admin.sqlite
 valhalla_build_tiles -c /work/valhalla.json -j "$1" /input/roads.osm.pbf
@@ -140,7 +141,7 @@ valhalla_build_extract -c /work/valhalla.json
     if elevation is not None:
         volumes.append((elevation, "/elevation"))
     log_path, log = run_valhalla(work, script, threads, "valhalla-build.log", volumes)
-    if all_bridges and (f"Using LUA script: /work/{GRAPH_LUA}" not in log or not (work / GRAPH_LUA).is_file()):
+    if f"Using LUA script: /work/{GRAPH_LUA}" not in log or not (work / GRAPH_LUA).is_file():
         raise ValueError(f"Valhalla did not build with the changed tagging rules: {log_path}")
     if re.search(r"Admin db.*not found|Not saving admin information", log, re.IGNORECASE):
         raise ValueError(f"Valhalla did not use the administrative database: {log_path}")
@@ -152,9 +153,9 @@ valhalla_build_extract -c /work/valhalla.json
         raise ValueError("Valhalla administrative database contains no boundaries")
 
 
-def graph_lua_identity(work):
-    """What the manifest records about tagging rules that are not the image's own."""
-    return {"rule": "every bridge value but no, false and 0 is a bridge", "baseSha256": graph_lua.GRAPH_LUA_SHA256,
+def graph_lua_identity(work, all_bridges=False):
+    """What the manifest records about the tagging rules: the changes made to the image's own, and the result."""
+    return {"rules": graph_lua.rules(all_bridges), "baseSha256": graph_lua.GRAPH_LUA_SHA256,
             **file_identity(work / GRAPH_LUA)}
 
 
@@ -339,7 +340,7 @@ def main():
         "mask": mask_identity,
         "policy": policy_identity,
         "builder": {"image": IMAGE, "platform": PLATFORM, "threads": args.threads,
-                    "graphLua": graph_lua_identity(work) if args.all_bridges else None},
+                    "graphLua": graph_lua_identity(work, args.all_bridges)},
         "configuration": file_identity(work / "valhalla.json"),
         "admin": file_identity(work / "admin.sqlite"),
         **({"adminSource": file_identity(admin_source)} if admin_source else {}),

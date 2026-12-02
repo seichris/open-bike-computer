@@ -130,8 +130,10 @@ ways:
   and up to 0.5 GB per job of downloads in flight. The 2026-11-25 run
   peaked at 1,225 GB of the 1,500 GiB.
 - **Both graphs are built with `--all-bridges`**, the ungraded one too, so
-  that the two differ in elevation alone. The gate stage first compares
-  the tagging rules both manifests record and fails when they differ.
+  that the two differ in elevation alone. Every build also reads private
+  access from the tags that apply to a bicycle (see
+  [graph_lua.py](../graph_lua.py)). The gate stage first compares the
+  tagging rules both manifests record and fails when they differ.
 - **The gate's source is named**
   `usgs-3dep-13+nrcan-mrdem-30+sonny-dtm-europe-1s-v25+linz-nz-lidar-1m-dem+cedd-hk-lidar-dtm-2020+gsi-japan-dem5a-dem10b-20261127-over-opened-400`.
 
