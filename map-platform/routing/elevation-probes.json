@@ -362,5 +362,33 @@
       {"name": "South to north through the middle", "origin": [33.26608, 132.88999], "destination": [33.4255, 132.96888]},
       {"name": "South-west to the north-west corner", "origin": [33.28999, 132.82388], "destination": [33.48596, 132.72553]}
     ]
+  },
+  {
+    "city": "Shiiba",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [131.05, 32.40, 131.35, 32.70],
+    "extract": "asia/japan/kyushu",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Leg 1 between two of x6's false-step roads", "origin": [32.63188, 131.08813], "destination": [32.45572, 131.34036]},
+      {"name": "Leg 2 between two of x6's false-step roads", "origin": [32.4635, 131.1552], "destination": [32.63488, 131.33014]},
+      {"name": "Leg 3 between two of x6's false-step roads", "origin": [32.44725, 131.15789], "destination": [32.57696, 131.33003]},
+      {"name": "Leg 4 between two of x6's false-step roads", "origin": [32.54555, 131.19364], "destination": [32.68867, 131.28034]}
+    ]
+  },
+  {
+    "city": "Koya",
+    "terrain": "hilly",
+    "reportOnly": true,
+    "bbox": [135.45, 34.05, 135.75, 34.35],
+    "extract": "asia/japan/kansai",
+    "adminRelations": [382313],
+    "legs": [
+      {"name": "Leg 1 between two of x6's false-step roads", "origin": [34.33942, 135.45759], "destination": [34.27049, 135.74443]},
+      {"name": "Leg 2 between two of x6's false-step roads", "origin": [34.13244, 135.52852], "destination": [34.32031, 135.74414]},
+      {"name": "Leg 3 between two of x6's false-step roads", "origin": [34.25099, 135.54652], "destination": [34.26342, 135.74348]},
+      {"name": "Leg 4 between two of x6's false-step roads", "origin": [34.278, 135.60766], "destination": [34.13778, 135.72777]}
+    ]
   }
 ]

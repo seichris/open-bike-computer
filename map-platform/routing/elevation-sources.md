@@ -309,13 +309,15 @@ approved. DEM5B and DEM5C, from photogrammetry, are not read.
   from opened Copernicus alone.
 - **Back in the list since 2026-12-01.** The terrain scan counts false steps
   only where a terrain source lies under opened Copernicus, so the 352 were
-  never compared with what Japan is graded with instead. On two mountain
+  never compared with what Japan is graded with instead. On four mountain
   boxes, graded both ways, opened Copernicus alone stores a 60 m section of
-  30% or more on 234 and 900 public paved roads, GSI on 31 and 326 (see
+  30% or more on 234, 900, 1,597 and 540 public paved roads, GSI on 31,
+  326, 428 and 201 (see
   [GSI against opened Copernicus alone](refresh-runbook.md#gsi-against-opened-copernicus-alone)).
   GSI is the better of the two and not clean: the scan will again report
   some 350 false-step roads in Japan, and that is no regression. No planet
-  has been built with it since x6; x8 was started without it.
+  has been built with it since x6: the graph of 2026-12-01 was built
+  without it, and it takes effect with the next refresh.
 
 - **Kept tiles.** GSI publishes the heights as a pyramid of PNG tiles
   (`cyberjapandata.gsi.go.jp/xyz/dem5a_png` and `dem_png`); a bulk file
