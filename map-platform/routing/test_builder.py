@@ -2132,6 +2132,7 @@ done
                                ("elevation", "elevation-manifest.json")):
             (root / name).mkdir(exist_ok=True)
             (root / name / manifest).write_text("{}")
+        (root / "elevation-terrain" / "cells.txt").write_text(f"N40W080 {'0' * 64}\n")
         return root
 
     def test_two_scratch_roots_share_no_container_name_network_or_label(self):
@@ -2180,6 +2181,24 @@ done
                 self.assertIn("/mp/routing/probe_profiles.py --origin http://bicino-profiles-graded:8002", calls)
                 seen.append(names | networks | labels | filters)
         self.assertEqual(seen[0] & seen[1], set())
+
+    def test_only_a_sample_scans_terrain_tiles_that_list_no_cell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.built_scratch(directory)
+            (root / "elevation-terrain" / "cells.txt").write_text("")
+            planet, _ = self.run_stage_script(root, TERRAIN_ENV, "terrain-scan", "terrain-scan.sh")
+            self.assertEqual(planet.returncode, 1)
+            self.assertIn("cells.txt lists no cell", planet.stderr)
+            sample = ("BICINO_SAMPLE_CITY=Buenos Aires\nBICINO_SAMPLE_REGION_URL="
+                      "https://download.geofabrik.de/south-america/argentina-latest.osm.pbf\n"
+                      f"BICINO_OPENING_RADIUS=400\nBICINO_TERRAIN={TERRAIN_IDS}\n")
+            ran, calls = self.run_stage_script(root, sample, "terrain-scan", "terrain-scan.sh")
+            self.assertNotIn("lists no cell", ran.stderr)
+            self.assertIn("/routing/terrain_artifacts.py scan --terrain /terrain", calls)
+            (root / "elevation-terrain" / "cells.txt").unlink()
+            missing, _ = self.run_stage_script(root, sample, "terrain-scan", "terrain-scan.sh")
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("no cells.txt", missing.stderr)
 
     def test_the_gate_removes_no_container_but_its_own(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2411,6 +2430,23 @@ done
             missing, _ = self.run_stage_script(root, TERRAIN_ENV, "crossings", "crossings.sh")
             self.assertEqual(missing.returncode, 1)
             self.assertIn("no cells.txt", missing.stderr)
+            # A planet always has terrain cells; an empty list means its terrain went missing.
+            (root / "elevation-terrain" / "cells.txt").write_text("")
+            empty, _ = self.run_stage_script(root, TERRAIN_ENV, "crossings", "crossings.sh")
+            self.assertEqual(empty.returncode, 1)
+            self.assertIn("cells.txt lists no cell", empty.stderr)
+            # A city sample that no terrain source covers, such as Buenos Aires, has none and runs on.
+            (root / "input" / "argentina-latest.osm.pbf").write_bytes(b"region")
+            (root / "input" / "argentina-latest.osm.pbf.sha256").write_text(f"{'b' * 64}  argentina-latest.osm.pbf\n")
+            (root / "input" / "sample").mkdir()
+            (root / "input" / "sample" / "roads.osm.pbf").write_bytes(b"box")
+            sample = ("BICINO_SAMPLE_CITY=Buenos Aires\nBICINO_SAMPLE_REGION_URL="
+                      "https://download.geofabrik.de/south-america/argentina-latest.osm.pbf\n"
+                      f"BICINO_OPENING_RADIUS=400\nBICINO_TERRAIN={TERRAIN_IDS}\n")
+            ran, calls = self.run_stage_script(root, sample, "crossings", "crossings.sh")
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            run = next(line for line in calls.splitlines() if line.startswith("run "))
+            self.assertIn("--source /input/sample/roads.osm.pbf --source-sha256 ", run)
 
     def test_only_a_graded_build_over_terrain_reads_the_crossings(self):
         build = (BUILDER / "stages" / "build.sh").read_text()

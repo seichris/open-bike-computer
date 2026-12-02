@@ -252,8 +252,13 @@ def main(argv=None):
     if not 1 <= args.jobs <= 64:
         parser.error("--jobs must be between 1 and 64")
     areas = build_areas(build_elevation.load_terrain_sources(args.sources), args.terrain)
-    if not areas:
+    # A city sample that no terrain source covers has neither; it finds no crossing and its roads
+    # stay as they are. crossings.sh refuses a planet without cells.
+    if terrain_cells(args.terrain) and not areas:
         parser.error(f"{args.terrain / 'terrain-manifest.json'} names no source that gave posts")
+    if areas and not terrain_cells(args.terrain):
+        parser.error(f"{args.terrain / 'cells.txt'} lists no cell, yet {args.terrain / 'terrain-manifest.json'} "
+                     "names sources that gave posts")
     stage(args.source, args.source_sha256, args.elevation, args.terrain, areas, args.out, args.block, args.margin,
           args.jobs)
 
