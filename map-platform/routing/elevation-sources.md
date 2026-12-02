@@ -242,7 +242,11 @@ as the third source of the list after 3DEP and MRDEM-30.
   Hauptbahnhof up to Degerloch climbs about 250 m. Amsterdam's sample fails
   its smoke probe from Sloterdijk to the Amstel on both graphs, ungraded
   too, so the chain stops before the gate there; serving the two graphs
-  and running `compare_elevation.py` by hand gave the row above.
+  and running `compare_elevation.py` by hand gave the row above. The
+  planet ends that leg with a 135 m push too, which the route service
+  refuses, and the leg ends on the Julianaplein cycleway since 2026-12-02
+  (see
+  [Every gate city as a sample](refresh-history.md#every-gate-city-as-a-sample)).
   Stuttgart's elevation stage took 180 s with the terrain and 80 s without.
 
 ## LINZ's lidar in the build

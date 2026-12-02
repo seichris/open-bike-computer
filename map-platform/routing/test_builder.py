@@ -2674,9 +2674,33 @@ class SampleTests(unittest.TestCase):
                 self.assertTrue(city.get("extract") or key not in city, city["city"])
             # builder.env takes plain values only; a city's name goes into it as it is.
             self.assertRegex(city["city"], r"^[A-Za-z0-9_.:/@+, -]+$")
-        # Every sample city in the United States carries the country's relation.
-        united_states = {city["city"] for city in self.CITIES if 148838 in city.get("adminRelations", [])}
-        self.assertEqual(united_states, {"New York", "Chicago", "Houston", "San Francisco", "Pittsburgh"})
+
+    # The admin_level 2 relation of each country whose extract is cut into regions, and the
+    # extracts that hold their countries whole.
+    COUNTRY_RELATIONS = {
+        "north-america/us": 148838, "north-america/canada": 1428125, "south-america/brazil": 59470,
+        "asia/china": 270056, "asia/japan": 382313, "europe/france": 2202162, "europe/germany": 51477,
+        "europe/netherlands": 2323309, "europe/united-kingdom": 62149, "europe/spain": 1311341,
+        "africa/canary-islands": 1311341,
+    }
+    WHOLE_COUNTRIES = {
+        "south-america/argentina", "europe/portugal", "europe/switzerland", "europe/denmark",
+        "australia-oceania/new-zealand", "asia/gcc-states", "asia/malaysia-singapore-brunei",
+    }
+
+    def test_a_sample_cut_from_part_of_a_country_merges_the_country(self):
+        # Without the country relation Valhalla writes no admin_access row, and the sample takes
+        # other ungraded routes than the planet (refresh history, "A sample needs the country relation").
+        for city in self.CITIES:
+            if not city.get("extract"):
+                continue
+            country = next((folder for folder in self.COUNTRY_RELATIONS
+                            if city["extract"] == folder or city["extract"].startswith(folder + "/")), None)
+            if country:
+                self.assertEqual(city.get("adminRelations"), [self.COUNTRY_RELATIONS[country]], city["city"])
+            else:
+                self.assertIn(city["extract"], self.WHOLE_COUNTRIES, city["city"])
+                self.assertNotIn("adminRelations", city, city["city"])
 
     def test_a_sample_build_takes_boundaries_from_the_region_and_skips_the_relation_check(self):
         commands = []

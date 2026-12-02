@@ -69,7 +69,8 @@ def region_url(city, date=None):
     """The city's extract on Geofabrik: the latest, or the one of a YYMMDD date.
 
     Geofabrik keeps `illinois-latest.osm.pbf` beside the region's folder and
-    the dated files, kept for some weeks, inside it.
+    the dated files inside it: the last six days, the first of each of the
+    last three months and the first of each year (as seen on 2026-12-02).
     """
     extract = city["extract"]
     if date is None:
