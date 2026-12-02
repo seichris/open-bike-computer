@@ -119,10 +119,16 @@ which echoes the request.
     - Valhalla samples the terrain every 60 m along a way, and a bridge or
       a tunnel only at its two ends, with its slope held to 3%. A shorter
       rise can be missed, and a steep bridge ramp reads low.
-    - Outside lidar areas mountain roads are stored too low, as staircases
-      and with flat stretches: Jebel Jais is 201 m low at the top (issue
-      997, [the known-climbs check](../map-platform/routing/known-climbs-20261202.md)).
-      In lidar areas that check found a median difference of 1.2% in
+    - Outside lidar areas mountain roads are stored too low at the top, as
+      staircases and with flat stretches: Jebel Jais is 201 m low at the
+      top (issue 997, [the known-climbs check](../map-platform/routing/known-climbs-20261202.md)).
+      The steps add rises and falls the road does not have, so both figures
+      read too high there. That check found the stored ascent a median 17%
+      above the published gain on 15 such climbs, and 148% above it through
+      Taroko Gorge. On 2026-12-02 the development service answered 871 m of
+      climb and 241 m of descent for 14.0 km up Jebel Hafeet, a road
+      published at 774 m of gain and 23 m of descent over its 11.4 km. In
+      lidar areas that check found a median difference of 1.2% in
       foot-to-top climb.
     - The graph of 2026-12-01 holds 126 public-road ways with a false step
       at a pit or beside a crossing in the terrain model (see
@@ -501,6 +507,14 @@ profile and locale, so editing one stop re-asks only the legs that changed.
 - **Surfaces:** when every chosen leg has a breakdown, the panel adds them up
   under the leg count as a bar and "81% paved · 13% gravel · 5% unpaved".
   Apple Maps legs have no breakdown, so the line is hidden for them.
+- **Climb:** when every chosen leg carries `ascentMeters` and `descentMeters`,
+  the panel adds the ascents up and shows the sum beside distance and time,
+  "11.6 km · 40m · 118 m climb", expanded and collapsed. Distance and climb
+  read in the same units: kilometres and metres, or miles and feet on an iPhone
+  set to miles ("7.2 mi · 40m · 387 ft climb"). Tapping another line shows that
+  line's climb without a new request, like the route itself. A plan with a leg
+  that has no figure shows none rather than part of the climb, and Walk plans
+  and the Apple Maps fallback never have one.
 - **Shortest Path:** with two or more stops between the start and the
   destination, it keeps both ends and visits the stops in the order with the
   shortest straight-line ride (exact, Held-Karp over at most eight stops).
@@ -520,6 +534,18 @@ profile and locale, so editing one stop re-asks only the legs that changed.
   supported by the server. Its existing archive scope excludes Watch transfer
   and social sharing. It gets route elevation with the `saved` source and
   detours with the `valhalla` source.
+- **Saved climb:** saving keeps the plan's climb and descent beside the route,
+  in its phone-only elevation sidecar (`plannedClimb`) and never in the hashed
+  archive, so the route's identity does not change. The saved route's card
+  shows it beside the distance, "2.6 km · 118 m climb". Only a saved Bicino
+  route has one; it goes when the route is deleted. It is the planned figure
+  from the routing graph as it was at that save, so a later graph with other
+  heights does not change it. Saving the same plan again keeps the newest
+  figure, the one the panel showed, and gives a route saved before climbs were
+  kept its figure. The card's Elevation section, where it appears, comes from
+  the route elevation service's own terrain data and counts ascent with a 5 m
+  threshold, so the two can differ. The figure is not sent with the account
+  library's copy of the route.
 - **Elevation credits:** the app keeps the last `elevationAttribution` a
   route or detour answer carried (`BicycleRoutingElevationCreditsV1`) and
   lists it in Settings under "Elevation data for bike routes", beside the

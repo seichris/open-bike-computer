@@ -16,10 +16,24 @@ struct SavedRouteMapPreview {
     let sourceURL: URL?
     let createdAt: Date
     let deleteAfter: Date?
+    /// The climb a saved Bicino bike route was planned with; nil for every
+    /// other route.
+    let climb: RouteClimbV1?
     let overlay: MapSavedRouteOverlay
 
     var layoutIdentity: String {
         "\(identity.routeID.uuidString)|\(identity.revision)|\(identity.contentHash)"
+    }
+
+    /// The card's line under the name: "2.6 km", or "2.6 km · 118 m climb"
+    /// for a route saved with its climb.
+    func details(
+        distance: String,
+        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
+        locale: Locale = .current
+    ) -> String {
+        guard let climb else { return distance }
+        return "\(distance) · \(climb.climbText(usesMetricSystem: usesMetricSystem, locale: locale))"
     }
 }
 
@@ -82,6 +96,7 @@ enum SavedRouteMapPreviewFactory {
             sourceURL: route.sourceReference.flatMap { URL(string: $0.canonicalURL) },
             createdAt: selection.createdAt,
             deleteAfter: selection.deleteAfter,
+            climb: selection.plannedClimb.flatMap { $0.isValid ? $0 : nil },
             overlay: MapSavedRouteOverlay(identity: selection.identity, polyline: polyline)
         )
     }
@@ -184,8 +199,9 @@ struct SavedRouteMapPreviewCard<Actions: View>: View {
                 .accessibilityHint("Closes the preview without deleting the saved route")
                 .accessibilityIdentifier("hideSavedRouteMapPreview")
             }
-            Text(distance)
+            Text(preview.details(distance: distance))
                 .font(.subheadline)
+                .accessibilityIdentifier("savedRouteMapPreviewDetails")
             if preview.providerID != RouteProviderPolicyV1.importedGPX.providerID {
                 Text(preview.attribution).font(.caption).foregroundStyle(.secondary)
             }
