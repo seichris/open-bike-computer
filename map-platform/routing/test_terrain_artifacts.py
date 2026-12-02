@@ -349,6 +349,31 @@ class TerrainScanTests(unittest.TestCase):
         self.assertIn("The roads were not checked.", (out / "terrain-report.md").read_text())
 
 
+class EmptyScanTests(unittest.TestCase):
+    def test_a_sample_without_terrain_cells_scans_nothing_and_reports_it(self):
+        # Buenos Aires, Dubai, Singapore and Shanghai lie under no terrain source: their samples'
+        # terrain tiles list no cell. Tiles without that list still hold nothing to scan.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("terrain/receipts", "opened", "hybrid", "out"):
+                (root / name).mkdir(parents=True)
+            with self.assertRaisesRegex(SystemExit, "holds no terrain receipts"):
+                ta.scan(root / "terrain", root / "opened", root / "hybrid", root / "out", jobs=1,
+                        say=lambda _text: None)
+            (root / "terrain" / "cells.txt").write_text("")
+            # As the terrain-scan stage runs it, with no cells named.
+            with patch("builtins.print"):
+                ta.main(["scan", "--terrain", str(root / "terrain"), "--opened", str(root / "opened"),
+                         "--hybrid", str(root / "hybrid"), "--out", str(root / "out"), "--jobs", "2"])
+            summary = json.loads((root / "out" / "scan.json").read_text())
+            self.assertEqual((summary["cells"], summary["totals"]), (0, {}))
+            # No hollow to look up, so the graph is never asked.
+            self.assertEqual(ta.roads(root / "out", "http://127.0.0.1:9", say=lambda _text: None, wait=0), 0)
+            report = ta.report(root / "out", sample=True, say=lambda _text: None)
+            self.assertEqual(report["candidates"], 0)
+            self.assertIn("0 cells scanned", (root / "out" / "terrain-report.md").read_text())
+
+
 class MeasureTests(unittest.TestCase):
     def item(self, rows):
         group = {"latitude": 43.5, "longitude": -79.5, "source": "nrcan-mrdem-30", "closedDepth": 40, "lowest": 60,

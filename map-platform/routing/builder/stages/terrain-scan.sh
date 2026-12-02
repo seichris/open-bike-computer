@@ -19,6 +19,10 @@ for manifest in "$BICINO_ELEVATION_TERRAIN/terrain-manifest.json" "$BICINO_ELEVA
   "$BICINO_ELEVATION/elevation-manifest.json"; do
   [ -s "$manifest" ] || bicino_fail "no tile set: $manifest is missing"
 done
+# As in the crossings stage: only a city sample may lie under no terrain source.
+[ -f "$BICINO_ELEVATION_TERRAIN/cells.txt" ] || bicino_fail "the terrain tiles have no cells.txt"
+[ -s "$BICINO_ELEVATION_TERRAIN/cells.txt" ] || bicino_is_sample \
+  || bicino_fail "the terrain tiles' cells.txt lists no cell"
 out=$BICINO_EVIDENCE/terrain-scan
 host=bicino-scan-graded
 network=bicino-scan-$BICINO_RUN_ID
