@@ -46,6 +46,7 @@ fi
 cat "$file.sha256"
 
 if bicino_is_sample; then
+  # With a planet date the sample is the map as of that snapshot.
   python3 "$BICINO_ROUTING/prepare_sample.py" --city "$BICINO_SAMPLE_CITY" --region "$file" \
-    --region-url "$url" --out "$BICINO_INPUT/sample"
+    --region-url "$url" --out "$BICINO_INPUT/sample" ${BICINO_PLANET_DATE:+--as-of "$BICINO_PLANET_DATE"}
 fi

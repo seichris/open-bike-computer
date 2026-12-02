@@ -410,6 +410,13 @@ class ChainStateTests(ScratchCase):
         (self.chain / "download.json").write_text(json.dumps(marker))
         self.assertEqual(self.states()["download"], "stale")
 
+    def test_a_samples_record_goes_into_the_evidence(self):
+        (self.root / "input" / "sample").mkdir(parents=True)
+        (self.root / "input" / "sample" / "sample.json").write_text('{"asOf": {"planetDate": "261116"}}')
+        chain_state.collect_evidence(self.root)
+        kept = self.root / "export" / "evidence" / "input" / "sample.json"
+        self.assertEqual(json.loads(kept.read_text()), {"asOf": {"planetDate": "261116"}})
+
     def test_a_sample_run_is_marked_as_one(self):
         (self.root / "builder.env").write_text("BICINO_SAMPLE_CITY=New York\nBICINO_OPENING_RADIUS=200\n")
         status, _ = chain_state.chain_status(self.root, self.clock)
@@ -1977,7 +1984,10 @@ class ScriptTests(unittest.TestCase):
                      "BICINO_PLANET_DATE=261116\nBICINO_OPENING_RADIUS=400\nBICINO_TERRAIN=usgs-3dep-13 nrcan-mrdem-30\n": 1,
                      "BICINO_PLANET_DATE=261116\nBICINO_MAP_PLATFORM_IMAGE=ghcr.io/seichris/open-bike-computer-map-platform:latest\n": 1,
                      "BICINO_SAMPLE_CITY=Berlin\n": 1,
-                     "BICINO_SAMPLE_CITY=Berlin\nBICINO_SAMPLE_REGION_URL=https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf\n": 0}
+                     "BICINO_SAMPLE_CITY=Berlin\nBICINO_SAMPLE_REGION_URL=https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf\n": 0,
+                     # A sample as of a planet snapshot names it as the planet date.
+                     "BICINO_SAMPLE_CITY=Berlin\nBICINO_SAMPLE_REGION_URL=https://download.geofabrik.de/europe/germany/berlin/berlin-261101.osm.pbf\nBICINO_PLANET_DATE=261116\n": 0,
+                     "BICINO_SAMPLE_CITY=Berlin\nBICINO_SAMPLE_REGION_URL=https://download.geofabrik.de/europe/germany/berlin/berlin-261101.osm.pbf\nBICINO_PLANET_DATE=2026-11-16\n": 1}
             for env, expected in cases.items():
                 (Path(directory) / "builder.env").write_text(env)
                 checked = self.source_config("bicino_validate_run", BICINO_SCRATCH=directory)
@@ -2122,6 +2132,7 @@ done
                                ("elevation", "elevation-manifest.json")):
             (root / name).mkdir(exist_ok=True)
             (root / name / manifest).write_text("{}")
+        (root / "elevation-terrain" / "cells.txt").write_text(f"N40W080 {'0' * 64}\n")
         return root
 
     def test_two_scratch_roots_share_no_container_name_network_or_label(self):
@@ -2170,6 +2181,24 @@ done
                 self.assertIn("/mp/routing/probe_profiles.py --origin http://bicino-profiles-graded:8002", calls)
                 seen.append(names | networks | labels | filters)
         self.assertEqual(seen[0] & seen[1], set())
+
+    def test_only_a_sample_scans_terrain_tiles_that_list_no_cell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.built_scratch(directory)
+            (root / "elevation-terrain" / "cells.txt").write_text("")
+            planet, _ = self.run_stage_script(root, TERRAIN_ENV, "terrain-scan", "terrain-scan.sh")
+            self.assertEqual(planet.returncode, 1)
+            self.assertIn("cells.txt lists no cell", planet.stderr)
+            sample = ("BICINO_SAMPLE_CITY=Buenos Aires\nBICINO_SAMPLE_REGION_URL="
+                      "https://download.geofabrik.de/south-america/argentina-latest.osm.pbf\n"
+                      f"BICINO_OPENING_RADIUS=400\nBICINO_TERRAIN={TERRAIN_IDS}\n")
+            ran, calls = self.run_stage_script(root, sample, "terrain-scan", "terrain-scan.sh")
+            self.assertNotIn("lists no cell", ran.stderr)
+            self.assertIn("/routing/terrain_artifacts.py scan --terrain /terrain", calls)
+            (root / "elevation-terrain" / "cells.txt").unlink()
+            missing, _ = self.run_stage_script(root, sample, "terrain-scan", "terrain-scan.sh")
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("no cells.txt", missing.stderr)
 
     def test_the_gate_removes_no_container_but_its_own(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2401,6 +2430,23 @@ done
             missing, _ = self.run_stage_script(root, TERRAIN_ENV, "crossings", "crossings.sh")
             self.assertEqual(missing.returncode, 1)
             self.assertIn("no cells.txt", missing.stderr)
+            # A planet always has terrain cells; an empty list means its terrain went missing.
+            (root / "elevation-terrain" / "cells.txt").write_text("")
+            empty, _ = self.run_stage_script(root, TERRAIN_ENV, "crossings", "crossings.sh")
+            self.assertEqual(empty.returncode, 1)
+            self.assertIn("cells.txt lists no cell", empty.stderr)
+            # A city sample that no terrain source covers, such as Buenos Aires, has none and runs on.
+            (root / "input" / "argentina-latest.osm.pbf").write_bytes(b"region")
+            (root / "input" / "argentina-latest.osm.pbf.sha256").write_text(f"{'b' * 64}  argentina-latest.osm.pbf\n")
+            (root / "input" / "sample").mkdir()
+            (root / "input" / "sample" / "roads.osm.pbf").write_bytes(b"box")
+            sample = ("BICINO_SAMPLE_CITY=Buenos Aires\nBICINO_SAMPLE_REGION_URL="
+                      "https://download.geofabrik.de/south-america/argentina-latest.osm.pbf\n"
+                      f"BICINO_OPENING_RADIUS=400\nBICINO_TERRAIN={TERRAIN_IDS}\n")
+            ran, calls = self.run_stage_script(root, sample, "crossings", "crossings.sh")
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            run = next(line for line in calls.splitlines() if line.startswith("run "))
+            self.assertIn("--source /input/sample/roads.osm.pbf --source-sha256 ", run)
 
     def test_only_a_graded_build_over_terrain_reads_the_crossings(self):
         build = (BUILDER / "stages" / "build.sh").read_text()
@@ -2445,6 +2491,15 @@ done
             rehearse.write_env(Path(directory), "Berlin", "https://example/berlin.osm.pbf", 200, None, 4, 4)
             self.assertIn("BICINO_TERRAIN=\nBICINO_ELEVATION_CACHE=\nBICINO_ELEVATION_CACHE_ENDPOINT=\n",
                           (Path(directory) / "builder.env").read_text())
+            self.assertIn("BICINO_PLANET_DATE=\n", (Path(directory) / "builder.env").read_text())
+            # --as-of: the sample is the map as of a planet snapshot, rewound by the download stage.
+            rehearse.write_env(Path(directory), "Berlin", "https://example/berlin-261101.osm.pbf", 400, None, 4, 4,
+                               planet_date="261116")
+            self.assertIn("BICINO_PLANET_DATE=261116\n", (Path(directory) / "builder.env").read_text())
+            download = (BUILDER / "stages" / "download.sh").read_text()
+            self.assertIn('--out "$BICINO_INPUT/sample" ${BICINO_PLANET_DATE:+--as-of "$BICINO_PLANET_DATE"}', download)
+            self.assertIn('"download": ("BICINO_PLANET_DATE", "BICINO_SAMPLE_CITY", "BICINO_SAMPLE_REGION_URL")',
+                          (BUILDER / "chain_state.py").read_text())
             rehearse.write_env(Path(directory), "Berlin", "https://example/berlin.osm.pbf", 200, None, 4, 4,
                                cache="elevation-cache-rehearsal.json", endpoint="http://127.0.0.1:8123")
             self.assertIn("BICINO_ELEVATION_CACHE=elevation-cache-rehearsal.json\n"
@@ -2661,6 +2716,174 @@ class SampleTests(unittest.TestCase):
             prepare_sample.prepare(whole, region, prepare_sample.region_url(whole), out, run=fake_run, fetch=self.fail)
             self.assertEqual([command[1] for command in commands], ["extract", "tags-filter"])
             self.assertEqual(commands[1][commands[1].index("-o") + 1], str(out / "admin.osm.pbf"))
+
+    def test_a_snapshot_starts_its_day_and_takes_the_monthly_extract_made_before_it(self):
+        self.assertEqual(prepare_sample.snapshot_time("261116"), "2026-11-16T00:00:00Z")
+        # Geofabrik writes the extract of the first that evening, after a snapshot of that day.
+        self.assertEqual([prepare_sample.monthly_date(day) for day in ("261116", "261102", "261101", "260101")],
+                         ["261101", "261101", "261001", "251201"])
+        for wrong in ("2611161", "26-11-16", "261132", "", None):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                prepare_sample.monthly_date(wrong)
+        self.assertEqual(prepare_sample.replication_path(4951), "000/004/951")
+        self.assertEqual(prepare_sample.replication_path(12_345_678), "012/345/678")
+        self.assertEqual(prepare_sample.parse_state("#x\nsequenceNumber=4966\ntimestamp=2026-11-16T21\\:22\\:36Z\n"),
+                         (4966, "2026-11-16T21:22:36Z"))
+        for text in ("sequenceNumber=4966\n", "sequenceNumber=x\ntimestamp=2026-11-16T21\\:22\\:36Z\n", "<html>"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                prepare_sample.parse_state(text)
+
+    BERLIN_UPDATES = "https://download.geofabrik.de/europe/germany/berlin/updates/000/004/"
+
+    def rewind_fakes(self, made="2026-11-01T21:21:36Z", sequence="4951", ends=None, histories=None, lost=(4, 5),
+                     still=(), refs_status=None, stream="https://download.geofabrik.de/europe/germany/berlin-updates"):
+        """Fakes for a rewind of Berlin: the region's header, Geofabrik's changes and the API's node histories."""
+        ends = ends or (lambda number: f"2026-11-{number - 4950:02d}T21\\:21\\:36Z")
+        histories = histories if histories is not None else {
+            4: [("1", "2026-10-01T00:00:00Z", "true", "1.0"), ("2", "2026-11-10T00:00:00Z", "true", "2.0"),
+                ("3", "2026-11-20T00:00:00Z", "true", "3.0")],
+            5: [("1", "2026-11-15T23:59:59Z", "true", "5.0")],
+        }
+        commands, fetched = [], []
+
+        def run(*command):
+            commands.append([str(part) for part in command])
+            Path(command[command.index("-o") + 1]).write_bytes(b"made")
+
+        def output(*command):
+            command = [str(part) for part in command]
+            commands.append(command)
+            if command[1] == "fileinfo":
+                value = {"header.option.osmosis_replication_timestamp": made,
+                         "header.option.osmosis_replication_sequence_number": sequence,
+                         "header.option.osmosis_replication_base_url": stream}[command[3]]
+                return subprocess.CompletedProcess(command, 0, value + "\n", "")
+            missing = lost if command[-1].endswith("cut.osm.pbf") else still
+            status = refs_status if refs_status is not None else (1 if missing else 0)
+            return subprocess.CompletedProcess(command, status, "".join(f"n{node} in w9\n" for node in missing),
+                                               f"Nodes in ways missing: {len(missing)}\n")
+
+        def fetch(url):
+            fetched.append(url)
+            if url.endswith(".state.txt"):
+                number = int(url.rsplit("/", 1)[-1].split(".")[0]) + 4000
+                return f"#\nsequenceNumber={number}\ntimestamp={ends(number)}\n".encode()
+            if url.endswith(".osc.gz"):
+                return b"change"
+            if "/node/" not in url:
+                return url.encode()
+            node = int(url.split("/node/")[1].split("/")[0])
+            versions = "".join(f'<node id="{node}" visible="{visible}" version="{version}" timestamp="{stamp}" '
+                               f'lat="{lat}" lon="13.4"><tag k="v" v="{version}"/></node>'
+                               for version, stamp, visible, lat in histories[node])
+            return f'<osm version="0.6">{versions}</osm>'.encode()
+
+        return run, fetch, output, commands, fetched
+
+    def test_a_region_is_rewound_to_the_snapshot_with_the_nodes_it_lost(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
+            region.write_bytes(b"region")
+            run, fetch, output, commands, fetched = self.rewind_fakes()
+            rewound, record = prepare_sample.rewind(self.city("Berlin"), region, "261116", out, run, fetch, output)
+            self.assertEqual(rewound, out / "berlin-as-of-261116.osm.pbf")
+            # Changes 4952 to 4965 end before the snapshot; 4966 ends after it and is the last.
+            states = [url for url in fetched if url.endswith(".state.txt")]
+            self.assertEqual((states[0], states[-1], len(states)),
+                             (self.BERLIN_UPDATES + "952.state.txt", self.BERLIN_UPDATES + "966.state.txt", 15))
+            self.assertEqual(record, {"planetDate": "261116", "snapshot": "2026-11-16T00:00:00Z",
+                                      "regionTimestamp": "2026-11-01T21:21:36Z",
+                                      "changes": {"url": "https://download.geofabrik.de/europe/germany/berlin/updates/",
+                                                  "first": 4952, "last": 4966, "lastEnds": "2026-11-16T21:21:36Z"},
+                                      "restoredNodes": [4, 5]})
+            work = out / "rewind"
+            applied = next(command for command in commands if command[1] == "apply-changes")
+            self.assertEqual(applied[:4], ["osmium", "apply-changes", "--with-history", str(region)])
+            self.assertEqual(applied[4:-3], [str(work / f"{number}.osc.gz") for number in range(4952, 4967)])
+            self.assertIn(["osmium", "time-filter", str(work / "history.osh.pbf"), "2026-11-16T00:00:00Z",
+                           "-o", str(work / "cut.osm.pbf"), "--overwrite"], commands)
+            # Each lost node as it was at the snapshot: node 4's second version, not its third.
+            restored = (work / "restored-nodes.osm").read_text()
+            self.assertIn('<node id="4" version="2" timestamp="2026-11-10T00:00:00Z" lat="2.0" lon="13.4">'
+                          '<tag k="v" v="2" /></node>', restored)
+            self.assertIn('<node id="5" version="1"', restored)
+            self.assertIn(["osmium", "merge", str(work / "cut.osm.pbf"), str(work / "restored-nodes.pbf"),
+                           "-o", str(rewound), "--overwrite"], commands)
+            # The rewound file is checked again; the bulky intermediates go.
+            self.assertEqual(commands[-1], ["osmium", "check-refs", "--show-ids", str(rewound)])
+            self.assertEqual(sorted(path.name for path in work.iterdir()), ["restored-nodes.osm", "restored-nodes.pbf"])
+
+    def test_a_cut_that_lost_no_node_is_the_rewound_map(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
+            region.write_bytes(b"region")
+            run, fetch, output, commands, fetched = self.rewind_fakes(lost=())
+            rewound, record = prepare_sample.rewind(self.city("Berlin"), region, "261116", out, run, fetch, output)
+            self.assertEqual((rewound.read_bytes(), record["restoredNodes"]), (b"made", []))
+            self.assertFalse(any("/node/" in url for url in fetched))
+
+    def test_a_rewind_stops_on_anything_it_cannot_check(self):
+        not_found = urllib.error.HTTPError("https://x", 404, "Not Found", {}, io.BytesIO())
+        cases = {
+            "after the snapshot": {"made": "2026-11-16T09:00:00Z"},
+            "records no replication state": {"made": ""},
+            "names the change stream": {"stream": "https://download.geofabrik.de/europe/germany-updates"},
+            "did not exist at": {"histories": {4: [("1", "2026-11-20T00:00:00Z", "true", "1.0")], 5: []}},
+            "was deleted at": {"histories": {4: [("2", "2026-11-10T00:00:00Z", "false", "2.0")], 5: []}},
+            "still lacks 1 nodes": {"still": (6,)},
+            "check-refs failed": {"refs_status": 2},
+            "do not reach the snapshot": {"ends": lambda number: "2026-11-15T21\\:21\\:36Z"},
+        }
+        for message, options in cases.items():
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
+                region.write_bytes(b"region")
+                run, fetch, output, _, _ = self.rewind_fakes(**options)
+                with self.assertRaisesRegex(ValueError, message):
+                    prepare_sample.rewind(self.city("Berlin"), region, "261116", out, run, fetch, output)
+        # A state whose number is not the one asked for, and a change Geofabrik has not published yet.
+        with tempfile.TemporaryDirectory() as directory:
+            region = Path(directory) / "berlin-261101.osm.pbf"
+            region.write_bytes(b"region")
+            run, fetch, output, _, _ = self.rewind_fakes()
+            wrong = lambda url: fetch(url).replace(b"sequenceNumber=49", b"sequenceNumber=59")  # noqa: E731
+            with self.assertRaisesRegex(ValueError, "is of change 5952, not 4952"):
+                prepare_sample.rewind(self.city("Berlin"), region, "261116", Path(directory) / "a", run, wrong, output)
+
+            def unpublished(url):
+                if url.endswith("958.state.txt"):
+                    raise not_found
+                return fetch(url)
+            with self.assertRaisesRegex(ValueError, "no daily change 4958 yet .HTTP 404.: the map after"):
+                prepare_sample.rewind(self.city("Berlin"), region, "261116", Path(directory) / "b", run, unpublished,
+                                      output)
+
+    def test_a_sample_as_of_a_snapshot_is_cut_from_the_rewound_map(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out, region = Path(directory) / "sample", Path(directory) / "berlin-261101.osm.pbf"
+            region.write_bytes(b"region")
+            run, fetch, output, commands, _ = self.rewind_fakes()
+            city = self.city("Berlin")
+            monthly = prepare_sample.region_url(city, "261101")
+            # Only the monthly extract before the snapshot can be rewound to it.
+            for url in (prepare_sample.region_url(city), prepare_sample.region_url(city, "261001")):
+                with self.subTest(url=url), self.assertRaisesRegex(ValueError, "is rewound from .*berlin-261101"):
+                    prepare_sample.prepare(city, region, url, out, run, fetch, output, planet_date="261116")
+            sample = prepare_sample.prepare(city, region, monthly, out, run, fetch, output, planet_date="261116")
+            rewound = str(out / "berlin-as-of-261116.osm.pbf")
+            cut = next(command for command in commands if command[1] == "extract")
+            self.assertEqual(cut[6], rewound)
+            self.assertEqual(next(command for command in commands if command[1] == "tags-filter")[2], rewound)
+            self.assertEqual(sample["region"], {"url": monthly, **prepare_sample.file_identity(region)})
+            self.assertEqual((sample["asOf"]["snapshot"], sample["asOf"]["restoredNodes"]), ("2026-11-16T00:00:00Z", [4, 5]))
+            self.assertEqual(sample["asOf"]["rewound"], prepare_sample.file_identity(Path(rewound)))
+            self.assertEqual(json.loads((out / "sample.json").read_text()), sample)
+            # Without a planet date nothing is rewound and the record says nothing of it.
+            del commands[:]
+            plain = prepare_sample.prepare(city, region, monthly, out, run, fetch, output)
+            self.assertNotIn("asOf", plain)
+            self.assertEqual([command[1] for command in commands][:2], ["extract", "tags-filter"])
+            self.assertEqual(commands[0][6], str(region))
 
     def test_every_city_is_a_sample_or_planet_only(self):
         for city in self.CITIES:

@@ -214,8 +214,10 @@ def serve_bucket(root, bucket, handler=BucketHandler):
     return server, f"http://127.0.0.1:{server.server_address[1]}"
 
 
-def write_env(root, city, region_url, radius, image, jobs, threads, terrain=None, *, cache=None, endpoint=None):
+def write_env(root, city, region_url, radius, image, jobs, threads, terrain=None, *, cache=None, endpoint=None,
+              planet_date=None):
     lines = [f"BICINO_SAMPLE_CITY={city}", f"BICINO_SAMPLE_REGION_URL={region_url}",
+             f"BICINO_PLANET_DATE={planet_date or ''}",
              f"BICINO_OPENING_RADIUS={radius or ''}", f"BICINO_TERRAIN={terrain or ''}",
              f"BICINO_ELEVATION_CACHE={cache or ''}", f"BICINO_ELEVATION_CACHE_ENDPOINT={endpoint or ''}",
              f"BICINO_ELEVATION_JOBS={jobs}",
@@ -234,6 +236,9 @@ def main(argv=None):
     parser.add_argument("--terrain", help="The terrain source ids of elevation-sources.json, joined by commas as in "
                                           "usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127, to put over the opened tiles; needs --radius")
     parser.add_argument("--date", help="The extract's YYMMDD date on Geofabrik instead of the latest")
+    parser.add_argument("--as-of", metavar="YYMMDD",
+                        help="Cut the sample from the map as of this planet snapshot, to compare it with that planet's "
+                             "gate: the monthly extract before it, rewound with Geofabrik's daily changes")
     parser.add_argument("--map-platform-image", help="A digest-pinned map-platform image already on this host")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--threads", type=int, default=4)
@@ -255,6 +260,12 @@ def main(argv=None):
         parser.error(str(error))
     if args.terrain and not args.radius:
         parser.error("--terrain needs --radius")
+    if args.as_of and args.date:
+        parser.error("--as-of chooses the extract itself; leave out --date")
+    try:
+        date = prepare_sample.monthly_date(args.as_of) if args.as_of else args.date
+    except ValueError as error:
+        parser.error(f"--as-of: {error}")
     if (args.pack_cache or args.elevation_cache) and not args.radius:
         parser.error("--pack-cache and --elevation-cache need --radius")
     cache = endpoint = None
@@ -265,8 +276,9 @@ def main(argv=None):
         shutil.copyfile(args.elevation_cache / CACHE_RECORD, builder.parent / "releases" / CACHE_RECORD)
         _, endpoint = serve_bucket(args.elevation_cache, CACHE_BUCKET)
         cache = CACHE_RECORD
-    write_env(root, args.city, prepare_sample.region_url(city, args.date), args.radius,
-              args.map_platform_image, args.jobs, args.threads, args.terrain, cache=cache, endpoint=endpoint)
+    write_env(root, args.city, prepare_sample.region_url(city, date), args.radius,
+              args.map_platform_image, args.jobs, args.threads, args.terrain, cache=cache, endpoint=endpoint,
+              planet_date=args.as_of)
     os.environ["BICINO_SCRATCH"] = str(root)
     if args.kill_stage:
         start_chain(root, builder / "units", args.kill_stage, args.kill_after)

@@ -1,9 +1,12 @@
 import gzip
 import hashlib
+import io
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import build_elevation
 import crossing_steps
@@ -613,9 +616,48 @@ class StageTests(SplitFixture, unittest.TestCase):
                    SimpleNamespace(id="nrcan-mrdem-30", area=Path("/areas/canada.geojson.gz")),
                    SimpleNamespace(id="sonny-dtm-europe-1s-v25", area=Path("/areas/europe.geojson.gz"))]
         self.assertEqual(crossing_stage.build_areas(sources, terrain), ["usgs-3dep-13=/areas/us.geojson.gz"])
-        # No area would mean no filter at all (crossing_steps.area_of), so main() refuses a build without one.
+        # No area would mean no filter at all (crossing_steps.area_of), so main() refuses terrain cells
+        # without one (test_a_sample_without_terrain_cells_keeps_its_roads).
         (terrain / "terrain-manifest.json").write_text(json.dumps({"sources": [{"id": "usgs-3dep-13", "cells": 0}]}))
         self.assertEqual(crossing_stage.build_areas(sources, terrain), [])
+
+    def test_a_sample_without_terrain_cells_keeps_its_roads(self):
+        # Buenos Aires, Dubai, Singapore and Shanghai lie under no terrain source, so their samples'
+        # terrain tiles list no cell; the stage finds nothing and the graded build takes the roads as
+        # they are. A planet always has cells: crossings.sh refuses one without.
+        import build_graph
+        import crossing_stage
+
+        roads, sha, terrain, _ = self.stage_inputs(cells=())
+        (terrain / "terrain-manifest.json").write_text(json.dumps({"sources": [
+            {"id": "usgs-3dep-13", "cells": 0}]}))
+        elevation = self.tile_set()
+        sources = Path(crossing_stage.__file__).with_name("elevation-sources.json")
+        out = self.root / "crossings"
+        arguments = ["--source", str(roads), "--source-sha256", sha, "--elevation", str(elevation),
+                     "--terrain", str(terrain), "--sources", str(sources), "--out", str(out), "--jobs", "1"]
+        with patch("sys.stdout", io.StringIO()):
+            crossing_stage.main(arguments)
+        record = json.loads((out / "crossings.json").read_text())
+        self.assertEqual((record["stage"]["terrainCells"], record["stage"]["blocks"], record["stage"]["areas"]),
+                         (0, 0, []))
+        self.assertEqual((record["fixedSites"], record["waysChanged"], record["stage"]["sitesFound"]), (0, 0, {}))
+        self.assertEqual(self.read(out / "roads-crossings.osm.pbf"), self.read(roads))
+        taken, _ = build_graph.precomputed_crossings(out, build_graph.file_identity(roads),
+                                                     build_graph.elevation_identity(elevation, sample=True))
+        self.assertEqual(taken, out / "roads-crossings.osm.pbf")
+        # Cells and the sources that gave them posts must agree.
+        (terrain / "cells.txt").write_text(f"N40W080 {'0' * 64}\n")
+        shutil.rmtree(out)
+        with patch("sys.stderr", io.StringIO()) as error, self.assertRaises(SystemExit):
+            crossing_stage.main(arguments)
+        self.assertIn("names no source that gave posts", error.getvalue())
+        (terrain / "cells.txt").write_text("")
+        (terrain / "terrain-manifest.json").write_text(json.dumps({"sources": [{"id": "usgs-3dep-13", "cells": 1}]}))
+        with patch("sys.stderr", io.StringIO()) as error, self.assertRaises(SystemExit):
+            crossing_stage.main(arguments)
+        self.assertIn("lists no cell, yet", error.getvalue())
+        self.assertFalse(out.exists())
 
     def test_a_used_output_directory_is_refused(self):
         import crossing_stage

@@ -20,7 +20,11 @@ bicino_is_hybrid || bicino_fail "the crossings are graded only over terrain sour
 for manifest in "$BICINO_ELEVATION/elevation-manifest.json" "$BICINO_ELEVATION_TERRAIN/terrain-manifest.json"; do
   [ -s "$manifest" ] || bicino_fail "no tile set: $manifest is missing"
 done
-[ -s "$BICINO_ELEVATION_TERRAIN/cells.txt" ] || bicino_fail "the terrain tiles have no cells.txt"
+[ -f "$BICINO_ELEVATION_TERRAIN/cells.txt" ] || bicino_fail "the terrain tiles have no cells.txt"
+# A city sample whose cells no terrain source covers, such as Buenos Aires,
+# lists none, and the stage then finds no crossing; a planet always has some.
+[ -s "$BICINO_ELEVATION_TERRAIN/cells.txt" ] || bicino_is_sample \
+  || bicino_fail "the terrain tiles' cells.txt lists no cell"
 source_file=$(bicino_source_file)
 [ -s "$source_file.sha256" ] || bicino_fail "$source_file has no verified checksum; the download stage writes it"
 roads=$(bicino_roads_file)

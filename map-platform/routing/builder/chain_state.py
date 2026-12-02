@@ -451,6 +451,8 @@ def collect_evidence(root):
               for kind, (path, manifest) in sets.items() for name in (manifest, "cells.txt")]
     copies += [(path, export / "evidence" / "input" / path.name)
                for path in sorted((root / "input").glob("*.osm.pbf.*")) if path.stat().st_size < 4096]
+    # A sample's record of what it was cut from, and for --as-of how the map was rewound.
+    copies.append((root / "input" / "sample" / "sample.json", export / "evidence" / "input" / "sample.json"))
     for label in ("ungraded", "graded"):
         build = root / "build" / f"planet-{label}"
         copies += [(build / name, export / label / name) for name in ("manifest.json", "valhalla-build.log")]

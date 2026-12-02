@@ -241,6 +241,12 @@ the bridge flag. The record and `fixed-sites.json.gz` are copied to
 The stage needs about 150 GB of scratch beyond the planet's: the filtered
 planet, the extracts (deleted before the split) and the rewritten planet.
 
+A city sample that no terrain source covers, such as Buenos Aires, Dubai,
+Singapore or Shanghai, has terrain tiles whose `cells.txt` lists no cell.
+The stage then finds no crossing and hands the sample's roads on unchanged,
+with a record that says `0 terrain cells`, and the terrain scan scans no
+cell. A planet whose list is empty fails both stages.
+
 On 2026-11-28 Pittsburgh ran through the chain with all six terrain sources
 at 400 m. Its 12 terrain cells made 4 blocks; the city lies on the block
 edge at 80 degrees west, so two blocks found its sites (270 and 227), and
@@ -707,6 +713,45 @@ without `--radius` built only the ungraded sample and ended `complete` with
 the gate `not-run`. A first Chicago run failed in both graph builds for want
 of a state boundary: the chain ended `failed`, with the two qualification
 stages and the gate `blocked`.
+
+`--as-of YYMMDD` cuts the sample from the map as it was at that planet
+snapshot, so that its gate row can be held against that planet's route by
+route. A latest extract carries the edits made since, and on 2026-12-02 they
+made three of Berlin's ungraded routes 13 to 29 m longer than the planet
+graph of 2026-11-16 (see
+[Every gate city as a sample](../refresh-history.md#every-gate-city-as-a-sample)).
+The download stage then fetches Geofabrik's extract of the first of the
+month before the snapshot, and `prepare_sample.py --as-of` applies the
+region's daily changes up to the first one that ends after the snapshot,
+cuts the history at the snapshot and restores from the OpenStreetMap API
+the nodes the cut loses. Geofabrik keeps the monthly extracts of the last
+three months, so an older snapshot cannot be rewound, and a snapshot whose
+next daily change is not out yet stops the stage. The last change, which
+ends after the snapshot, holds only each object's last version of its day
+and writes a deletion without its time: an object edited both before and
+after the snapshot that day keeps its older version, and a way deleted
+after the snapshot that day is left out. On 2026-12-02 that stopped Tokyo's
+rewind on a way that still named a node deleted before the snapshot (see
+[Every gate city as a sample](../refresh-history.md#every-gate-city-as-a-sample)).
+`export/evidence/input/sample.json` records the monthly file, the changes,
+the restored nodes and the rewound file; the result names the snapshot as
+`planetDate`. The boundaries fetched from the API for `adminWays` and
+`adminRelations` are today's either way.
+
+```sh
+map-platform/routing/builder/rehearse.sh --root /absolute/scratch --city Berlin --radius 400 \
+  --terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127 \
+  --as-of 261116
+```
+
+On 2026-12-02 `prepare_sample.py --as-of 261116` rewound Berlin's extract
+of 2026-11-01 with the region's changes 4952 to 4966 and restored 27 nodes.
+The file it wrote is byte for byte the one rewound by hand that morning,
+whose sample gave the planet's row and all eight routes to the metre. The
+same afternoon the whole chain ran that command in 11 minutes on a laptop,
+with the rehearsal image's osmium 1.16: the same changes and the same 27
+nodes (its file differs in bytes from osmium 1.18's), and the gate row and
+all eight routes equal to the planet's to the metre.
 
 With `--terrain` the rehearsal grades with the hybrid:
 

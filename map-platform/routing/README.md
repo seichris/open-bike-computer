@@ -473,6 +473,15 @@ Copenhagen, Paris, London and Munich, with one or two legs each of the
 2026-11-24 planet check, were the last; with New York, Dubai, Stuttgart and
 Tokyo the file holds all 27 legs of that check. A city added without an
 `extract` is marked `planetOnly` and runs only against planet services.
+A sample from the latest extract carries the map edits made since the
+planet's snapshot, which can move a route by metres; `builder/rehearse.sh
+--as-of YYMMDD` cuts it from the map as of that snapshot instead (see
+[Rehearse on a city sample](builder/README.md#rehearse-on-a-city-sample)).
+A sample gives a planet's row only with that planet's terrain sources: x8
+held GSI's tiles back, so Tokyo matched it only with GSI held back in a
+scratch copy of the tools. Cities that no terrain source covers, such as
+Buenos Aires, Dubai, Singapore and Shanghai, run the hybrid chain with no
+terrain cell and no crossing.
 All cities together are the release gate for a graded planet:
 serve the graded and the ungraded planet from the same snapshot and run every
 city in one report, with no `--city`.

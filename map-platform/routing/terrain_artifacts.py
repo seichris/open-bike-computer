@@ -355,7 +355,9 @@ def scan(terrain, opened, hybrid, out, jobs=4, cells=None, say=print):
     """Scan the cells; returns the summary written to scan.json."""
     terrain, opened, hybrid, out = Path(terrain), Path(opened), Path(hybrid), Path(out)
     names = list(cells) if cells else sorted(path.stem for path in (terrain / "receipts").glob("*.json"))
-    if not names:
+    # A city sample that no terrain source covers lists no cell and has nothing to scan.
+    listed = terrain / "cells.txt"
+    if not names and not (listed.is_file() and not listed.read_text().strip()):
         raise SystemExit(f"error: {terrain} holds no terrain receipts")
     out.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
