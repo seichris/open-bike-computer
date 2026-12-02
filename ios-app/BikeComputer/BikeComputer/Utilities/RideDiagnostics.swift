@@ -1391,7 +1391,7 @@ final class RideDiagnosticsRecorder:
     /// Freeze original-capture app bytes before journal admission. Rotating the
     /// mutable chunk keeps its original member path immutable across retries.
     /// Missing historical data returns no chunks; it is never relabelled.
-    func appEvidenceSnapshot(captureID: UUID) async throws -> [String: Data] {
+    func appEvidenceSnapshot(captureID: UUID) async throws -> DiagnosticsAppSnapshot {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
@@ -1401,27 +1401,60 @@ final class RideDiagnosticsRecorder:
                     }
                     if self.currentChunkBytes > 0 { self.rotateChunk(recordOutcome: false) }
                     let appRoot = self.rootURL.appendingPathComponent("app")
-                    var result: [String: Data] = [:]
-                    var bytes = 0
-                    for file in self.allAppChunkFiles() where self.captureIDs(in: file).contains(captureID.uuidString.lowercased()) {
+                    let capture = captureID.uuidString.lowercased()
+                    let files = self.allAppChunkFiles().filter { self.captureIDs(in: $0).contains(capture) }
+                    let size = try files.reduce(0) { sum, file in
+                        guard let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+                            throw RideDiagnosticsError.unavailable("App evidence size is unavailable.")
+                        }
+                        return sum + bytes
+                    }
+                    let limit = DiagnosticsAcquisitionEvidencePolicy.maximumAppBytes
+                    let scopeToRide = files.count > 256 || size > limit
+                    var result = DiagnosticsAppSnapshot(omittedCaptureChunks: scopeToRide ? 0 : nil)
+                    var remaining = limit
+                    // Files are sorted by modification time. Under pressure keep the
+                    // newest capture data, leaving the rolling recorder intact.
+                    for file in files.reversed() {
                         guard let path = Self.archiveRelativePath(file, under: appRoot),
                               DiagnosticsAppChunkReceipt.validPath(path) else {
                             throw RideDiagnosticsError.unavailable("Invalid app evidence path.")
                         }
-                        let data = try Data(contentsOf: file)
-                        bytes += data.count
-                        guard !data.isEmpty, data.count <= 256 * 1024 else {
+                        let source = try Data(contentsOf: file)
+                        guard !source.isEmpty, source.count <= Self.chunkLimit else {
                             throw RideDiagnosticsError.unavailable("Invalid app evidence chunk size.")
                         }
-                        guard result.count < 256, bytes <= DiagnosticsAcquisitionEvidencePolicy.maximumAppBytes else {
-                            throw DiagnosticsAcquisitionStore.Failure.storageFull
+                        let data = scopeToRide ? try Self.captureRecords(in: source, capture: capture) : source
+                        guard !data.isEmpty else { continue }
+                        if result.chunks.count == 256 || data.count > remaining {
+                            result.omittedCaptureChunks = (result.omittedCaptureChunks ?? 0) + 1
+                            remaining = 0
+                            continue
                         }
-                        result[path] = data
+                        result.chunks[path] = data
+                        remaining -= data.count
                     }
                     continuation.resume(returning: result)
                 } catch { continuation.resume(throwing: error) }
             }
         }
+    }
+
+    nonisolated private static func captureRecords(in data: Data, capture: String) throws -> Data {
+        var result = Data()
+        for line in data.split(separator: 10, omittingEmptySubsequences: false) {
+            if line.isEmpty && line.startIndex == data.endIndex { continue }
+            guard let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
+                // A clipped last row has no reliable capture identity.
+                if line.endIndex == data.endIndex && data.last != 10 { break }
+                throw DiagnosticsAcquisitionStore.Failure.invalidManifest
+            }
+            if (event["captureId"] as? String)?.lowercased() == capture {
+                result.append(line)
+                if line.endIndex < data.endIndex { result.append(10) }
+            }
+        }
+        return result
     }
 
     func exportBundle(additionalDeviceChunks: [String: Data] = [:], additionalAppChunks: [String: Data] = [:], acquisitionOnly: Bool = false) throws -> URL {
@@ -1449,14 +1482,11 @@ final class RideDiagnosticsRecorder:
                 }
             }
             if value.appEvidence == nil, let capture = value.captureID {
-                for (path, data) in try await appEvidenceSnapshot(captureID: capture) {
-                    if let existing = app[path] {
-                        guard existing == data else { throw DiagnosticsAcquisitionStore.Failure.inventoryChanged }
-                    } else {
-                        bytes += data.count
-                        guard bytes <= DiagnosticsAcquisitionEvidencePolicy.maximumBytes else { throw DiagnosticsAcquisitionStore.Failure.storageFull }
-                        app[path] = data
-                    }
+                for (path, data) in try await appEvidenceSnapshot(captureID: capture).chunks {
+                    let previousSize = app[path]?.count ?? 0
+                    try DiagnosticsAppSnapshot.merge(data, at: path, into: &app)
+                    bytes += (app[path]?.count ?? 0) - previousSize
+                    guard bytes <= DiagnosticsAcquisitionEvidencePolicy.maximumBytes else { throw DiagnosticsAcquisitionStore.Failure.storageFull }
                 }
             }
         }

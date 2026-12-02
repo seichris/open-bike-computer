@@ -32,7 +32,7 @@ def integer(value: Any, minimum: int = 0, maximum: int = 2**32-1) -> bool:
 
 def validate_acquisition(value: dict) -> dict:
     required = {'schema', 'id', 'deviceDigest', 'createdAt', 'updatedAt', 'phase', 'expected', 'verified'}
-    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'captureID', 'indexData', 'failureCode', 'origin', 'evidenceRetained', 'appEvidence'}:
+    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'captureID', 'indexData', 'failureCode', 'origin', 'evidenceRetained', 'appEvidence', 'appSnapshotOmittedChunks'}:
         raise EvidenceError('invalid acquisition fields')
     if type(value['schema']) is not int or value['schema'] != 2 or value['phase'] not in ('requested', 'collecting', 'partial', 'complete', 'cancelled'):
         raise EvidenceError('invalid acquisition state')
@@ -60,6 +60,10 @@ def validate_acquisition(value: dict) -> dict:
     app_chunks = value.get('appEvidence', [])
     if not isinstance(app_chunks, list) or len(app_chunks) > 256:
         raise EvidenceError('oversized app acquisition')
+    if 'appSnapshotOmittedChunks' in value and (
+        not integer(value['appSnapshotOmittedChunks']) or 'appEvidence' not in value or not value.get('captureID')
+    ):
+        raise EvidenceError('invalid scoped phone snapshot')
     app_paths = set()
     for item in app_chunks:
         if not isinstance(item, dict) or set(item) != {'path', 'bytes', 'sha256'}:
@@ -257,6 +261,8 @@ class Evidence:
                     'state':'complete' if acquisition.get('indexData') is not None and not missing else 'incomplete',
                     'expectedChunks':len(acquisition['expected']), 'missingChunks':missing,
                     'reportedPhase':acquisition['phase']})
+                if 'appSnapshotOmittedChunks' in acquisition:
+                    deliveries[-1]['appSnapshotOmittedChunks'] = acquisition['appSnapshotOmittedChunks']
         counters.extend(health.values())
         firmware_boots = {}
         for event in events:
@@ -268,7 +274,7 @@ class Evidence:
                     firmware_boots[identity] = True
         unsealed = [{'stream': identity[0], 'bootSequence': identity[1]}
                     for identity, sealed in sorted(firmware_boots.items()) if not sealed]
-        degraded = bool(missing_sources or gaps or tails or counters)
+        degraded = bool(missing_sources or gaps or tails or counters or any(a.get('appSnapshotOmittedChunks') for a in acquisitions))
         return {'schema':2, 'bundleSha256':self.sha256, 'scope':scope, 'eventCount':len(events),
                 'sources':sorted(sources), 'missingRequiredSources':missing_sources,
                 'delivery':deliveries, 'deliveryEvidence': 'inventoried' if deliveries else 'no_acquisition_manifest',
@@ -348,6 +354,15 @@ def open_evidence(path: Path) -> Iterator[Evidence]:
                     data = archive.read(name)
                     process = receipt['path'].split('/')[0]
                     capture = str(uuid.UUID(acquisition['captureID']))
+                    if 'appSnapshotOmittedChunks' in acquisition:
+                        # An aggregate archive may contain several captures from this
+                        # source chunk. Hash the original lines belonging to this receipt.
+                        lines = data.split(b'\n')
+                        data = b''.join(
+                            lines[index] + (b'\n' if index < len(lines) - 1 else b'')
+                            for index, event in enumerate(stream.events)
+                            if str(event.get('captureId', '')).lower() == capture
+                        )
                     if len(data) != receipt['bytes'] or digest(data) != receipt['sha256'] or not any(str(event.get('captureId', '')).lower() == capture for event in stream.events) or any(str(event.get('processId', '')).lower() != process for event in stream.events):
                         raise EvidenceError('retained app evidence identity mismatch')
         yield Evidence(path, source, manifest, streams, acquisitions, sha)
