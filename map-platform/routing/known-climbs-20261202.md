@@ -4,23 +4,25 @@ Checked 2026-12-01 and 2026-12-02 against the dev Valhalla (`bicino-valhalla-dev
 
 ## Verdict
 
-**Where the graph uses lidar, it matches the published climbs. Where it uses filtered Copernicus, the climb from foot to top is usually right, but summits on narrow ridges are stored too low and the stored slopes are not believable.**
+**Where the graph uses lidar, it matches the published climbs, and the two climbs on Canada's MRDEM-30 match as well. Where it uses filtered Copernicus, the climb from foot to top is usually right, but summits on narrow ridges are stored too low and the stored slopes are not believable.**
 
 Two findings change which group a climb belongs to:
 
 - **Italy is not lidar in x8.** Every edge of the Stelvio, Mortirolo and Zoncolan routes lies outside the Sonny source area the build used (measured against `sonny-europe-osm-20261127.geojson.gz`, same checksum as in the x8 result record). Those three climbs are filtered Copernicus.
 - **Hawaii is not lidar in x8.** The build's terrain cell list has no cell for Haleakalā (N20W157). Japan is also Copernicus in x8: the GSI source is approved in the repository but is not in x8's source list, and the cells for Norikura and Fuji are not in the terrain cell list.
 
-| | Lidar (20 climbs with a published figure) | Filtered Copernicus (15 climbs with a published figure) |
-|---|---|---|
-| Stored climb, foot to top, against published | median difference 1.2%, worst -8% and +10%, none beyond 15% | median -3%, two beyond 15% (Jebel Hafeet -16%, Signal Hill stored as a descent), Jebel Jais -14% |
-| Stored total ascent against published | median +1%, worst +15% (Sa Calobra) | median +17%, 8 of 15 beyond +15%, Wuling +148% |
-| Climb summed from the edge grades the router uses | median -3% (range -39% to +18%) | median +22% (range -25% to +99%) |
-| Steepest stored slope on the route | median 20%; 3 too high (Sa Calobra 60%, Angliru 36%, Alpe d'Huez 32%) | 28% to 76% on every climb, median 48%, on roads whose published steepest 100 yards is 8% to 23% |
-| Stored descent beyond the published descent | median 0.4 m per km | median 15 m per km |
-| Stretches stored dead flat for 240 m or more on a hill climb | none | on 12 of 15 climbs |
+The statistics below cover every route with a published length and gain, except the three one-block streets (Filbert, 22nd, Canton; 60 m to 140 m long, covered under L4). That is 36 of the 44 routes, grouped by the elevation source named in the table and in the CSV's `elevation_source` column: 19 on lidar (10 Sonny, 5 USGS 3DEP, 4 LINZ), 2 on MRDEM-30 and 15 on filtered Copernicus. MRDEM-30 is counted on its own and not as lidar, because it is Natural Resources Canada's terrain model produced in part from Copernicus (its attribution in `elevation-sources.json` says so), although x8 uses it as it is, without the opening. The other 5 routes have no published length and gain to compare: the two Hong Kong roads (CEDD lidar), Chapman's Peak Drive and the two flat controls. Box Hill's published figure is Wikipedia's "steady climb" of 120 m over 2.5 km, so its gain and net climb are both taken as 120 m and its descent as 0 m.
 
-The lidar column leaves out the three one-block streets (Filbert, 22nd, Canton), whose published figures cover 60 m to 140 m; they are under L4 below.
+| | Lidar (19 climbs) | MRDEM-30 (2 climbs: Cypress, Seymour) | Filtered Copernicus (15 climbs) |
+|---|---|---|---|
+| Stored climb, foot to top, against published | median absolute difference 1.1%, worst -8% and +10%, none beyond 15% | +2% and +1% | median absolute difference 3.1% (median -3%), two beyond 15% (Jebel Hafeet -16%, Signal Hill stored as a descent), Jebel Jais -14% |
+| Stored total ascent against published | median +1%, worst +15% (Sa Calobra) | +5% and 0% | median +17%, 8 of 15 beyond +15%, Wuling +148% |
+| Climb summed from the edge grades the router uses | median -4% (range -39% to +18%) | +1% and +3% | median +22% (range -25% to +99%) |
+| Steepest stored slope on the route | median 20%; 3 too high (Sa Calobra 60%, Angliru 36%, Alpe d'Huez 32%) | 16% and 15% | 28% to 76% on every climb, median 48%, on roads whose published steepest 100 yards is 8% to 23% |
+| Stored descent beyond the published descent | median 0.4 m per km | 1.9 and -0.5 m per km | median 15 m per km |
+| Stretches stored dead flat for 240 m or more on a hill climb | none | none | on 12 of 15 climbs |
+
+Every figure in this table can be recomputed from the CSV: `statistics_group` gives each route's group, the differences are `net_diff_pct`, `ascent_diff_pct` and `edge_sum_diff_pct`, the slope is `max_upward_grade`, the descent beyond published is (`graph_total_descent_m` - `published_descent_m`) / `graph_length_km`, and the flat stretches are `dead_flat_runs_m`.
 
 The three worst lidar differences in foot-to-top climb are errors in the published figure, not in the graph: Wikipedia gives the Angliru 1,266 m (stored 1,264 m) and Baldwin Street 70 m (stored 71 m), and the Sa Calobra record starts at 77 m in a harbour.
 
@@ -63,7 +65,7 @@ Published figures are PJAMM Cycling's (length, gain, average gradient, start and
 | Koppenberg | Belgium, Sonny lidar | 0.66 km / 61 m / 9.3% (PJAMM) | 0.65 km / 59 m; 59 m / 9.1% | -3%; -3% | 50 m | 24% on a 368 m edge at km 0.1 (50.8121, 3.5747); steepest 90 m 20% (published 100 yd 18%) |  |
 | Muur van Geraardsbergen | Belgium, Sonny lidar | 1.06 km / 91 m / 8.5% (PJAMM) | 1.13 km / 89 m; 90 m / 7.9% | -2%; -1% | 63 m | 16% on a 63 m edge at km 0.9 (50.7717, 3.8881); steepest 90 m 15% (published 100 yd 13%) |  |
 | Hardknott Pass (east side) | England, Sonny lidar | 1.72 km / 173 m / 10.1% (PJAMM) | 1.70 km / 175 m; 176 m / 10.3% | 0%; +1% | 151 m | 24% on a 800 m edge at km 0.9 (54.4042, -3.1747); steepest 90 m 21% (published 100 yd 18%) | L4 |
-| Box Hill (Zig Zag Road) | England, Sonny lidar | 2.5 km / 120 m / 4.8% (Wikipedia) | 2.45 km / 121 m; 121 m / 4.9% | +1% | 118 m | 8% on a 605 m edge at km 0.1 (51.2580, -0.3217); steepest 90 m 8% |  |
+| Box Hill (Zig Zag Road) | England, Sonny lidar | 2.5 km / 120 m / 4.8% (Wikipedia) | 2.45 km / 121 m; 121 m / 4.9% | +1%; +1% | 118 m | 8% on a 605 m edge at km 0.1 (51.2580, -0.3217); steepest 90 m 8% |  |
 | Old La Honda Road | California, US, USGS 3DEP lidar | 5.31 km / 395 m / 7.5% (PJAMM) | 5.27 km / 399 m; 399 m / 7.6% | +1%; +1% | 393 m | 16% on a 251 m edge at km 2.4 (37.3868, -122.2481); steepest 90 m 12% (published 100 yd 10%) |  |
 | Hawk Hill (Conzelman Rd) | California, US, USGS 3DEP lidar | 2.85 km / 164 m / 5.8% (PJAMM) | 2.85 km / 165 m; 169 m / 5.8% | +1%; +3% | 152 m | 14% on a 283 m edge at km 0.2 (37.8321, -122.4836); steepest 90 m 12% (published 100 yd 10%) |  |
 | Mount Lemmon | Arizona, US, USGS 3DEP lidar | 46.32 km / 2,142 m / 4.2% (PJAMM) | 46.28 km / 1,945 m; 2,284 m / 4.2% | 0%; +7% | 2,537 m | 20% on a 2208 m edge at km 6.5 (32.3126, -110.7117); steepest 90 m 15% (published 100 yd 11%) |  |
@@ -72,7 +74,7 @@ Published figures are PJAMM Cycling's (length, gain, average gradient, start and
 | Filbert Street (Leavenworth to Hyde) (routed downhill, one-way) | San Francisco, US, USGS 3DEP lidar | 0.14 km / 25 m / 17.0% (PJAMM) | 0.14 km / 21 m; 21 m / 14.7% | -11%; -15% | 9 m | 24% on a 51 m edge at km 0.1 (37.8003, -122.4183); steepest 30 m 29% | L4 |
 | 22nd Street (Church to Vicksburg) (routed downhill, one-way) | San Francisco, US, USGS 3DEP lidar | 0.06 km / 23 m / 37.1% (PJAMM) | 0.06 km / 16 m; 16 m / 25.8% | -30%; -30% | 6 m | 28% on a 62 m edge at km 0.0 (37.7548, -122.4287); steepest 30 m 26% | L4 |
 | Canton Avenue | Pittsburgh, US, USGS 3DEP lidar | 0.11 km / 20 m / 17.8% (PJAMM) | 0.11 km / 18 m; 18 m / 16.2% | -10%; -10% | 8 m | 20% on a 40 m edge at km 0.0 (40.4093, -80.0301); steepest 90 m 19% (published 100 yd 18%) | L4 |
-| Cypress Mountain | BC, Canada, MRDEM-30 | 10.53 km / 664 m / 6.3% (PJAMM) | 10.52 km / 678 m; 697 m / 6.4% | +2%; +5% | 672 m | 16% on a 223 m edge at km 9.1 (49.3642, -123.1909); steepest 90 m 15% (published 100 yd 8%) | L1 |
+| Cypress Mountain | BC, Canada, MRDEM-30 | 10.53 km / 664 m / 6.3% (PJAMM) | 10.52 km / 678 m; 697 m / 6.4% | +2%; +5% | 672 m | 16% on a 223 m edge at km 9.1 (49.3642, -123.1909); steepest 90 m 15% (published 100 yd 8%) | M1 |
 | Mount Seymour | BC, Canada, MRDEM-30 | 12.21 km / 888 m / 7.2% (PJAMM) | 12.13 km / 886 m; 888 m / 7.3% | +1%; 0% | 914 m | 15% on a 1205 m edge at km 4.0 (49.3431, -122.9555); steepest 90 m 14% (published 100 yd 16%) |  |
 | Baldwin Street | Dunedin, NZ, LINZ lidar | 0.37 km / 66 m / 17.8% (PJAMM) | 0.37 km / 71 m; 71 m / 19.2% | +10%; +8% | 40 m | 36% on a 71 m edge at km 0.3 (-45.8500, 170.5353); steepest 90 m 33% (published 100 yd 20%) |  |
 | Dyers Pass (Governors Bay) | Christchurch, NZ, LINZ lidar | 2.95 km / 304 m / 10.3% (PJAMM, track cut) | 3.01 km / 296 m; 296 m / 9.8% | -3%; -3% | 287 m | 20% on a 875 m edge at km 2.0 (-43.6128, 172.6477); steepest 90 m 14% |  |
@@ -118,21 +120,25 @@ Published figures are PJAMM Cycling's (length, gain, average gradient, start and
 | Mt Hotham | 1,733 m | 1,787 m (PJAMM) | 17 runs, 8.2 km in all |
 | Mortirolo | 1,810 m | 1,852 m (Wikipedia) | 1,806 m for 480 m just below the pass |
 
-Reading: this is what a 400 m morphological opening does to ground narrower than 800 m. Inferred from the shape of the profiles and the build method; no lidar hill climb shows a flat run. Signal Hill is the extreme case: the ridge is gone and the road up it is stored as a descent. Las Palmas (-32 m), Norikura (-27 m) and Mt Buffalo (-27 m) are low at the top by less.
+Reading: this is what a 400 m morphological opening does to ground narrower than 800 m. Inferred from the shape of the profiles and the build method; no lidar or MRDEM-30 hill climb shows a flat run. Signal Hill is the extreme case: the ridge is gone and the road up it is stored as a descent. Las Palmas (-32 m), Norikura (-27 m) and Mt Buffalo (-27 m) are low at the top by less.
 
-**C3. Mountain roads are stored as a staircase.** Between the flat runs the profile jumps. Jebel Hafeet climbs 34 m in its first 1.4 km of mountain road, then 79 m in 240 m, then goes flat again; PJAMM's track climbs at about 7% to 9% throughout. This gives stored slopes of 28% to 68% (Letras 68%, Hafeet 60%, Stelvio 56%, Zoncolan 52%, Hotham 52%, Buffalo 52%, Jais 48%, Red Hill 44%, Norikura 40%, Mortirolo 40%), false descent on roads that only climb (Jebel Jais 643 m stored against 8 m published), and total ascent 10% to 38% too high on nine of the fifteen. The climb from the edge grades is 20% to 42% above the published gain on Jais, Norikura, Fuji, Letras, Hotham, Buffalo and Red Hill, so the router sees these roads as harder than they are. Net climb survives because the errors cancel.
+**C3. Mountain roads are stored as a staircase.** Between the flat runs the profile jumps. Jebel Hafeet climbs 34 m in its first 1.4 km of mountain road, then 79 m in 240 m, then goes flat again; PJAMM's track climbs at about 7% to 9% throughout. This gives stored slopes of 28% to 68% (Letras 68%, Hafeet 60%, Stelvio 56%, Zoncolan 52%, Hotham 52%, Buffalo 52%, Jais 48%, Red Hill 44%, Norikura 40%, Mortirolo 40%), false descent on roads that only climb (Jebel Jais 643 m stored against 8 m published), and total ascent 10% to 38% too high on ten of the fifteen. The climb from the edge grades is 20% to 42% above the published gain on Jais, Norikura, Fuji, Letras, Hotham, Buffalo and Red Hill, so the router sees these roads as harder than they are. Net climb survives because the errors cancel.
 
 **C4. Gorge and cliff roads are stored as terrain the road does not follow.** Wuling's lower part runs through Taroko Gorge on a ledge and through tunnels (11.2 km of the route is tunnel or bridge). Stored total ascent is 8,512 m against 3,426 m, with a 76% edge at km 14.5 where the stored height falls 112 m and climbs back 73 m within 750 m. Chapman's Peak Drive is stored swinging between 97 m and 198 m, 678 m of ascent on a 12.4 km road, with a 64% edge. Reading: the 30 m surface sees the gorge floor and the cliff, not the road. Copernicus is the surface here, but a road in a gorge would be hard for any 30 m grid.
 
 ### Lidar
 
-**L1. Hairpins give single steep steps. Alpe d'Huez stores 32% at km 3.9; the real maximum is 13% (Wikipedia).** The edge has two 8 m rises within 30 m, and the steepest 90 m is 20% against 12% published. Cypress Mountain shows the same in milder form (steepest 90 m 15% against 8%). Reading: 30 m posts cannot resolve a road bench on a steep slope, so the sample lands on the bank above or below. Total climb is unaffected (Alpe d'Huez net +4%, Cypress +2%).
+**L1. Hairpins give single steep steps. Alpe d'Huez stores 32% at km 3.9; the real maximum is 13% (Wikipedia).** The edge has two 8 m rises within 30 m, and the steepest 90 m is 20% against 12% published. Reading: 30 m posts cannot resolve a road bench on a steep slope, so the sample lands on the bank above or below. Total climb is unaffected (net +4%).
 
 **L2. Sa Calobra stores 60% at km 2.0.** The profile spikes 24 m in 30 m and drops back, just before a 28 m tunnel at km 2.5. Reading: the terrain model holds the rock the road passes through. Separately, the stored top is 718 m and PJAMM's track also ends at 718 m, while Wikipedia gives the pass 682 m. I could not settle which is right.
 
 **L3. Angliru stores 36% on its steepest edge; the published maximum is 23.6%.** The steepest 90 m is right (22% against 23% published) and it is the right part of the climb. Only the single-interval maximum is high, by one or two buckets.
 
 **L4. Very short walls read slightly low.** Filbert Street stores 24% (published maximum 31.5%, Wikipedia), 22nd Street 28%, Hardknott Pass 24% (signed 33%, though PJAMM's steepest 100 yards is 18% and the stored 90 m is 21%), Canton Avenue 20% (its 37% holds for 6.4 m). Baldwin Street is right: 36% stored (the 32% to 36% bucket) against 35%, and 33% over the top 90 m. Reading: a slope that lasts 10 m to 50 m is averaged by 30 m posts. No effect on totals.
+
+### MRDEM-30
+
+**M1. Cypress Mountain shows the hairpin steps of L1 in milder form.** Its steepest 90 m is stored at 15% against 8% published, and its steepest edge at 16%. Total climb is unaffected (net +2%). Mount Seymour shows nothing unusual (steepest 90 m 14% against 16% published).
 
 ## Second source: Wikipedia
 
@@ -164,11 +170,11 @@ Reading: this is what a 400 m morphological opening does to ground narrower than
 - Every graph number in the tables: lengths, stored elevations, stored grades and slopes, flat runs, edge positions.
 - That each route follows the named road: street names along the route, and distance from PJAMM's track (within 62 m everywhere except Wuling, where new tunnels leave the old gorge road by up to 305 m, and Norikura, 84 m).
 - Which climbs lie inside the Sonny and LINZ source areas, and the Stelvio's distance to the Sonny edge.
-- Which 1-degree cells have lidar terrain in x8 (from the build's terrain cell list).
+- Which 1-degree cells have a terrain model (lidar or MRDEM-30) in x8 (from the build's terrain cell list).
 
 **Inferred**
 
-- The causes. That the flat runs and low summits come from the 400 m opening, that the Stelvio's extra 51 m comes from the lift at the lidar edge, and that the lidar hairpin and rock-gate spikes come from 30 m post spacing. The server has no elevation tiles, so none of this was checked against the tiles themselves.
+- The causes. That the flat runs and low summits come from the 400 m opening, that the Stelvio's extra 51 m comes from the lift at the lidar edge, and that the hairpin steps (lidar and MRDEM-30) and the rock-gate spike come from 30 m post spacing. The server has no elevation tiles, so none of this was checked against the tiles themselves.
 - That Jebel Jais and Jebel Hafeet are too low by the amounts shown. This rests on PJAMM's end elevations plus the flat runs. No second source gives the height of either road's end.
 
 **Published figures that are unverified or doubtful**
@@ -191,5 +197,6 @@ Reading: this is what a 400 m morphological opening does to ground narrower than
 ## Files
 
 [known-climbs-20261202.csv](known-climbs-20261202.csv) has one row per route with every number, the steepest
-edge's way id and coordinates, the through points used and the deviation from the published track. The raw
-`/route` and `/trace_attributes` output and the scripts were not kept in the repository.
+edge's way id and coordinates, the through points used and the deviation from the published track. Its
+`statistics_group` column gives the group each route is counted in for the summary statistics (blank: not
+counted). The raw `/route` and `/trace_attributes` output and the scripts were not kept in the repository.
