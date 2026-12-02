@@ -955,9 +955,31 @@ extension OfflineRouteSaveTests {
             "A saved Bicino plan reloads with the climb it was planned with")
         let again = try f.library.saveOffline(
             try OfflineRouteSaveDraft.plannedRoute(switched.route, createdAt: f.now, climb: hilly), name: "Again")
-        let keptClimb = try f.library.mapSelection(for: again.summary).plannedClimb
-        check(again.alreadySaved && keptClimb == gentle + second,
-            "Saving the same plan again keeps the first climb")
+        let newestClimb = try f.makeLibrary().mapSelection(for: again.summary).plannedClimb
+        check(again.alreadySaved && newestClimb == hilly,
+            "Saving the same plan again keeps the newest climb, the one the panel showed")
+        let withoutClimb = try f.library.saveOffline(
+            try OfflineRouteSaveDraft.plannedRoute(switched.route, createdAt: f.now), name: "Again")
+        let keptClimb = try f.library.mapSelection(for: withoutClimb.summary).plannedClimb
+        check(withoutClimb.alreadySaved && keptClimb == hilly,
+            "Saving that plan again without a climb leaves the kept one")
+
+        // The headline reads distance and climb in the same units.
+        let headlineClimb = RouteClimbV1(ascentMeters: 210, descentMeters: 12)
+        let metricHeadline = RouteCreatorFormat.details(
+            distanceMeters: 7_900, travelTime: 1_740, climb: headlineClimb,
+            usesMetricSystem: true, locale: english)
+        let milesHeadline = RouteCreatorFormat.details(
+            distanceMeters: 7_900, travelTime: 1_740, climb: headlineClimb,
+            usesMetricSystem: false, locale: english)
+        check(metricHeadline == "7.9 km · 29m · 210 m climb" && milesHeadline == "4.9 mi · 29m · 689 ft climb",
+            "The headline is kilometres with metres, or miles with feet: \(metricHeadline) / \(milesHeadline)")
+        let plainMetric = RouteCreatorFormat.details(
+            distanceMeters: 11_640, travelTime: nil, usesMetricSystem: true, locale: english)
+        let plainMiles = RouteCreatorFormat.details(
+            distanceMeters: 11_640, travelTime: 4_500, usesMetricSystem: false, locale: english)
+        check(plainMetric == "11.6 km" && plainMiles == "7.2 mi · 1h 15m",
+            "A plan without a climb shows distance and time only: \(plainMetric) / \(plainMiles)")
 
         // A plan saved before climbs were kept gets one when saved again.
         planner.selectAlternative(routeID: firstMain.id)
@@ -1020,9 +1042,8 @@ extension OfflineRouteSaveTests {
             "A Road plan that fell back to Apple Maps shows no climb")
 
         let creator = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/RouteCreatorPanel.swift", encoding: .utf8)
-        check(creator.components(separatedBy: "climb: plan.climb").count == 3 &&
-            creator.contains("parts.append(climb.climbText(usesMetricSystem: usesMetricSystem))") &&
-            creator.contains("return parts.joined(separator: \" · \")"),
+        check(creator.components(separatedBy: "RouteCreatorFormat.details(").count == 3 &&
+            creator.components(separatedBy: "climb: plan.climb").count == 3,
             "The panel shows the plan's climb beside distance and time, expanded and collapsed")
     }
 

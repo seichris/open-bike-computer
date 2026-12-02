@@ -570,38 +570,6 @@ struct RouteCreatorStopBadge: View {
     }
 }
 
-enum RouteCreatorFormat {
-    /// "11.6 km · 40m", and "11.6 km · 40m · 118 m climb" for a plan with a
-    /// climb: Bicino bike legs on a graph with heights.
-    static func details(
-        distanceMeters: Double,
-        travelTime: Double?,
-        climb: RouteClimbV1? = nil,
-        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem
-    ) -> String {
-        let formatter = MeasurementFormatter()
-        formatter.unitOptions = .providedUnit
-        formatter.numberFormatter.maximumFractionDigits = 1
-        let distance = formatter.string(from: Measurement(
-            value: distanceMeters / 1_000,
-            unit: UnitLength.kilometers
-        ))
-        var parts = [distance]
-        if let travelTime, travelTime.isFinite, travelTime > 0 {
-            let duration = DateComponentsFormatter()
-            duration.unitsStyle = .abbreviated
-            duration.allowedUnits = travelTime >= 3_600 ? [.hour, .minute] : [.minute]
-            if let time = duration.string(from: max(travelTime, 60)) {
-                parts.append(time)
-            }
-        }
-        if let climb, climb.isValid {
-            parts.append(climb.climbText(usesMetricSystem: usesMetricSystem))
-        }
-        return parts.joined(separator: " · ")
-    }
-}
-
 /// How much of the route is paved, gravel or unpaved: a thin bar and a
 /// caption under the leg count. Surfaces the map doesn't know stay grey.
 struct RouteSurfaceSummary: View {

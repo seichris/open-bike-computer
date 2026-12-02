@@ -61,6 +61,48 @@ struct MultiStopRoutePlan: Identifiable {
     }
 }
 
+/// The headline of a Create a Route plan: "11.6 km · 40m", and
+/// "11.6 km · 40m · 118 m climb" for a plan with a climb (Bicino bike legs on
+/// a graph with heights). Distance and climb read in the same units:
+/// kilometres and metres, or miles and feet on an iPhone set to miles.
+nonisolated enum RouteCreatorFormat {
+    static let metersPerMile = 1_609.344
+
+    static func details(
+        distanceMeters: Double,
+        travelTime: Double?,
+        climb: RouteClimbV1? = nil,
+        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
+        locale: Locale = .current
+    ) -> String {
+        let formatter = MeasurementFormatter()
+        formatter.locale = locale
+        formatter.unitOptions = .providedUnit
+        formatter.numberFormatter.locale = locale
+        formatter.numberFormatter.maximumFractionDigits = 1
+        let length: Measurement<UnitLength> = usesMetricSystem
+            ? Measurement(value: distanceMeters / 1_000, unit: .kilometers)
+            : Measurement(value: distanceMeters / metersPerMile, unit: .miles)
+        let distance = formatter.string(from: length)
+        var parts = [distance]
+        if let travelTime, travelTime.isFinite, travelTime > 0 {
+            var calendar = Calendar.current
+            calendar.locale = locale
+            let duration = DateComponentsFormatter()
+            duration.calendar = calendar
+            duration.unitsStyle = .abbreviated
+            duration.allowedUnits = travelTime >= 3_600 ? [.hour, .minute] : [.minute]
+            if let time = duration.string(from: max(travelTime, 60)) {
+                parts.append(time)
+            }
+        }
+        if let climb, climb.isValid {
+            parts.append(climb.climbText(usesMetricSystem: usesMetricSystem, locale: locale))
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
 enum MultiStopRoutePlanFailure: Equatable, Error {
     case leg(index: Int, message: String)
     case route(message: String)

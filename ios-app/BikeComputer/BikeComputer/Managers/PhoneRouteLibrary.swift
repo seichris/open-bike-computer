@@ -318,7 +318,7 @@ final class PhoneRouteLibrary: ObservableObject {
             }
             let verified = try offlineArchive(for: existing.summary)
             attachMissingGPXElevations(draft, to: verified)
-            attachMissingPlannedClimb(draft, to: verified)
+            keepLatestPlannedClimb(draft, for: verified)
             return OfflineRouteSaveResult(summary: PlannedRouteSummaryV1(archive: verified), alreadySaved: true)
         }
         if let duplicate = store.records(now: now()).first(where: {
@@ -327,7 +327,7 @@ final class PhoneRouteLibrary: ObservableObject {
             // Re-read the exact identity, also covering expiry/corruption races.
             let verified = try offlineArchive(for: duplicate.summary)
             attachMissingGPXElevations(draft, to: verified)
-            attachMissingPlannedClimb(draft, to: verified)
+            keepLatestPlannedClimb(draft, for: verified)
             reload()
             return OfflineRouteSaveResult(summary: PlannedRouteSummaryV1(archive: verified), alreadySaved: true)
         }
@@ -377,12 +377,14 @@ final class PhoneRouteLibrary: ObservableObject {
         ))
     }
 
-    /// Saving the same plan again gives a route saved before its climb was
-    /// kept the figure. A kept climb is never replaced.
-    private func attachMissingPlannedClimb(_ draft: OfflineRouteSaveDraft, to archive: NavigationRouteArchiveV1) {
+    /// Saving the same plan again keeps the newest climb, the one the panel
+    /// showed for this save: the routing graph's heights can have changed
+    /// since the first save. It also gives a route saved before climbs were
+    /// kept its figure. A save without a climb leaves a kept one alone.
+    private func keepLatestPlannedClimb(_ draft: OfflineRouteSaveDraft, for archive: NavigationRouteArchiveV1) {
         guard let climb = draft.plannedClimb,
               draft.archive.route.points == archive.route.points,
-              plannedClimb(for: archive) == nil else { return }
+              plannedClimb(for: archive) != climb else { return }
         savePlannedClimb(climb, for: archive)
     }
 
