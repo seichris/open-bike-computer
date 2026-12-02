@@ -119,10 +119,16 @@ which echoes the request.
     - Valhalla samples the terrain every 60 m along a way, and a bridge or
       a tunnel only at its two ends, with its slope held to 3%. A shorter
       rise can be missed, and a steep bridge ramp reads low.
-    - Outside lidar areas mountain roads are stored too low, as staircases
-      and with flat stretches: Jebel Jais is 201 m low at the top (issue
-      997, [the known-climbs check](../map-platform/routing/known-climbs-20261202.md)).
-      In lidar areas that check found a median difference of 1.2% in
+    - Outside lidar areas mountain roads are stored too low at the top, as
+      staircases and with flat stretches: Jebel Jais is 201 m low at the
+      top (issue 997, [the known-climbs check](../map-platform/routing/known-climbs-20261202.md)).
+      The steps add rises and falls the road does not have, so both figures
+      read too high there. That check found the stored ascent a median 17%
+      above the published gain on 15 such climbs, and 148% above it through
+      Taroko Gorge. On 2026-12-02 the development service answered 871 m of
+      climb and 241 m of descent for 14.0 km up Jebel Hafeet, a road
+      published at 774 m of gain and 23 m of descent over its 11.4 km. In
+      lidar areas that check found a median difference of 1.2% in
       foot-to-top climb.
     - The graph of 2026-12-01 holds 126 public-road ways with a false step
       at a pit or beside a crossing in the terrain model (see
