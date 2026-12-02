@@ -165,6 +165,43 @@ as the third source of the list after 3DEP and MRDEM-30.
     most on the TF-28 and 10% on Calle Chindia, and its terrain scan lists
     no false step at the slot (see the
     [runbook](refresh-runbook.md#planet-build-of-2026-12-01)).
+  - A second defect is in the list since 2026-12-02: two posts of tile
+    N38W001 in the middle of Xaló (Jalón), Alicante, at 38.7414° N
+    0.0106° W and 38.7408° N 0.0097° W. They stand at 104 m and 137 m in
+    ground at 184 to 187 m, and three posts beside the first are 4 to 7 m
+    low. Aerial imagery shows terraced houses and streets on all five.
+    Copernicus reads 189 to 191 m there, SRTM 189 to 194 m and the Spanish
+    IGN's 5 m terrain model 184 to 186 m; at the other posts around, that
+    model and the tile agree within 3 m. The planet build of 2026-12-01
+    stores 28% up and 32% down on Carrer Sant Joaquim, 28% on Carrer Nou
+    and 36% on Carrer del Canonge Pere Mauri. On the tile as filled the
+    five posts read 184 to 186 m, and the three streets 2% at most over
+    30 m, against 193%, 58% and 64%. No sample routes over them and no
+    build has read the boxes yet.
+  - Five more ways that build stores at 40% or more were checked the same
+    way on 2026-12-02. None is a defect of the tiles, and no box was added:
+    - Route de Galamus (D 7, 56%) is a ledge in the wall of the Agly's
+      gorge. IGN's RGE ALTI reads the road at 374 to 390 m and the river
+      at 318 m, 20 m west of it; the posts beside the road lie in the
+      gorge.
+    - Via Re (SS337, 56%) lies in Italy, outside the area, about 100 m
+      from the Swiss border, which follows the Melezzo's gorge there.
+      Sonny's own tile reads the road at 575 to 581 m and Copernicus at 579
+      to 584 m. The hybrid reads 519 to 536 m: opened Copernicus with the
+      blend from the area's edge in the gorge.
+    - The C-13 (48%) crosses the Camarasa dam and enters a tunnel in the
+      cliff at its end. Sonny, Copernicus and SRTM read the same step
+      there: 67%, 65% and 76% over 30 m.
+    - Carretera a Ciudad Real (44%) runs on a causeway between two flooded
+      quarry pits at Urda, which OpenStreetMap maps with their cliffs. The
+      Spanish IGN's 5 m model has both, within 6 m of the tile at every pit
+      post: a level surface at 730 m in one, 45 m under the road, and one
+      at 677 m in the other. It is a quarry, not the partly blended pit the
+      holes above took it for.
+    - Giebelstraße (40%) follows the rim of the Eisenbreche, the Ostrach's
+      gorge above Hinterstein, one or two posts wide and 44 to 68 m under
+      Copernicus in the tile. The Bavarian survey's relief of its own
+      terrain model shows the gorge and the road on its rim.
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a

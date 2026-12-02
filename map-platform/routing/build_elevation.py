@@ -161,6 +161,12 @@ SONNY_DEFECTS = {
     # around it, and within 5 m of the rows beyond the boxes. The x7 planet build of 2026-11-30 stored 68% on the
     # TF-28, 60% on Camino la Fuente and Calle Chindia there.
     (-17, 28): ((3261, 3274, 1257, 1264), (3275, 3288, 1259, 1265)),
+    # Xaló (Jalón), Alicante: two single posts in the middle of the town, row 931 column 3562 at 104 m (38.7414 N,
+    # 0.0106 W) and row 933 column 3565 at 137 m, in ground at 184 to 187 m, with three posts beside the first 4 to
+    # 7 m low. Terraced houses and streets stand on all five. Copernicus reads 189 to 191 m there, SRTM 189 to
+    # 194 m and the Spanish IGN's 5 m terrain model 184 to 186 m. The x8 planet build of 2026-12-01 stored 28% up
+    # and 32% down on Carrer Sant Joaquim, 28% on Carrer Nou and 36% on Carrer del Canonge Pere Mauri.
+    (-1, 38): ((928, 932, 3561, 3564), (932, 934, 3564, 3566)),
 }
 # fill_from_around works on blocks of FILL_BLOCK posts with FILL_FRAME posts around them. A hole with its margin
 # is at most 2 * (SONNY_HOLE_RADIUS + SONNY_HOLE_MARGIN) - 1 posts wide, so the frame holds it and its rim.
