@@ -200,6 +200,10 @@ builder's page lists
    the chain: `gcloud compute instances get-serial-port-output --start=N`
    lists each `bicino-planet-*` unit as it starts, finishes or fails (see
    [Planet build of 2026-11-30](refresh-history.md#planet-build-of-2026-11-30)).
+   `builder/watch_serial.py --job JOB` follows it to the end and keeps
+   running when the session that started it ends; start it detached as
+   [Watch the serial console, without SSH](builder/README.md#watch-the-serial-console-without-ssh)
+   shows, right after the chain starts.
 7. When the chain is complete, pull the result, the logs and the evidence to
    the VPS. The archives stay on the builder until one is approved:
 
