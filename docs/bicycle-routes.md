@@ -157,7 +157,9 @@ no `elevationAttribution`. `/healthz` reports
 - **Mountain** accepts any surface the graph allows bicycles on and prefers
   paths and tracks to roads.
 - Ferries are never used. `use_hills` acts only on graphs graded with
-  elevation, and no production graph is graded yet, so it does nothing.
+  elevation. Development and production serve one now, and
+  [Everyday's hill setting](#everydays-hill-setting) shows what Everyday's
+  0.25 does on it. It took several attempts.
   A planet graph graded from the production-approved Copernicus DEM (GLO-30,
   with GLO-90 where GLO-30 has no cell) was built on 2026-11-24 and not
   shipped. The DEM is a surface model: it measures the tops of buildings and
@@ -233,6 +235,107 @@ Re-run it against any private Valhalla origin:
 tools/dev-env --map-backend python map-platform/routing/probe_profiles.py \
   --origin http://127.0.0.1:8002
 ```
+
+### Everyday's hill setting
+
+Everyday's `use_hills` 0.25 was chosen while no graph had elevation. It was
+reviewed on 2026-12-02 on the graded planet graph of 2026-12-01
+(`060311aa…`, which development and production serve) and kept.
+
+**What was run.** Development's Valhalla answered the backend's exact
+Everyday `/route` body with only `use_hills` changed (0, 0.1, 0.2, 0.25, 0.3,
+0.4, 0.5, 0.75 and 1), and the Road body as it is:
+
+- 49 hand-picked legs: 30 in San Francisco, Lisbon, Wellington, Hong Kong
+  Island, Pittsburgh, Seattle, Stuttgart and Zurich, which are graded from
+  lidar; 10 in Medellín, Bogotá, Rio de Janeiro, São Paulo and Tokyo, graded
+  from Copernicus opened at 400 m; and 9 flat controls in Amsterdam, Buenos
+  Aires and Dubai;
+- 595 random legs of 2–8 km: 40 in each of those 13 hilly cities and 25 in
+  each flat one. Both ends are drawn uniformly in a box over the city, with
+  a fixed seed, 1.5–5.5 km apart.
+
+**What was measured.** Everything comes from the graph's own stored heights,
+read every 10 m along the route with `elevation_interval` on the same
+request (it changed the shape of none of the 637 hand-picked routes):
+
+- **climb** is the ascent along that profile, counting a rise once it is 3 m
+  above the lowest point since;
+- **the steepest 100 m** is the largest rise over any 100 m of it;
+- **metres at 10%+** are the 10 m steps whose surrounding 50 m rise at 10% or
+  more.
+
+Length × `weighted_grade` summed over the edges of `/trace_attributes` is not
+a measure of climb: it gave about two thirds of the profile's. Edges of 60 m
+and longer store a weighted grade 10–20% under their own profile's grade, in
+steps of 1.67 points.
+
+The 320 random legs in the eight lidar cities, against `use_hills` 1.0:
+
+| `use_hills` | Length | Climb | Metres at 10%+ | Legs with 100 m at 10%+ | Legs on another route |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.0 | 1,492.5 km | 26,761 m | 60,190 m | 185 | – |
+| 0.75 | +1.3% | −3.1% | −24% | 158 | 99 |
+| 0.5 | +2.0% | −4.5% | −31% | 141 | 143 |
+| 0.4 | +2.3% | −5.0% | −32% | 139 | 155 |
+| 0.3 | +2.5% | −5.7% | −33% | 136 | 164 |
+| **0.25** | +2.6% | −6.3% | −34% | 132 | 168 |
+| 0.2 | +2.8% | −6.2% | −35% | 129 | 170 |
+| 0.1 | +3.1% | −6.6% | −37% | 125 | 176 |
+| 0 | +3.6% | −7.3% | −42% | 121 | 184 |
+| Road | +1.4% | −4.0% | −30% | 145 | 209 |
+
+A change of route "pays" below when the route that avoids hills harder has
+10 m less climb, a steepest 100 m at least 2 points gentler or 50 m fewer at
+10%+, and is worse on none of the three by that much.
+
+- **Most of the avoidance is done by 0.5.** Going from 1.0 to 0.5 removes
+  18,650 of the 20,590 m at 10%+ that 0.25 removes. Below 0.5 each step buys
+  a little for a little, and there is no knee near 0.25.
+- **0.25 against 0.5, Road's value.** 50 of the 320 legs change. Together
+  they are 9.5 km longer, climb 476 m less and have 1,940 m fewer at 10%+.
+  That is 20 m of detour for each metre of climb saved, against 25 m between
+  1.0 and 0.5. 24 changes pay, 21 change none of the three by that much, 4
+  make one worse and 1 is 21% longer for nothing. 10 legs are more than 10%
+  longer than at 0.5, and 9 of them pay.
+- **0.25 against 0.** 44 legs change. Together they are 14.2 km longer
+  (+0.9% of all legs), climb 286 m less and have 4,760 m fewer at 10%+, half
+  of that in Hong Kong: 50 m of detour for each metre of climb saved. 21
+  changes pay.
+- **Walls remain at every value.** At 0.25, 132 of the 320 legs have 100 m at
+  10% or more. `use_hills` 0 brings 11 of them under 10%.
+- **Opened Copernicus has less to gain.** Over the 200 random legs there,
+  0.25 has the length of 1.0, 4.5% less climb and 13% fewer metres at 10%+,
+  on 46 changed legs. 0.5 does as well. From 0.25 to 0.1, 8 legs change: 2
+  pay, 2 are longer for nothing and 1 is worse.
+- **Flat routes do not get longer.** 8 of the 9 hand-picked flat legs keep
+  one route at every value; Dubai's Downtown Boulevard leg takes another
+  route of the same length at 0.1 and below. Of the 75 random flat legs, 3
+  differ between 0.25 and 1.0 and none is longer.
+- **Everyday against Road.** In the lidar cities Everyday is 1.2% longer than
+  Road, climbs 2.4% less and has 5.9% fewer metres at 10%+. The two take
+  different routes on 178 of the 320 legs, and still on 171 when Everyday is
+  given Road's 0.5: road use, bike type and surfaces decide which streets,
+  and the hill setting accounts for 1,940 m of the 2,480 m gap at 10%+.
+- **Two legs where 0.25 is the wrong side of a step.**
+  - Lisbon, Baixa to Estrela, the leg that prompted this review: at 0.25 the
+    route is 3.51 km with 112 m of climb and 14.1% over its steepest 100 m.
+    At 0.5 it is 2.57 km, 91 m and 13.8%; at 0.2 and below it follows the
+    ridge by Príncipe Real, 3.71 km, 98 m and 10.7%.
+  - San Francisco, 16th and Valencia to Haight and Ashbury: at 0.2 and below
+    the route is the Wiggle, 3.98 km with at most 6.5% over 100 m. From 0.25
+    to 0.75 it stays on Haight Street, 3.35 km and 11.7%.
+  - Across the survey, 0.2 instead of 0.25 changes 12 of the 520 hilly legs:
+    4 pay, 2 are better on one measure and worse on another, and 1 is worse.
+    That is too few to tell the two values apart.
+
+**Why 0.25 stays.** Flat routes do not get longer, the length it adds over
+0.5 mostly pays, and going lower costs more detour for each metre saved and
+does little on opened Copernicus. Nothing here separates 0.2, 0.25 and 0.3.
+0.1 or 0 would remove more steep metres in lidar cities for about 1% more
+length, which is a choice about the profile and not something these numbers
+settle. The per-city tables of the hand-picked legs are in the pull request
+that added this section.
 
 ### Push-the-bike stretches
 
