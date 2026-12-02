@@ -9,6 +9,54 @@ nonisolated enum DiagnosticsAcquisitionEvidencePolicy {
     static let maximumBytes = 64 * 1024 * 1024
 }
 
+/// A non-nil omission count identifies an oversized snapshot filtered to its capture.
+nonisolated struct DiagnosticsAppSnapshot: Sendable {
+    var chunks: [String: Data] = [:]
+    var omittedCaptureChunks: Int? = nil
+
+    /// An aggregate export can span several captures from one sealed source file.
+    /// Reassemble their original records in process-sequence order. Each collection
+    /// keeps its own receipt and independently verifiable projection in the archive.
+    static func merge(_ incoming: Data, at path: String, into chunks: inout [String: Data]) throws {
+        guard let existing = chunks[path], existing != incoming else {
+            chunks[path] = incoming
+            return
+        }
+        var records: [UInt64: Data] = [:]
+        var tail: Data?
+        for data in [existing, incoming] {
+            for line in data.split(separator: 10, omittingEmptySubsequences: true) {
+                if let event = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+                   let sequence = event["sequence"] as? UInt64 {
+                    let end = line.endIndex < data.endIndex ? line.endIndex + 1 : line.endIndex
+                    let original = data[line.startIndex..<end]
+                    guard records[sequence].map({ $0 == original }) ?? true else {
+                        throw DiagnosticsAcquisitionStore.Failure.inventoryChanged
+                    }
+                    records[sequence] = original
+                } else {
+                    guard line.endIndex == data.endIndex, data.last != 10,
+                          tail.map({ $0 == line }) ?? true else {
+                        throw DiagnosticsAcquisitionStore.Failure.inventoryChanged
+                    }
+                    tail = line
+                }
+            }
+        }
+        var merged = Data()
+        for sequence in records.keys.sorted() {
+            guard merged.isEmpty || merged.last == 10 else { throw DiagnosticsAcquisitionStore.Failure.inventoryChanged }
+            merged.append(records[sequence]!)
+        }
+        if let tail {
+            guard merged.isEmpty || merged.last == 10 else { throw DiagnosticsAcquisitionStore.Failure.inventoryChanged }
+            merged.append(tail)
+        }
+        guard merged.count <= 256 * 1024 else { throw DiagnosticsAcquisitionStore.Failure.invalidManifest }
+        chunks[path] = merged
+    }
+}
+
 /// One failure vocabulary for journal receipts, UI and privacy-safe events,
 /// including admission errors raised before a network transfer starts.
 nonisolated enum DiagnosticsAcquisitionFailureReporting {
@@ -117,6 +165,7 @@ nonisolated struct DiagnosticsAcquisitionManifest: Codable, Equatable, Sendable 
     // Absent in old receipts. These are original-capture bytes, never events
     // recorded later and relabelled to satisfy an older request.
     var appEvidence: [DiagnosticsAppChunkReceipt]? = nil
+    var appSnapshotOmittedChunks: Int? = nil
     // Presentation metadata belongs to the local collection. Portable v2
     // readers require the existing closed receipt shape.
     var firmwareStorage: DiagnosticsFirmwareStorage? = nil
@@ -203,7 +252,8 @@ actor DiagnosticsAcquisitionStore {
                 throw Failure.invalidManifest
             }
         }
-        guard (manifest.appEvidence?.count ?? 0) <= 256,
+        guard manifest.appSnapshotOmittedChunks.map({ $0 >= 0 && manifest.appEvidence != nil }) ?? true,
+              (manifest.appEvidence?.count ?? 0) <= 256,
               Set((manifest.appEvidence ?? []).map(\.path)).count == (manifest.appEvidence?.count ?? 0) else {
             throw Failure.invalidManifest
         }
@@ -435,7 +485,7 @@ actor DiagnosticsAcquisitionStore {
 
     /// Copy immutable, already-recorded iOS chunks into the same bounded cache
     /// as firmware evidence before allowing the collection to use the network.
-    func retainAppEvidence(_ id: UUID, chunks: [String: Data]) throws {
+    func retainAppEvidence(_ id: UUID, chunks: [String: Data], omittedCaptureChunks: Int? = nil) throws {
         var value = try load(id)
         guard value.appEvidence == nil else { return }
         guard chunks.count <= 256, chunks.values.reduce(0, { $0 + $1.count }) <= DiagnosticsAcquisitionEvidencePolicy.maximumAppBytes,
@@ -455,7 +505,7 @@ actor DiagnosticsAcquisitionStore {
                     // A previous process may have crashed mid-record. Preserve
                     // its exact bounded tail; export still reports degraded
                     // coverage. Only complete events establish source identity.
-                    guard index == lines.count - 1, data.last != 10 else { throw Failure.invalidManifest }
+                    guard omittedCaptureChunks == nil, index == lines.count - 1, data.last != 10 else { throw Failure.invalidManifest }
                     continue
                 }
                 guard event["source"] as? String == "ios",
@@ -464,6 +514,8 @@ actor DiagnosticsAcquisitionStore {
                 }
                 if (event["captureId"] as? String)?.lowercased() == capture.uuidString.lowercased() {
                     matchesCapture = true
+                } else if omittedCaptureChunks != nil {
+                    throw Failure.inventoryChanged
                 }
             }
             guard matchesCapture else { throw Failure.inventoryChanged }
@@ -483,6 +535,7 @@ actor DiagnosticsAcquisitionStore {
             try handle.synchronize()
             try handle.close()
         }
+        value.appSnapshotOmittedChunks = omittedCaptureChunks
         value.appEvidence = receipts.sorted { $0.path < $1.path }
         value.updatedAt = Date()
         try save(value)
@@ -560,6 +613,7 @@ actor DiagnosticsAcquisitionStore {
         if acquisitionID != nil && entries.isEmpty { throw Failure.notFound }
         var chunks: [String: Data] = [:]
         var appChunks: [String: Data] = [:]
+        var wholeChunks = Set<String>()
         var bytes = 0
         for value in entries {
             for receipt in value.appEvidence ?? [] {
@@ -571,13 +625,19 @@ actor DiagnosticsAcquisitionStore {
                 guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == receipt.sha256 else {
                     throw Failure.invalidManifest
                 }
-                if let existing = appChunks[receipt.path] {
-                    guard existing == data else { throw Failure.inventoryChanged }
-                } else {
-                    bytes += data.count
-                    guard bytes <= maximumEvidenceBytes else { throw Failure.storageFull }
-                    appChunks[receipt.path] = data
+                let previousSize = appChunks[receipt.path]?.count ?? 0
+                let existing = appChunks[receipt.path]
+                try DiagnosticsAppSnapshot.merge(data, at: receipt.path, into: &appChunks)
+                let merged = appChunks[receipt.path]
+                // A whole-file receipt must still verify against the aggregate
+                // archive, including any original bytes from a crashed writer.
+                if wholeChunks.contains(receipt.path), merged != existing { throw Failure.inventoryChanged }
+                if value.appSnapshotOmittedChunks == nil {
+                    guard merged == data else { throw Failure.inventoryChanged }
+                    wholeChunks.insert(receipt.path)
                 }
+                bytes += (merged?.count ?? 0) - previousSize
+                guard bytes <= maximumEvidenceBytes else { throw Failure.storageFull }
             }
             for receipt in value.expected where value.verified.contains(receipt.key) {
                 guard let data = try cached(device: value.deviceDigest, receipt: receipt) else {
@@ -629,7 +689,7 @@ nonisolated enum DiagnosticsPostRideJournal {
     /// journal is not writable, so completeness is unknown.
     @MainActor
     static func enqueue(_ requests: [Request], store: DiagnosticsAcquisitionStore,
-                        appEvidence: ((UUID) async throws -> [String: Data])?) async throws
+                        appEvidence: ((UUID) async throws -> DiagnosticsAppSnapshot)?) async throws
         -> (queued: Int, failures: [Failure]) {
         var queued = 0
         var failures: [Failure] = []
@@ -640,8 +700,9 @@ nonisolated enum DiagnosticsPostRideJournal {
                     captureID: request.captureID, id: request.id, origin: .postRide)
                 savedRequestID = request.id
                 if let appEvidence {
-                    let chunks = try await appEvidence(request.captureID)
-                    try await store.retainAppEvidence(request.id, chunks: chunks)
+                    let snapshot = try await appEvidence(request.captureID)
+                    try await store.retainAppEvidence(request.id, chunks: snapshot.chunks,
+                                                      omittedCaptureChunks: snapshot.omittedCaptureChunks)
                 }
                 queued += 1
             } catch {

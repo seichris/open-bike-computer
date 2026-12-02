@@ -256,7 +256,15 @@ byte pruning cannot remove these acquisition bytes. Admission evicts the oldest
 completed or cancelled jobs when either the job limit or the evidence byte/file
 limit requires space. Only cache files no remaining job references are removed;
 the current acquisition and all incomplete jobs are protected. App snapshots
-are admitted as a whole; all outstanding immutable firmware inventories are
+normally preserve complete source chunks. When matching chunks exceed 32 MiB or
+256 files, the collector copies complete JSONL records for the ride capture,
+preserving their original sequences and bytes. If those records still exceed
+the limit, it keeps the newest whole filtered chunks. The acquisition receipt
+reports the number of source chunks omitted wholly or in part in `appSnapshotOmittedChunks`.
+A clipped final record with unknown capture identity counts as a partial omission,
+and zero means all matching records fit without a clipped tail. Process sequence gaps can
+include records belonging to other captures. Board collection proceeds with
+its usual authenticated inventory. All outstanding immutable firmware inventories are
 reserved before body download. A supported cutoff can contain 32 MiB firmware
 plus 32 MiB app evidence. Verified acquisition bodies are not duplicated into
 the ordinary phone recorder's capture/age/byte retention pool.

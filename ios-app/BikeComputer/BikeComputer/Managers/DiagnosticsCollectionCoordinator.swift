@@ -135,7 +135,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
             await preceding?.value
             guard let self else { return }
             defer { if rideJournalGeneration == generation { rideJournalTask = nil } }
-            var appEvidence: ((UUID) async throws -> [String: Data])?
+            var appEvidence: ((UUID) async throws -> DiagnosticsAppSnapshot)?
             if let recorder {
                 appEvidence = { try await recorder.appEvidenceSnapshot(captureID: $0) }
             }
@@ -267,8 +267,9 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                 acquisitionID = id
                 failurePhase = "app_evidence"
                 if manifest?.appEvidence == nil, let capture = manifest?.captureID {
-                    let chunks = try await recorder.appEvidenceSnapshot(captureID: capture)
-                    try await store.retainAppEvidence(id, chunks: chunks)
+                    let snapshot = try await recorder.appEvidenceSnapshot(captureID: capture)
+                    try await store.retainAppEvidence(id, chunks: snapshot.chunks,
+                                                      omittedCaptureChunks: snapshot.omittedCaptureChunks)
                     manifest = try await store.load(id)
                 }
                 try Task.checkCancellation()
@@ -327,14 +328,15 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
             throw DiagnosticsAcquisitionStore.Failure.invalidManifest
         }
         let evidenceURL: URL
+        let acquisitions: [DiagnosticsAcquisitionManifest]
         if snapshot.manifests.isEmpty {
+            acquisitions = []
             evidenceURL = try await recorder.exportBundleAsync()
         } else {
-            evidenceURL = try await recorder.exportAcquisitionBundleAsync(manifests: snapshot.manifests,
+            (evidenceURL, acquisitions) = try await recorder.exportAcquisitionBundleAsync(manifests: snapshot.manifests,
                 deviceChunks: snapshot.chunks, appChunks: snapshot.appChunks)
         }
         defer { try? FileManager.default.removeItem(at: evidenceURL) }
-        let acquisitions = snapshot.manifests
         let output = FileManager.default.temporaryDirectory
             .appendingPathComponent("bicino-diagnostics-\(UUID().uuidString).zip")
         return try await Task.detached(priority: .utility) {
