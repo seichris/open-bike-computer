@@ -31,6 +31,7 @@ serves now and the sources of the next build.
 | 2026-11-30 | [Planet build of 2026-11-30](#planet-build-of-2026-11-30), with the unshipped build of 2026-11-28, then [development](#development-since-2026-11-30) and [production](#production-since-2026-11-30) |
 | 2026-12-01 | [Planet build of 2026-12-01](#planet-build-of-2026-12-01), then [development](#development-since-2026-12-01) and [production](#production-since-2026-12-01) |
 | 2026-12-01 | [GSI against opened Copernicus alone](#gsi-against-opened-copernicus-alone) |
+| 2026-12-02 | [Every gate city as a sample](#every-gate-city-as-a-sample) |
 
 ## Build times and sizes before the unattended chain
 
@@ -2934,3 +2935,77 @@ the next refresh (see [When to refresh](refresh-runbook.md#when-to-refresh)).
 
 The scripts and every run's gate report, terrain scan and stored grades are
 in the sessions' notes folder on Chris's Mac under `road-steps-20261201/`.
+
+### Every gate city as a sample
+
+On 2026-12-02 the last four planet-only cities of the gate, Copenhagen,
+Paris, London and Munich, got Geofabrik extracts, and every city cut from a
+part of its country got the country's relation (`adminRelations`), so the
+whole gate can be run from laptop samples. Each city was one run of
+`builder/rehearse.sh --city CITY --radius 400 --terrain` with the six
+sources of the next build, from the extracts of 2026-12-01. GSI's tiles have
+no data in Europe, so the posts are those of the five sources that graded
+x8, the graph that serves (`060311aa…`, planet-261116). The planet rows are
+x8's gate report.
+
+| City | Extract (SHA-256 prefix) | Relation added | Sample: routes, median, longest, median 6%+ share | x8 | Routes as x8's | Run |
+|---|---|---|---|---|---|---|
+| Copenhagen | `europe/denmark` (`ec6b7bb8d6eb`) | none, the whole country | 4, 0.0%, +0.0%, 0% | 4, 0.0%, +0.0%, 0% | all 4 | 42 min |
+| Paris | `europe/france/ile-de-france` (`c1a6711ff324`) | France r2202162 | 4, +0.0%, +0.0%, 0% | 4, +0.0%, +0.0%, 0% | all 4 | 12 min |
+| London | `europe/united-kingdom/england/greater-london` (`f9b77c638400`) | United Kingdom r62149 | 4, 0.0%, 0.0%, 0% | 4, 0.0%, 0.0%, 0% | all 4 | 11 min |
+| Munich | `europe/germany/bayern/oberbayern` (`1df36c9dfe42`) | Germany r51477 | 2, 0.0%, 0.0%, 0% | 2, 0.0%, 0.0%, 0% | both | 10 min |
+| Amsterdam | `europe/netherlands/noord-holland` (`01c405f3aff3`) | Netherlands r2323309 | 10, 0.0%, +0.2%, 0% | 10, 0.0%, +0.2%, 0% | graded all, the Amstel leg to its new end; ungraded within 1 m | 7 min |
+| Berlin | `europe/germany/berlin` (`83908799bd9f`) | Germany r51477 | 8, 0.0%, **0.0%**, 0% | 8, 0.0%, **+0.3%**, 0% | graded all; three ungraded 13 to 29 m longer | 16 min |
+| Berlin, map of 2026-11-16 | rewound from `berlin-261101` (`6f997c73a445`) | Germany r51477 | 8, 0.0%, +0.3%, 0% | 8, 0.0%, +0.3%, 0% | all 8, to the metre | 8 min |
+| Stuttgart | `europe/germany/baden-wuerttemberg` | Germany r51477 | not run: the disk filled | 2, -1.3%, 0.0%, 31% | – | – |
+
+- **Every sample that ran has x8's verdict, and all but Berlin's have
+  its numbers.** Copenhagen, Paris, London and Munich give every route to
+  the metre. Stuttgart's run was stopped during its download when other
+  sessions filled the Mac's disk; it gets the same relation as Berlin and
+  Munich, whose samples match.
+- **Relations.** Each was checked on the OpenStreetMap API: its name and
+  `admin_level` 2. The Netherlands' is the kingdom, r2323309; r47796 is the
+  European part at `admin_level` 3.
+- **Berlin's difference is the map's date.** Its graded routes are x8's,
+  but three ungraded routes are 13 to 29 m longer, so the longest change
+  reads 0.0% where x8 has +0.3%: Tempelhof to Prenzlauer Berg by Road is
+  10.059 km ungraded in the sample and 10.030 km on the planet. Between the
+  planet's snapshot and the extract, 1,943 of the 104,618 road ways around
+  those routes changed. Built again from the map as it was at
+  2026-11-16T00:00Z, the sample gives x8's row and all eight routes to the
+  metre. Geofabrik keeps no extract of that day, so the map was rewound:
+  the extract of 2026-11-01 with Geofabrik's daily changes up to the one
+  after the snapshot (`osmium apply-changes -H`), cut at the snapshot
+  (`osmium time-filter`), with the 27 nodes its ways named and it lacked
+  restored from their history on the OpenStreetMap API. The chain cannot
+  take a rewound extract yet; the run used a scratch copy of the download
+  stage.
+- **Amsterdam's Amstel leg ended on a push.** The chain had stopped before
+  the gate in Amsterdam since 2026-11-27, because the smoke probe from
+  Sloterdijk to the Amstel failed on both graphs. x8 fails it too: it ends
+  that leg with a 135 m push over Julianaplein in front of the station,
+  with the default costing and with the gate's Road and Everyday requests,
+  and the route service refuses a push of more than 100 m. The planet's
+  smoke probes are a fixed list, and the gate routes a leg without
+  checking its pushes, so no planet run had caught it. Its
+  destination moved 90 m east, from 52.3466, 4.9177 to the Julianaplein
+  cycleway at 52.3469, 4.9190, which x8 reaches by bicycle alone: 9.367 km
+  by Road and 9.248 km Everyday. The sample's graded routes there are
+  9.366 and 9.248 km. Amsterdam's row equals x8's with the moved end, and
+  its other four legs keep x8's graded routes; the next planet gate
+  measures the new end.
+- **A cut state is harmless with the country.** Greater London cuts
+  England, Scotland, Wales and Northern Ireland, Upper Bavaria cuts
+  Bavaria and the other German states, Noord-Holland the other provinces. Valhalla warns that
+  each lacks members and drops its polygon, keeps the country's, and the
+  routes are the planet's. A test now requires the country's relation of
+  every extract below a country that Geofabrik splits into regions.
+- **Disk.** Each run needs 1 to 2 GB below its root, besides the
+  map-platform and Valhalla images (2.9 GB). The Mac is shared: other
+  sessions' builds took its free space from 13 GB to 2 GB within an hour,
+  and a guard stopped two runs at 2.5 GB.
+
+The runs' result files, logs and gate reports, x8's gate report, the
+route-by-route comparison and the rewind script are in the sessions' notes
+folder on Chris's Mac under `gate-city-samples-20261202/`.

@@ -466,12 +466,14 @@ city at one opening radius and run the gate on it in one command, use
 [builder/rehearse.sh](builder/README.md#rehearse-on-a-city-sample); the steps
 below do the same by hand and also take other elevation sources.
 
-Cities marked `planetOnly` have never been built as samples and run only
-against planet services: Copenhagen, Paris, London and Munich, with one or
-two legs each of the 2026-11-24 planet check. With New York, Dubai,
-Stuttgart and Tokyo, which do build as samples (Tokyo from the Kanto
-extract, to try GSI's tiles), the file holds all 27 legs of
-that check. All cities together are the release gate for a graded planet:
+Every city builds as a sample since 2026-12-02, so the whole gate can be run
+on a laptop (see
+[Every gate city as a sample](refresh-history.md#every-gate-city-as-a-sample)).
+Copenhagen, Paris, London and Munich, with one or two legs each of the
+2026-11-24 planet check, were the last; with New York, Dubai, Stuttgart and
+Tokyo the file holds all 27 legs of that check. A city added without an
+`extract` is marked `planetOnly` and runs only against planet services.
+All cities together are the release gate for a graded planet:
 serve the graded and the ungraded planet from the same snapshot and run every
 city in one report, with no `--city`.
 
@@ -507,9 +509,10 @@ missed are the two the samples miss (see
 before building a planet with a new elevation method.
 
 1. Download the city's Geofabrik extract, which `elevation-probes.json` names
-   as `extract`, and record its SHA-256. It holds the whole city and its
-   state or province boundary: Valhalla keeps only country and state
-   polygons, so a cut state such as NorCal gives an empty admin database.
+   as `extract`, and record its SHA-256. It holds the whole city. Valhalla
+   keeps only whole country and state polygons, so an extract that cuts its
+   state, such as NorCal, gives an empty admin database unless the
+   country's relation is merged in (below).
    [prepare_sample.py](prepare_sample.py) cuts the city's box with complete
    ways into `roads.osm.pbf` and takes the boundaries of the whole extract
    as `admin.osm.pbf`. Two things an extract cuts are fetched from the
@@ -520,8 +523,15 @@ before building a planet with a new elevation method.
      names them one at a time: `Illinois (122586) is missing way member
      814758098`.
    - `adminRelations`: the country's relation, complete, where the extract
-     is a part of the country (see step 3). The United States is r148838,
-     China r270056 and Brazil r59470.
+     is a part of the country (see step 3). The relation is the country's
+     `admin_level` 2 boundary: the United States r148838, Canada r1428125,
+     Brazil r59470, China r270056, Japan r382313, France r2202162, Germany
+     r51477, the Netherlands r2323309, the United Kingdom r62149 and Spain
+     r1311341. A test requires it of every extract below one of these
+     countries. With the country merged in, an extract may cut its state or
+     province, as Greater London cuts England and Upper Bavaria cuts
+     Bavaria: Valhalla warns that the state lacks members, drops its
+     polygon, and the routes are the planet's.
 
    `sample.json` records what was cut and `elevationBounds`, the
    whole-degree bounds for step 2.

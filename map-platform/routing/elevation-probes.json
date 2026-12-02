@@ -16,11 +16,12 @@
     "terrain": "flat",
     "bbox": [4.75, 52.30, 4.99, 52.45],
     "extract": "europe/netherlands/noord-holland",
+    "adminRelations": [2323309],
     "legs": [
       {"name": "Centraal to Vondelpark", "origin": [52.3791, 4.9003], "destination": [52.3580, 4.8686]},
       {"name": "Westerpark to Oost", "origin": [52.3863, 4.8756], "destination": [52.3600, 4.9270]},
       {"name": "Noord to Zuid", "origin": [52.3990, 4.9180], "destination": [52.3380, 4.8720]},
-      {"name": "Sloterdijk to Amstel", "origin": [52.3889, 4.8380], "destination": [52.3466, 4.9177]},
+      {"name": "Sloterdijk to Amstel", "origin": [52.3889, 4.8380], "destination": [52.3469, 4.9190]},
       {"name": "Olympic Stadium through the Amsterdamse Bos", "origin": [52.3434, 4.8540], "destination": [52.3120, 4.8290]}
     ]
   },
@@ -43,6 +44,7 @@
     "terrain": "flat",
     "bbox": [13.20, 52.42, 13.55, 52.60],
     "extract": "europe/germany/berlin",
+    "adminRelations": [51477],
     "legs": [
       {"name": "Alexanderplatz to Kreuzberg", "origin": [52.5219, 13.4132], "destination": [52.4980, 13.4030]},
       {"name": "Mitte to Charlottenburg", "origin": [52.5200, 13.3880], "destination": [52.5050, 13.3040]},
@@ -102,8 +104,8 @@
   {
     "city": "Copenhagen",
     "terrain": "flat",
-    "planetOnly": true,
     "bbox": [12.45, 55.62, 12.68, 55.75],
+    "extract": "europe/denmark",
     "legs": [
       {"name": "Norreport to Christianshavn", "origin": [55.6833, 12.5717], "destination": [55.6727, 12.5939]},
       {"name": "Frederiksberg to Osterbro", "origin": [55.6786, 12.5320], "destination": [55.7060, 12.5780]}
@@ -112,8 +114,9 @@
   {
     "city": "Paris",
     "terrain": "flat",
-    "planetOnly": true,
     "bbox": [2.22, 48.80, 2.47, 48.92],
+    "extract": "europe/france/ile-de-france",
+    "adminRelations": [2202162],
     "legs": [
       {"name": "Louvre to Bastille", "origin": [48.8606, 2.3376], "destination": [48.8532, 2.3691]},
       {"name": "Montparnasse to Gare du Nord", "origin": [48.8422, 2.3205], "destination": [48.8809, 2.3553]}
@@ -122,8 +125,9 @@
   {
     "city": "London",
     "terrain": "flat",
-    "planetOnly": true,
     "bbox": [-0.25, 51.45, 0.00, 51.60],
+    "extract": "europe/united-kingdom/england/greater-london",
+    "adminRelations": [62149],
     "legs": [
       {"name": "Kings Cross to Southbank", "origin": [51.5308, -0.1238], "destination": [51.5055, -0.1160]},
       {"name": "Hackney to Shoreditch", "origin": [51.5450, -0.0553], "destination": [51.5260, -0.0780]}
@@ -132,8 +136,9 @@
   {
     "city": "Munich",
     "terrain": "flat",
-    "planetOnly": true,
     "bbox": [11.45, 48.08, 11.70, 48.22],
+    "extract": "europe/germany/bayern/oberbayern",
+    "adminRelations": [51477],
     "legs": [
       {"name": "Marienplatz to Schwabing", "origin": [48.1374, 11.5755], "destination": [48.1630, 11.5860]}
     ]
@@ -177,6 +182,7 @@
     "terrain": "hilly",
     "bbox": [9.08, 48.70, 9.28, 48.85],
     "extract": "europe/germany/baden-wuerttemberg",
+    "adminRelations": [51477],
     "legs": [
       {"name": "Hauptbahnhof to Degerloch", "origin": [48.7840, 9.1820], "destination": [48.7488, 9.1700]}
     ]
