@@ -4,7 +4,9 @@ Create a Route builds a multi-stop route one leg at a time. For bicycle legs
 the app offers four Valhalla bicycle profiles (road, gravel, everyday,
 mountain); each leg is one request to this endpoint carrying exactly two
 coordinates, the leg's origin and destination. A request may also ask for up
-to two alternative routes and a surface breakdown of each route. The points
+to two alternative routes and a surface breakdown of each route. On a graph
+graded with elevation every route also carries its ascent and descent, read
+from the heights the graph stores along it. The points
 are forwarded to Bicino's internal Valhalla service with the ``bicycle``
 costing and the profile's costing options; the response is a bicycle route
 whose maneuvers are all ``travel_mode == "bicycle"``, except short pedestrian push stretches of at most
@@ -124,10 +126,13 @@ DEFAULT_MAXIMUM_CONCURRENT = 2
 # A pedestrian maneuver up to this length is pushing the bike (walkways and
 # path connectors); a longer one makes the leg no_bicycle_route. Detours keep 0.
 DEFAULT_MAXIMUM_PUSH_METERS = 100
+# Extra Valhalla JSON allowed per straight-line kilometre of the longest leg
+# when answers carry height profiles (see route_size_limits).
+HEIGHT_PROFILE_BYTES_PER_KILOMETRE = 6 * 1024
 _LOGGER = logging.getLogger(__name__)
 
 
-def route_size_limits(maximum_separation_meters: float) -> RouteSizeLimits:
+def route_size_limits(maximum_separation_meters: float, *, height_profile: bool = False) -> RouteSizeLimits:
     """Answer-size caps that grow with the longest leg the service accepts.
 
     Measured 2026-11-24 on UAE, Oman, Saudi and Argentina legs of 60-218 km:
@@ -136,11 +141,22 @@ def route_size_limits(maximum_separation_meters: float) -> RouteSizeLimits:
     separation. The per-straight-line-kilometre budgets below leave roughly a
     five- to tenfold margin and never fall below the detour caps. A route that
     still exceeds them is ``request_too_long``.
+
+    ``height_profile`` adds room for the heights a graded graph's answers
+    carry, so asking for them never turns away an answer that fitted without
+    them. Measured 2026-12-02 on the planet graph of 2026-12-01, on legs of
+    3-160 km with alternatives: 0.5-0.6 KiB of JSON per route kilometre. Three
+    routes of 1.5 times the separation make that 2.7 KiB per straight-line
+    kilometre; ``HEIGHT_PROFILE_BYTES_PER_KILOMETRE`` allows about twice as
+    much.
     """
 
     kilometres = maximum_separation_meters / 1000
+    upstream_bytes = max(DEFAULT_SIZE_LIMITS.upstream_bytes, int(kilometres * 10 * 1024))
+    if height_profile:
+        upstream_bytes += int(kilometres * HEIGHT_PROFILE_BYTES_PER_KILOMETRE)
     return RouteSizeLimits(
-        upstream_bytes=max(DEFAULT_SIZE_LIMITS.upstream_bytes, int(kilometres * 10 * 1024)),
+        upstream_bytes=upstream_bytes,
         shape_points=max(DEFAULT_SIZE_LIMITS.shape_points, int(kilometres * 300)),
         maneuvers=max(DEFAULT_SIZE_LIMITS.maneuvers, int(kilometres * 20)),
     )
@@ -215,13 +231,19 @@ def parse_request(payload: Any, *, maximum_separation_meters: float) -> BicycleR
     )
 
 
-def upstream_body(request: BicycleRouteRequest, *, alternates: int | None = None) -> bytes:
+def upstream_body(
+    request: BicycleRouteRequest,
+    *,
+    alternates: int | None = None,
+    height_profile: bool = False,
+) -> bytes:
     return bicycle_route_body(
         break_location(request.origin),
         request.destination,
         PROFILES[request.profile],
         request.locale,
         alternates=request.alternatives if alternates is None else alternates,
+        height_profile=height_profile,
     )
 
 
@@ -238,6 +260,9 @@ class BicycleRouteService:
         elevation_credits: Sequence[str] = (),
     ):
         route_url = upstream_route_url(upstream_url) if upstream_url else None
+        # Only a graph graded with elevation stores heights worth reading, and
+        # a deployment says it serves one by naming the graph's sources.
+        self._reads_climb = bool(elevation_credits)
         self._router = (
             ValhallaBicycleRouter(
                 route_url,
@@ -245,7 +270,7 @@ class BicycleRouteService:
                 timeout_seconds=timeout_seconds,
                 logger=_LOGGER,
                 log_label="bicycle route",
-                size_limits=route_size_limits(maximum_separation_meters),
+                size_limits=route_size_limits(maximum_separation_meters, height_profile=self._reads_climb),
                 maximum_push_meters=maximum_push_meters,
             )
             if route_url is not None
@@ -315,10 +340,15 @@ class BicycleRouteService:
     def _route(self, request: BicycleRouteRequest) -> dict[str, Any]:
         assert self._router is not None
         try:
-            outcome = self._router.route(upstream_body(request))
+            outcome = self._router.route(upstream_body(request, height_profile=self._reads_climb))
             if outcome.route is None and outcome.response_too_large and request.alternatives:
                 # Alternatives made the answer too big; the route alone may fit.
                 _LOGGER.info("bicycle route retry without alternatives reason=response-too-large")
+                outcome = self._router.route(upstream_body(request, alternates=0, height_profile=self._reads_climb))
+            if outcome.route is None and outcome.response_too_large and self._reads_climb:
+                # The heights never cost the rider the route: it is served
+                # without its climb when it only fits without them.
+                _LOGGER.info("bicycle route retry without height profile reason=response-too-large")
                 outcome = self._router.route(upstream_body(request, alternates=0))
         except ValhallaUnavailableError as exc:
             raise BicycleRouteUnavailableError(exc.reason) from None
@@ -328,8 +358,10 @@ class BicycleRouteService:
         answered = []
         deadline = time.monotonic() + SURFACE_BUDGET_SECONDS
         looking_up_surfaces = request.surfaces
-        for route, shape in zip(routes, outcome.shapes):
+        for route, shape, climb in zip(routes, outcome.shapes, outcome.climbs):
             item = {**route, "profile": request.profile}
+            if climb is not None:
+                item["ascentMeters"], item["descentMeters"] = climb
             remaining = deadline - time.monotonic()
             if looking_up_surfaces and remaining < MINIMUM_SURFACE_TIMEOUT_SECONDS:
                 _LOGGER.info("bicycle route surfaces skipped reason=budget")
@@ -351,11 +383,12 @@ class BicycleRouteService:
                     item["surfaces"] = breakdown
             answered.append(item)
         _LOGGER.info(
-            "bicycle route outcome=ready profile=%s maneuvers=%d alternatives=%d surfaces=%d",
+            "bicycle route outcome=ready profile=%s maneuvers=%d alternatives=%d surfaces=%d climbs=%d",
             request.profile,
             len(answered[0]["maneuvers"]),
             len(answered) - 1,
             sum(1 for item in answered if "surfaces" in item),
+            sum(1 for item in answered if "ascentMeters" in item),
         )
         body: dict[str, Any] = {"schema": RESPONSE_SCHEMA, "status": "ready", "route": answered[0], "reason": None}
         if request.alternatives:

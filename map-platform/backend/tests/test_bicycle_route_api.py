@@ -21,7 +21,7 @@ from map_platform.bicycle_route_service import (
     parse_request,
     route_size_limits,
 )
-from map_platform.valhalla_bicycle import RouteSizeLimits, matched_length_tolerance_meters
+from map_platform.valhalla_bicycle import RouteSizeLimits, matched_length_tolerance_meters, profile_climb
 from map_platform.installations import InstallationCredentialStore
 from map_platform.route_elevation_providers import ElevationProviderError, ProviderHTTPResponse
 from map_platform.topography_notices import routing_graph_elevation_credits
@@ -32,6 +32,10 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "bicycle_detour"
 # Recorded with Valhalla 3.9.2 (valhalla-scripted@sha256:b523b803…) from the
 # verified GCC States graph; see test_bicycle_detour_api.
 DUBAI_ROUTE = (FIXTURES / "valhalla-dubai-bicycle-route.json").read_bytes()
+# The stored heights of Lisbon's Cais do Sodre to Graca leg (Everyday, 2.752 km),
+# recorded on 2026-12-02 from the planet graph of 2026-12-01 with
+# elevation_interval 10. The review in docs/bicycle-routes.md gives it 118 m.
+LISBON_PROFILE = json.loads((FIXTURES / "valhalla-lisbon-height-profile.json").read_text())
 NO_PATH = (FIXTURES / "valhalla-no-path.json").read_bytes()
 NO_EDGES = (FIXTURES / "valhalla-no-edges.json").read_bytes()
 EXPECTED_COSTING = {
@@ -73,6 +77,27 @@ def with_alternates(*trips) -> bytes:
     return json.dumps(answer).encode()
 
 
+def with_heights(trip: dict, heights, interval=10.0) -> dict:
+    """A copy of a Valhalla trip with a height profile, as elevation_interval returns it."""
+
+    trip = json.loads(json.dumps(trip))
+    trip["legs"][0]["elevation_interval"] = interval
+    trip["legs"][0]["elevation"] = heights
+    return trip
+
+
+def ramp(start: float, end: float, samples: int) -> list[float]:
+    """``samples`` heights rising or falling evenly from ``start`` to ``end``."""
+
+    return [start + (end - start) * index / (samples - 1) for index in range(samples)]
+
+
+# DUBAI_ROUTE is 3,194 m, so its profile at 10 m has 321 heights.
+DUBAI_SAMPLES = 321
+# Up 60 m, then down 40 m.
+DUBAI_HILL = ramp(0.0, 60.0, 161) + ramp(60.0, 20.0, 161)[1:]
+
+
 class RoutingTransport:
     """Fake internal Valhalla service."""
 
@@ -90,6 +115,9 @@ class RoutingTransport:
         self.snap_failure: str | None = None
         # Answer for route requests that ask for alternates, when set.
         self.body_with_alternates: bytes | None = None
+        # Answer for route requests that ask for heights (elevation_interval)
+        # and no alternates, when set.
+        self.body_with_heights: bytes | None = None
 
     def request(self, *, method, url, headers, body, timeout_seconds, maximum_body_bytes):
         decoded = json.loads(body)
@@ -107,6 +135,9 @@ class RoutingTransport:
         if self.body_with_alternates is not None and decoded.get("alternates"):
             return ProviderHTTPResponse(self.status, {"content-type": "application/json"},
                                         self.body_with_alternates, url)
+        if self.body_with_heights is not None and "elevation_interval" in decoded:
+            return ProviderHTTPResponse(self.status, {"content-type": "application/json"},
+                                        self.body_with_heights, url)
         return ProviderHTTPResponse(self.status, {"content-type": "application/json"}, self.body, url)
 
 
@@ -247,6 +278,8 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
         ])
         self.assertEqual(upstream["body"]["language"], "en-AE")
         self.assertEqual(upstream["body"]["directions_type"], "instructions")
+        # A graph without elevation is not asked for heights.
+        self.assertNotIn("elevation_interval", upstream["body"])
         # Only outcome codes and the profile reach the logs.
         joined = "\n".join(logs.output)
         self.assertIn("bicycle route outcome=ready profile=gravel", joined)
@@ -854,6 +887,208 @@ class GradedGraphTests(BicycleRouteAPITests):
         body = self.post(route_payload()).json()
         self.assertEqual(body["status"], "unavailable")
         self.assertNotIn("elevationAttribution", body)
+
+
+class ClimbTests(BicycleRouteAPITests):
+    """On a graded graph every route carries the climb of its stored height profile."""
+
+    environment_overrides = GradedGraphTests.environment_overrides
+
+    def route_requests(self):
+        return [(r["body"].get("alternates"), r["body"].get("elevation_interval"))
+                for r in self.transport.requests if r["url"].endswith("/route")]
+
+    def test_each_route_carries_the_climb_of_its_own_height_profile(self):
+        trip = json.loads(DUBAI_ROUTE)["trip"]
+        answer = {"trip": with_heights(trip, DUBAI_HILL), "alternates": [
+            {"trip": with_heights(trip, [5.0] * DUBAI_SAMPLES)},
+            {"trip": with_heights(trip, ramp(40.0, 10.0, DUBAI_SAMPLES))},
+        ]}
+        self.transport.body = json.dumps(answer).encode()
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            response = self.post(route_payload(alternatives=2, surfaces=True))
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        route = body["route"]
+        self.assertEqual(set(route), {"provider", "travelMode", "distanceMeters", "durationSeconds", "pointsE6",
+                                      "maneuvers", "profile", "ascentMeters", "descentMeters", "surfaces"})
+        # 40 m down in steps of 0.25 m: 13 drops of 3 m count, the last metre does not.
+        self.assertEqual((route["ascentMeters"], route["descentMeters"]), (60.0, 39.0))
+        flat, downhill = body["alternatives"]
+        self.assertEqual((flat["ascentMeters"], flat["descentMeters"]), (0.0, 0.0))
+        self.assertEqual((downhill["ascentMeters"], downhill["descentMeters"]), (0.0, 30.0))
+        # The heights come with the route: one /route request, then the surface lookups.
+        self.assertEqual(self.route_requests(), [(2, 10)])
+        self.assertEqual(len(self.transport.requests), 4)
+        self.assertEqual(self.transport.requests[0]["timeout"], 15)
+        joined = "\n".join(logs.output)
+        self.assertIn("alternatives=2 surfaces=3 climbs=3", joined)
+        # The heights themselves stay on the server.
+        for item in (route, flat, downhill):
+            self.assertNotIn("elevation", item)
+        self.assertLess(len(response.content), 40_000)
+
+    def test_a_route_without_a_usable_height_profile_is_served_without_its_climb(self):
+        trip = json.loads(DUBAI_ROUTE)["trip"]
+        level = [5.0] * DUBAI_SAMPLES
+        cases = {
+            "no profile": (trip, None),
+            "not a list": (with_heights(trip, "5.0"), "invalid-profile"),
+            "one height": (with_heights(trip, [5.0]), "invalid-profile"),
+            "half the route": (with_heights(trip, level[:160]), "profile-length-mismatch"),
+            "twice the route": (with_heights(trip, level * 2), "profile-length-mismatch"),
+            "another interval": (with_heights(trip, level, interval=30.0), "profile-length-mismatch"),
+            "no interval": (with_heights(trip, level, interval=None), "invalid-profile-interval"),
+            "zero interval": (with_heights(trip, level, interval=0), "invalid-profile-interval"),
+            "no-data height": (with_heights(trip, level[:-1] + [-32768.0]), "invalid-profile-height"),
+            "too high": (with_heights(trip, [9000.5] + level[1:]), "invalid-profile-height"),
+            "null height": (with_heights(trip, level[:100] + [None] + level[101:]), "invalid-profile-height"),
+            "true height": (with_heights(trip, level[:100] + [True] + level[101:]), "invalid-profile-height"),
+            "text height": (with_heights(trip, level[:100] + ["5"] + level[101:]), "invalid-profile-height"),
+        }
+        for name, (main, reason) in cases.items():
+            with self.subTest(name=name):
+                # The alternative's own profile is fine and still counts.
+                self.transport.body = json.dumps({
+                    "trip": main, "alternates": [{"trip": with_heights(trip, DUBAI_HILL)}],
+                }).encode()
+                with self.assertLogs("map_platform", level="INFO") as logs:
+                    body = self.post(route_payload(alternatives=1)).json()
+                self.assertEqual(body["status"], "ready", body)
+                self.assertNotIn("ascentMeters", body["route"])
+                self.assertNotIn("descentMeters", body["route"])
+                self.assertEqual(body["route"]["distanceMeters"], 3194.0)
+                self.assertEqual(body["alternatives"][0]["ascentMeters"], 60.0)
+                joined = "\n".join(logs.output)
+                self.assertIn("climbs=1", joined)
+                if reason:
+                    self.assertIn(f"bicycle route climb unavailable reason={reason}", joined)
+                else:
+                    self.assertNotIn("climb unavailable", joined)
+        # NaN is not JSON, but Python reads it; it is no height either.
+        self.transport.body = json.dumps({"trip": with_heights(trip, level[:-1] + [float("nan")])}).encode()
+        self.assertNotIn("ascentMeters", self.post(route_payload()).json()["route"])
+
+    def test_heights_too_big_to_read_never_cost_the_route(self):
+        trip = json.loads(DUBAI_ROUTE)["trip"]
+        with_profile = json.dumps({"trip": with_heights(trip, DUBAI_HILL)}).encode()
+        too_big = b" " * (4 * 1024 * 1024)
+
+        # Alternatives go first, as before; the route alone keeps its climb.
+        self.transport.body_with_alternates = too_big
+        self.transport.body_with_heights = with_profile
+        body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["alternatives"]), ("ready", []))
+        self.assertEqual(body["route"]["ascentMeters"], 60.0)
+        self.assertEqual(self.route_requests(), [(2, 10), (None, 10)])
+
+        # A route that only fits without its heights is served without its climb.
+        self.transport.requests.clear()
+        self.transport.body_with_heights = too_big
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["alternatives"]), ("ready", []))
+        self.assertNotIn("ascentMeters", body["route"])
+        self.assertEqual(self.route_requests(), [(2, 10), (None, 10), (None, None)])
+        joined = "\n".join(logs.output)
+        self.assertIn("retry without alternatives reason=response-too-large", joined)
+        self.assertIn("retry without height profile reason=response-too-large", joined)
+
+        self.transport.requests.clear()
+        body = self.post(route_payload()).json()
+        self.assertEqual(body["status"], "ready")
+        self.assertNotIn("ascentMeters", body["route"])
+        self.assertEqual(self.route_requests(), [(None, 10), (None, None)])
+
+        # A route too big even without them is still terminal.
+        self.transport.requests.clear()
+        self.transport.body = too_big
+        body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["reason"]), ("unavailable", "request_too_long"))
+        self.assertEqual(self.route_requests(), [(2, 10), (None, 10), (None, None)])
+
+    def test_other_failures_are_not_asked_again_without_heights(self):
+        self.transport.status = 400
+        self.transport.body = NO_PATH
+        body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["reason"]), ("unavailable", "no_bicycle_route"))
+        self.assertEqual(self.route_requests(), [(2, 10)])
+        self.transport.requests.clear()
+        self.transport.failure = "provider-timeout"
+        self.assertEqual(self.post(route_payload()).status_code, 503)
+        self.assertEqual(self.route_requests(), [(None, 10)])
+
+    def test_the_size_cap_leaves_room_for_the_heights(self):
+        plain = route_size_limits(150_000)
+        graded = route_size_limits(150_000, height_profile=True)
+        self.assertEqual(graded.upstream_bytes, plain.upstream_bytes + 150 * 6 * 1024)
+        self.assertEqual((graded.shape_points, graded.maneuvers), (plain.shape_points, plain.maneuvers))
+        # An answer over the plain cap and within the graded one is read.
+        trip = json.loads(DUBAI_ROUTE)["trip"]
+        answer = json.dumps({"trip": with_heights(trip, DUBAI_HILL)}).encode()
+        self.transport.body = answer + b" " * (plain.upstream_bytes + 1 - len(answer))
+        body = self.post(route_payload()).json()
+        self.assertEqual(body["route"]["ascentMeters"], 60.0)
+        self.assertEqual(self.route_requests(), [(None, 10)])
+
+    def test_detours_are_not_asked_for_heights(self):
+        detour = self.post(detour_payload(), path="/v1/bicycle-detours").json()
+        self.assertEqual(detour["status"], "ready")
+        self.assertNotIn("ascentMeters", detour["route"])
+        self.assertNotIn("elevation_interval", self.transport.requests[-1]["body"])
+
+
+class ClimbRuleTests(unittest.TestCase):
+    """A rise counts once it is 3 m above the lowest point since (docs/bicycle-routes.md)."""
+
+    @staticmethod
+    def climb(heights):
+        return profile_climb(heights, 10.0, (len(heights) - 1) * 10.0)
+
+    def test_the_recorded_lisbon_profile_gives_the_reviews_climb(self):
+        climb = profile_climb(
+            LISBON_PROFILE["elevation"],
+            LISBON_PROFILE["elevation_interval"],
+            LISBON_PROFILE["lengthKilometres"] * 1000,
+        )
+        self.assertEqual(climb, (117.8, 38.1))
+        # Every rise between neighbouring heights adds up to 125 m, and
+        # 79 m separate the two ends.
+        heights = LISBON_PROFILE["elevation"]
+        self.assertEqual(round(sum(max(b - a, 0) for a, b in zip(heights, heights[1:]))), 125)
+        self.assertEqual(round(heights[-1] - heights[0]), 79)
+
+    def test_ripple_under_three_metres_is_not_climb(self):
+        self.assertEqual(self.climb([10.0, 12.0, 10.0, 12.9, 10.0, 12.0]), (0.0, 0.0))
+        self.assertEqual(self.climb([10.0, 10.0]), (0.0, 0.0))
+
+    def test_a_rise_counts_from_the_lowest_point_once_it_is_three_metres(self):
+        # 10 -> 13 counts 3 m; the next 2 m back up from 12 does not.
+        self.assertEqual(self.climb([10.0, 12.0, 13.0, 12.0, 14.0]), (3.0, 0.0))
+        # A dip below the start counts once it is climbed out of.
+        self.assertEqual(self.climb([10.0, 8.0, 11.5]), (3.5, 0.0))
+        # Up and over a hill.
+        self.assertEqual(self.climb([0.0, 5.0, 10.0, 5.0, 0.0]), (10.0, 10.0))
+        # Whole numbers are heights too.
+        self.assertEqual(self.climb([0, 4, 1, 6]), (9.0, 3.0))
+
+    def test_a_steady_slope_counts_in_three_metre_steps(self):
+        # 1 m per sample: 10 m up counts 9 m, the last metre is below the step.
+        self.assertEqual(self.climb(ramp(0.0, 10.0, 11)), (9.0, 0.0))
+        self.assertEqual(self.climb(ramp(10.0, 0.0, 11)), (0.0, 9.0))
+
+    def test_the_last_sample_may_close_a_shorter_step(self):
+        level = [5.0] * 11
+        for length in (91.0, 100.0, 130.0, 61.0):
+            self.assertEqual(profile_climb(level, 10.0, length), (0.0, 0.0), length)
+        for length in (59.0, 131.0):
+            with self.subTest(length=length), self.assertRaisesRegex(ValueError, "profile-length-mismatch"):
+                profile_climb(level, 10.0, length)
+        # One percent of a long route is more than 30 m.
+        long = [5.0] * 10_001
+        self.assertEqual(profile_climb(long, 10.0, 100_900.0), (0.0, 0.0))
+        with self.assertRaisesRegex(ValueError, "profile-length-mismatch"):
+            profile_climb(long, 10.0, 101_100.0)
 
 
 class ServiceTests(unittest.TestCase):
