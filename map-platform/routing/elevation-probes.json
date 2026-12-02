@@ -21,7 +21,7 @@
       {"name": "Centraal to Vondelpark", "origin": [52.3791, 4.9003], "destination": [52.3580, 4.8686]},
       {"name": "Westerpark to Oost", "origin": [52.3863, 4.8756], "destination": [52.3600, 4.9270]},
       {"name": "Noord to Zuid", "origin": [52.3990, 4.9180], "destination": [52.3380, 4.8720]},
-      {"name": "Sloterdijk to Amstel", "origin": [52.3889, 4.8380], "destination": [52.3466, 4.9177]},
+      {"name": "Sloterdijk to Amstel", "origin": [52.3889, 4.8380], "destination": [52.3469, 4.9190]},
       {"name": "Olympic Stadium through the Amsterdamse Bos", "origin": [52.3434, 4.8540], "destination": [52.3120, 4.8290]}
     ]
   },
