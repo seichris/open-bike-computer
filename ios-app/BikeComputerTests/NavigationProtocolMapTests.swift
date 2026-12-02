@@ -12248,6 +12248,27 @@ extension NavigationProtocolTests {
                 revision: 20, error: "", selectedSessionID: "", maps: Array(nineMaps[offset..<min(offset + 4, 9)]),
                 offset: offset, total: 9)
         }
+        let malformedBounds: [(offset: Int, total: Int?)] = [
+            (Int.min, 9), (-4, 9), (Int.max, 9), (8, 9), (4, nil)
+        ]
+        for (offset, total) in malformedBounds {
+            var malformedPage = sdPage(4)
+            malformedPage.offset = offset
+            malformedPage.total = total
+
+            // A malformed page must never index either partial slots or a completed snapshot.
+            for cachedOffsets in [[0], [0, 4, 8]] {
+                pages = DeviceMapLibraryPages()
+                for cachedOffset in cachedOffsets { _ = pages.ingest(sdPage(cachedOffset)) }
+                let rejected = pages.ingest(malformedPage)
+                assert(rejected.library == nil && rejected.nextOffset == nil,
+                       "reject invalid inventory bounds before indexing with offset \(offset)")
+                assertEqual(pages.ingest(sdPage(8)).nextOffset, 0, "malformed input clears the cached snapshot")
+                _ = pages.ingest(sdPage(0))
+                assertEqual(pages.ingest(sdPage(4)).library?.maps, nineMaps,
+                            "fresh valid pages rebuild the inventory after rejection")
+            }
+        }
         for offsets in [[0, 4, 4, 0, 8], [8, 0, 0, 4], [4, 8, 4, 0]] {
             pages = DeviceMapLibraryPages()
             var received = Set<Int>()
