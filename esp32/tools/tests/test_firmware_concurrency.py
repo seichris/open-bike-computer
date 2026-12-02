@@ -351,7 +351,7 @@ int main() { Storage store; assert(store.mountMutex!=nullptr && creations==1); }
 
     def binary_allocation_case(self, fault):
         reader = section("lib/maps/src/maps.cpp",
-                         "Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize)",
+                         "Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize)",
                          "/**\n * @brief Build spatial grid index")
         fixture = Path(__file__).with_name("map_read_allocation_harness.cpp").read_text()
         self.run_cpp("#define REAL_BINARY_READER 1\n" +

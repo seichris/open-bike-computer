@@ -1,5 +1,4 @@
 #pragma once
-#include <algorithm>
 #include "mapBlockFormat.hpp"
 #include "mapBuildingBlock.hpp"
 #include "mapByteOrder.hpp"
@@ -21,32 +20,19 @@ struct Block {
   }
 };
 
-inline bool decode(const uint8_t *data, size_t size, Block &output,
+inline bool decode(const map_block_format::ValidatedBlock &block, Block &output,
                    bool (*cancelled)() = nullptr) {
   output = {};
-  if (!data || size < 4) return false;
-  map_block_format::StreamValidator validator("block.fmb");
-  for (size_t offset = 0; offset < size; offset += 1024) {
-    if ((cancelled && cancelled()) || !validator.feed(data + offset, std::min(size - offset, size_t(1024)))) return false;
-  }
-  if (!validator.finish()) return false;
-  if (data[3] < 5) return true;
-  // All offsets/counts below have passed the allocation-free streaming walk.
+  if (cancelled && cancelled()) return false;
+  const auto section = block.section(map_block_format::SectionType::Contours);
+  if (section.length == 0) return true;
+  const uint8_t *data = block.data();
   const auto u16 = [&](size_t offset) { return map_byte_order::readLe16(data + offset); };
   const auto u32 = [&](size_t offset) {
     return uint32_t(u16(offset)) | (uint32_t(u16(offset + 2)) << 16);
   };
   const auto s16 = [&](size_t offset) { return static_cast<int16_t>(u16(offset)); };
-  size_t offset = 4;
-  for (size_t kind = 0; kind < 2; ++kind) {
-    const uint16_t count = u16(offset); offset += 2;
-    for (uint16_t index = 0; index < count; ++index) {
-      if (cancelled && cancelled()) return false;
-      offset += kind == 0 ? 12 : 13;
-      const uint16_t points = u16(offset); offset += 2 + size_t(points) * 4;
-    }
-  }
-  offset = u32(offset + 8 + 4 * 16 + 4);
+  size_t offset = section.offset;
   Block result;
   result.minorIntervalM = u16(offset + 2); result.indexIntervalM = u16(offset + 4);
   const uint16_t count = u16(offset + 6);
@@ -69,5 +55,14 @@ inline bool decode(const uint8_t *data, size_t size, Block &output,
   }
   output = std::move(result);
   return true;
+}
+
+inline bool decode(const uint8_t *data, size_t size, Block &output,
+                   bool (*cancelled)() = nullptr) {
+  const auto block = map_block_format::ValidatedBlock::parse(data, size, cancelled);
+  if (block)
+    return decode(*block, output, cancelled);
+  output = {};
+  return false;
 }
 } // namespace map_contour_block

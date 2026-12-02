@@ -1728,17 +1728,15 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
  * @brief High performance binary map block reader
  * Supports both v1 (legacy) and v2 (with typeId) formats
  */
-Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
+Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize) {
   const uint32_t parseStartMs = MAPIO_TIME_MS();
+  const auto *bytes = reinterpret_cast<const uint8_t *>(file);
   bool validationInterrupted = false;
-  if (!validateMapBlockCooperatively(
-          "block.fmb", reinterpret_cast<const uint8_t *>(file), fileSize,
-          validationInterrupted)) {
-    if (validationInterrupted) {
-      Maps::isMapFound = false;
-      return new MapBlock();
-    }
-    ESP_LOGE(TAG, "Invalid or unsupported binary map block");
+  const auto block = map_block_format::ValidatedBlock::parse(
+      bytes, fileSize, shouldCancelMapRenderWork, &validationInterrupted);
+  if (!block) {
+    if (!validationInterrupted)
+      ESP_LOGE(TAG, "Invalid or unsupported binary map block");
     Maps::isMapFound = false;
     return new MapBlock();
   }
@@ -1749,8 +1747,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     MapBlock *mblock = blockOwner.get();
     size_t offset = 0;
 
-    // Get version from 4th byte
-    uint8_t version = (uint8_t)file[3];
+    const uint8_t version = block->version();
     bool hasTypeId = (version >= 2);
     mblock->formatVersion = version;
     ESP_LOGI(TAG, "Map file version: %d (typeId: %s)", version,
@@ -1758,7 +1755,6 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     offset += 4;
 
   // Polygons
-  const auto *bytes = reinterpret_cast<const uint8_t *>(file);
   uint16_t polyCount = map_byte_order::readLe16(bytes + offset);
   offset += 2;
   mblock->polygons.reserve(polyCount);
@@ -1772,12 +1768,12 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     Polygon poly;
     poly.color = map_byte_order::readLe16(bytes + offset);
     offset += 2;
-    poly.maxZoom = *(uint8_t *)(file + offset);
+    poly.maxZoom = bytes[offset];
     offset += 1;
 
     // V2: Read typeId after maxZoom
     if (hasTypeId) {
-      poly.typeId = *(uint8_t *)(file + offset);
+      poly.typeId = bytes[offset];
       offset += 1;
     } else {
       poly.typeId = 0; // Unknown for legacy maps
@@ -1795,7 +1791,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
     offset += 2;
     poly.points.resize(pointCount);
-    memcpy(poly.points.data(), file + offset, pointCount * 4);
+    memcpy(poly.points.data(), bytes + offset, pointCount * 4);
     offset += pointCount * 4;
     mblock->polygons.push_back(poly);
   }
@@ -1814,14 +1810,14 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     Polyline line;
     line.color = map_byte_order::readLe16(bytes + offset);
     offset += 2;
-    line.width = *(uint8_t *)(file + offset);
+    line.width = bytes[offset];
     offset += 1;
-    line.maxZoom = *(uint8_t *)(file + offset);
+    line.maxZoom = bytes[offset];
     offset += 1;
 
     // V2: Read typeId after maxZoom
     if (hasTypeId) {
-      line.typeId = *(uint8_t *)(file + offset);
+      line.typeId = bytes[offset];
       offset += 1;
     } else {
       line.typeId = 0; // Unknown for legacy maps
@@ -1839,34 +1835,29 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
     uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
     offset += 2;
     line.points.resize(pointCount);
-    memcpy(line.points.data(), file + offset, pointCount * 4);
+    memcpy(line.points.data(), bytes + offset, pointCount * 4);
     offset += pointCount * 4;
     mblock->polylines.push_back(line);
   }
 
   if (version >= 3) {
     std::string labelError;
-    if (!map_label_block::decode(
-            reinterpret_cast<const uint8_t *>(file), fileSize, lineCount,
-            mblock->labelData, &labelError)) {
+    if (!map_label_block::decode(*block, lineCount, mblock->labelData, &labelError)) {
       ESP_LOGE(TAG, "Could not decode FMB v3 labels: %s", labelError.c_str());
       Maps::isMapFound = false;
       blockOwner.reset();
       return new MapBlock();
     }
   }
-  if (version >= 5 && !map_contour_block::decode(
-          reinterpret_cast<const uint8_t *>(file), fileSize,
-          mblock->contourData, shouldCancelMapRenderWork)) {
+  if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
+                                                 shouldCancelMapRenderWork)) {
     Maps::isMapFound = false;
     blockOwner.reset();
     return new MapBlock();
   }
   if (version >= 4) {
     std::string buildingError;
-    if (!map_building_block::decode(
-            reinterpret_cast<const uint8_t *>(file), fileSize,
-            mblock->buildingData, &buildingError)) {
+    if (!map_building_block::decode(*block, mblock->buildingData, &buildingError)) {
       ESP_LOGE(TAG, "Could not decode FMB v4 buildings: %s",
                buildingError.c_str());
       Maps::isMapFound = false;
@@ -1876,8 +1867,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(char *file, size_t fileSize) {
   }
   if (version >= 6) {
     std::string poiError;
-    if (!map_poi_block::decode(reinterpret_cast<const uint8_t *>(file),
-                               fileSize, mblock->poiData, &poiError)) {
+    if (!map_poi_block::decode(*block, mblock->poiData, &poiError)) {
       ESP_LOGE(TAG, "Could not decode FMB v6 POIs: %s", poiError.c_str());
       Maps::isMapFound = false;
       blockOwner.reset();

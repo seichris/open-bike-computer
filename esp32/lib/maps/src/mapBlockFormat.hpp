@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include "mapContourFormat.hpp"
 
@@ -39,6 +40,43 @@ constexpr uint32_t kMaximumPois = 16384;
 // versions are accepted and every byte must belong to a complete record.
 bool validate(const uint8_t *data, size_t size);
 
+enum class SectionType : uint8_t {
+  Strings = 1,
+  ShapedRuns,
+  RoadLabels,
+  Buildings,
+  Contours,
+  Pois
+};
+
+struct Section {
+  uint32_t offset = 0;
+  uint32_t length = 0;
+};
+
+// Borrows one complete FMB buffer. Its owner must keep the bytes alive and
+// unchanged until every decoder using the view has returned.
+class ValidatedBlock {
+public:
+  static std::optional<ValidatedBlock> parse(const uint8_t *data, size_t size,
+                                             bool (*cancelled)() = nullptr,
+                                             bool *wasCancelled = nullptr);
+  const uint8_t *data() const { return data_; }
+  uint8_t version() const { return data_[3]; }
+  uint16_t polylineCount() const { return polylineCount_; }
+  // A zero length denotes a section absent in this format version.
+  Section section(SectionType type) const;
+
+private:
+  ValidatedBlock(const uint8_t *data, size_t directoryOffset,
+                 uint16_t polylineCount)
+      : data_(data), directoryOffset_(directoryOffset),
+        polylineCount_(polylineCount) {}
+  const uint8_t *data_;
+  size_t directoryOffset_;
+  uint16_t polylineCount_;
+};
+
 class StreamValidator {
 public:
   explicit StreamValidator(const std::string &path);
@@ -47,6 +85,7 @@ public:
   bool failed() const { return failed_; }
 
 private:
+  friend class ValidatedBlock;
   enum class Format { Invalid, Binary, Ascii };
   enum class BinaryState {
     Header,
