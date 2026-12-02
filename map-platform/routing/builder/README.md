@@ -27,6 +27,7 @@ guard here (see [Past failures](#past-failures-and-what-covers-them)).
 | `sampler.sh` | the builder | Scratch and memory use every 30 seconds, with their peaks. |
 | `authorize-export-key.sh` | the builder | Lets one SSH key read `export/` with rsync and nothing else. |
 | `builder_status.py` | the map VPS, or a laptop | Asks the builder for the chain's state. |
+| `watch_serial.py` | where `gcloud` is signed in | Follows the chain's units on the builder's serial console, without SSH, and keeps a log and a state file. |
 | `rehearse.sh`, `rehearse.py` | any machine with Docker | Runs the chain on one city sample, without systemd or a builder. |
 | [`elevation-cache-proposal.md`](elevation-cache-proposal.md) | | The elevation tiles kept in a bucket since 2026-11-26: what is kept, what it costs and why. |
 
@@ -459,6 +460,146 @@ running` and whatever SSH said, for example the link of a Tailscale
 re-authentication. `--wait` polls while the chain is running and stops at the
 first other answer, including exit 7. Run it again once the connection works.
 
+### Watch the serial console, without SSH
+
+`builder_status.py` reaches the builder by SSH, from a laptop through the
+VPS, and that path has stopped for hours while Tailscale waited for a
+sign-in. The builder's serial console needs none of it. It carries the
+journal, so it shows systemd start, finish or fail every `bicino-planet-*`
+unit, and `gcloud` reads it through the Compute Engine API.
+`watch_serial.py` follows the chain there, from where `gcloud` is signed
+in. On a Mac:
+
+```sh
+job=x8-261116
+dir="$HOME/Library/Application Support/OpenBikeComputer/planet-builds/$job"
+mkdir -p "$dir" && cp map-platform/routing/builder/watch_serial.py "$dir/"
+nohup caffeinate -i python3 "$dir/watch_serial.py" --job "$job" --max-hours 14 \
+  --log "$dir/watch.log" --state "$dir/state.json" >> "$dir/watch.out" 2>&1 &
+```
+
+`--job` names the VM as `provision.sh` does, `bicino-valhalla-JOB` in the
+same zone and project; `--instance`, `--zone` and `--project` name another.
+Every two minutes (`--interval`) it reads what the console has added and
+asks for the VM's status. Each poll and each unit that starts, finishes or
+fails is one line of the log. `--max-hours 14` leaves room: the 2026-12-01
+chain took 9 hours 20 minutes from its start to its result. It stops with:
+
+| Exit | Meaning |
+|---|---|
+| 0 | `bicino-planet-result` finished and no unit has failed. |
+| 5 | A unit failed. The log and the state file name it. |
+| 6 | The deadline passed first: `--deadline 2026-12-01T19:30:00Z`, or `--max-hours` after the watch first started. Without either it is 24 hours, the VM's own limit. |
+| 7 | Five reads in a row failed (`--max-failed-reads`). Each is in the log with what `gcloud` said. |
+| 8 | The VM does not exist any more, deleted or past its 24 hours, or it exists and no longer runs. |
+
+A read that fails is counted and never taken for progress, and a VM that is
+gone ends the watch at once instead of failing five reads.
+
+**Run it detached.** The script this replaces ran as the child of a desktop
+session and stopped with it, and the build went unwatched. So:
+
+- Start it with `nohup … &` as above, or as a `launchd` job as below. Do
+  not start it as a background task of an assistant session.
+- Run a copy beside its log. The file needs nothing but Python, and a
+  session's checkout can change or be removed during a build.
+- `caffeinate -i` keeps the Mac from idle sleep while the watcher runs. A
+  Mac that sleeps polls nothing; closing a laptop's lid still puts it to
+  sleep.
+- A watcher that stopped can be started again with the same command. It
+  reads on from the offset in its state file, keeps the units it has seen
+  and keeps its deadline. `--start 0` reads the console from its beginning
+  and forgets them, which a builder created again under the same name needs.
+- After a stage failed and was fixed, [start the chain again](#when-a-stage-fails)
+  and then the watcher, with the same command. `install-chain.sh --start`
+  forgets every failure and starts each unit that is not running again,
+  behind the units it follows, so the units that needed the failed stage
+  and the result unit start only hours later. The watcher knows the new
+  start from the console: a unit that had finished or failed starts again,
+  or a stage starts after the result unit has. From there the failures
+  before it no longer count, those units are `waiting` until they start,
+  and a unit that fails ends the watch again. A stage that starts for the
+  first time after another failed is the same run going on, and changes
+  nothing. Started before the chain is, the watcher ends with 5 again.
+
+A `launchd` job belongs to no terminal or session at all:
+
+```sh
+cat > "$dir/watch.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.bicino.planet-watch.$job</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/caffeinate</string><string>-i</string>
+    <string>$(command -v python3)</string><string>$dir/watch_serial.py</string>
+    <string>--job</string><string>$job</string><string>--max-hours</string><string>14</string>
+    <string>--log</string><string>$dir/watch.log</string><string>--state</string><string>$dir/state.json</string>
+  </array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>$PATH</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>$dir/watch.out</string>
+</dict></plist>
+EOF
+launchctl bootstrap "gui/$(id -u)" "$dir/watch.plist"
+```
+
+It runs once: `launchd` does not start it again when it exits. When the
+watch has ended, remove the job with
+`launchctl bootout "gui/$(id -u)/com.bicino.planet-watch.$job"`.
+
+**Read where it stands.** Anyone can, without the watcher's output:
+
+```sh
+python3 "$dir/watch_serial.py" --state "$dir/state.json" --show
+```
+
+For the console of the 2026-12-01 build as it stood at 10:55Z, it prints:
+
+```text
+bicino-valhalla-x8-261116: running. running bicino-planet-build-graded; 7 finished
+  console read 2026-12-01T10:54:58Z up to offset 485748, its last new output 2026-12-01T10:54:58Z; deadline 2026-12-01T20:16:45Z
+  bicino-planet-download          finished  2026-12-01T06:41:33Z, started 2026-12-01T06:16:40Z
+  bicino-planet-images            finished  2026-12-01T06:17:07Z, started 2026-12-01T06:16:40Z
+  …
+  bicino-planet-build-graded      running   since 2026-12-01T10:40:27Z
+  bicino-planet-qualify-ungraded  finished  2026-12-01T10:53:39Z, started 2026-12-01T10:53:33Z
+  watcher 4242 is polling every 120 s, the last time at 2026-12-01T10:54:58Z
+```
+
+It exits with the watch's own status once the watch has ended and with 3
+while a watcher is polling. When the file says `running` and no watcher
+holds it, or one holds it and has stopped writing, it prints `NOT WATCHED`
+or `NOT POLLING` and exits 7: the build is then not known to be running, so
+start the watcher again.
+
+`state.json` is rewritten in one step at every poll. It holds the `verdict`
+(`running`, `finished`, `failed`, `deadline`, `unreadable`, `vm-gone` or
+`vm-stopped`) with its `exitStatus` and a `summary`; the `offset` read up
+to; `lastReadAt`, the last read that worked, and `lastOutputAt`, the last
+that brought new output; `failedReads` and `lastReadError`; the `deadline`;
+and under `units` each unit's `state` (`running`, `finished`, `failed`, or
+`waiting` to start again) with `startedAt`, `finishedAt`, `failedAt` and
+`failure` in the journal's times. `run` counts the starts of the chain the
+watcher has seen, and `restartedAt` is the last of them. `gaps` lists bytes the
+console had dropped before they were read. Compute Engine keeps the last
+1 MB of a console; the 2026-12-01 build wrote 630 kB from boot to result.
+
+**Which to ask.** The watcher is what runs for the whole build and says when
+to look. It sees only what systemd says of the units:
+
+- A unit also finishes when its stage was skipped, and the watcher knows
+  nothing of `stale` or `blocked` stages, of the sampler's heartbeat or of
+  disk and memory.
+- Exit 0 says that the chain ran to its end. It does not say whether the
+  gate met its targets.
+- It ends at the first unit that fails, while stages that do not need that
+  unit may still be running.
+
+`builder_status.py` reads the stages' markers and the gate's verdict, so ask
+it whenever SSH works, and always before a result is used. When SSH does
+not work, the watcher is the one that still answers.
+
 ## When a stage fails
 
 1. Read the stage's line in the status and its log, `export/logs/STAGE.log`.
@@ -520,6 +661,7 @@ Run `setup.sh` again with the new settings and `--start`. It rewrites
 |---|---|
 | 2026-11-25: a laptop loop that waited for the builds threw away SSH's errors and read every empty reply as "still running". The VPS was asking for a Tailscale re-authentication. The builder sat idle for about 8 hours. | The builder runs every stage itself. `builder_status.py` exits 7 on anything but a well-formed answer. |
 | A desktop session restart dropped every watcher in the middle of a build. | Nothing on the builder depends on a session. The gate and the result follow the builds without one. |
+| 2026-11-30 and 2026-12-01: the script that watched the builder's serial console was written for each build, with the VM's name and the deadline in it, and ran as the child of a desktop session. It stopped when the session restarted, and the build went unwatched until someone noticed. | `watch_serial.py` takes the job and the deadline as arguments and [runs detached](#watch-the-serial-console-without-ssh). It keeps its place in a state file, a watcher started again reads on from there, and `--show` says when nobody is watching. |
 | 2026-11-26: 38 minutes after boot, Ubuntu's `apt-daily-upgrade` upgraded packages and `needrestart` restarted the build units. The scripts ran again from their first lines: one build failed on its existing directory, and the elevation run collided with its own container. | `setup.sh` masks the apt timers and services before it installs anything, and `install-chain.sh` refuses to start otherwise. `needrestart` only lists services. A finished stage is never run again, and a stage removes its leftover containers and unfinished build before it starts. |
 | 2026-11-25: `build_elevation.py` stopped when the third round of one run lost a worker to the 15-minute cell deadline, and waited for someone to run it again. | The elevation stage runs it up to four times. |
 | 2026-11-25: Docker took `build/planet-no-elevation/valhalla_tiles.tar` for a volume name and refused it. | Every path comes from `config.sh`, which rejects a relative scratch path. A test checks every mount. |
@@ -739,6 +881,21 @@ the rehearsal, in Ubuntu 24.04 containers. What only a real builder could show:
   on 2026-11-30 and 2026-12-01: 29 minutes.
 - **`builder_status.py` over real SSH**, through the VPS and with a Tailscale
   re-authentication pending. Tests fed it those replies.
+- **`watch_serial.py` beside a build that runs.** Its reading was checked
+  against what `gcloud` printed of the console of
+  `bicino-valhalla-x8-261116` on 2026-12-01, the whole chain from the
+  sampler to the result, and its answer for a VM that is gone against the
+  same VM the day after it was deleted. It has not followed a build while
+  it ran. No unit of the chain failed on that console, so the failure lines
+  in the tests are systemd's wording and not captured ones. A VM that is
+  stopped and not deleted, output the console dropped, and a console that
+  begins again under the same name ran against a stand-in `gcloud` only.
+  So did a chain that is started again after a failure: no console of one
+  has been captured, and the tests use the lines systemd is expected to
+  write for what `install-chain.sh --start` does.
+  The `nohup` start ran on a Mac against that stand-in and outlived the
+  shell that started it; the `launchd` job was not loaded, and neither was
+  tried across the restart of a desktop session.
 - **Restoring kept tiles on a builder.** Shown on 2026-11-27 by the first
   hybrid build, `bicino-valhalla-h400-261116`: created with
   `--cache-reader`, it read the bucket with the token from its metadata
