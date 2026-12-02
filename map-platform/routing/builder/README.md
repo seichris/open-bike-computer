@@ -77,12 +77,12 @@ ungraded planet, the graph production serves: `elevation`, `build-graded`,
 takes about 4 hours. Without `--terrain`, `crossings` and `terrain-scan` are
 skipped.
 
-`--terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020` grades with the hybrid: the terrain
+`--terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127` grades with the hybrid: the terrain
 sources of [elevation-sources.json](../elevation-sources.json) where they
 have data, the opened Copernicus tiles elsewhere (see
 [Build and release](../README.md#build-and-release)). A build uses every
-source of that list but those it holds back (`heldBack`, Japan's since
-2026-11-29), so `--terrain` names them all, in the list's order.
+source of that list but those it holds back (`heldBack`; none since
+2026-12-01), so `--terrain` names them all, in the list's order.
 `setup.sh` and every stage check that before they do anything, with the
 approval, the area and the catalog each source pins: a run that names
 others, fewer or another order never starts. The run then differs in three
@@ -126,7 +126,7 @@ ways:
   that the two differ in elevation alone. The gate stage first compares
   the tagging rules both manifests record and fails when they differ.
 - **The gate's source is named**
-  `usgs-3dep-13+nrcan-mrdem-30+sonny-dtm-europe-1s-v25+linz-nz-lidar-1m-dem+cedd-hk-lidar-dtm-2020-over-opened-400`.
+  `usgs-3dep-13+nrcan-mrdem-30+sonny-dtm-europe-1s-v25+linz-nz-lidar-1m-dem+cedd-hk-lidar-dtm-2020+gsi-japan-dem5a-dem10b-20261127-over-opened-400`.
 
 A stage starts when every stage it needs is done or skipped. systemd orders
 the units and starts independent stages together; `run_stage.py` enforces the
@@ -563,7 +563,7 @@ With `--terrain` the rehearsal grades with the hybrid:
 
 ```sh
 map-platform/routing/builder/rehearse.sh --root /absolute/scratch --city Toronto --radius 400 \
-  --terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020
+  --terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127
 ```
 
 On 2026-11-26 Chicago ran with 3DEP alone, the one source of the list

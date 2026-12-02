@@ -299,16 +299,25 @@ since 2026-11-28, as the sixth source of the list: DEM5A, from airborne lidar,
 where it has data, and DEM10B, from 1:25,000 contours, elsewhere, as Chris
 approved. DEM5B and DEM5C, from photogrammetry, are not read.
 
-- **Held back since 2026-11-29.** The first planet build with GSI's tiles,
-  x6 (graph `89dc6968…`), gave 352 public-road ways in Japan a false step:
-  the fine ground beside a road in a narrow valley lies tens of metres under
-  the road, and the bilinear lookup pulls the road down into it. These are
-  real valleys, not faults in the data, and no rule that drops posts tells
-  them from the ground they stand in. The source keeps its entry, catalog,
-  area and kept tiles; `heldBack` says why builds leave it out, the loader
-  checks it like the others, and `--terrain` no longer names it. Japan is
-  graded from opened Copernicus alone, as before x6. Bringing it back needs
-  a fix for roads along narrow valleys first.
+- **Held back from 2026-11-29 to 2026-12-01.** The first planet build with
+  GSI's tiles, x6 (graph `89dc6968…`), gave 352 public-road ways in Japan a
+  false step: the fine ground beside a road in a narrow valley lies tens of
+  metres under the road, and the bilinear lookup pulls the road down into
+  it. These are real valleys, not faults in the data, and no rule that drops
+  posts tells them from the ground they stand in. The source was therefore
+  left out of the x7 and x8 builds with `heldBack`, and Japan was graded
+  from opened Copernicus alone.
+- **Back in the list since 2026-12-01.** The terrain scan counts false steps
+  only where a terrain source lies under opened Copernicus, so the 352 were
+  never compared with what Japan is graded with instead. On four mountain
+  boxes, graded both ways, opened Copernicus alone stores a 60 m section of
+  30% or more on 234, 900, 1,597 and 540 public paved roads, GSI on 31,
+  326, 428 and 201 (see
+  [GSI against opened Copernicus alone](refresh-runbook.md#gsi-against-opened-copernicus-alone)).
+  GSI is the better of the two and not clean: the scan will again report
+  some 350 false-step roads in Japan, and that is no regression. No planet
+  has been built with it since x6: the graph of 2026-12-01 was built
+  without it, and it takes effect with the next refresh.
 
 - **Kept tiles.** GSI publishes the heights as a pyramid of PNG tiles
   (`cyberjapandata.gsi.go.jp/xyz/dem5a_png` and `dem_png`); a bulk file
