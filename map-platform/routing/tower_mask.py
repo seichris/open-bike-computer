@@ -11,7 +11,7 @@ This step leaves the radius alone and switches elevation off inside tower
 zones instead. Valhalla samples an edge every 60 m and gives a section with a
 no-data end the grade 0, so a street there is graded as the graph without
 elevation grades it. Checked on the pinned image on 2026-11-27 (see the
-refresh runbook): edges inside a no-data area read flat, edges outside are
+refresh history): edges inside a no-data area read flat, edges outside are
 unchanged and a street across the boundary reads no cliff. A bridge, tunnel or
 ferry is graded from its two ends, and with one end in the area it reads 3%.
 
@@ -56,7 +56,7 @@ many metres from their 5th to their 95th percentile takes the tiles of
 shape. Those are lower than the input at the edge, so a membrane of the
 difference raises them to meet it: the part has no step at its edge either.
 It was tried at 100 m on the samples of 2026-11-28 (see the refresh
-runbook, "A guard for zones on a hillside"); there is no default.
+history, "A guard for zones on a hillside"); there is no default.
 
     python tower_mask.py --input "$scratch/dem/new-york/open-200" --bounds -75 40 -73 41 \\
         --heights GHS_BUILT_H_ANBH_E2018_GLOBE_R2023A_4326_3ss_V1_0_R5_C11.tif \\
@@ -84,7 +84,7 @@ from sample_elevation import cells_in, cut, mosaic, read_hgt, write_hgt, write_m
 
 SCHEMA = "bicino-valhalla-elevation-v1"
 SOURCE_ID = "ghs-built-h-anbh-r2023a"
-# Chosen on eight city samples on 2026-11-27; see the refresh runbook, "Switching elevation off in tower zones"
+# Chosen on eight city samples on 2026-11-27; see the refresh history, "Switching elevation off in tower zones"
 # and "A membrane in place of no data". At 30 m a membrane's edge in Midtown lies on mid-rise plateaus.
 THRESHOLD_METRES = 30.0
 MEMBRANE_THRESHOLD_METRES = 25.0

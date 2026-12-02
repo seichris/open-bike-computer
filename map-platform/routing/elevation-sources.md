@@ -7,7 +7,7 @@ has got into the build.
 
 The planet bicycle graph is ungraded because every worldwide elevation source
 tried so far reads buildings as hills
-([Refresh and rollback](refresh-runbook.md#elevation-sources-on-city-samples)).
+([refresh history](refresh-history.md#elevation-sources-on-city-samples)).
 The plan is a hybrid: a bare-earth terrain model where an approved one exists
 and Copernicus GLO-30 opened at 400 m elsewhere. USGS 3DEP for the United
 States and MRDEM-30 for Canada are approved and in `elevation-sources.json`;
@@ -38,7 +38,7 @@ All four are in the list (see [Sonny's tiles](#sonnys-tiles-in-the-build),
 | GSI elevation tiles of Japan | Japan: DEM5A where it has data, DEM10B elsewhere | Public Data License 1.0; credit the GSI tiles as processed | Read by the build, from tiles kept in the elevation bucket. GSI offers no bulk file without an account, so on 2026-11-27 Chris chose one slow crawl of its PNG tiles into HGT cells kept in the bucket, which builds read instead of GSI's server |
 | CEDD LiDAR DTM 2020 of Hong Kong | The survey's coverage of Hong Kong | Government terms: reproduction and distribution, commercial use included, with the source named | Read by the build, from tiles kept in the elevation bucket. The terms list copying and distribution, not adaptation; Chris decided on 2026-11-27 to use it, on the reading that the build's processing is covered |
 
-The [pits at shorelines](refresh-runbook.md#pits-at-shorelines) found in
+The [pits at shorelines](refresh-history.md#pits-at-shorelines) found in
 MRDEM-30 apply to these too: a lidar model can hold slots a few pixels wide
 on water that lower a road beside them. A reader needs a rule for them per
 source before the source grades a planet.
@@ -117,7 +117,7 @@ as the third source of the list after 3DEP and MRDEM-30.
     on Sonny's tiles, the rule fixes 9, the 8 over holes at 0 m and
     AB-5003, and 7 of the 16 that stored 40% or more. The rest are real
     landforms, as in North America (see the
-    [hybrid planet gate](refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)):
+    [hybrid planet gate](refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)):
     barrancos on Tenerife, the Galamus gorge, river valleys in Catalonia
     and Ticino. One partly blended pit beside the road to Ciudad Real is
     99 m deep, just under the rule, and stays.
@@ -164,7 +164,7 @@ as the third source of the list after 3DEP and MRDEM-30.
   - The planet build of 2026-12-01 serves the fix: its graph stores 12% at
     most on the TF-28 and 10% on Calle Chindia, and its terrain scan lists
     no false step at the slot (see the
-    [runbook](refresh-runbook.md#planet-build-of-2026-12-01)).
+    [refresh history](refresh-history.md#planet-build-of-2026-12-01)).
 - **A copy in the elevation bucket.** Drive is Sonny's only host, and the
   files can be replaced or withdrawn at any time. Drive also answers a file
   that has had too many downloads in a day with a page of its own, so a
@@ -313,7 +313,7 @@ approved. DEM5B and DEM5C, from photogrammetry, are not read.
   boxes, graded both ways, opened Copernicus alone stores a 60 m section of
   30% or more on 234, 900, 1,597 and 540 public paved roads, GSI on 31,
   326, 428 and 201 (see
-  [GSI against opened Copernicus alone](refresh-runbook.md#gsi-against-opened-copernicus-alone)).
+  [GSI against opened Copernicus alone](refresh-history.md#gsi-against-opened-copernicus-alone)).
   GSI is the better of the two and not clean: the scan will again report
   some 350 false-step roads in Japan, and that is no regression. No planet
   has been built with it since x6: the graph of 2026-12-01 was built
@@ -423,7 +423,7 @@ opened Copernicus.
 - **`use_hills` changes.** Hilly legs where the Everyday route differs
   between `use_hills` 0 and 1.
 - **Longest length change.** What the gate's rule for
-  [detours and swaps](refresh-runbook.md#detours-and-swaps-how-a-longer-flat-route-is-judged)
+  [detours and swaps](refresh-history.md#detours-and-swaps-how-a-longer-flat-route-is-judged)
   starts from.
 
 The first two lead. They compare heights along the same routes, where a
@@ -529,7 +529,7 @@ the same route for both `use_hills` values.
 - **Opened tiles.** `build_elevation.py --opening-radius 400`, the production
   code path with neighbour margins. Lisbon, Zurich, Wellington and Stuttgart
   reuse the tiles of the
-  [opening-radius samples](refresh-runbook.md#opening-radius-on-city-samples).
+  [opening-radius samples](refresh-history.md#opening-radius-on-city-samples).
 - **Candidate tiles.** A scratch script warped each source onto the cell's
   one arc-second posts with GDAL's bilinear kernel, which widens with the
   ratio of the grids. The cell is the candidate inside the city's box and a
@@ -548,7 +548,7 @@ the same route for both `use_hills` values.
 - **Legs.** The gate's legs for Lisbon, Zurich, Wellington, Stuttgart and
   Hong Kong. Added for the samples only, and not part of the gate: three
   flat Tokyo legs of the
-  [downtown survey](refresh-runbook.md#toronto-a-tower-downtown-the-hybrid-does-not-fix),
+  [downtown survey](refresh-history.md#toronto-a-tower-downtown-the-hybrid-does-not-fix),
   four Tokyo hill legs (Shibuya to Roppongi, Iidabashi to Waseda, Meguro to
   Nakameguro, Akasaka-mitsuke to Azabu-juban), four Hong Kong hill legs
   (Sheung Wan to Mid-Levels, Wan Chai to Happy Valley, Admiralty to Kennedy
@@ -710,7 +710,7 @@ write such tiles, and data:
   edge. There `blend_fill` carries the whole difference into the opened
   side, the datum and the opening's lowering together: a median of 4 m in
   Lisbon's box and 13.5 m in Wellington's. No leg here crosses such an edge;
-  the [3DEP samples](refresh-runbook.md#the-seam-at-the-border) measured
+  the [3DEP samples](refresh-history.md#the-seam-at-the-border) measured
   one. A source in ellipsoidal heights would need a geoid first; none here
   is.
 - **An area.** The polygon the source is approved for, as today. For a

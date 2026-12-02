@@ -112,8 +112,8 @@ ways:
   service account, so a rehearsal of a kept source needs the tiles in
   `ROOT/elevation-terrain-files/` first: `elevation_cache.py fetch-terrain
   --token-file` with a token of your own fetches them. The North
-  American part ran on a builder on 2026-11-27 (see the runbook's
-  [planet gate for the hybrid](../refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27));
+  American part ran on a builder on 2026-11-27 (see the refresh history's
+  [planet gate for the hybrid](../refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27));
   no builder has read Sonny's tiles yet. MRDEM-30 is read from one object
   in `ca-central-1`; a build stops when its size or ETag is no longer the
   pinned one, or when a zip of Sonny's is not the one its catalog pins. A terrain worker holds a whole 3DEP tile: in the Chicago
@@ -202,7 +202,7 @@ stream cuts through a road's fill, so a road beside a bridge or over a
 culvert reads a step it does not have. On 2026-11-27 that was 11,136 false
 steps in the 3DEP and MRDEM-30 areas alone, and `build_graph.py
 --crossings` was chosen to fix them (see
-[False steps at crossings](../refresh-runbook.md#false-steps-at-crossings)).
+[False steps at crossings](../refresh-history.md#false-steps-at-crossings)).
 The `crossings` stage does it for the planet, in the map-platform image,
 which has the pyosmium, numpy and Shapely this host lacks, with no network
 (`crossing_stage.py`):
@@ -256,7 +256,7 @@ terrain has one, so the graded graph stores such a pit as a grade. On the
 first hybrid planet (2026-11-27) they were found by hand, with scratch
 scripts run on the builder and a laptop after the chain: 61 public-road ways
 with a false step, 5 of them at pit artifacts (see
-[Planet gate for the hybrid](../refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)).
+[Planet gate for the hybrid](../refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)).
 The `terrain-scan` stage now does the same on every graded build with
 terrain sources. It runs [`terrain_artifacts.py`](../terrain_artifacts.py)
 three times:
@@ -553,7 +553,7 @@ The same day the seven tower cities ran at 400 m, 3 to 11 minutes each,
 most of it the download of the extract. Their rows equalled the planet
 gate's, and the New York and Chicago samples missed the gate on the legs the
 planet build missed it on (see
-[Tower-city samples](../refresh-runbook.md#tower-city-samples)). A run
+[Tower-city samples](../refresh-history.md#tower-city-samples)). A run
 without `--radius` built only the ungraded sample and ended `complete` with
 the gate `not-run`. A first Chicago run failed in both graph builds for want
 of a state boundary: the chain ended `failed`, with the two qualification
@@ -579,7 +579,7 @@ were cut to the United States; Chicago's nine cells lie wholly inside it.
 
 On 2026-11-27 Toronto, Calgary, Montreal and Vancouver ran with both
 sources (see
-[Canadian cities through the chain](../refresh-runbook.md#canadian-cities-through-the-chain)).
+[Canadian cities through the chain](../refresh-history.md#canadian-cities-through-the-chain)).
 Calgary took 9 minutes, Vancouver 12 and Montreal 16. Of Toronto's nine
 terrain tiles five read a 3DEP tile and MRDEM-30 and four MRDEM-30 alone,
 1.7 GB in all. The gate's source was
@@ -725,7 +725,7 @@ the rehearsal, in Ubuntu 24.04 containers. What only a real builder can show:
   server and restored the raw set in 430 seconds and the 400 m set in 297,
   every tile checked, and `build_elevation.py` found all 26,475 receipts
   current (see
-  [the planet gate](../refresh-runbook.md#planet-gate-for-the-hybrid-of-2026-11-27)).
+  [the planet gate](../refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)).
   The other items in this list were not checked one by one; that build ran
   the whole chain to a complete result.
 
