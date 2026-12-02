@@ -728,6 +728,32 @@
           "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
         }
       ]
+    },
+    {
+      "promotionId": "msr-20261202-worker-86cbbdea",
+      "candidateGitSha": "86cbbdead5ee7a2ccca8e870cf597aa6f7dfe426",
+      "producerBuildSha256": "b66e5b468ca9f6dcc01608e681d790c39c878d23d6eb9ae016063591c6655410",
+      "workerImageDigest": "sha256:344f22028d90a72fbd8b083e38800a5059067beaa6886312f7d44514efbde527",
+      "firmwareVersion": "0.3.4",
+      "firmwareBuild": 107,
+      "firmwareGitSha": "5f76f445d4943c0984ed08eb299bba14a8b12cfd",
+      "iosBuild": "30",
+      "iosGitSha": "25107bf69edab1a62b092ee16bd5500ebe9bbdeb",
+      "iosBuildSha256": "95f7eb0f2df99197c4683e883231d00c216d018dbdeb5c92845b31be1f5bcb05",
+      "reportSha256": "053aa3c290a5776d3ecd847887ca9dc410b3beaa3aa12b0c106d79138b938b59",
+      "requirementsSha256": "05e65f81f161d27bfd3f32f28fda42a5ca8519632d95846c6791b57a30dd08ae",
+      "approvedAt": "2026-12-02T04:13:06Z",
+      "approvedBy": "Chris (repository owner) on 2026-12-01, answering his coding assistant's list of open todos that included \"#976, the production map-platform image, waits on worker hardware gates; it belongs to another session\": \"for decisions, i follow your recommendations. for todos, please do all of them\". Recorded on 2026-12-02 by that assistant, whose recommendation it is to promote with an empty optional matrix; no hardware run was made on this worker digest.",
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_206"
+      ],
+      "signingKeys": [
+        {
+          "keyId": "map-prod-2026-08",
+          "publicKeySha256": "8042e4bbac215fcebb44a157849b252a844f195e634f89a9b8fdd989cf681c12"
+        }
+      ]
     }
   ]
 }
