@@ -67,6 +67,8 @@ The request needs an App Attest–enrolled installation
     "maneuvers": [{"type": 2, "instruction": "Bike south on 91b شارع.", "beginShapeIndex": 0,
                    "endShapeIndex": 3, "lengthMeters": 13.0, "timeSeconds": 2.0, "bearingAfter": 180}, "…"],
     "profile": "road",
+    "ascentMeters": 6.0,
+    "descentMeters": 3.2,
     "surfaces": {"pavedMeters": 3051.0, "gravelMeters": 0.0, "unpavedMeters": 147.0, "unknownMeters": 0.0}
   },
   "alternatives": [{"…": "same shape as route"}],
@@ -86,6 +88,48 @@ which echoes the request.
   than failing the answer, so the list can be shorter or empty. If the
   alternatives make Valhalla's answer larger than the size limit, the route is
   asked for again without them and the list is empty.
+- `ascentMeters` and `descentMeters` are the climb and the descent along the
+  route, in metres. Each route and each alternative carries its own, always
+  both or neither. They appear when the served graph is graded with
+  elevation (the condition of `elevationAttribution` below) and the route's
+  height profile could be read.
+  - **Source:** the heights the graph itself stores. On a graded graph the
+    service adds `elevation_interval: 10` to its `/route` request, and
+    Valhalla returns one stored height every 10 m along the route and along
+    each alternative. It is the same request, so there is no extra upstream
+    call, and no elevation tiles are read. On 2026-12-02 the planet graph of
+    2026-12-01 returned the same shapes with and without it on 30 routes of
+    3–160 km, in the same time. The heights stay on the server.
+  - **Rule:** the climb of [Everyday's hill setting](#everydays-hill-setting).
+    A rise counts once a height is 3 m above the lowest point since the last
+    counted rise; it is measured from that lowest point, and counting goes
+    on from the height reached. Descent is counted the same way downwards.
+    Ripple under 3 m adds nothing. Lisbon's Cais do Sodré to Graça leg has
+    118 m of climb and 38 m of descent by this rule; every rise between
+    neighbouring heights adds up to 125 m, and its ends are 79 m apart.
+  - **Missing:** the heights never cost the rider the route. A route is
+    served without the two fields when the graph is not graded, when
+    Valhalla's answer holds no heights for it, and when the heights cannot
+    stand for the route: a height that is not a number between −500 m and
+    9,000 m, or a profile that does not span the route length within 30 m
+    or 1%. If the heights make Valhalla's answer larger than the size limit
+    even without alternatives, the route is asked for once more without
+    them.
+  - **Limits:** the figures are the graph's, with its errors.
+    - Valhalla samples the terrain every 60 m along a way, and a bridge or
+      a tunnel only at its two ends, with its slope held to 3%. A shorter
+      rise can be missed, and a steep bridge ramp reads low.
+    - Outside lidar areas mountain roads are stored too low, as staircases
+      and with flat stretches: Jebel Jais is 201 m low at the top (issue
+      997, [the known-climbs check](../map-platform/routing/known-climbs-20261202.md)).
+      In lidar areas that check found a median difference of 1.2% in
+      foot-to-top climb.
+    - The graph of 2026-12-01 holds 126 public-road ways with a false step
+      at a pit or beside a crossing in the terrain model (see
+      [the refresh history](../map-platform/routing/refresh-history.md#false-steps-at-crossings)).
+      A route over one gains a rise and a drop it does not have.
+    - A Walk plan and an Apple Maps fallback come from Apple and have no
+      such figures.
 - `surfaces` appears on each route only when requested and when the lookup
   succeeded. If the lookup fails, the route is served without it. The lookups
   of one request share a 5-second budget, and after the first failed lookup
@@ -424,6 +468,18 @@ and Argentina:
 - about 100 KiB of `pointsE6` per route.
 
 An answer over a cap is `request_too_long`, not a retryable `503`.
+
+**Room for the heights.** On a graded graph Valhalla's answer also holds each
+route's heights, and the byte cap grows by 6 KiB per straight-line kilometre
+of `BICYCLE_ROUTE_MAX_SEPARATION_METERS`: 2 MiB + 900 KiB at 150 km. The
+point and maneuver caps do not change. Measured on 2026-12-02 on the planet
+graph of 2026-12-01, on legs of 3–160 km with alternatives, the heights add
+0.5–0.6 KiB per route kilometre; Dubai to Ras Al Khaimah with two
+alternatives (395 km of routes) grew from 417 KiB to 599 KiB.
+
+When an answer is still over the cap, the service asks again with less, in
+this order: without alternatives, then without heights. Only a route that
+is too large alone and without heights is `request_too_long`.
 
 ## In the app
 

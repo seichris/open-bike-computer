@@ -215,11 +215,14 @@ def bicycle_route_body(
     costing_options: Mapping[str, Any],
     locale: str,
     alternates: int = 0,
+    height_profile: bool = False,
 ) -> bytes:
     """The Valhalla ``/route`` body for one two-point bicycle request.
 
     ``origin`` is a Valhalla location (``lat``/``lon`` plus optional heading).
     ``alternates`` asks for up to that many alternative routes as well.
+    ``height_profile`` asks for the graph's stored heights along each route,
+    every ``HEIGHT_PROFILE_INTERVAL_METERS``, for ``profile_climb``.
     """
 
     body = {
@@ -235,6 +238,8 @@ def bicycle_route_body(
     }
     if alternates > 0:
         body["alternates"] = alternates
+    if height_profile:
+        body["elevation_interval"] = HEIGHT_PROFILE_INTERVAL_METERS
     return json.dumps(body, separators=(",", ":")).encode()
 
 
@@ -256,9 +261,12 @@ class ValhallaOutcome:
 
     ``alternatives`` holds the usable alternative routes Valhalla also
     returned. ``shapes`` holds the encoded shapes of ``route`` and then of
-    each alternative, in the same order, for a surface lookup.
+    each alternative, in the same order, for a surface lookup. ``climbs``
+    holds, in that order too, each route's ``(ascent, descent)`` in metres,
+    or None where the answer carried no usable height profile.
     ``response_too_large`` marks a ``request_too_long`` caused only by the
-    answer's size, which asking for fewer alternatives may avoid.
+    answer's size, which asking for fewer alternatives or no height profile
+    may avoid.
     """
 
     route: dict[str, Any] | None
@@ -266,7 +274,33 @@ class ValhallaOutcome:
     alternatives: tuple[dict[str, Any], ...] = ()
     shapes: tuple[str, ...] = ()
     response_too_large: bool = False
+    climbs: tuple[tuple[float, float] | None, ...] = ()
 
+
+# A route's climb is read from the heights the graph itself stores, which
+# Valhalla returns along a route when ``elevation_interval`` is set on the
+# ``/route`` request. No elevation tiles are needed on the server, and the
+# request finds the same route. Measured on the planet graph of 2026-12-01
+# (2026-12-02; Lisbon, San Francisco, Dubai, Amsterdam, Munich-Salzburg and
+# Dubai-Ras Al Khaimah, Road and Everyday, with alternatives): all 30 routes
+# kept their shape, each route and each alternative carried its own profile
+# of one height per 10 m (at most one sample more than length / 10 m + 1),
+# answers took as long as without it, and the profile added 0.5-0.6 KiB of
+# JSON per route kilometre.
+HEIGHT_PROFILE_INTERVAL_METERS = 10
+# A rise counts once it is this far above the lowest point since the last
+# counted rise, and a drop once it is this far below the highest point since
+# the last counted drop. This is the climb of "Everyday's hill setting" in
+# docs/bicycle-routes.md; it keeps the ripple of a flat road out of the sum.
+CLIMB_THRESHOLD_METERS = 3.0
+# Heights outside this range are not ground a bicycle rides on; a profile
+# holding one (a no-data value, for example) gives no climb.
+MINIMUM_PROFILE_HEIGHT_METERS = -500.0
+MAXIMUM_PROFILE_HEIGHT_METERS = 9000.0
+# The profile has to span the route. It may differ from the route length by
+# this much, or by 1 % if that is more.
+PROFILE_LENGTH_TOLERANCE_METERS = 30.0
+PROFILE_LENGTH_TOLERANCE_FRACTION = 0.01
 
 # Valhalla edge surfaces (``baldr::Surface``) by rider-facing group.
 SURFACE_GROUPS = {
@@ -378,6 +412,7 @@ class ValhallaBicycleRouter:
             raise ValhallaUnavailableError("routing-invalid-response") from None
         alternatives: list[dict[str, Any]] = []
         shapes = [_trip_shape(decoded.get("trip"))]
+        climbs = [self._trip_climb(decoded.get("trip"), route)]
         raw_alternates = decoded.get("alternates")
         for raw in raw_alternates if isinstance(raw_alternates, list) else []:
             trip = raw.get("trip") if isinstance(raw, dict) else None
@@ -388,7 +423,25 @@ class ValhallaBicycleRouter:
                 self._logger.info("%s alternative skipped reason=%s", self._label, exc)
                 continue
             shapes.append(_trip_shape(trip))
-        return ValhallaOutcome(route, None, tuple(alternatives), tuple(shapes))
+            climbs.append(self._trip_climb(trip, alternatives[-1]))
+        return ValhallaOutcome(route, None, tuple(alternatives), tuple(shapes), climbs=tuple(climbs))
+
+    def _trip_climb(self, trip: Any, route: Mapping[str, Any]) -> tuple[float, float] | None:
+        """``(ascent, descent)`` of a trip that ``route_from_trip`` made ``route`` from, or None.
+
+        None when the answer has no height profile (it was not asked for, or
+        the graph stores no heights) and when the profile is unusable. The
+        route is served either way.
+        """
+
+        leg = trip["legs"][0]
+        if "elevation" not in leg:
+            return None
+        try:
+            return profile_climb(leg["elevation"], leg.get("elevation_interval"), route["distanceMeters"])
+        except ValueError as exc:
+            self._logger.info("%s climb unavailable reason=%s", self._label, exc)
+            return None
 
     def surface_breakdown(
         self,
@@ -477,6 +530,53 @@ class ValhallaBicycleRouter:
         except (ValueError, UnicodeDecodeError):
             decoded = None
         return response.status_code, decoded
+
+
+def profile_climb(heights: Any, interval_meters: Any, route_length_meters: float) -> tuple[float, float]:
+    """Ascent and descent in metres along one route's height profile.
+
+    ``heights`` are the stored heights Valhalla returned along the route, one
+    every ``interval_meters``. A rise is added once a height is
+    ``CLIMB_THRESHOLD_METERS`` above the lowest point since the last counted
+    rise, measured from that lowest point, and counting goes on from the
+    height that was reached. Descent is counted the same way downwards.
+
+    Raises ``ValueError`` when the profile cannot stand for the route: it is
+    not a list of at least two heights, a height is not a finite number
+    within ``MINIMUM_PROFILE_HEIGHT_METERS``..``MAXIMUM_PROFILE_HEIGHT_METERS``,
+    or it does not span the route length within
+    ``PROFILE_LENGTH_TOLERANCE_METERS`` or ``PROFILE_LENGTH_TOLERANCE_FRACTION``.
+    """
+
+    if not isinstance(heights, list) or len(heights) < 2:
+        raise ValueError("invalid-profile")
+    interval = _number(interval_meters, "profile-interval")
+    if interval <= 0:
+        raise ValueError("invalid-profile-interval")
+    tolerance = max(PROFILE_LENGTH_TOLERANCE_METERS, PROFILE_LENGTH_TOLERANCE_FRACTION * route_length_meters)
+    # The last sample closes the route, so the final step may be shorter than
+    # the interval.
+    shortest = (len(heights) - 2) * interval - tolerance
+    longest = (len(heights) - 1) * interval + tolerance
+    if not shortest <= route_length_meters <= longest:
+        raise ValueError("profile-length-mismatch")
+    ascent = descent = 0.0
+    low = high = None
+    for raw in heights:
+        height = _number(raw, "profile-height")
+        if not MINIMUM_PROFILE_HEIGHT_METERS <= height <= MAXIMUM_PROFILE_HEIGHT_METERS:
+            raise ValueError("invalid-profile-height")
+        if low is None or height < low:
+            low = height
+        elif height - low >= CLIMB_THRESHOLD_METERS:
+            ascent += height - low
+            low = height
+        if high is None or height > high:
+            high = height
+        elif high - height >= CLIMB_THRESHOLD_METERS:
+            descent += high - height
+            high = height
+    return round(ascent, 1), round(descent, 1)
 
 
 def matched_length_tolerance_meters(route_length_meters: float) -> float:
