@@ -128,6 +128,7 @@ void Gps::getGPSData(const GpsSatelliteSnapshot &satellites)
   if (fix.valid.speed)
   {
     gpsData.speed = (uint16_t)fix.speed_kph();
+    presentationSample.speedTenthsKmh = static_cast<uint16_t>(fix.speed_kph() * 10.0F + 0.5F);
     ride.speedAvailable = true;
     ride.speedMetersPerSecond = static_cast<float>(fix.speed_kph()) / 3.6F;
   }

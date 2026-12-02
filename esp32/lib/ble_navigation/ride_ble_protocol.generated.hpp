@@ -221,6 +221,8 @@ enum class ScreenType : uint8_t {
   WorldRadio = 5,
   Elevation = 6,
   Nearby = 7,
+  Speed = 8,
+  PowerCadence = 9,
   MapNavigation = MapPlusNavigation,
 };
 

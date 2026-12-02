@@ -7,6 +7,28 @@ MapRenderSettings mapRenderSettings;
 int main(int argc, char **argv) {
   using namespace screen_configuration;
   using namespace screen_configuration_protocol;
+  {
+    Document gauges{};
+    gauges.instanceCount = 2;
+    gauges.defaultInstanceID = 9;
+    for (uint8_t i = 0; i < 2; ++i) {
+      auto &face = gauges.instances[i];
+      face.id = 9 + i;
+      face.type = i == 0 ? ScreenType::Speed : ScreenType::PowerCadence;
+      assert(setName(face, "Gauge", 5));
+    }
+    MapRenderSettings projected{};
+    projectDocument(gauges, projected);
+    assert(projected.defaultScreen == DEVICE_SCREEN_RIDE_STATS);
+    assert(projected.enabledScreensMask == (1U << DEVICE_SCREEN_RIDE_STATS));
+    projected.enabledScreensMask = 1U << DEVICE_SCREEN_MAP;
+    importLegacy(gauges, projected, true, false);
+    assert(gauges.instances[0].enabled && gauges.instances[1].enabled);
+    assert(gauges.defaultInstanceID == 9);
+    assert(gauges.instances[2].type == ScreenType::Map && gauges.instances[2].enabled);
+    projectDocument(gauges, projected);
+    assert(projected.defaultScreen == DEVICE_SCREEN_MAP);
+  }
   assert(initialize(mapRenderSettings));
   Document document = activeSnapshot().document;
   document.instances[0].mapProfile.visibilityMask &= ~(1UL << 8);

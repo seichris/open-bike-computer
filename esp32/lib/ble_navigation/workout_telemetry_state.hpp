@@ -62,6 +62,10 @@ struct State {
   OptionalMetric<uint16_t> maximumSpeedCentimetersPerSecond{};
   OptionalMetric<uint16_t> currentHeartRateBpm{};
 
+  // Mean of accepted running cadence readings, at most one per workout second.
+  uint64_t cadenceSumTenthsRpm = 0;
+  uint32_t cadenceSampleCount = 0;
+  uint32_t lastCadenceElapsedSeconds = 0;
   uint8_t sourceFlags = 0;
   uint8_t committedPairGeneration = 0;
   OptionalMetric<uint16_t> averageHeartRateBpm{};
@@ -107,6 +111,9 @@ inline bool operator==(const State &lhs, const State &rhs) {
          lhs.maximumSpeedCentimetersPerSecond ==
              rhs.maximumSpeedCentimetersPerSecond &&
          lhs.currentHeartRateBpm == rhs.currentHeartRateBpm &&
+         lhs.cadenceSumTenthsRpm == rhs.cadenceSumTenthsRpm &&
+         lhs.cadenceSampleCount == rhs.cadenceSampleCount &&
+         lhs.lastCadenceElapsedSeconds == rhs.lastCadenceElapsedSeconds &&
          lhs.sourceFlags == rhs.sourceFlags &&
          lhs.committedPairGeneration == rhs.committedPairGeneration &&
          lhs.averageHeartRateBpm == rhs.averageHeartRateBpm &&
@@ -133,6 +140,7 @@ inline bool operator!=(const State &lhs, const State &rhs) {
 struct Snapshot {
   State state{};
   bool stale = false;
+  bool sensorsStale = false;
 };
 
 enum class ApplyResult : uint8_t {
@@ -262,6 +270,8 @@ inline bool isStale(const State &state, uint32_t nowMs,
 inline Snapshot makeSnapshot(const State &state, uint32_t nowMs,
                              uint32_t staleAfterMs = STALE_AFTER_MS) {
   Snapshot result{state, isStale(state, nowMs, staleAfterMs)};
+  result.sensorsStale = !state.extendedReceived ||
+      static_cast<uint32_t>(nowMs - state.lastExtendedReceivedAtMs) >= staleAfterMs;
   workout_zones::expire(result.state.zones,
       state.sessionState == workout_telemetry_protocol::SessionState::Running,
       result.stale || !state.originReceived, nowMs);
@@ -568,6 +578,13 @@ private:
         decodeUnsignedMetric(power, UNAVAILABLE_UINT16);
     next.cyclingCadenceTenthsRpm =
         decodeUnsignedMetric(cadence, UNAVAILABLE_UINT16);
+    if (next.sessionState == SessionState::Running && next.elapsedSeconds.available &&
+        next.cyclingCadenceTenthsRpm.available && (next.cadenceSampleCount == 0 ||
+        next.elapsedSeconds.value > next.lastCadenceElapsedSeconds)) {
+      next.cadenceSumTenthsRpm += cadence;
+      ++next.cadenceSampleCount;
+      next.lastCadenceElapsedSeconds = next.elapsedSeconds.value;
+    }
     next.currentHeartRateZone =
         zoneValid ? OptionalMetric<uint8_t>{true, currentZone}
                   : OptionalMetric<uint8_t>{};

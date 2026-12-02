@@ -11,6 +11,8 @@ struct GpsSampleTiming {
   uint32_t capturedAtMs = 0;
   RidePositionSource source = RidePositionSource::None;
 
+  uint16_t speedTenthsKmh = 0;
+
   bool fresh(uint32_t nowMs, uint32_t horizonMs = 2500) const {
     return ageKnown && static_cast<uint32_t>(nowMs - capturedAtMs) < horizonMs;
   }

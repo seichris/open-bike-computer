@@ -103,13 +103,23 @@ add_executable(test_epaper_workout "{ROOT}/tools/tests/test_epaper_workout_rende
 target_compile_definitions(test_epaper_workout PRIVATE WAVESHARE_EPAPER_397=1)
 target_include_directories(test_epaper_workout PRIVATE "{GUI}" "{build}")
 target_link_libraries(test_epaper_workout PRIVATE lvgl m)
+foreach(board IN ITEMS WAVESHARE_AMOLED_175 WAVESHARE_EPAPER_397)
+  set(target "test_ride_gauges_${{board}}")
+  add_executable(${{target}} "{ROOT}/tools/tests/test_ride_gauge_rendering.cpp"
+    "{GUI}/rideGaugeScr.cpp" "{GUI}/rideValueFont56.c" "{GUI}/rideValueFont64.c" "{GUI}/rideSpeedFont84.c")
+  target_compile_definitions(${{target}} PRIVATE ${{board}}=1)
+  target_include_directories(${{target}} PRIVATE "{GUI}")
+  target_link_libraries(${{target}} PRIVATE lvgl m)
+endforeach()
 '''
     (build / 'CMakeLists.txt').write_text(cmake)
     subprocess.run(['cmake', '-S', str(build), '-B', str(build / 'out'),
                     '-DCMAKE_BUILD_TYPE=Debug'], check=True)
     subprocess.run(['cmake', '--build', str(build / 'out'), '-j', '4'], check=True)
     subprocess.run([str(build / 'out/test_epaper_workout')], check=True)
+    subprocess.run([str(build / 'out/test_ride_gauges_WAVESHARE_EPAPER_397')], check=True)
     if not epaper_only:
+        subprocess.run([str(build / 'out/test_ride_gauges_WAVESHARE_AMOLED_175')], check=True)
         subprocess.run([str(build / 'out/emit_preview'), str(output)], check=True)
 
 
