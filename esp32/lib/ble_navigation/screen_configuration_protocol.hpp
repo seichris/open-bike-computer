@@ -46,11 +46,19 @@ constexpr uint32_t screenTypeBit(ScreenType type) {
   return 1UL << static_cast<uint8_t>(type);
 }
 
+// Keep gauge pages in development firmware until each panel is qualified.
+#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS
+constexpr bool RIDE_GAUGES_ENABLED = true;
+#else
+constexpr bool RIDE_GAUGES_ENABLED = false;
+#endif
+
 constexpr uint32_t SUPPORTED_SCREEN_TYPES =
     screenTypeBit(ScreenType::Map) |
     screenTypeBit(ScreenType::Navigation) |
-    screenTypeBit(ScreenType::RideStats) | screenTypeBit(ScreenType::Speed) |
-    screenTypeBit(ScreenType::PowerCadence) |
+    screenTypeBit(ScreenType::RideStats) |
+    (RIDE_GAUGES_ENABLED ? (screenTypeBit(ScreenType::Speed) |
+                            screenTypeBit(ScreenType::PowerCadence)) : 0) |
     screenTypeBit(ScreenType::MapNavigation) |
     screenTypeBit(ScreenType::BatteryStatus) |
     (world_radio_config::ENABLED ? screenTypeBit(ScreenType::WorldRadio) : 0) |
@@ -534,19 +542,16 @@ inline bool decodeMapProfile(Reader &reader, std::size_t payloadLength,
          (legacyNavigation || reader.byte(profile.rotationMode));
 }
 
-// Stored documents only: firmware without the Nearby runtime keeps every
-// other screen with its order, ID and settings. A removed default moves to the
-// first enabled screen. If none remains, the enabled default Nearby screen
-// becomes a Map screen with the same ID and map settings. Documents that were
-// already invalid are not repaired and still fail validation.
-inline void removeUnsupportedNearby(Document &document, uint32_t nearbyIndexes) {
-  static_assert(MAX_INSTANCES <= 32, "Nearby index mask must fit 32 bits");
+// Preserve other stored instances when switching to a profile without an
+// optional page. Keep an enabled fallback with the same ID for a sole default.
+inline void removeUnsupportedScreens(Document &document, uint32_t removedIndexes) {
+  static_assert(MAX_INSTANCES <= 32, "screen index mask must fit 32 bits");
   bool enabledRemains = false;
   bool defaultRemoved = false;
   int replacement = -1;
   for (uint8_t index = 0; index < document.instanceCount; ++index) {
     const ScreenInstance &instance = document.instances[index];
-    if ((nearbyIndexes & (1UL << index)) == 0) {
+    if ((removedIndexes & (1UL << index)) == 0) {
       enabledRemains = enabledRemains || instance.enabled;
     } else if (instance.id == document.defaultInstanceID) {
       defaultRemoved = true;
@@ -556,11 +561,17 @@ inline void removeUnsupportedNearby(Document &document, uint32_t nearbyIndexes) 
   if (enabledRemains) replacement = -1;
   uint8_t count = 0;
   for (uint8_t index = 0; index < document.instanceCount; ++index) {
-    if ((nearbyIndexes & (1UL << index)) != 0 && index != replacement) continue;
+    if ((removedIndexes & (1UL << index)) != 0 && index != replacement) continue;
     ScreenInstance instance = document.instances[index];
     if (index == replacement) {
-      instance.type = ScreenType::Map;
-      (void)setName(instance, "Map", 3);
+      if (instance.type == ScreenType::Nearby) {
+        instance.type = ScreenType::Map;
+        (void)setName(instance, "Map", 3);
+      } else {
+        instance.type = ScreenType::RideStats;
+        instance.rideStatsLayout = {};
+        (void)setName(instance, "Ride Stats", 10);
+      }
     }
     document.instances[count++] = instance;
   }
@@ -601,7 +612,7 @@ inline DecodeResult decodeDocument(const uint8_t *input, std::size_t length,
       !reader.uint32(document.defaultInstanceID))
     return DecodeResult::Malformed;
   document.instanceCount = count;
-  uint32_t unsupportedNearby = 0;
+  uint32_t unsupportedScreens = 0;
   for (uint8_t index = 0; index < count; ++index) {
     ScreenInstance &instance = document.instances[index];
     uint8_t rawType = 0;
@@ -615,15 +626,13 @@ inline DecodeResult decodeDocument(const uint8_t *input, std::size_t length,
         reader.remaining() < static_cast<std::size_t>(nameLength) +
                                  payloadLength)
       return DecodeResult::Malformed;
-    // A wire upload of an unsupported Nearby screen is still rejected.
-    const bool storedNearbyWithoutRuntime =
-        stored && rawType == static_cast<uint8_t>(ScreenType::Nearby) &&
-        !isSupportedScreenType(ScreenType::Nearby);
-    if (!storedNearbyWithoutRuntime &&
-        !isSupportedScreenType(static_cast<ScreenType>(rawType)))
-      return DecodeResult::Unsupported;
-    if (storedNearbyWithoutRuntime) unsupportedNearby |= 1UL << index;
     instance.type = static_cast<ScreenType>(rawType);
+    if (!isSupportedScreenType(instance.type)) {
+      const bool removable = instance.type == ScreenType::Nearby ||
+          instance.type == ScreenType::Speed || instance.type == ScreenType::PowerCadence;
+      if (!stored || !removable) return DecodeResult::Unsupported;
+      unsupportedScreens |= 1UL << index;
+    }
     instance.enabled = (flags & INSTANCE_ENABLED_FLAG) != 0;
     instance.nameLength = nameLength;
     std::memset(instance.name.data(), 0, instance.name.size());
@@ -693,8 +702,8 @@ inline DecodeResult decodeDocument(const uint8_t *input, std::size_t length,
   }
   if (reader.remaining() != 0)
     return DecodeResult::Malformed;
-  if (unsupportedNearby != 0) {
-    removeUnsupportedNearby(document, unsupportedNearby);
+  if (unsupportedScreens != 0) {
+    removeUnsupportedScreens(document, unsupportedScreens);
     if (normalized) *normalized = true;
   }
   const ValidationError error = validate(document);

@@ -10,7 +10,10 @@ namespace ride_gauge {
 namespace {
 using Model = ride_telemetry_presenter::ViewModel;
 using Role = ride_metric_typography::Role;
-constexpr uint32_t white = 0xF5F5F7, muted = 0xA2A2AB;
+constexpr bool monochrome = board::display::monochrome;
+constexpr uint32_t background = monochrome ? 0xFFFFFF : 0x000000;
+constexpr uint32_t foreground = monochrome ? 0x000000 : 0xF5F5F7;
+constexpr uint32_t muted = monochrome ? 0x000000 : 0xA2A2AB;
 constexpr uint32_t violet = 0xBD8AFF, mint = 0x4DE5B6;
 constexpr int speedRange = 500;    // 50.0 km/h
 constexpr int powerRange = 600;    // watts
@@ -22,6 +25,11 @@ struct Dial {
 };
 Dial speed{}, power{}, cadence{};
 lv_obj_t *averageSpeed, *averageCadence, *elapsed;
+
+void setPageBackground(lv_obj_t *page) {
+  lv_obj_set_style_bg_color(page, lv_color_hex(background), 0);
+  lv_obj_set_style_bg_opa(page, LV_OPA_COVER, 0);
+}
 
 // Lay out both faces in a centered square inside either panel shape.
 int faceSize(lv_obj_t *page) {
@@ -47,6 +55,10 @@ lv_obj_t *box(lv_obj_t *page, int width, int height, int x, int y,
                                                      LV_OBJ_FLAG_SCROLLABLE));
   lv_obj_set_size(obj, width, height);
   lv_obj_set_style_bg_color(obj, lv_color_hex(color), 0);
+  if (monochrome && color != background) {
+    lv_obj_set_style_border_width(obj, 1, 0);
+    lv_obj_set_style_border_color(obj, lv_color_black(), 0);
+  }
   lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
   lv_obj_align(obj, LV_ALIGN_CENTER, x, y);
   return obj;
@@ -65,12 +77,11 @@ lv_obj_t *arc(lv_obj_t *page, int diameter, int stroke, int x, int y,
   lv_arc_set_bg_angles(obj, 0, fullCircle ? 360 : 270);
   lv_arc_set_range(obj, 0, maxValue);
   lv_arc_set_value(obj, 0);
-  const uint32_t track = board::display::monochrome ? 0xCCCCCC : 0x303039;
-  const uint32_t fill = board::display::monochrome ? 0x000000 : color;
+  const uint32_t track = monochrome ? 0xCCCCCC : 0x303039;
   for (const auto part : {LV_PART_MAIN, LV_PART_INDICATOR}) {
     lv_obj_set_style_arc_width(obj, stroke, part);
     lv_obj_set_style_arc_rounded(obj, fullCircle, part);
-    lv_obj_set_style_arc_color(obj, lv_color_hex(part == LV_PART_MAIN ? track : fill), part);
+    lv_obj_set_style_arc_color(obj, lv_color_hex(part == LV_PART_MAIN ? track : color), part);
     lv_obj_set_style_arc_opa(obj, LV_OPA_COVER, part);
   }
   return obj;
@@ -127,12 +138,12 @@ void icon(lv_obj_t *parent, const lv_point_precise_t *points, size_t count,
 
 Dial sensorRow(lv_obj_t *page, int size, int y, bool watts) {
   const int x = -size * 31 / 100;
-  const uint32_t color = watts ? violet : mint;
+  const uint32_t color = monochrome ? foreground : (watts ? violet : mint);
   auto *title = label(page, watts ? "Power" : "Cadence", &lv_font_montserrat_18,
                       muted, 0, 0);
   lv_obj_align(title, LV_ALIGN_LEFT_MID, (lv_obj_get_width(page) / 2) + x,
                y - size * 7 / 100);
-  auto *value = label(page, "", &lv_font_montserrat_48, white, 0, 0);
+  auto *value = label(page, "", &lv_font_montserrat_48, foreground, 0, 0);
   lv_obj_align(value, LV_ALIGN_LEFT_MID, (lv_obj_get_width(page) / 2) + x,
                y + size / 40);
   label(page, watts ? "W" : "rpm", &lv_font_montserrat_18, muted, size / 16,
@@ -157,18 +168,19 @@ Dial sensorRow(lv_obj_t *page, int size, int y, bool watts) {
 void showSpeed(lv_obj_t *page, const Model &ride, bool animate) {
   const int size = faceSize(page);
   if (lv_obj_get_child_count(page) == 0) {
+    setPageBackground(page);
     speed.arc = arc(page, size * 69 / 100, size / 30, 0, size / 100, speedRange,
-                    white, false);
+                    foreground, false);
     speed.value =
-        label(page, "", &lv_font_montserrat_48, white, 0, -size * 11 / 100);
-    label(page, "km/h", &lv_font_montserrat_24, white, 0, 0);
+        label(page, "", &lv_font_montserrat_48, foreground, 0, -size * 11 / 100);
+    label(page, "km/h", &lv_font_montserrat_24, foreground, 0, 0);
     label(page, "avg km/h", &lv_font_montserrat_14, muted, 0, size * 14 / 100);
     auto *pill = box(page, size * 42 / 100, size * 11 / 100, 0, size * 24 / 100,
-                     0x000000);
+                     background);
     lv_obj_set_style_border_width(pill, 1, 0);
-    lv_obj_set_style_border_color(pill, lv_color_hex(0xCACAD0), 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(monochrome ? foreground : 0xCACAD0), 0);
     lv_obj_set_style_radius(pill, size / 30, 0);
-    averageSpeed = label(pill, "", &lv_font_montserrat_24, white, 0, 0);
+    averageSpeed = label(pill, "", &lv_font_montserrat_24, foreground, 0, 0);
   }
   const bool live = currentReadings(ride) && ride.speedTenthsKmh.available;
   char text[24] = "--";
@@ -184,6 +196,7 @@ void showSpeed(lv_obj_t *page, const Model &ride, bool animate) {
 void showPowerCadence(lv_obj_t *page, const Model &ride, bool animate) {
   const int size = faceSize(page);
   if (lv_obj_get_child_count(page) == 0) {
+    setPageBackground(page);
     power = sensorRow(page, size, -size * 17 / 100, true);
     cadence = sensorRow(page, size, size * 10 / 100, false);
     box(page, size * 71 / 100, 1, 0, -size * 4 / 100, 0x393940);
@@ -193,9 +206,9 @@ void showPowerCadence(lv_obj_t *page, const Model &ride, bool animate) {
     label(page, "Elapsed", &lv_font_montserrat_14, muted, -x, size * 28 / 100);
     label(page, "Avg rpm", &lv_font_montserrat_14, muted, x, size * 28 / 100);
     elapsed =
-        label(page, "", &lv_font_montserrat_24, white, -x, size * 35 / 100);
+        label(page, "", &lv_font_montserrat_24, foreground, -x, size * 35 / 100);
     averageCadence =
-        label(page, "", &lv_font_montserrat_24, white, x, size * 35 / 100);
+        label(page, "", &lv_font_montserrat_24, foreground, x, size * 35 / 100);
   }
   const bool live = currentReadings(ride) && !ride.sensorsStale;
   char text[24];

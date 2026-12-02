@@ -1228,9 +1228,10 @@ MaximumDocumentBytes: UInt16LE (=4096)
 ```
 
 Screen types are `0=Map`, `1=Navigation`, `2=Ride Stats`, `3=Map +
-Navigation`, `4=Battery Status`, optional `5=World Radio`, `6=Elevation`
-`7=Nearby`, `8=Speed`, and `9=Power & Cadence`. The two gauge screens are opt-in
-configurable instances with version-only payloads. Legacy settings 13 and 14
+Navigation`, `4=Battery Status`, optional `5=World Radio`, `6=Elevation`,
+`7=Nearby`, `8=Speed`, and `9=Power & Cadence`. Development firmware advertises the two
+gauge screens as opt-in instances with version-only payloads. Production
+firmware excludes both pending per-board display and sensor qualification. Legacy settings 13 and 14
 cannot select them. Speed displays the current and average speed in km/h. Power &
 Cadence displays current watts and rpm, elapsed time, and the mean of the
 cadence readings received by the device while running (one per workout second

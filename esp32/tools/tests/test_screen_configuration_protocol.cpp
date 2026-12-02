@@ -326,7 +326,56 @@ static void testStoredNearbyScreens() {
          DecodeResult::Unsupported);
 }
 
+static void testGaugeProfileGate() {
+#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS
+  static_assert(RIDE_GAUGES_ENABLED, "development must exercise gauge pages");
+#else
+  static_assert(!RIDE_GAUGES_ENABLED, "production awaits panel qualification");
+#endif
+  // Produce identical stored bytes for both profiles without using the
+  // production encoder to emit a screen it does not support.
+  Document source{};
+  source.instanceCount = 3;
+  source.defaultInstanceID = 10;
+  source.instances[0] = makeInstance(10, ScreenType::Navigation, "Speed");
+  source.instances[1] = makeInstance(11, ScreenType::Navigation, "Power & Cadence");
+  source.instances[2] = makeInstance(12, ScreenType::Navigation, "Nav");
+  std::array<uint8_t, MAX_DOCUMENT_BYTES> bytes{};
+  const auto size = encodeDocument(source, bytes.data(), bytes.size());
+  assert(size != 0);
+  const ScreenType gauges[] = {ScreenType::Speed, ScreenType::PowerCadence};
+  uint8_t tlv[2 + CAPABILITIES_TLV_VALUE_BYTES]{};
+  assert(encodeCapabilitiesTLV(tlv, sizeof(tlv)) == sizeof(tlv));
+  for (unsigned i = 0; i < 2; ++i) {
+    assert(bool(wire_bytes::readU32(tlv + 6) & screenTypeBit(gauges[i])) ==
+           RIDE_GAUGES_ENABLED);
+    bytes[instanceOffset(bytes, i) + 4] = static_cast<uint8_t>(gauges[i]);
+  }
+  resealDocument(bytes, size);
+  Document decoded{};
+  if (RIDE_GAUGES_ENABLED) {
+    assert(decodeDocument(bytes.data(), size, decoded) == DecodeResult::Complete);
+    assert(decoded.instances[0].type == gauges[0] && decoded.instances[1].type == gauges[1]);
+    assertPersistable(decoded);
+    return;
+  }
+  assert(decodeDocument(bytes.data(), size, decoded) == DecodeResult::Unsupported);
+  bool normalized = false;
+  assert(decodeDocument(bytes.data(), size, decoded, true, &normalized) == DecodeResult::Complete);
+  assert(normalized && decoded.instanceCount == 1 && decoded.defaultInstanceID == 12);
+  assert(decoded.instances[0].type == ScreenType::Navigation);
+  // When only gauges are enabled the default becomes Ride Stats with the same ID.
+  bytes[instanceOffset(bytes, 2) + 5] = 0;
+  resealDocument(bytes, size);
+  assert(decodeDocument(bytes.data(), size, decoded, true, &normalized) == DecodeResult::Complete);
+  assert(normalized && decoded.instanceCount == 2 && decoded.defaultInstanceID == 10);
+  assert(decoded.instances[0].type == ScreenType::RideStats && hasName(decoded.instances[0], "Ride Stats"));
+  assert(!decoded.instances[1].enabled && decoded.instances[1].id == 12);
+  assertPersistable(decoded);
+}
+
 int main() {
+  testGaugeProfileGate();
   testStoredNearbyScreens();
   assert((defaultMapProfile(ScreenType::Map).visibilityMask &
           map_profile_protocol::VISIBILITY_POI_MASK) ==

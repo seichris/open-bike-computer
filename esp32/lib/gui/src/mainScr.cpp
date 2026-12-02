@@ -2754,6 +2754,8 @@ static void serviceNearbyScreen(uint32_t nowMs) {
 #endif
 
 static void showMainTile(tileName tile) {
+  if (!screen_configuration_protocol::RIDE_GAUGES_ENABLED &&
+      (tile == SPEED || tile == POWER_CADENCE)) return;
   if (!mapTile || !navTile || !rideStatsTile || !batteryStatusTile ||
       (world_radio_config::ENABLED && !worldRadioTile) ||
       (route_elevation_config::ENABLED && !elevationTile) ||
@@ -2829,8 +2831,10 @@ static void showMainTile(tileName tile) {
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(rideStatsTile, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
+    if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
+      lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
+    }
     if (worldRadioTile != nullptr) {
       lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
     }
@@ -2944,8 +2948,10 @@ static void revealPendingMapTileIfReady() {
 
   lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(rideStatsTile, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
+  if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
+    lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
+  }
   if (worldRadioTile != nullptr) {
     lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
   }
@@ -3218,15 +3224,17 @@ void createMainScr() {
   lv_obj_add_event_cb(navTile, tapCycleScreenEvent, LV_EVENT_CLICKED, NULL);
   lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
 
-  for (auto **slot : {&speedTile, &powerCadenceTile}) {
-    *slot = lv_obj_create(mainScreen);
-    lv_obj_remove_style_all(*slot);
-    lv_obj_set_size(*slot, TFT_WIDTH, TFT_HEIGHT);
-    lv_obj_set_pos(*slot, 0, 0);
-    lv_obj_clear_flag(*slot, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(*slot, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(*slot, tapCycleScreenEvent, LV_EVENT_CLICKED, nullptr);
-    lv_obj_add_flag(*slot, LV_OBJ_FLAG_HIDDEN);
+  if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
+    for (auto **slot : {&speedTile, &powerCadenceTile}) {
+      *slot = lv_obj_create(mainScreen);
+      lv_obj_remove_style_all(*slot);
+      lv_obj_set_size(*slot, TFT_WIDTH, TFT_HEIGHT);
+      lv_obj_set_pos(*slot, 0, 0);
+      lv_obj_clear_flag(*slot, LV_OBJ_FLAG_SCROLLABLE);
+      lv_obj_add_flag(*slot, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_add_event_cb(*slot, tapCycleScreenEvent, LV_EVENT_CLICKED, nullptr);
+      lv_obj_add_flag(*slot, LV_OBJ_FLAG_HIDDEN);
+    }
   }
 
   rideStatsTile = lv_obj_create(mainScreen);

@@ -17,22 +17,16 @@ int main(int argc, char **argv) {
       face.type = i == 0 ? ScreenType::Speed : ScreenType::PowerCadence;
       assert(setName(face, "Gauge", 5));
     }
-    std::array<uint8_t, MAX_DOCUMENT_BYTES> encoded{};
-    Document decoded{};
-    auto length = encodeDocument(gauges, encoded.data(), encoded.size());
-    assert(length && decodeDocument(encoded.data(), length, decoded) == DecodeResult::Complete);
-    assert(decoded.instances[0].type == ScreenType::Speed);
-    assert(decoded.instances[1].type == ScreenType::PowerCadence);
     MapRenderSettings projected{};
-    projectDocument(decoded, projected);
+    projectDocument(gauges, projected);
     assert(projected.defaultScreen == DEVICE_SCREEN_RIDE_STATS);
     assert(projected.enabledScreensMask == (1U << DEVICE_SCREEN_RIDE_STATS));
     projected.enabledScreensMask = 1U << DEVICE_SCREEN_MAP;
-    importLegacy(decoded, projected, true, false);
-    assert(decoded.instances[0].enabled && decoded.instances[1].enabled);
-    assert(decoded.defaultInstanceID == 9);
-    assert(decoded.instances[2].type == ScreenType::Map && decoded.instances[2].enabled);
-    projectDocument(decoded, projected);
+    importLegacy(gauges, projected, true, false);
+    assert(gauges.instances[0].enabled && gauges.instances[1].enabled);
+    assert(gauges.defaultInstanceID == 9);
+    assert(gauges.instances[2].type == ScreenType::Map && gauges.instances[2].enabled);
+    projectDocument(gauges, projected);
     assert(projected.defaultScreen == DEVICE_SCREEN_MAP);
   }
   assert(initialize(mapRenderSettings));
