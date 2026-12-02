@@ -42,6 +42,7 @@ struct BikeComputerApp: App {
                     appDelegate.setApplicationActive($0)
                 }
             )
+            .environment(\.komootService, appDelegate.bicinoServiceSession)
             .environmentObject(appDelegate.social)
         }
     }

@@ -715,3 +715,49 @@ long but intentional sleep intervals do not trigger restart loops.
 
 Tailscale SSH can still be used for bootstrap and incident response when browser
 authorization has been completed, but normal deploys should go through Coolify.
+
+### Komoot route imports
+
+In the iPhone app, open **Saved Routes → Import from Komoot** and paste the full
+tour link. The app stages the GPX in its existing route preview. Saving adds
+the route to the phone library.
+
+An operator can distribute a specific GPX before partner credentials are
+available. On macOS, run the following command against the intended API data
+volume. Enter the full Komoot share URL at the private prompt. Chrome opens
+the tour using its normal profile. Choose **Download GPX** on Komoot. The
+publisher picks up the new tour-specific file from Downloads. Pass
+`--downloads DIR` if Chrome saves elsewhere.
+
+```sh
+python -m map_platform.komoot --data-root /path/to/api-data publish --chrome
+```
+
+For a containerized API, provide the exported GPX inside the container and
+run `python -m map_platform.komoot --data-root /data publish --gpx /path/to/route.gpx`.
+Run `python -m map_platform.komoot --data-root /data unpublish` to withdraw
+a publication. Republishing the tour replaces the GPX and its accepted link
+atomically. Locale and referral parameters may vary. A private publication
+requires the original share token. Use `--public` with a bare tour URL only
+when intentionally publishing to anyone with the tour ID.
+
+Publications are independent snapshots. Withdrawing sharing on Komoot also
+requires withdrawing the Bicino publication to stop new imports. Riders who
+already saved a GPX keep their copy. The API volume stores route bytes and a
+hash of the share token. Chrome manages its own account session.
+
+Each installation can request 30 Komoot route imports per hour by default. Set
+`MAP_PLATFORM_KOMOOT_ROUTE_IMPORT_LIMIT_PER_HOUR` to adjust the limit.
+
+For partner-authorized imports, configure the API service's `KOMOOT_CLIENT_ID`,
+`KOMOOT_CLIENT_SECRET`, and `KOMOOT_TOKEN_KEY` (a stable Fernet key). Leave
+all three unset to serve publications only. An unpublished link prompts the
+rider to connect using Komoot's OAuth device-code flow with the `profile`
+scope. Bicino sends the rider's bearer token and the supplied share token to
+Komoot's partner GPX endpoint. Komoot decides export eligibility. The API
+stores grants encrypted per Bicino installation on its persistent volume.
+**Disconnect Komoot** deletes the locally held grant. Riders can also revoke
+access in their Komoot account.
+
+[Komoot OAuth](https://static.komoot.de/doc/auth/oauth2.html) ·
+[Partner GPX endpoint](https://static.komoot.de/doc/external-api/v007/index.html)

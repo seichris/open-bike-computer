@@ -2,10 +2,12 @@ import SwiftUI
 
 private enum SavedRouteImportSheet: Identifiable {
     case strava
+    case komoot
     case gpx(OfflineRouteSaveDraft)
 
     var id: String {
         switch self {
+        case .komoot: "komoot"
         case .strava: "strava"
         case .gpx(let draft): "gpx:\(draft.id.uuidString)"
         }
@@ -21,6 +23,7 @@ struct SavedRoutesLibraryView: View {
     /// Create a Route happens on the main map; this closes the shortcut first.
     let onCreateRoute: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.komootService) private var komootService
     @State private var presentedImport: SavedRouteImportSheet?
     @State private var importFeedback: String?
 
@@ -33,6 +36,7 @@ struct SavedRoutesLibraryView: View {
                     destinationStore: destinationStore,
                     onSaveOnlineRoute: onSaveOnlineRoute,
                     onCreateRoute: onCreateRoute,
+                    onImportFromKomoot: { presentedImport = .komoot },
                     onImportFromStrava: { presentedImport = .strava },
                     onConfirmGPX: { draft in
                         importFeedback = nil
@@ -49,6 +53,13 @@ struct SavedRoutesLibraryView: View {
             }
             .sheet(item: $presentedImport) { destination in
                 switch destination {
+                case .komoot:
+                    if let komootService {
+                        KomootRouteImportView(service: komootService) { draft in
+                            importFeedback = nil
+                            presentedImport = .gpx(draft)
+                        }
+                    }
                 case .strava:
                     StravaRouteImportView(coordinator: stravaCoordinator)
                 case .gpx(let draft):

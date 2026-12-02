@@ -15,6 +15,7 @@ import WebKit
 private enum SettingsSheetDestination: Identifiable, Equatable {
     case addDeviceScreen
     case stravaRouteImport
+    case komootRouteImport
     case gpxRouteImport(OfflineRouteSaveDraft)
     case savedMapShare(URL)
 
@@ -22,6 +23,7 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
         switch self {
         case .addDeviceScreen:
             return "add-device-screen"
+        case .komootRouteImport: return "komoot-route-import"
         case .stravaRouteImport:
             return "strava-route-import"
         case .gpxRouteImport(let draft):
@@ -76,6 +78,7 @@ struct SettingsView: View {
         RideDiagnosticsRecorder
     @ObservedObject private var destinationStore: SavedDestinationStore
     @FocusState private var focusedSavedMapFilename: String?
+    @Environment(\.komootService) private var komootService
     @State private var presentedSheet: SettingsSheetDestination?
     @State private var routeImportFeedback: String?
     @State private var showsAccount = false
@@ -236,6 +239,7 @@ struct SettingsView: View {
                     destinationStore: destinationStore,
                     onSaveOnlineRoute: onSaveOnlineRoute,
                     onCreateRoute: onCreateRoute,
+                    onImportFromKomoot: { presentedSheet = .komootRouteImport },
                     onImportFromStrava: {
                         presentedSheet = .stravaRouteImport
                     },
@@ -420,6 +424,13 @@ struct SettingsView: View {
             AddDeviceScreenSheet(
                 controller: bleManager.deviceScreenConfigurationController
             )
+        case .komootRouteImport:
+            if let komootService {
+                KomootRouteImportView(service: komootService) { draft in
+                    routeImportFeedback = nil
+                    presentedSheet = .gpxRouteImport(draft)
+                }
+            }
         case .stravaRouteImport:
             StravaRouteImportView(
                 coordinator: stravaIntegrationCoordinator

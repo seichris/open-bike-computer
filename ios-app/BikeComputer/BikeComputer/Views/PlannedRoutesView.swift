@@ -11,12 +11,14 @@ struct SavedRoutesSettingsSection: View {
     let onSaveOnlineRoute: (SavedDestination?) -> Void
     /// Creates a route through stops on the main map; only Create a Route uses it.
     let onCreateRoute: () -> Void
+    let onImportFromKomoot: () -> Void
     let onImportFromStrava: () -> Void
     let onConfirmGPX: (OfflineRouteSaveDraft) -> Void
     let importFeedback: String?
     @FocusState private var focusedRouteID: UUID?
     @State private var renameInteraction = SavedRouteRenameInteraction()
     @State private var errorMessage: String?
+    @Environment(\.komootService) private var komootService
     @State private var isImportingGPX = false
 
     var body: some View {
@@ -59,6 +61,16 @@ struct SavedRoutesSettingsSection: View {
                 isImportingGPX = true
             } label: {
                 Label("Import GPX", systemImage: "square.and.arrow.down")
+            }
+
+            if komootService != nil {
+                Button {
+                    finishRenaming()
+                    focusedRouteID = nil
+                    onImportFromKomoot()
+                } label: {
+                    Label("Import from Komoot", systemImage: "link")
+                }
             }
 
             if stravaCoordinator.shouldShowManagement {
