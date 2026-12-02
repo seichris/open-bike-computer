@@ -5,13 +5,15 @@ the build reads. This file is the survey of candidates behind it, and the
 record of the four regional sources approved on 2026-11-27 and how far each
 has got into the build.
 
-The planet bicycle graph is ungraded because every worldwide elevation source
-tried so far reads buildings as hills
+The planet bicycle graph was ungraded until 2026-11-28 because every
+worldwide elevation source tried until then reads buildings as hills
 ([refresh history](refresh-history.md#elevation-sources-on-city-samples)).
-The plan is a hybrid: a bare-earth terrain model where an approved one exists
-and Copernicus GLO-30 opened at 400 m elsewhere. USGS 3DEP for the United
-States and MRDEM-30 for Canada are approved and in `elevation-sources.json`;
-the build reads both (pull request 924).
+It is now graded with a hybrid: a bare-earth terrain model where an approved
+one exists and Copernicus GLO-30 opened at 400 m elsewhere. USGS 3DEP for the
+United States and MRDEM-30 for Canada were the first two in
+`elevation-sources.json` (pull request 924). The runbook's
+[current state](refresh-runbook.md#current-state) names the sources of the
+graph that serves now and of the next build.
 
 On 2026-11-27 the terrain models of other regions were surveyed from their
 publishers' pages, and five of them were tried on city samples against
@@ -28,8 +30,8 @@ passes city samples through that reader before a planet is built with it.
 All four are in the list (see [Sonny's tiles](#sonnys-tiles-in-the-build),
 [LINZ's lidar](#linzs-lidar-in-the-build),
 [CEDD's lidar](#cedds-lidar-in-the-build) and
-[GSI's tiles](#gsis-tiles-in-the-build)); builds hold GSI's back since
-2026-11-29.
+[GSI's tiles](#gsis-tiles-in-the-build)); builds held GSI's back from
+2026-11-29 to 2026-12-01.
 
 | Source | Approved area | Licence and credit | State |
 |---|---|---|---|

@@ -238,6 +238,11 @@ already approves, and a private bucket shares them with nobody.
 
 ## What speaks for and against it now
 
+*As put to Chris on 2026-11-26. Since then 3DEP was approved, production
+serves a graded hybrid graph, and graded builds restore the two Copernicus
+sets (see the runbook's
+[current state](../refresh-runbook.md#current-state)).*
+
 - No graded graph has shipped. The planet graded at 400 m missed the gate
   on 2026-11-26 in New York and Chicago, so the 400 m set alone will not
   ship.

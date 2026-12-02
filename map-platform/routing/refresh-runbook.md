@@ -1,9 +1,10 @@
 # Refresh the worldwide bicycle graph
 
-The first production release used one Valhalla archive for the gaps in Apple
-Maps Cycling. The iPhone still tries MapKit for each request. Follow the
-[build procedure](README.md) for the commands and use this runbook to reproduce
-the infrastructure, transfer, and deployment that passed qualification.
+Production serves one Valhalla archive of the whole planet, graded with
+elevation, for Create a Route and for saved-route detours. The iPhone still
+tries MapKit first for each detour. Follow the [build procedure](README.md)
+for what each tool does, and use this runbook to repeat the build, the
+transfer and the deployment that the last refresh went through.
 
 This page is the procedure. The experiments behind its rules and the record
 of every planet build and switch are in the
@@ -81,8 +82,10 @@ has to watch it. Run the commands below from a checkout at the commit whose
 tools should build; that commit must be on GitHub. `JOB` names the run, for
 example `r400-261116`, and `VPS` is the Coolify VPS.
 
-The scripts were written on 2026-11-26 and have not yet run on a real
-builder; see [what that leaves open](builder/README.md#not-verified-on-a-real-builder).
+The chain has run four planet builds: on 2026-11-27, 2026-11-28, 2026-11-30
+and 2026-12-01 (see the [refresh history](refresh-history.md#contents)). The
+builder's page lists
+[what a real builder had to show](builder/README.md#what-a-real-builder-had-to-show).
 
 1. Confirm the intended Google Cloud project, linked billing account, available
    credits, and quota. See [Cloud Billing Reports](https://console.cloud.google.com/billing)
@@ -106,12 +109,14 @@ builder; see [what that leaves open](builder/README.md#not-verified-on-a-real-bu
    SSH allowed from the VPS only, and an on-demand `c4-highmem-24-lssd` in
    `europe-west4-b` with Ubuntu 24.04 amd64, no service account, an
    auto-deleting boot disk and a 24-hour lifetime after which it deletes
-   itself. For a graded build that should restore the
-   [kept elevation tiles](builder/README.md#kept-elevation-tiles), add
-   `--cache-reader bicino-routing-builder@chiho-prod.iam.gserviceaccount.com`:
-   the builder then runs as that account, which can read the tile bucket
-   and nothing else. The account exists since 2026-11-27;
-   `builder/cache-access.sh --show` prints who may read the bucket.
+   itself. For a graded build add
+   `--cache-reader bicino-routing-builder@chiho-prod.iam.gserviceaccount.com`
+   to both commands: the builder then runs as that account, which can read
+   the tile bucket and nothing else. Step 5 needs it for the
+   [kept elevation tiles](builder/README.md#kept-elevation-tiles) and for
+   the terrain sources' files in the same bucket. The account exists since
+   2026-11-27; `builder/cache-access.sh --show` prints who may read the
+   bucket.
 4. Read the builder's Ed25519 host key through the authenticated Compute
    Engine serial console, before the first connection:
 
@@ -134,11 +139,15 @@ builder; see [what that leaves open](builder/README.md#not-verified-on-a-real-bu
      ServerAliveInterval 30
    ```
 
-5. Set the builder up and start the chain, in one command:
+5. Set the builder up and start the chain, in one command. `YYMMDD` is the
+   newest snapshot under <https://planet.openstreetmap.org/pbf/>, and
+   `--terrain` is the list under [Current state](#current-state):
 
    ```sh
    ssh root@VPS "ssh -F /root/.ssh/bicino-valhalla-JOB.d/config builder \
-     'bash -s -- --commit $(git rev-parse HEAD) --planet-date 261116 --opening-radius 400 --start'" \
+     'bash -s -- --commit $(git rev-parse HEAD) --planet-date YYMMDD --opening-radius 400 \
+       --terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127 \
+       --elevation-cache elevation-cache-2026-11-26.json --start'" \
      < map-platform/routing/builder/setup.sh
    ```
 
@@ -148,21 +157,28 @@ builder; see [what that leaves open](builder/README.md#not-verified-on-a-real-bu
    distinct, unmounted and blank, stripes only those with mdadm RAID 0 and
    mounts the ext4 scratch volume at `/srv/bicino-routing-scratch`. It checks
    the tools out at the commit, writes the run's settings and starts the
-   chain. Leave out `--opening-radius` to build only the ungraded planet,
-   the graph production serves. Add `--terrain usgs-3dep-13,nrcan-mrdem-30`
-   to grade with the hybrid of the terrain models and opened Copernicus:
-   the elevation stage then also downloads 3DEP's tiles (364 GB), reads
-   MRDEM-30 for Canada's cells and blends both in, and both graphs are
-   built with every bridge marked as one (see
-   [the builder's page](builder/README.md#the-chain)). `--terrain` names
-   every source of `elevation-sources.json` in its order; `setup.sh`
-   refuses any other value before the chain starts. No builder has run
-   that yet. Add
-   `--elevation-cache elevation-cache-2026-11-26.json` to
-   restore the raw tiles and the tiles opened at 400 m from their bucket
-   instead of building them for 2 hours 20 minutes. Every tar and every tile
-   is checked against that record; a set that cannot be restored is built,
-   and the status says so. No builder has run that yet either.
+   chain.
+
+   `--terrain` grades with the hybrid: each terrain source of
+   `elevation-sources.json` where it has data, and Copernicus opened at
+   400 m elsewhere. It names every source the list does not hold back, in
+   the list's order, and `setup.sh` refuses any other value before the
+   chain starts. The elevation stage then reads the terrain sources and
+   blends them in, both graphs are built with every bridge marked as one,
+   and the `crossings` stage and the terrain scan run (see
+   [the builder's page](builder/README.md#the-chain)).
+
+   `--elevation-cache elevation-cache-2026-11-26.json` restores the raw
+   tiles and the tiles opened at 400 m from their bucket instead of building
+   them for 2 hours 20 minutes. Every tar and every tile is checked against
+   that record; a set that cannot be restored is built, and the status says
+   so. Both flags read the bucket with the reader account of step 3. The
+   kept tiles of CEDD and GSI have no other source, so without the account
+   the elevation stage stops before it builds anything.
+
+   Without `--opening-radius` the chain builds only an ungraded planet.
+   Production has served a graded graph since 2026-11-28, so a refresh
+   keeps all three flags.
 6. Ask where the build stands whenever you like. Copy
    `builder/builder_status.py` to the VPS once, or run it from a laptop with
    `--via`:
@@ -176,7 +192,9 @@ builder; see [what that leaves open](builder/README.md#not-verified-on-a-real-bu
    missed), 5 when a stage failed and 7 when it got no usable answer. Exit 7
    means unreachable, never running: fix the connection and ask again. With
    `--wait` it polls until the chain is no longer running. A graded build
-   takes about 7.5 hours, an ungraded one about 4.
+   with the terrain sources and the crossings stage takes about ten hours
+   (10 h 11 min on 2026-11-30, 9 h 20 min on 2026-12-01), an ungraded one
+   about 4.
 
    When the VPS cannot be reached, the builder's serial console still shows
    the chain: `gcloud compute instances get-serial-port-output --start=N`
@@ -205,7 +223,10 @@ builder; see [what that leaves open](builder/README.md#not-verified-on-a-real-bu
    as stale and are neither reused nor deleted (see
    [Build again with other settings](builder/README.md#build-again-with-other-settings)).
 
-A worldwide-gap build is not part of the chain. Run `setup.sh` without
+A worldwide-gap build, the coverage of the first release, is not part of
+the chain, and nothing serves that graph any more: production moved to the
+planet graph, and the archive was deleted from the VPS on 2026-11-28. The
+tools still build it. Run `setup.sh` without
 `--start` and build by hand on the scratch volume, under a transient systemd
 unit so it survives an SSH disconnect. Capture Apple's official Maps Cycling
 list and review coverage differences with the versioned policy before building
@@ -260,9 +281,12 @@ fails the stage and needs the investigation described here.
   build of the same snapshot. Check that `use_hills` changes routes in hilly
   cities and that flat cities keep theirs.
   Run `compare_elevation.py` against the two planet services as this check.
-- Include a direct Valhalla miss in the Apple-listed interior near Fairview,
-  Oklahoma. A live MapKit request there can still succeed. The first release
-  also returned no route from either provider at Great Bear Lake in Canada.
+- The smoke probes also hold two answers that must stay as they are.
+  Fairview, Oklahoma, in the Apple-listed interior, must route on a planet
+  graph and must return no route on a worldwide-gap graph; a live MapKit
+  request there can still succeed. Great Bear Lake in Canada must return no
+  route on either graph, as in the first release, where neither provider
+  found one.
 
 ### The elevation gate
 
@@ -299,22 +323,28 @@ read-only `rrsync` SSH identity on the builder. Generate its private key on
 the VPS. Use a separate SSH config and pinned host key. Keep graph artifacts
 on VPS disk and transfer them directly from the builder.
 
-On a builder set up with [builder/](builder/README.md), the chain has linked
-both archives into `export/`, and `authorize-export-key.sh` gives the
-transfer key a user of its own, `bicino-export`, that can only read that
-folder with rsync:
+`authorize-export-key.sh` sets that identity up on a builder of
+[builder/](builder/README.md). The chain has linked both archives into
+`export/`, and the script gives the transfer key a user of its own,
+`bicino-export`, that can only read that folder with rsync:
 
 ```sh
 ssh -F "$job_config" builder "sudo /srv/bicino-routing-scratch/tools/repo/map-platform/routing/builder/authorize-export-key.sh" \
   < transfer-key.pub
 ```
 
-The stager's source is then `bicino-export@ADDRESS:ungraded/valhalla_tiles.tar`,
-or `graded/` for a graded graph, and its manifest is `export/ungraded/manifest.json`.
+The stager's source is then `bicino-export@HOST:graded/valhalla_tiles.tar`,
+where `HOST` is the builder as the transfer key's SSH config names it, and
+its manifest is `graded/manifest.json` of the export pulled in step 7 of the
+build. A graph without elevation is under `ungraded/`.
 
 Start with Zstandard-compressed rsync and keep the 50 GB free-space reserve in
-`stage_graph.py`. Check available space for the current, candidate, previous,
-and temporary transfer files. The VPS stages in
+`stage_graph.py`. The VPS holds the serving archive and nothing older (see
+[Rollback and cleanup](#rollback-and-cleanup)), so check that the size of
+the candidate's archive plus that reserve is free before the transfer; the
+stager refuses to start otherwise. The last two archives were 107.6 GB. The
+parallel tail procedure below needs room for its segments too. The VPS
+stages in
 `/var/lib/bicino-valhalla/graphs/.${sha}.incoming/valhalla_tiles.tar` and serves
 archives only after verification and atomic placement under the digest path.
 
@@ -322,7 +352,7 @@ archives only after verification and atomic placement under the digest path.
 root=/var/lib/bicino-valhalla/graphs
 python3 stage_graph.py --root "$root" --manifest "$manifest" \
   --expected-sha256 "$sha" --ssh-config "$ssh_config" \
-  --source "$builder_host:valhalla_tiles.tar" --compress-transfer
+  --source "bicino-export@$builder_host:graded/valhalla_tiles.tar" --compress-transfer
 ```
 
 When one SSH stream stalls below the needed rate, use the parallel tail procedure
@@ -364,17 +394,26 @@ replays, lock pull request and production checks, is under its build in the
 [Development since 2026-12-01](refresh-history.md#development-since-2026-12-01)
 and
 [Production since 2026-12-01](refresh-history.md#production-since-2026-12-01).
+The first rollout was
+[#853](https://github.com/seichris/open-bike-computer/pull/853).
 
 1. Repeat the archive smoke, coverage, and border checks from the exact staged
-   mount. Try both cities from the development API network. Switch the private
-   development Valhalla sidecar to the candidate while keeping the previous
-   sidecar and archive available for rollback. Verify the sidecar's mount and
-   the real API container's route to it before the phone test.
-2. Replay saved routes on an enrolled Bicino Dev iPhone in Buenos Aires and
-   Dubai. Confirm MapKit-first fallback through the App Attest-protected API,
-   both route lines, confirmed rejoin, and resumed GPX guidance. Check a
-   MapKit-only success such as Amsterdam and run the shared Swift offline
-   tests. Clear simulated location after the phone runs.
+   mount. Route Buenos Aires and Dubai from the development API network.
+   Switch the private development Valhalla sidecar to the candidate. The
+   sidecar and archive it replaces stay, detached, until production serves
+   the candidate, and are deleted then; nothing older is kept (see
+   [Rollback and cleanup](#rollback-and-cleanup)). Verify the sidecar's
+   mount and the real API container's route to it before the next step.
+2. Replay saved routes on the phone when the app, the API or the costing
+   options have changed since the last replay. On an enrolled Bicino Dev
+   iPhone, replay in Buenos Aires and Dubai. Confirm MapKit-first fallback
+   through the App Attest-protected API, both route lines, confirmed
+   rejoin, and resumed GPX guidance. Check a MapKit-only success such as
+   Amsterdam and run the shared Swift offline tests. Clear simulated
+   location after the phone runs. A refresh that changes only the graph may
+   ship on the API checks of steps 1 and 5, with development's detour
+   answers for the three cities ready through the API, as the switch of
+   2026-12-01 did.
 3. Place the verified archive under
    `/var/lib/bicino-valhalla-production/graphs/${sha}/valhalla_tiles.tar`.
    On the same filesystem, hard-link the sealed archive and copy its manifest
@@ -399,7 +438,6 @@ and
    `bicino.valhalla` provider, and usable geometry and maneuvers.
    Check the public production `/healthz` and HTTP 401 for an
    unauthenticated request to `/v1/bicycle-detours`.
-   [Production rollout #853](https://github.com/seichris/open-bike-computer/pull/853)
 
 ## Rollback and cleanup
 
@@ -425,11 +463,14 @@ rule, subnet, and VPC. `builder/teardown.sh --job JOB` prints those deletions
 and `--delete` runs them, then fails unless the instance, its disks, the
 firewall rule, the subnet and the network are all gone. Deleting the builder
 destroys everything on its scratch volume, so pull `export/` first. Its
-elevation tiles go too. Those of the 2026-11-26 builder, raw and opened at
-400 m, are kept in a bucket (see
-[what is kept](builder/elevation-cache-proposal.md#what-is-kept)) and a
-build can [restore them](builder/README.md#kept-elevation-tiles); tiles of
-another method are not kept. Revoke and
+elevation tiles go too. The bucket keeps three things (see
+[what is kept](builder/elevation-cache-proposal.md#what-is-kept)): the raw
+Copernicus tiles and those opened at 400 m of the 2026-11-26 builder, which
+a build can [restore](builder/README.md#kept-elevation-tiles); the hybrid
+and terrain tiles of the 2026-11-27 build, which no stage restores yet; and
+the files of the terrain sources that have a copy there, Sonny's zips and
+the kept tiles of CEDD and GSI, which the elevation stage fetches. No
+record keeps the tiles of a later build. Revoke and
 remove the one-time transfer keys and remove
 transfer segments and unused development sample archives from the VPS. Keep
 the active graph, the release manifest, and small test records.

@@ -63,19 +63,24 @@ nothing waits for it but the result.
 | `inputs` | Download the pinned Natural Earth layers and write the audit's inventory. | 1 min |
 | `elevation` | Write the raw Copernicus tiles, then open them. With `--terrain`, also read the terrain sources, write their tiles and the hybrid. Runs `build_elevation.py` up to four times: each run resumes from the receipts. With `--elevation-cache`, [kept tiles are restored first](#kept-elevation-tiles) and only the rest is built. | 2 h 20 min without a terrain source and without kept tiles |
 | `build-ungraded` | `build_graph.py --coverage planet`, with `--all-bridges` when the run has a terrain source. | 3 h 25 min alone, 4 h 50 min beside the graded build |
-| `crossings` | With terrain sources: find every crossing inside a terrain source's area and rewrite the planet so that Valhalla grades each false step at a crossing from its ends; see [Crossings](#crossings). | not measured on a builder; see below |
+| `crossings` | With terrain sources: find every crossing inside a terrain source's area and rewrite the planet so that Valhalla grades each false step at a crossing from its ends; see [Crossings](#crossings). | 3 h 3 min and 2 h 58 min on the builds of 2026-11-30 and 2026-12-01 |
 | `build-graded` | The same with `--elevation`, and with terrain sources the crossings stage's roads (`--crossings-from`). | 4 h 50 min |
 | `qualify-ungraded`, `qualify-graded` | Smoke probes, cross-border probes, the territory audit and the profile probe, with no network. | under 1 min each |
 | `gate` | Serve both archives and run `compare_elevation.py` over every city. | 1 min |
-| `terrain-scan` | With terrain sources: look for artifacts in the terrain tiles and measure the graded graph's edges beside them; write the [terrain report](#terrain-scan). | not measured on a builder; see below |
+| `terrain-scan` | With terrain sources: look for artifacts in the terrain tiles and measure the graded graph's edges beside them; write the [terrain report](#terrain-scan). | 29 min on both of those builds |
 | `result` | Write `export/result.json` and link the archives into `export/`. | seconds |
 
-The times are from the 2026-11-25 and 2026-11-26 builds. The whole chain
-takes about 7.5 hours. Without `--opening-radius` the run builds only the
-ungraded planet, the graph production serves: `elevation`, `build-graded`,
-`qualify-graded`, `gate`, `crossings` and `terrain-scan` are skipped, and it
-takes about 4 hours. Without `--terrain`, `crossings` and `terrain-scan` are
-skipped.
+The other times are from the 2026-11-25 and 2026-11-26 builds, which had no
+terrain source: that chain took about 7.5 hours. With five terrain sources,
+kept tiles and the crossings stage, the builds of 2026-11-30 and 2026-12-01
+took 10 h 11 min and 9 h 20 min: `elevation` 2 h 11 min and 1 h 25 min,
+`build-ungraded` 4 h 13 min and 4 h 12 min, `build-graded` 4 h 28 min and
+4 h 27 min (see the
+[refresh history](../refresh-history.md#planet-build-of-2026-11-30)). Without
+`--opening-radius` the run builds only the ungraded planet: `elevation`,
+`build-graded`, `qualify-graded`, `gate`, `crossings` and `terrain-scan` are
+skipped, and it takes about 4 hours. Without `--terrain`, `crossings` and
+`terrain-scan` are skipped.
 
 `--terrain usgs-3dep-13,nrcan-mrdem-30,sonny-dtm-europe-1s-v25,linz-nz-lidar-1m-dem,cedd-hk-lidar-dtm-2020,gsi-japan-dem5a-dem10b-20261127` grades with the hybrid: the terrain
 sources of [elevation-sources.json](../elevation-sources.json) where they
@@ -113,8 +118,9 @@ ways:
   `ROOT/elevation-terrain-files/` first: `elevation_cache.py fetch-terrain
   --token-file` with a token of your own fetches them. The North
   American part ran on a builder on 2026-11-27 (see the refresh history's
-  [planet gate for the hybrid](../refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27));
-  no builder has read Sonny's tiles yet. MRDEM-30 is read from one object
+  [planet gate for the hybrid](../refresh-history.md#planet-gate-for-the-hybrid-of-2026-11-27)),
+  and Sonny's, LINZ's and CEDD's on the builds of 2026-11-28, 2026-11-30
+  and 2026-12-01; GSI's ran on 2026-11-28 only. MRDEM-30 is read from one object
   in `ca-central-1`; a build stops when its size or ETag is no longer the
   pinned one, or when a zip of Sonny's is not the one its catalog pins. A terrain worker holds a whole 3DEP tile: in the Chicago
   rehearsal the container with three workers peaked at 3.8 GiB, about
@@ -326,8 +332,8 @@ either: a sinkhole or a pond in level ground looks the same.
 A cell took 2 seconds and 1.1 GB on a laptop, so 20 workers need about
 22 GB. By hand on 2026-11-27 the same reads took about 25 and 5 minutes at
 4 cores for the 3,197 terrain cells, and the lookups of 63,989 steep
-hollows 286 seconds at 4 at once. No builder has run the stage yet; its
-unit allows 3 hours.
+hollows 286 seconds at 4 at once. On the builders of 2026-11-30 and
+2026-12-01 the stage took 29 minutes; its unit allows 3 hours.
 
 ## Kept elevation tiles
 
@@ -381,8 +387,9 @@ not fail for it. The reason is in the stage's log, in
   kept tiles of elevation-cache-2026-11-26.json: raw restored in 412 s; opened-400 NOT restored and built instead (may not read ... (HTTP 403): ...)
 ```
 
-Both sets together are 244 GB. Restoring them is expected to take 15 to 20
-minutes in place of 2 hours 20 minutes; no builder has measured it. While a
+Both sets together are 244 GB. On 2026-11-27 a builder restored them in 12
+minutes, the raw set in 430 seconds and the 400 m set in 297, in place of
+2 hours 20 minutes. While a
 set is restored it needs about twice its size on scratch, 320 GB for the raw
 tiles, because each tar lies beside its tiles until it is checked.
 
@@ -520,7 +527,7 @@ Run `setup.sh` again with the new settings and `--start`. It rewrites
 | 2026-11-27: two rehearsals shared a laptop's Docker. Every run named its elevation container `bicino-elevation` and labelled it `bicino.stage=elevation`, so the elevation stage of one removed the other's container. | A stage's label holds its scratch directory and its names end in the run's id (see [The chain](#the-chain)). Two rehearsals now [run at the same time](#rehearse-on-a-city-sample). |
 | Every run: the gate ran last, by hand, after about 7.5 hours. | The gate is a stage. On city samples it can run before a planet is built (see [Rehearse](#rehearse-on-a-city-sample)). |
 | 2026-11-27: the first hybrid planet's terrain artifacts and the roads they touch were found only by hand, with scratch scripts on the builder and a laptop, after the chain had ended. | The `terrain-scan` stage runs those scans on every graded build with terrain sources and writes [its report](#terrain-scan) beside the gate's. |
-| Every run: the elevation tiles were rebuilt, about 2 h 20 min, from data that does not change. | The raw and the 400 m tiles of 2026-11-26 are kept in a bucket, and `--elevation-cache` [restores them](#kept-elevation-tiles), checked tile by tile. No builder has done so yet. |
+| Every run: the elevation tiles were rebuilt, about 2 h 20 min, from data that does not change. | The raw and the 400 m tiles of 2026-11-26 are kept in a bucket, and `--elevation-cache` [restores them](#kept-elevation-tiles), checked tile by tile. The builds of 2026-11-27, 2026-11-30 and 2026-12-01 did. |
 
 ## Rehearse on a city sample
 
@@ -671,11 +678,19 @@ cross-border probes and the profile probe. Its result file says
   container and recorded the stage as failed, as before.
 - Without `--map-platform-image` the pinned image is pulled, about 2 GB.
 
-## Not verified on a real builder
+## What a real builder had to show
 
-These scripts were written on 2026-11-26 without a builder. The stage scripts,
-the wrapper, the markers, the result file and the unit files' order ran in
-the rehearsal, in Ubuntu 24.04 containers. What only a real builder can show:
+These scripts were written on 2026-11-26 without a builder. Since then the
+chain has run four planet builds to a complete result: the hybrid of
+2026-11-27, and the builds of 2026-11-28, 2026-11-30 and 2026-12-01 with the
+regional terrain sources, the crossings stage and the terrain scan (see the
+[refresh history](../refresh-history.md#contents)). Those builds ran the
+chain as a whole. The items below were not checked off one by one, so an
+item without a dated note has no record of its own.
+
+When the scripts were written, the stage scripts,
+the wrapper, the markers, the result file and the unit files' order had run in
+the rehearsal, in Ubuntu 24.04 containers. What only a real builder could show:
 
 - **systemd itself.** That `Wants=` and `After=` start independent stages
   together and the result unit last, that `ExecStopPost=` gets
@@ -707,16 +722,21 @@ the rehearsal, in Ubuntu 24.04 containers. What only a real builder can show:
 - **The hybrid at planet size.** 955 downloads from the USGS bucket and the
   speed a builder gets from it, the blend of 26,475 cells, and a graph
   build with `--all-bridges`. The rehearsal ran them for one cell and two
-  sample graphs.
+  sample graphs. Shown on 2026-11-27: the terrain round took 35 minutes
+  and the blend 19.5, and both graphs were built with the flag.
 - **The crossings stage at planet size.** Its time, memory and scratch:
   the filter and extracts over the planet, `sites` on about 150 blocks of
   six terrain sources, profiles of several million sites in one process,
   and `osmium apply-changes` writing the planet again. It ran on city
   samples and in tests; the 2026-11-27 count took about 40 minutes for the
-  62 US and Canadian extracts on a laptop, two at a time.
+  62 US and Canadian extracts on a laptop, two at a time. Measured on
+  2026-11-30 and 2026-12-01, with five terrain sources: 3 h 3 min and
+  2 h 58 min, in chains whose memory peaked at 180 and 174 GB and whose
+  scratch peaked at about 1,220 GB.
 - **The terrain scan at planet size.** Its time and memory with 20
   workers over about 3,200 terrain cells, and some 64,000 `/locate`
-  lookups against the planet graph. It ran on city samples only.
+  lookups against the planet graph. It ran on city samples only. Measured
+  on 2026-11-30 and 2026-12-01: 29 minutes.
 - **`builder_status.py` over real SSH**, through the VPS and with a Tailscale
   re-authentication pending. Tests fed it those replies.
 - **Restoring kept tiles on a builder.** Shown on 2026-11-27 by the first
@@ -729,6 +749,7 @@ the rehearsal, in Ubuntu 24.04 containers. What only a real builder can show:
   The other items in this list were not checked one by one; that build ran
   the whole chain to a complete result.
 
-On the first real build, start the chain and stay for the first ten minutes:
-`images`, `download`, `inputs` and `elevation` should all be running or done,
-and `systemctl list-jobs` should show the later stages waiting.
+The advice for the first real build still holds for the first build after
+the units or `setup.sh` change: start the chain and stay for the first ten
+minutes. `images`, `download`, `inputs` and `elevation` should all be running
+or done, and `systemctl list-jobs` should show the later stages waiting.
