@@ -44,7 +44,8 @@ day and writes deletions with the old version, so it cannot be cut; the
 hours after the last daily change come from OpenStreetMap's minute changes
 instead, which carry every version and deletion. Those cover the world, so
 the result is cut back to the region's boundary as Geofabrik cuts it
-(`osmium extract --strategy smart` with the region's `.poly`). Nodes its
+(`osmium extract --strategy smart` with the region's `.poly`, which must cut
+the monthly extract back to itself). Nodes its
 ways still name and it lacks are restored from their history on the
 OpenStreetMap API. Anything that does not line up exactly stops the run.
 The boundaries fetched from the API (`adminWays`, `adminRelations`) are
@@ -79,8 +80,10 @@ PLANET_HEAD_BYTES = 256 << 10
 # A monthly extract is at most about 31 days older than the snapshot.
 MAX_CHANGES = 40
 # Geofabrik writes a daily change each evening, so the minutes after the last
-# one are under a day unless Geofabrik is behind.
-MAX_MINUTES = 3 * 24 * 60
+# one are under a day (Berlin's rewind to planet-261116 took 214). One osmium
+# process holds them all, and they cover the world, so more than 30 hours of
+# them, as when Geofabrik is behind, stops the run.
+MAX_MINUTES = 30 * 60
 # Berlin's rewind to 2026-11-16 lost 27 nodes and Greater London's 146.
 MAX_RESTORED_NODES = 2000
 
@@ -281,7 +284,12 @@ def minute_ending_at(moment, fetch=fetch):
         ends = minute_state(state, fetch)
     for sequence in (state, state - 1, state + 1, state - 2, state + 2):
         if minute_state(sequence, fetch) == moment:
-            return sequence
+            # An empty minute during an outage can repeat a timestamp; take the last one.
+            for _ in range(60):
+                if minute_state(sequence + 1, fetch) != moment:
+                    return sequence
+                sequence += 1
+            raise ValueError(f"more than 60 minute changes end at {moment}")
     raise ValueError(f"no minute change ends at {moment}, so the minutes after it cannot be joined exactly")
 
 
@@ -337,8 +345,8 @@ def rewind(city, region, planet_date, out, run=run, fetch=fetch, output=output, 
     minutes, previous = [], last_end
     for number in range(start + 1, stop + 1):
         ends = minute_state(number, fetch)
-        if ends <= previous:
-            raise ValueError(f"minute change {number} ends at {ends}, not after {previous}")
+        if ends < previous:
+            raise ValueError(f"minute change {number} ends at {ends}, before {previous}")
         change = work / f"minute-{number}.osc.gz"
         change.write_bytes(fetch(f"{MINUTES}{replication_path(number)}.osc.gz"))
         minutes.append(change)
@@ -352,6 +360,14 @@ def rewind(city, region, planet_date, out, run=run, fetch=fetch, output=output, 
     boundary = work / "region.poly"
     name = city["extract"].rsplit("/", 1)[-1]
     boundary.write_bytes(fetch(f"{GEOFABRIK}{city['extract']}/{name}.poly"))
+    # The boundary is today's; it must still cut the region's own extract back to itself.
+    itself = work / "region-trimmed.osm.pbf"
+    run("osmium", "extract", "-p", boundary, "--strategy", "smart", region, "-o", itself, "--overwrite")
+    same = output("osmium", "diff", "--quiet", region, itself)
+    itself.unlink(missing_ok=True)
+    if same.returncode != 0:
+        raise ValueError(f"{name}.poly does not cut {region.name} back to itself (osmium diff exit "
+                         f"{same.returncode}): the region's boundary is not the one its extract was cut with")
     run("osmium", "extract", "-p", boundary, "--strategy", "smart", cut, "-o", trimmed, "--overwrite")
     lost = missing_nodes(trimmed, output)
     if len(lost) > MAX_RESTORED_NODES:

@@ -2778,7 +2778,7 @@ class SampleTests(unittest.TestCase):
 
     def rewind_fakes(self, made="2026-11-01T21:21:36Z", sequence="4951", ends=None, histories=None, lost=(4, 5),
                      still=(), refs_status=None, stream="https://download.geofabrik.de/europe/germany/berlin-updates",
-                     planet=None, minute=None, daily_missing=()):
+                     planet=None, minute=None, daily_missing=(), boundary_differs=False):
         """Fakes for a rewind of Berlin: headers, Geofabrik's and the planet's changes, the API's node histories."""
         planet = self.minute_time(7374505) if planet is None else planet
         minute = minute or (lambda number: (number, self.minute_time(number)))
@@ -2805,7 +2805,9 @@ class SampleTests(unittest.TestCase):
                              "header.option.osmosis_replication_sequence_number": sequence,
                              "header.option.osmosis_replication_base_url": stream}[command[3]]
                 return subprocess.CompletedProcess(command, 0, value + "\n", "")
-            missing = lost if command[-1].endswith("trimmed.osm.pbf") else still
+            if command[1] == "diff":
+                return subprocess.CompletedProcess(command, 1 if boundary_differs else 0, "", "")
+            missing = lost if command[-1].endswith("/trimmed.osm.pbf") else still
             status = refs_status if refs_status is not None else (1 if missing else 0)
             return subprocess.CompletedProcess(command, status, "".join(f"n{node} in w9\n" for node in missing),
                                                f"Nodes in ways missing: {len(missing)}\n")
@@ -2879,6 +2881,11 @@ class SampleTests(unittest.TestCase):
             self.assertIn("https://download.geofabrik.de/europe/germany/berlin/berlin.poly", fetched)
             self.assertIn(["osmium", "extract", "-p", str(work / "region.poly"), "--strategy", "smart",
                            str(work / "cut.osm.pbf"), "-o", str(work / "trimmed.osm.pbf"), "--overwrite"], commands)
+            # Today's boundary must first cut the monthly extract back to itself.
+            itself = str(work / "region-trimmed.osm.pbf")
+            self.assertLess(commands.index(["osmium", "extract", "-p", str(work / "region.poly"), "--strategy", "smart",
+                                            str(region), "-o", itself, "--overwrite"]),
+                            commands.index(["osmium", "diff", "--quiet", str(region), itself]))
             self.assertEqual(record["snapshot"], planet)
             self.assertEqual(record["changes"], {"url": "https://download.geofabrik.de/europe/germany/berlin/updates/",
                                                  "first": 4952, "count": 14, "lastEnds": "2026-11-15T21:22:28Z"})
@@ -2902,6 +2909,16 @@ class SampleTests(unittest.TestCase):
             evening = self.minute_time(7374291 + 120)  # 2026-11-15T23:22:28Z
             (_, record), _, _, _, _ = self.rewind(directory, planet=evening, lost=())
             self.assertEqual((record["snapshot"], record["minutes"]["last"]), (evening, 7374411))
+
+    def test_minutes_that_repeat_a_timestamp_join_at_the_last_of_them(self):
+        def repeated(number):
+            # An outage: 7374291 and 7374292 both end at the daily change's end, 7374505 and 7374506 at the planet's.
+            shift = 1 if number in (7374292, 7374506) else 0
+            return number, self.minute_time(number - shift - (1 if number > 7374292 else 0))
+        with tempfile.TemporaryDirectory() as directory:
+            (_, record), _, _, _, fetched = self.rewind(directory, minute=repeated, lost=(),
+                                                         planet=self.minute_time(7374504))
+            self.assertEqual(record["minutes"], {"url": self.MINUTES, "first": 7374293, "last": 7374506})
 
     def test_a_daily_change_not_published_yet_leaves_the_rest_to_the_minutes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2933,7 +2950,10 @@ class SampleTests(unittest.TestCase):
             "do not reach the planet's moment": {
                 "ends": lambda number: self.minute_time(7374291 - 1000 + number - 4952).replace(":", "\\:")},
             "ends at 2026-11-02T21:22:28Z, not after": {"ends": lambda number: "2026-11-02T21\\:22\\:28Z"},
-            "more than 4320": {"daily_missing": {4952}, "made": self.minute_time(7374291 - 20000)},
+            "more than 1800": {"daily_missing": {4952}, "made": self.minute_time(7374291 - 20000)},
+            "is not the one its extract was cut with": {"boundary_differs": True},
+            "minute change 7374300 ends at .*, before": {
+                "minute": lambda number: (number, self.minute_time(number - 5 if number == 7374300 else number))},
         }
         for message, options in cases.items():
             with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:

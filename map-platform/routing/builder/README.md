@@ -738,13 +738,16 @@ both end exactly where a minute change ends (Berlin's change 4965 at minute
 7374291, planet-261116 at minute 7374505), so the two join without a gap or
 an overlap. The minute changes cover the world, so the cut history is
 trimmed to the region's boundary as Geofabrik cuts its extracts
-(`osmium extract --strategy smart` with the region's `.poly`, which gives
-Berlin's extract back object for object). Nodes the trimmed map's ways
+(`osmium extract --strategy smart` with the region's `.poly`). The `.poly`
+is today's, so it must first cut the monthly extract back to itself, which
+`osmium diff` checks; Berlin's and Kanto's did. Nodes the trimmed map's ways
 still name and it lacks are restored from their history on the
 OpenStreetMap API. Anything that does not line up exactly stops the stage:
 a planet header without a timestamp, a daily or minute change that does not
-end where the next begins, more than three days of minutes, a node that did
-not exist or was deleted at the moment. Geofabrik keeps the monthly
+end where the next begins, more than 30 hours of minutes (Geofabrik behind),
+a boundary that no longer cuts the extract back to itself, a node that did
+not exist or was deleted at the moment. An empty minute that repeats a
+timestamp is joined at the last of its kind. Geofabrik keeps the monthly
 extracts of the last three months, so an older planet cannot be rewound.
 `export/evidence/input/sample.json` records the monthly file, the daily and
 minute changes, the boundary, the restored nodes and the rewound file; the result names the snapshot as
