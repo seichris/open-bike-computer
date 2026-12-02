@@ -357,9 +357,11 @@ struct RouteCreatorPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(RouteCreatorFormat.details(
                     distanceMeters: plan.route.distanceMeters,
-                    travelTime: plan.route.expectedTravelTimeSeconds
+                    travelTime: plan.route.expectedTravelTimeSeconds,
+                    climb: plan.climb
                 ))
                 .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
                 Text("\(plan.legs.count) \(plan.legs.count == 1 ? "leg" : "legs") · \(plan.route.steps.count) instructions")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -426,7 +428,8 @@ struct RouteCreatorPanel: View {
         if let plan = session.currentPlan {
             return RouteCreatorFormat.details(
                 distanceMeters: plan.route.distanceMeters,
-                travelTime: plan.route.expectedTravelTimeSeconds
+                travelTime: plan.route.expectedTravelTimeSeconds,
+                climb: plan.climb
             ) + " · " + session.travelMode.title
         }
         if let failure = session.currentFailure {
@@ -564,24 +567,6 @@ struct RouteCreatorStopBadge: View {
         }
         .frame(width: 28)
         .accessibilityHidden(true)
-    }
-}
-
-enum RouteCreatorFormat {
-    static func details(distanceMeters: Double, travelTime: Double?) -> String {
-        let formatter = MeasurementFormatter()
-        formatter.unitOptions = .providedUnit
-        formatter.numberFormatter.maximumFractionDigits = 1
-        let distance = formatter.string(from: Measurement(
-            value: distanceMeters / 1_000,
-            unit: UnitLength.kilometers
-        ))
-        guard let travelTime, travelTime.isFinite, travelTime > 0 else { return distance }
-        let duration = DateComponentsFormatter()
-        duration.unitsStyle = .abbreviated
-        duration.allowedUnits = travelTime >= 3_600 ? [.hour, .minute] : [.minute]
-        guard let time = duration.string(from: max(travelTime, 60)) else { return distance }
-        return "\(distance) · \(time)"
     }
 }
 

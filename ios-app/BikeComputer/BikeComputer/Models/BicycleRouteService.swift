@@ -94,6 +94,8 @@ nonisolated extension RouteSurfaceBreakdownV1 {
 nonisolated struct BicycleRouteOptionV1: Equatable {
     let route: NavigationRouteV1
     let surfaces: RouteSurfaceBreakdownV1?
+    /// The route's climb and descent, when the service's graph has heights.
+    var climb: RouteClimbV1? = nil
 }
 
 /// Wire contract of `POST /v1/bicycle-routes`: one leg between two points
@@ -153,37 +155,48 @@ nonisolated struct BicycleRouteServiceRequestV1: Codable, Equatable, Sendable {
     }
 }
 
-/// Each route object has the detour route's shape plus the profile it used
-/// and, when asked for, its surface breakdown.
+/// Each route object has the detour route's shape plus the profile it used,
+/// its surface breakdown when asked for, and its climb (`ascentMeters` and
+/// `descentMeters`) when the service's graph is graded with elevation.
 nonisolated struct BicycleRouteServiceResponseV1: Decodable, Equatable {
     /// One route object: the shared detour route shape and its extra fields.
     nonisolated struct Route: Decodable, Equatable {
-        /// The profile is required; a malformed surface breakdown is
-        /// dropped rather than failing the route.
+        /// The profile is required; a malformed surface breakdown or climb
+        /// is dropped rather than failing the route.
         nonisolated private struct Extras: Decodable {
             private enum CodingKeys: String, CodingKey {
-                case profile, surfaces
+                case profile, surfaces, ascentMeters, descentMeters
             }
 
             let profile: String
             let surfaces: RouteSurfaceBreakdownV1?
+            let climb: RouteClimbV1?
 
             init(from decoder: Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
                 profile = try container.decode(String.self, forKey: .profile)
                 surfaces = try? container.decodeIfPresent(RouteSurfaceBreakdownV1.self, forKey: .surfaces)
+                // The service sends both or neither; half a pair is no climb.
+                if let ascent = try? container.decodeIfPresent(Double.self, forKey: .ascentMeters),
+                   let descent = try? container.decodeIfPresent(Double.self, forKey: .descentMeters) {
+                    climb = RouteClimbV1(ascentMeters: ascent, descentMeters: descent)
+                } else {
+                    climb = nil
+                }
             }
         }
 
         let route: BicycleDetourServiceResponseV1.Route
         let profile: String
         let surfaces: RouteSurfaceBreakdownV1?
+        let climb: RouteClimbV1?
 
         init(from decoder: Decoder) throws {
             route = try BicycleDetourServiceResponseV1.Route(from: decoder)
             let extras = try Extras(from: decoder)
             profile = extras.profile
             surfaces = extras.surfaces
+            climb = extras.climb
         }
     }
 
@@ -345,7 +358,7 @@ nonisolated enum BicycleRouteServiceDecoderV1 {
     }
 
     /// A converted route for the asked profile; a malformed surface breakdown
-    /// is dropped rather than failing the route.
+    /// or climb is dropped rather than failing the route.
     private static func option(
         from route: BicycleRouteServiceResponseV1.Route,
         query: BicycleRouteQueryV1
@@ -360,7 +373,8 @@ nonisolated enum BicycleRouteServiceDecoderV1 {
             return nil
         }
         let surfaces = query.surfaces ? route.surfaces.flatMap { $0.isValid ? $0 : nil } : nil
-        return BicycleRouteOptionV1(route: converted, surfaces: surfaces)
+        let climb = route.climb.flatMap { $0.isValid ? $0 : nil }
+        return BicycleRouteOptionV1(route: converted, surfaces: surfaces, climb: climb)
     }
 }
 

@@ -187,6 +187,7 @@ struct SavedRouteMapPreviewTests {
         try testMissingReplacedAndCorruptArchives()
         try testExpiryAndDeletion()
         try testFactoryAndCoordinateBoundary()
+        try testPlannedClimbOnTheCard()
         try testOverlayOwnershipAndCamera()
         testBikeLanesOverlayOrder()
         try testSettingsAction()
@@ -247,6 +248,64 @@ struct SavedRouteMapPreviewTests {
         SavedRouteMapSelection(identity: WatchRouteIdentityV1(archive: archive),
             displayName: name, route: archive.route, createdAt: archive.createdAt,
             deleteAfter: archive.deleteAfter)
+    }
+
+    /// A saved Bicino bike route shows the climb it was planned with; the
+    /// figure lives beside the archive and no other route gets one.
+    private static func testPlannedClimbOnTheCard() throws {
+        let english = Locale(identifier: "en_US")
+        let climb = RouteClimbV1(ascentMeters: 117.8, descentMeters: 38.1)
+        check(climb.climbText(usesMetricSystem: true, locale: english) == "118 m climb" &&
+            climb.climbText(usesMetricSystem: false, locale: english) == "386 ft climb" &&
+            RouteClimbV1(ascentMeters: 1_234.4, descentMeters: 0).climbText(usesMetricSystem: true, locale: english) == "1,234 m climb" &&
+            RouteClimbV1(ascentMeters: 1_234.4, descentMeters: 0).climbText(usesMetricSystem: false, locale: english) == "4,050 ft climb" &&
+            RouteClimbV1.zero.climbText(usesMetricSystem: true, locale: english) == "0 m climb",
+            "Climb reads in metres, or in feet for a rider who uses miles")
+
+        let fixture = LibraryFixture()
+        defer { fixture.cleanup() }
+        let bike = try archive(route(provider: RouteProviderPolicyV1.valhallaSavedOnPhone))
+        let summary = try fixture.install(bike)
+        check(try fixture.library.mapSelection(for: summary).plannedClimb == nil,
+            "A Bicino route saved without a climb has none")
+        let archiveFile = try fixture.store.record(matching: WatchRouteIdentityV1(archive: bike), now: fixture.clock.now).fileURL
+        let archiveBytes = try Data(contentsOf: archiveFile)
+        fixture.library.savePlannedClimb(climb, for: bike)
+        let loaded = try fixture.library.mapSelection(for: summary)
+        let archiveBytesAfter = try Data(contentsOf: archiveFile)
+        check(loaded.plannedClimb == climb && loaded.route == bike.route &&
+            loaded.identity == WatchRouteIdentityV1(archive: bike) && archiveBytesAfter == archiveBytes,
+            "The climb is read with the route and never written into its archive")
+        let preview = try SavedRouteMapPreviewFactory.make(loaded, now: { timestamp })
+        check(preview.climb == climb &&
+            preview.details(distance: "2.6 km", usesMetricSystem: true, locale: english) == "2.6 km · 118 m climb" &&
+            preview.details(distance: "1.6 mi", usesMetricSystem: false, locale: english) == "1.6 mi · 386 ft climb",
+            "The card shows the climb beside the distance")
+        fixture.library.savePlannedClimb(RouteClimbV1(ascentMeters: -1, descentMeters: 0), for: bike)
+        fixture.library.savePlannedClimb(RouteClimbV1(ascentMeters: .infinity, descentMeters: 0), for: bike)
+        check(try fixture.library.mapSelection(for: summary).plannedClimb == climb,
+            "A figure that is not a climb never replaces the kept one")
+        var odd = loaded
+        odd.plannedClimb = RouteClimbV1(ascentMeters: 200_000, descentMeters: 0)
+        check(try SavedRouteMapPreviewFactory.make(odd, now: { timestamp }).climb == nil,
+            "A figure too large to be a climb is not shown")
+
+        for provider in [RouteProviderPolicyV1.importedGPX, RouteProviderPolicyV1.mapKitSavedOnPhone] {
+            let other = try archive(route(provider: provider))
+            let otherSummary = try fixture.install(other)
+            fixture.library.savePlannedClimb(climb, for: other)
+            let otherSelection = try fixture.library.mapSelection(for: otherSummary)
+            check(otherSelection.plannedClimb == nil &&
+                fixture.library.elevationSidecar(for: PhoneRouteLibrary.elevationBinding(for: other))?.plannedClimb == nil,
+                "A GPX or Apple Maps route never gets a planned climb")
+        }
+
+        try fixture.library.delete(summary)
+        check(fixture.library.elevationSidecar(for: PhoneRouteLibrary.elevationBinding(for: bike)) == nil,
+            "Deleting the route deletes its climb")
+        let card = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/SavedRouteMapPreview.swift", encoding: .utf8)
+        check(card.contains("Text(preview.details(distance: distance))"),
+            "The saved-route card draws the distance and climb line")
     }
 
     private static func testLibraryReadsAndWatchIndependence() throws {
@@ -348,6 +407,7 @@ struct SavedRouteMapPreviewTests {
             check(abs(finish.latitude - expectedFinish.latitude) < 1e-7 && abs(finish.longitude - expectedFinish.longitude) < 1e-7, "Finish marker uses the final converted route coordinate")
             check(saved.route.points == points, "Factory leaves WGS-84 archive points unchanged")
             check(preview.displayName == "Local alias" && preview.sourceLabel == "Start" && preview.attribution == saved.route.provider.attribution, "Factory preserves display metadata")
+            check(preview.climb == nil && preview.details(distance: "300 m") == "300 m", "A route without a planned climb shows its distance alone")
             failure {
                 _ = try SavedRouteMapPreviewFactory.make(selection(saved), now: { timestamp }, convert: { _ in
                     CLLocationCoordinate2D(latitude: .nan, longitude: 0)
