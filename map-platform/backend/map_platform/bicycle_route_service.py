@@ -75,9 +75,15 @@ POINT_FIELDS = frozenset({"latitudeE6", "longitudeE6"})
 #   moderate dislike of rough surfaces.
 # - mountain: a mountain bike (default 16 km/h) that accepts any surface the
 #   graph allows bicycles on and prefers paths and tracks over roads.
-# Ferries are never used. use_hills has no effect on a graph built without
-# elevation, which production serves until a graded graph is promoted there
-# (MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES names the grading sources).
+# Ferries are never used. use_hills acts only on a graph graded with
+# elevation; development and production serve one
+# (MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES names its grading sources).
+# Everyday's use_hills 0.25 was chosen before any graph was graded and was
+# reviewed on the graded planet graph of 2026-12-01: kept. Over 320 random
+# 2-8 km legs in eight hilly cities graded from lidar it rides 2.6% further
+# than use_hills 1.0 and has 34% fewer metres at 10% or steeper; 0.5 has 31%
+# fewer for 2.0%, 0 has 42% fewer for 3.6%, and flat-city routes do not get
+# longer. See "Everyday's hill setting" in docs/bicycle-routes.md.
 PROFILES: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "road": MappingProxyType({
         "bicycle_type": "road",
