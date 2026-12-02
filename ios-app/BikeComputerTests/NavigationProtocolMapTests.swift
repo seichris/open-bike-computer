@@ -12237,6 +12237,75 @@ extension NavigationProtocolTests {
         pages = DeviceMapLibraryPages()
         assertEqual(pages.ingest(lastPage).nextOffset, 0, "a new connection cannot inherit old partial pages")
 
+        // A status read and a notification can both carry the board's current page.
+        let nineMaps = (0..<9).map { index in
+            DeviceInstalledMap(sessionID: "sd-\(index)", mapID: "map-\(index)",
+                manifestReceipt: receipt, signedManifestReceipt: signed, displayName: "Map \(index)",
+                payloadBytes: 100, boundsE7: nil)
+        }
+        func sdPage(_ offset: Int) -> DeviceMapLibrary {
+            DeviceMapLibrary(schemaVersion: 1, known: true, automatic: true, busy: false,
+                revision: 20, error: "", selectedSessionID: "", maps: Array(nineMaps[offset..<min(offset + 4, 9)]),
+                offset: offset, total: 9)
+        }
+        let malformedBounds: [(offset: Int, total: Int?)] = [
+            (Int.min, 9), (-4, 9), (Int.max, 9), (8, 9), (4, nil)
+        ]
+        for (offset, total) in malformedBounds {
+            var malformedPage = sdPage(4)
+            malformedPage.offset = offset
+            malformedPage.total = total
+
+            // A malformed page must never index either partial slots or a completed snapshot.
+            for cachedOffsets in [[0], [0, 4, 8]] {
+                pages = DeviceMapLibraryPages()
+                for cachedOffset in cachedOffsets { _ = pages.ingest(sdPage(cachedOffset)) }
+                let rejected = pages.ingest(malformedPage)
+                assert(rejected.library == nil && rejected.nextOffset == nil,
+                       "reject invalid inventory bounds before indexing with offset \(offset)")
+                assertEqual(pages.ingest(sdPage(8)).nextOffset, 0, "malformed input clears the cached snapshot")
+                _ = pages.ingest(sdPage(0))
+                assertEqual(pages.ingest(sdPage(4)).library?.maps, nineMaps,
+                            "fresh valid pages rebuild the inventory after rejection")
+            }
+        }
+        for offsets in [[0, 4, 4, 0, 8], [8, 0, 0, 4], [4, 8, 4, 0]] {
+            pages = DeviceMapLibraryPages()
+            var received = Set<Int>()
+            for offset in offsets {
+                received.insert(offset)
+                let observed = pages.ingest(sdPage(offset))
+                assertEqual(observed.nextOffset, [0, 4, 8].first { !received.contains($0) },
+                            "reordered and repeated status pages request only a missing page")
+                if received.count == 3 {
+                    assert(observed.library?.isComplete == true && observed.library?.maps == nineMaps,
+                           "all nine maps become actionable in SD order")
+                } else {
+                    assert(observed.library?.isComplete == false, "a partial SD list cannot enable install")
+                }
+            }
+        }
+        pages = DeviceMapLibraryPages()
+        _ = pages.ingest(sdPage(0))
+        _ = pages.ingest(sdPage(4))
+        var conflict = sdPage(4)
+        conflict.maps.swapAt(0, 1)
+        let restarted = pages.ingest(conflict)
+        assert(restarted.nextOffset == 0 && restarted.library?.isComplete == false,
+               "a contradictory copy of the same page invalidates partial assembly")
+        for offset in [0, 4, 8] { _ = pages.ingest(sdPage(offset)) }
+        let staleList = pages.ingest(conflict)
+        assert(staleList.nextOffset == 0 && staleList.library?.isComplete == false &&
+               staleList.library?.maps == nineMaps, "a conflicting page makes the cached list display-only")
+        assertEqual(pages.ingest(sdPage(0)).nextOffset, 4, "recovery requests fresh pages after a conflict")
+        pages = DeviceMapLibraryPages()
+        _ = pages.ingest(sdPage(0))
+        var duplicateSession = sdPage(4)
+        duplicateSession.maps[0] = nineMaps[1]
+        let invalid = pages.ingest(duplicateSession)
+        assert(invalid.nextOffset == 0 && invalid.library?.isComplete == false,
+               "two different SD slots cannot claim the same session")
+
         let nonce = String(repeating: "a", count: 32)
         assertEqual(String(data: MapLibraryControlPacket.make(action: "select", sessionID: "city", manifestReceipt: receipt, requestID: nonce)!, encoding: .utf8),
                     "MTRNlibrary-select|city|\(receipt)|\(nonce)", "selection results match an exact request nonce")
