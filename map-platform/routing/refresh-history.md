@@ -2983,10 +2983,10 @@ x8's gate report.
   Tokyo run first stopped in the crossings stage. No terrain source covers
   its cells, so the terrain tiles' `cells.txt` lists none, and the
   crossings stage, `crossing_stage.py` and the terrain scan each refused
-  such tiles. With the six sources Buenos Aires, Dubai, Singapore and
-  Shanghai lie under no terrain source either, so none of the four could
-  have rehearsed the hybrid chain since the crossings stage was added on
-  2026-11-28. A sample whose list is empty now runs through: the crossings
+  such tiles. With the six sources Buenos Aires, Dubai, Singapore,
+  Shanghai and the report-only São Paulo lie under no terrain source
+  either, so none of them could have rehearsed the hybrid chain since the
+  crossings stage was added on 2026-11-28. A sample whose list is empty now runs through: the crossings
   stage finds no crossing and hands the roads on unchanged, and the scan
   scans no cell. A planet whose list is empty still fails both stages.
   Shanghai then ran with the six sources, found 0 terrain cells and gave
