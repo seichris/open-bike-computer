@@ -407,11 +407,12 @@ connector.
   that costs it less than riding around, a bridge or a shopping street
   closed to riding for example. The service then asks again with
   `exclude_locations` holding the midpoint of each such stretch, and serves
-  the route that comes back when every walk on it is within the limit and
+  the route that comes back when every walk on it is within the limit,
   Valhalla's time for it is at most 5 minutes longer than for the route with
-  the walk. A route around that itself walks too far is asked around once
-  more, with its stretches added. The retries of one request share 8 s, and
-  a retry that fails leaves the leg as it was.
+  the walk, and it starts and ends within 10 m of where that route does. A
+  route around that itself walks too far is asked around once more, with
+  its stretches added. All of a request's retries share 8 s, and a retry
+  that fails leaves the leg as it was.
 - **Refused:** a longer walk nothing rides around in that time, any other
   mode, or a route with no bicycle maneuver at all is `no_bicycle_route`.
 - **Detours:** saved-route detours never accept push stretches and are not

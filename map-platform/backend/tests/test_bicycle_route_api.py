@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from itertools import chain, repeat
 from pathlib import Path
 from unittest.mock import patch
 
@@ -152,7 +153,9 @@ class RoutingTransport:
         # and no alternates, when set.
         self.body_with_heights: bytes | None = None
         # (status, body) for route requests that exclude that many locations.
-        self.excluding: dict[int, tuple[int, bytes]] = {}
+        # A key (count, True) or (count, False) answers only the requests
+        # that do or do not ask for alternates.
+        self.excluding: dict[int | tuple[int, bool], tuple[int, bytes]] = {}
 
     def request(self, *, method, url, headers, body, timeout_seconds, maximum_body_bytes):
         decoded = json.loads(body)
@@ -167,9 +170,11 @@ class RoutingTransport:
             return ProviderHTTPResponse(self.trace_status, {"content-type": "application/json"}, self.trace_body, url)
         if self.failure:
             raise ElevationProviderError(self.failure)
-        if len(decoded.get("exclude_locations", ())) in self.excluding:
-            status, answer = self.excluding[len(decoded["exclude_locations"])]
-            return ProviderHTTPResponse(status, {"content-type": "application/json"}, answer, url)
+        excluded = len(decoded.get("exclude_locations", ()))
+        for key in ((excluded, bool(decoded.get("alternates"))), excluded):
+            if key in self.excluding:
+                status, answer = self.excluding[key]
+                return ProviderHTTPResponse(status, {"content-type": "application/json"}, answer, url)
         if self.body_with_alternates is not None and decoded.get("alternates"):
             return ProviderHTTPResponse(self.status, {"content-type": "application/json"},
                                         self.body_with_alternates, url)
@@ -678,6 +683,56 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
         self.assertEqual(timeouts(), [15.0, RIDE_AROUND_BUDGET_SECONDS])
         self.assertIn("retry around long pushes stopped reason=budget", "\n".join(logs.output))
 
+    def test_a_retry_starts_from_the_form_that_fit(self):
+        # With alternatives the first answer is too big to read; without
+        # them it walks too far. The retry does not ask for them again.
+        self.transport.body_with_alternates = b" " * (3 * 1024 * 1024)
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {1: (200, DUBAI_ROUTE)}
+        body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["alternatives"]), ("ready", []))
+        self.assertEqual(
+            [(request.get("alternates"), len(request.get("exclude_locations", ()))) for request in self.route_requests()],
+            [(2, 0), (None, 0), (None, 1)],
+        )
+
+    def test_every_request_of_a_retry_counts_against_the_budget(self):
+        # The route around is too big to read with its alternatives, so the
+        # retry asks a second time without them.
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {(1, True): (200, b" " * (3 * 1024 * 1024)), (1, False): (200, DUBAI_ROUTE)}
+
+        def timeouts():
+            return [request["timeout"] for request in self.transport.requests if request["url"].endswith("/route")]
+
+        # The deadline is set at 100 s. The first request of the retry
+        # starts then; the second starts at 103 s and gets what is left.
+        with patch("map_platform.bicycle_route_service.time") as clock:
+            clock.monotonic.side_effect = chain([100.0, 100.0, 103.0], repeat(103.0))
+            body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["alternatives"]), ("ready", []))
+        self.assertEqual(timeouts(), [15.0, RIDE_AROUND_BUDGET_SECONDS, RIDE_AROUND_BUDGET_SECONDS - 3.0])
+        # With under a second left for the second request, the leg stays
+        # as it was.
+        self.transport.requests.clear()
+        with patch("map_platform.bicycle_route_service.time") as clock:
+            clock.monotonic.side_effect = [100.0, 100.0, 107.5]
+            body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["reason"]), ("unavailable", "no_bicycle_route"))
+        self.assertEqual(timeouts(), [15.0, RIDE_AROUND_BUDGET_SECONDS])
+
+    def test_a_route_around_has_to_keep_its_ends(self):
+        # With the rider's own way excluded, Valhalla could match the point
+        # to another way and answer for somewhere else. This answer is a
+        # fine bicycle route between two other points.
+        self.transport.body = walking({11: 0.15, 12: 0.0})
+        self.transport.excluding = {1: (200, oversized_trip())}
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            body = self.post(route_payload()).json()
+        self.assertEqual((body["status"], body["reason"]), ("unavailable", "no_bicycle_route"))
+        self.assertEqual(len(self.route_requests()), 2)
+        self.assertIn("retry around long pushes refused reason=other-ends", "\n".join(logs.output))
+
     def test_another_mode_is_not_asked_around(self):
         trip = json.loads(walking({3: 0.102}))
         trip["trip"]["legs"][0]["maneuvers"][6]["travel_mode"] = "auto"
@@ -692,6 +747,8 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
             route_from_trip(trip, maximum_push_meters=100)
         self.assertEqual(str(raised.exception), "non-bicycle-maneuver")
         self.assertEqual(raised.exception.seconds, 600)
+        # The first and the last point of DUBAI_ROUTE's shape.
+        self.assertEqual(raised.exception.ends, ((25206617, 55269262), (25225649, 55262983)))
         around = raised.exception.around
         self.assertEqual(len(around), 3)
         # Maneuver 0 runs from the first shape point to the fourth.

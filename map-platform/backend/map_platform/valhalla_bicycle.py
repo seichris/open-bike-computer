@@ -75,13 +75,20 @@ class LongPushError(ValueError):
     ``around`` holds one ``(latitude, longitude)`` on each such stretch, its
     midpoint: asking again with those points excluded gives the route that
     rides around them, if there is one. ``seconds`` is how long Valhalla says
-    the refused route takes, walks included.
+    the refused route takes, walks included, and ``ends`` holds its first
+    and last ``(latitudeE6, longitudeE6)``.
     """
 
-    def __init__(self, around: tuple[tuple[float, float], ...], seconds: float):
+    def __init__(
+        self,
+        around: tuple[tuple[float, float], ...],
+        seconds: float,
+        ends: tuple[tuple[int, int], tuple[int, int]],
+    ):
         super().__init__("non-bicycle-maneuver")
         self.around = around
         self.seconds = seconds
+        self.ends = ends
 
 
 @dataclass(frozen=True)
@@ -287,8 +294,9 @@ class ValhallaOutcome:
     ``response_too_large`` marks a ``request_too_long`` caused only by the
     answer's size, which asking for fewer alternatives or no height profile
     may avoid. A ``no_bicycle_route`` answer refused only for walking too
-    far has ``long_pushes``, a point on each such walk, and
-    ``long_push_seconds``, how long that route takes (see ``LongPushError``).
+    far has ``long_pushes``, a point on each such walk, ``long_push_seconds``,
+    how long that route takes, and ``long_push_ends``, where it starts and
+    ends (see ``LongPushError``).
     """
 
     route: dict[str, Any] | None
@@ -299,6 +307,7 @@ class ValhallaOutcome:
     climbs: tuple[tuple[float, float] | None, ...] = ()
     long_pushes: tuple[tuple[float, float], ...] = ()
     long_push_seconds: float = 0.0
+    long_push_ends: tuple[tuple[int, int], tuple[int, int]] | None = None
 
 
 # A route's climb is read from the heights the graph itself stores, which
@@ -434,7 +443,11 @@ class ValhallaBicycleRouter:
                 "%s upstream answer rejected reason=%s long_pushes=%d", self._label, exc, len(exc.around),
             )
             return ValhallaOutcome(
-                None, "no_bicycle_route", long_pushes=exc.around, long_push_seconds=exc.seconds,
+                None,
+                "no_bicycle_route",
+                long_pushes=exc.around,
+                long_push_seconds=exc.seconds,
+                long_push_ends=exc.ends,
             )
         except ValueError as exc:
             self._logger.info("%s upstream answer rejected reason=%s", self._label, exc)
@@ -770,6 +783,7 @@ def route_from_trip(
         raise LongPushError(
             tuple(_stretch_midpoint(points, begin, end) for begin, end in long_pushes),
             _number(summary.get("time", 0), "time"),
+            (points[0], points[-1]),
         )
     return {
         "provider": {"id": PROVIDER_ID, "attribution": ATTRIBUTION},
