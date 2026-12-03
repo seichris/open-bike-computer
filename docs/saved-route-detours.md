@@ -54,7 +54,7 @@ is validated, never forwarded to Valhalla, and never logged.
   contributors"), `distanceMeters`, `durationSeconds`, `pointsE6`
   (`[latitudeE6, longitudeE6]`, travel order) and `maneuvers` (Valhalla `type`,
   `instruction`, contiguous `beginShapeIndex`/`endShapeIndex`, length, time,
-  bearings). The app converts them into a `.activeOnly` `NavigationRouteV1`
+  bearings, and `mode: "ferry"` on a crossing). The app converts them into a `.activeOnly` `NavigationRouteV1`
   whose last step is "Rejoin saved route", never an arrival.
 - `unavailable` with `reason`: `no_bicycle_route` (Valhalla 170/171/442/443,
   which includes points outside the loaded graph), `request_too_long` (154,
