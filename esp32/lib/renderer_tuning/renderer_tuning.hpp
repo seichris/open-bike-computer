@@ -54,7 +54,12 @@ constexpr Definition kMedium{
 constexpr Definition kHigh{
     Profile::High,
     "high",
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+    // The 1.75 Singapore capture can admit the full bounded candidate set.
+    {384, 32768, 880000, 384, 32768, 880000},
+#else
     {96, 8192, 220000, 48, 4608, 135000},
+#endif
     6,
 };
 
