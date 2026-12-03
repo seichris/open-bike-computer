@@ -11,6 +11,9 @@ struct SavedRouteMapSelection {
     /// The climb a saved Bicino bike route was planned with, read from the
     /// route's phone-only sidecar. It is not part of the archive.
     var plannedClimb: RouteClimbV1? = nil
+    /// Where that route is walked or crosses by ferry, as ranges of its
+    /// points, from the same sidecar.
+    var plannedStretches: [SavedRouteStretchV1] = []
 }
 
 nonisolated enum SavedRouteMapError: LocalizedError {

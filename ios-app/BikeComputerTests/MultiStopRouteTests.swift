@@ -912,9 +912,51 @@ extension OfflineRouteSaveTests {
             preconditionFailure("Expected a plan with stretches")
         }
         check(plan.stretches == [walk, crossing], "A plan lists its legs' walks and ferries in travel order")
+
+        // The save draft keeps them as ranges of the stitched route's points.
+        let saved: [SavedRouteStretchV1] = plan.draft.plannedStretches
+        let savedKinds: [RouteStretchKindV1] = saved.map(\.kind)
+        let savedMeters: [Double] = saved.map(\.meters)
+        check(saved.count == 2 && savedKinds == [RouteStretchKindV1.walk, RouteStretchKindV1.ferry] &&
+            savedMeters == [140, 1_842], "The draft carries each stretch: \(saved)")
+        if saved.count == 2 {
+            let walkPoints: [RouteCoordinateV1] = Array(plan.route.points[saved[0].startIndex...saved[0].endIndex])
+            let ferryPoints: [RouteCoordinateV1] = Array(plan.route.points[saved[1].startIndex...saved[1].endIndex])
+            check(walkPoints == walk.points && ferryPoints == crossing.points &&
+                saved[1].endIndex == plan.route.points.count - 1,
+                "Each range holds the stretch's own points in the stitched route")
+        }
+        let plainDraft = try OfflineRouteSaveDraft.plannedRoute(plan.route, createdAt: f.now)
+        check(plainDraft.plannedStretches.isEmpty && plainDraft.archive == plan.draft.archive &&
+            plainDraft.archive.contentHash == plan.draft.archive.contentHash,
+            "The stretches are kept beside the route, never inside its hashed archive")
+        let missing = RouteStretchV1(kind: .walk, meters: 80, points: [
+            RouteCoordinateV1(latitude: 1, longitude: 1), RouteCoordinateV1(latitude: 1.001, longitude: 1)
+        ])
+        let located: [SavedRouteStretchV1] = SavedRouteStretchV1.locating([missing, crossing], in: plan.route.points)
+        check(located.count == 1 && located.first?.kind == RouteStretchKindV1.ferry,
+            "A stretch that is not on the route is left out")
+
+        // Saving keeps them with the route, across a reload.
+        let kept = try f.library.saveOffline(plan.draft, name: "Cacilhas by ferry")
+        let reloaded = try f.makeLibrary().mapSelection(for: kept.summary)
+        check(!kept.alreadySaved && reloaded.plannedStretches == saved &&
+            reloaded.route.provider == RouteProviderPolicyV1.valhallaSavedOnPhone,
+            "A saved Bicino plan reloads with its walks and ferries")
+        let fewer = try OfflineRouteSaveDraft.plannedRoute(plan.route, createdAt: f.now, stretches: [saved[1]])
+        let again = try f.library.saveOffline(fewer, name: "Again")
+        let newest: [SavedRouteStretchV1] = try f.makeLibrary().mapSelection(for: again.summary).plannedStretches
+        check(again.alreadySaved && newest == [saved[1]], "Saving the same plan again keeps the newest stretches")
+        let without = try f.library.saveOffline(plainDraft, name: "Again")
+        let stillThere: [SavedRouteStretchV1] = try f.library.mapSelection(for: without.summary).plannedStretches
+        check(without.alreadySaved && stillThere == [saved[1]],
+            "Saving that plan again without stretches leaves the kept ones")
+
         planner.selectAlternative(routeID: firstOther.id)
         check(planner.readyPlan?.stretches == [crossing] && service.queries.count == 2,
             "Picking a line without the walk drops it, without a request")
+        check(planner.readyPlan?.draft.plannedStretches.map(\.kind) == [RouteStretchKindV1.ferry],
+            "The draft follows the picked line")
 
         // The views that show them are not in this host build.
         let panel = try String(

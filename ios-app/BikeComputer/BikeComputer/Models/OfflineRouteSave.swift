@@ -12,17 +12,22 @@ struct OfflineRouteSaveDraft: Identifiable, Equatable {
     /// The climb Bicino's bicycle route service gave a Create a Route plan.
     /// Saved in the same sidecar, never inside the hashed archive.
     let plannedClimb: RouteClimbV1?
+    /// Where that plan is walked or crosses by ferry, as ranges of
+    /// `archive.route.points`. Saved in the same sidecar too.
+    let plannedStretches: [SavedRouteStretchV1]
 
     private init(
         archive: NavigationRouteArchiveV1,
         requiresExistingArchive: Bool,
         gpxVertexElevations: [Double?]? = nil,
-        plannedClimb: RouteClimbV1? = nil
+        plannedClimb: RouteClimbV1? = nil,
+        plannedStretches: [SavedRouteStretchV1] = []
     ) {
         self.archive = archive
         self.requiresExistingArchive = requiresExistingArchive
         self.gpxVertexElevations = gpxVertexElevations
         self.plannedClimb = plannedClimb
+        self.plannedStretches = plannedStretches
     }
 
     static func gpx(data: Data, fileName: String, now: Date) throws -> Self {
@@ -62,12 +67,14 @@ struct OfflineRouteSaveDraft: Identifiable, Equatable {
     /// A Create a Route plan: Apple Maps legs keep Apple's saved scope and
     /// Bicino route service legs become a phone-only Bicino route. Nothing
     /// else is admitted, and the provider is never relabeled across sources.
-    /// `climb` is the service's figure for the whole plan; only a Bicino
-    /// route keeps one.
+    /// `climb` is the service's figure for the whole plan and `stretches`
+    /// are its walks and ferries as ranges of the route's points; only a
+    /// Bicino route keeps them.
     static func plannedRoute(
         _ route: NavigationRouteV1,
         createdAt: Date,
-        climb: RouteClimbV1? = nil
+        climb: RouteClimbV1? = nil,
+        stretches: [SavedRouteStretchV1] = []
     ) throws -> Self {
         switch route.provider {
         case RouteProviderPolicyV1.mapKit:
@@ -77,7 +84,8 @@ struct OfflineRouteSaveDraft: Identifiable, Equatable {
                 route,
                 savedAs: RouteProviderPolicyV1.valhallaSavedOnPhone,
                 createdAt: createdAt,
-                climb: climb.flatMap { $0.isValid ? $0 : nil }
+                climb: climb.flatMap { $0.isValid ? $0 : nil },
+                stretches: stretches.filter { $0.isValid(pointCount: route.points.count) }
             )
         default:
             throw OfflineRouteSaveError.sourceNotApproved
@@ -88,7 +96,8 @@ struct OfflineRouteSaveDraft: Identifiable, Equatable {
         _ route: NavigationRouteV1,
         savedAs provider: RouteProviderMetadataV1,
         createdAt: Date,
-        climb: RouteClimbV1? = nil
+        climb: RouteClimbV1? = nil,
+        stretches: [SavedRouteStretchV1] = []
     ) throws -> Self {
         try route.validate()
         let suggestedName = route.name?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -107,7 +116,7 @@ struct OfflineRouteSaveDraft: Identifiable, Equatable {
         )
         return Self(archive: try NavigationRouteArchiveV1.create(
             route: saved, createdAt: createdAt, purpose: .offlineNavigation
-        ), requiresExistingArchive: false, plannedClimb: climb)
+        ), requiresExistingArchive: false, plannedClimb: climb, plannedStretches: stretches)
     }
 
     static func installed(_ archive: NavigationRouteArchiveV1, now: Date) throws -> Self {

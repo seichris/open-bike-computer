@@ -44,19 +44,7 @@ struct MapRouteCreation: Equatable {
 
     /// A part of the selected route the rider walks or crosses by ferry,
     /// marked along the route line.
-    struct Stretch: Equatable {
-        enum Kind: Equatable {
-            case walk
-            case ferry
-        }
-
-        let kind: Kind
-        let polyline: MKPolyline
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.kind == rhs.kind && lhs.polyline === rhs.polyline
-        }
-    }
+    typealias Stretch = MapRouteStretch
 
     let stops: [Stop]
     /// The planned route's identity; nil while no plan is ready.
@@ -121,7 +109,7 @@ final class RouteCreationMapLayer {
     }
 
     /// The kind of walked or ferry stretch this overlay marks, if it is one.
-    func stretchKind(of overlay: MKOverlay) -> MapRouteCreation.Stretch.Kind? {
+    func stretchKind(of overlay: MKOverlay) -> MapRouteStretch.Kind? {
         stretches.first { $0.polyline === overlay }?.kind
     }
 
