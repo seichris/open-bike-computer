@@ -3556,11 +3556,23 @@ bool Maps::readVectorMap(
       // in PSRAM. Selection still visits every visible FMB v4 record and
       // retains the globally nearest set, so cache/block iteration order cannot
       // change which buildings survive.
-      constexpr size_t kMaximumCandidateMetadata = 384;
+      const auto &quotas = context.tuning.buildings;
+      const bool cullOffscreen = context.tuning.cullOffscreenBuildings &&
+                                 context.labelViewportWidth > 0 &&
+                                 context.labelViewportHeight > 0;
+      const size_t candidateBudget = cullOffscreen
+          ? std::max<size_t>(384, quotas.maximumRecords)
+          : 384;
+      // Retain a guard band around the visible crop for render-ahead motion.
+      constexpr int32_t kBuildingGuardBand = 32;
+      const int32_t inset = std::max<int32_t>(
+          0, static_cast<int32_t>(context.labelGutter) - kBuildingGuardBand);
+      const map_building_renderer::RenderRegion visibleCrop{
+          inset, inset, surface.width - 1 - inset, surface.height - 1 - inset};
       std::vector<map_building_admission::Candidate,
                   PsramAllocator<map_building_admission::Candidate>>
           candidates;
-      candidates.reserve(kMaximumCandidateMetadata);
+      candidates.reserve(candidateBudget);
       uint32_t visibleRecords = 0;
 
       for (MapBlock *block : memCache.blocks) {
@@ -3630,6 +3642,13 @@ bool Maps::readVectorMap(
           }
           if (validCorners < 2)
             continue;
+          const double roofHeight = mayExtrude ? building.heightDm / 10.0 : 0.0;
+          if (cullOffscreen &&
+              !map_building_renderer::mayIntersectScreen(
+                  projection, corners, roofHeight, block->mercatorScale,
+                  visibleCrop)) {
+            continue;
+          }
           const double projectedArea =
               std::max(1.0, std::ceil(
                                 std::max(0.0, projectedMaxX - projectedMinX) *
@@ -3655,7 +3674,7 @@ bool Maps::readVectorMap(
               projectedArea >=
                   context.tuning.minimumExtrusionAreaPixels;
           map_building_admission::retainNearest(
-              candidates, candidate, kMaximumCandidateMetadata);
+              candidates, candidate, candidateBudget);
         }
       }
       buildingProjectionMs = millis() - projectionStartMs;
@@ -3669,7 +3688,6 @@ bool Maps::readVectorMap(
                 [](const auto &left, const auto &right) {
                   return map_building_admission::nearer(left.key, right.key);
                 });
-      const map_building_admission::Quotas &quotas = context.tuning.buildings;
       MapBuildingVector<map_projection::GroundPoint> areaGround;
       MapBuildingVector<map_projection::GroundPoint> areaClipped;
       size_t usefulCandidateCount = 0;
@@ -3832,6 +3850,8 @@ bool Maps::readVectorMap(
       MapBuildingVector<map_projection::GroundPoint> holeClipped;
       MapBuildingVector<map_building_renderer::ScreenPoint> holeScreen;
       map_building_renderer::SurfaceStats surfaceStats{};
+      renderer_diagnostics::noteBuildingWorkingSetForWindow(
+          context.rendererDiagnosticsWindowId);
       const uint32_t buildingDrawStartMs = millis();
 
       struct CourtyardSnapshot {
@@ -4028,6 +4048,8 @@ bool Maps::readVectorMap(
           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
           (unsigned)surfaceStats.generatedWallFaces,
           (unsigned)surfaceStats.suppressedWallFaces);
+      renderer_diagnostics::noteBuildingWorkingSetForWindow(
+          context.rendererDiagnosticsWindowId);
     } catch (const std::bad_alloc &) {
       buildingAllocationFailed = true;
       buildingFailureInternalHeapFree =

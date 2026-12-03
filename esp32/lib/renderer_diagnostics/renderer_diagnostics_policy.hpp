@@ -81,6 +81,7 @@ enum class MemoryObservationPhase : uint8_t {
   Periodic,
   RenderComplete,
   MetricsSnapshot,
+  BuildingWorkingSet,
 };
 
 inline const char *memoryObservationPhaseName(MemoryObservationPhase phase) {
@@ -97,6 +98,8 @@ inline const char *memoryObservationPhaseName(MemoryObservationPhase phase) {
     return "render_complete";
   case MemoryObservationPhase::MetricsSnapshot:
     return "metrics_snapshot";
+  case MemoryObservationPhase::BuildingWorkingSet:
+    return "building_working_set";
   case MemoryObservationPhase::Unknown:
   default:
     return "unknown";

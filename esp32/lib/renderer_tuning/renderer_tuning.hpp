@@ -12,6 +12,10 @@ enum class Profile : uint8_t {
   Current = 1,
   Medium = 2,
   High = 3,
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+  Visible = 4,
+  VisibleMax = 5,
+#endif
 };
 
 struct BuildingQuotas {
@@ -28,6 +32,7 @@ struct Definition {
   const char *name = "current";
   BuildingQuotas buildings{};
   uint32_t minimumExtrusionAreaPixels = 6;
+  bool cullOffscreenBuildings = false;
 };
 
 constexpr Definition kFlat{
@@ -63,6 +68,19 @@ constexpr Definition kHigh{
     6,
 };
 
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+constexpr Definition kVisible{
+    Profile::Visible, "visible-384", {384, 32768, 880000, 384, 32768, 880000},
+    6, true,
+};
+
+constexpr Definition kVisibleMax{
+    Profile::VisibleMax, "visible-max",
+    {2048, 131072, 3520000, 2048, 131072, 3520000},
+    6, true,
+};
+#endif
+
 inline const Definition &definition(Profile profile) {
   switch (profile) {
   case Profile::Flat:
@@ -71,6 +89,12 @@ inline const Definition &definition(Profile profile) {
     return kMedium;
   case Profile::High:
     return kHigh;
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+  case Profile::Visible:
+    return kVisible;
+  case Profile::VisibleMax:
+    return kVisibleMax;
+#endif
   case Profile::Current:
   default:
     return kCurrent;
@@ -82,7 +106,13 @@ inline const char *name(Profile profile) { return definition(profile).name; }
 inline bool parse(const char *value, Profile &profile) {
   if (value == nullptr)
     return false;
-  for (const Definition *candidate : {&kFlat, &kCurrent, &kMedium, &kHigh}) {
+  constexpr const Definition *profiles[] = {
+      &kFlat, &kCurrent, &kMedium, &kHigh,
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+      &kVisible, &kVisibleMax,
+#endif
+  };
+  for (const Definition *candidate : profiles) {
     if (std::strcmp(value, candidate->name) == 0) {
       profile = candidate->profile;
       return true;
@@ -105,6 +135,8 @@ inline uint64_t fingerprint(const Definition &value) {
   mix(value.buildings.maximumExtrudedPoints);
   mix(value.buildings.maximumExtrudedPixels);
   mix(value.minimumExtrusionAreaPixels);
+  if (value.cullOffscreenBuildings)
+    mix(1);
   return hash;
 }
 

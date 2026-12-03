@@ -9,6 +9,8 @@
 #include "map_projection.hpp"
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +40,49 @@ struct RenderRegion {
            minY <= other.maxY && maxY >= other.minY;
   }
 };
+
+// Bounds the projection of an entire footprint and its vertical walls. Using
+// independent depth and ground intervals is conservative even when the
+// perspective depth multiplier is clamped. Keep near-plane straddlers for
+// exact polygon clipping.
+inline bool mayIntersectScreen(
+    const map_projection::Projection &projection,
+    const std::array<map_transform::WorldPoint, 4> &corners,
+    double roofHeightMeters, double blockMercatorScale,
+    const RenderRegion &screen) {
+  double minLateral = std::numeric_limits<double>::infinity();
+  double minForward = minLateral;
+  double minScale = minLateral;
+  double maxLateral = -minLateral;
+  double maxForward = maxLateral;
+  double maxScale = maxLateral;
+  for (const auto &corner : corners) {
+    const auto ground = projection.groundForWorld(corner);
+    const auto projected = projection.projectGround(ground);
+    if (!projected.valid)
+      return true;
+    minLateral = std::min(minLateral, ground.lateral);
+    maxLateral = std::max(maxLateral, ground.lateral);
+    minForward = std::min(minForward, ground.forward);
+    maxForward = std::max(maxForward, ground.forward);
+    minScale = std::min(minScale, projected.depthScale);
+    maxScale = std::max(maxScale, projected.depthScale);
+  }
+
+  const double roofHeightPx = roofHeightMeters * std::max(1.0, blockMercatorScale) *
+      map_transform::worldToScreenScale(projection.config().zoom);
+  const double left = projection.anchorX() +
+      minLateral * (minLateral < 0.0 ? maxScale : minScale);
+  const double right = projection.anchorX() +
+      maxLateral * (maxLateral < 0.0 ? minScale : maxScale);
+  const double farForward = maxForward + roofHeightPx;
+  const double top = projection.anchorY() -
+      farForward * (farForward < 0.0 ? minScale : maxScale);
+  const double bottom = projection.anchorY() -
+      minForward * (minForward < 0.0 ? maxScale : minScale);
+  return left <= screen.maxX && right >= screen.minX &&
+         top <= screen.maxY && bottom >= screen.minY;
+}
 
 class FailureRetryCooldown {
 public:

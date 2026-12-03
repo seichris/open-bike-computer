@@ -96,6 +96,28 @@ std::vector<Command> render(const map_building_block::Building &building,
   return commands;
 }
 
+void assertConservativeScreenCulling() {
+  const auto projection = makeProjection(466, 466,
+                                         map_projection::Mode::BirdsEye);
+  const map_building_renderer::RenderRegion screen{32, 32, 433, 433};
+  const auto footprintAt = [&](double x, double y) {
+    std::array<map_transform::WorldPoint, 4> corners{};
+    corners[0] = projection.worldForGround(projection.groundForScreen(x, y));
+    corners[1] = projection.worldForGround(projection.groundForScreen(x + 4, y));
+    corners[2] = projection.worldForGround(projection.groundForScreen(x + 4, y + 4));
+    corners[3] = projection.worldForGround(projection.groundForScreen(x, y + 4));
+    return corners;
+  };
+  using map_building_renderer::mayIntersectScreen;
+  assert(mayIntersectScreen(projection, footprintAt(225, 200), 0, 1, screen));
+  assert(!mayIntersectScreen(projection, footprintAt(490, 200), 50, 1, screen));
+  assert(!mayIntersectScreen(projection, footprintAt(225, 440), 0, 1, screen));
+  assert(mayIntersectScreen(projection, footprintAt(225, 440), 250, 1, screen));
+  auto straddling = footprintAt(510, 365);
+  straddling[2] = projection.worldForGround({0.0, projection.nearPlaneForward() - 1.0});
+  assert(mayIntersectScreen(projection, straddling, 10, 1, screen));
+}
+
 void assertOSMHeightsChangeProjectedSurfaces() {
   const auto building = buildingWithCourtyard();
   const auto original = render(building, 466, 366,
@@ -481,6 +503,7 @@ int main() {
   // Native render extents for the 1.75-inch and 2.06-inch layouts.
   assertExtrudedCourtyard(466, 366);
   assertExtrudedCourtyard(410, 430);
+  assertConservativeScreenCulling();
   assertOSMHeightsChangeProjectedSurfaces();
   assertFlatFallbacks();
   assertOrderingAndBudget();

@@ -44,6 +44,7 @@ void noteDisplayFlushUs(uint32_t microseconds);
 bool noteRenderForWindow(uint32_t windowId,
                          renderer_tuning::Profile profile,
                          const RenderSample &sample);
+void noteBuildingWorkingSetForWindow(uint32_t windowId);
 bool noteJobForWindow(uint32_t windowId, JobEvent event);
 void noteCameraForWindow(uint32_t windowId, const CameraSample &sample);
 void noteInterruptedForWindow(uint32_t windowId);
@@ -84,6 +85,7 @@ inline bool noteRenderForWindow(uint32_t, renderer_tuning::Profile,
                                 const RenderSample &) {
   return false;
 }
+inline void noteBuildingWorkingSetForWindow(uint32_t) {}
 inline bool noteJobForWindow(uint32_t, JobEvent) { return false; }
 inline void noteCameraForWindow(uint32_t, const CameraSample &) {}
 inline void noteInterruptedForWindow(uint32_t) {}

@@ -231,6 +231,22 @@ bool noteRenderForWindow(uint32_t windowId,
   return accepted;
 }
 
+void noteBuildingWorkingSetForWindow(uint32_t windowId) {
+  if (windowId == 0)
+    return;
+  const MemorySample memory = memorySample();
+  const uint32_t observedAtMs = millis();
+  const bool frameActive = frameTransferActive.load(std::memory_order_acquire);
+  portENTER_CRITICAL(&diagnosticsMux);
+  if (diagnosticsState != nullptr &&
+      diagnosticsState->measurementWindowId() == windowId) {
+    diagnosticsState->noteMemory(
+        memory, MemoryObservationPhase::BuildingWorkingSet, observedAtMs,
+        frameActive);
+  }
+  portEXIT_CRITICAL(&diagnosticsMux);
+}
+
 void noteCameraForWindow(uint32_t windowId, const CameraSample &sample) {
   portENTER_CRITICAL(&diagnosticsMux);
   if (diagnosticsState != nullptr)
