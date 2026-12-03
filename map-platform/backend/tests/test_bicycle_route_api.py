@@ -422,6 +422,15 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
         body = self.post(route_payload(surfaces=True)).json()
         self.assertEqual(body["route"]["surfaces"],
                          {"pavedMeters": 2000.0, "gravelMeters": 750.0, "unpavedMeters": 150.0, "unknownMeters": 20.0})
+        # A route that is all crossing has no surfaces, not groups of zero.
+        self.transport.trace_body = json.dumps({"edges": [
+            {"surface": "paved_smooth", "length": 3.194, "use": "ferry"},
+        ]}).encode()
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            body = self.post(route_payload(surfaces=True)).json()
+        self.assertEqual(body["status"], "ready")
+        self.assertNotIn("surfaces", body["route"])
+        self.assertIn("surfaces unavailable reason=ferry-only", "\n".join(logs.output))
 
     def test_each_maneuver_not_ridden_says_how_it_is_covered(self):
         # A walk onto the boat, the crossing as Valhalla reports it on a ferry

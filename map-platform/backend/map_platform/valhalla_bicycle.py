@@ -596,6 +596,11 @@ class ValhallaBicycleRouter:
                 self._logger.info("%s surfaces unavailable reason=walk-or-snap-length-mismatch", self._label)
                 return None
             self._logger.info("%s surfaces matched with walk_or_snap", self._label)
+        if not any(totals.values()):
+            # Nothing but a crossing: there is no surface to report, and
+            # groups of zero would leave a client nothing to take shares of.
+            self._logger.info("%s surfaces unavailable reason=ferry-only", self._label)
+            return None
         return totals
 
     def _trace_attributes(self, shape: str, shape_match: str, timeout_seconds: float) -> tuple[int, Any]:

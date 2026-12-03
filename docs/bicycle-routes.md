@@ -152,7 +152,8 @@ tell the rider and to draw those stretches.
   - **Unpaved:** `dirt`, `path` and `impassable`.
   - **Unknown:** edges without a surface.
   - **Ferries:** a crossing is left out. Valhalla stores it as paved, and
-    the 1.8 km to Cacilhas made a Lisbon leg read 97% paved.
+    the 1.8 km to Cacilhas made a Lisbon leg read 97% paved. A route that
+    is all crossing is served without `surfaces`.
   - The groups add up to the route length less its ferries, within rounding.
 - `elevationAttribution` appears only when the served graph is graded with
   elevation, that is when `MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES` is
