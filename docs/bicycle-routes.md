@@ -157,7 +157,7 @@ which echoes the request.
 | Outcome | Meaning |
 | --- | --- |
 | `200` `ready` | `route` as above, `reason: null`. |
-| `200` `unavailable`, `no_bicycle_route` | Valhalla 170/171/442/443 (no path, or a point outside the loaded graph), or Valhalla answered with a maneuver that is neither `bicycle` nor a short pedestrian push stretch (see below). |
+| `200` `unavailable`, `no_bicycle_route` | Valhalla 170/171/442/443 (no path, or a point outside the loaded graph), or Valhalla answered with a maneuver that is neither `bicycle` nor a short pedestrian push stretch and no route rides around it (see below). |
 | `200` `unavailable`, `request_too_long` | Valhalla 154 (beyond its bicycle distance limit), or the answer exceeds the size caps below. Asking again cannot help. |
 | `200` `unavailable`, `service_disabled` | No upstream configured, or `MAP_PLATFORM_BICYCLE_ROUTE_ENABLED=0`. |
 | `400` `bicycle_route_invalid_request` | Schema, field, profile, locale or separation error. |
@@ -403,13 +403,90 @@ connector.
   off) stays in the route with Valhalla's own instructions. Valhalla starts a
   new maneuver at each turn, so back-to-back pedestrian maneuvers are summed
   as one stretch. Chris approved this on 2026-11-24.
-- **Refused:** a longer walk, any other mode, or a route with no bicycle
-  maneuver at all is `no_bicycle_route`.
-- **Detours:** saved-route detours never accept push stretches.
+- **A longer walk is asked around:** Valhalla takes a longer walk where
+  that costs it less than riding around, a bridge or a shopping street
+  closed to riding for example. The service then asks again with
+  `exclude_locations` holding the midpoint of each such stretch, and serves
+  the route that comes back when every walk on it is within the limit and
+  Valhalla's time for it is at most 5 minutes longer than for the route with
+  the walk. A route around that itself walks too far is asked around once
+  more, with its stretches added. The retries of one request share 8 s, and
+  a retry that fails leaves the leg as it was.
+- **Refused:** a longer walk nothing rides around in that time, any other
+  mode, or a route with no bicycle maneuver at all is `no_bicycle_route`.
+- **Detours:** saved-route detours never accept push stretches and are not
+  asked again.
 
 In the UAE sweep with the old all-strict rule, 11 of 73 routes failed this
 way. Most were longer than 25 km (7 of the 18 routes over 100 km), each with
 17–173 m of walking in total, spread over 12–60 m stretches.
+
+**What the limit refuses (survey of 2026-12-03).** On the development
+server's planet graph of 2026-12-01, each of 36 city centres got 30 random
+legs of 1.5–5 km, asked as Everyday and as Road, and 10 legs of 8–25 km
+asked as Everyday: 2,520 legs, of which Valhalla routed 2,470. 255 routes
+(10.3%) had a stretch on foot. In 156 of them every stretch was within the
+limit (median 30 m). In 99 (4.0%), spread over 16 of the cities, one was
+longer, and before the retry each of those legs was `no_bicycle_route`:
+
+| The walk over 100 m | Legs | Served with the retry |
+| --- | --- | --- |
+| Between two ridden stretches | 61 | 30 |
+| From the leg's start or to its end | 28 | 1 |
+| On a ferry tagged `bicycle=dismount` | 10 | 0 |
+| **All** | **99** | **31** |
+
+The served column is the service's own answer for each leg on that graph.
+32 of the 99 legs have an end that Valhalla matched to a way more than 100 m
+off, a random point in water, a park or a field that landed on a pier, a
+promenade or a ferry line; 4 of those are among the served.
+
+- **Walks Valhalla prefers.** It weighs a walk by its time at 5.1 km/h and
+  by how calm the way is, so it walks where the ride around is busier, not
+  only where it is longer. The 31 served routes are a median 146 m longer
+  than the route with the walk and, by Valhalla's own time, a median 49 s
+  faster; 17 are no slower. Florence's Ponte Vecchio (102 m, 7 legs),
+  Madrid's Calle de Carretas (142 m, 8 legs) and Calle de la Montera, and
+  Sydney's four legs are all served now.
+- **Why five minutes.** With no bound, and up to four retries, 41 legs with
+  both ends near a way got a route around within the limit. 28 take at most
+  5 minutes longer than the route with the walk (16 no longer at all), 4
+  take 5–10 minutes longer and 2.6–3.6 km, 3 take up to 30 minutes, and 6
+  are 13–36 km longer. Those 6 walk the pier of Lisbon's Cais do Sodré
+  ferry terminal (130–197 m): without it a 2.5 km leg becomes 16.6 km.
+- **Walks nothing rides around** stay `no_bicycle_route`: 68 legs, 2.8%
+  of the routed ones, and 46 of them walk 100–200 m.
+  - *The leg starts or ends inside a pedestrian area:* Rue Boissy d'Anglas
+    in Paris (151 m), Rue Sainte-Catherine Ouest in Montreal (172 m), Piazza
+    dei Pitti in Florence (117 m), park and harbour paths up to 513 m. With
+    the walk excluded Valhalla answers 442, no path, for 23 of the 28. One
+    leg in Madrid reached its end from the other side of Calle de
+    Fuencarral, with 46 m.
+  - *The way onto a ferry:* the pier at Cais do Sodré (130–197 m) and the
+    gangways of San Francisco's Ferry Building (120–155 m,
+    `access=customers`). A leg across the water has to walk them.
+  - *A ferry tagged `bicycle=dismount`:* New York's East River ferries.
+    Valhalla reports the crossing itself, a type 28 maneuver, as 0.9–3.0 km
+    on foot. A ferry without that tag comes back as `bicycle` and is served.
+  - *A bridge or tunnel with no sensible way around:* Singapore's Tanjong
+    Rhu Footbridge (130 m; riding around is 2.6 km and 5–8 minutes longer
+    on two of its three legs), Bologna's Ponte Francesca Dallabetta (359 m;
+    4 km and 12 minutes) and Prague's Deer Moat tunnel (866 m).
+  - *Stairs:* three legs in Hong Kong climb 138–166 m of stairs (type 40,
+    "Take the stairs"). Excluding a point on them did not exclude them: on
+    the Hong Kong Trail Valhalla matched the point, for a bicycle, to
+    another way 53 m off. The same route comes back and the service stops
+    asking.
+- **Cost.** A served leg took two Valhalla route requests (three for 3 of
+  the 31), and the service a median 0.2 s longer than refusing it took
+  (2.1 s at most). A leg that stays refused took a median 0.4 s longer
+  (7.1 s at most, a New York ferry leg). The server was busy with other
+  work during the run. 163 legs the service already served, 52 of them
+  with a short push, got the same route as before from one request.
+
+Serving a leg with a walk that nothing rides around is an open question on
+issue 1000. The survey's scripts and answers are on the build Mac under
+`~/Library/Application Support/OpenBikeComputer/push-limit-20261203/`.
 
 **Points above stations.** Valhalla snaps a point to the nearest edge in any
 layer. On the 2026-11-24 planet graph a destination right above Oxford Circus
