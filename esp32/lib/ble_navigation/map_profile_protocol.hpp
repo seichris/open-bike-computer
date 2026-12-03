@@ -52,9 +52,11 @@ inline bool guidanceCourseUp(bool navigating, uint8_t preference) {
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_BIRDS_EYE_PERSPECTIVE = 1;
 constexpr uint8_t DEFAULT_STREET_WIDTH = 4;
 constexpr uint8_t MAP_DEFAULT_DETAIL_LEVEL = 2;
-constexpr uint8_t MAP_DEFAULT_ROUTE_LINE_WIDTH = 4;
+constexpr uint8_t MAP_DEFAULT_ROUTE_LINE_WIDTH = 14;
 constexpr uint8_t MAP_DEFAULT_ZOOM_LEVEL = 3;
-constexpr uint8_t MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH = 15;
+constexpr uint8_t MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH =
+    MAP_DEFAULT_ROUTE_LINE_WIDTH;
+constexpr uint8_t NEARBY_DEFAULT_ROUTE_LINE_WIDTH = 4;
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_ZOOM_LEVEL = 3;
 constexpr uint8_t DEFAULT_LABEL_DENSITY = 2;
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_LABEL_DENSITY = 0;
