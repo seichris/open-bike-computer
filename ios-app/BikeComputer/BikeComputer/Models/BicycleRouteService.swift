@@ -169,13 +169,25 @@ nonisolated enum RouteStretchFormat {
             : "\(number(meters / metersPerMile, fractionDigits: 1)) mi"
     }
 
-    /// "Walk your bike for 200 m."
+    /// "Walk your bike 200 m." Kept short: the bike computer shows 63 bytes
+    /// of an instruction, and this follows the turn it belongs to.
     static func walkNotice(
         meters: Double,
         usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
         locale: Locale = .current
     ) -> String {
-        "Walk your bike for \(length(meters, usesMetricSystem: usesMetricSystem, locale: locale))."
+        "Walk your bike \(length(meters, usesMetricSystem: usesMetricSystem, locale: locale))."
+    }
+
+    /// Writes the notice for a leg asked in `localeIdentifier`, or nil when
+    /// that language is not English. Valhalla writes its instructions in the
+    /// request's language, and an English sentence inside a German one would
+    /// reach spoken directions, the Watch and the bike computer. The map and
+    /// the summary line mark the walk in every language.
+    static func walkNoticeWriter(localeIdentifier: String) -> ((Double) -> String)? {
+        let language = BicycleDetourServiceRequestV1.languageTag(localeIdentifier)
+            .split(separator: "-").first?.lowercased()
+        return language == "en" ? { walkNotice(meters: $0) } : nil
     }
 
     /// "Includes 400 m on foot and a 1.8 km ferry.", or nil for a route
@@ -485,7 +497,7 @@ nonisolated enum BicycleRouteServiceDecoderV1 {
                   sourceLabel: query.originLabel,
                   destinationLabel: query.destinationLabel,
                   localeIdentifier: query.localeIdentifier,
-                  walkNotice: { RouteStretchFormat.walkNotice(meters: $0) }
+                  walkNotice: RouteStretchFormat.walkNoticeWriter(localeIdentifier: query.localeIdentifier)
               ) else {
             return nil
         }

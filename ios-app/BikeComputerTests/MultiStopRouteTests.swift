@@ -698,7 +698,7 @@ extension OfflineRouteSaveTests {
             }
             return shape
         }
-        func options(_ maneuvers: [Maneuver], points: Int) throws -> [BicycleRouteOptionV1] {
+        func routeObject(_ maneuvers: [Maneuver], points: Int) throws -> [String: Any] {
             let route = BicycleDetourServiceResponseV1.Route(
                 provider: provider,
                 travelMode: "bicycle",
@@ -709,6 +709,10 @@ extension OfflineRouteSaveTests {
             )
             var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(route)) as! [String: Any]
             object["profile"] = "everyday"
+            return object
+        }
+        func options(_ maneuvers: [Maneuver], points: Int) throws -> [BicycleRouteOptionV1] {
+            let object: [String: Any] = try routeObject(maneuvers, points: points)
             let body: [String: Any] = ["schema": BicycleRouteServiceContractV1.responseSchema, "status": "ready",
                                        "reason": NSNull(), "route": object]
             let http = BicycleDetourHTTPResponseV1(
@@ -817,7 +821,53 @@ extension OfflineRouteSaveTests {
             "A stretch's length is metres to the nearest ten, then kilometres: \(metricLengths)")
         check(milesLengths == ["450 ft", "1.1 mi"], "Or feet, then miles: \(milesLengths)")
         check(RouteStretchFormat.walkNotice(meters: 140, usesMetricSystem: true, locale: english) ==
-            "Walk your bike for 140 m.", "The notice names the length of the walk")
+            "Walk your bike 140 m.", "The notice names the length of the walk")
+        // The longest step of the two phone legs still fits the bike computer's 63 bytes.
+        let onDevice: String = "Turn left onto the walkway. " +
+            RouteStretchFormat.walkNotice(meters: 140, usesMetricSystem: true, locale: english)
+        // NavigationProtocol.instructionMaxBytes, which this host build does not compile.
+        check(onDevice.utf8.count <= 63,
+            "A turn onto a walkway and its notice fit the bike computer: \(onDevice.utf8.count) bytes")
+
+        // Valhalla answers in the request's language; the words are English.
+        let germanWriter = RouteStretchFormat.walkNoticeWriter(localeIdentifier: "de_DE")
+        let britishWriter = RouteStretchFormat.walkNoticeWriter(localeIdentifier: "en_GB@calendar=gregorian")
+        check(germanWriter == nil && britishWriter?(140) == RouteStretchFormat.walkNotice(meters: 140),
+            "Only an English leg gets the sentence")
+        let germanQuery = BicycleRouteQueryV1(
+            origin: query.origin, destination: query.destination,
+            originLabel: "Cais do Sodré", destinationLabel: "Cacilhas", profile: .everyday, localeIdentifier: "de_DE"
+        )
+        let germanBody: [String: Any] = [
+            "schema": BicycleRouteServiceContractV1.responseSchema, "status": "ready", "reason": NSNull(),
+            "route": try routeObject([
+                maneuver(2, "Auf Avenida 24 de Julho Richtung Osten fahren.", 0, 1, 110),
+                maneuver(15, "Links auf den Gehweg abbiegen.", 1, 2, 140, mode: "walk"),
+                maneuver(5, "Das Ziel befindet sich auf der rechten Seite.", 2, 2, 0)
+            ], points: 3)
+        ]
+        let germanAnswer = BicycleDetourHTTPResponseV1(
+            statusCode: 200, cacheControl: "private, no-store", contentType: "application/json",
+            retryAfter: nil, body: try JSONSerialization.data(withJSONObject: germanBody)
+        )
+        guard case .routes(let germanOptions) = BicycleRouteServiceDecoderV1.outcome(for: germanAnswer, query: germanQuery),
+              let german = germanOptions.first else { preconditionFailure("Expected the German route") }
+        let germanSteps: [String] = german.route.steps.map(\.instruction)
+        let germanKinds: [RouteStretchV1.Kind] = german.stretches.map(\.kind)
+        check(germanSteps == ["Links auf den Gehweg abbiegen.", "Das Ziel befindet sich auf der rechten Seite."] &&
+            germanKinds == [RouteStretchV1.Kind.walk],
+            "A German leg keeps Valhalla's text and still marks the walk: \(germanSteps)")
+
+        // A step the words would push past the route contract keeps Valhalla's text.
+        let longName: String = "Turn left onto " + String(repeating: "Rua ", count: 220) + "."
+        let longRoute = try options([
+            maneuver(2, "Bike east.", 0, 1, 110),
+            maneuver(15, longName, 1, 2, 140, mode: "walk"),
+            maneuver(5, "Your destination is on the right.", 2, 2, 0)
+        ], points: 3)
+        check(longRoute.count == 1 && longRoute[0].route.steps[0].instruction == longName &&
+            longRoute[0].stretches.count == 1,
+            "The words never cost the rider the route")
         func summary(_ stretches: [RouteStretchV1]) -> String? {
             RouteStretchFormat.summary(of: stretches, usesMetricSystem: true, locale: english)
         }

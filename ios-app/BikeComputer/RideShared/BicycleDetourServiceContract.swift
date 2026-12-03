@@ -195,7 +195,12 @@ nonisolated enum BicycleDetourServiceConversionV1 {
                    let meters = walkMeters(from: index + 1, in: maneuvers) {
                     notices.append(walkNotice(meters))
                 }
-                instruction = notices.joined(separator: " ")
+                // The words never cost the rider the route: a step that
+                // would outgrow the route contract keeps Valhalla's text.
+                let noticed = notices.joined(separator: " ")
+                if noticed.utf8.count <= maximumNoticedInstructionBytes {
+                    instruction = noticed
+                }
             }
             steps.append(NavigationRouteStepV1(
                 id: UInt32(steps.count + 1),
@@ -231,6 +236,8 @@ nonisolated enum BicycleDetourServiceConversionV1 {
     /// through (the survey's median push is 30 m); it gets no notice and no
     /// mark on the map.
     static let minimumWalkNoticeMeters = 50.0
+    /// Well inside the 1,024 bytes `NavigationRouteV1.validate()` allows a step.
+    static let maximumNoticedInstructionBytes = 900
 
     /// The length of the walk that begins at `start`, when it is long enough
     /// to tell the rider about.
