@@ -419,9 +419,10 @@ connector.
   round. The leg then keeps Valhalla's first route, walk and instructions
   included, when every walk over the limit is at most
   `MAP_PLATFORM_BICYCLE_ROUTE_MAX_UNAVOIDABLE_PUSH_METERS` (default 500 m,
-  `0` turns it off) and has no stairs, lift or escalator (maneuver types
-  40, 39 and 41). An alternative of that answer may have the same walks and
-  no other one over the limit. Chris approved this on 2026-12-03.
+  `0` turns it off) and has no stairs, lift or escalator that Valhalla
+  announces as a maneuver (types 40, 39 and 41). An alternative of that
+  answer may have the same walks and no other one over the limit. Chris
+  approved this on 2026-12-03.
 - **A ferry is not a walk:** on a ferry tagged `bicycle=dismount` Valhalla
   reports the whole crossing as pedestrian. It marks the maneuver with
   `ferry: true` (type 28, or a start maneuver when the leg begins on the
@@ -490,7 +491,9 @@ than this count suggests.
   - *A ferry tagged `bicycle=dismount`:* New York's East River ferries.
     Valhalla reports the crossing itself, a type 28 maneuver, as 0.9–3.0 km
     on foot. A ferry without that tag comes back as `bicycle` and was
-    always served; these now are too.
+    always served; these now are too. On those 240 routes every one of
+    the 142 ferry edges lies in a maneuver marked `ferry`, and no other
+    edge does.
   - *A bridge or tunnel with no sensible way around:* Singapore's Tanjong
     Rhu Footbridge (130 m; riding around is 2.6 km and 5–8 minutes longer
     on two of its three legs), Bologna's Ponte Francesca Dallabetta (359 m;
@@ -500,6 +503,11 @@ than this count suggests.
     the Hong Kong Trail Valhalla matched the point, for a bicycle, to
     another way 53 m off. The same route comes back and the service stops
     asking. Two legs in Montreal have 10 m of stairs inside a 175 m walk.
+    Valhalla does not announce every flight: of the 32 stairs edges on 240
+    of the survey's routes, 29 were in a "Take the stairs" maneuver and
+    three, of 1–7 m, sat inside another one (in Melbourne a walked
+    "Continue", in Singapore a ridden turn). A flight that short can be in
+    any served route, with or without a long walk.
 - **Cost.** A leg ridden around took two Valhalla route requests (three for
   3 of the 31), and the service a median 0.2 s longer than refusing it had
   taken (2.1 s at most). Asking around a walk nothing rides around took a
