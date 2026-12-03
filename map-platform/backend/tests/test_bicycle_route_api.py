@@ -413,7 +413,39 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
         self.assertEqual(traces[0]["body"]["costing"], "bicycle")
         self.assertEqual(traces[0]["body"]["encoded_polyline"], trip["legs"][0]["shape"])
         self.assertEqual(traces[0]["body"]["filters"],
-                         {"attributes": ["edge.surface", "edge.length"], "action": "include"})
+                         {"attributes": ["edge.surface", "edge.length", "edge.use"], "action": "include"})
+
+    def test_a_ferry_is_left_out_of_the_surfaces(self):
+        # Valhalla stores a crossing as paved. It is no surface a rider meets.
+        edges = json.loads(TRACE_EDGES)["edges"] + [{"surface": "paved_smooth", "length": 1.842, "use": "ferry"}]
+        self.transport.trace_body = json.dumps({"edges": edges}).encode()
+        body = self.post(route_payload(surfaces=True)).json()
+        self.assertEqual(body["route"]["surfaces"],
+                         {"pavedMeters": 2000.0, "gravelMeters": 750.0, "unpavedMeters": 150.0, "unknownMeters": 20.0})
+        # A route that is all crossing has no surfaces, not groups of zero.
+        self.transport.trace_body = json.dumps({"edges": [
+            {"surface": "paved_smooth", "length": 3.194, "use": "ferry"},
+        ]}).encode()
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            body = self.post(route_payload(surfaces=True)).json()
+        self.assertEqual(body["status"], "ready")
+        self.assertNotIn("surfaces", body["route"])
+        self.assertIn("surfaces unavailable reason=ferry-only", "\n".join(logs.output))
+
+    def test_each_maneuver_not_ridden_says_how_it_is_covered(self):
+        # A walk onto the boat, the crossing as Valhalla reports it on a ferry
+        # tagged bicycle=dismount, and one on a ferry it reports as ridden.
+        answer = json.loads(typed({4: 28, 8: 28}, walking({3: 0.037, 4: 1.688})))
+        self.transport.body = json.dumps(answer).encode()
+        maneuvers = self.post(route_payload()).json()["route"]["maneuvers"]
+        self.assertEqual([maneuver.get("mode") for maneuver in maneuvers],
+                         [None, None, None, "walk", "ferry", None, None, None, "ferry", None, None, None, None])
+        self.assertNotIn("mode", maneuvers[0])
+        # A leg that starts out on the water: a start maneuver Valhalla marks as on a ferry.
+        aboard = json.loads(DUBAI_ROUTE)
+        aboard["trip"]["legs"][0]["maneuvers"][0]["ferry"] = True
+        self.transport.body = json.dumps(aboard).encode()
+        self.assertEqual(self.post(route_payload()).json()["route"]["maneuvers"][0]["mode"], "ferry")
 
     def test_a_failed_surface_lookup_still_serves_the_route(self):
         for status, body, failure in ((500, b"{}", None), (200, b'{"edges": []}', None),
@@ -1102,7 +1134,7 @@ class SurfaceFallbackTests(BicycleRouteAPITests):
             self.assertEqual(trace["body"]["encoded_polyline"], shape)
             self.assertEqual(trace["body"]["costing"], "bicycle")
             self.assertEqual(trace["body"]["filters"],
-                             {"attributes": ["edge.surface", "edge.length"], "action": "include"})
+                             {"attributes": ["edge.surface", "edge.length", "edge.use"], "action": "include"})
         # The retry gets what is left of the lookup's share of the 5 s budget.
         self.assertLessEqual(traces[1]["timeout"], traces[0]["timeout"])
         self.assertLessEqual(traces[0]["timeout"], 5.0)
@@ -1132,6 +1164,14 @@ class SurfaceFallbackTests(BicycleRouteAPITests):
                     self.assertNotIn("surfaces", body["route"])
                     self.assertIn("reason=walk-or-snap-length-mismatch", "\n".join(logs.output))
                 self.assertEqual(len(self.traces()), 2)
+        # A crossing counts toward the matched length and stays out of the surfaces.
+        self.transport.snap_body = json.dumps({"edges": [
+            {"surface": "paved", "length": 1.3},
+            {"surface": "paved_smooth", "length": 1.89, "use": "ferry"},
+        ]}).encode()
+        body = self.post(route_payload(surfaces=True)).json()
+        self.assertEqual(body["route"]["surfaces"],
+                         {"pavedMeters": 1300.0, "gravelMeters": 0.0, "unpavedMeters": 0.0, "unknownMeters": 0.0})
 
     def test_a_refused_walk_or_snap_match_does_not_stop_the_alternatives_lookups(self):
         trip = json.loads(DUBAI_ROUTE)["trip"]

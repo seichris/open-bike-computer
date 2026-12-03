@@ -82,6 +82,13 @@ longitudeE6]` in travel order) and `maneuvers` (Valhalla `type`,
 whole shape, length, time and optional bearings). It also carries `profile`,
 which echoes the request.
 
+A maneuver the rider does not ride also carries `mode`: `"walk"` for a
+push-the-bike stretch and `"ferry"` for a crossing, whichever way Valhalla
+reports the ferry. A ridden maneuver has no `mode`. Valhalla's instruction
+says "Walk" only on a route's first maneuver and on the one off a ferry
+("Continue on Ponte Vecchio." for 102 m on foot), so the app reads `mode` to
+tell the rider and to draw those stretches.
+
 - `alternatives` appears only when the request asked for them. It holds up to
   that many routes of the same shape, in Valhalla's order. An alternative that
   fails the checks (for example a walking push segment) is left out rather
@@ -144,7 +151,10 @@ which echoes the request.
   - **Gravel:** `compacted` and `gravel`.
   - **Unpaved:** `dirt`, `path` and `impassable`.
   - **Unknown:** edges without a surface.
-  - The groups add up to the route length within rounding.
+  - **Ferries:** a crossing is left out. Valhalla stores it as paved, and
+    the 1.8 km to Cacilhas made a Lisbon leg read 97% paved. A route that
+    is all crossing is served without `surfaces`.
+  - The groups add up to the route length less its ferries, within rounding.
 - `elevationAttribution` appears only when the served graph is graded with
   elevation, that is when `MAP_PLATFORM_BICYCLE_ROUTING_ELEVATION_SOURCES` is
   set. It is a list of credit lines, one list for the route and its
