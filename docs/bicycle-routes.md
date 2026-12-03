@@ -636,6 +636,22 @@ profile and locale, so editing one stop re-asks only the legs that changed.
   line's climb without a new request, like the route itself. A plan with a leg
   that has no figure shows none rather than part of the climb, and Walk plans
   and the Apple Maps fallback never have one.
+- **Walks and ferries:** the panel adds a line for what the rider does not
+  ride, "Includes 270 m on foot and a 1.8 km ferry.", and the map marks those
+  stretches on the route line, white dots for a walk and white dashes for a
+  ferry. They come from the maneuvers' `mode` and follow the picked line.
+  - A walk shorter than 50 m is a connector and gets no line and no mark.
+  - The instruction the rider reads on reaching a walk gains "Walk your bike
+    140 m.", and a leg that starts on foot opens with it. A step announces
+    the maneuver after it, so the sentence goes on the step before the walk.
+    It is kept short: the bike computer shows 63 bytes of an instruction.
+  - Only a leg asked in English gets the sentence, because Valhalla writes
+    its instructions in the request's language. The map and the panel mark
+    the walk in every language.
+  - The sentence is saved with the route's instructions, in the units the
+    iPhone used when the route was planned. A saved route's card and its
+    line on the map do not show the stretches.
+  - Walk plans and the Apple Maps fallback have none.
 - **Shortest Path:** with two or more stops between the start and the
   destination, it keeps both ends and visits the stops in the order with the
   shortest straight-line ride (exact, Held-Karp over at most eight stops).

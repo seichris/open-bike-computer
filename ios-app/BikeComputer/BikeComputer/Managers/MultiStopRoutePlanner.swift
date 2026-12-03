@@ -23,6 +23,9 @@ struct MultiStopRoutePlan: Identifiable {
     /// them: Bicino's bicycle route service on a graph with heights. Apple
     /// Maps legs have none, so Walk and an Apple Maps fallback show no climb.
     let climb: RouteClimbV1?
+    /// Where the rider walks with the bike or takes a ferry on the selected
+    /// legs, in travel order. Only Bicino's bicycle route service says so.
+    var stretches: [RouteStretchV1] = []
     /// The stitched active-only route shown in the preview.
     let route: NavigationRouteV1
     /// The same route with the explicit phone-only saved scope.
@@ -184,6 +187,7 @@ final class MultiStopRoutePlanner: ObservableObject {
         var usesHighwaysOrTolls = false
         var surfaces: RouteSurfaceBreakdownV1?
         var climb: RouteClimbV1?
+        var stretches: [RouteStretchV1] = []
     }
 
     /// A calculated leg: the routes its provider offered, preferred first,
@@ -491,7 +495,7 @@ final class MultiStopRoutePlanner: ObservableObject {
                     return
                 }
                 let planned = PlannedLeg(options: routes.filter { isBicycleRoute($0.route) }.map {
-                    LegOption(route: $0.route, surfaces: $0.surfaces, climb: $0.climb)
+                    LegOption(route: $0.route, surfaces: $0.surfaces, climb: $0.climb, stretches: $0.stretches)
                 })
                 self.store(planned, for: self.legKey(
                     from: source,
@@ -596,6 +600,7 @@ final class MultiStopRoutePlanner: ObservableObject {
                     ? nil
                     : surfaces.compactMap { $0 }.reduce(.zero, +),
                 climb: draft.plannedClimb,
+                stretches: chosen.flatMap(\.stretches),
                 route: route,
                 draft: draft,
                 carDirectionLegs: chosen.indices.filter { chosen[$0].usesCarDirections },

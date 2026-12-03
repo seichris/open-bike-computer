@@ -89,6 +89,132 @@ nonisolated extension RouteSurfaceBreakdownV1 {
     }
 }
 
+/// A stretch of a bicycle route the rider does not ride: a walk with the
+/// bike, or a ferry. From the `mode` of the bicycle route service's
+/// maneuvers. Phone-only: it never enters the saved route archive.
+nonisolated struct RouteStretchV1: Equatable, Sendable {
+    nonisolated enum Kind: Equatable, Sendable {
+        case walk
+        case ferry
+    }
+
+    let kind: Kind
+    let meters: Double
+    /// The stretch's own points in travel order (WGS-84), for the map.
+    let points: [RouteCoordinateV1]
+
+    /// The stretches of a service route whose geometry `points` holds. Back
+    /// to back maneuvers of one mode are one stretch. A walk shorter than
+    /// the conversion's `minimumWalkNoticeMeters` is left out, like its
+    /// notice; a ferry never is.
+    static func stretches(
+        in maneuvers: [BicycleDetourServiceResponseV1.Maneuver],
+        points: [RouteCoordinateV1]
+    ) -> [RouteStretchV1] {
+        var stretches: [RouteStretchV1] = []
+        var index = 0
+        while index < maneuvers.count {
+            let kind: Kind
+            switch maneuvers[index].mode {
+            case BicycleDetourServiceResponseV1.Maneuver.walkMode: kind = .walk
+            case BicycleDetourServiceResponseV1.Maneuver.ferryMode: kind = .ferry
+            default:
+                index += 1
+                continue
+            }
+            var end = index
+            while end + 1 < maneuvers.count, maneuvers[end + 1].mode == maneuvers[index].mode {
+                end += 1
+            }
+            let meters = maneuvers[index...end].reduce(0) { $0 + max($1.lengthMeters, 0) }
+            let first = maneuvers[index].beginShapeIndex
+            let last = maneuvers[end].endShapeIndex
+            index = end + 1
+            guard meters.isFinite, first >= 0, last < points.count, last > first,
+                  kind == .ferry || meters >= BicycleDetourServiceConversionV1.minimumWalkNoticeMeters else {
+                continue
+            }
+            stretches.append(RouteStretchV1(kind: kind, meters: meters, points: Array(points[first...last])))
+        }
+        return stretches
+    }
+}
+
+/// The words for a route's walks and ferries: the sentence added to the
+/// instruction where a walk begins, and the line under a plan's headline.
+/// Lengths read in the rider's units, like the headline: metres and
+/// kilometres, or feet and miles on an iPhone set to miles.
+nonisolated enum RouteStretchFormat {
+    static let metersPerMile = 1_609.344
+    static let feetPerMeter = 3.280_839_895
+
+    /// "200 m", "1.8 km", "650 ft" or "1.1 mi".
+    static func length(
+        _ meters: Double,
+        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
+        locale: Locale = .current
+    ) -> String {
+        func number(_ value: Double, fractionDigits: Int = 0) -> String {
+            value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
+        }
+        if usesMetricSystem {
+            // To the nearest 10 m, as a rider reads a short distance.
+            return meters < 995
+                ? "\(number((meters / 10).rounded() * 10)) m"
+                : "\(number(meters / 1_000, fractionDigits: 1)) km"
+        }
+        let feet = meters * feetPerMeter
+        return feet < 975
+            ? "\(number((feet / 50).rounded() * 50)) ft"
+            : "\(number(meters / metersPerMile, fractionDigits: 1)) mi"
+    }
+
+    /// "Walk your bike 200 m." Kept short: the bike computer shows 63 bytes
+    /// of an instruction, and this follows the turn it belongs to.
+    static func walkNotice(
+        meters: Double,
+        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
+        locale: Locale = .current
+    ) -> String {
+        "Walk your bike \(length(meters, usesMetricSystem: usesMetricSystem, locale: locale))."
+    }
+
+    /// Writes the notice for a leg asked in `localeIdentifier`, or nil when
+    /// that language is not English. Valhalla writes its instructions in the
+    /// request's language, and an English sentence inside a German one would
+    /// reach spoken directions, the Watch and the bike computer. The map and
+    /// the summary line mark the walk in every language.
+    static func walkNoticeWriter(localeIdentifier: String) -> ((Double) -> String)? {
+        let language = BicycleDetourServiceRequestV1.languageTag(localeIdentifier)
+            .split(separator: "-").first?.lowercased()
+        return language == "en" ? { walkNotice(meters: $0) } : nil
+    }
+
+    /// "Includes 400 m on foot and a 1.8 km ferry.", or nil for a route
+    /// that is ridden all the way.
+    static func summary(
+        of stretches: [RouteStretchV1],
+        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
+        locale: Locale = .current
+    ) -> String? {
+        let walked = stretches.filter { $0.kind == .walk }.reduce(0) { $0 + $1.meters }
+        let ferries = stretches.filter { $0.kind == .ferry }
+        let ferried = ferries.reduce(0) { $0 + $1.meters }
+        var parts: [String] = []
+        if walked > 0 {
+            parts.append("\(length(walked, usesMetricSystem: usesMetricSystem, locale: locale)) on foot")
+        }
+        if ferries.count == 1 {
+            parts.append("a \(length(ferried, usesMetricSystem: usesMetricSystem, locale: locale)) ferry")
+        } else if ferries.count > 1 {
+            parts.append(
+                "\(ferries.count) ferries (\(length(ferried, usesMetricSystem: usesMetricSystem, locale: locale)))"
+            )
+        }
+        return parts.isEmpty ? nil : "Includes \(parts.joined(separator: " and "))."
+    }
+}
+
 /// One route the bicycle route service offered for a leg: its first answer
 /// or one of the alternatives.
 nonisolated struct BicycleRouteOptionV1: Equatable {
@@ -96,6 +222,8 @@ nonisolated struct BicycleRouteOptionV1: Equatable {
     let surfaces: RouteSurfaceBreakdownV1?
     /// The route's climb and descent, when the service's graph has heights.
     var climb: RouteClimbV1? = nil
+    /// Where the rider walks or takes a ferry on this route.
+    var stretches: [RouteStretchV1] = []
 }
 
 /// Wire contract of `POST /v1/bicycle-routes`: one leg between two points
@@ -368,13 +496,19 @@ nonisolated enum BicycleRouteServiceDecoderV1 {
                   from: route.route,
                   sourceLabel: query.originLabel,
                   destinationLabel: query.destinationLabel,
-                  localeIdentifier: query.localeIdentifier
+                  localeIdentifier: query.localeIdentifier,
+                  walkNotice: RouteStretchFormat.walkNoticeWriter(localeIdentifier: query.localeIdentifier)
               ) else {
             return nil
         }
         let surfaces = query.surfaces ? route.surfaces.flatMap { $0.isValid ? $0 : nil } : nil
         let climb = route.climb.flatMap { $0.isValid ? $0 : nil }
-        return BicycleRouteOptionV1(route: converted, surfaces: surfaces, climb: climb)
+        return BicycleRouteOptionV1(
+            route: converted,
+            surfaces: surfaces,
+            climb: climb,
+            stretches: RouteStretchV1.stretches(in: route.route.maneuvers, points: converted.points)
+        )
     }
 }
 
