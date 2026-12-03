@@ -29,7 +29,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from .route_elevation_providers import ElevationProviderError, ElevationTransport
@@ -67,6 +67,21 @@ DEFAULT_SIZE_LIMITS = RouteSizeLimits()
 
 class RouteTooLargeError(ValueError):
     """The route exceeds the caller's size limits; asking again cannot help."""
+
+
+class LongPushError(ValueError):
+    """An otherwise usable route walks further in one stretch than the caller accepts.
+
+    ``around`` holds one ``(latitude, longitude)`` on each such stretch, its
+    midpoint: asking again with those points excluded gives the route that
+    rides around them, if there is one. ``seconds`` is how long Valhalla says
+    the refused route takes, walks included.
+    """
+
+    def __init__(self, around: tuple[tuple[float, float], ...], seconds: float):
+        super().__init__("non-bicycle-maneuver")
+        self.around = around
+        self.seconds = seconds
 
 
 @dataclass(frozen=True)
@@ -216,6 +231,7 @@ def bicycle_route_body(
     locale: str,
     alternates: int = 0,
     height_profile: bool = False,
+    exclude: Sequence[tuple[float, float]] = (),
 ) -> bytes:
     """The Valhalla ``/route`` body for one two-point bicycle request.
 
@@ -223,6 +239,8 @@ def bicycle_route_body(
     ``alternates`` asks for up to that many alternative routes as well.
     ``height_profile`` asks for the graph's stored heights along each route,
     every ``HEIGHT_PROFILE_INTERVAL_METERS``, for ``profile_climb``.
+    ``exclude`` holds ``(latitude, longitude)`` points; Valhalla leaves the
+    way nearest to each out of the route.
     """
 
     body = {
@@ -240,6 +258,8 @@ def bicycle_route_body(
         body["alternates"] = alternates
     if height_profile:
         body["elevation_interval"] = HEIGHT_PROFILE_INTERVAL_METERS
+    if exclude:
+        body["exclude_locations"] = [{"lat": latitude, "lon": longitude} for latitude, longitude in exclude]
     return json.dumps(body, separators=(",", ":")).encode()
 
 
@@ -266,7 +286,9 @@ class ValhallaOutcome:
     or None where the answer carried no usable height profile.
     ``response_too_large`` marks a ``request_too_long`` caused only by the
     answer's size, which asking for fewer alternatives or no height profile
-    may avoid.
+    may avoid. A ``no_bicycle_route`` answer refused only for walking too
+    far has ``long_pushes``, a point on each such walk, and
+    ``long_push_seconds``, how long that route takes (see ``LongPushError``).
     """
 
     route: dict[str, Any] | None
@@ -275,6 +297,8 @@ class ValhallaOutcome:
     shapes: tuple[str, ...] = ()
     response_too_large: bool = False
     climbs: tuple[tuple[float, float] | None, ...] = ()
+    long_pushes: tuple[tuple[float, float], ...] = ()
+    long_push_seconds: float = 0.0
 
 
 # A route's climb is read from the heights the graph itself stores, which
@@ -367,14 +391,14 @@ class ValhallaBicycleRouter:
     def timeout_seconds(self) -> float:
         return self._timeout_seconds
 
-    def route(self, body: bytes) -> ValhallaOutcome:
+    def route(self, body: bytes, timeout_seconds: float | None = None) -> ValhallaOutcome:
         try:
             response = self._transport.request(
                 method="POST",
                 url=self._route_url,
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
                 body=body,
-                timeout_seconds=self._timeout_seconds,
+                timeout_seconds=self._timeout_seconds if timeout_seconds is None else timeout_seconds,
                 maximum_body_bytes=self._limits.upstream_bytes,
             )
         except ElevationProviderError as exc:
@@ -405,6 +429,13 @@ class ValhallaBicycleRouter:
         except RouteTooLargeError as exc:
             self._logger.info("%s outcome=request_too_long reason=%s", self._label, exc)
             return ValhallaOutcome(None, "request_too_long")
+        except LongPushError as exc:
+            self._logger.info(
+                "%s upstream answer rejected reason=%s long_pushes=%d", self._label, exc, len(exc.around),
+            )
+            return ValhallaOutcome(
+                None, "no_bicycle_route", long_pushes=exc.around, long_push_seconds=exc.seconds,
+            )
         except ValueError as exc:
             self._logger.info("%s upstream answer rejected reason=%s", self._label, exc)
             if str(exc) == "non-bicycle-maneuver":
@@ -623,6 +654,28 @@ def _trip_shape(trip: Any) -> str:
     return trip["legs"][0]["shape"]
 
 
+def _stretch_midpoint(points: Sequence[tuple[int, int]], begin: int, end: int) -> tuple[float, float]:
+    """The ``(latitude, longitude)`` halfway along ``points[begin:end + 1]``."""
+
+    def metres(a: tuple[int, int], b: tuple[int, int]) -> float:
+        scale = math.cos(math.radians((a[0] + b[0]) / 2_000_000))
+        return math.hypot(a[0] - b[0], (a[1] - b[1]) * scale) * 0.11132
+
+    lengths = [metres(points[index], points[index + 1]) for index in range(begin, end)]
+    half = sum(lengths) / 2
+    walked = 0.0
+    for offset, length in enumerate(lengths):
+        if length > 0 and walked + length >= half:
+            a, b = points[begin + offset], points[begin + offset + 1]
+            share = (half - walked) / length
+            return (
+                round((a[0] + (b[0] - a[0]) * share) / 1_000_000, 6),
+                round((a[1] + (b[1] - a[1]) * share) / 1_000_000, 6),
+            )
+        walked += length
+    return (points[begin][0] / 1_000_000, points[begin][1] / 1_000_000)
+
+
 def route_from_trip(
     trip: Any,
     limits: RouteSizeLimits = DEFAULT_SIZE_LIMITS,
@@ -632,7 +685,9 @@ def route_from_trip(
 
     Every maneuver must be ``bicycle``, except that a pedestrian maneuver of at
     most ``maximum_push_meters`` is accepted as a short push-the-bike stretch.
-    A route still needs at least one bicycle maneuver.
+    A route still needs at least one bicycle maneuver. A route refused only
+    for a longer walk raises ``LongPushError``, which says where to ask
+    around it.
     """
     if not isinstance(trip, dict) or trip.get("status") not in (0, None):
         raise ValueError("invalid-trip")
@@ -655,6 +710,10 @@ def route_from_trip(
     previous_end = 0
     cycles = False
     push_meters = 0.0
+    # The shape index where the walk under way began, and the [begin, end]
+    # shape indexes of each walk over the limit.
+    push_begin: int | None = None
+    long_pushes: list[tuple[int, int]] = []
     for raw in raw_maneuvers:
         if not isinstance(raw, dict):
             raise ValueError("invalid-maneuver")
@@ -666,10 +725,9 @@ def route_from_trip(
         if mode == "bicycle":
             cycles = True
             push_meters = 0.0
+            push_begin = None
         elif mode == "pedestrian" and maximum_push_meters > 0:
             push_meters += _number(raw.get("length", 0), "length") * 1000
-            if push_meters > maximum_push_meters:
-                raise ValueError("non-bicycle-maneuver")
         else:
             raise ValueError("non-bicycle-maneuver")
         maneuver_type = raw.get("type")
@@ -683,6 +741,13 @@ def route_from_trip(
         ):
             raise ValueError("invalid-maneuver")
         previous_end = end
+        if mode == "pedestrian":
+            if push_begin is None:
+                push_begin = begin
+            if push_meters > maximum_push_meters:
+                if long_pushes and long_pushes[-1][0] == push_begin:
+                    long_pushes.pop()
+                long_pushes.append((push_begin, end))
         item: dict[str, Any] = {
             "type": maneuver_type,
             "instruction": instruction.strip(),
@@ -701,6 +766,11 @@ def route_from_trip(
     if not cycles:
         raise ValueError("non-bicycle-maneuver")
     summary = trip.get("summary") if isinstance(trip.get("summary"), dict) else {}
+    if long_pushes:
+        raise LongPushError(
+            tuple(_stretch_midpoint(points, begin, end) for begin, end in long_pushes),
+            _number(summary.get("time", 0), "time"),
+        )
     return {
         "provider": {"id": PROVIDER_ID, "attribution": ATTRIBUTION},
         "travelMode": "bicycle",
