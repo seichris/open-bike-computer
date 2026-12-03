@@ -322,6 +322,8 @@ struct MapViewContainer: UIViewRepresentable {
     var topographyOverlay: MKTileOverlay? = nil
     var bikeLanesOverlay: MKTileOverlay? = nil
     var offlineNavigationPolyline: MKPolyline? = nil
+    /// The walked and ferry parts of the saved route being navigated.
+    var offlineNavigationStretches: [MapRouteStretch] = []
     /// A temporary bicycle detour back to the saved route, drawn on top of it.
     var detourPolyline: MKPolyline? = nil
     var socialRiders: [SocialRider] = []
@@ -489,7 +491,8 @@ struct MapViewContainer: UIViewRepresentable {
             savedRoutePreview: preview,
             savedRoutePreviewBottomPadding: savedRoutePreviewBottomPadding,
             isRouteCalculationActive: isRouteCalculationActive,
-            offlineNavigationPolyline: offlineNavigationPolyline
+            offlineNavigationPolyline: offlineNavigationPolyline,
+            offlineNavigationStretches: offlineNavigationStretches
         )
         context.coordinator.updateDetourOverlay(isNavigating ? detourPolyline : nil, on: uiView)
         if routeCreation != nil, !isNavigating, !context.coordinator.routeCreationLayer.isActive {
@@ -712,6 +715,7 @@ struct MapViewContainer: UIViewRepresentable {
 
         var lastRoute: MKRoute?
         private(set) var lastOfflineNavigationPolyline: MKPolyline?
+        private(set) var lastOfflineNavigationStretches: [MapRouteStretch] = []
         private(set) var displayedDetourOverlay: MKPolyline?
         private let navigationRouteLineWidth: CGFloat = 6
         /// System blue washed out toward the map: lighter in light mode,
@@ -991,11 +995,13 @@ struct MapViewContainer: UIViewRepresentable {
             savedRoutePreview: MapSavedRouteOverlay? = nil,
             savedRoutePreviewBottomPadding: CGFloat? = 220,
             isRouteCalculationActive: Bool = false,
-            offlineNavigationPolyline: MKPolyline? = nil
+            offlineNavigationPolyline: MKPolyline? = nil,
+            offlineNavigationStretches: [MapRouteStretch] = []
         ) {
             // Navigation wins even if an alternatives callback arrives late.
             let alternatives = isNavigating ? [] : alternatives
             let offlinePolyline = isNavigating && route == nil ? offlineNavigationPolyline : nil
+            let offlineStretches = offlinePolyline == nil ? [] : offlineNavigationStretches
             let content = SavedRouteMapPolicy.content(
                 isNavigating: isNavigating,
                 hasCalculatedRoute: route != nil,
@@ -1011,7 +1017,8 @@ struct MapViewContainer: UIViewRepresentable {
                 (lastRoute == nil && route == nil) || lastRoute === route
             let routeContentChanged =
                 !activeRouteMatches || lastRouteAlternatives != alternatives ||
-                    lastOfflineNavigationPolyline !== offlinePolyline
+                    lastOfflineNavigationPolyline !== offlinePolyline ||
+                    lastOfflineNavigationStretches != offlineStretches
             let hadRouteContent = lastRoute != nil || lastOfflineNavigationPolyline != nil ||
                 !lastRouteAlternatives.isEmpty
 
@@ -1021,7 +1028,8 @@ struct MapViewContainer: UIViewRepresentable {
                     alternatives: alternatives,
                     selectedAlternativeID: selectedAlternativeID,
                     on: mapView,
-                    offlineNavigationPolyline: offlinePolyline
+                    offlineNavigationPolyline: offlinePolyline,
+                    offlineNavigationStretches: offlineStretches
                 )
             }
 
@@ -1096,7 +1104,8 @@ struct MapViewContainer: UIViewRepresentable {
             alternatives: [MapRouteAlternative],
             selectedAlternativeID: UUID?,
             on mapView: MKMapView,
-            offlineNavigationPolyline: MKPolyline? = nil
+            offlineNavigationPolyline: MKPolyline? = nil,
+            offlineNavigationStretches: [MapRouteStretch] = []
         ) {
             // Only these polylines belong to the calculated/navigation layer.
             // In particular, never remove every overlay from the shared map.
@@ -1104,6 +1113,9 @@ struct MapViewContainer: UIViewRepresentable {
             routeOverlays.removeAll(keepingCapacity: true)
             lastRoute = route
             lastOfflineNavigationPolyline = offlineNavigationPolyline
+            // Only a saved route's own line carries its walks and ferries.
+            let drawsStretches = alternatives.isEmpty && route == nil && offlineNavigationPolyline != nil
+            lastOfflineNavigationStretches = drawsStretches ? offlineNavigationStretches : []
             lastRouteAlternatives = alternatives
             self.selectedRouteAlternativeID = selectedAlternativeID
             routeAlternativeIDsByOverlay.removeAll(keepingCapacity: true)
@@ -1112,6 +1124,10 @@ struct MapViewContainer: UIViewRepresentable {
                 if let polyline = route?.polyline ?? offlineNavigationPolyline {
                     routeOverlays = [polyline]
                     mapView.addOverlay(polyline, level: .aboveRoads)
+                    // The marks lie on the route line, so they are added after it.
+                    let marks = lastOfflineNavigationStretches.map(\.polyline)
+                    routeOverlays.append(contentsOf: marks)
+                    mapView.addOverlays(marks, level: .aboveRoads)
                 }
                 return
             }
@@ -1701,6 +1717,12 @@ struct MapViewContainer: UIViewRepresentable {
             if let kind = routeCreationLayer.stretchKind(of: overlay) {
                 Self.applyStretchStyle(
                     renderer, kind: kind, routeLineWidth: navigationRouteLineWidth, displayScale: displayScale
+                )
+                return
+            }
+            if let stretch = lastOfflineNavigationStretches.first(where: { $0.polyline === overlay }) {
+                Self.applyStretchStyle(
+                    renderer, kind: stretch.kind, routeLineWidth: navigationRouteLineWidth, displayScale: displayScale
                 )
                 return
             }

@@ -660,6 +660,7 @@ struct OfflineRouteSaveTests {
         check(coordinator.isNavigating && coordinator.currentRoute == nil && coordinator.offlineRouteSummary == saved.summary,
             "Saved archive starts on iPhone after restart, without constructing an MKRoute")
         check(coordinator.offlineRoutePolyline?.pointCount == archive.route.points.count, "Offline navigation has its own active display geometry")
+        check(coordinator.offlineRouteStretches.isEmpty, "A route without walks or ferries is navigated without marks")
         check(factory.tasks.isEmpty, "Offline start performs zero directions requests")
         failure { try coordinator.startOfflineNavigation(archive) }
         for _ in 0..<5 {
@@ -669,6 +670,25 @@ struct OfflineRouteSaveTests {
         check(factory.tasks.isEmpty, "Off-route offline navigation never requests online rerouting")
         coordinator.reconcileOfflineNavigation(with: [])
         check(!coordinator.isNavigating && coordinator.offlineRoutePolyline == nil, "Deleting active identity stops offline navigation and releases geometry")
+
+        let pointCount: Int = archive.route.points.count
+        let walked = SavedRouteStretchV1(kind: .walk, meters: 120, startIndex: 0, endIndex: 1)
+        let offRoute = SavedRouteStretchV1(kind: .ferry, meters: 900, startIndex: 0, endIndex: pointCount)
+        try coordinator.startOfflineNavigation(archive, stretches: [walked, offRoute])
+        let marks: [OfflineRouteStretchMark] = coordinator.offlineRouteStretches
+        let onlyTheWalk: Bool = marks.count == 1 && marks.first?.kind == .walk && marks.first?.polyline.pointCount == 2
+        check(onlyTheWalk, "Offline navigation cuts a saved route's walk out of its line and leaves out a range off the route")
+        if let mark = marks.first, let line = coordinator.offlineRoutePolyline {
+            let lineStart: MKMapPoint = line.points()[0]
+            let markStart: MKMapPoint = mark.polyline.points()[0]
+            let lineNext: MKMapPoint = line.points()[1]
+            let markEnd: MKMapPoint = mark.polyline.points()[1]
+            let sameStart: Bool = lineStart.x == markStart.x && lineStart.y == markStart.y
+            let sameEnd: Bool = lineNext.x == markEnd.x && lineNext.y == markEnd.y
+            check(sameStart && sameEnd, "The mark lies on the navigated line's own points")
+        }
+        coordinator.stopNavigation()
+        check(!coordinator.isNavigating && coordinator.offlineRouteStretches.isEmpty, "Stopping releases the marks with the line")
 
         let engine = NavigationEngine(now: { f.now })
         try engine.startOfflineNavigation(archive: archive, initialLocation: fix(f))
