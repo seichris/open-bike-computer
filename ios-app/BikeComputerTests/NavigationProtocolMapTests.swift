@@ -3872,12 +3872,23 @@ extension NavigationProtocolTests {
             "the connection status has the map overlays' backing and keeps its touch target"
         )
         assert(
-            source.contains("guard let key = mapSwitchPromptKey, isMapFreeForDevicePrompt else { return false }") &&
-                source.contains("isMapFreeForDevicePrompt: isMapFreeForDevicePrompt") &&
+            source.contains("guard let key = mapSwitchPromptKey, isMapFree else { return false }") &&
+                source.contains("showsMapSwitchPrompt(isMapFree: isMapFreeForDevicePrompt(ignoringSavedRoute: false))") &&
+                source.contains("offlineMapOnboardingStep(isMapFree: isMapFreeForDevicePrompt(ignoringSavedRoute: false))") &&
+                source.contains("isMapFreeForDevicePrompt: isMapFree\n") &&
                 source.contains("isCreatingRoute: routeCreation.isActive") &&
-                source.contains("showsSavedRoute: visibleSavedRouteMapPreview != nil") &&
                 source.contains("isSearching: isSearchPanelExpanded"),
-            "the prompts about the Bicino's map wait while a route is on the main map"
+            "the prompts about the Bicino's map wait while the rider is busy with a route on the main map"
+        )
+        assert(
+            source.contains("preview?.identity != devicePromptReleasedSavedRoute") &&
+                source.contains("if savedRouteHoldsDevicePrompt {") &&
+                source.contains("devicePromptReleasedSavedRoute = preview.identity") &&
+                source.contains("startPreviewedOfflineRoute(preview)") &&
+                source.contains("devicePromptReleasedSavedRoute = nil") &&
+                source.contains("showsPromptNow: showsPrompt(ignoringSavedRoute: false)") &&
+                source.contains("wouldShowPromptWithoutSavedRoute: showsPrompt(ignoringSavedRoute: true)"),
+            "Start on a saved route's card shows a held prompt first, and a new card holds prompts again"
         )
         guard let statusTitleStart = source.range(
             of: "private var offlineMapStatusTitle: String"

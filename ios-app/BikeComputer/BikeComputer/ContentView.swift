@@ -138,6 +138,9 @@ struct ContentView: View {
     @State private var confirmedDeviceMapMissing = false
     @State private var confirmedMapSwitchKey: String?
     @State private var dismissedMapSwitchKey: String?
+    /// The saved route whose card no longer holds back the prompts about the
+    /// Bicino's map: the rider tapped Start on it.
+    @State private var devicePromptReleasedSavedRoute: WatchRouteIdentityV1?
     @State private var isOfflineMapOnboardingStatePrepared = false
     @State private var isAwaitingFirstRunLocationDecision = false
     @State private var hasPendingBicinoSetupAppLink = false
@@ -529,6 +532,7 @@ struct ContentView: View {
         }
         .onDisappear { onlinePlaces.clear() }
         .onChange(of: savedRouteMapPreview?.identity) { identity in
+            devicePromptReleasedSavedRoute = nil
             if identity == nil { synchronizeRideMetricsSheet() }
         }
         .onChange(of: routeCreation.isActive) { isActive in
@@ -1766,20 +1770,40 @@ struct ContentView: View {
         return "\(coordinator.bleManager.activeDeviceID ?? ""):\(coordinator.bleManager.transferConnectionEpoch):\(library.selectedSessionID):\(map.sessionID):\(coverage.blockX):\(coverage.blockY)"
     }
 
-    /// False while a route is on the map; see `mapIsFreeForDevicePrompt`.
-    private var isMapFreeForDevicePrompt: Bool {
-        let isPlanningRoute = coordinator.routeCalculation.isCalculating ||
-            coordinator.currentRoute != nil || !coordinator.routeAlternatives.isEmpty
+    /// False while the rider is busy with a route on the map; see
+    /// `mapIsFreeForDevicePrompt`. A saved route's card stops holding the
+    /// prompts once the rider has tapped Start on it.
+    private func isMapFreeForDevicePrompt(ignoringSavedRoute: Bool) -> Bool {
+        let preview = visibleSavedRouteMapPreview
+        let showsSavedRoute = !ignoringSavedRoute && preview != nil &&
+            preview?.identity != devicePromptReleasedSavedRoute
         return OfflineMapOnboardingPolicy.mapIsFreeForDevicePrompt(
             isCreatingRoute: routeCreation.isActive,
-            isPlanningRoute: isPlanningRoute,
-            showsSavedRoute: visibleSavedRouteMapPreview != nil,
+            showsSavedRoute: showsSavedRoute,
             isSearching: isSearchPanelExpanded
         )
     }
 
+    /// True when a prompt about the Bicino's map waits only for the saved
+    /// route's card. Start on the card then shows the prompt instead.
+    private var savedRouteHoldsDevicePrompt: Bool {
+        func showsPrompt(ignoringSavedRoute: Bool) -> Bool {
+            let isMapFree = isMapFreeForDevicePrompt(ignoringSavedRoute: ignoringSavedRoute)
+            return showsMapSwitchPrompt(isMapFree: isMapFree) ||
+                offlineMapOnboardingStep(isMapFree: isMapFree) == .download
+        }
+        return OfflineMapOnboardingPolicy.savedRouteStartShowsHeldDevicePrompt(
+            showsPromptNow: showsPrompt(ignoringSavedRoute: false),
+            wouldShowPromptWithoutSavedRoute: showsPrompt(ignoringSavedRoute: true)
+        )
+    }
+
     private var shouldShowMapSwitchPrompt: Bool {
-        guard let key = mapSwitchPromptKey, isMapFreeForDevicePrompt else { return false }
+        showsMapSwitchPrompt(isMapFree: isMapFreeForDevicePrompt(ignoringSavedRoute: false))
+    }
+
+    private func showsMapSwitchPrompt(isMapFree: Bool) -> Bool {
+        guard let key = mapSwitchPromptKey, isMapFree else { return false }
         return key == confirmedMapSwitchKey && key != dismissedMapSwitchKey &&
             hasCompletedFirstRunWelcome && isOfflineMapOnboardingStatePrepared &&
             scenePhase == .active && presentedSheet == nil && !isSheetDismissalInFlight &&
@@ -1803,6 +1827,10 @@ struct ContentView: View {
     }
 
     private var visibleOfflineMapOnboardingStep: OfflineMapOnboardingStep? {
+        offlineMapOnboardingStep(isMapFree: isMapFreeForDevicePrompt(ignoringSavedRoute: false))
+    }
+
+    private func offlineMapOnboardingStep(isMapFree: Bool) -> OfflineMapOnboardingStep? {
         OfflineMapOnboardingPolicy.visibleStep(
             presentation: offlineMapOnboardingPresentation,
             isStatePrepared: isOfflineMapOnboardingStatePrepared,
@@ -1815,7 +1843,7 @@ struct ContentView: View {
                 offlineMapManager.currentJob != nil ||
                 offlineMapManager.downloadedPackURL != nil ||
                 offlineMapManager.errorMessage != nil,
-            isMapFreeForDevicePrompt: isMapFreeForDevicePrompt
+            isMapFreeForDevicePrompt: isMapFree
         )
     }
 
@@ -2146,7 +2174,16 @@ struct ContentView: View {
                     preview: preview,
                     maximumHeight: min(360, maxHeight * 0.6),
                     onHide: clearSavedRoutePreview,
-                    onStart: { startPreviewedOfflineRoute(preview) }
+                    onStart: {
+                        if savedRouteHoldsDevicePrompt {
+                            // A prompt about the Bicino's map waited for
+                            // this card. A ride is about to start, so it
+                            // comes now; the next Start starts the ride.
+                            devicePromptReleasedSavedRoute = preview.identity
+                        } else {
+                            startPreviewedOfflineRoute(preview)
+                        }
+                    }
                 ) {
                     if let elevation = coordinator.routeElevationService {
                         SavedRouteElevationPreview(identity: preview.identity, service: elevation)

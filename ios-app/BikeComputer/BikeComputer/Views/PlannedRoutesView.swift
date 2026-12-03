@@ -144,8 +144,21 @@ struct SavedRoutesSettingsSection: View {
         }
     }
 
-    /// Runs after the rider confirmed the deletion.
+    /// A route on its way to the Watch, or being deleted, is left alone
+    /// until that has finished.
+    private func isBusy(_ status: PhoneRouteWatchSyncStateV1) -> Bool {
+        status == .transferring || status == .deleting
+    }
+
+    /// Runs after the rider confirmed the deletion. The question may have
+    /// been open for a while, so the route's state is read again.
     private func delete(_ route: PlannedRouteSummaryV1) {
+        let identity = WatchRouteIdentityV1(
+            routeID: route.id,
+            revision: route.revision,
+            contentHash: route.contentHash
+        )
+        guard !isBusy(routeLibrary.watchSyncState[identity] ?? .localOnly) else { return }
         do {
             try routeLibrary.delete(route)
         } catch {
@@ -204,8 +217,14 @@ struct SavedRoutesSettingsSection: View {
                         .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.borderless)
-                .disabled(status == .transferring || status == .deleting)
+                .disabled(isBusy(status))
                 .accessibilityLabel("Delete \(displayName)")
+                // The question closes when the route gets busy under it.
+                .onChange(of: status) { status in
+                    if isBusy(status), routePendingDeletion == route.id {
+                        routePendingDeletion = nil
+                    }
+                }
                 // On the button, so the question opens beside the route
                 // it is about.
                 .confirmationDialog(

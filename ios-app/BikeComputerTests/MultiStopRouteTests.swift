@@ -2165,6 +2165,8 @@ extension OfflineRouteSaveTests {
         check(section.contains("routePendingDeletion = route.id") && deleteCalls == 1 &&
             section.contains("Button(\"Delete Route\", role: .destructive) { delete(route) }") &&
             section.contains("get: { routePendingDeletion == route.id }") &&
+            section.contains("guard !isBusy(routeLibrary.watchSyncState[identity] ?? .localOnly) else { return }") &&
+            section.contains("if isBusy(status), routePendingDeletion == route.id {") &&
             section.contains("\"Delete “\\(displayName)”?\"") &&
             section.contains("Text(\"This can’t be undone.\")"),
             "The trash button asks before a saved route is deleted")
