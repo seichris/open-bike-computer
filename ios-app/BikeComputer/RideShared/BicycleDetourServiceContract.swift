@@ -83,6 +83,12 @@ nonisolated struct BicycleDetourServiceResponseV1: Codable, Equatable, Sendable 
         let timeSeconds: Double
         let bearingBefore: Int?
         let bearingAfter: Int?
+        /// How the rider covers a maneuver that is not ridden: "walk" or
+        /// "ferry" (docs/bicycle-routes.md). A ridden maneuver has none.
+        var mode: String? = nil
+
+        static let walkMode = "walk"
+        static let ferryMode = "ferry"
     }
 
     nonisolated struct Route: Codable, Equatable, Sendable {
@@ -123,11 +129,19 @@ nonisolated enum BicycleDetourServiceConversionV1 {
     /// The same conversion with the leg's own end labels, for a Create a
     /// Route leg from `POST /v1/bicycle-routes`. The last step keeps
     /// Valhalla's arrival maneuver, like a MapKit leg.
+    ///
+    /// Valhalla's text says "Walk" only on a route's first maneuver and on
+    /// the one off a ferry: 102 m on foot over a bridge reads "Continue on
+    /// Ponte Vecchio." With `walkNotice`, the instruction a rider reads on
+    /// reaching a walk of at least `minimumWalkNoticeMeters` gains the
+    /// sentence it returns for that walk's length, and a route that starts
+    /// with such a walk opens with it.
     static func route(
         from response: BicycleDetourServiceResponseV1.Route,
         sourceLabel: String,
         destinationLabel: String,
-        localeIdentifier: String
+        localeIdentifier: String,
+        walkNotice: ((_ meters: Double) -> String)? = nil
     ) throws -> NavigationRouteV1 {
         guard response.travelMode == "bicycle",
               response.provider == BicycleDetourServiceResponseV1.Provider(
@@ -166,7 +180,23 @@ nonisolated enum BicycleDetourServiceConversionV1 {
         for index in 0..<(maneuvers.count - 1) {
             let geometry = maneuvers[index]
             let action = maneuvers[index + 1]
-            let instruction = action.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            var instruction = action.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let walkNotice {
+                let walk = BicycleDetourServiceResponseV1.Maneuver.walkMode
+                var notices: [String] = []
+                // The route starts on foot: no earlier step can say so.
+                if index == 0, geometry.mode == walk,
+                   let meters = walkMeters(from: 0, in: maneuvers) {
+                    notices.append(walkNotice(meters))
+                }
+                if !instruction.isEmpty { notices.append(instruction) }
+                // A walk begins where this step ends.
+                if action.mode == walk, geometry.mode != walk,
+                   let meters = walkMeters(from: index + 1, in: maneuvers) {
+                    notices.append(walkNotice(meters))
+                }
+                instruction = notices.joined(separator: " ")
+            }
             steps.append(NavigationRouteStepV1(
                 id: UInt32(steps.count + 1),
                 geometryStartIndex: geometry.beginShapeIndex,
@@ -195,6 +225,23 @@ nonisolated enum BicycleDetourServiceConversionV1 {
         )
         try route.validate()
         return route
+    }
+
+    /// A walk shorter than this is a connector a rider rolls or steps
+    /// through (the survey's median push is 30 m); it gets no notice and no
+    /// mark on the map.
+    static let minimumWalkNoticeMeters = 50.0
+
+    /// The length of the walk that begins at `start`, when it is long enough
+    /// to tell the rider about.
+    private static func walkMeters(
+        from start: Int,
+        in maneuvers: [BicycleDetourServiceResponseV1.Maneuver]
+    ) -> Double? {
+        let meters = maneuvers[start...]
+            .prefix { $0.mode == BicycleDetourServiceResponseV1.Maneuver.walkMode }
+            .reduce(0) { $0 + max($1.lengthMeters, 0) }
+        return meters >= minimumWalkNoticeMeters ? meters : nil
     }
 
     /// Valhalla `TripDirections.Maneuver.Type` → the shared maneuver set.

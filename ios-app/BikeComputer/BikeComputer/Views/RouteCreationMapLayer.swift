@@ -42,15 +42,32 @@ struct MapRouteCreation: Equatable {
         }
     }
 
+    /// A part of the selected route the rider walks or crosses by ferry,
+    /// marked along the route line.
+    struct Stretch: Equatable {
+        enum Kind: Equatable {
+            case walk
+            case ferry
+        }
+
+        let kind: Kind
+        let polyline: MKPolyline
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.kind == rhs.kind && lhs.polyline === rhs.polyline
+        }
+    }
+
     let stops: [Stop]
     /// The planned route's identity; nil while no plan is ready.
     let routeID: UUID?
     let polyline: MKPolyline?
     var alternatives: [Alternative] = []
+    var stretches: [Stretch] = []
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.stops == rhs.stops && lhs.routeID == rhs.routeID && lhs.polyline === rhs.polyline &&
-            lhs.alternatives == rhs.alternatives
+            lhs.alternatives == rhs.alternatives && lhs.stretches == rhs.stretches
     }
 }
 
@@ -84,6 +101,7 @@ final class RouteCreationMapLayer {
     private(set) var displayed: MapRouteCreation?
     private(set) var polyline: MKPolyline?
     private var alternativePolylines: [MKPolyline] = []
+    private var stretches: [MapRouteCreation.Stretch] = []
     private var annotations: [RouteCreationStopAnnotation] = []
     private var fittedRouteID: UUID?
     /// A stop or route changed while the panel's layout was unsettled.
@@ -100,6 +118,11 @@ final class RouteCreationMapLayer {
 
     func ownsAlternative(_ overlay: MKOverlay) -> Bool {
         alternativePolylines.contains { $0 === overlay }
+    }
+
+    /// The kind of walked or ferry stretch this overlay marks, if it is one.
+    func stretchKind(of overlay: MKOverlay) -> MapRouteCreation.Stretch.Kind? {
+        stretches.first { $0.polyline === overlay }?.kind
     }
 
     /// The alternative whose line is nearest a tap, or nil when the tap is
@@ -141,12 +164,19 @@ final class RouteCreationMapLayer {
         if stopsChanged {
             updateAnnotations(creation.stops, on: mapView)
         }
-        if polyline !== creation.polyline {
+        let routeLineChanged = polyline !== creation.polyline
+        if routeLineChanged {
             if let polyline { mapView.removeOverlay(polyline) }
             polyline = creation.polyline
             if let polyline = creation.polyline {
                 mapView.addOverlay(polyline, level: .aboveRoads)
             }
+        }
+        // The marks lie on the route line, so they go back above a new one.
+        if routeLineChanged || creation.stretches != stretches {
+            mapView.removeOverlays(stretches.map(\.polyline))
+            stretches = creation.stretches
+            mapView.addOverlays(stretches.map(\.polyline), level: .aboveRoads)
         }
         let alternatives = creation.alternatives.map(\.polyline)
         if !alternatives.elementsEqual(alternativePolylines, by: ===) {
@@ -183,9 +213,11 @@ final class RouteCreationMapLayer {
         let hadContent = displayed != nil || polyline != nil || !annotations.isEmpty
         if let polyline { mapView.removeOverlay(polyline) }
         mapView.removeOverlays(alternativePolylines)
+        mapView.removeOverlays(stretches.map(\.polyline))
         mapView.removeAnnotations(annotations)
         polyline = nil
         alternativePolylines = []
+        stretches = []
         annotations = []
         displayed = nil
         fittedRouteID = nil

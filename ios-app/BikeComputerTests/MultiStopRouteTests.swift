@@ -144,6 +144,7 @@ extension OfflineRouteSaveTests {
         try multiStopBicycleRouteDecoding()
         try multiStopRouteAlternativesAndSurfaces()
         try multiStopRouteClimb()
+        try multiStopRouteWalksAndFerries()
         try multiStopShortestPathAndTravelModes()
     }
 
@@ -664,6 +665,186 @@ extension OfflineRouteSaveTests {
             settings.contains("bikeRouteElevationCredits = BicycleRoutingElevationCreditsV1.stored()") &&
             settings.contains("Label(\"Elevation data for bike routes\", systemImage: \"mountain.2\")"),
             "Route and detour answers record the credits and Settings lists them")
+    }
+
+    /// The service says which maneuvers are walked or a ferry. The rider is
+    /// told where a walk begins, the panel says how much of the plan is not
+    /// ridden, and the map marks those stretches.
+    static func multiStopRouteWalksAndFerries() throws {
+        let query = BicycleRouteQueryV1(
+            origin: RouteCoordinateV1(latitude: 38.7061, longitude: -9.1445),
+            destination: RouteCoordinateV1(latitude: 38.6880, longitude: -9.1470),
+            originLabel: "Cais do Sodré", destinationLabel: "Cacilhas", profile: .everyday, localeIdentifier: "en_PT",
+            alternatives: 2, surfaces: true
+        )
+        typealias Maneuver = BicycleDetourServiceResponseV1.Maneuver
+        func maneuver(_ type: Int, _ text: String, _ begin: Int, _ end: Int, _ meters: Double,
+                      mode: String? = nil) -> Maneuver {
+            Maneuver(type: type, instruction: text, beginShapeIndex: begin, endShapeIndex: end,
+                     lengthMeters: meters, timeSeconds: meters / 4, bearingBefore: nil, bearingAfter: nil, mode: mode)
+        }
+        func options(_ maneuvers: [Maneuver], points: Int) throws -> [BicycleRouteOptionV1] {
+            let route = BicycleDetourServiceResponseV1.Route(
+                provider: BicycleDetourServiceResponseV1.Provider(
+                    id: RouteProviderPolicyV1.valhallaDetour.providerID,
+                    attribution: RouteProviderPolicyV1.valhallaDetour.attribution
+                ),
+                travelMode: "bicycle", distanceMeters: 2_267, durationSeconds: 1_300,
+                pointsE6: (0..<points).map { [Int32(38_706_100 - $0 * 3_000), Int32(-9_144_500 - $0 * 400)] },
+                maneuvers: maneuvers
+            )
+            var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(route)) as! [String: Any]
+            object["profile"] = "everyday"
+            let body: [String: Any] = ["schema": BicycleRouteServiceContractV1.responseSchema, "status": "ready",
+                                       "reason": NSNull(), "route": object]
+            let http = BicycleDetourHTTPResponseV1(
+                statusCode: 200, cacheControl: "private, no-store", contentType: "application/json",
+                retryAfter: nil, body: try JSONSerialization.data(withJSONObject: body)
+            )
+            guard case .routes(let options) = BicycleRouteServiceDecoderV1.outcome(for: http, query: query) else {
+                preconditionFailure("Expected routes")
+            }
+            return options
+        }
+
+        // The pier at Cais do Sodré (two walked maneuvers, 140 m), the ferry,
+        // and 25 m off the boat.
+        let lisbon = try options([
+            maneuver(2, "Bike east on Avenida 24 de Julho.", 0, 1, 110),
+            maneuver(15, "Turn left onto the walkway.", 1, 2, 60, mode: "walk"),
+            maneuver(10, "Turn right onto the walkway.", 2, 3, 80, mode: "walk"),
+            maneuver(28, "Take the Cacilhas – Cais do Sodré Ferry.", 3, 4, 1_842, mode: "ferry"),
+            maneuver(29, "Walk south on the walkway.", 4, 5, 25, mode: "walk"),
+            maneuver(15, "Turn left onto Rua do Ginjal.", 5, 6, 150),
+            maneuver(5, "Your destination is on the right.", 6, 6, 0)
+        ], points: 7)[0]
+        check(lisbon.stretches.map(\.kind) == [.walk, .ferry] && lisbon.stretches.map(\.meters) == [140, 1_842] &&
+            lisbon.stretches[0].points == Array(lisbon.route.points[1...3]) &&
+            lisbon.stretches[1].points == Array(lisbon.route.points[3...4]),
+            "Back to back walked maneuvers are one stretch with its own points; a 25 m walk is not marked")
+        let notice = RouteStretchFormat.walkNotice(meters: 140)
+        check(lisbon.route.steps.map(\.instruction) == [
+            "Turn left onto the walkway. \(notice)",
+            "Turn right onto the walkway.",
+            "Take the Cacilhas – Cais do Sodré Ferry.",
+            "Walk south on the walkway.",
+            "Turn left onto Rua do Ginjal.",
+            "Your destination is on the right."
+        ], "The rider is told to walk where the walk begins, once: \(lisbon.route.steps.map(\.instruction))")
+
+        // A leg that starts on foot has no earlier step to say so.
+        let florence = try options([
+            maneuver(2, "Walk northeast on Piazza dei Pitti.", 0, 1, 87, mode: "walk"),
+            maneuver(15, "Turn left to stay on Piazza dei Pitti.", 1, 2, 77, mode: "walk"),
+            maneuver(10, "Turn right.", 2, 3, 248),
+            maneuver(8, "Continue on Ponte Vecchio.", 3, 4, 102, mode: "walk"),
+            maneuver(10, "Turn right onto Via Lambertesca.", 4, 5, 300),
+            maneuver(5, "Your destination is on the right.", 5, 5, 0)
+        ], points: 6)[0]
+        check(florence.route.steps.map(\.instruction) == [
+            "\(RouteStretchFormat.walkNotice(meters: 164)) Turn left to stay on Piazza dei Pitti.",
+            "Turn right.",
+            "Continue on Ponte Vecchio. \(RouteStretchFormat.walkNotice(meters: 102))",
+            "Turn right onto Via Lambertesca.",
+            "Your destination is on the right."
+        ] && florence.stretches.map(\.meters) == [164, 102],
+            "A route that starts on foot opens with the walk: \(florence.route.steps.map(\.instruction))")
+
+        // A route ridden all the way, a service that sends no modes and a
+        // detour keep Valhalla's words.
+        let ridden = try options([
+            maneuver(2, "Bike north.", 0, 1, 110),
+            maneuver(10, "Turn right onto Canal Street.", 1, 2, 150),
+            maneuver(4, "You have arrived at your destination.", 2, 2, 0)
+        ], points: 3)[0]
+        check(ridden.stretches.isEmpty &&
+            ridden.route.steps.map(\.instruction) == ["Turn right onto Canal Street.", "You have arrived at your destination."],
+            "A ridden route has no stretches and no added words")
+        let detour = try BicycleDetourServiceConversionV1.route(
+            from: BicycleDetourServiceResponseV1.Route(
+                provider: BicycleDetourServiceResponseV1.Provider(
+                    id: RouteProviderPolicyV1.valhallaDetour.providerID,
+                    attribution: RouteProviderPolicyV1.valhallaDetour.attribution
+                ),
+                travelMode: "bicycle", distanceMeters: 260, durationSeconds: 70,
+                pointsE6: [[38_706_100, -9_144_500], [38_705_000, -9_144_900], [38_704_000, -9_145_300]],
+                maneuvers: [
+                    maneuver(2, "Bike north.", 0, 1, 110),
+                    maneuver(10, "Turn right onto the walkway.", 1, 2, 150, mode: "walk"),
+                    maneuver(4, "You have arrived at your destination.", 2, 2, 0)
+                ]
+            ),
+            localeIdentifier: "en_PT"
+        )
+        check(detour.steps.first?.instruction == "Turn right onto the walkway.",
+            "The detour conversion adds nothing unless it is given the words")
+
+        // Lengths read in the rider's units.
+        let english = Locale(identifier: "en_US")
+        func length(_ meters: Double, metric: Bool) -> String {
+            RouteStretchFormat.length(meters, usesMetricSystem: metric, locale: english)
+        }
+        check(length(102, metric: true) == "100 m" && length(164, metric: true) == "160 m" &&
+            length(1_842, metric: true) == "1.8 km" && length(994, metric: true) == "990 m" &&
+            length(996, metric: true) == "1.0 km" && length(140, metric: false) == "450 ft" &&
+            length(1_842, metric: false) == "1.1 mi",
+            "A stretch's length is metres to the nearest ten, then kilometres; or feet, then miles")
+        check(RouteStretchFormat.walkNotice(meters: 140, usesMetricSystem: true, locale: english) ==
+            "Walk your bike for 140 m.", "The notice names the length of the walk")
+        func summary(_ stretches: [RouteStretchV1]) -> String? {
+            RouteStretchFormat.summary(of: stretches, usesMetricSystem: true, locale: english)
+        }
+        let ferry = lisbon.stretches[1]
+        let lisbonSummary = summary(lisbon.stretches)
+        let florenceSummary = summary(florence.stretches)
+        let twoFerries = summary([ferry, ferry])
+        check(lisbonSummary == "Includes 140 m on foot and a 1.8 km ferry." &&
+            florenceSummary == "Includes 270 m on foot." && summary([ferry]) == "Includes a 1.8 km ferry." &&
+            twoFerries == "Includes 2 ferries (3.7 km)." && summary([]) == nil,
+            "The panel's line adds up the walks and names the ferries: \(lisbonSummary ?? "nil") / \(florenceSummary ?? "nil") / \(twoFerries ?? "nil")")
+
+        // The plan carries its chosen legs' stretches and follows a picked alternative.
+        let f = MultiStopFixture(); defer { f.cleanup() }
+        let service = FakeBicycleRoutes()
+        let planner = MultiStopRoutePlanner(
+            directionsFactory: f.factory.makeTask, bicycleRoutes: service, now: { f.now }
+        )
+        var request = Stops.request([Stops.home, Stops.bakery, Stops.office])
+        request.bicycleProfile = .everyday
+        planner.plan(request)
+        _ = pump { service.queries.count == 1 }
+        let firstMain = try serviceLeg(service.queries[0], via: Stops.canalPoint)
+        let firstOther = try serviceLeg(service.queries[0], via: CLLocationCoordinate2D(latitude: 51.5010, longitude: -0.0990))
+        let walk = RouteStretchV1(kind: .walk, meters: 140, points: Array(firstMain.points.prefix(2)))
+        service.answers[0].resume(returning: .routes([
+            BicycleRouteOptionV1(route: firstMain, surfaces: nil, stretches: [walk]),
+            BicycleRouteOptionV1(route: firstOther, surfaces: nil)
+        ]))
+        _ = pump { service.queries.count == 2 }
+        let secondMain = try serviceLeg(service.queries[1], via: Stops.stationPoint)
+        let crossing = RouteStretchV1(kind: .ferry, meters: 1_842, points: Array(secondMain.points.suffix(2)))
+        service.answers[1].resume(returning: .routes([
+            BicycleRouteOptionV1(route: secondMain, surfaces: nil, stretches: [crossing])
+        ]))
+        guard pump(until: { planner.readyPlan != nil }), let plan = planner.readyPlan else {
+            preconditionFailure("Expected a plan with stretches")
+        }
+        check(plan.stretches == [walk, crossing], "A plan lists its legs' walks and ferries in travel order")
+        planner.selectAlternative(routeID: firstOther.id)
+        check(planner.readyPlan?.stretches == [crossing] && service.queries.count == 2,
+            "Picking a line without the walk drops it, without a request")
+
+        // The views that show them are not in this host build.
+        let panel = try String(
+            contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/RouteCreatorPanel.swift", encoding: .utf8)
+        let layer = try String(
+            contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/RouteCreationMapLayer.swift", encoding: .utf8)
+        let map = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/MapView.swift", encoding: .utf8)
+        check(panel.contains("RouteStretchFormat.summary(of: plan.stretches)") &&
+            panel.contains("stretches: plan.map { polylines.stretches(of: $0) } ?? []") &&
+            layer.contains("mapView.addOverlays(stretches.map(\\.polyline), level: .aboveRoads)") &&
+            map.contains("if let kind = routeCreationLayer.stretchKind(of: overlay) {"),
+            "The panel says how much is not ridden and the map marks those stretches")
     }
 
     /// Each leg keeps its provider's alternatives; picking one re-stitches the

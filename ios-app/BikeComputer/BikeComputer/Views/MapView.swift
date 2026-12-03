@@ -1644,6 +1644,16 @@ struct MapViewContainer: UIViewRepresentable {
                 renderer.alpha = 1
                 return
             }
+            if let kind = routeCreationLayer.stretchKind(of: overlay) {
+                // White marks along the blue line where the rider is off the
+                // bike: dots for a walk, dashes for a ferry. The dashed
+                // renderer scales its stroke with the display density.
+                renderer.strokeColor = .white
+                renderer.lineWidth = 3 / max(displayScale, 1)
+                renderer.lineDashPattern = kind == .walk ? [0.01, 7] : [9, 7]
+                renderer.alpha = 1
+                return
+            }
             if let detour = displayedDetourOverlay, overlay === detour {
                 renderer.strokeColor = .systemOrange
                 // The dashed renderer scales its stroke with the display density.

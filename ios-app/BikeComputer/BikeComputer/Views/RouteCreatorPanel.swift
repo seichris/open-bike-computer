@@ -365,6 +365,16 @@ struct RouteCreatorPanel: View {
                 Text("\(plan.legs.count) \(plan.legs.count == 1 ? "leg" : "legs") · \(plan.route.steps.count) instructions")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let stretches = RouteStretchFormat.summary(of: plan.stretches) {
+                    // The map marks the same stretches along the route line.
+                    Label(
+                        stretches,
+                        systemImage: plan.stretches.contains { $0.kind == .walk } ? "figure.walk" : "ferry"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("createdRouteStretches")
+                }
                 if let surfaces = plan.surfaces {
                     RouteSurfaceSummary(surfaces: surfaces)
                 }
@@ -470,7 +480,8 @@ extension RouteCreationSession {
             stops: stops,
             routeID: route?.id,
             polyline: route.flatMap { polylines.polyline(for: $0) },
-            alternatives: alternatives
+            alternatives: alternatives,
+            stretches: plan.map { polylines.stretches(of: $0) } ?? []
         )
     }
 }
@@ -480,6 +491,27 @@ extension RouteCreationSession {
 @MainActor
 final class RouteCreationPolylineCache {
     private var cached: [UUID: MKPolyline] = [:]
+    private var cachedStretches: [UUID: [MapRouteCreation.Stretch]] = [:]
+
+    /// The plan's walked and ferry stretches as lines over its route.
+    func stretches(of plan: MultiStopRoutePlan) -> [MapRouteCreation.Stretch] {
+        if let stretches = cachedStretches[plan.route.id] { return stretches }
+        let stretches = plan.stretches.compactMap { stretch -> MapRouteCreation.Stretch? in
+            let coordinates = stretch.points.map {
+                SavedRouteMapPreviewFactory.displayCoordinate(CLLocationCoordinate2D(
+                    latitude: $0.latitude,
+                    longitude: $0.longitude
+                ))
+            }
+            guard coordinates.count >= 2 else { return nil }
+            return MapRouteCreation.Stretch(
+                kind: stretch.kind == .walk ? .walk : .ferry,
+                polyline: MKPolyline(coordinates: coordinates, count: coordinates.count)
+            )
+        }
+        cachedStretches[plan.route.id] = stretches
+        return stretches
+    }
 
     func polyline(for route: NavigationRouteV1) -> MKPolyline? {
         if let polyline = cached[route.id] { return polyline }
@@ -498,6 +530,7 @@ final class RouteCreationPolylineCache {
     /// Forgets routes the map no longer shows.
     func keep(only routeIDs: Set<UUID>) {
         cached = cached.filter { routeIDs.contains($0.key) }
+        cachedStretches = cachedStretches.filter { routeIDs.contains($0.key) }
     }
 }
 
