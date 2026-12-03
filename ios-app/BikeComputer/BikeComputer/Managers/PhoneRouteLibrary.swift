@@ -319,6 +319,7 @@ final class PhoneRouteLibrary: ObservableObject {
             let verified = try offlineArchive(for: existing.summary)
             attachMissingGPXElevations(draft, to: verified)
             keepLatestPlannedClimb(draft, for: verified)
+            keepLatestPlannedStretches(draft, for: verified)
             return OfflineRouteSaveResult(summary: PlannedRouteSummaryV1(archive: verified), alreadySaved: true)
         }
         if let duplicate = store.records(now: now()).first(where: {
@@ -328,6 +329,7 @@ final class PhoneRouteLibrary: ObservableObject {
             let verified = try offlineArchive(for: duplicate.summary)
             attachMissingGPXElevations(draft, to: verified)
             keepLatestPlannedClimb(draft, for: verified)
+            keepLatestPlannedStretches(draft, for: verified)
             reload()
             return OfflineRouteSaveResult(summary: PlannedRouteSummaryV1(archive: verified), alreadySaved: true)
         }
@@ -338,6 +340,9 @@ final class PhoneRouteLibrary: ObservableObject {
         }
         if let climb = draft.plannedClimb {
             savePlannedClimb(climb, for: saved)
+        }
+        if !draft.plannedStretches.isEmpty {
+            savePlannedStretches(draft.plannedStretches, for: saved)
         }
         return OfflineRouteSaveResult(summary: summary, alreadySaved: false)
     }
@@ -418,6 +423,51 @@ final class PhoneRouteLibrary: ObservableObject {
             .flatMap { $0.isValid ? $0 : nil }
     }
 
+    /// Saving the same plan again keeps the newest stretches, like the climb:
+    /// it also gives a route saved before they were kept its marks. A save
+    /// without stretches leaves kept ones alone.
+    private func keepLatestPlannedStretches(_ draft: OfflineRouteSaveDraft, for archive: NavigationRouteArchiveV1) {
+        guard !draft.plannedStretches.isEmpty,
+              draft.archive.route.points == archive.route.points,
+              plannedStretches(for: archive) != draft.plannedStretches else { return }
+        savePlannedStretches(draft.plannedStretches, for: archive)
+    }
+
+    /// Where a Create a Route plan is walked or crosses by ferry, kept beside
+    /// the saved route for its card and its line on the map. Only a saved
+    /// Bicino route has them. Optional: a failed sidecar write never fails
+    /// the save.
+    func savePlannedStretches(_ stretches: [SavedRouteStretchV1], for archive: NavigationRouteArchiveV1) {
+        let pointCount = archive.route.points.count
+        guard !stretches.isEmpty, stretches.count <= SavedRouteStretchV1.maximumCount,
+              stretches.allSatisfy({ $0.isValid(pointCount: pointCount) }),
+              archive.route.provider == RouteProviderPolicyV1.valhallaSavedOnPhone,
+              let geometry = try? RouteElevationProcessorV1.geometry(
+                  points: archive.route.points,
+                  maximumPoints: NavigationRouteLimitsV1.production.maximumPoints
+              ) else { return }
+        let binding = Self.elevationBinding(for: archive)
+        let sidecar = elevationSidecars.load(binding)?.replacingPlannedStretches(stretches) ?? RouteElevationSidecarV1(
+            binding: binding,
+            geometryDigest: geometry.digest,
+            gpxVertexElevations: nil,
+            serviceProfile: nil,
+            plannedStretches: stretches
+        )
+        try? elevationSidecars.save(sidecar)
+    }
+
+    /// The walked and ferry stretches a saved Bicino route was planned with,
+    /// or none: another provider's route, a route saved before they were
+    /// kept, or a sidecar whose ranges do not fit the archive.
+    func plannedStretches(for archive: NavigationRouteArchiveV1) -> [SavedRouteStretchV1] {
+        guard archive.route.provider == RouteProviderPolicyV1.valhallaSavedOnPhone,
+              let stretches = elevationSidecars.load(Self.elevationBinding(for: archive))?.plannedStretches,
+              stretches.count <= SavedRouteStretchV1.maximumCount,
+              stretches.allSatisfy({ $0.isValid(pointCount: archive.route.points.count) }) else { return [] }
+        return stretches
+    }
+
     /// Bindings come from live archives and a sidecar loads only for its exact
     /// binding; deletion and reload pruning remove the rest.
     func elevationSidecar(for binding: RouteElevationArchiveBindingV1) -> RouteElevationSidecarV1? {
@@ -448,7 +498,8 @@ final class PhoneRouteLibrary: ObservableObject {
             geometryDigest: profile.geometry.digest,
             gpxVertexElevations: nil,
             serviceProfile: profile,
-            plannedClimb: stored?.plannedClimb
+            plannedClimb: stored?.plannedClimb,
+            plannedStretches: stored?.plannedStretches
         )
         try? elevationSidecars.save(sidecar)
     }
@@ -758,7 +809,8 @@ final class PhoneRouteLibrary: ObservableObject {
                 route: record.archive.route,
                 createdAt: record.archive.createdAt,
                 deleteAfter: record.archive.deleteAfter,
-                plannedClimb: plannedClimb(for: record.archive)
+                plannedClimb: plannedClimb(for: record.archive),
+                plannedStretches: plannedStretches(for: record.archive)
             )
         } catch {
             // Publish deletion, corruption, or replacement to any open preview

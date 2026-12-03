@@ -583,7 +583,13 @@ final class MultiStopRoutePlanner: ObservableObject {
             )
             let createdAt = now()
             let climb = RouteClimbV1.total(of: chosen.map(\.climb))
-            let draft = try OfflineRouteSaveDraft.plannedRoute(route, createdAt: createdAt, climb: climb)
+            let stretches = chosen.flatMap(\.stretches)
+            let draft = try OfflineRouteSaveDraft.plannedRoute(
+                route,
+                createdAt: createdAt,
+                climb: climb,
+                stretches: SavedRouteStretchV1.locating(stretches, in: route.points)
+            )
             // Reject a plan the library could not store before offering Save.
             _ = try draft.archive.encoded(
                 purpose: .offlineNavigation,
@@ -600,7 +606,7 @@ final class MultiStopRoutePlanner: ObservableObject {
                     ? nil
                     : surfaces.compactMap { $0 }.reduce(.zero, +),
                 climb: draft.plannedClimb,
-                stretches: chosen.flatMap(\.stretches),
+                stretches: stretches,
                 route: route,
                 draft: draft,
                 carDirectionLegs: chosen.indices.filter { chosen[$0].usesCarDirections },

@@ -164,11 +164,29 @@ struct MapUserTrackingControl: UIViewRepresentable {
     }
 }
 
+/// A part of a route line the rider walks or crosses by ferry, marked along
+/// the line: dots for a walk, dashes for a ferry. Render input only.
+struct MapRouteStretch: Equatable {
+    enum Kind: Equatable {
+        case walk
+        case ferry
+    }
+
+    let kind: Kind
+    let polyline: MKPolyline
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.kind == rhs.kind && lhs.polyline === rhs.polyline
+    }
+}
+
 /// Render input only; identity wraps the full UUID/revision/content-hash value.
 /// The map does not load archives, convert coordinates, or own navigation.
 struct MapSavedRouteOverlay {
     let identity: AnyHashable
     let polyline: MKPolyline
+    /// Where a saved Bicino route is walked or crosses by ferry.
+    var stretches: [MapRouteStretch] = []
 
     var finishCoordinate: CLLocationCoordinate2D {
         guard polyline.pointCount > 0 else { return polyline.coordinate }
@@ -699,6 +717,30 @@ struct MapViewContainer: UIViewRepresentable {
         /// System blue washed out toward the map: lighter in light mode,
         /// dimmer in dark mode. Opaque, so overlapping alternatives don't
         /// darken where they share a road.
+        static let savedRouteLineWidth: CGFloat = 4
+
+        /// White marks along a blue route line where the rider is off the
+        /// bike: dots for a walk, dashes for a ferry, sized to the line. The
+        /// dashed renderer scales its stroke and its pattern with the display
+        /// density. On an iPhone 16 Pro Max a width of 1 drew 2 pt dots and
+        /// a gap of 7 drew 21 pt, so both are divided by it: on a 6 pt line,
+        /// dots of about 3.5 pt every 9 pt and dashes of 8 pt.
+        static func applyStretchStyle(
+            _ renderer: MKPolylineRenderer,
+            kind: MapRouteStretch.Kind,
+            routeLineWidth: CGFloat,
+            displayScale: CGFloat
+        ) {
+            let scale = max(displayScale, 1)
+            let share: CGFloat = kind == .walk ? 0.875 : 0.625
+            renderer.strokeColor = .white
+            renderer.lineWidth = routeLineWidth * share / scale
+            renderer.lineDashPattern = kind == .walk
+                ? [0.01, NSNumber(value: 9 / Double(scale))]
+                : [NSNumber(value: 8 / Double(scale)), NSNumber(value: 7 / Double(scale))]
+            renderer.alpha = 1
+        }
+
         static let alternativeRouteColor = UIColor { traits in
             let blue = UIColor.systemBlue.resolvedColor(with: traits)
             let toward: CGFloat = traits.userInterfaceStyle == .dark ? 0.15 : 1
@@ -734,6 +776,7 @@ struct MapViewContainer: UIViewRepresentable {
         private(set) var displayedSavedRouteIdentity: AnyHashable?
         private(set) var displayedSavedRouteOverlay: MKPolyline?
         private(set) var displayedSavedRouteFinishAnnotation: SavedRouteFinishAnnotation?
+        private(set) var displayedSavedRouteStretches: [MapRouteStretch] = []
         private var savedRouteCamera = SavedRouteMapCameraState<AnyHashable>()
         private var routeOverlays: [MKPolyline] = []
         private var lastNavigationCoordinate: CLLocationCoordinate2D?
@@ -1091,6 +1134,8 @@ struct MapViewContainer: UIViewRepresentable {
         func removeSavedRouteOverlay(from mapView: MKMapView) -> Bool {
             let overlay = displayedSavedRouteOverlay
             if let overlay { mapView.removeOverlay(overlay) }
+            mapView.removeOverlays(displayedSavedRouteStretches.map(\.polyline))
+            displayedSavedRouteStretches = []
             let finishAnnotation = displayedSavedRouteFinishAnnotation
             if let finishAnnotation { mapView.removeAnnotation(finishAnnotation) }
             displayedSavedRouteOverlay = nil
@@ -1110,6 +1155,9 @@ struct MapViewContainer: UIViewRepresentable {
                 displayedSavedRouteIdentity = preview.identity
                 displayedSavedRouteOverlay = preview.polyline
                 mapView.addOverlay(preview.polyline, level: .aboveRoads)
+                // The marks lie on the route line, so they are added after it.
+                displayedSavedRouteStretches = preview.stretches
+                mapView.addOverlays(preview.stretches.map(\.polyline), level: .aboveRoads)
 
                 let finishAnnotation = SavedRouteFinishAnnotation()
                 finishAnnotation.coordinate = preview.finishCoordinate
@@ -1627,8 +1675,14 @@ struct MapViewContainer: UIViewRepresentable {
         ) {
             if let saved = displayedSavedRouteOverlay, overlay === saved {
                 renderer.strokeColor = .systemBlue
-                renderer.lineWidth = 4
+                renderer.lineWidth = Self.savedRouteLineWidth
                 renderer.alpha = 0.65
+                return
+            }
+            if let stretch = displayedSavedRouteStretches.first(where: { $0.polyline === overlay }) {
+                Self.applyStretchStyle(
+                    renderer, kind: stretch.kind, routeLineWidth: Self.savedRouteLineWidth, displayScale: displayScale
+                )
                 return
             }
             if routeCreationLayer.owns(overlay) {
@@ -1645,19 +1699,9 @@ struct MapViewContainer: UIViewRepresentable {
                 return
             }
             if let kind = routeCreationLayer.stretchKind(of: overlay) {
-                // White marks along the blue line where the rider is off the
-                // bike: dots for a walk, dashes for a ferry. The dashed
-                // renderer scales its stroke and its pattern with the display
-                // density. On an iPhone 16 Pro Max a width of 1 drew 2 pt
-                // dots and a gap of 7 drew 21 pt, so both are divided by it:
-                // dots of about 3.5 pt every 9 pt, dashes of 8 pt.
-                let scale = max(displayScale, 1)
-                renderer.strokeColor = .white
-                renderer.lineWidth = (kind == .walk ? 5.25 : 3.75) / scale
-                renderer.lineDashPattern = kind == .walk
-                    ? [0.01, NSNumber(value: 9 / Double(scale))]
-                    : [NSNumber(value: 8 / Double(scale)), NSNumber(value: 7 / Double(scale))]
-                renderer.alpha = 1
+                Self.applyStretchStyle(
+                    renderer, kind: kind, routeLineWidth: navigationRouteLineWidth, displayScale: displayScale
+                )
                 return
             }
             if let detour = displayedDetourOverlay, overlay === detour {

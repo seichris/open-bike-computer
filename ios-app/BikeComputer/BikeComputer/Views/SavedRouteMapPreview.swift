@@ -19,6 +19,9 @@ struct SavedRouteMapPreview {
     /// The climb a saved Bicino bike route was planned with; nil for every
     /// other route.
     let climb: RouteClimbV1?
+    /// Where a saved Bicino bike route is walked or crosses by ferry; empty
+    /// for every other route. The overlay marks the same stretches.
+    var stretches: [SavedRouteStretchV1] = []
     let overlay: MapSavedRouteOverlay
 
     var layoutIdentity: String {
@@ -34,6 +37,15 @@ struct SavedRouteMapPreview {
     ) -> String {
         guard let climb else { return distance }
         return "\(distance) · \(climb.climbText(usesMetricSystem: usesMetricSystem, locale: locale))"
+    }
+
+    /// The card's line for what the rider does not ride: "Includes 410 m on
+    /// foot.", or nil for a route without such stretches.
+    func stretchSummary(
+        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
+        locale: Locale = .current
+    ) -> String? {
+        RouteStretchFormat.summary(of: stretches, usesMetricSystem: usesMetricSystem, locale: locale)
     }
 }
 
@@ -85,6 +97,15 @@ enum SavedRouteMapPreviewFactory {
             throw SavedRouteMapError.invalidGeometry(selection.displayName)
         }
         try checkExpiry(selection, now: now())
+        // The stretches are ranges of the same points, already converted.
+        let stretches = selection.plannedStretches.filter { $0.isValid(pointCount: coordinates.count) }
+        let marks = stretches.map { stretch -> MapRouteStretch in
+            let part = Array(coordinates[stretch.startIndex...stretch.endIndex])
+            return MapRouteStretch(
+                kind: stretch.kind == .walk ? .walk : .ferry,
+                polyline: MKPolyline(coordinates: part, count: part.count)
+            )
+        }
         return SavedRouteMapPreview(
             identity: selection.identity,
             displayName: selection.displayName,
@@ -97,7 +118,8 @@ enum SavedRouteMapPreviewFactory {
             createdAt: selection.createdAt,
             deleteAfter: selection.deleteAfter,
             climb: selection.plannedClimb.flatMap { $0.isValid ? $0 : nil },
-            overlay: MapSavedRouteOverlay(identity: selection.identity, polyline: polyline)
+            stretches: stretches,
+            overlay: MapSavedRouteOverlay(identity: selection.identity, polyline: polyline, stretches: marks)
         )
     }
 
@@ -202,6 +224,16 @@ struct SavedRouteMapPreviewCard<Actions: View>: View {
             Text(preview.details(distance: distance))
                 .font(.subheadline)
                 .accessibilityIdentifier("savedRouteMapPreviewDetails")
+            if let stretches = preview.stretchSummary() {
+                // The map marks the same stretches along the route line.
+                Label(
+                    stretches,
+                    systemImage: preview.stretches.contains { $0.kind == .walk } ? "figure.walk" : "ferry"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("savedRouteMapPreviewStretches")
+            }
             if preview.providerID != RouteProviderPolicyV1.importedGPX.providerID {
                 Text(preview.attribution).font(.caption).foregroundStyle(.secondary)
             }

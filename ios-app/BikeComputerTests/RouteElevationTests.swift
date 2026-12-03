@@ -435,6 +435,36 @@ private func testSidecarStore() {
     expect(sidecar.replacingPlannedClimb(RouteClimbV1(ascentMeters: .nan, descentMeters: 0)).plannedClimb == nil &&
            sidecar.replacingPlannedClimb(RouteClimbV1(ascentMeters: 5, descentMeters: -1)).plannedClimb == nil,
            "a figure that is not a climb is not stored")
+    // Walked and ferry stretches are ranges of the route's points.
+    let stretches: [SavedRouteStretchV1] = [
+        SavedRouteStretchV1(kind: .walk, meters: 164, startIndex: 0, endIndex: 2),
+        SavedRouteStretchV1(kind: .ferry, meters: 1_842, startIndex: 2, endIndex: 3)
+    ]
+    expect(withClimb?.plannedStretches == nil && !raw.contains("plannedStretches"),
+           "a sidecar without stretches stores none")
+    try! store.save(sidecar.replacingPlannedClimb(climb).replacingPlannedStretches(stretches))
+    let withStretches = store.load(binding)
+    let rawStretches = try! String(contentsOf: directory.appendingPathComponent(
+        binding.routeID.uuidString.lowercased() + ".json"), encoding: .utf8)
+    expect(withStretches?.plannedStretches == stretches && withStretches?.plannedClimb == climb &&
+           withStretches?.gpxVertexElevations == [12.3, nil, -3.3],
+           "a sidecar keeps the stretches beside its climb and heights")
+    expect(!rawStretches.contains("latitude") && !rawStretches.contains("coordinates") &&
+           rawStretches.contains("\"kind\":\"ferry\""),
+           "stretches are stored as ranges, without coordinates")
+    expect(withStretches?.replacingServiceProfile(nil).plannedStretches == stretches &&
+           withStretches?.replacingPlannedClimb(nil).plannedStretches == stretches &&
+           withStretches?.replacingPlannedStretches(nil).plannedClimb == climb &&
+           withStretches?.replacingPlannedStretches([]).plannedStretches == nil,
+           "the stretches, the climb and the profile are replaced one at a time")
+    expect(stretches[0].isValid(pointCount: 3) && !stretches[1].isValid(pointCount: 3) &&
+           !SavedRouteStretchV1(kind: .walk, meters: 0, startIndex: 0, endIndex: 1).isValid(pointCount: 3) &&
+           !SavedRouteStretchV1(kind: .walk, meters: 50, startIndex: -1, endIndex: 1).isValid(pointCount: 3),
+           "a stretch has a length and lies inside the route")
+    let english = Locale(identifier: "en_US")
+    expect(RouteStretchFormat.summary(of: stretches, usesMetricSystem: true, locale: english) ==
+           "Includes 160 m on foot and a 1.8 km ferry.",
+           "the saved stretches read like a plan's")
     expect(RouteClimbV1.total(of: [climb, climb]) == RouteClimbV1(ascentMeters: 235.6, descentMeters: 76.2) &&
            RouteClimbV1.total(of: [climb, nil]) == nil && RouteClimbV1.total(of: []) == nil,
            "legs add up only when every leg has a climb")

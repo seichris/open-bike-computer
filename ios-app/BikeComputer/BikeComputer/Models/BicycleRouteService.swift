@@ -93,10 +93,7 @@ nonisolated extension RouteSurfaceBreakdownV1 {
 /// bike, or a ferry. From the `mode` of the bicycle route service's
 /// maneuvers. Phone-only: it never enters the saved route archive.
 nonisolated struct RouteStretchV1: Equatable, Sendable {
-    nonisolated enum Kind: Equatable, Sendable {
-        case walk
-        case ferry
-    }
+    typealias Kind = RouteStretchKindV1
 
     let kind: Kind
     let meters: Double
@@ -140,45 +137,37 @@ nonisolated struct RouteStretchV1: Equatable, Sendable {
     }
 }
 
-/// The words for a route's walks and ferries: the sentence added to the
-/// instruction where a walk begins, and the line under a plan's headline.
-/// Lengths read in the rider's units, like the headline: metres and
-/// kilometres, or feet and miles on an iPhone set to miles.
-nonisolated enum RouteStretchFormat {
-    static let metersPerMile = 1_609.344
-    static let feetPerMeter = 3.280_839_895
-
-    /// "200 m", "1.8 km", "650 ft" or "1.1 mi".
-    static func length(
-        _ meters: Double,
-        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
-        locale: Locale = .current
-    ) -> String {
-        func number(_ value: Double, fractionDigits: Int = 0) -> String {
-            value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
+nonisolated extension SavedRouteStretchV1 {
+    /// A plan's stretches as ranges of its stitched route's points, for the
+    /// saved route's sidecar. Each stretch's own points are found in travel
+    /// order; one that is not there is left out.
+    static func locating(_ stretches: [RouteStretchV1], in points: [RouteCoordinateV1]) -> [SavedRouteStretchV1] {
+        var located: [SavedRouteStretchV1] = []
+        var cursor = 0
+        for stretch in stretches {
+            let count = stretch.points.count
+            guard count >= 2, points.count >= count else { continue }
+            var start: Int?
+            var index = cursor
+            while index + count <= points.count {
+                if points[index] == stretch.points[0], Array(points[index..<(index + count)]) == stretch.points {
+                    start = index
+                    break
+                }
+                index += 1
+            }
+            guard let start else { continue }
+            located.append(SavedRouteStretchV1(
+                kind: stretch.kind, meters: stretch.meters, startIndex: start, endIndex: start + count - 1
+            ))
+            // A ferry can begin at the point its pier walk ends.
+            cursor = start + count - 1
         }
-        if usesMetricSystem {
-            // To the nearest 10 m, as a rider reads a short distance.
-            return meters < 995
-                ? "\(number((meters / 10).rounded() * 10)) m"
-                : "\(number(meters / 1_000, fractionDigits: 1)) km"
-        }
-        let feet = meters * feetPerMeter
-        return feet < 975
-            ? "\(number((feet / 50).rounded() * 50)) ft"
-            : "\(number(meters / metersPerMile, fractionDigits: 1)) mi"
+        return located
     }
+}
 
-    /// "Walk your bike 200 m." Kept short: the bike computer shows 63 bytes
-    /// of an instruction, and this follows the turn it belongs to.
-    static func walkNotice(
-        meters: Double,
-        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
-        locale: Locale = .current
-    ) -> String {
-        "Walk your bike \(length(meters, usesMetricSystem: usesMetricSystem, locale: locale))."
-    }
-
+nonisolated extension RouteStretchFormat {
     /// Writes the notice for a leg asked in `localeIdentifier`, or nil when
     /// that language is not English. Valhalla writes its instructions in the
     /// request's language, and an English sentence inside a German one would
@@ -190,28 +179,17 @@ nonisolated enum RouteStretchFormat {
         return language == "en" ? { walkNotice(meters: $0) } : nil
     }
 
-    /// "Includes 400 m on foot and a 1.8 km ferry.", or nil for a route
-    /// that is ridden all the way.
+    /// The summary line of a plan's stretches.
     static func summary(
         of stretches: [RouteStretchV1],
         usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
         locale: Locale = .current
     ) -> String? {
-        let walked = stretches.filter { $0.kind == .walk }.reduce(0) { $0 + $1.meters }
-        let ferries = stretches.filter { $0.kind == .ferry }
-        let ferried = ferries.reduce(0) { $0 + $1.meters }
-        var parts: [String] = []
-        if walked > 0 {
-            parts.append("\(length(walked, usesMetricSystem: usesMetricSystem, locale: locale)) on foot")
-        }
-        if ferries.count == 1 {
-            parts.append("a \(length(ferried, usesMetricSystem: usesMetricSystem, locale: locale)) ferry")
-        } else if ferries.count > 1 {
-            parts.append(
-                "\(ferries.count) ferries (\(length(ferried, usesMetricSystem: usesMetricSystem, locale: locale)))"
-            )
-        }
-        return parts.isEmpty ? nil : "Includes \(parts.joined(separator: " and "))."
+        summary(
+            ofLengths: stretches.map { ($0.kind, $0.meters) },
+            usesMetricSystem: usesMetricSystem,
+            locale: locale
+        )
     }
 }
 

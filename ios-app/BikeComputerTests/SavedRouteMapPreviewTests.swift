@@ -188,6 +188,7 @@ struct SavedRouteMapPreviewTests {
         try testExpiryAndDeletion()
         try testFactoryAndCoordinateBoundary()
         try testPlannedClimbOnTheCard()
+        try testPlannedStretchesOnTheCardAndTheLine()
         try testOverlayOwnershipAndCamera()
         testBikeLanesOverlayOrder()
         try testSettingsAction()
@@ -306,6 +307,100 @@ struct SavedRouteMapPreviewTests {
         let card = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/SavedRouteMapPreview.swift", encoding: .utf8)
         check(card.contains("Text(preview.details(distance: distance))"),
             "The saved-route card draws the distance and climb line")
+    }
+
+    /// A saved Bicino bike route shows where it is walked or crosses by
+    /// ferry: a line on its card and marks along its line on the map. The
+    /// stretches live beside the archive, as ranges of its points.
+    private static func testPlannedStretchesOnTheCardAndTheLine() throws {
+        let english = Locale(identifier: "en_US")
+        let fixture = LibraryFixture()
+        defer { fixture.cleanup() }
+        let points: [RouteCoordinateV1] = [
+            RouteCoordinateV1(latitude: 38.7061, longitude: -9.1445),
+            RouteCoordinateV1(latitude: 38.7055, longitude: -9.1450),
+            RouteCoordinateV1(latitude: 38.7050, longitude: -9.1456),
+            RouteCoordinateV1(latitude: 38.6890, longitude: -9.1478),
+            RouteCoordinateV1(latitude: 38.6880, longitude: -9.1470)
+        ]
+        let bike = try archive(route(provider: RouteProviderPolicyV1.valhallaSavedOnPhone, points: points))
+        let summary = try fixture.install(bike)
+        let noStretches: [SavedRouteStretchV1] = try fixture.library.mapSelection(for: summary).plannedStretches
+        check(noStretches.isEmpty, "A Bicino route saved without stretches has none")
+
+        let pier = SavedRouteStretchV1(kind: .walk, meters: 164, startIndex: 0, endIndex: 2)
+        let crossing = SavedRouteStretchV1(kind: .ferry, meters: 1_842, startIndex: 2, endIndex: 3)
+        let archiveFile = try fixture.store.record(matching: WatchRouteIdentityV1(archive: bike), now: fixture.clock.now).fileURL
+        let archiveBytes = try Data(contentsOf: archiveFile)
+        fixture.library.savePlannedStretches([pier, crossing], for: bike)
+        let loaded = try fixture.library.mapSelection(for: summary)
+        let archiveBytesAfter = try Data(contentsOf: archiveFile)
+        check(loaded.plannedStretches == [pier, crossing] && loaded.route == bike.route &&
+            archiveBytesAfter == archiveBytes,
+            "The stretches are read with the route and never written into its archive")
+
+        let preview = try SavedRouteMapPreviewFactory.make(loaded, now: { timestamp })
+        let kinds: [MapRouteStretch.Kind] = preview.overlay.stretches.map(\.kind)
+        let counts: [Int] = preview.overlay.stretches.map(\.polyline.pointCount)
+        check(kinds == [MapRouteStretch.Kind.walk, MapRouteStretch.Kind.ferry] && counts == [3, 2] &&
+            preview.overlay.polyline.pointCount == 5,
+            "The map marks each stretch along its own part of the line: \(counts)")
+        let line: String? = preview.stretchSummary(usesMetricSystem: true, locale: english)
+        let milesLine: String? = preview.stretchSummary(usesMetricSystem: false, locale: english)
+        check(line == "Includes 160 m on foot and a 1.8 km ferry." &&
+            milesLine == "Includes 550 ft on foot and a 1.1 mi ferry.",
+            "The card says how much is not ridden: \(line ?? "nil") / \(milesLine ?? "nil")")
+
+        // The climb and the stretches share the sidecar without replacing each other.
+        let climb = RouteClimbV1(ascentMeters: 26, descentMeters: 20)
+        fixture.library.savePlannedClimb(climb, for: bike)
+        let both = try fixture.library.mapSelection(for: summary)
+        check(both.plannedClimb == climb && both.plannedStretches == [pier, crossing],
+            "Saving the climb keeps the stretches")
+        fixture.library.savePlannedStretches([crossing], for: bike)
+        let replaced = try fixture.library.mapSelection(for: summary)
+        check(replaced.plannedClimb == climb && replaced.plannedStretches == [crossing],
+            "Saving stretches keeps the climb")
+
+        // Ranges that do not fit the route are neither stored nor drawn.
+        let outside = SavedRouteStretchV1(kind: .walk, meters: 120, startIndex: 3, endIndex: 5)
+        let backwards = SavedRouteStretchV1(kind: .walk, meters: 120, startIndex: 2, endIndex: 2)
+        let endless = SavedRouteStretchV1(kind: .ferry, meters: .infinity, startIndex: 0, endIndex: 1)
+        for odd in [outside, backwards, endless] {
+            fixture.library.savePlannedStretches([odd], for: bike)
+        }
+        check(try fixture.library.mapSelection(for: summary).plannedStretches == [crossing],
+            "A stretch outside the route never replaces the kept ones")
+        var oddSelection = replaced
+        oddSelection.plannedStretches = [outside, crossing, backwards]
+        let oddPreview = try SavedRouteMapPreviewFactory.make(oddSelection, now: { timestamp })
+        check(oddPreview.stretches == [crossing] && oddPreview.overlay.stretches.count == 1,
+            "A stretch outside the route is not drawn")
+
+        let plain = try SavedRouteMapPreviewFactory.make(selection(bike), now: { timestamp })
+        check(plain.stretchSummary() == nil && plain.overlay.stretches.isEmpty,
+            "A route without stretches has no line and no marks")
+
+        for provider in [RouteProviderPolicyV1.importedGPX, RouteProviderPolicyV1.mapKitSavedOnPhone] {
+            let other = try archive(route(provider: provider, points: points))
+            let otherSummary = try fixture.install(other)
+            fixture.library.savePlannedStretches([pier], for: other)
+            let otherStretches: [SavedRouteStretchV1] = try fixture.library.mapSelection(for: otherSummary).plannedStretches
+            check(otherStretches.isEmpty &&
+                fixture.library.elevationSidecar(for: PhoneRouteLibrary.elevationBinding(for: other))?.plannedStretches == nil,
+                "A GPX or Apple Maps route never gets stretches")
+        }
+
+        try fixture.library.delete(summary)
+        check(fixture.library.elevationSidecar(for: PhoneRouteLibrary.elevationBinding(for: bike)) == nil,
+            "Deleting the route deletes its stretches")
+        let card = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/SavedRouteMapPreview.swift", encoding: .utf8)
+        let map = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/MapView.swift", encoding: .utf8)
+        let cardSaysIt: Bool = card.contains("if let stretches = preview.stretchSummary() {")
+        let mapDrawsThem: Bool = map.contains("mapView.addOverlays(preview.stretches.map(\\.polyline), level: .aboveRoads)")
+        let mapStylesThem: Bool = map.contains("displayedSavedRouteStretches.first(where: { $0.polyline === overlay })")
+        check(cardSaysIt && mapDrawsThem && mapStylesThem,
+            "The saved-route card says it and the map marks the stretches")
     }
 
     private static func testLibraryReadsAndWatchIndependence() throws {
