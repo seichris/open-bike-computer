@@ -674,10 +674,11 @@ struct OfflineRouteSaveTests {
         let pointCount: Int = archive.route.points.count
         let walked = SavedRouteStretchV1(kind: .walk, meters: 120, startIndex: 0, endIndex: 1)
         let offRoute = SavedRouteStretchV1(kind: .ferry, meters: 900, startIndex: 0, endIndex: pointCount)
-        try coordinator.startOfflineNavigation(archive, stretches: [walked, offRoute])
+        let reversed = SavedRouteStretchV1(kind: .walk, meters: 60, startIndex: 1, endIndex: 0)
+        try coordinator.startOfflineNavigation(archive, stretches: [walked, offRoute, reversed])
         let marks: [OfflineRouteStretchMark] = coordinator.offlineRouteStretches
         let onlyTheWalk: Bool = marks.count == 1 && marks.first?.kind == .walk && marks.first?.polyline.pointCount == 2
-        check(onlyTheWalk, "Offline navigation cuts a saved route's walk out of its line and leaves out a range off the route")
+        check(onlyTheWalk, "Offline navigation cuts a saved route's walk out of its line and leaves out ranges off the route or reversed")
         if let mark = marks.first, let line = coordinator.offlineRoutePolyline {
             let lineStart: MKMapPoint = line.points()[0]
             let markStart: MKMapPoint = mark.polyline.points()[0]

@@ -767,8 +767,17 @@ struct SavedRouteMapPreviewTests {
         check(lineRenderer.lineWidth == 6 && lineRenderer.lineDashPattern == nil,
             "The navigated line itself stays solid")
         let markedAdditions: Int = map.additions
+        let markedRemovals: Int = map.removals
         navigateMarked([walkMark, ferryMark])
         check(map.additions == markedAdditions, "GPS/UI updates reuse the marks")
+        // ContentView wraps the coordinator's polylines anew on every update.
+        let rewrapped: [MapRouteStretch] = [
+            MapRouteStretch(kind: .walk, polyline: walkLine),
+            MapRouteStretch(kind: .ferry, polyline: ferryLine)
+        ]
+        navigateMarked(rewrapped)
+        check(map.additions == markedAdditions && map.removals == markedRemovals,
+            "Newly wrapped marks over the same lines are not redrawn")
         navigateMarked([walkMark])
         let onlyWalk: [MapRouteStretch] = [walkMark]
         let ferryGone: Bool = index(of: ferryLine) == nil && index(of: walkLine) != nil && index(of: line) != nil
