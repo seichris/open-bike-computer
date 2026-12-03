@@ -411,8 +411,9 @@ now.
    fixture's `route` is its worldwide-gap expectation. `planet` overrides it,
    `coverages` limits where it runs, and `pushAllowed` accepts pedestrian
    push stretches of at most 100 m each, the bicycle route service's limit
-   (the service asks around a longer walk; the probe judges Valhalla's first
-   answer). On a planet graph, generate the audit inventory
+   (the service asks around a longer walk and may serve one nothing rides
+   around; the probe judges Valhalla's first answer). On a planet graph,
+   generate the audit inventory
    with `coverage_audit.py generate --all-units`. Add probes for the full release across continents and territories and
    for shortlisted road and ferry crossings in both directions. Check the
    inventory against routable OSM coverage and record any territory without a
