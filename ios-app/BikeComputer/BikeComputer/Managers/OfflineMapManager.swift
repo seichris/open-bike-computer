@@ -1155,12 +1155,37 @@ nonisolated enum OfflineMapOnboardingPolicy {
         return confirmedDeviceMapMissing ? .step(.download) : .hidden
     }
 
+    /// The prompts about the map on the Bicino ("Switch Bicino map?" and
+    /// the download offer) cover the main map. They wait while the rider is
+    /// busy with a route there: creating one, looking at a saved route's
+    /// card or typing a destination. A Bicino that connects by itself must
+    /// not put a prompt over that. A planned ride to a destination does not
+    /// hold them: it starts from here, where the Bicino's map matters.
+    static func mapIsFreeForDevicePrompt(
+        isCreatingRoute: Bool,
+        showsSavedRoute: Bool,
+        isSearching: Bool
+    ) -> Bool {
+        !(isCreatingRoute || showsSavedRoute || isSearching)
+    }
+
+    /// A ride can start from a saved route's card. A prompt that waited for
+    /// the card then comes first, so the rider hears about the Bicino's map
+    /// before riding; the next Start starts the ride.
+    static func savedRouteStartShowsHeldDevicePrompt(
+        showsPromptNow: Bool,
+        wouldShowPromptWithoutSavedRoute: Bool
+    ) -> Bool {
+        !showsPromptNow && wouldShowPromptWithoutSavedRoute
+    }
+
     static func visibleStep(
         presentation: OfflineMapOnboardingPresentation,
         isStatePrepared: Bool,
         isDismissed: Bool,
         isMapAreaSelectionActive: Bool,
-        isOfflineMapOperationBlocking: Bool
+        isOfflineMapOperationBlocking: Bool,
+        isMapFreeForDevicePrompt: Bool = true
     ) -> OfflineMapOnboardingStep? {
         guard isStatePrepared,
               !isDismissed,
@@ -1173,7 +1198,7 @@ nonisolated enum OfflineMapOnboardingPolicy {
         case .welcome, .location:
             return step
         case .download:
-            return isOfflineMapOperationBlocking ? nil : step
+            return isOfflineMapOperationBlocking || !isMapFreeForDevicePrompt ? nil : step
         }
     }
 

@@ -19,6 +19,7 @@ struct RouteCreatorPanel: View {
     @ScaledMetric(relativeTo: .body) private var stopRowHeight: CGFloat = 52
     /// Everything in the expanded panel except the stops list.
     @ScaledMetric(relativeTo: .body) private var expandedChromeHeight: CGFloat = 330
+    @State private var isConfirmingDiscard = false
 
     var body: some View {
         CappedHeightLayout(maxHeight: maxHeight) {
@@ -237,11 +238,34 @@ struct RouteCreatorPanel: View {
                     .lineLimit(1)
             }
             HStack {
-                Button("Cancel", role: .cancel, action: onCancel)
+                cancelButton
                 Spacer()
                 saveButton
                     .fontWeight(.semibold)
             }
+        }
+    }
+
+    /// Cancel discards the route. Once the rider has picked a place it asks
+    /// first; an untouched route closes at once.
+    private var cancelButton: some View {
+        Button("Cancel", role: .cancel) {
+            if session.hasPickedPlace {
+                isConfirmingDiscard = true
+            } else {
+                onCancel()
+            }
+        }
+        .accessibilityIdentifier("cancelCreatedRoute")
+        .confirmationDialog(
+            "Discard this route?",
+            isPresented: $isConfirmingDiscard,
+            titleVisibility: .visible
+        ) {
+            Button("Discard Route", role: .destructive, action: onCancel)
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("The route is not saved yet.")
         }
     }
 

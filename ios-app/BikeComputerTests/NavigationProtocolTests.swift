@@ -10725,6 +10725,91 @@ struct NavigationProtocolTests {
         )
         assertEqual(
             OfflineMapOnboardingPolicy.visibleStep(
+                presentation: .step(.download),
+                isStatePrepared: true,
+                isDismissed: false,
+                isMapAreaSelectionActive: false,
+                isOfflineMapOperationBlocking: false,
+                isMapFreeForDevicePrompt: false
+            ),
+            nil,
+            "the map download offer waits while the rider has a route on the map"
+        )
+        assertEqual(
+            OfflineMapOnboardingPolicy.visibleStep(
+                presentation: .step(.download),
+                isStatePrepared: true,
+                isDismissed: false,
+                isMapAreaSelectionActive: false,
+                isOfflineMapOperationBlocking: false,
+                isMapFreeForDevicePrompt: true
+            ),
+            .download,
+            "the map download offer shows once the map is free again"
+        )
+        assertEqual(
+            OfflineMapOnboardingPolicy.visibleStep(
+                presentation: .step(.welcome),
+                isStatePrepared: true,
+                isDismissed: false,
+                isMapAreaSelectionActive: false,
+                isOfflineMapOperationBlocking: false,
+                isMapFreeForDevicePrompt: false
+            ),
+            .welcome,
+            "first-run welcome does not wait for the map"
+        )
+        func mapIsFree(_ creating: Bool, _ saved: Bool, _ searching: Bool) -> Bool {
+            OfflineMapOnboardingPolicy.mapIsFreeForDevicePrompt(
+                isCreatingRoute: creating,
+                showsSavedRoute: saved,
+                isSearching: searching
+            )
+        }
+        assert(
+            mapIsFree(false, false, false),
+            "an idle map can take a prompt about the Bicino's map"
+        )
+        assert(
+            !mapIsFree(true, false, false) && !mapIsFree(false, true, false) &&
+                !mapIsFree(false, false, true),
+            "creating a route, a saved route's card and a destination search each hold the prompt"
+        )
+        // A Bicino connects while a saved route's card is up, and the rider
+        // taps Start: the held prompt comes before the ride, never after it.
+        func downloadOffer(showsSavedRoute: Bool) -> Bool {
+            OfflineMapOnboardingPolicy.visibleStep(
+                presentation: .step(.download),
+                isStatePrepared: true,
+                isDismissed: false,
+                isMapAreaSelectionActive: false,
+                isOfflineMapOperationBlocking: false,
+                isMapFreeForDevicePrompt: mapIsFree(false, showsSavedRoute, false)
+            ) == .download
+        }
+        assert(
+            !downloadOffer(showsSavedRoute: true) && downloadOffer(showsSavedRoute: false),
+            "a saved route's card holds the offer that would show without it"
+        )
+        assert(
+            OfflineMapOnboardingPolicy.savedRouteStartShowsHeldDevicePrompt(
+                showsPromptNow: downloadOffer(showsSavedRoute: true),
+                wouldShowPromptWithoutSavedRoute: downloadOffer(showsSavedRoute: false)
+            ),
+            "Start on the card shows a prompt the card held back"
+        )
+        assert(
+            !OfflineMapOnboardingPolicy.savedRouteStartShowsHeldDevicePrompt(
+                showsPromptNow: true,
+                wouldShowPromptWithoutSavedRoute: true
+            ) && !OfflineMapOnboardingPolicy.savedRouteStartShowsHeldDevicePrompt(
+                showsPromptNow: false,
+                wouldShowPromptWithoutSavedRoute: false
+            ),
+            "Start starts the ride when no prompt waits for the card: once it is released or answered"
+        )
+        assertEqual(
+            OfflineMapOnboardingPolicy.visibleStep(
                 presentation: .step(.welcome),
                 isStatePrepared: true,
                 isDismissed: true,
