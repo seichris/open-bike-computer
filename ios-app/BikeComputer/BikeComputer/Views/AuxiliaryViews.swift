@@ -63,30 +63,24 @@ struct ConnectionStatusView: View {
             : "antenna.radiowaves.left.and.right.slash"
     }
 
-    private var statusSymbolColor: Color {
-        isConnected ? .black : Color(uiColor: .systemGray3)
-    }
-    
     var body: some View {
         Button(action: onReconnect) {
+            // The label sits on the map, so it carries the map overlays'
+            // backing: without one it ran into the map's own place names.
             HStack(spacing: 8) {
                 Image(systemName: statusSymbolName)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(statusSymbolColor)
                     .accessibilityHidden(true)
 
                 Text(displayName)
                     .font(.footnote.weight(.medium))
-                    .foregroundColor(isConnected ? .primary : .black)
-                    .shadow(
-                        color: isConnected
-                            ? .white.opacity(0.8)
-                            : .clear,
-                        radius: 2,
-                        x: 0,
-                        y: 1
-                    )
+                    .lineLimit(1)
             }
+            .foregroundStyle(isConnected ? .primary : .secondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .mapOverlayGlassSurface(cornerRadius: 16)
+            // The pill is 32 pt high; the touch target stays 44 pt.
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }

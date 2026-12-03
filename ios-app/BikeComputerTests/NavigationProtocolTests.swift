@@ -10725,6 +10725,59 @@ struct NavigationProtocolTests {
         )
         assertEqual(
             OfflineMapOnboardingPolicy.visibleStep(
+                presentation: .step(.download),
+                isStatePrepared: true,
+                isDismissed: false,
+                isMapAreaSelectionActive: false,
+                isOfflineMapOperationBlocking: false,
+                isMapFreeForDevicePrompt: false
+            ),
+            nil,
+            "the map download offer waits while the rider has a route on the map"
+        )
+        assertEqual(
+            OfflineMapOnboardingPolicy.visibleStep(
+                presentation: .step(.download),
+                isStatePrepared: true,
+                isDismissed: false,
+                isMapAreaSelectionActive: false,
+                isOfflineMapOperationBlocking: false,
+                isMapFreeForDevicePrompt: true
+            ),
+            .download,
+            "the map download offer shows once the map is free again"
+        )
+        assertEqual(
+            OfflineMapOnboardingPolicy.visibleStep(
+                presentation: .step(.welcome),
+                isStatePrepared: true,
+                isDismissed: false,
+                isMapAreaSelectionActive: false,
+                isOfflineMapOperationBlocking: false,
+                isMapFreeForDevicePrompt: false
+            ),
+            .welcome,
+            "first-run welcome does not wait for the map"
+        )
+        func mapIsFree(_ creating: Bool, _ planning: Bool, _ saved: Bool, _ searching: Bool) -> Bool {
+            OfflineMapOnboardingPolicy.mapIsFreeForDevicePrompt(
+                isCreatingRoute: creating,
+                isPlanningRoute: planning,
+                showsSavedRoute: saved,
+                isSearching: searching
+            )
+        }
+        assert(
+            mapIsFree(false, false, false, false),
+            "an idle map can take a prompt about the Bicino's map"
+        )
+        assert(
+            !mapIsFree(true, false, false, false) && !mapIsFree(false, true, false, false) &&
+                !mapIsFree(false, false, true, false) && !mapIsFree(false, false, false, true),
+            "creating or planning a route, a saved route's card and a destination search each hold the prompt"
+        )
+        assertEqual(
+            OfflineMapOnboardingPolicy.visibleStep(
                 presentation: .step(.welcome),
                 isStatePrepared: true,
                 isDismissed: true,

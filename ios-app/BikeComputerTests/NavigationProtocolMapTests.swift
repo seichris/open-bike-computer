@@ -3850,6 +3850,35 @@ extension NavigationProtocolTests {
                 overlaySource.contains(".offset(y: -8)"),
             "the landing map raises the Bicino connection status without changing its layout space"
         )
+        let auxiliaryURL = URL(fileURLWithPath:
+            "ios-app/BikeComputer/BikeComputer/Views/AuxiliaryViews.swift"
+        )
+        guard let auxiliary = try? String(contentsOf: auxiliaryURL, encoding: .utf8),
+              let statusStart = auxiliary.range(of: "struct ConnectionStatusView: View")?.lowerBound,
+              let statusEnd = auxiliary.range(
+                  of: "// MARK: - Calculation Status View",
+                  range: statusStart..<auxiliary.endIndex
+              )?.lowerBound
+        else {
+            assert(false, "connection status source should be available")
+            return
+        }
+        let statusSource = String(auxiliary[statusStart..<statusEnd])
+        assert(
+            statusSource.contains(".mapOverlayGlassSurface(cornerRadius: 16)") &&
+                statusSource.contains(".foregroundStyle(isConnected ? .primary : .secondary)") &&
+                statusSource.contains(".frame(minHeight: 44)") &&
+                !statusSource.contains(".shadow("),
+            "the connection status has the map overlays' backing and keeps its touch target"
+        )
+        assert(
+            source.contains("guard let key = mapSwitchPromptKey, isMapFreeForDevicePrompt else { return false }") &&
+                source.contains("isMapFreeForDevicePrompt: isMapFreeForDevicePrompt") &&
+                source.contains("isCreatingRoute: routeCreation.isActive") &&
+                source.contains("showsSavedRoute: visibleSavedRouteMapPreview != nil") &&
+                source.contains("isSearching: isSearchPanelExpanded"),
+            "the prompts about the Bicino's map wait while a route is on the main map"
+        )
         guard let statusTitleStart = source.range(
             of: "private var offlineMapStatusTitle: String"
         )?.lowerBound,

@@ -1766,8 +1766,20 @@ struct ContentView: View {
         return "\(coordinator.bleManager.activeDeviceID ?? ""):\(coordinator.bleManager.transferConnectionEpoch):\(library.selectedSessionID):\(map.sessionID):\(coverage.blockX):\(coverage.blockY)"
     }
 
+    /// False while a route is on the map; see `mapIsFreeForDevicePrompt`.
+    private var isMapFreeForDevicePrompt: Bool {
+        let isPlanningRoute = coordinator.routeCalculation.isCalculating ||
+            coordinator.currentRoute != nil || !coordinator.routeAlternatives.isEmpty
+        return OfflineMapOnboardingPolicy.mapIsFreeForDevicePrompt(
+            isCreatingRoute: routeCreation.isActive,
+            isPlanningRoute: isPlanningRoute,
+            showsSavedRoute: visibleSavedRouteMapPreview != nil,
+            isSearching: isSearchPanelExpanded
+        )
+    }
+
     private var shouldShowMapSwitchPrompt: Bool {
-        guard let key = mapSwitchPromptKey else { return false }
+        guard let key = mapSwitchPromptKey, isMapFreeForDevicePrompt else { return false }
         return key == confirmedMapSwitchKey && key != dismissedMapSwitchKey &&
             hasCompletedFirstRunWelcome && isOfflineMapOnboardingStatePrepared &&
             scenePhase == .active && presentedSheet == nil && !isSheetDismissalInFlight &&
@@ -1802,7 +1814,8 @@ struct ContentView: View {
                 offlineMapManager.hasPendingMapJob ||
                 offlineMapManager.currentJob != nil ||
                 offlineMapManager.downloadedPackURL != nil ||
-                offlineMapManager.errorMessage != nil
+                offlineMapManager.errorMessage != nil,
+            isMapFreeForDevicePrompt: isMapFreeForDevicePrompt
         )
     }
 

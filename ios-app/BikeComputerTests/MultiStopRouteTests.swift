@@ -179,6 +179,7 @@ extension OfflineRouteSaveTests {
             session.draft.stops[0].place?.origin == .currentLocation &&
             session.draft.stops[1].place == nil && f.factory.tasks.isEmpty,
             "A new route starts at the rider and waits for a destination")
+        check(!session.hasPickedPlace, "The start at the rider's position alone is nothing to lose")
 
         let destinationID = session.addDroppedPin(at: Stops.officePoint)
         check(destinationID == session.draft.stops[1].id &&
@@ -186,6 +187,7 @@ extension OfflineRouteSaveTests {
             session.draft.stops[1].place?.origin == .droppedPin && f.factory.tasks.count == 1 &&
             pump { names.continuations.count == 1 },
             "The first pin fills the empty destination and plans at once")
+        check(session.hasPickedPlace, "A picked place makes Cancel ask first")
         f.factory.tasks[0].succeed(with: [Stops.homeToOffice])
         check(session.currentPlan?.legs.count == 1, "The planned route is offered for saving")
         names.continuations[0].resume(returning: RouteDroppedPinName(title: "Office", subtitle: "London"))
@@ -2153,6 +2155,19 @@ extension OfflineRouteSaveTests {
         check(creation.contains("guard let plan = planner.readyPlan, plan.request == request") &&
             creator.contains(".disabled(session.currentPlan == nil)"),
             "Save is offered only for the plan of the stops shown")
+        check(creator.contains("if session.hasPickedPlace {") &&
+            creator.contains("isConfirmingDiscard = true") &&
+            creator.contains("Button(\"Discard Route\", role: .destructive, action: onCancel)") &&
+            creator.contains("Button(\"Keep Editing\", role: .cancel) {}") &&
+            creator.contains("cancelButton\n                Spacer()\n                saveButton"),
+            "Cancel asks before it discards a route with a picked place")
+        let deleteCalls = section.components(separatedBy: "try routeLibrary.delete(route)").count - 1
+        check(section.contains("routePendingDeletion = route.id") && deleteCalls == 1 &&
+            section.contains("Button(\"Delete Route\", role: .destructive) { delete(route) }") &&
+            section.contains("get: { routePendingDeletion == route.id }") &&
+            section.contains("\"Delete “\\(displayName)”?\"") &&
+            section.contains("Text(\"This can’t be undone.\")"),
+            "The trash button asks before a saved route is deleted")
         check(!creator.contains("EditButton") && !creator.contains("Button(editMode") &&
             !creator.contains("Stops are visited in order") &&
             creator.contains(".environment(\\.editMode, .constant(.active))") &&

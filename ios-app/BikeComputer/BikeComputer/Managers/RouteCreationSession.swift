@@ -114,6 +114,16 @@ final class RouteCreationSession: ObservableObject {
         return plan
     }
 
+    /// True once the rider has picked a place, so Cancel asks before it
+    /// discards the route. The start filled in from the rider's position is
+    /// not a pick.
+    var hasPickedPlace: Bool {
+        draft.stops.contains { stop in
+            guard let place = stop.place else { return false }
+            return place.origin != .currentLocation
+        }
+    }
+
     /// The failure of the plan for the stops shown right now.
     var currentFailure: MultiStopRoutePlanFailure? {
         guard planner.request == request else { return nil }

@@ -18,6 +18,8 @@ struct SavedRoutesSettingsSection: View {
     @FocusState private var focusedRouteID: UUID?
     @State private var renameInteraction = SavedRouteRenameInteraction()
     @State private var errorMessage: String?
+    /// The route whose trash button was tapped, until the rider answers.
+    @State private var routePendingDeletion: UUID?
     @Environment(\.komootService) private var komootService
     @State private var isImportingGPX = false
 
@@ -142,6 +144,16 @@ struct SavedRoutesSettingsSection: View {
         }
     }
 
+    /// Runs after the rider confirmed the deletion.
+    private func delete(_ route: PlannedRouteSummaryV1) {
+        do {
+            try routeLibrary.delete(route)
+        } catch {
+            errorMessage =
+                "Deletion could not be completed safely. Reopen Saved Routes to retry cleanup."
+        }
+    }
+
     private func routeRow(_ route: PlannedRouteSummaryV1) -> some View {
         let identity = WatchRouteIdentityV1(
             routeID: route.id,
@@ -186,12 +198,7 @@ struct SavedRoutesSettingsSection: View {
                 Button(role: .destructive) {
                     finishRenaming()
                     focusedRouteID = nil
-                    do {
-                        try routeLibrary.delete(route)
-                    } catch {
-                        errorMessage =
-                            "Deletion could not be completed safely. Reopen Saved Routes to retry cleanup."
-                    }
+                    routePendingDeletion = route.id
                 } label: {
                     Image(systemName: "trash")
                         .frame(width: 32, height: 32)
@@ -199,6 +206,25 @@ struct SavedRoutesSettingsSection: View {
                 .buttonStyle(.borderless)
                 .disabled(status == .transferring || status == .deleting)
                 .accessibilityLabel("Delete \(displayName)")
+                // On the button, so the question opens beside the route
+                // it is about.
+                .confirmationDialog(
+                    "Delete “\(displayName)”?",
+                    isPresented: Binding(
+                        get: { routePendingDeletion == route.id },
+                        set: { isPresented in
+                            if !isPresented, routePendingDeletion == route.id {
+                                routePendingDeletion = nil
+                            }
+                        }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button("Delete Route", role: .destructive) { delete(route) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This can’t be undone.")
+                }
             }
 
             if route.providerID == RouteProviderPolicyV1.strava.providerID {
