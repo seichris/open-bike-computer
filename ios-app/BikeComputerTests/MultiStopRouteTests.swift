@@ -683,14 +683,28 @@ extension OfflineRouteSaveTests {
             Maneuver(type: type, instruction: text, beginShapeIndex: begin, endShapeIndex: end,
                      lengthMeters: meters, timeSeconds: meters / 4, bearingBefore: nil, bearingAfter: nil, mode: mode)
         }
+        let provider = BicycleDetourServiceResponseV1.Provider(
+            id: RouteProviderPolicyV1.valhallaDetour.providerID,
+            attribution: RouteProviderPolicyV1.valhallaDetour.attribution
+        )
+        // Each expression here is kept small and typed: CI's compiler gave up
+        // on the first version of this test.
+        func shape(points: Int) -> [[Int32]] {
+            var shape: [[Int32]] = []
+            for index in 0..<points {
+                let latitude: Int32 = 38_706_100 - Int32(index) * 3_000
+                let longitude: Int32 = -9_144_500 - Int32(index) * 400
+                shape.append([latitude, longitude])
+            }
+            return shape
+        }
         func options(_ maneuvers: [Maneuver], points: Int) throws -> [BicycleRouteOptionV1] {
             let route = BicycleDetourServiceResponseV1.Route(
-                provider: BicycleDetourServiceResponseV1.Provider(
-                    id: RouteProviderPolicyV1.valhallaDetour.providerID,
-                    attribution: RouteProviderPolicyV1.valhallaDetour.attribution
-                ),
-                travelMode: "bicycle", distanceMeters: 2_267, durationSeconds: 1_300,
-                pointsE6: (0..<points).map { [Int32(38_706_100 - $0 * 3_000), Int32(-9_144_500 - $0 * 400)] },
+                provider: provider,
+                travelMode: "bicycle",
+                distanceMeters: 2_267,
+                durationSeconds: 1_300,
+                pointsE6: shape(points: points),
                 maneuvers: maneuvers
             )
             var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(route)) as! [String: Any]
@@ -718,19 +732,27 @@ extension OfflineRouteSaveTests {
             maneuver(15, "Turn left onto Rua do Ginjal.", 5, 6, 150),
             maneuver(5, "Your destination is on the right.", 6, 6, 0)
         ], points: 7)[0]
-        check(lisbon.stretches.map(\.kind) == [.walk, .ferry] && lisbon.stretches.map(\.meters) == [140, 1_842] &&
-            lisbon.stretches[0].points == Array(lisbon.route.points[1...3]) &&
-            lisbon.stretches[1].points == Array(lisbon.route.points[3...4]),
-            "Back to back walked maneuvers are one stretch with its own points; a 25 m walk is not marked")
-        let notice = RouteStretchFormat.walkNotice(meters: 140)
-        check(lisbon.route.steps.map(\.instruction) == [
-            "Turn left onto the walkway. \(notice)",
+        let lisbonKinds: [RouteStretchV1.Kind] = lisbon.stretches.map(\.kind)
+        let lisbonMeters: [Double] = lisbon.stretches.map(\.meters)
+        let pierPoints: [RouteCoordinateV1] = Array(lisbon.route.points[1...3])
+        let crossingPoints: [RouteCoordinateV1] = Array(lisbon.route.points[3...4])
+        check(lisbonKinds == [RouteStretchV1.Kind.walk, RouteStretchV1.Kind.ferry] && lisbonMeters == [140, 1_842],
+            "Back to back walked maneuvers are one stretch; a 25 m walk is not marked")
+        check(lisbon.stretches.count == 2 && lisbon.stretches[0].points == pierPoints &&
+            lisbon.stretches[1].points == crossingPoints,
+            "A stretch carries its own points")
+        let notice: String = RouteStretchFormat.walkNotice(meters: 140)
+        let lisbonSteps: [String] = lisbon.route.steps.map(\.instruction)
+        let expectedLisbonSteps: [String] = [
+            "Turn left onto the walkway. " + notice,
             "Turn right onto the walkway.",
             "Take the Cacilhas – Cais do Sodré Ferry.",
             "Walk south on the walkway.",
             "Turn left onto Rua do Ginjal.",
             "Your destination is on the right."
-        ], "The rider is told to walk where the walk begins, once: \(lisbon.route.steps.map(\.instruction))")
+        ]
+        check(lisbonSteps == expectedLisbonSteps,
+            "The rider is told to walk where the walk begins, once: \(lisbonSteps)")
 
         // A leg that starts on foot has no earlier step to say so.
         let florence = try options([
@@ -741,14 +763,17 @@ extension OfflineRouteSaveTests {
             maneuver(10, "Turn right onto Via Lambertesca.", 4, 5, 300),
             maneuver(5, "Your destination is on the right.", 5, 5, 0)
         ], points: 6)[0]
-        check(florence.route.steps.map(\.instruction) == [
-            "\(RouteStretchFormat.walkNotice(meters: 164)) Turn left to stay on Piazza dei Pitti.",
+        let florenceSteps: [String] = florence.route.steps.map(\.instruction)
+        let expectedFlorenceSteps: [String] = [
+            RouteStretchFormat.walkNotice(meters: 164) + " Turn left to stay on Piazza dei Pitti.",
             "Turn right.",
-            "Continue on Ponte Vecchio. \(RouteStretchFormat.walkNotice(meters: 102))",
+            "Continue on Ponte Vecchio. " + RouteStretchFormat.walkNotice(meters: 102),
             "Turn right onto Via Lambertesca.",
             "Your destination is on the right."
-        ] && florence.stretches.map(\.meters) == [164, 102],
-            "A route that starts on foot opens with the walk: \(florence.route.steps.map(\.instruction))")
+        ]
+        let florenceMeters: [Double] = florence.stretches.map(\.meters)
+        check(florenceSteps == expectedFlorenceSteps && florenceMeters == [164, 102],
+            "A route that starts on foot opens with the walk: \(florenceSteps)")
 
         // A route ridden all the way, a service that sends no modes and a
         // detour keep Valhalla's words.
@@ -757,23 +782,25 @@ extension OfflineRouteSaveTests {
             maneuver(10, "Turn right onto Canal Street.", 1, 2, 150),
             maneuver(4, "You have arrived at your destination.", 2, 2, 0)
         ], points: 3)[0]
-        check(ridden.stretches.isEmpty &&
-            ridden.route.steps.map(\.instruction) == ["Turn right onto Canal Street.", "You have arrived at your destination."],
+        let riddenSteps: [String] = ridden.route.steps.map(\.instruction)
+        let expectedRiddenSteps: [String] = ["Turn right onto Canal Street.", "You have arrived at your destination."]
+        check(ridden.stretches.isEmpty && riddenSteps == expectedRiddenSteps,
             "A ridden route has no stretches and no added words")
-        let detour = try BicycleDetourServiceConversionV1.route(
-            from: BicycleDetourServiceResponseV1.Route(
-                provider: BicycleDetourServiceResponseV1.Provider(
-                    id: RouteProviderPolicyV1.valhallaDetour.providerID,
-                    attribution: RouteProviderPolicyV1.valhallaDetour.attribution
-                ),
-                travelMode: "bicycle", distanceMeters: 260, durationSeconds: 70,
-                pointsE6: [[38_706_100, -9_144_500], [38_705_000, -9_144_900], [38_704_000, -9_145_300]],
-                maneuvers: [
-                    maneuver(2, "Bike north.", 0, 1, 110),
-                    maneuver(10, "Turn right onto the walkway.", 1, 2, 150, mode: "walk"),
-                    maneuver(4, "You have arrived at your destination.", 2, 2, 0)
-                ]
-            ),
+        let detourManeuvers: [Maneuver] = [
+            maneuver(2, "Bike north.", 0, 1, 110),
+            maneuver(10, "Turn right onto the walkway.", 1, 2, 150, mode: "walk"),
+            maneuver(4, "You have arrived at your destination.", 2, 2, 0)
+        ]
+        let detourRoute = BicycleDetourServiceResponseV1.Route(
+            provider: provider,
+            travelMode: "bicycle",
+            distanceMeters: 260,
+            durationSeconds: 70,
+            pointsE6: shape(points: 3),
+            maneuvers: detourManeuvers
+        )
+        let detour: NavigationRouteV1 = try BicycleDetourServiceConversionV1.route(
+            from: detourRoute,
             localeIdentifier: "en_PT"
         )
         check(detour.steps.first?.instruction == "Turn right onto the walkway.",
@@ -784,24 +811,29 @@ extension OfflineRouteSaveTests {
         func length(_ meters: Double, metric: Bool) -> String {
             RouteStretchFormat.length(meters, usesMetricSystem: metric, locale: english)
         }
-        check(length(102, metric: true) == "100 m" && length(164, metric: true) == "160 m" &&
-            length(1_842, metric: true) == "1.8 km" && length(994, metric: true) == "990 m" &&
-            length(996, metric: true) == "1.0 km" && length(140, metric: false) == "450 ft" &&
-            length(1_842, metric: false) == "1.1 mi",
-            "A stretch's length is metres to the nearest ten, then kilometres; or feet, then miles")
+        let metricLengths: [String] = [102, 164, 994, 996, 1_842].map { length($0, metric: true) }
+        let milesLengths: [String] = [140, 1_842].map { length($0, metric: false) }
+        check(metricLengths == ["100 m", "160 m", "990 m", "1.0 km", "1.8 km"],
+            "A stretch's length is metres to the nearest ten, then kilometres: \(metricLengths)")
+        check(milesLengths == ["450 ft", "1.1 mi"], "Or feet, then miles: \(milesLengths)")
         check(RouteStretchFormat.walkNotice(meters: 140, usesMetricSystem: true, locale: english) ==
             "Walk your bike for 140 m.", "The notice names the length of the walk")
         func summary(_ stretches: [RouteStretchV1]) -> String? {
             RouteStretchFormat.summary(of: stretches, usesMetricSystem: true, locale: english)
         }
-        let ferry = lisbon.stretches[1]
-        let lisbonSummary = summary(lisbon.stretches)
-        let florenceSummary = summary(florence.stretches)
-        let twoFerries = summary([ferry, ferry])
-        check(lisbonSummary == "Includes 140 m on foot and a 1.8 km ferry." &&
-            florenceSummary == "Includes 270 m on foot." && summary([ferry]) == "Includes a 1.8 km ferry." &&
-            twoFerries == "Includes 2 ferries (3.7 km)." && summary([]) == nil,
-            "The panel's line adds up the walks and names the ferries: \(lisbonSummary ?? "nil") / \(florenceSummary ?? "nil") / \(twoFerries ?? "nil")")
+        let ferry: RouteStretchV1 = lisbon.stretches[1]
+        let summaries: [String?] = [
+            summary(lisbon.stretches), summary(florence.stretches), summary([ferry]), summary([ferry, ferry]), summary([])
+        ]
+        let expectedSummaries: [String?] = [
+            "Includes 140 m on foot and a 1.8 km ferry.",
+            "Includes 270 m on foot.",
+            "Includes a 1.8 km ferry.",
+            "Includes 2 ferries (3.7 km).",
+            nil
+        ]
+        check(summaries == expectedSummaries,
+            "The panel's line adds up the walks and names the ferries: \(summaries)")
 
         // The plan carries its chosen legs' stretches and follows a picked alternative.
         let f = MultiStopFixture(); defer { f.cleanup() }
@@ -840,10 +872,11 @@ extension OfflineRouteSaveTests {
         let layer = try String(
             contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/RouteCreationMapLayer.swift", encoding: .utf8)
         let map = try String(contentsOfFile: "ios-app/BikeComputer/BikeComputer/Views/MapView.swift", encoding: .utf8)
-        check(panel.contains("RouteStretchFormat.summary(of: plan.stretches)") &&
-            panel.contains("stretches: plan.map { polylines.stretches(of: $0) } ?? []") &&
-            layer.contains("mapView.addOverlays(stretches.map(\\.polyline), level: .aboveRoads)") &&
-            map.contains("if let kind = routeCreationLayer.stretchKind(of: overlay) {"),
+        let panelSaysIt: Bool = panel.contains("RouteStretchFormat.summary(of: plan.stretches)")
+        let panelPassesThem: Bool = panel.contains("stretches: plan.map { polylines.stretches(of: $0) } ?? []")
+        let layerDrawsThem: Bool = layer.contains("mapView.addOverlays(stretches.map(\\.polyline), level: .aboveRoads)")
+        let mapStylesThem: Bool = map.contains("if let kind = routeCreationLayer.stretchKind(of: overlay) {")
+        check(panelSaysIt && panelPassesThem && layerDrawsThem && mapStylesThem,
             "The panel says how much is not ridden and the map marks those stretches")
     }
 
