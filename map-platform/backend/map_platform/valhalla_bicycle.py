@@ -585,16 +585,22 @@ class ValhallaBicycleRouter:
         if status != 200:
             self._logger.info("%s surfaces unavailable status=%s", self._label, status)
             raise ValhallaUnavailableError("surfaces-unavailable")
-        totals = _surface_totals(decoded)
-        if totals is None:
+        measured = _surface_totals(decoded)
+        if measured is None:
             self._logger.info("%s surfaces unavailable reason=no-edges", self._label)
             return None
+        totals, ferry_meters = measured
         if snapped:
-            matched = sum(totals.values())
+            matched = sum(totals.values()) + ferry_meters
             if abs(matched - route_length_meters) > matched_length_tolerance_meters(route_length_meters):
                 self._logger.info("%s surfaces unavailable reason=walk-or-snap-length-mismatch", self._label)
                 return None
             self._logger.info("%s surfaces matched with walk_or_snap", self._label)
+        if not any(totals.values()):
+            # Nothing but a crossing: there is no surface to report, and
+            # groups of zero would leave a client nothing to take shares of.
+            self._logger.info("%s surfaces unavailable reason=ferry-only", self._label)
+            return None
         return totals
 
     def _trace_attributes(self, shape: str, shape_match: str, timeout_seconds: float) -> tuple[int, Any]:
@@ -604,7 +610,7 @@ class ValhallaBicycleRouter:
             "encoded_polyline": shape,
             "shape_match": shape_match,
             "costing": "bicycle",
-            "filters": {"attributes": ["edge.surface", "edge.length"], "action": "include"},
+            "filters": {"attributes": ["edge.surface", "edge.length", "edge.use"], "action": "include"},
         }, separators=(",", ":")).encode()
         try:
             response = self._transport.request(
@@ -685,13 +691,18 @@ def _error_code(decoded: Any) -> Any:
     return decoded.get("error_code") if isinstance(decoded, dict) else None
 
 
-def _surface_totals(decoded: Any) -> dict[str, float] | None:
-    """Metres per surface group from a ``trace_attributes`` answer, or None."""
+def _surface_totals(decoded: Any) -> tuple[dict[str, float], float] | None:
+    """Metres per surface group, and metres on ferries, from a ``trace_attributes`` answer, or None.
+
+    A ferry crossing is no surface a rider meets (Valhalla stores it as
+    paved), so its metres are kept out of the groups and returned apart.
+    """
 
     edges = decoded.get("edges") if isinstance(decoded, dict) else None
     if not isinstance(edges, list) or not edges:
         return None
     totals = {"pavedMeters": 0.0, "gravelMeters": 0.0, "unpavedMeters": 0.0, "unknownMeters": 0.0}
+    ferry_meters = 0.0
     for edge in edges:
         if not isinstance(edge, dict):
             return None
@@ -699,9 +710,12 @@ def _surface_totals(decoded: Any) -> dict[str, float] | None:
             length = _number(edge.get("length", 0), "length")
         except ValueError:
             return None
+        if edge.get("use") == "ferry":
+            ferry_meters += max(length, 0) * 1000
+            continue
         group = SURFACE_GROUPS.get(edge.get("surface"), "unknownMeters")
         totals[group] += max(length, 0) * 1000
-    return {key: round(value, 1) for key, value in totals.items()}
+    return {key: round(value, 1) for key, value in totals.items()}, ferry_meters
 
 
 def _number(value: Any, name: str) -> float:
@@ -765,6 +779,9 @@ def route_from_trip(
     longer walk raises ``LongPushError``, which says where to ask around it
     and carries the route itself when every such walk is at most
     ``maximum_unavoidable_push_meters`` and has no stairs, lift or escalator.
+
+    A maneuver the rider does not ride carries ``mode``: ``"walk"`` for a
+    pedestrian one and ``"ferry"`` for a crossing. A ridden maneuver has none.
     """
     if not isinstance(trip, dict) or trip.get("status") not in (0, None):
         raise ValueError("invalid-trip")
@@ -801,10 +818,8 @@ def route_from_trip(
         mode = raw.get("travel_mode")
         maneuver_type = raw.get("type")
         walked = 0.0
-        ferry = (
-            mode == "pedestrian" and maximum_push_meters > 0
-            and (raw.get("ferry") is True or maneuver_type == FERRY_MANEUVER_TYPE)
-        )
+        on_ferry = raw.get("ferry") is True or maneuver_type == FERRY_MANEUVER_TYPE
+        ferry = mode == "pedestrian" and maximum_push_meters > 0 and on_ferry
         if mode == "bicycle":
             cycles = True
             push = None
@@ -839,6 +854,12 @@ def route_from_trip(
             "lengthMeters": round(_number(raw.get("length", 0), "length") * 1000, 1),
             "timeSeconds": round(_number(raw.get("time", 0), "time"), 1),
         }
+        # How the rider covers this maneuver when it is not riding: on a
+        # ferry (whatever mode Valhalla gives the crossing), or on foot.
+        if on_ferry:
+            item["mode"] = "ferry"
+        elif mode == "pedestrian":
+            item["mode"] = "walk"
         for source, target in (("bearing_before", "bearingBefore"), ("bearing_after", "bearingAfter")):
             value = raw.get(source)
             if type(value) is int and 0 <= value <= 360:
