@@ -157,7 +157,7 @@ which echoes the request.
 | Outcome | Meaning |
 | --- | --- |
 | `200` `ready` | `route` as above, `reason: null`. |
-| `200` `unavailable`, `no_bicycle_route` | Valhalla 170/171/442/443 (no path, or a point outside the loaded graph), or Valhalla answered with a maneuver that is neither `bicycle` nor a short pedestrian push stretch and no route rides around it (see below). |
+| `200` `unavailable`, `no_bicycle_route` | Valhalla 170/171/442/443 (no path, or a point outside the loaded graph), or Valhalla answered with a maneuver that is neither `bicycle` nor a pedestrian push stretch the service accepts (see below). |
 | `200` `unavailable`, `request_too_long` | Valhalla 154 (beyond its bicycle distance limit), or the answer exceeds the size caps below. Asking again cannot help. |
 | `200` `unavailable`, `service_disabled` | No upstream configured, or `MAP_PLATFORM_BICYCLE_ROUTE_ENABLED=0`. |
 | `400` `bicycle_route_invalid_request` | Schema, field, profile, locale or separation error. |
@@ -411,12 +411,27 @@ connector.
   Valhalla's time for it is at most 5 minutes longer than for the route with
   the walk, and it starts and ends within 10 m of where that route does. A
   route around that itself walks too far is asked around once more, with
-  its stretches added. All of a request's retries share 8 s, and a retry
-  that fails leaves the leg as it was.
-- **Refused:** a longer walk nothing rides around in that time, any other
-  mode, or a route with no bicycle maneuver at all is `no_bicycle_route`.
-- **Detours:** saved-route detours never accept push stretches and are not
-  asked again.
+  its stretches added. All of a request's retries share 8 s. After a retry
+  that fails or runs out of time, the leg is treated as if nothing rode
+  around the walk.
+- **A walk nothing rides around is served:** the rider's point inside a
+  pedestrian area, the pier onto a ferry, a footbridge with no sensible way
+  round. The leg then keeps Valhalla's first route, walk and instructions
+  included, when every walk over the limit is at most
+  `MAP_PLATFORM_BICYCLE_ROUTE_MAX_UNAVOIDABLE_PUSH_METERS` (default 500 m,
+  `0` turns it off) and has no stairs, lift or escalator (maneuver types
+  40, 39 and 41). An alternative of that answer may have the same walks and
+  no other one over the limit. Chris approved this on 2026-12-03.
+- **A ferry is not a walk:** on a ferry tagged `bicycle=dismount` Valhalla
+  reports the whole crossing as pedestrian. It marks the maneuver with
+  `ferry: true` (type 28, or a start maneuver when the leg begins on the
+  water). Such a maneuver counts like any other ferry and ends a stretch on
+  foot as riding does.
+- **Refused:** a walk over that length or with stairs that nothing rides
+  around, any other mode, or a route with no bicycle maneuver at all is
+  `no_bicycle_route`.
+- **Detours:** saved-route detours never accept a pedestrian maneuver, a
+  ferry's included, and are not asked again.
 
 In the UAE sweep with the old all-strict rule, 11 of 73 routes failed this
 way. Most were longer than 25 km (7 of the 18 routes over 100 km), each with

@@ -3080,11 +3080,20 @@ class ProfileProbeTests(unittest.TestCase):
         self.assertEqual((road["nonBicycleManeuvers"], road["nonBicycleMeters"]), (1, 20))
         self.assertEqual(failures, [])
 
-    def test_long_push_segments_fail_a_ready_pair(self):
+    def test_a_push_nothing_rides_around_is_served(self):
+        # The fake graph has one route, so the service finds no way round
+        # the 150 m walk and serves the leg with it.
         report, failures = self.run_probe(push=0.15)
         road = report["probes"][0]["profiles"]["road"]
-        self.assertEqual((road["status"], road["reason"]), ("unavailable", "no_bicycle_route"))
+        self.assertEqual(road["status"], "ready")
         self.assertEqual((road["nonBicycleManeuvers"], road["nonBicycleMeters"]), (1, 150))
+        self.assertEqual(failures, [])
+
+    def test_push_segments_too_long_to_serve_fail_a_ready_pair(self):
+        report, failures = self.run_probe(push=0.6)
+        road = report["probes"][0]["profiles"]["road"]
+        self.assertEqual((road["status"], road["reason"]), ("unavailable", "no_bicycle_route"))
+        self.assertEqual((road["nonBicycleManeuvers"], road["nonBicycleMeters"]), (1, 600))
         self.assertIn("Dubai: road was no_bicycle_route", failures)
 
     def test_checked_in_pairs_are_well_formed(self):

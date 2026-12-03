@@ -13,7 +13,10 @@ whose maneuvers are all ``travel_mode == "bicycle"``, except short pedestrian pu
 ``MAP_PLATFORM_BICYCLE_ROUTE_MAX_PUSH_METERS`` each (100 m by default). When
 Valhalla's answer walks further, the service asks again with that stretch
 excluded and serves the route that rides around it, unless that takes more
-than ``MAXIMUM_RIDE_AROUND_SECONDS`` longer.
+than ``MAXIMUM_RIDE_AROUND_SECONDS`` longer. When nothing rides around it,
+the leg is served with the walk if that is at most
+``MAP_PLATFORM_BICYCLE_ROUTE_MAX_UNAVOIDABLE_PUSH_METERS`` (500 m by
+default) and has no stairs.
 
 The service shares the upstream with saved-route detours but has its own
 concurrency slots, timeout and rate limits, so leg planning cannot take the
@@ -128,8 +131,15 @@ DEFAULT_TIMEOUT_SECONDS = 15
 SURFACE_BUDGET_SECONDS = 5.0
 DEFAULT_MAXIMUM_CONCURRENT = 2
 # A pedestrian maneuver up to this length is pushing the bike (walkways and
-# path connectors); a longer one makes the leg no_bicycle_route. Detours keep 0.
+# path connectors). A longer one is asked around, and without a route around
+# it either served with the leg or the end of it (see below). Detours keep 0.
 DEFAULT_MAXIMUM_PUSH_METERS = 100
+# A walk nothing rides around is served with the leg up to this length: the
+# rider's point inside a pedestrian area, the pier onto a ferry, a footbridge
+# with no sensible way round. A longer one, and any with stairs, a lift or an
+# escalator, makes the leg no_bicycle_route. 0, or a value not above the limit
+# above, never serves such a walk. Chris approved this on 2026-12-03.
+DEFAULT_MAXIMUM_UNAVOIDABLE_PUSH_METERS = 500
 # Valhalla takes a longer walk where that costs it less than riding around: a
 # bridge or a shopping street closed to riding, for example. Such a leg is
 # asked again, up to this many times, with every too-long walk so far
@@ -138,8 +148,8 @@ DEFAULT_MAXIMUM_PUSH_METERS = 100
 MAXIMUM_PUSH_RETRIES = 2
 # The route around is served when Valhalla's own time for it is at most this
 # much longer than for the route with the walk. Where the walk is the only
-# sensible way, a footbridge over a railway for example, the route around
-# can be several times the leg, and the leg stays no_bicycle_route.
+# sensible way, the pier onto a ferry for example, the route around can be
+# several times the leg, and the walk counts as one nothing rides around.
 MAXIMUM_RIDE_AROUND_SECONDS = 300
 # All retries of one request share this much time, so that the first answer,
 # the retries and the surface lookups together stay inside the app's 30 s.
@@ -284,6 +294,7 @@ class BicycleRouteService:
         maximum_concurrent: int = DEFAULT_MAXIMUM_CONCURRENT,
         maximum_separation_meters: float = DEFAULT_MAXIMUM_SEPARATION_METERS,
         maximum_push_meters: float = DEFAULT_MAXIMUM_PUSH_METERS,
+        maximum_unavoidable_push_meters: float = DEFAULT_MAXIMUM_UNAVOIDABLE_PUSH_METERS,
         elevation_credits: Sequence[str] = (),
     ):
         route_url = upstream_route_url(upstream_url) if upstream_url else None
@@ -299,6 +310,7 @@ class BicycleRouteService:
                 log_label="bicycle route",
                 size_limits=route_size_limits(maximum_separation_meters, height_profile=self._reads_climb),
                 maximum_push_meters=maximum_push_meters,
+                maximum_unavoidable_push_meters=maximum_unavoidable_push_meters,
             )
             if route_url is not None
             else None
@@ -327,6 +339,10 @@ class BicycleRouteService:
             )),
             maximum_push_meters=float(environment_integer(
                 "MAP_PLATFORM_BICYCLE_ROUTE_MAX_PUSH_METERS", DEFAULT_MAXIMUM_PUSH_METERS, 0, 500,
+            )),
+            maximum_unavoidable_push_meters=float(environment_integer(
+                "MAP_PLATFORM_BICYCLE_ROUTE_MAX_UNAVOIDABLE_PUSH_METERS",
+                DEFAULT_MAXIMUM_UNAVOIDABLE_PUSH_METERS, 0, 2_000,
             )),
             elevation_credits=elevation_credits_from_environment(),
         )
@@ -423,8 +439,8 @@ class BicycleRouteService:
         every walk on it is within the limit, it takes at most
         ``MAXIMUM_RIDE_AROUND_SECONDS`` longer than the refused one, and it
         starts and ends where the refused one does. Asking again never costs
-        the rider the answer they have: a retry that fails or runs out of
-        time leaves the leg ``no_bicycle_route``.
+        the rider the answer they have: after a retry that fails or runs out
+        of time the leg is as if nothing rode around the walk.
         """
 
         slowest = walked.long_push_seconds + MAXIMUM_RIDE_AROUND_SECONDS
@@ -474,7 +490,13 @@ class BicycleRouteService:
             raise BicycleRouteUnavailableError(exc.reason) from None
         assert outcome is not None
         if outcome.route is None and outcome.long_pushes:
-            outcome = self._ride_around(request, outcome, form)
+            walked = outcome
+            outcome = self._ride_around(request, walked, form)
+            if outcome.route is None and walked.walked is not None:
+                # Nothing rides around the walk in time, and it is one a
+                # rider can be asked to make: the leg keeps Valhalla's route.
+                _LOGGER.info("bicycle route served with unavoidable pushes=%d", len(walked.long_pushes))
+                outcome = walked.walked
         if outcome.route is None:
             return _unavailable(outcome.reason or "no_bicycle_route")
         routes = [outcome.route, *outcome.alternatives[: request.alternatives]]

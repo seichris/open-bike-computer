@@ -5,8 +5,8 @@ A fixture's `route` is its expectation on the worldwide-gap graph; an optional
 `planet` value overrides it on a planet graph, and `coverages` limits where it
 runs. `pushAllowed` accepts pedestrian push stretches (back-to-back pedestrian
 maneuvers) of at most `PUSH_LIMIT_METERS` each alongside bicycle, the bicycle
-route service's limit. The service asks around a longer walk; the probe judges
-Valhalla's first answer.
+route service's limit. The service asks around a longer walk and may serve one
+nothing rides around; the probe judges Valhalla's first answer.
 """
 
 import argparse
