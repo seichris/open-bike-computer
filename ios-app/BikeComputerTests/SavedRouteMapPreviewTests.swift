@@ -728,6 +728,69 @@ struct SavedRouteMapPreviewTests {
             "Stopping offline navigation releases only its owned geometry")
         check(coordinator.displayedSavedRouteOverlay != nil,
             "Ordinary GPX/Strava previews still work after offline navigation stops")
+
+        // A saved route's walks and ferries are marked on the navigated line.
+        let line: MKPolyline = preview.overlay.polyline
+        let walkLine: MKPolyline = MKPolyline(points: line.points(), count: 2)
+        let ferryLine: MKPolyline = MKPolyline(points: line.points() + 1, count: 2)
+        let walkMark = MapRouteStretch(kind: .walk, polyline: walkLine)
+        let ferryMark = MapRouteStretch(kind: .ferry, polyline: ferryLine)
+        func navigateMarked(_ marks: [MapRouteStretch], active: Bool = true, route: MKRoute? = nil) {
+            coordinator.updateRouteOverlays(on: map, route: route, alternatives: [],
+                selectedAlternativeID: nil, routePlanningBottomPadding: 300,
+                location: nil, simulatedPosition: nil, isSimulationMode: false,
+                isNavigating: active, isUserLocationAuthorized: true, isFreePanActive: false,
+                savedRoutePreview: preview.overlay, offlineNavigationPolyline: active ? line : nil,
+                offlineNavigationStretches: marks)
+        }
+        func index(of overlay: MKOverlay) -> Int? { map.overlays.firstIndex { $0 === overlay } }
+        navigateMarked([walkMark, ferryMark])
+        let lineIndex: Int = index(of: line) ?? Int.max
+        let walkIndex: Int = index(of: walkLine) ?? -1
+        let ferryIndex: Int = index(of: ferryLine) ?? -1
+        let marksFollowLine: Bool = lineIndex < walkIndex && lineIndex < ferryIndex
+        let bothMarks: [MapRouteStretch] = [walkMark, ferryMark]
+        check(marksFollowLine && coordinator.lastOfflineNavigationStretches == bothMarks,
+            "Offline navigation adds a saved route's walk and ferry marks after its line")
+        let scale: CGFloat = max(map.traitCollection.displayScale, 1)
+        let walkWidth: CGFloat = 6 * 0.875 / scale
+        let ferryWidth: CGFloat = 6 * 0.625 / scale
+        let walkRenderer = coordinator.mapView(map, rendererFor: walkLine) as! MKPolylineRenderer
+        let walkIsDotted: Bool = walkRenderer.strokeColor == .white && walkRenderer.lineDashPattern?.count == 2
+        check(walkIsDotted && abs(walkRenderer.lineWidth - walkWidth) < 0.001,
+            "The walk is dotted at the navigation line's width")
+        let ferryRenderer = coordinator.mapView(map, rendererFor: ferryLine) as! MKPolylineRenderer
+        let ferryIsDashed: Bool = ferryRenderer.strokeColor == .white && ferryRenderer.lineDashPattern?.count == 2
+        check(ferryIsDashed && abs(ferryRenderer.lineWidth - ferryWidth) < 0.001,
+            "The ferry is dashed at the navigation line's width")
+        let lineRenderer = coordinator.mapView(map, rendererFor: line) as! MKPolylineRenderer
+        check(lineRenderer.lineWidth == 6 && lineRenderer.lineDashPattern == nil,
+            "The navigated line itself stays solid")
+        let markedAdditions: Int = map.additions
+        let markedRemovals: Int = map.removals
+        navigateMarked([walkMark, ferryMark])
+        check(map.additions == markedAdditions, "GPS/UI updates reuse the marks")
+        // ContentView wraps the coordinator's polylines anew on every update.
+        let rewrapped: [MapRouteStretch] = [
+            MapRouteStretch(kind: .walk, polyline: walkLine),
+            MapRouteStretch(kind: .ferry, polyline: ferryLine)
+        ]
+        navigateMarked(rewrapped)
+        check(map.additions == markedAdditions && map.removals == markedRemovals,
+            "Newly wrapped marks over the same lines are not redrawn")
+        navigateMarked([walkMark])
+        let onlyWalk: [MapRouteStretch] = [walkMark]
+        let ferryGone: Bool = index(of: ferryLine) == nil && index(of: walkLine) != nil && index(of: line) != nil
+        check(ferryGone && coordinator.lastOfflineNavigationStretches == onlyWalk,
+            "Changed marks replace the drawn ones on the same line")
+        navigateMarked([walkMark, ferryMark], route: PreviewRecordingRoute(line))
+        check(coordinator.lastOfflineNavigationStretches.isEmpty && index(of: walkLine) == nil,
+            "An online route never carries a saved route's marks")
+        navigateMarked([walkMark, ferryMark], active: false)
+        let marksGone: Bool = index(of: walkLine) == nil && index(of: ferryLine) == nil
+        let foreignKept: Bool = map.overlays.contains { $0 === foreign }
+        check(marksGone && foreignKept && coordinator.lastOfflineNavigationStretches.isEmpty,
+            "Stopping removes the marks with the line and nothing else")
     }
 
     private static func testSavedMapKitPreview() throws {

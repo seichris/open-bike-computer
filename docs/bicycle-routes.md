@@ -654,9 +654,9 @@ profile and locale, so editing one stop re-asks only the legs that changed.
     sidecar that holds its climb, as ranges of the route's points and with
     no coordinates. They never enter the hashed archive. The saved route's
     card shows the same line, in the rider's current units, and its line on
-    the map carries the same marks. A route saved before this gets them
-    when the same plan is saved again; navigation along a saved route does
-    not draw them.
+    the map carries the same marks, also while the rider navigates along
+    it. A route saved before this gets them when the same plan is saved
+    again.
   - Walk plans and the Apple Maps fallback have none.
 - **Shortest Path:** with two or more stops between the start and the
   destination, it keeps both ends and visits the stops in the order with the

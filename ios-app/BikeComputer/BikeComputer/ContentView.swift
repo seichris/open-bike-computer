@@ -817,7 +817,9 @@ struct ContentView: View {
     private func startOfflineRouteFromLibrary(_ summary: PlannedRouteSummaryV1) throws {
         guard !offlineMapManager.isMapAreaSelectionActive else { throw SavedRouteMapError.planningActive }
         let archive = try routeLibrary.offlineArchive(for: summary)
-        try coordinator.startOfflineNavigation(archive)
+        try coordinator.startOfflineNavigation(
+            archive, stretches: routeLibrary.plannedStretches(for: archive)
+        )
         clearSavedRoutePreview()
         isSearchPanelExpanded = false
         presentedSheet = nil
@@ -2673,6 +2675,9 @@ struct ContentView: View {
             topographyOverlay: offlineMapManager.topographyOverlay,
             bikeLanesOverlay: bikeLanesOverlay,
             offlineNavigationPolyline: coordinator.offlineRoutePolyline,
+            offlineNavigationStretches: coordinator.offlineRouteStretches.map {
+                MapRouteStretch(kind: $0.kind == .walk ? .walk : .ferry, polyline: $0.polyline)
+            },
             detourPolyline: coordinator.detourPolyline,
             socialRiders: social.visibleRiders.filter { $0.id != social.profile?.id },
             socialPhotos: social.photos,

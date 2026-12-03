@@ -154,6 +154,13 @@ struct NavigationRouteAlternativeV1: Identifiable {
     }
 }
 
+/// A walked or ferry part of the saved route being navigated, cut from the
+/// route's own line.
+struct OfflineRouteStretchMark {
+    let kind: RouteStretchKindV1
+    let polyline: MKPolyline
+}
+
 /// Main coordinator for the Bike Computer app
 /// Manages BLE, navigation, and location subsystems.
 @MainActor
@@ -196,6 +203,8 @@ class BikeComputerCoordinator: ObservableObject {
     }
     @Published private(set) var offlineRouteSummary: PlannedRouteSummaryV1?
     @Published private(set) var offlineRoutePolyline: MKPolyline?
+    /// The walked and ferry parts of `offlineRoutePolyline`, for the map.
+    @Published private(set) var offlineRouteStretches: [OfflineRouteStretchMark] = []
     /// A temporary bicycle detour back to the saved route (MapKit space).
     @Published private(set) var detourPolyline: MKPolyline?
     /// What the rider is told about saved-route detours, if anything.
@@ -384,6 +393,7 @@ class BikeComputerCoordinator: ObservableObject {
                 if didStopNavigation {
                     self.offlineRouteSummary = nil
                     self.offlineRoutePolyline = nil
+                    self.offlineRouteStretches = []
                     self.synchronizeDestinationCatalog(force: true)
                 }
             }
@@ -1085,7 +1095,14 @@ class BikeComputerCoordinator: ObservableObject {
 
     /// Archive loading is owned by PhoneRouteLibrary. This boundary revalidates
     /// it immediately before use and never recalculates or fetches directions.
-    func startOfflineNavigation(_ archive: NavigationRouteArchiveV1) throws {
+    ///
+    /// `stretches` are the saved route's walked and ferry parts as ranges of
+    /// its points. They only mark the line on the map; one that does not fit
+    /// the route is left out.
+    func startOfflineNavigation(
+        _ archive: NavigationRouteArchiveV1,
+        stretches: [SavedRouteStretchV1] = []
+    ) throws {
         guard !isNavigating else { throw OfflineNavigationStartError.navigationActive }
         try archive.validate(purpose: .offlineNavigation, now: now())
         let coordinates = archive.route.points.map {
@@ -1097,6 +1114,15 @@ class BikeComputerCoordinator: ObservableObject {
             throw NavigationRouteValidationError.invalidBounds
         }
         let polyline = MKPolyline(coordinates: coordinates, count: coordinates.count)
+        let marks: [OfflineRouteStretchMark] = stretches.prefix(SavedRouteStretchV1.maximumCount)
+            .compactMap { stretch in
+                guard stretch.isValid(pointCount: coordinates.count) else { return nil }
+                let part = Array(coordinates[stretch.startIndex...stretch.endIndex])
+                return OfflineRouteStretchMark(
+                    kind: stretch.kind,
+                    polyline: MKPolyline(coordinates: part, count: part.count)
+                )
+            }
         // No live GPS fix is needed to load a route. Navigation waits for a valid
         // fix; do not fabricate the rider's position from the route's start.
         let location = currentLocation.flatMap { location -> CLLocation? in
@@ -1126,6 +1152,7 @@ class BikeComputerCoordinator: ObservableObject {
         routeDeviationDetector.reset()
         offlineRouteSummary = PlannedRouteSummaryV1(archive: archive)
         offlineRoutePolyline = polyline
+        offlineRouteStretches = marks
         completion?(.failed("Replaced by offline navigation"))
     }
 
@@ -1238,6 +1265,7 @@ class BikeComputerCoordinator: ObservableObject {
         currentRoute = nil
         offlineRouteSummary = nil
         offlineRoutePolyline = nil
+        offlineRouteStretches = []
         cancelRoutePlan()
         if startServices {
             locationManager.setNavigating(false)
@@ -2005,6 +2033,7 @@ extension BikeComputerCoordinator {
     ) {
         offlineRouteSummary = nil
         offlineRoutePolyline = nil
+        offlineRouteStretches = []
         currentRoute = route
         navigationDestination = destination
         lastRerouteObservationAt = nil
