@@ -10,7 +10,10 @@ from the heights the graph stores along it. The points
 are forwarded to Bicino's internal Valhalla service with the ``bicycle``
 costing and the profile's costing options; the response is a bicycle route
 whose maneuvers are all ``travel_mode == "bicycle"``, except short pedestrian push stretches of at most
-``MAP_PLATFORM_BICYCLE_ROUTE_MAX_PUSH_METERS`` each (100 m by default).
+``MAP_PLATFORM_BICYCLE_ROUTE_MAX_PUSH_METERS`` each (100 m by default). When
+Valhalla's answer walks further, the service asks again with that stretch
+excluded and serves the route that rides around it, unless that takes more
+than ``MAXIMUM_RIDE_AROUND_SECONDS`` longer.
 
 The service shares the upstream with saved-route detours but has its own
 concurrency slots, timeout and rate limits, so leg planning cannot take the
@@ -41,6 +44,7 @@ from .valhalla_bicycle import (
     MapPoint,
     RouteSizeLimits,
     ValhallaBicycleRouter,
+    ValhallaOutcome,
     ValhallaUnavailableError,
     bicycle_route_body,
     break_location,
@@ -126,6 +130,27 @@ DEFAULT_MAXIMUM_CONCURRENT = 2
 # A pedestrian maneuver up to this length is pushing the bike (walkways and
 # path connectors); a longer one makes the leg no_bicycle_route. Detours keep 0.
 DEFAULT_MAXIMUM_PUSH_METERS = 100
+# Valhalla takes a longer walk where that costs it less than riding around: a
+# bridge or a shopping street closed to riding, for example. Such a leg is
+# asked again, up to this many times, with every too-long walk so far
+# excluded. See "Push-the-bike stretches" in docs/bicycle-routes.md for what
+# the retries found in 36 city centres.
+MAXIMUM_PUSH_RETRIES = 2
+# The route around is served when Valhalla's own time for it is at most this
+# much longer than for the route with the walk. Where the walk is the only
+# sensible way, a footbridge over a railway for example, the route around
+# can be several times the leg, and the leg stays no_bicycle_route.
+MAXIMUM_RIDE_AROUND_SECONDS = 300
+# All retries of one request share this much time, so that the first answer,
+# the retries and the surface lookups together stay inside the app's 30 s.
+# Every request Valhalla gets for a retry counts, the ones that drop
+# alternatives or heights from an answer too big as well.
+RIDE_AROUND_BUDGET_SECONDS = 8.0
+MINIMUM_RIDE_AROUND_TIMEOUT_SECONDS = 1.0
+# A route around has to start and end within this distance of where the
+# route with the walk does. With a rider's way excluded, Valhalla could
+# match the point to another way and answer for somewhere else.
+RIDE_AROUND_SAME_END_METERS = 10.0
 # Extra Valhalla JSON allowed per straight-line kilometre of the longest leg
 # when answers carry height profiles (see route_size_limits).
 HEIGHT_PROFILE_BYTES_PER_KILOMETRE = 6 * 1024
@@ -236,6 +261,7 @@ def upstream_body(
     *,
     alternates: int | None = None,
     height_profile: bool = False,
+    exclude: Sequence[tuple[float, float]] = (),
 ) -> bytes:
     return bicycle_route_body(
         break_location(request.origin),
@@ -244,6 +270,7 @@ def upstream_body(
         request.locale,
         alternates=request.alternatives if alternates is None else alternates,
         height_profile=height_profile,
+        exclude=exclude,
     )
 
 
@@ -337,21 +364,117 @@ class BicycleRouteService:
         finally:
             self._slots.release()
 
-    def _route(self, request: BicycleRouteRequest) -> dict[str, Any]:
+    def _ask(
+        self,
+        request: BicycleRouteRequest,
+        exclude: Sequence[tuple[float, float]] = (),
+        *,
+        first_form: int = 0,
+        deadline: float | None = None,
+    ) -> tuple[ValhallaOutcome | None, int]:
+        """Valhalla's answer for the leg with the ways at ``exclude`` left out.
+
+        The leg is asked in up to three forms: as the rider asked, without
+        alternatives, and without alternatives and heights. A later form is
+        asked only when the one before was too big to answer. Returns the
+        answer and the index of the form that gave it, so that asking again
+        can start at ``first_form`` instead of repeating forms known to be
+        too big.
+
+        With a ``deadline`` (``time.monotonic()``), each request gets only
+        the time left until then. The answer is None when that is too little
+        for the first request, and the last too-big answer when it runs out
+        between forms.
+        """
+
         assert self._router is not None
+        forms = [(request.alternatives, self._reads_climb, None)]
+        if request.alternatives:
+            forms.append((0, self._reads_climb, "alternatives"))
+        if self._reads_climb:
+            # The heights never cost the rider the route: it is served
+            # without its climb when it only fits without them.
+            forms.append((0, False, "height profile"))
+        outcome: ValhallaOutcome | None = None
+        index = min(first_form, len(forms) - 1)
+        while True:
+            alternates, height_profile, dropped = forms[index]
+            timeout_seconds = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining < MINIMUM_RIDE_AROUND_TIMEOUT_SECONDS:
+                    return outcome, index
+                timeout_seconds = min(remaining, self._router.timeout_seconds)
+            if outcome is not None:
+                _LOGGER.info("bicycle route retry without %s reason=response-too-large", dropped)
+            outcome = self._router.route(
+                upstream_body(request, alternates=alternates, height_profile=height_profile, exclude=exclude),
+                timeout_seconds,
+            )
+            if outcome.route is not None or not outcome.response_too_large or index == len(forms) - 1:
+                return outcome, index
+            index += 1
+
+    def _ride_around(self, request: BicycleRouteRequest, walked: ValhallaOutcome, form: int) -> ValhallaOutcome:
+        """The route that rides around the too-long walks of ``walked``, or ``walked`` itself.
+
+        ``walked`` is an answer refused only for walking too far, given by
+        form ``form`` of the leg (see ``_ask``). A route around counts when
+        every walk on it is within the limit, it takes at most
+        ``MAXIMUM_RIDE_AROUND_SECONDS`` longer than the refused one, and it
+        starts and ends where the refused one does. Asking again never costs
+        the rider the answer they have: a retry that fails or runs out of
+        time leaves the leg ``no_bicycle_route``.
+        """
+
+        slowest = walked.long_push_seconds + MAXIMUM_RIDE_AROUND_SECONDS
+        deadline = time.monotonic() + RIDE_AROUND_BUDGET_SECONDS
+        excluded: tuple[tuple[float, float], ...] = ()
+        answer = walked
+        for _ in range(MAXIMUM_PUSH_RETRIES):
+            excluded += answer.long_pushes
+            try:
+                asked, form = self._ask(request, excluded, first_form=form, deadline=deadline)
+            except ValhallaUnavailableError as exc:
+                _LOGGER.info("bicycle route retry around long pushes failed reason=%s", exc.reason)
+                return walked
+            if asked is None:
+                _LOGGER.info("bicycle route retry around long pushes stopped reason=budget")
+                return walked
+            _LOGGER.info("bicycle route retry around long pushes excluded=%d", len(excluded))
+            answer = asked
+            if answer.route is not None:
+                points = answer.route["pointsE6"]
+                if answer.route["durationSeconds"] > slowest:
+                    reason = "too-slow"
+                elif not _same_ends((points[0], points[-1]), walked.long_push_ends):
+                    # With its way excluded, Valhalla matched the rider's
+                    # point to another one.
+                    reason = "other-ends"
+                else:
+                    return answer
+                _LOGGER.info("bicycle route retry around long pushes refused reason=%s", reason)
+                return walked
+            if not answer.long_pushes or answer.long_push_seconds > slowest:
+                # No route without the walk, or one that already takes too
+                # long and still walks too far.
+                return walked
+            if set(answer.long_pushes) <= set(excluded):
+                # The same walk again: the exclusion missed it. A point on
+                # stairs does: for a bicycle Valhalla matches it to the
+                # nearest other way, 53 m off on the Hong Kong Trail.
+                _LOGGER.info("bicycle route retry around long pushes stopped reason=same-walk")
+                return walked
+        return walked
+
+    def _route(self, request: BicycleRouteRequest) -> dict[str, Any]:
         try:
-            outcome = self._router.route(upstream_body(request, height_profile=self._reads_climb))
-            if outcome.route is None and outcome.response_too_large and request.alternatives:
-                # Alternatives made the answer too big; the route alone may fit.
-                _LOGGER.info("bicycle route retry without alternatives reason=response-too-large")
-                outcome = self._router.route(upstream_body(request, alternates=0, height_profile=self._reads_climb))
-            if outcome.route is None and outcome.response_too_large and self._reads_climb:
-                # The heights never cost the rider the route: it is served
-                # without its climb when it only fits without them.
-                _LOGGER.info("bicycle route retry without height profile reason=response-too-large")
-                outcome = self._router.route(upstream_body(request, alternates=0))
+            outcome, form = self._ask(request)
         except ValhallaUnavailableError as exc:
             raise BicycleRouteUnavailableError(exc.reason) from None
+        assert outcome is not None
+        if outcome.route is None and outcome.long_pushes:
+            outcome = self._ride_around(request, outcome, form)
         if outcome.route is None:
             return _unavailable(outcome.reason or "no_bicycle_route")
         routes = [outcome.route, *outcome.alternatives[: request.alternatives]]
@@ -397,6 +520,17 @@ class BicycleRouteService:
             # Only for a graded graph, so an ungraded deployment's answer is unchanged.
             body["elevationAttribution"] = list(self._elevation_credits)
         return body
+
+
+def _same_ends(ends: tuple[Sequence[int], Sequence[int]], others: tuple[Sequence[int], Sequence[int]] | None) -> bool:
+    """Whether two routes, given as their first and last ``[latitudeE6, longitudeE6]``, share both ends."""
+
+    if others is None:
+        return False
+    return all(
+        haversine_meters(MapPoint(a[0], a[1]), MapPoint(b[0], b[1])) <= RIDE_AROUND_SAME_END_METERS
+        for a, b in zip(ends, others)
+    )
 
 
 def _unavailable(reason: str) -> dict[str, Any]:

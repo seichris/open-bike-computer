@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from itertools import chain, repeat
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,14 +15,23 @@ from fastapi.testclient import TestClient
 from app_attest_support import AppAttestTestClient
 from map_platform.api import create_app
 from map_platform.bicycle_route_service import (
+    MAXIMUM_PUSH_RETRIES,
+    MAXIMUM_RIDE_AROUND_SECONDS,
     PROFILES,
+    RIDE_AROUND_BUDGET_SECONDS,
     BicycleRouteBusyError,
     BicycleRouteRequestError,
     BicycleRouteService,
     parse_request,
     route_size_limits,
 )
-from map_platform.valhalla_bicycle import RouteSizeLimits, matched_length_tolerance_meters, profile_climb
+from map_platform.valhalla_bicycle import (
+    LongPushError,
+    RouteSizeLimits,
+    matched_length_tolerance_meters,
+    profile_climb,
+    route_from_trip,
+)
 from map_platform.installations import InstallationCredentialStore
 from map_platform.route_elevation_providers import ElevationProviderError, ProviderHTTPResponse
 from map_platform.topography_notices import routing_graph_elevation_credits
@@ -77,6 +87,30 @@ def with_alternates(*trips) -> bytes:
     return json.dumps(answer).encode()
 
 
+def walking(kilometres_by_maneuver: dict[int, float], answer: bytes = DUBAI_ROUTE) -> bytes:
+    """A copy of a Valhalla answer whose given maneuvers are walked, each for that many kilometres."""
+
+    decoded = json.loads(answer)
+    for index, kilometres in kilometres_by_maneuver.items():
+        decoded["trip"]["legs"][0]["maneuvers"][index]["travel_mode"] = "pedestrian"
+        decoded["trip"]["legs"][0]["maneuvers"][index]["length"] = kilometres
+    return json.dumps(decoded).encode()
+
+
+def taking(seconds: float, answer: bytes = DUBAI_ROUTE) -> bytes:
+    """A copy of a Valhalla answer whose route takes that long."""
+
+    decoded = json.loads(answer)
+    decoded["trip"]["summary"]["time"] = seconds
+    return json.dumps(decoded).encode()
+
+
+# Halfway along DUBAI_ROUTE's maneuver 3 (shape points 39 to 40), and halfway
+# along its maneuvers 2 and 3 together (shape points 36 to 40).
+DUBAI_MANEUVER_3_MIDDLE = {"lat": 25.210362, "lon": 55.267208}
+DUBAI_MANEUVERS_2_AND_3_MIDDLE = {"lat": 25.210253, "lon": 55.26717}
+
+
 def with_heights(trip: dict, heights, interval=10.0) -> dict:
     """A copy of a Valhalla trip with a height profile, as elevation_interval returns it."""
 
@@ -118,6 +152,10 @@ class RoutingTransport:
         # Answer for route requests that ask for heights (elevation_interval)
         # and no alternates, when set.
         self.body_with_heights: bytes | None = None
+        # (status, body) for route requests that exclude that many locations.
+        # A key (count, True) or (count, False) answers only the requests
+        # that do or do not ask for alternates.
+        self.excluding: dict[int | tuple[int, bool], tuple[int, bytes]] = {}
 
     def request(self, *, method, url, headers, body, timeout_seconds, maximum_body_bytes):
         decoded = json.loads(body)
@@ -132,6 +170,11 @@ class RoutingTransport:
             return ProviderHTTPResponse(self.trace_status, {"content-type": "application/json"}, self.trace_body, url)
         if self.failure:
             raise ElevationProviderError(self.failure)
+        excluded = len(decoded.get("exclude_locations", ()))
+        for key in ((excluded, bool(decoded.get("alternates"))), excluded):
+            if key in self.excluding:
+                status, answer = self.excluding[key]
+                return ProviderHTTPResponse(status, {"content-type": "application/json"}, answer, url)
         if self.body_with_alternates is not None and decoded.get("alternates"):
             return ProviderHTTPResponse(self.status, {"content-type": "application/json"},
                                         self.body_with_alternates, url)
@@ -226,6 +269,11 @@ class BicycleRouteAPITests(unittest.TestCase):
         self.client.close()
         self.environment.stop()
         self.temp.cleanup()
+
+    def route_requests(self) -> list[dict]:
+        """The bodies of the ``/route`` requests Valhalla received, in order."""
+
+        return [request["body"] for request in self.transport.requests if request["url"].endswith("/route")]
 
     def post(self, payload, credential=None, client=None, path="/v1/bicycle-routes"):
         credential = credential or self.credential
@@ -490,13 +538,234 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
         self.transport.body = route_with_walks(2, 4)
         self.assertEqual(self.post(route_payload()).json()["status"], "ready")
 
+    def test_a_long_walk_is_asked_around(self):
+        # Valhalla walks 102 m where riding around costs it more; the route
+        # that rides around is within the limit.
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {1: (200, DUBAI_ROUTE)}
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            response = self.post(route_payload(profile="everyday"))
+        body = response.json()
+        self.assertEqual(body["status"], "ready", body)
+        self.assertEqual(body["route"]["distanceMeters"], 3194.0)
+        self.assertEqual(body["route"]["profile"], "everyday")
+        first, second = self.route_requests()
+        self.assertNotIn("exclude_locations", first)
+        self.assertEqual(second, {**first, "exclude_locations": [DUBAI_MANEUVER_3_MIDDLE]})
+        logged = "\n".join(logs.output)
+        self.assertIn("reason=non-bicycle-maneuver long_pushes=1", logged)
+        self.assertIn("bicycle route retry around long pushes excluded=1", logged)
+        # Neither the rider's points nor the excluded one are logged.
+        self.assertNotIn("25.2", logged)
+
+    def test_back_to_back_walks_are_asked_around_as_one_stretch(self):
+        self.transport.body = walking({2: 0.06, 3: 0.06})
+        self.transport.excluding = {1: (200, DUBAI_ROUTE)}
+        self.assertEqual(self.post(route_payload()).json()["status"], "ready")
+        self.assertEqual(self.route_requests()[1]["exclude_locations"], [DUBAI_MANEUVERS_2_AND_3_MIDDLE])
+
+    def test_a_walk_from_the_start_or_to_the_end_is_asked_around_too(self):
+        # The other end of a pedestrian street can be within the limit.
+        # Maneuver 12 is the arrival.
+        for name, walks in (("from the start", {0: 0.15}), ("to the end", {11: 0.15, 12: 0.0})):
+            with self.subTest(name):
+                self.transport.requests.clear()
+                self.transport.body = walking(walks)
+                self.transport.excluding = {1: (200, walking({11: 0.04, 12: 0.0}))}
+                self.assertEqual(self.post(route_payload()).json()["status"], "ready")
+                self.assertEqual(len(self.route_requests()[1]["exclude_locations"]), 1)
+
+    def test_a_retry_asks_for_the_same_alternatives(self):
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {1: (200, with_alternates(json.loads(DUBAI_ROUTE)["trip"]))}
+        body = self.post(route_payload(alternatives=2, surfaces=True)).json()
+        self.assertEqual(body["status"], "ready", body)
+        self.assertEqual(len(body["alternatives"]), 1)
+        self.assertIn("surfaces", body["route"])
+        first, second = self.route_requests()
+        self.assertEqual(first["alternates"], 2)
+        self.assertEqual(second, {**first, "exclude_locations": [DUBAI_MANEUVER_3_MIDDLE]})
+
+    def test_every_long_walk_is_asked_around_and_the_exclusions_add_up(self):
+        # Two long walks at first, another one on the route around them.
+        self.transport.body = walking({3: 0.15, 9: 0.2})
+        self.transport.excluding = {2: (200, walking({6: 0.3})), 3: (200, DUBAI_ROUTE)}
+        self.assertEqual(self.post(route_payload()).json()["status"], "ready")
+        requests = self.route_requests()
+        self.assertEqual([len(request.get("exclude_locations", ())) for request in requests], [0, 2, 3])
+        self.assertEqual(requests[1]["exclude_locations"][0], DUBAI_MANEUVER_3_MIDDLE)
+        self.assertEqual(requests[2]["exclude_locations"][:2], requests[1]["exclude_locations"])
+
+    def test_a_route_around_is_served_only_when_it_takes_little_longer(self):
+        # The route with the walk takes 600 s. One that rides around in up to
+        # five minutes more is the better bike route; a longer way round is
+        # not, a footbridge being the only sensible crossing for example.
+        self.transport.body = taking(600, walking({3: 0.193}))
+        for seconds, status in ((600 + MAXIMUM_RIDE_AROUND_SECONDS, "ready"),
+                                (600 + MAXIMUM_RIDE_AROUND_SECONDS + 1, "unavailable"),
+                                (540, "ready")):
+            with self.subTest(seconds=seconds):
+                self.transport.requests.clear()
+                self.transport.excluding = {1: (200, taking(seconds))}
+                with self.assertLogs("map_platform", level="INFO") as logs:
+                    body = self.post(route_payload()).json()
+                self.assertEqual(body["status"], status, body)
+                self.assertEqual(body["reason"], None if status == "ready" else "no_bicycle_route")
+                self.assertEqual(len(self.route_requests()), 2)
+                self.assertEqual("reason=too-slow" in "\n".join(logs.output), status == "unavailable")
+
+    def test_a_leg_no_route_rides_around_stays_unavailable(self):
+        self.transport.body = walking({3: 0.102})
+        # Valhalla has no route without the walk.
+        self.transport.excluding = {1: (400, NO_PATH)}
+        self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(len(self.route_requests()), 2)
+        # Every route around walks too far somewhere else: the service stops
+        # asking after its retries.
+        self.transport.requests.clear()
+        self.transport.excluding = {1: (200, walking({6: 0.3})), 2: (200, walking({9: 0.2}))}
+        self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(
+            [len(request.get("exclude_locations", ())) for request in self.route_requests()],
+            list(range(MAXIMUM_PUSH_RETRIES + 1)),
+        )
+        # Valhalla answers with the same walk again (a point on stairs
+        # excludes another way): asking once more would change nothing.
+        self.transport.requests.clear()
+        self.transport.excluding = {}
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(len(self.route_requests()), 2)
+        self.assertIn("retry around long pushes stopped reason=same-walk", "\n".join(logs.output))
+        # A route around that walks too far and already takes too long ends the asking.
+        self.transport.requests.clear()
+        self.transport.body = taking(600, walking({3: 0.102}))
+        self.transport.excluding = {1: (200, taking(901, walking({6: 0.3})))}
+        self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(len(self.route_requests()), 2)
+        # A route around too big to answer is no route around.
+        self.transport.requests.clear()
+        self.transport.excluding = {1: (400, valhalla_error(154))}
+        self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(len(self.route_requests()), 2)
+
+    def test_a_failed_retry_leaves_the_leg_without_a_bicycle_route(self):
+        # Today's answer for such a leg, not a service failure.
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {1: (500, b"{}")}
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            response = self.post(route_payload())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["reason"], "no_bicycle_route")
+        self.assertIn("retry around long pushes failed reason=routing-unavailable", "\n".join(logs.output))
+
+    def test_retries_share_one_time_budget(self):
+        # Every answer walks too far somewhere else, so the service would ask
+        # around twice.
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {1: (200, walking({6: 0.3})), 2: (200, walking({9: 0.2}))}
+
+        def timeouts():
+            return [request["timeout"] for request in self.transport.requests if request["url"].endswith("/route")]
+
+        # The deadline is set at 100 s. The first retry starts then, with the
+        # whole budget; the second starts at 103 s with what is left.
+        with patch("map_platform.bicycle_route_service.time") as clock:
+            clock.monotonic.side_effect = [100.0, 100.0, 103.0]
+            self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(timeouts(), [15.0, RIDE_AROUND_BUDGET_SECONDS, RIDE_AROUND_BUDGET_SECONDS - 3.0])
+        # With under a second left, the service stops asking.
+        self.transport.requests.clear()
+        with patch("map_platform.bicycle_route_service.time") as clock:
+            clock.monotonic.side_effect = [100.0, 100.0, 107.5]
+            with self.assertLogs("map_platform", level="INFO") as logs:
+                self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(timeouts(), [15.0, RIDE_AROUND_BUDGET_SECONDS])
+        self.assertIn("retry around long pushes stopped reason=budget", "\n".join(logs.output))
+
+    def test_a_retry_starts_from_the_form_that_fit(self):
+        # With alternatives the first answer is too big to read; without
+        # them it walks too far. The retry does not ask for them again.
+        self.transport.body_with_alternates = b" " * (3 * 1024 * 1024)
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {1: (200, DUBAI_ROUTE)}
+        body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["alternatives"]), ("ready", []))
+        self.assertEqual(
+            [(request.get("alternates"), len(request.get("exclude_locations", ()))) for request in self.route_requests()],
+            [(2, 0), (None, 0), (None, 1)],
+        )
+
+    def test_every_request_of_a_retry_counts_against_the_budget(self):
+        # The route around is too big to read with its alternatives, so the
+        # retry asks a second time without them.
+        self.transport.body = walking({3: 0.102})
+        self.transport.excluding = {(1, True): (200, b" " * (3 * 1024 * 1024)), (1, False): (200, DUBAI_ROUTE)}
+
+        def timeouts():
+            return [request["timeout"] for request in self.transport.requests if request["url"].endswith("/route")]
+
+        # The deadline is set at 100 s. The first request of the retry
+        # starts then; the second starts at 103 s and gets what is left.
+        with patch("map_platform.bicycle_route_service.time") as clock:
+            clock.monotonic.side_effect = chain([100.0, 100.0, 103.0], repeat(103.0))
+            body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["alternatives"]), ("ready", []))
+        self.assertEqual(timeouts(), [15.0, RIDE_AROUND_BUDGET_SECONDS, RIDE_AROUND_BUDGET_SECONDS - 3.0])
+        # With under a second left for the second request, the leg stays
+        # as it was.
+        self.transport.requests.clear()
+        with patch("map_platform.bicycle_route_service.time") as clock:
+            clock.monotonic.side_effect = [100.0, 100.0, 107.5]
+            body = self.post(route_payload(alternatives=2)).json()
+        self.assertEqual((body["status"], body["reason"]), ("unavailable", "no_bicycle_route"))
+        self.assertEqual(timeouts(), [15.0, RIDE_AROUND_BUDGET_SECONDS])
+
+    def test_a_route_around_has_to_keep_its_ends(self):
+        # With the rider's own way excluded, Valhalla could match the point
+        # to another way and answer for somewhere else. This answer is a
+        # fine bicycle route between two other points.
+        self.transport.body = walking({11: 0.15, 12: 0.0})
+        self.transport.excluding = {1: (200, oversized_trip())}
+        with self.assertLogs("map_platform", level="INFO") as logs:
+            body = self.post(route_payload()).json()
+        self.assertEqual((body["status"], body["reason"]), ("unavailable", "no_bicycle_route"))
+        self.assertEqual(len(self.route_requests()), 2)
+        self.assertIn("retry around long pushes refused reason=other-ends", "\n".join(logs.output))
+
+    def test_another_mode_is_not_asked_around(self):
+        trip = json.loads(walking({3: 0.102}))
+        trip["trip"]["legs"][0]["maneuvers"][6]["travel_mode"] = "auto"
+        self.transport.body = json.dumps(trip).encode()
+        self.transport.excluding = {1: (200, DUBAI_ROUTE)}
+        self.assertEqual(self.post(route_payload()).json()["reason"], "no_bicycle_route")
+        self.assertEqual(len(self.route_requests()), 1)
+
+    def test_a_long_walk_says_where_to_ask_around_it(self):
+        trip = json.loads(taking(600, walking({0: 0.15, 3: 0.15, 9: 0.2})))["trip"]
+        with self.assertRaises(LongPushError) as raised:
+            route_from_trip(trip, maximum_push_meters=100)
+        self.assertEqual(str(raised.exception), "non-bicycle-maneuver")
+        self.assertEqual(raised.exception.seconds, 600)
+        # The first and the last point of DUBAI_ROUTE's shape.
+        self.assertEqual(raised.exception.ends, ((25206617, 55269262), (25225649, 55262983)))
+        around = raised.exception.around
+        self.assertEqual(len(around), 3)
+        # Maneuver 0 runs from the first shape point to the fourth.
+        self.assertTrue(25.2065 < around[0][0] < 25.2067 and 55.2692 < around[0][1] < 55.2693, around)
+        self.assertEqual(around[1], (DUBAI_MANEUVER_3_MIDDLE["lat"], DUBAI_MANEUVER_3_MIDDLE["lon"]))
+        # Maneuver 9 runs along شارع الإبداع between shape points 81 and 117.
+        self.assertTrue(25.2180 < around[2][0] < 25.2235 and 55.2640 < around[2][1] < 55.2690, around)
+
     def test_detours_never_accept_push_stretches(self):
         trip = json.loads(DUBAI_ROUTE)
         trip["trip"]["legs"][0]["maneuvers"][3]["travel_mode"] = "pedestrian"
         trip["trip"]["legs"][0]["maneuvers"][3]["length"] = 0.02
         self.transport.body = json.dumps(trip).encode()
+        self.transport.excluding = {1: (200, DUBAI_ROUTE)}
         response = self.post(detour_payload(), path="/v1/bicycle-detours")
         self.assertEqual(response.json()["reason"], "no_bicycle_route")
+        self.assertEqual(len(self.route_requests()), 1)
 
     def test_answers_beyond_the_size_caps_are_terminal_request_too_long(self):
         limits = route_size_limits(150_000)
@@ -1143,8 +1412,11 @@ class StrictPushRouteTests(BicycleRouteAPITests):
         trip["trip"]["legs"][0]["maneuvers"][3]["travel_mode"] = "pedestrian"
         trip["trip"]["legs"][0]["maneuvers"][3]["length"] = 0.02
         self.transport.body = json.dumps(trip).encode()
+        self.transport.excluding = {1: (200, DUBAI_ROUTE)}
         response = self.post(route_payload())
         self.assertEqual(response.json()["reason"], "no_bicycle_route")
+        # With no walk allowed there is none to ask around.
+        self.assertEqual(len(self.route_requests()), 1)
 
 
 if __name__ == "__main__":
