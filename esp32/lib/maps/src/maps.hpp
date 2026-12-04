@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <math.h>
 #include <memory>
@@ -139,6 +140,23 @@ private:
     uint8_t maxZoom;
     uint8_t typeId; // Feature type: 0=unknown, 100+=buildings, 150+=nature
   };
+  struct MapPoints {
+    const Point16 *decoded = nullptr;
+    const uint8_t *encoded = nullptr;
+    size_t count = 0;
+    size_t size() const { return count; }
+    Point16 operator[](size_t index) const;
+  };
+  struct GeometryView {
+    BBox bbox;
+    MapPoints points;
+    uint16_t color;
+    uint8_t width;
+    uint8_t maxZoom;
+    uint8_t typeId;
+    const void *identity;
+  };
+  using MapFile = std::unique_ptr<char, decltype(&free)>;
   // Spatial grid constants for polygon culling optimization
   static const int GRID_BITS = 4;              // 16x16 grid
   static const int GRID_SIZE = 1 << GRID_BITS; // 16 cells per axis
@@ -152,10 +170,18 @@ private:
     double mercatorScale = 1.0;
     bool inView = false;
     uint8_t formatVersion = 1;
+    MapFile binaryFile{nullptr, &free};
+    std::vector<uint32_t, PsramAllocator<uint32_t>> polygonOffsets;
+    std::vector<uint32_t, PsramAllocator<uint32_t>> polylineOffsets;
     std::vector<Polyline, PsramAllocator<Polyline>> polylines;
     std::vector<Polygon, PsramAllocator<Polygon>> polygons;
+    size_t polygonCount() const;
+    size_t polylineCount() const;
+    GeometryView polygonAt(size_t index) const;
+    GeometryView polylineAt(size_t index) const;
+    GeometryView binaryGeometryAt(uint32_t offset, bool line) const;
     map_label_block::Block labelData;
-    map_building_block::Block buildingData;
+    map_building_block::PackedBlock buildingData;
     map_poi_block::Block poiData;
     map_contour_block::Block contourData;
 #if FIRMWARE_DIAGNOSTICS
@@ -417,7 +443,7 @@ private:
                    std::vector<Point16, PsramAllocator<Point16>> &points);
   BBox parseBbox(String str);
   MapBlock *readMapBlock(String fileName);
-  MapBlock *readMapBlockBinary(const char *buffer, size_t fileSize);
+  MapBlock *readMapBlockBinary(MapFile file, size_t fileSize);
   bool buildPolygonGrid(
       MapBlock *mblock); // Build spatial grid for polygon culling
   bool fillPolygon(const Polygon &p,

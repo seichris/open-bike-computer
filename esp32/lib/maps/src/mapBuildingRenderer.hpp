@@ -274,10 +274,10 @@ struct ScreenPoint {
   int32_t y = 0;
 };
 
-template <typename GroundPoints, typename ClippedPoints,
+template <typename Building, typename GroundPoints, typename ClippedPoints,
           typename ShouldStop = NeverStop>
 double projectedFootprintAreaPixels(
-    const map_building_block::Building &building, int32_t blockOffsetX,
+    const Building &building, int32_t blockOffsetX,
     int32_t blockOffsetY, const map_projection::Projection &projection,
     GroundPoints &ground, ClippedPoints &clipped,
     ShouldStop shouldStop = {}) {
@@ -396,8 +396,8 @@ bool restoreCourtyardUnderlay(const Points &points, uint16_t *canvas,
 
 // Emits walls first, then roof/courtyard rings. The callback returns false to
 // interrupt rendering, matching the firmware polygon-fill contract.
-template <typename DrawSurface, typename ShouldStop = NeverStop>
-bool renderSurfaces(const map_building_block::Building &building,
+template <typename Building, typename DrawSurface, typename ShouldStop = NeverStop>
+bool renderSurfaces(const Building &building,
                     int32_t blockOffsetX, int32_t blockOffsetY,
                     double blockMercatorScale,
                     const map_projection::Projection &projection,

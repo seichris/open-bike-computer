@@ -1457,7 +1457,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
 
     if (isBinary) {
       const uint32_t parseStartMs = MAPIO_TIME_MS();
-      blockOwner.reset(readMapBlockBinary(file, fileSize));
+      blockOwner.reset(readMapBlockBinary(std::move(fileOwner), fileSize));
       mblock = blockOwner.get();
 #if FIRMWARE_DIAGNOSTICS
       // Optional terrain rasters use separate bounded PSRAM allocations.
@@ -1511,8 +1511,8 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
                 (unsigned long)statMs, (unsigned long)readMs,
                 (unsigned long)parseGridMs,
                 (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
-                (unsigned)mblock->polygons.size(),
-                (unsigned)mblock->polylines.size());
+                (unsigned)mblock->polygonCount(),
+                (unsigned)mblock->polylineCount());
       fileOwner.reset();
       return blockOwner.release();
     }
@@ -1710,8 +1710,8 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
               (unsigned long)(gridStartMs - parseStartMs),
               (unsigned long)gridMs,
               (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
-              (unsigned)mblock->polygons.size(),
-              (unsigned)mblock->polylines.size());
+              (unsigned)mblock->polygonCount(),
+              (unsigned)mblock->polylineCount());
       // File descriptor was already closed via ::close(fd) after reading.
       fileOwner.reset();
       return blockOwner.release();
@@ -1725,13 +1725,56 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
   }
 }
 
-/**
- * @brief High performance binary map block reader
- * Supports both v1 (legacy) and v2 (with typeId) formats
- */
-Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize) {
+Point16 Maps::MapPoints::operator[](size_t index) const {
+  if (decoded != nullptr)
+    return decoded[index];
+  const uint8_t *point = encoded + index * 4U;
+  return {map_byte_order::readLeI16(point), map_byte_order::readLeI16(point + 2)};
+}
+
+size_t Maps::MapBlock::polygonCount() const {
+  return binaryFile ? polygonOffsets.size() : polygons.size();
+}
+
+size_t Maps::MapBlock::polylineCount() const {
+  return binaryFile ? polylineOffsets.size() : polylines.size();
+}
+
+Maps::GeometryView Maps::MapBlock::binaryGeometryAt(uint32_t offset,
+                                                    bool line) const {
+  const uint8_t *record = reinterpret_cast<const uint8_t *>(binaryFile.get()) + offset;
+  const uint8_t *style = record + 2U + line;
+  const bool hasTypeId = formatVersion >= 2;
+  const uint8_t *bounds = style + 1U + hasTypeId;
+  const auto width = static_cast<uint8_t>(line ? record[2] : 0U);
+  const auto typeId = static_cast<uint8_t>(hasTypeId ? style[1] : 0U);
+  return {BBox(Point32(map_byte_order::readLeI16(bounds),
+                       map_byte_order::readLeI16(bounds + 2)),
+               Point32(map_byte_order::readLeI16(bounds + 4),
+                       map_byte_order::readLeI16(bounds + 6))),
+          {nullptr, bounds + 10, map_byte_order::readLe16(bounds + 8)},
+          map_byte_order::readLe16(record), width, style[0], typeId, record};
+}
+
+Maps::GeometryView Maps::MapBlock::polygonAt(size_t index) const {
+  if (binaryFile)
+    return binaryGeometryAt(polygonOffsets[index], false);
+  const auto &polygon = polygons[index];
+  return {polygon.bbox, {polygon.points.data(), nullptr, polygon.points.size()},
+          polygon.color, 0, polygon.maxZoom, polygon.typeId, &polygon};
+}
+
+Maps::GeometryView Maps::MapBlock::polylineAt(size_t index) const {
+  if (binaryFile)
+    return binaryGeometryAt(polylineOffsets[index], true);
+  const auto &line = polylines[index];
+  return {line.bbox, {line.points.data(), nullptr, line.points.size()},
+          line.color, line.width, line.maxZoom, line.typeId, &line};
+}
+
+Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
   const uint32_t parseStartMs = MAPIO_TIME_MS();
-  const auto *bytes = reinterpret_cast<const uint8_t *>(file);
+  const auto *bytes = reinterpret_cast<const uint8_t *>(file.get());
   bool validationInterrupted = false;
   const auto block = map_block_format::ValidatedBlock::parse(
       bytes, fileSize, shouldCancelMapRenderWork, &validationInterrupted);
@@ -1746,168 +1789,92 @@ Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize) {
   try {
     blockOwner.reset(new MapBlock());
     MapBlock *mblock = blockOwner.get();
-    size_t offset = 0;
-
+    mblock->binaryFile = std::move(file);
     const uint8_t version = block->version();
-    bool hasTypeId = (version >= 2);
     mblock->formatVersion = version;
-    ESP_LOGI(TAG, "Map file version: %d (typeId: %s)", version,
-             hasTypeId ? "yes" : "no");
-    offset += 4;
-
-  // Polygons
-  uint16_t polyCount = map_byte_order::readLe16(bytes + offset);
-  offset += 2;
-  mblock->polygons.reserve(polyCount);
-
-  for (int i = 0; i < polyCount; i++) {
-    if ((i & 0x1F) == 0 && shouldCancelMapRenderWork()) {
+    size_t offset = 4;
+    // Keep the validated geometry in its file buffer. Record offsets give
+    // labels and the spatial grid random access without copying coordinates.
+    const auto indexGeometry = [&](auto &offsets, size_t fixedBytes) {
+      const uint16_t count = map_byte_order::readLe16(bytes + offset);
+      offset += 2;
+      offsets.reserve(count);
+      for (uint16_t index = 0; index < count; ++index) {
+        if ((index & 31U) == 0 && shouldCancelMapRenderWork())
+          return false;
+        offsets.push_back(static_cast<uint32_t>(offset));
+        offset += fixedBytes;
+        const uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
+        offset += 2U + 4U * pointCount;
+      }
+      return true;
+    };
+    const size_t polygonHeaderBytes = version >= 2 ? 12U : 11U;
+    if (!indexGeometry(mblock->polygonOffsets, polygonHeaderBytes) ||
+        !indexGeometry(mblock->polylineOffsets, polygonHeaderBytes + 1U)) {
       Maps::isMapFound = false;
-      blockOwner.reset();
       return new MapBlock();
     }
-    Polygon poly;
-    poly.color = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    poly.maxZoom = bytes[offset];
-    offset += 1;
+    const uint16_t lineCount = block->polylineCount();
 
-    // V2: Read typeId after maxZoom
-    if (hasTypeId) {
-      poly.typeId = bytes[offset];
-      offset += 1;
-    } else {
-      poly.typeId = 0; // Unknown for legacy maps
+    if (version >= 3) {
+      std::string labelError;
+      if (!map_label_block::decode(*block, lineCount, mblock->labelData, &labelError)) {
+        ESP_LOGE(TAG, "Could not decode FMB v3 labels: %s", labelError.c_str());
+        Maps::isMapFound = false;
+        return new MapBlock();
+      }
     }
-
-    poly.bbox.min.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    poly.bbox.min.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    poly.bbox.max.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    poly.bbox.max.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-
-    uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    poly.points.resize(pointCount);
-    memcpy(poly.points.data(), bytes + offset, pointCount * 4);
-    offset += pointCount * 4;
-    mblock->polygons.push_back(poly);
-  }
-
-  // Polylines
-  uint16_t lineCount = map_byte_order::readLe16(bytes + offset);
-  offset += 2;
-  mblock->polylines.reserve(lineCount);
-
-  for (int i = 0; i < lineCount; i++) {
-    if ((i & 0x1F) == 0 && shouldCancelMapRenderWork()) {
+    if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
+                                                   shouldCancelMapRenderWork)) {
       Maps::isMapFound = false;
-      blockOwner.reset();
       return new MapBlock();
     }
-    Polyline line;
-    line.color = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    line.width = bytes[offset];
-    offset += 1;
-    line.maxZoom = bytes[offset];
-    offset += 1;
-
-    // V2: Read typeId after maxZoom
-    if (hasTypeId) {
-      line.typeId = bytes[offset];
-      offset += 1;
-    } else {
-      line.typeId = 0; // Unknown for legacy maps
-    }
-
-    line.bbox.min.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    line.bbox.min.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    line.bbox.max.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    line.bbox.max.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-
-    uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    line.points.resize(pointCount);
-    memcpy(line.points.data(), bytes + offset, pointCount * 4);
-    offset += pointCount * 4;
-    mblock->polylines.push_back(line);
-  }
-
-  if (version >= 3) {
-    std::string labelError;
-    if (!map_label_block::decode(*block, lineCount, mblock->labelData, &labelError)) {
-      ESP_LOGE(TAG, "Could not decode FMB v3 labels: %s", labelError.c_str());
+    if (version >= 4 &&
+        !mblock->buildingData.index(*block, shouldCancelMapRenderWork)) {
       Maps::isMapFound = false;
-      blockOwner.reset();
       return new MapBlock();
     }
-  }
-  if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
-                                                 shouldCancelMapRenderWork)) {
-    Maps::isMapFound = false;
-    blockOwner.reset();
-    return new MapBlock();
-  }
-  if (version >= 4) {
-    std::string buildingError;
-    if (!map_building_block::decode(*block, mblock->buildingData, &buildingError)) {
-      ESP_LOGE(TAG, "Could not decode FMB v4 buildings: %s",
-               buildingError.c_str());
-      Maps::isMapFound = false;
-      blockOwner.reset();
-      return new MapBlock();
+    if (version >= 6) {
+      std::string poiError;
+      if (!map_poi_block::decode(*block, mblock->poiData, &poiError)) {
+        ESP_LOGE(TAG, "Could not decode FMB v6 POIs: %s", poiError.c_str());
+        Maps::isMapFound = false;
+        return new MapBlock();
+      }
     }
-  }
-  if (version >= 6) {
-    std::string poiError;
-    if (!map_poi_block::decode(*block, mblock->poiData, &poiError)) {
-      ESP_LOGE(TAG, "Could not decode FMB v6 POIs: %s", poiError.c_str());
-      Maps::isMapFound = false;
-      blockOwner.reset();
-      return new MapBlock();
-    }
-  }
 
-  // Build spatial grid for polygon culling optimization
-  const uint32_t gridStartMs = MAPIO_TIME_MS();
-  if (!buildPolygonGrid(mblock)) {
-    if (shouldCancelMapRenderWork()) {
-      Maps::isMapFound = false;
-      blockOwner.reset();
-      return new MapBlock();
+    // Build spatial grid for polygon culling optimization
+    const uint32_t gridStartMs = MAPIO_TIME_MS();
+    if (!buildPolygonGrid(mblock)) {
+      if (shouldCancelMapRenderWork()) {
+        Maps::isMapFound = false;
+        return new MapBlock();
+      }
+      ESP_LOGE(TAG, "Could not allocate bounded polygon grid");
+      throw std::bad_alloc();
     }
-    ESP_LOGE(TAG, "Could not allocate bounded polygon grid");
-    throw std::bad_alloc();
-  }
-  Maps::isMapFound = true;
-  const uint32_t gridMs = MAPIO_TIME_MS() - gridStartMs;
-  MAPIO_LOG("MAPIO: vector-parse format=binary size=%u version=%u "
-            "polygons=%u lines=%u buildingRecords=%u buildingRings=%u "
-            "buildingPoints=%u poiRecords=%u heightExplicit=%u heightLevels=%u "
-            "heightInherited=%u heightLocalMedian=%u heightClassDefault=%u "
-            "parseMs=%lu gridMs=%lu totalMs=%lu\n",
-            (unsigned)fileSize, version, (unsigned)mblock->polygons.size(),
-            (unsigned)mblock->polylines.size(),
-            (unsigned)mblock->buildingData.stats.records,
-            (unsigned)mblock->buildingData.stats.rings,
-            (unsigned)mblock->buildingData.stats.points,
-            (unsigned)mblock->poiData.stats.records,
-            (unsigned)mblock->buildingData.stats.provenance[0],
-            (unsigned)mblock->buildingData.stats.provenance[1],
-            (unsigned)mblock->buildingData.stats.provenance[2],
-            (unsigned)mblock->buildingData.stats.provenance[3],
-            (unsigned)mblock->buildingData.stats.provenance[4],
-            (unsigned long)(gridStartMs - parseStartMs),
-            (unsigned long)gridMs,
-            (unsigned long)(MAPIO_TIME_MS() - parseStartMs));
+    Maps::isMapFound = true;
+    const uint32_t gridMs = MAPIO_TIME_MS() - gridStartMs;
+    MAPIO_LOG("MAPIO: vector-parse format=binary size=%u version=%u "
+              "polygons=%u lines=%u buildingRecords=%u buildingRings=%u "
+              "buildingPoints=%u poiRecords=%u heightExplicit=%u heightLevels=%u "
+              "heightInherited=%u heightLocalMedian=%u heightClassDefault=%u "
+              "parseMs=%lu gridMs=%lu totalMs=%lu\n",
+              (unsigned)fileSize, version, (unsigned)mblock->polygonCount(),
+              (unsigned)mblock->polylineCount(),
+              (unsigned)mblock->buildingData.stats.records,
+              (unsigned)mblock->buildingData.stats.rings,
+              (unsigned)mblock->buildingData.stats.points,
+              (unsigned)mblock->poiData.stats.records,
+              (unsigned)mblock->buildingData.stats.provenance[0],
+              (unsigned)mblock->buildingData.stats.provenance[1],
+              (unsigned)mblock->buildingData.stats.provenance[2],
+              (unsigned)mblock->buildingData.stats.provenance[3],
+              (unsigned)mblock->buildingData.stats.provenance[4],
+              (unsigned long)(gridStartMs - parseStartMs),
+              (unsigned long)gridMs,
+              (unsigned long)(MAPIO_TIME_MS() - parseStartMs));
     return blockOwner.release();
   } catch (const std::bad_alloc &) {
     ESP_LOGE(TAG, "PSRAM exhausted while decoding binary map block");
@@ -1932,12 +1899,12 @@ bool Maps::buildPolygonGrid(MapBlock *mblock) {
     mblock->polygonGrid.resize(GRID_SIZE * GRID_SIZE);
 
     size_t totalEntries = 0;
-    for (uint16_t i = 0; i < mblock->polygons.size(); i++) {
+    for (uint16_t i = 0; i < mblock->polygonCount(); i++) {
       if ((i & 0x1F) == 0 && shouldCancelMapRenderWork()) {
         mblock->polygonGrid.clear();
         return false;
       }
-      const auto &poly = mblock->polygons[i];
+      const auto &poly = mblock->polygonAt(i);
 
       // Calculate which grid cells this polygon's bounding box overlaps.
       // CELL_SHIFT converts block coords (0-4095) to a cell index (0-15).
@@ -1969,9 +1936,9 @@ bool Maps::buildPolygonGrid(MapBlock *mblock) {
 
     log_d(
         "Built polygon grid: %d polygons -> %d cell entries (%.1fx expansion)",
-        mblock->polygons.size(), totalEntries,
-        mblock->polygons.size() > 0
-            ? (float)totalEntries / mblock->polygons.size()
+        mblock->polygonCount(), totalEntries,
+        mblock->polygonCount() > 0
+            ? (float)totalEntries / mblock->polygonCount()
             : 0.0f);
     return true;
   } catch (const std::bad_alloc &) {
@@ -2391,7 +2358,8 @@ bool Maps::drawContourLabels(
   size_t segments = 0;
   for (const auto *block : memCache.blocks)
     if (block && block->inView)
-      for (const auto &road : block->polylines) {
+      for (size_t lineIndex = 0; lineIndex < block->polylineCount(); ++lineIndex) {
+        const auto road = block->polylineAt(lineIndex);
         if (zoom > road.maxZoom)
           continue;
         for (size_t i = 1; i < road.points.size(); ++i) {
@@ -2688,9 +2656,9 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
         const auto &label = block->labelData.labels[labelIndex];
         if (label.rank != rankBucket || zoom < label.minZoom ||
             zoom > label.maxZoom ||
-            label.polylineIndex >= block->polylines.size())
+            label.polylineIndex >= block->polylineCount())
           continue;
-        const Polyline &road = block->polylines[label.polylineIndex];
+        const auto road = block->polylineAt(label.polylineIndex);
         if (!isLineVisible(road.typeId, road.color, road.width, style))
           continue;
 
@@ -2753,7 +2721,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                 return false;
               if (block->terrain.empty())
                 continue;
-              segment = terrain->label(block->terrain.front(), &road, a, b,
+              segment = terrain->label(block->terrain.front(), road.identity, a, b,
                                        measuredWidth, style.labelOrientation == 0);
             } else
 #endif
@@ -3059,7 +3027,8 @@ bool Maps::drawTerrainLines(ViewPort &viewPort, MemCache &memCache,
     style.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(
         style.visibilityMask, block->formatVersion);
     const BBox local = viewPort.bbox - block->offset;
-    for (const auto &road : block->polylines) {
+    for (size_t lineIndex = 0; lineIndex < block->polylineCount(); ++lineIndex) {
+      const auto road = block->polylineAt(lineIndex);
       if (shouldCancelMapRenderWork())
         return false;
       const auto kind = road.typeId
@@ -3079,7 +3048,7 @@ bool Maps::drawTerrainLines(ViewPort &viewPort, MemCache &memCache,
                              ? style.streetLineWidth
                              : road.width;
       if (!draw(bi, road.points, 0, road.points.size(), color, width,
-                names ? &road : nullptr))
+                names ? road.identity : nullptr))
         return false;
     }
   }
@@ -3394,7 +3363,7 @@ bool Maps::readVectorMap(
               static_cast<double>(point.y) + block->offset.y};
     };
 
-    const size_t polygonCount = block->polygons.size();
+    const size_t polygonCount = block->polygonCount();
     std::vector<uint8_t, PsramAllocator<uint8_t>> visited(polygonCount, 0);
     const int minCellX =
         std::max(0, static_cast<int>(localViewport.min.x >> CELL_SHIFT));
@@ -3414,7 +3383,7 @@ bool Maps::readVectorMap(
       visited[polygonIndex] = true;
       if ((polygonChecks++ & 0x0fU) == 0 && shouldCancelMapRenderWork())
         return false;
-      const Polygon &polygon = block->polygons[polygonIndex];
+      const auto polygon = block->polygonAt(polygonIndex);
       if (zoom > polygon.maxZoom || !polygon.bbox.intersects(localViewport) ||
           !isPolygonVisible(polygon.typeId, polygon.color, blockStyle)) {
         return true;
@@ -3599,7 +3568,8 @@ bool Maps::readVectorMap(
       const auto worldPoint = [&](Point16 point) -> map_transform::WorldPoint {
         return {double(point.x) + block->offset.x, double(point.y) + block->offset.y};
       };
-      for (const Polyline &line : block->polylines) {
+      for (size_t lineIndex = 0; lineIndex < block->polylineCount(); ++lineIndex) {
+        const auto line = block->polylineAt(lineIndex);
         if (shouldCancelMapRenderWork())
           return false;
         if (zoom > line.maxZoom || line.points.size() < 2 ||
@@ -3732,7 +3702,6 @@ bool Maps::readVectorMap(
 
   struct BuildingItem {
     MapBlock *block = nullptr;
-    const map_building_block::Building *building = nullptr;
     uint16_t recordIndex = 0;
     double painterDepth = 0.0;
     bool extruded = false;
@@ -3844,11 +3813,11 @@ bool Maps::readVectorMap(
           continue;
         const BBox localViewport = viewPort.bbox - block->offset;
         for (size_t recordIndex = 0;
-             recordIndex < block->buildingData.buildings.size();
+             recordIndex < block->buildingData.size();
              ++recordIndex) {
           if ((recordIndex & 0x1fU) == 0 && shouldCancelMapRenderWork())
             return false;
-          const auto &building = block->buildingData.buildings[recordIndex];
+          const auto &building = block->buildingData[recordIndex];
           const BBox bounds(Point32(building.minX, building.minY),
                             Point32(building.maxX, building.maxY));
           if (!bounds.intersects(localViewport))
@@ -3949,11 +3918,11 @@ bool Maps::readVectorMap(
         }
         if (block == nullptr ||
             candidate.key.recordIndex >=
-                block->buildingData.buildings.size()) {
+                block->buildingData.size()) {
           continue;
         }
         const auto &building =
-            block->buildingData.buildings[candidate.key.recordIndex];
+            block->buildingData[candidate.key.recordIndex];
         bool rendered = false;
         bool drewFootprint = false;
         try {
@@ -4045,11 +4014,11 @@ bool Maps::readVectorMap(
           continue;
         const BBox localViewport = viewPort.bbox - block->offset;
         for (size_t recordIndex = 0;
-             recordIndex < block->buildingData.buildings.size();
+             recordIndex < block->buildingData.size();
              ++recordIndex) {
           if ((recordIndex & 0x1fU) == 0 && shouldCancelMapRenderWork())
             return false;
-          const auto &building = block->buildingData.buildings[recordIndex];
+          const auto &building = block->buildingData[recordIndex];
           const bool mayExtrude =
               extrusionRequested && map_building_renderer::usesExtrusion(
                                         true, building.flags);
@@ -4166,10 +4135,10 @@ bool Maps::readVectorMap(
         }
         if (candidateBlock == nullptr ||
             candidate.key.recordIndex >=
-                candidateBlock->buildingData.buildings.size()) {
+                candidateBlock->buildingData.size()) {
           continue;
         }
-        const auto &building = candidateBlock->buildingData.buildings[
+        const auto &building = candidateBlock->buildingData[
             candidate.key.recordIndex];
         const double projectedArea =
             map_building_renderer::projectedFootprintAreaPixels(
@@ -4265,17 +4234,17 @@ bool Maps::readVectorMap(
         }
         if (selectedBlock == nullptr ||
             candidate.key.recordIndex >=
-                selectedBlock->buildingData.buildings.size()) {
+                selectedBlock->buildingData.size()) {
           continue;
         }
-        const auto &building = selectedBlock->buildingData.buildings[
+        const auto &building = selectedBlock->buildingData[
             candidate.key.recordIndex];
         const map_transform::WorldPoint center{
             static_cast<double>(selectedBlock->offset.x) +
                 (building.minX + building.maxX) * 0.5,
             static_cast<double>(selectedBlock->offset.y) +
                 (building.minY + building.maxY) * 0.5};
-        items.push_back({selectedBlock, &building,
+        items.push_back({selectedBlock,
                          static_cast<uint16_t>(candidate.key.recordIndex),
                          projection.groundForWorld(center).forward,
                          admission[candidateIndex] == 2U});
@@ -4321,17 +4290,19 @@ bool Maps::readVectorMap(
         if (shouldCancelMapRenderWork() || !paintCanopies(item.painterDepth))
           return false;
 
+        const auto building = item.block->buildingData[item.recordIndex];
         size_t projectedCourtyardPixels = 0;
         const double roofHeight = item.extruded
-                                      ? item.building->heightDm / 10.0
+                                      ? building.heightDm / 10.0
                                       : 0.0;
         bool courtyardFits = true;
-        for (const auto &ring : item.building->rings) {
+        for (const auto &ring : building.rings) {
           if (!ring.hole)
             continue;
           holeGround.clear();
           holeGround.reserve(ring.points.size());
-          for (const auto &point : ring.points) {
+          for (size_t pointIndex = 0; pointIndex < ring.points.size(); ++pointIndex) {
+            const auto point = ring.points[pointIndex];
             holeGround.push_back(projection.groundForWorld(
                 {static_cast<double>(item.block->offset.x + point.x),
                  static_cast<double>(item.block->offset.y + point.y)}));
@@ -4377,10 +4348,10 @@ bool Maps::readVectorMap(
         std::vector<CourtyardSnapshot, PsramAllocator<CourtyardSnapshot>>
             courtyardSnapshots;
         if (preserveCourtyards)
-          courtyardSnapshots.reserve(item.building->rings.size());
+          courtyardSnapshots.reserve(building.rings.size());
         size_t restoreIndex = 0;
         const bool rendered = map_building_renderer::renderSurfaces(
-            *item.building, item.block->offset.x, item.block->offset.y,
+            building, item.block->offset.x, item.block->offset.y,
             item.block->mercatorScale, projection, item.extruded,
             [&](map_building_renderer::Surface kind,
                 const auto &points) -> bool {
