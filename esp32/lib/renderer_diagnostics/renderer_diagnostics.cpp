@@ -530,12 +530,15 @@ std::string toJson(const Snapshot &value) {
     appendTiming(body, value.poiDraw);
     body << ",\"poiTotal\":";
     appendTiming(body, value.poiTotal);
-    body << "},\"drawStages\":{\"groundMs\":" << value.drawStages.groundMs
-       << ",\"roadsMs\":" << value.drawStages.roadsMs
-       << ",\"canopySetupMs\":" << value.drawStages.canopySetupMs
-       << ",\"buildingsAndCanopiesMs\":" << value.drawStages.buildingsAndCanopiesMs
-       << ",\"annotationsMs\":" << value.drawStages.annotationsMs
-       << "},\"buildings\":{\"candidates\":" << value.buildings.candidates
+    body << "}";
+    if (value.drawStages.measured) {
+      body << ",\"drawStages\":{\"groundMs\":" << value.drawStages.groundMs
+           << ",\"roadsMs\":" << value.drawStages.roadsMs
+           << ",\"canopySetupMs\":" << value.drawStages.canopySetupMs
+           << ",\"buildingsAndCanopiesMs\":" << value.drawStages.buildingsAndCanopiesMs
+           << ",\"annotationsMs\":" << value.drawStages.annotationsMs << "}";
+    }
+    body << ",\"buildings\":{\"candidates\":" << value.buildings.candidates
        << ",\"selected\":" << value.buildings.selected
        << ",\"extruded\":" << value.buildings.extruded
        << ",\"flat\":" << value.buildings.flat

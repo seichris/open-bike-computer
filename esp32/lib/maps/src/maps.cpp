@@ -161,9 +161,6 @@ bool mapFilesAvailable() { return storage.mapStorageAvailable(); }
 bool shouldCancelMapRenderWork() {
   if (onMapRenderWorkerTask()) {
     const uint32_t nowUs = micros();
-    runtime_watchdog_diagnostics::heartbeat(
-        runtime_watchdog_diagnostics::Role::MapRender,
-        gMapRenderActiveSequence.load(std::memory_order_relaxed));
     if (gMapRenderLastCheckpointUs != 0) {
       const uint32_t elapsedUs = nowUs - gMapRenderLastCheckpointUs;
       gMapRenderSliceCount.fetch_add(1, std::memory_order_relaxed);
@@ -180,6 +177,12 @@ bool shouldCancelMapRenderWork() {
       if (gMapRenderLastIdleReleaseUs == 0 ||
           static_cast<uint32_t>(nowUs - gMapRenderLastIdleReleaseUs) >=
               kMapRenderIdleReleaseIntervalUs) {
+        // Phase transitions are recorded separately and the retained slot
+        // only refreshes progress once a second. Avoid validating that slot
+        // at every vertex. Cancellation still checks each checkpoint.
+        runtime_watchdog_diagnostics::heartbeat(
+            runtime_watchdog_diagnostics::Role::MapRender,
+            gMapRenderActiveSequence.load(std::memory_order_relaxed));
         vTaskDelay(pdMS_TO_TICKS(1));
         gMapRenderLastIdleReleaseUs = micros();
       }
@@ -4785,7 +4788,8 @@ bool Maps::readVectorMap(
     diagnostics->drawStages = {
         roadsStart - drawProfileStart, canopySetupStart - roadsStart,
         buildingStageStart - canopySetupStart,
-        annotationStart - buildingStageStart, stageTime() - annotationStart};
+        annotationStart - buildingStageStart, stageTime() - annotationStart,
+        true};
   }
 
   MAPIO_LOG("MAPIO: raw-map ok=1 mode=%s clipped=%lu rejected=%lu "

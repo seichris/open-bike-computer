@@ -215,6 +215,7 @@ struct DrawStageSample {
   uint32_t canopySetupMs = 0;
   uint32_t buildingsAndCanopiesMs = 0;
   uint32_t annotationsMs = 0;
+  bool measured = false;
 };
 
 struct RenderSample {
