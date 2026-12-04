@@ -216,6 +216,12 @@ struct DrawStageSample {
   uint32_t buildingsAndCanopiesMs = 0;
   uint32_t annotationsMs = 0;
   bool measured = false;
+  struct BuildingSurfaces {
+    uint32_t projectionUs = 0;
+    uint32_t polygonFillUs = 0;
+    uint32_t windowDrawUs = 0;
+    bool measured = false;
+  } buildingSurfaces{};
 };
 
 struct RenderSample {

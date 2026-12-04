@@ -537,6 +537,12 @@ std::string toJson(const Snapshot &value) {
            << ",\"canopySetupMs\":" << value.drawStages.canopySetupMs
            << ",\"buildingsAndCanopiesMs\":" << value.drawStages.buildingsAndCanopiesMs
            << ",\"annotationsMs\":" << value.drawStages.annotationsMs << "}";
+      const auto &surfaces = value.drawStages.buildingSurfaces;
+      if (surfaces.measured) {
+        body << ",\"buildingSurfaces\":{\"projectionUs\":" << surfaces.projectionUs
+             << ",\"polygonFillUs\":" << surfaces.polygonFillUs
+             << ",\"windowDrawUs\":" << surfaces.windowDrawUs << "}";
+      }
     }
     body << ",\"buildings\":{\"candidates\":" << value.buildings.candidates
        << ",\"selected\":" << value.buildings.selected

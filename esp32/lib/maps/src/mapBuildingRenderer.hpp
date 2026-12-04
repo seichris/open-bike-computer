@@ -335,6 +335,17 @@ struct SurfaceStats {
   size_t suppressedWallFaces = 0;
 };
 
+struct SurfaceWorkspace {
+  struct Vertex {
+    double x;
+    double baseY;
+    double topY;
+    bool valid;
+  };
+
+  MapBuildingVector<Vertex> vertices;
+};
+
 // Restore the pixels under a projected courtyard after the outer roof has
 // been filled. The snapshot is captured after wall drawing but before roofs,
 // so land use, roads, farther buildings, and courtyard walls remain visible
@@ -403,7 +414,8 @@ bool renderSurfaces(const Building &building,
                     const map_projection::Projection &projection,
                     bool extrusionRequested, DrawSurface &&drawSurface,
                     SurfaceStats *stats = nullptr,
-                    ShouldStop shouldStop = {}) {
+                    ShouldStop shouldStop = {},
+                    SurfaceWorkspace *workspace = nullptr) {
   const bool extrude = usesExtrusion(extrusionRequested, building.flags);
   const double minimumHeight =
       extrude ? building.minimumHeightDm / 10.0 : 0.0;
@@ -412,7 +424,48 @@ bool renderSurfaces(const Building &building,
   MapBuildingVector<map_projection::GroundPoint> ground;
   MapBuildingVector<map_projection::GroundPoint> clipped;
 
+  SurfaceWorkspace localWorkspace;
+  auto &vertices = (workspace != nullptr ? *workspace : localWorkspace).vertices;
+  vertices.clear();
+  const auto groundForPoint = [&](const auto &point) {
+    return projection.groundForWorld(
+        {static_cast<double>(blockOffsetX + point.x),
+         static_cast<double>(blockOffsetY + point.y)});
+  };
+  const auto projectVertex = [&](map_projection::GroundPoint point) {
+    const auto projected = projection.projectGround(point);
+    const auto base = projection.elevateProjectedPoint(
+        projected, minimumHeight, blockMercatorScale);
+    const auto top = projection.elevateProjectedPoint(
+        projected, height, blockMercatorScale);
+    return SurfaceWorkspace::Vertex{projected.x, base.y, top.y, projected.valid};
+  };
+
   if (extrude) {
+    size_t vertexCount = 0;
+    for (const auto &ring : building.rings) {
+      if (shouldStop())
+        return false;
+      vertexCount += ring.points.size();
+    }
+    if (vertexCount <= kMaximumRenderedBuildingPointsPerRecord) {
+      try {
+        vertices.reserve(vertexCount);
+      } catch (const std::bad_alloc &) {
+        // Recompute the vertices if the optional scratch buffer cannot grow.
+      }
+      if (vertices.capacity() >= vertexCount) {
+        for (const auto &ring : building.rings) {
+          for (size_t index = 0; index < ring.points.size(); ++index) {
+            if ((index & 0x1FU) == 0 && shouldStop())
+              return false;
+            vertices.push_back(projectVertex(groundForPoint(ring.points[index])));
+          }
+        }
+      }
+    }
+
+    size_t ringStart = 0;
     for (const auto &ring : building.rings) {
       for (size_t index = 0; index < ring.points.size(); ++index) {
         if ((index & 0x1FU) == 0 && shouldStop())
@@ -424,73 +477,77 @@ bool renderSurfaces(const Building &building,
             ++stats->suppressedWallFaces;
           continue;
         }
-        const auto &start = ring.points[index];
-        const auto &end = ring.points[(index + 1U) % ring.points.size()];
-        auto startGround = projection.groundForWorld(
-            {static_cast<double>(blockOffsetX + start.x),
-             static_cast<double>(blockOffsetY + start.y)});
-        auto endGround = projection.groundForWorld(
-            {static_cast<double>(blockOffsetX + end.x),
-             static_cast<double>(blockOffsetY + end.y)});
-        if (!projection.clipSegmentToNearPlane(startGround, endGround)) {
-          if (stats != nullptr)
-            ++stats->suppressedWallFaces;
-          continue;
+        const size_t next = (index + 1U) % ring.points.size();
+        SurfaceWorkspace::Vertex start{}, end{};
+        if (!vertices.empty()) {
+          start = vertices[ringStart + index];
+          end = vertices[ringStart + next];
         }
-        const auto startProjected = projection.projectGround(startGround);
-        const auto endProjected = projection.projectGround(endGround);
-        const auto startBase = projection.elevateProjectedPoint(
-            startProjected, minimumHeight, blockMercatorScale);
-        const auto endBase = projection.elevateProjectedPoint(
-            endProjected, minimumHeight, blockMercatorScale);
-        const auto endTop = projection.elevateProjectedPoint(
-            endProjected, height, blockMercatorScale);
-        const auto startTop = projection.elevateProjectedPoint(
-            startProjected, height, blockMercatorScale);
-        if (!startBase.valid || !endBase.valid || !endTop.valid ||
-            !startTop.valid) {
+        if (!start.valid || !end.valid) {
+          auto startGround = groundForPoint(ring.points[index]);
+          auto endGround = groundForPoint(ring.points[next]);
+          if (projection.clipSegmentToNearPlane(startGround, endGround)) {
+            start = projectVertex(startGround);
+            end = projectVertex(endGround);
+          }
+        }
+        if (!start.valid || !end.valid) {
           if (stats != nullptr)
             ++stats->suppressedWallFaces;
           continue;
         }
         screenRing = {
-            {map_transform::quantizePixel(startBase.x),
-             map_transform::quantizePixel(startBase.y)},
-            {map_transform::quantizePixel(endBase.x),
-             map_transform::quantizePixel(endBase.y)},
-            {map_transform::quantizePixel(endTop.x),
-             map_transform::quantizePixel(endTop.y)},
-            {map_transform::quantizePixel(startTop.x),
-             map_transform::quantizePixel(startTop.y)},
+            {map_transform::quantizePixel(start.x),
+             map_transform::quantizePixel(start.baseY)},
+            {map_transform::quantizePixel(end.x),
+             map_transform::quantizePixel(end.baseY)},
+            {map_transform::quantizePixel(end.x),
+             map_transform::quantizePixel(end.topY)},
+            {map_transform::quantizePixel(start.x),
+             map_transform::quantizePixel(start.topY)},
         };
         if (!drawSurface(
-                wallSurfaceForEdge(endBase.x - startBase.x,
-                                   endBase.y - startBase.y),
+                wallSurfaceForEdge(end.x - start.x, end.baseY - start.baseY),
                 screenRing))
           return false;
         if (stats != nullptr)
           ++stats->generatedWallFaces;
       }
+      ringStart += ring.points.size();
     }
   }
 
-  const auto emitRoofRing = [&](const auto &ring, Surface surface) {
+  const auto emitRoofRing = [&](const auto &ring, size_t ringStart,
+                                Surface surface) {
+    screenRing.clear();
+    if (!vertices.empty()) {
+      const auto first = vertices.begin() + ringStart;
+      const auto last = first + ring.points.size();
+      if (std::all_of(first, last, [](const auto &point) { return point.valid; })) {
+        for (auto point = first; point != last; ++point) {
+          if (((point - first) & 0x1F) == 0 && shouldStop())
+            return false;
+          screenRing.push_back({map_transform::quantizePixel(point->x),
+                                map_transform::quantizePixel(point->topY)});
+        }
+        return drawSurface(surface, screenRing);
+      }
+    }
+
+    // Only the original vertices are cached. A ring crossing the near plane
+    // still uses polygon clipping to emit the same intersection vertices.
     ground.clear();
     ground.reserve(ring.points.size());
     for (size_t index = 0; index < ring.points.size(); ++index) {
       if ((index & 0x1FU) == 0 && shouldStop())
         return false;
-      const auto &point = ring.points[index];
-      ground.push_back(projection.groundForWorld(
-          {static_cast<double>(blockOffsetX + point.x),
-           static_cast<double>(blockOffsetY + point.y)}));
+      ground.push_back(groundForPoint(ring.points[index]));
     }
     const auto *roof = &ground;
     if (projection.isBirdsEye()) {
       map_projection::clipPolygonToNearPlane(projection, ground, clipped);
       roof = &clipped;
     }
-    screenRing.clear();
     for (const auto &point : *roof) {
       const auto projected = projection.projectElevatedGround(
           point, height, blockMercatorScale);
@@ -501,19 +558,23 @@ bool renderSurfaces(const Building &building,
     return drawSurface(surface, screenRing);
   };
   // Let the compositor preserve real underlay pixels before the outer roof is
-  // drawn. Hole rings are projected again for restoration after the roof.
+  // drawn. Restore the holes after painting the outer roof.
+  size_t ringStart = 0;
   for (const auto &ring : building.rings) {
     if (shouldStop())
       return false;
-    if (ring.hole && !emitRoofRing(ring, Surface::CourtyardCapture))
+    if (ring.hole && !emitRoofRing(ring, ringStart, Surface::CourtyardCapture))
       return false;
+    ringStart += ring.points.size();
   }
+  ringStart = 0;
   for (const auto &ring : building.rings) {
     if (shouldStop())
       return false;
-    if (!emitRoofRing(ring,
+    if (!emitRoofRing(ring, ringStart,
                       ring.hole ? Surface::Courtyard : Surface::Roof))
       return false;
+    ringStart += ring.points.size();
   }
   return true;
 }

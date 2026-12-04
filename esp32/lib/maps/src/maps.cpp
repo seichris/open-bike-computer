@@ -3735,6 +3735,7 @@ bool Maps::readVectorMap(
   uint32_t courtyardDeferred = 0;
   uint32_t buildingProjectionMs = 0;
   uint32_t buildingDrawMs = 0;
+  renderer_diagnostics::DrawStageSample::BuildingSurfaces buildingSurfaces{};
   uint32_t metadataDeferredBuildings = 0;
   bool buildingAllocationFailed = false;
   uint32_t courtyardSnapshotCount = 0;
@@ -4296,6 +4297,11 @@ bool Maps::readVectorMap(
       MapBuildingVector<map_projection::GroundPoint> holeClipped;
       MapBuildingVector<map_building_renderer::ScreenPoint> holeScreen;
       map_building_renderer::SurfaceStats surfaceStats{};
+      map_building_renderer::SurfaceWorkspace surfaceWorkspace;
+      const bool timeSurfaces = FIRMWARE_DIAGNOSTICS && diagnostics != nullptr;
+      const auto surfaceTime = [timeSurfaces]() -> uint32_t {
+        return timeSurfaces ? micros() : 0;
+      };
       const uint32_t buildingDrawStartMs = millis();
 
       struct CourtyardSnapshot {
@@ -4371,9 +4377,7 @@ bool Maps::readVectorMap(
         if (preserveCourtyards)
           courtyardSnapshots.reserve(courtyardCount);
         size_t restoreIndex = 0;
-        const bool rendered = map_building_renderer::renderSurfaces(
-            building, item.block->offset.x, item.block->offset.y,
-            item.block->mercatorScale, projection, item.extruded,
+        const auto paintSurface =
             [&](map_building_renderer::Surface kind,
                 const auto &points) -> bool {
               if (shouldCancelMapRenderWork())
@@ -4488,11 +4492,17 @@ bool Maps::readVectorMap(
               buildingPolygon.color = color;
               buildingPolygon.bbox.min = Point16(minX, minY);
               buildingPolygon.bbox.max = Point16(maxX, maxY);
+              const uint32_t fillStartedUs = surfaceTime();
               const bool filled = fillPolygon(
                   buildingPolygon, surface, polygonScanlineNodes, coverage.get(),
                   item.extruded);
-              if (filled && designReplay && kind != map_building_renderer::Surface::Roof)
+              buildingSurfaces.polygonFillUs += surfaceTime() - fillStartedUs;
+              if (filled && designReplay &&
+                  kind != map_building_renderer::Surface::Roof) {
+                const uint32_t windowsStartedUs = surfaceTime();
                 windowMarks += map_design_replay::drawWindows(surface, points, color);
+                buildingSurfaces.windowDrawUs += surfaceTime() - windowsStartedUs;
+              }
               if (!filled && !shouldCancelMapRenderWork()) {
                 // fillPolygon uses a bounded PSRAM node workspace and reports
                 // allocation failure as false. Promote that result into the
@@ -4502,13 +4512,29 @@ bool Maps::readVectorMap(
                 throw std::bad_alloc();
               }
               return filled;
+            };
+        // Surface projection includes geometry setup and clipping, with the
+        // compositor callbacks timed separately and excluded.
+        uint32_t paintingUs = 0;
+        const uint32_t geometryStartedUs = surfaceTime();
+        const bool rendered = map_building_renderer::renderSurfaces(
+            building, item.block->offset.x, item.block->offset.y,
+            item.block->mercatorScale, projection, item.extruded,
+            [&](auto kind, const auto &points) {
+              const uint32_t paintStartedUs = surfaceTime();
+              const bool painted = paintSurface(kind, points);
+              paintingUs += surfaceTime() - paintStartedUs;
+              return painted;
             },
-            &surfaceStats, shouldCancelMapRenderWork);
+            &surfaceStats, shouldCancelMapRenderWork, &surfaceWorkspace);
+        buildingSurfaces.projectionUs +=
+            surfaceTime() - geometryStartedUs - paintingUs;
         if (!rendered)
           return false;
         ++renderedBuildings;
       }
       buildingDrawMs = millis() - buildingDrawStartMs;
+      buildingSurfaces.measured = timeSurfaces;
 
       MAPIO_LOG(
           "MAPIO: buildings candidates=%u retained=%u selected=%u "
@@ -4789,7 +4815,7 @@ bool Maps::readVectorMap(
         roadsStart - drawProfileStart, canopySetupStart - roadsStart,
         buildingStageStart - canopySetupStart,
         annotationStart - buildingStageStart, stageTime() - annotationStart,
-        true};
+        true, buildingSurfaces};
   }
 
   MAPIO_LOG("MAPIO: raw-map ok=1 mode=%s clipped=%lu rejected=%lu "
@@ -5949,9 +5975,23 @@ void Maps::renderWorkerLoop() {
             result.raster.decodedPoiBytes,
             result.raster.acceptedPoiCategories,
         };
-        renderer_diagnostics::noteRenderForWindow(
+        const bool recorded = renderer_diagnostics::noteRenderForWindow(
             request.context.rendererDiagnosticsWindowId,
             request.context.tuning.profile, diagnosticsSample);
+#if defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+        const auto &surfaces = diagnosticsSample.drawStages.buildingSurfaces;
+        if (recorded && surfaces.measured) {
+          Serial.printf("MAPBENCH: building-surfaces window=%lu frame=%lu "
+                        "projectionUs=%lu polygonFillUs=%lu windowDrawUs=%lu\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)surfaces.projectionUs,
+                        (unsigned long)surfaces.polygonFillUs,
+                        (unsigned long)surfaces.windowDrawUs);
+        }
+#else
+        (void)recorded;
+#endif
       }
 #endif
 
