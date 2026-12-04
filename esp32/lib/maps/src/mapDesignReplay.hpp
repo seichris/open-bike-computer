@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 #include "mapLabelRasterizer.hpp"
 #include "mapBuildingCoverage.hpp"
@@ -16,9 +18,12 @@ constexpr uint16_t rgb565(uint32_t rgb) {
 
 // Visit only the capsule's row spans. Keep the opaque interior and feather
 // the one-pixel perimeter without allocating an oversampled framebuffer.
-template <typename DrawPixel>
+template <typename DrawPixel, typename FillOpaqueSpan = std::nullptr_t>
 void stroke(int width, int height, float x0, float y0, float x1, float y1,
-            float diameter, DrawPixel drawPixel) {
+            float diameter, DrawPixel drawPixel,
+            FillOpaqueSpan fillOpaqueSpan = nullptr) {
+  constexpr bool spansEnabled =
+      !std::is_same_v<FillOpaqueSpan, std::nullptr_t>;
   const float radius = diameter * 0.5f;
   const float outer = radius + 0.5f;
   const float inner = std::max(0.f, radius - 0.5f);
@@ -26,12 +31,46 @@ void stroke(int width, int height, float x0, float y0, float x1, float y1,
     std::swap(x0, x1);
     std::swap(y0, y1);
   }
+  int top = std::max(0, static_cast<int>(std::ceil(y0 - outer)));
+  int bottom = std::min(height - 1, static_cast<int>(std::floor(y1 + outer)));
+  if (top > bottom)
+    return;
   const float dx = x1 - x0;
   const float dy = y1 - y0;
+  const float minimumX = std::min(x0, x1);
+  const float maximumX = std::max(x0, x1);
+  // Within this coordinate range, a subpixel guard comfortably exceeds
+  // float rounding in the clipping and interior tests. Larger coordinates
+  // retain the original row and pixel walk.
+  const bool bounded = spansEnabled && std::abs(x0) <= 8192.f &&
+      std::abs(x1) <= 8192.f && std::abs(y0) <= 8192.f && std::abs(y1) <= 8192.f &&
+      (dy == 0.f || dy >= 0.0001f);
+  if (bounded) {
+    // Clip the range of rows only. Keep the original centerline and caps for
+    // the coverage calculation, including where a stroke enters the raster.
+    const float padding = outer + 1.f;
+    const float left = -padding;
+    const float right = float(width - 1) + padding;
+    if (maximumX < left || minimumX > right)
+      return;
+    if (dx != 0.f && (minimumX < left || maximumX > right)) {
+      const float a = (left - x0) / dx;
+      const float b = (right - x0) / dx;
+      const float enterY = y0 + std::max(0.f, std::min(a, b)) * dy;
+      const float leaveY = y0 + std::min(1.f, std::max(a, b)) * dy;
+      top = std::max(top, static_cast<int>(std::ceil(enterY - padding)));
+      bottom = std::min(bottom, static_cast<int>(std::floor(leaveY + padding)));
+    }
+  }
+  if (top > bottom)
+    return;
   const float lengthSquared = dx * dx + dy * dy;
   const float reciprocal = lengthSquared > 0.f ? 1.f / lengthSquared : 0.f;
-  const int top = std::max(0, static_cast<int>(std::ceil(y0 - outer)));
-  const int bottom = std::min(height - 1, static_cast<int>(std::floor(y1 + outer)));
+  const float reciprocalDy = bounded && dy > 0.f ? 1.f / dy : 0.f;
+  const bool useOpaqueSpans = bounded &&
+      (lengthSquared >= 0.00000001f || (dx == 0.f && dy == 0.f));
+  const float outerSquared = outer * outer;
+  const float innerSquared = inner * inner;
   for (int y = top; y <= bottom; ++y) {
     const float a = dy > 0.f ? std::max(0.f, (y - outer - y0) / dy) : 0.f;
     const float b = dy > 0.f ? std::min(1.f, (y + outer - y0) / dy) : 1.f;
@@ -39,18 +78,43 @@ void stroke(int width, int height, float x0, float y0, float x1, float y1,
     const float end = x0 + b * dx;
     const int left = std::max(0, static_cast<int>(std::ceil(std::min(start, end) - outer)));
     const int right = std::min(width - 1, static_cast<int>(std::floor(std::max(start, end) + outer)));
-    for (int x = left; x <= right; ++x) {
-      const float nearest = std::clamp(((x - x0) * dx + (y - y0) * dy) * reciprocal, 0.f, 1.f);
-      const float ex = x - (x0 + nearest * dx);
-      const float ey = y - (y0 + nearest * dy);
-      const float distanceSquared = ex * ex + ey * ey;
-      if (distanceSquared >= outer * outer)
-        continue;
-      const auto alpha = distanceSquared <= inner * inner ? uint8_t{15} :
-          static_cast<uint8_t>(std::lround((outer - std::sqrt(distanceSquared)) * 15.f));
-      if (alpha)
-        drawPixel(x, y, alpha);
+    const auto drawRange = [&](int first, int last) {
+      for (int x = first; x <= last; ++x) {
+        const float nearest = std::clamp(((x - x0) * dx + (y - y0) * dy) * reciprocal, 0.f, 1.f);
+        const float ex = x - (x0 + nearest * dx);
+        const float ey = y - (y0 + nearest * dy);
+        const float distanceSquared = ex * ex + ey * ey;
+        if (distanceSquared >= outerSquared)
+          continue;
+        const auto alpha = distanceSquared <= innerSquared ? uint8_t{15} :
+            static_cast<uint8_t>(std::lround((outer - std::sqrt(distanceSquared)) * 15.f));
+        if (alpha)
+          drawPixel(x, y, alpha);
+      }
+    };
+    if constexpr (spansEnabled) {
+      if (useOpaqueSpans && right - left >= 5 && inner >= 1.5f) {
+        const float offsetY = y - y0;
+        const float radiusAtRow = inner - 0.25f - std::max({0.f, -offsetY, y - y1});
+        // These spans lie strictly inside the capsule. The horizontal
+        // distance to a same-row centerline point, or the L1 distance to a
+        // cap, bounds the Euclidean distance used by the feathering kernel.
+        if (radiusAtRow > 0.f) {
+          const float centerX = dy > 0.f
+              ? x0 + std::clamp(offsetY * reciprocalDy, 0.f, 1.f) * dx : minimumX;
+          const float lastCenterX = dy > 0.f ? centerX : maximumX;
+          const int first = std::max(left, static_cast<int>(std::ceil(centerX - radiusAtRow)));
+          const int last = std::min(right, static_cast<int>(std::floor(lastCenterX + radiusAtRow)));
+          if (last - first >= 3) {
+            drawRange(left, first - 1);
+            fillOpaqueSpan(y, first, last + 1);
+            drawRange(last + 1, right);
+            continue;
+          }
+        }
+      }
     }
+    drawRange(left, right);
   }
 }
 
@@ -60,15 +124,27 @@ void smoothLine(map_surface::Rgb565Surface surface, float x0, float y0,
                 OnOpaquePixel onOpaquePixel) {
   stroke(surface.width, surface.height, x0, y0, x1, y1, width, [&](int x, int y, uint8_t alpha) {
     auto &pixel = surface.pixels[y * surface.stridePixels + x];
-    pixel = map_label_rasterizer::blendRgb565(pixel, color, alpha);
-    if (alpha == 15)
+    if (alpha == 15) {
+      pixel = color;
       onOpaquePixel(x, y);
+    } else {
+      pixel = map_label_rasterizer::blendRgb565(pixel, color, alpha);
+    }
   });
 }
 
 inline void smoothLine(map_surface::Rgb565Surface surface, float x0, float y0,
                        float x1, float y1, float width, uint16_t color) {
-  smoothLine(surface, x0, y0, x1, y1, width, color, [](int, int) {});
+  stroke(surface.width, surface.height, x0, y0, x1, y1, width,
+         [&](int x, int y, uint8_t alpha) {
+           auto &pixel = surface.pixels[y * surface.stridePixels + x];
+           pixel = alpha == 15 ? color
+                               : map_label_rasterizer::blendRgb565(pixel, color, alpha);
+         },
+         [&](int y, int left, int right) {
+           std::fill_n(surface.pixels + y * surface.stridePixels + left,
+                       right - left, color);
+         });
 }
 
 inline void smoothRoute(map_surface::Rgb565A8Surface surface, float x0, float y0,

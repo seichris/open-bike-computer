@@ -1,9 +1,11 @@
 #include "../../lib/maps/src/mapLabelRasterizer.hpp"
+#include "../../lib/maps/src/mapDesignReplay.hpp"
 
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <random>
 
 namespace {
 
@@ -18,9 +20,82 @@ uint32_t fnv1a(const uint16_t *pixels, size_t count) {
   return value;
 }
 
+void checkClippedStrokes() {
+  constexpr int width = 74;
+  constexpr int height = 59;
+  constexpr int stride = 79;
+  std::array<uint16_t, stride * height> reference{};
+  std::array<uint16_t, stride * height> fast{};
+  for (size_t index = 0; index < reference.size(); ++index)
+    reference[index] = fast[index] = uint16_t(index * 107U);
+  const map_surface::Rgb565Surface surface{fast.data(), width, height, stride};
+  const auto check = [&](float x0, float y0, float x1, float y1, float diameter,
+                         uint16_t color) {
+    map_design_replay::stroke(width, height, x0, y0, x1, y1, diameter,
+                              [&](int x, int y, uint8_t alpha) {
+      auto &pixel = reference[y * stride + x];
+      pixel = map_label_rasterizer::blendRgb565(pixel, color, alpha);
+    });
+    map_design_replay::smoothLine(surface, x0, y0, x1, y1, diameter, color);
+    assert(reference == fast);
+  };
+
+  // Caps near the screen edge, crossing the whole raster, and long segments
+  // that miss a corner even though their unpadded bounds overlap.
+  check(-4.1f, 23.5f, -4.1f, 23.5f, 9.f, 0x2222);
+  check(-20.f, 60.f, 71.f, 60.f, 6.6f, 0xf3ff);
+  check(32.f, -8192.f, 46.f, 8192.f, 19.f, 0x591f);
+  check(-16000.f, -500.f, 250.f, 70.f, 26.6f, 0x711f);
+  check(-65.3f, 100.f, 26.f, -94.3f, 4.4f, 0x177f);
+  check(2.f, 0.f, 42.f, 1.e-40f, 12.f, 0xb7bf);
+
+  std::mt19937 generator(27291);
+  std::uniform_real_distribution<float> coordinate(-160.f, 225.f);
+  std::uniform_real_distribution<float> longCoordinate(-8000.f, 8000.f);
+  std::uniform_real_distribution<float> diameter(0.75f, 26.6f);
+  for (unsigned index = 0; index < 12000; ++index) {
+    float x0 = coordinate(generator);
+    float y0 = coordinate(generator);
+    float x1 = coordinate(generator);
+    float y1 = coordinate(generator);
+    switch (index & 7U) {
+    case 0: x1 = x0; break;
+    case 1: y1 = y0; break;
+    case 2: x1 = x0; y1 = y0; break;
+    case 3:
+      x0 = longCoordinate(generator);
+      x1 = longCoordinate(generator);
+      y0 = longCoordinate(generator);
+      y1 = longCoordinate(generator);
+      break;
+    }
+    check(x0, y0, x1, y1, diameter(generator), uint16_t(generator()));
+  }
+}
+
+void checkRouteOcclusion() {
+  constexpr int width = 32;
+  constexpr int height = 24;
+  constexpr int y = 12;
+  constexpr uint16_t blue = 0x041f;
+  std::array<uint16_t, width * height> color{};
+  std::array<uint8_t, width * height> opacity{};
+  const map_surface::Rgb565A8Surface surface{
+      color.data(), opacity.data(), width, height, width, width};
+  map_building_coverage::Mask<> mask({0, 0, width, height});
+  mask.paintSpan(y, 12, 19, true);
+  map_design_replay::smoothRoute(surface, 4.f, float(y), 28.f, float(y),
+                                14.f, blue, {mask.view(), 0});
+  assert(opacity[y * width + 8] == 255 && color[y * width + 8] == blue);
+  assert(opacity[y * width + 15] == 51 && color[y * width + 15] == blue);
+  assert(opacity[y * width + 24] == 255 && color[y * width + 24] == blue);
+}
+
 } // namespace
 
 int main() {
+  checkClippedStrokes();
+  checkRouteOcclusion();
   using namespace map_label_rasterizer;
   assert(blendRgb565(0x0000, 0xffff, 0) == 0x0000);
   assert(blendRgb565(0x0000, 0xffff, 15) == 0xffff);
