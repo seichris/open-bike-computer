@@ -15,6 +15,8 @@ enum class Profile : uint8_t {
 #if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
   Visible = 4,
   VisibleMax = 5,
+  SingaporeColor = 6,
+  SingaporeRoofs = 7,
 #endif
 };
 
@@ -79,6 +81,14 @@ constexpr Definition kVisibleMax{
     {2048, 131072, 3520000, 2048, 131072, 3520000},
     6, true,
 };
+constexpr Definition kSingaporeColor{
+    Profile::SingaporeColor, "singapore-color", kVisibleMax.buildings,
+    kVisibleMax.minimumExtrusionAreaPixels, true,
+};
+constexpr Definition kSingaporeRoofs{
+    Profile::SingaporeRoofs, "singapore-roofs", kVisibleMax.buildings,
+    kVisibleMax.minimumExtrusionAreaPixels, true,
+};
 #endif
 
 inline const Definition &definition(Profile profile) {
@@ -94,6 +104,10 @@ inline const Definition &definition(Profile profile) {
     return kVisible;
   case Profile::VisibleMax:
     return kVisibleMax;
+  case Profile::SingaporeColor:
+    return kSingaporeColor;
+  case Profile::SingaporeRoofs:
+    return kSingaporeRoofs;
 #endif
   case Profile::Current:
   default:
@@ -109,7 +123,7 @@ inline bool parse(const char *value, Profile &profile) {
   constexpr const Definition *profiles[] = {
       &kFlat, &kCurrent, &kMedium, &kHigh,
 #if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
-      &kVisible, &kVisibleMax,
+      &kVisible, &kVisibleMax, &kSingaporeColor, &kSingaporeRoofs,
 #endif
   };
   for (const Definition *candidate : profiles) {

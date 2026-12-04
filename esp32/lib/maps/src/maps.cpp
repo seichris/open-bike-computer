@@ -24,6 +24,9 @@
 #include "mapPoiIcon.hpp"
 #include "mapTransform.hpp"
 #include "map_projection.hpp"
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+#include "singapore_demo_styles.hpp"
+#endif
 #include "../../ble_navigation/ble_navigation.hpp"
 #include "../../gui/src/guiLayout.hpp"
 #include "../../gui/src/navigationContentMode.hpp"
@@ -3864,6 +3867,49 @@ bool Maps::readVectorMap(
         if (shouldCancelMapRenderWork())
           return false;
 
+        uint16_t currentRoof = roofColor, currentRoofShade = roofColor;
+        uint16_t currentWallLight = wallLight, currentWallMiddle = wallMiddle, currentWallDark = wallDark;
+        map_building_renderer::PitchedRoof pitchedRoof;
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+        if (context.singaporeDemoMap &&
+            (context.tuning.profile == renderer_tuning::Profile::SingaporeColor ||
+             context.tuning.profile == renderer_tuning::Profile::SingaporeRoofs)) {
+          const int32_t tileX = item.block->offset.x / 4096;
+          const int32_t tileY = item.block->offset.y / 4096;
+          const auto key = std::make_tuple(tileX, tileY, item.recordIndex);
+          const auto *const last = std::end(singapore_demo::kStyles);
+          const auto *style = std::lower_bound(std::begin(singapore_demo::kStyles), last, key,
+              [](const auto &entry, const auto &target) {
+                return std::make_tuple(static_cast<int32_t>(entry.tileX),
+                    static_cast<int32_t>(entry.tileY), entry.index) < target;
+              });
+          if (style != last && std::make_tuple(static_cast<int32_t>(style->tileX),
+                       static_cast<int32_t>(style->tileY), style->index) == key) {
+            const auto shade = [&](uint32_t color, unsigned factor) {
+              uint32_t scaled = 0;
+              for (unsigned shift : {0U, 8U, 16U})
+                scaled |= (((color >> shift) & 255U) * factor / 100U) << shift;
+              return rgb565(scaled);
+            };
+            if (style->roof != singapore_demo::kNeutral) {
+              currentRoof = rgb565(style->roof);
+              currentRoofShade = shade(style->roof, 82);
+            } else {
+              currentRoofShade = shade(0xB9B2A8, 82);
+            }
+            if (style->wall != singapore_demo::kNeutral) {
+              currentWallLight = shade(style->wall, 81);
+              currentWallMiddle = shade(style->wall, 71);
+              currentWallDark = shade(style->wall, 61);
+            }
+            if (context.tuning.profile == renderer_tuning::Profile::SingaporeRoofs) {
+              const auto &mesh = style->mesh;
+              pitchedRoof = {mesh.kind, mesh.orientation, mesh.riseDm,
+                             mesh.x0, mesh.y0, mesh.x1, mesh.y1};
+            }
+          }
+        }
+#endif
         size_t projectedCourtyardPixels = 0;
         const double roofHeight = item.extruded
                                       ? item.building->heightDm / 10.0
@@ -3963,16 +4009,19 @@ bool Maps::readVectorMap(
                     scanlineNodes, shouldCancelMapRenderWork);
               }
 
-              uint16_t color = roofColor;
+              uint16_t color = currentRoof;
               switch (kind) {
+              case map_building_renderer::Surface::RoofShade:
+                color = currentRoofShade;
+                break;
               case map_building_renderer::Surface::WallLight:
-                color = wallLight;
+                color = currentWallLight;
                 break;
               case map_building_renderer::Surface::WallMiddle:
-                color = wallMiddle;
+                color = currentWallMiddle;
                 break;
               case map_building_renderer::Surface::WallDark:
-                color = wallDark;
+                color = currentWallDark;
                 break;
               case map_building_renderer::Surface::Roof:
               case map_building_renderer::Surface::CourtyardCapture:
@@ -4014,7 +4063,7 @@ bool Maps::readVectorMap(
               }
               return filled;
             },
-            &surfaceStats, shouldCancelMapRenderWork);
+            &surfaceStats, shouldCancelMapRenderWork, &pitchedRoof);
         if (!rendered)
           return false;
         ++renderedBuildings;
@@ -4324,6 +4373,9 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
     uint32_t nowMs, bool mapVisible, bool guidanceScreenActive) {
   RenderContext context;
   context.tuning = renderer_tuning::definition(rendererTuningProfile_);
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+  context.singaporeDemoMap = vectorMapFolder.endsWith(singapore_demo::kMapRootSuffix);
+#endif
 #if FIRMWARE_DIAGNOSTICS
   context.rendererDiagnosticsWindowId =
       renderer_diagnostics::currentWindowId();

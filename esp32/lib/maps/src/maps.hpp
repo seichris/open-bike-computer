@@ -194,6 +194,7 @@ private:
   struct RenderContext {
     ScreenMapRenderSettings style{};
     renderer_tuning::Definition tuning = renderer_tuning::kCurrent;
+    bool singaporeDemoMap = false;
     uint32_t rendererDiagnosticsWindowId = 0;
     map_transform::WorldPoint measuredGpsWorld{};
     map_transform::WorldPoint presentedWorld{};

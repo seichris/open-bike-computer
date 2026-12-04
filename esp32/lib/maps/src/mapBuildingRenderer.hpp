@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <cstring>
 #include <new>
 
@@ -305,6 +306,7 @@ enum class Surface : uint8_t {
   WallDark,
   CourtyardCapture,
   Roof,
+  RoofShade,
   Courtyard,
 };
 
@@ -439,6 +441,13 @@ bool restoreCourtyardUnderlay(const Points &points, uint16_t *canvas,
   return true;
 }
 
+struct PitchedRoof {
+  uint8_t kind = 0; // 1 = gabled, 2 = hipped
+  uint8_t orientation = 0;
+  uint8_t riseDm = 0;
+  int16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
 // Emits walls first, then roof/courtyard rings. The callback returns false to
 // interrupt rendering, matching the firmware polygon-fill contract.
 template <typename DrawSurface, typename ShouldStop = NeverStop>
@@ -448,12 +457,43 @@ bool renderSurfaces(const map_building_block::Building &building,
                     const map_projection::Projection &projection,
                     bool extrusionRequested, DrawSurface &&drawSurface,
                     SurfaceStats *stats = nullptr,
-                    ShouldStop shouldStop = {}) {
+                    ShouldStop shouldStop = {},
+                    const PitchedRoof *pitch = nullptr) {
   const bool extrude = usesExtrusion(extrusionRequested, building.flags);
   const double minimumHeight =
       extrude ? building.minimumHeightDm / 10.0 : 0.0;
   const double height = extrude ? building.heightDm / 10.0 : 0.0;
   MapBuildingVector<ScreenPoint> screenRing;
+  std::array<ScreenPoint, 6> roofCorners{};
+  double wallTop = height;
+  bool usePitch = false;
+  if (extrude && pitch != nullptr && (pitch->kind == 1 || pitch->kind == 2) &&
+      pitch->orientation < 4 && building.rings.size() == 1 &&
+      building.rings.front().points.size() == 4 && pitch->riseDm > 0 &&
+      pitch->riseDm < building.heightDm - building.minimumHeightDm) {
+    const auto &ring = building.rings.front();
+    const double pitchedWallTop = height - pitch->riseDm / 10.0;
+    const auto placeRoofPoint = [&](size_t index, int16_t x, int16_t y,
+                                    double elevation) {
+      const auto ground = projection.groundForWorld(
+          {static_cast<double>(blockOffsetX + x), static_cast<double>(blockOffsetY + y)});
+      const auto point = projection.projectElevatedGround(ground, elevation, blockMercatorScale);
+      if (!point.valid)
+        return false;
+      roofCorners[index] = {map_transform::quantizePixel(point.x),
+                            map_transform::quantizePixel(point.y)};
+      return true;
+    };
+    usePitch = true;
+    for (size_t i = 0; i < 4; ++i) {
+      const auto &point = ring.points[(i + pitch->orientation) % 4];
+      usePitch = placeRoofPoint(i, point.x, point.y, pitchedWallTop) && usePitch;
+    }
+    usePitch = placeRoofPoint(4, pitch->x0, pitch->y0, height) && usePitch;
+    usePitch = placeRoofPoint(5, pitch->x1, pitch->y1, height) && usePitch;
+    if (usePitch)
+      wallTop = pitchedWallTop;
+  }
 
   if (extrude) {
     for (const auto &ring : building.rings) {
@@ -485,9 +525,9 @@ bool renderSurfaces(const map_building_block::Building &building,
         const auto endBase = projection.projectElevatedGround(
             endGround, minimumHeight, blockMercatorScale);
         const auto endTop = projection.projectElevatedGround(
-            endGround, height, blockMercatorScale);
+            endGround, wallTop, blockMercatorScale);
         const auto startTop = projection.projectElevatedGround(
-            startGround, height, blockMercatorScale);
+            startGround, wallTop, blockMercatorScale);
         if (!startBase.valid || !endBase.valid || !endTop.valid ||
             !startTop.valid) {
           if (stats != nullptr)
@@ -513,6 +553,33 @@ bool renderSurfaces(const map_building_block::Building &building,
           ++stats->generatedWallFaces;
       }
     }
+  }
+
+  if (usePitch) {
+    const auto face = [&](Surface kind, std::initializer_list<size_t> indices) {
+      screenRing.clear();
+      for (const auto i : indices)
+        screenRing.push_back(roofCorners[i]);
+      return !shouldStop() && drawSurface(kind, screenRing);
+    };
+    if (pitch->kind == 1) {
+      const auto &walls = building.rings.front().walls;
+      const auto cap = [&](size_t a, size_t ridge, size_t b, size_t edge) {
+        if (edge >= walls.size() || !walls[edge])
+          return true;
+        const auto &first = roofCorners[a];
+        const auto &last = roofCorners[b];
+        return face(wallSurfaceForEdge(last.x - first.x, last.y - first.y), {a, ridge, b});
+      };
+      if (!cap(3, 4, 0, (pitch->orientation + 3U) % 4U) ||
+          !cap(1, 5, 2, (pitch->orientation + 1U) % 4U))
+        return false;
+    } else if (!face(Surface::Roof, {3, 4, 0}) ||
+               !face(Surface::RoofShade, {1, 5, 2})) {
+      return false;
+    }
+    return face(Surface::Roof, {0, 1, 5, 4}) &&
+           face(Surface::RoofShade, {3, 2, 5, 4});
   }
 
   const auto emitRoofRing = [&](const auto &ring, Surface surface) {
