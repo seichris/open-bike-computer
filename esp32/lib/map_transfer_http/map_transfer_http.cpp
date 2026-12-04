@@ -442,9 +442,35 @@ void MapTransferHttpServer::considerMapSuggestion(int32_t latitudeE7, int32_t lo
 }
 
 void MapTransferHttpServer::submitLibraryTask() {
-  if (transferServer_->status().enabled || !streamStorageAvailable_) return;
+  if (transferServer_->status().enabled) return;
+  std::function<bool()> probe;
+  {
+    StateGuard guard(*this);
+    if (libraryAction_.empty() || librarySubmitted_) return;
+    probe = streamStorageProbe_;
+  }
+  // The probe names this boot's card. Storage pins its backend at startup and
+  // never remounts, so a card that was missing or failed stays so until the
+  // Bicino restarts. A card that only failed a write check (full or locked)
+  // is still that card: it lists, and removal, the remedy for a full card,
+  // runs. So the write check does not gate the library.
+  const bool mounted = probe ? probe() : streamStorageAvailable_;
   StateGuard guard(*this);
-  if (!libraryAction_.empty() && !librarySubmitted_ && !libraryRetryPending() &&
+  if (libraryAction_.empty() || librarySubmitted_) return;
+  if (!mounted) {
+    // Nothing can list, use or remove a map. Answer the queued action now: a
+    // list that only reports busy never ends, hides the cause and holds back
+    // the app's map prompts.
+    libraryMaps_.clear(); libraryKnown_ = false; libraryError_ = "library_storage_unavailable";
+    if (!libraryRequestID_.empty()) {
+      libraryCommandID_ = std::move(libraryRequestID_); libraryCommandError_ = libraryError_;
+    }
+    libraryAction_.clear(); librarySession_.clear(); libraryReceipt_.clear(); libraryRequestID_.clear();
+    librarySelectionStarted_ = false;
+    ++libraryRevision_; libraryPageOffset_ = 0; operationStatusNotification_ = true;
+    return;
+  }
+  if (!libraryRetryPending() &&
       pendingCommitGrant_ == 0 && !operationTaskSubmitted_ && operationQuery_.empty() &&
       terminalOperationID_.empty() && !commitRecovery_.pending() &&
       !pendingRendererAcknowledgement_ && pendingMapRoot_.empty() &&

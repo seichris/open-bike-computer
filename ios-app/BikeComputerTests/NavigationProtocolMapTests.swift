@@ -12402,6 +12402,22 @@ extension NavigationProtocolTests {
                "a pending installation prerequisite is actionable")
         assert(DeviceMapLibrary.errorDescription("library_in_use").contains("in use"),
                "protected removal explains why it is refused")
+        // A Bike Computer without a card for this boot answers its list with an
+        // error instead of staying busy, so Saved Maps names the card.
+        let noCard = DeviceMapLibrary(schemaVersion: 1, known: false, automatic: true, busy: false,
+            revision: 1, error: "library_storage_unavailable", selectedSessionID: "", maps: [],
+            offset: 0, total: 0)
+        var noCardPages = DeviceMapLibraryPages()
+        let noCardShown = noCardPages.ingest(noCard)
+        assert(noCard.isValid && noCardShown.library == noCard && noCardShown.nextOffset == nil,
+               "a list without map storage is shown as reported and does not page")
+        assert(noCardShown.library?.busy == false && noCardShown.library?.isComplete == false,
+               "a list without map storage is neither busy nor reuse authority")
+        let noCardText = DeviceMapLibrary.errorDescription("library_storage_unavailable")
+        assert(noCardText.contains("microSD card") && noCardText.contains("restart the Bike Computer"),
+               "a missing card is named with the way out")
+        assert(noCardText != DeviceMapLibrary.errorDescription("unknown_code"),
+               "a missing card is not the generic refresh advice")
         let encoded = try! JSONEncoder().encode(library)
         assertEqual(try! JSONDecoder().decode(DeviceMapLibrary.self, from: encoded), library, "inventory wire round trip")
         let duplicate = DeviceMapLibrary(schemaVersion: 1, known: true, automatic: true, busy: false,
