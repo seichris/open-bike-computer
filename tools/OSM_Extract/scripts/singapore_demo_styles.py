@@ -58,6 +58,27 @@ def fallback(table, key):
     value = table.get(key)
     return int(value, 16) if value else None
 
+def tinted(base, tag):
+    if tag is None:
+        return base
+    return sum(((((base >> shift) & 255) * 4 + ((tag >> shift) & 255) + 2) // 5) << shift
+               for shift in (0, 8, 16))
+
+
+def architectural_colors(feature):
+    material = (feature["tags"].get("roof:material") or "").strip().lower()
+    roof_material = {
+        "concrete": 0x505858,
+        "roof_tiles": 0x665047, "tiles": 0x665047, "clay": 0x665047,
+        "slate": 0x484C52,
+        "metal": 0x566064, "zinc": 0x566064, "steel": 0x566064,
+    }.get(material, 0x505858)
+    roof_tag = feature["roof"] if feature["roof_source"] == "tag" else None
+    wall_tag = feature["wall"] if feature["wall_source"] == "tag" else None
+    return (tinted(0x50514B, roof_tag), tinted(0x343A3D, wall_tag),
+            tinted(roof_material, roof_tag))
+
+
 def features(index):
     atlas = []
     extent = box(x(SCOPE[0]), y(SCOPE[1]), x(SCOPE[2]), y(SCOPE[3]))
@@ -200,9 +221,12 @@ def generate(pack, osm, header, report):
             mesh=None
             if len(rings)==1:
                 mesh=roof_mesh(poly,rings[0][1],feature,height,base)
-            if roof is None and wall is None and mesh is None:
+            muted_roof, muted_wall, material_roof = architectural_colors(feature)
+            if (roof is None and wall is None and mesh is None
+                    and material_roof == 0x505858):
                 continue
             entry=dict(tile=[tile_x,tile_y], index=index, roof=roof, wall=wall, mesh=mesh,
+                       mutedRoof=muted_roof, mutedWall=muted_wall, materialRoof=material_roof,
                        coordinates=[round(lng(poly.centroid.x),7),round(lat(poly.centroid.y),7)],
                        source=[feature["type"],feature["id"]])
             table.append(entry)
@@ -221,7 +245,7 @@ def generate(pack, osm, header, report):
         print("#pragma once\n#include <cstdint>\nnamespace singapore_demo {",file=output)
         print(f'inline constexpr char kMapRootSuffix[] = "/.maps/{PACK_RECEIPT}/";',file=output)
         print("struct Roof { uint8_t kind, orientation, riseDm; int16_t x0,y0,x1,y1; };",file=output)
-        print("struct Style { uint16_t tileX,tileY,index; uint32_t roof,wall; Roof mesh; };",file=output)
+        print("struct Style { uint16_t tileX,tileY,index; uint32_t roof,wall,mutedRoof,mutedWall,materialRoof; Roof mesh; };",file=output)
         print("inline constexpr uint32_t kNeutral = 0x1000000;",file=output)
         print("inline constexpr Style kStyles[] = {",file=output)
         for entry in table:
@@ -232,7 +256,10 @@ def generate(pack, osm, header, report):
             roof=entry["roof"] if entry["roof"] is not None else 0x1000000
             wall=entry["wall"] if entry["wall"] is not None else 0x1000000
             prefix=",".join(map(str,[*entry["tile"],entry["index"]]))
-            print(f"  {{{prefix},0x{roof:06x},0x{wall:06x},{{"+",".join(map(str,shape))+"}},",file=output)
+            colors = ",".join(f"0x{entry[field]:06x}"
+                              for field in ("mutedRoof", "mutedWall", "materialRoof"))
+            print(f"  {{{prefix},0x{roof:06x},0x{wall:06x},{colors},{{"
+                  + ",".join(map(str,shape)) + "}},", file=output)
         print("};\n} // namespace singapore_demo",file=output)
     print(dict(stats))
     print("Roof clusters:",spots.most_common(12))

@@ -31,7 +31,7 @@ constexpr size_t WINDOW_REQUEST_MAX_BYTES =
 constexpr uint8_t CURRENT_PROFILE = 1;
 #if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
 constexpr uint8_t MAXIMUM_WINDOW_PROFILE =
-    static_cast<uint8_t>(renderer_tuning::Profile::SingaporeRoofs);
+    static_cast<uint8_t>(renderer_tuning::Profile::SingaporeMaterials);
 #else
 constexpr uint8_t MAXIMUM_WINDOW_PROFILE = 3;
 #endif

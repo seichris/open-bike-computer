@@ -2888,7 +2888,18 @@ bool Maps::readVectorMap(
   const ScreenMapRenderSettings &style = context.style;
   const bool mapNavigationActive = context.guidanceScreenActive;
   const uint32_t drawStartMs = MAPIO_TIME_MS();
-  surface.clear(kMapBackgroundColor);
+  uint16_t backgroundColor = kMapBackgroundColor;
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+  const bool architecturalPalette = context.singaporeDemoMap &&
+      renderer_tuning::isSingaporeArchitecturalPalette(context.tuning.profile);
+  const bool materialPalette = architecturalPalette &&
+      context.tuning.profile == renderer_tuning::Profile::SingaporeMaterials;
+  const bool softLight = architecturalPalette &&
+      context.tuning.profile != renderer_tuning::Profile::SingaporeMuted;
+  if (architecturalPalette)
+    backgroundColor = 0x10A3;  // RGB565 for the demo's #10161c ground.
+#endif
+  surface.clear(backgroundColor);
   poiReservedRegions.clear();
   poiLayoutSignature = 1469598103934665603ULL;
 
@@ -3871,9 +3882,11 @@ bool Maps::readVectorMap(
         uint16_t currentWallLight = wallLight, currentWallMiddle = wallMiddle, currentWallDark = wallDark;
         map_building_renderer::PitchedRoof pitchedRoof;
 #if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+        using renderer_tuning::Profile;
+        const Profile profile = context.tuning.profile;
         if (context.singaporeDemoMap &&
-            (context.tuning.profile == renderer_tuning::Profile::SingaporeColor ||
-             context.tuning.profile == renderer_tuning::Profile::SingaporeRoofs)) {
+            (architecturalPalette || profile == Profile::SingaporeColor ||
+             profile == Profile::SingaporeRoofs)) {
           const int32_t tileX = item.block->offset.x / 4096;
           const int32_t tileY = item.block->offset.y / 4096;
           const auto key = std::make_tuple(tileX, tileY, item.recordIndex);
@@ -3883,14 +3896,30 @@ bool Maps::readVectorMap(
                 return std::make_tuple(static_cast<int32_t>(entry.tileX),
                     static_cast<int32_t>(entry.tileY), entry.index) < target;
               });
-          if (style != last && std::make_tuple(static_cast<int32_t>(style->tileX),
-                       static_cast<int32_t>(style->tileY), style->index) == key) {
-            const auto shade = [&](uint32_t color, unsigned factor) {
-              uint32_t scaled = 0;
-              for (unsigned shift : {0U, 8U, 16U})
-                scaled |= (((color >> shift) & 255U) * factor / 100U) << shift;
-              return rgb565(scaled);
-            };
+          const bool hasStyle = style != last &&
+              std::make_tuple(static_cast<int32_t>(style->tileX),
+                  static_cast<int32_t>(style->tileY), style->index) == key;
+          const auto shade = [&](uint32_t color, unsigned factor) {
+            uint32_t scaled = 0;
+            for (unsigned shift : {0U, 8U, 16U}) {
+              const uint32_t channel = ((color >> shift) & 255U) * factor / 100U;
+              scaled |= std::min<uint32_t>(255U, channel) << shift;
+            }
+            return rgb565(scaled);
+          };
+
+          if (architecturalPalette) {
+            const uint32_t baseRoof = materialPalette
+                ? (hasStyle ? style->materialRoof : 0x505858)
+                : (hasStyle ? style->mutedRoof : 0x50514B);
+            const uint32_t baseWall = hasStyle ? style->mutedWall : 0x343A3D;
+            currentRoof = rgb565(baseRoof);
+            currentRoofShade = shade(baseRoof, softLight ? 88 : 82);
+            // Center the original dynamic range around the new material base.
+            currentWallLight = shade(baseWall, softLight ? 112 : 114);
+            currentWallMiddle = rgb565(baseWall);
+            currentWallDark = shade(baseWall, softLight ? 88 : 86);
+          } else if (hasStyle) {
             if (style->roof != singapore_demo::kNeutral) {
               currentRoof = rgb565(style->roof);
               currentRoofShade = shade(style->roof, 82);
@@ -3902,11 +3931,11 @@ bool Maps::readVectorMap(
               currentWallMiddle = shade(style->wall, 71);
               currentWallDark = shade(style->wall, 61);
             }
-            if (context.tuning.profile == renderer_tuning::Profile::SingaporeRoofs) {
-              const auto &mesh = style->mesh;
-              pitchedRoof = {mesh.kind, mesh.orientation, mesh.riseDm,
-                             mesh.x0, mesh.y0, mesh.x1, mesh.y1};
-            }
+          }
+          if (hasStyle && (architecturalPalette || profile == Profile::SingaporeRoofs)) {
+            const auto &mesh = style->mesh;
+            pitchedRoof = {mesh.kind, mesh.orientation, mesh.riseDm,
+                           mesh.x0, mesh.y0, mesh.x1, mesh.y1};
           }
         }
 #endif
