@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "../renderer_tuning/renderer_tuning.hpp"
+
 namespace renderer_diagnostics_ble_protocol {
 
 constexpr char METRICS_REQUEST_PREFIX[] = "RDMS";
@@ -27,6 +29,9 @@ constexpr size_t WINDOW_REQUEST_FIXED_BYTES =
 constexpr size_t WINDOW_REQUEST_MAX_BYTES =
     WINDOW_REQUEST_FIXED_BYTES + WINDOW_ROUTE_ID_MAX_BYTES;
 constexpr uint8_t CURRENT_PROFILE = 1;
+constexpr uint8_t MAXIMUM_PROFILE = static_cast<uint8_t>(
+    renderer_tuning::kDesignReplayEnabled ? renderer_tuning::Profile::DesignDay
+                                          : renderer_tuning::Profile::High);
 
 struct RouteMarker {
   uint8_t fixtureSha256[SHA256_BYTES]{};
@@ -143,7 +148,7 @@ inline bool encodeWindowRequest(const WindowRequest &request, uint8_t *output,
   const size_t required = WINDOW_REQUEST_FIXED_BYTES + routeIdBytes;
   if (output == nullptr || routeIdBytes == 0 ||
       routeIdBytes > WINDOW_ROUTE_ID_MAX_BYTES || capacity < required ||
-      request.profile > 3 || request.repeat == 0 || request.runNonce == 0) {
+      request.profile > MAXIMUM_PROFILE || request.repeat == 0 || request.runNonce == 0) {
     return false;
   }
   std::memcpy(output, WINDOW_REQUEST_PREFIX, PREFIX_BYTES);
@@ -183,7 +188,8 @@ inline bool decodeWindowRequest(const uint8_t *data, size_t length,
       return false;
     decoded.routeFixtureId[index] = character;
   }
-  if (decoded.profile > 3 || decoded.repeat == 0 || decoded.runNonce == 0)
+  if (decoded.profile > MAXIMUM_PROFILE || decoded.repeat == 0 ||
+      decoded.runNonce == 0)
     return false;
   request = decoded;
   return true;

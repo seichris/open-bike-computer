@@ -36,6 +36,7 @@
 #include "renderer_stack_metrics.hpp"
 #include "../../runtime_watchdog_diagnostics/runtime_watchdog_diagnostics.hpp"
 #include "../../utils/src/line_rasterizer.hpp"
+#include "mapDesignReplay.hpp"
 #include "../../ui_scheduler/ui_scheduler.hpp"
 
 #ifndef FIRMWARE_DIAGNOSTICS
@@ -3131,7 +3132,12 @@ bool Maps::readVectorMap(
   ScreenMapRenderSettings style = context.style;
   const bool mapNavigationActive = context.guidanceScreenActive;
   const uint32_t drawStartMs = MAPIO_TIME_MS();
-  surface.clear(kMapBackgroundColor);
+  const bool designReplay = !board::display::monochrome &&
+      renderer_tuning::isDesignReplay(context.tuning.profile);
+  const bool dayPalette = context.tuning.profile == renderer_tuning::Profile::DesignDay;
+  surface.clear(designReplay
+                    ? map_design_replay::rgb565(dayPalette ? 0xDCD5C6 : 0x080D14)
+                    : kMapBackgroundColor);
   poiReservedRegions.clear();
   poiLayoutSignature = 1469598103934665603ULL;
 
@@ -3432,6 +3438,15 @@ bool Maps::readVectorMap(
       projectedPolygon.points.clear();
       projectedPolygon.points.reserve(projectedGround->size() + 1U);
       projectedPolygon.color = polygon.color;
+      if (dayPalette && designReplay) {
+        const auto category = polygon.typeId
+            ? visibilityClassForTypeId(polygon.typeId)
+            : legacyPolygonVisibilityClass(polygon.color);
+        if (category == VisibilityClass::Water)
+          projectedPolygon.color = map_design_replay::rgb565(0xA5BFCA);
+        if (category == VisibilityClass::GreenSpace)
+          projectedPolygon.color = map_design_replay::rgb565(0xA5B496);
+      }
       if constexpr (board::display::monochrome) {
         // Sparse diagonal area hatching is distinct from roads and route weight.
         projectedPolygon.color = 0xFFFF;
@@ -3567,63 +3582,137 @@ bool Maps::readVectorMap(
     }
   }
 
-  for (MapBlock *block : memCache.blocks) {
-    if (shouldCancelMapRenderWork()) return false;
-    if (!block || !block->inView) continue;
-    ScreenMapRenderSettings blockStyle = style;
-    blockStyle.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(style.visibilityMask, block->formatVersion);
-    const BBox localViewport = viewPort.bbox - block->offset;
-    const auto worldPoint = [&](Point16 point) -> map_transform::WorldPoint {
-      return {double(point.x) + block->offset.x, double(point.y) + block->offset.y};
-    };
-    for (const Polyline &line : block->polylines) {
-      if (shouldCancelMapRenderWork())
-        return false;
-      if (zoom > line.maxZoom || line.points.size() < 2 ||
-          !line.bbox.intersects(localViewport) ||
-          !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
-        continue;
-      }
-      const uint16_t displayColor =
-          board::display::monochrome
-              ? 0x0000
-              : map_line_style::displayColor(line.typeId, line.color,
-                                             line.width, mapNavigationActive);
-      const uint8_t baseWidth =
-          shouldBoostLineWidth(line.typeId, line.width)
-              ? blockStyle.streetLineWidth
-              : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
-      for (size_t index = 0; index + 1 < line.points.size(); ++index) {
-        if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
+  const auto drawRoads = [&](bool casing) {
+    for (MapBlock *block : memCache.blocks) {
+      if (shouldCancelMapRenderWork()) return false;
+      if (!block || !block->inView) continue;
+      ScreenMapRenderSettings blockStyle = style;
+      blockStyle.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(style.visibilityMask, block->formatVersion);
+      const BBox localViewport = viewPort.bbox - block->offset;
+      const auto worldPoint = [&](Point16 point) -> map_transform::WorldPoint {
+        return {double(point.x) + block->offset.x, double(point.y) + block->offset.y};
+      };
+      for (const Polyline &line : block->polylines) {
+        if (shouldCancelMapRenderWork())
           return false;
-        auto start = projection.groundForWorld(worldPoint(line.points[index]));
-        auto end =
-            projection.groundForWorld(worldPoint(line.points[index + 1]));
-        if (!projection.clipSegmentToNearPlane(start, end)) {
-          ++projectionRejectedCount;
+        if (zoom > line.maxZoom || line.points.size() < 2 ||
+            !line.bbox.intersects(localViewport) ||
+            !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
           continue;
         }
-        const auto projectedStart = projection.projectGround(start);
-        const auto projectedEnd = projection.projectGround(end);
-        if (!projectedStart.valid || !projectedEnd.valid) {
-          ++projectionRejectedCount;
+        const bool replayStreet = designReplay &&
+            map_line_style::isStreet(line.typeId, line.color, line.width);
+        if (casing && !replayStreet)
           continue;
+        const uint16_t displayColor =
+            board::display::monochrome
+                ? 0x0000
+                : map_line_style::displayColor(line.typeId, line.color,
+                                               line.width, mapNavigationActive);
+        const uint8_t baseWidth =
+            shouldBoostLineWidth(line.typeId, line.width)
+                ? blockStyle.streetLineWidth
+                : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
+        for (size_t index = 0; index + 1 < line.points.size(); ++index) {
+          if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
+            return false;
+          auto start = projection.groundForWorld(worldPoint(line.points[index]));
+          auto end =
+              projection.groundForWorld(worldPoint(line.points[index + 1]));
+          if (!projection.clipSegmentToNearPlane(start, end)) {
+            ++projectionRejectedCount;
+            continue;
+          }
+          const auto projectedStart = projection.projectGround(start);
+          const auto projectedEnd = projection.projectGround(end);
+          if (!projectedStart.valid || !projectedEnd.valid) {
+            ++projectionRejectedCount;
+            continue;
+          }
+          const uint8_t width = projection.scaledLineWidth(
+              baseWidth,
+              (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
+          if (replayStreet) {
+            const uint32_t rgb = dayPalette ? (casing ? 0xACA498 : 0xF3ECDF)
+                                            : (casing ? 0x555D60 : 0x343C42);
+            map_design_replay::smoothLine(
+                surface, projectedStart.x, projectedStart.y, projectedEnd.x,
+                projectedEnd.y, width + (casing ? 2.6f : 0.f),
+                map_design_replay::rgb565(rgb));
+            continue;
+          }
+          drawLine(
+              surface,
+              static_cast<int16_t>(
+                  map_transform::quantizePixel(projectedStart.x)),
+              static_cast<int16_t>(
+                  map_transform::quantizePixel(projectedStart.y)),
+              static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.x)),
+              static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.y)),
+              displayColor, width);
         }
-        const uint8_t width = projection.scaledLineWidth(
-            baseWidth,
-            (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
-        drawLine(
-            surface,
-            static_cast<int16_t>(
-                map_transform::quantizePixel(projectedStart.x)),
-            static_cast<int16_t>(
-                map_transform::quantizePixel(projectedStart.y)),
-            static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.x)),
-            static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.y)),
-            displayColor, width);
       }
     }
+    return true;
+  };
+  if ((designReplay && !drawRoads(true)) || !drawRoads(false))
+    return false;
+
+  struct ReplayCanopy {
+    double depth;
+    float x, y, baseX, baseY, diameter;
+  };
+  std::vector<ReplayCanopy, PsramAllocator<ReplayCanopy>> canopies;
+  if (designReplay) {
+    // A mapped Orchard fixture for the test build and a reproducible route.
+    static constexpr std::array<int32_t, 2> points[] = {
+#include "mapDesignOrchardTrees.inc"
+    };
+    try {
+      for (const auto &point : points) {
+        if (shouldCancelMapRenderWork())
+          return false;
+        if (point[0] < viewPort.bbox.min.x || point[0] > viewPort.bbox.max.x ||
+            point[1] < viewPort.bbox.min.y || point[1] > viewPort.bbox.max.y)
+          continue;
+        auto ground = projection.groundForWorld({double(point[0]), double(point[1])});
+        const auto base = projection.projectGround(ground);
+        const auto crown = projection.projectElevatedGround(ground, 6.5, 1.0003);
+        const float diameter = std::clamp(
+            12.0 * map_transform::worldToScreenScale(zoom) * crown.depthScale, 5.0, 16.0);
+        if (!base.valid || !crown.valid || crown.x + diameter < 0 ||
+            crown.y + diameter < 0 || crown.x - diameter >= surface.width ||
+            crown.y - diameter >= surface.height)
+          continue;
+        canopies.push_back({ground.forward, float(crown.x), float(crown.y),
+                            float(base.x), float(base.y), diameter});
+      }
+    } catch (const std::bad_alloc &) {
+      canopies.clear();
+      MAPIO_LOG("MAPIO: design canopy workspace allocation failed\n");
+    }
+    std::sort(canopies.begin(), canopies.end(), [](const auto &a, const auto &b) {
+      if (a.depth != b.depth) return a.depth > b.depth;
+      return a.x < b.x;
+    });
   }
+  size_t nextCanopy = 0;
+  unsigned windowMarks = 0;
+  const auto paintCanopies = [&](double depth) {
+    while (nextCanopy < canopies.size() && canopies[nextCanopy].depth >= depth) {
+      if (shouldCancelMapRenderWork())
+        return false;
+      const auto &tree = canopies[nextCanopy++];
+      using map_design_replay::rgb565;
+      using map_design_replay::smoothLine;
+      smoothLine(surface, tree.baseX, tree.baseY, tree.x, tree.y, 1.3f, rgb565(0x545243));
+      smoothLine(surface, tree.x, tree.y, tree.x, tree.y, tree.diameter, rgb565(0x4E6547));
+      const float x = tree.x - tree.diameter * 0.10f;
+      const float y = tree.y - tree.diameter * 0.09f;
+      smoothLine(surface, x, y, x, y, tree.diameter * 0.73f, rgb565(0x658054));
+    }
+    return true;
+  };
 
   struct BuildingItem {
     MapBlock *block = nullptr;
@@ -4171,10 +4260,11 @@ bool Maps::readVectorMap(
                                      ((rgb >> 5U) & 0x07e0U) |
                                      ((rgb >> 3U) & 0x001fU));
       };
-      const uint16_t roofColor = rgb565(0xB9B2A8);
-      const uint16_t wallLight = rgb565(0x958E84);
-      const uint16_t wallMiddle = rgb565(0x827B72);
-      const uint16_t wallDark = rgb565(0x6D665E);
+      const bool useDayBuildingColors = designReplay && dayPalette;
+      const uint16_t roofColor = rgb565(useDayBuildingColors ? 0xC4B8AA : 0xB9B2A8);
+      const uint16_t wallLight = rgb565(useDayBuildingColors ? 0xA79D8F : 0x958E84);
+      const uint16_t wallMiddle = rgb565(useDayBuildingColors ? 0x91867A : 0x827B72);
+      const uint16_t wallDark = rgb565(useDayBuildingColors ? 0x7B7168 : 0x6D665E);
       constexpr size_t kMaximumCourtyardWorkspacePixels = 180000;
 
       Polygon buildingPolygon;
@@ -4193,7 +4283,7 @@ bool Maps::readVectorMap(
       };
 
       for (const BuildingItem &item : items) {
-        if (shouldCancelMapRenderWork())
+        if (shouldCancelMapRenderWork() || !paintCanopies(item.painterDepth))
           return false;
 
         size_t projectedCourtyardPixels = 0;
@@ -4336,6 +4426,8 @@ bool Maps::readVectorMap(
               buildingPolygon.bbox.max = Point16(maxX, maxY);
               const bool filled = fillPolygon(
                   buildingPolygon, surface, polygonScanlineNodes);
+              if (filled && designReplay && kind != map_building_renderer::Surface::Roof)
+                windowMarks += map_design_replay::drawWindows(surface, points, color);
               if (!filled && !shouldCancelMapRenderWork()) {
                 // fillPolygon uses a bounded PSRAM node workspace and reports
                 // allocation failure as false. Promote that result into the
@@ -4450,6 +4542,13 @@ bool Maps::readVectorMap(
       return fallbackRendered;
     }
     return false;
+  }
+
+  if (!paintCanopies(-std::numeric_limits<double>::infinity()))
+    return false;
+  if (designReplay) {
+    MAPIO_LOG("MAPIO: design profile=%s canopyCount=%u windowMarks=%u\n",
+              context.tuning.name, (unsigned)nextCanopy, windowMarks);
   }
 
   // Disabled profiles still parse compatible map blocks, but must not link
@@ -6416,7 +6515,9 @@ void Maps::renderLiveForeground() {
                                       visibleProjection, routeLineWidth,
                                       &presentation);
   RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
-                             &presented, &presentation);
+                             &presented, &presentation,
+                             !board::display::monochrome &&
+                                 renderer_tuning::isDesignReplay(rendererTuningProfile_));
 
   lv_obj_clear_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   lv_obj_invalidate(canvasForeground);

@@ -634,7 +634,7 @@ private:
   uint64_t lastNavigationSignature = 0;
   uint64_t lastProjectionSignature = 0;
   renderer_tuning::Profile rendererTuningProfile_ =
-      renderer_tuning::Profile::Current;
+      renderer_tuning::kDefaultProfile;
   uint64_t lastHeadingSessionSignature = 0;
   uint32_t headingSessionEpoch = 1;
   map_pose_input_policy::Tracker poseInputTracker;

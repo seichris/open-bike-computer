@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "firmware_diagnostics_config.hpp"
+#include "../renderer_tuning/renderer_tuning.hpp"
 
 // Development qualification only. Production profiles deliberately omit this.
 #ifndef MAP_STABLE_CAMERA
@@ -54,10 +55,13 @@ constexpr uint8_t DEFAULT_STREET_WIDTH = 4;
 constexpr uint8_t MAP_DEFAULT_DETAIL_LEVEL = 2;
 constexpr uint8_t MAP_DEFAULT_ROUTE_LINE_WIDTH = 4;
 constexpr uint8_t MAP_DEFAULT_ZOOM_LEVEL = 3;
-constexpr uint8_t MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH = 15;
+constexpr uint8_t MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH =
+    renderer_tuning::kDesignReplayEnabled ? 14 : 15;
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_ZOOM_LEVEL = 3;
-constexpr uint8_t DEFAULT_LABEL_DENSITY = 2;
-constexpr uint8_t MAP_NAVIGATION_DEFAULT_LABEL_DENSITY = 0;
+constexpr uint8_t DEFAULT_LABEL_DENSITY =
+    renderer_tuning::kDesignReplayEnabled ? 3 : 2;
+constexpr uint8_t MAP_NAVIGATION_DEFAULT_LABEL_DENSITY =
+    renderer_tuning::kDesignReplayEnabled ? 3 : 0;
 constexpr uint8_t DEFAULT_LABEL_LANGUAGE_MODE = 2;
 constexpr uint8_t DEFAULT_LABEL_TEXT_SIZE = 0;
 constexpr uint8_t DEFAULT_LABEL_ORIENTATION = 1;

@@ -112,7 +112,8 @@ public:
       const RouteSnapshot &snapshot, map_surface::Rgb565A8Surface surface,
       const map_projection::Projection &projection, uint8_t baseLineWidth,
       const map_transform::WorldPoint *presentedWorld = nullptr,
-      const RoutePresentationTransform *presentation = nullptr);
+      const RoutePresentationTransform *presentation = nullptr,
+      bool smoothEdges = false);
 
   /**
    * @brief Clear all route points

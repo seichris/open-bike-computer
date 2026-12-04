@@ -16,6 +16,7 @@
 #include "../maps/src/mapRouteGeometry.hpp"
 #include "../maps/src/mapPresentation.hpp"
 #include "../utils/src/line_rasterizer.hpp"
+#include "../maps/src/mapDesignReplay.hpp"
 #include "../../utils/src/gpsMath.hpp"
 #include <Arduino.h>
 #include <algorithm>
@@ -374,7 +375,7 @@ void RouteOverlay::drawSnapshot(
     const RouteSnapshot &snapshot, map_surface::Rgb565A8Surface surface,
     const map_projection::Projection &projection, uint8_t baseLineWidth,
     const map_transform::WorldPoint *presentedWorld,
-    const RoutePresentationTransform *presentation) {
+    const RoutePresentationTransform *presentation, bool smoothEdges) {
   if (!surface.valid())
     return;
 #ifdef WAVESHARE_EPAPER_397
@@ -395,6 +396,11 @@ void RouteOverlay::drawSnapshot(
       snapshot, projection, baseLineWidth, presentedWorld, presentation,
       [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2,
           uint8_t lineWidth) {
+        if (smoothEdges) {
+          map_design_replay::smoothRoute(surface, x1, y1, x2, y2, lineWidth,
+                                         navigation_visual_style::ROUTE_BLUE_RGB565);
+          return;
+        }
         line_rasterizer::drawFilledLine(
             surface.pixels, surface.width, surface.height,
             static_cast<uint32_t>(surface.colorStridePixels), x1, y1, x2, y2,

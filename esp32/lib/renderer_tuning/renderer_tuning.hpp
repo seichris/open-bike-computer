@@ -12,7 +12,22 @@ enum class Profile : uint8_t {
   Current = 1,
   Medium = 2,
   High = 3,
+  DesignNight = 4,
+  DesignDay = 5,
 };
+
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+constexpr bool kDesignReplayEnabled = true;
+#else
+constexpr bool kDesignReplayEnabled = false;
+#endif
+constexpr Profile kDefaultProfile =
+    kDesignReplayEnabled ? Profile::DesignNight : Profile::Current;
+
+constexpr bool isDesignReplay(Profile profile) {
+  return kDesignReplayEnabled &&
+         (profile == Profile::DesignNight || profile == Profile::DesignDay);
+}
 
 struct BuildingQuotas {
   size_t maximumRecords = 96;
@@ -58,6 +73,14 @@ constexpr Definition kHigh{
     6,
 };
 
+constexpr Definition kDesignNight{
+    Profile::DesignNight, "design-night", {384, 20000, 650000, 192, 12000, 360000}, 6,
+};
+
+constexpr Definition kDesignDay{
+    Profile::DesignDay, "design-day", kDesignNight.buildings, 6,
+};
+
 inline const Definition &definition(Profile profile) {
   switch (profile) {
   case Profile::Flat:
@@ -66,6 +89,10 @@ inline const Definition &definition(Profile profile) {
     return kMedium;
   case Profile::High:
     return kHigh;
+  case Profile::DesignNight:
+    return kDesignNight;
+  case Profile::DesignDay:
+    return kDesignDay;
   case Profile::Current:
   default:
     return kCurrent;
@@ -77,7 +104,10 @@ inline const char *name(Profile profile) { return definition(profile).name; }
 inline bool parse(const char *value, Profile &profile) {
   if (value == nullptr)
     return false;
-  for (const Definition *candidate : {&kFlat, &kCurrent, &kMedium, &kHigh}) {
+  for (const Definition *candidate :
+       {&kFlat, &kCurrent, &kMedium, &kHigh, &kDesignNight, &kDesignDay}) {
+    if ((!kDesignReplayEnabled && candidate->profile > Profile::High))
+      continue;
     if (std::strcmp(value, candidate->name) == 0) {
       profile = candidate->profile;
       return true;
