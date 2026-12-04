@@ -489,6 +489,127 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertIn("lv_image_set_scale", pinch_completion)
         self.assertNotIn("lv_image_set_pivot", pinch_completion)
 
+    def test_flat_standalone_gestures_share_one_view_presenter(self):
+        # Behaviour is covered by test_map_view_presenter.cpp. These guards
+        # only keep every writer of the flat gesture transform on that policy.
+        def presenter_branch(signature, phase):
+            body = function_body(MAP_RENDERER_SOURCE, signature)
+            guard = f"viewPresenter.phase() == map_view_presenter::Phase::{phase}"
+            self.assertIn(guard, body)
+            return function_body(body, guard)
+
+        release = presenter_branch("uint8_t Maps::commitPinchZoom", "Pinching")
+        # Release keeps the scaled frame; nothing puts the old zoom back at 1x.
+        self.assertIn("viewPresenter.endPinch(", release)
+        self.assertIn("applyViewPresentation();", release)
+        # The zoom asked for comes from the picture on screen, and the screen
+        # code takes it from the map view rather than from the recognizer.
+        self.assertIn("return requested.zoom;", release)
+        self.assertNotIn("targetZoom", release)
+        self.assertIn(
+            "zoom = mapView.commitPinchZoom(decision.targetZoom,",
+            MAIN_SCREEN_SOURCE,
+        )
+        self.assertNotIn("zoom = decision.targetZoom;", MAIN_SCREEN_SOURCE)
+        pinch_input = function_body(MAIN_SCREEN_SOURCE, "static void processMapPinchZoom")
+        self.assertIn("const bool viewPinch = mapView.isViewPinchActive();", pinch_input)
+        self.assertRegex(pinch_input, r"mapPinchController\.update\([^;]+zoom, viewPinch\)")
+        self.assertNotIn("resetPinchPresentationVisuals", release)
+        self.assertNotIn("settlementPending", release)
+        self.assertNotIn("lv_anim", release)
+        for signature, phase, call in (
+            ("void Maps::updatePinchPreview", "Pinching", "updatePinch("),
+            ("void Maps::cancelPinchPreview", "Pinching", "cancelGesture("),
+            ("void Maps::updateDragPreview", "Panning", "updatePan("),
+            ("void Maps::commitDragPreview", "Panning", "endPan("),
+            ("void Maps::handoffDragPreviewToPinch", "Panning",
+             "handPanToPinch("),
+            ("void Maps::cancelDragPreview", "Panning", "cancelGesture("),
+        ):
+            branch = presenter_branch(signature, phase)
+            self.assertIn(f"viewPresenter.{call}", branch)
+            self.assertIn("applyViewPresentation();", branch)
+        for signature, call in (
+            ("bool Maps::beginDragPreview", "viewPresenter.beginPan("),
+            ("bool Maps::beginPinchPreview", "viewPresenter.beginPinch("),
+        ):
+            begin = function_body(MAP_RENDERER_SOURCE, signature)
+            self.assertIn("viewPresenterEligible()", begin)
+            self.assertIn(call, begin)
+
+        # The image, the marker and the route read one snapshot, and no
+        # animation callback can write the canvas behind it.
+        apply = function_body(
+            MAP_RENDERER_SOURCE, "void Maps::applyViewPresentation"
+        )
+        self.assertIn("viewPresenter.snapshot()", apply)
+        self.assertIn("map_view_presenter::imageTransformFor", apply)
+        self.assertIn("updatePositionOverlay();", apply)
+        self.assertNotIn("lv_anim", apply)
+        marker = function_body(
+            MAP_RENDERER_SOURCE, "void Maps::updatePositionOverlay"
+        )
+        self.assertIn("viewPresenter.snapshot()", marker)
+        self.assertIn("view.placement.toScreen(", marker)
+        foreground = function_body(
+            MAP_RENDERER_SOURCE, "void Maps::renderLiveForeground"
+        )
+        self.assertIn("viewPresenter.snapshot()", foreground)
+        self.assertIn("presentation.scale = view.placement.scale", foreground)
+        self.assertIn("presentation->scale", ROUTE_SOURCE)
+
+        # A raster is judged against the held view before it is taken, and
+        # rebased on its own camera in the update that swaps it in.
+        publish = function_body(
+            MAP_RENDERER_SOURCE, "bool Maps::publishReadyFrame"
+        )
+        evaluate = publish.index("viewPresenter.evaluate(")
+        take = publish.index("renderJobs.takeReady(")
+        swap = publish.index("std::swap(bufMapScreen, bufMapTemp)")
+        accept = publish.index("viewPresenter.accept(viewRaster(result)")
+        self.assertLess(evaluate, take)
+        self.assertLess(take, swap)
+        self.assertLess(swap, accept)
+        self.assertLess(accept, publish.index("applyViewPresentation();", accept))
+        self.assertLess(accept, publish.index("renderLiveForeground();", accept))
+        raster = function_body(
+            MAP_RENDERER_SOURCE, "Maps::viewRaster(const RenderResult &result)"
+        )
+        self.assertIn("result.projection.config()", raster)
+        self.assertNotIn("Maps::point", raster)
+        self.assertNotIn("zoomLevel", raster)
+
+        service = function_body(
+            MAP_RENDERER_SOURCE, "bool Maps::serviceRenderPipeline"
+        )
+        self.assertIn("viewPresenter.sample(nowMs)", service)
+        self.assertIn("viewPresenter.fingerDown()", service)
+        self.assertIn("!viewPresenterEligible()", service)
+        # Waiting and easing keep the stable camera's retry path running.
+        early_return = service.index("settlementPending && !published")
+        stable_camera = service.index("serviceStableCamera(nowMs);")
+        self.assertLess(early_return, stable_camera)
+        self.assertNotIn("viewPresenter", service[early_return:stable_camera])
+        self.assertIn("viewPresenter.retryDue(nowMs)", MAP_CAMERA_AMOLED_SOURCE)
+        self.assertIn("viewPresenter.retryDue(nowMs)", MAP_HEADER_SOURCE)
+        failure = function_body(MAP_RENDERER_SOURCE, "bool Maps::takeRenderFailure")
+        self.assertIn("noteViewRenderFailure(", failure)
+
+        # Lifecycle: the presenter's raster dies with the map objects, and a
+        # held view never follows the rider to another tile.
+        for signature in (
+            "void Maps::deleteMapScrSprites",
+            "void Maps::createMapScrSprites",
+        ):
+            self.assertIn(
+                "viewPresenter.reset();",
+                function_body(MAP_RENDERER_SOURCE, signature),
+            )
+        show_tile = function_body(
+            MAIN_SCREEN_SOURCE, "static void showMainTile(tileName tile)"
+        )
+        self.assertIn("mapView.resetViewPresentation();", show_tile)
+
     def test_course_up_scheduler_honors_legacy_heading_negotiation(self):
         heading = function_body(
             MAIN_SCREEN_SOURCE,

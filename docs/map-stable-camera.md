@@ -41,9 +41,31 @@ qualified.
   Outstanding lag remains measured, but the last complete camera, live route,
   and any in-bounds position marker remain visible until a replacement frame is
   accepted. Navigation never replaces an available map with a loading label.
-  Static views do not expire merely because time passes. Gesture ownership
-  retains its existing preview/settlement path and is explicitly excluded from
-  camera screenshot evidence.
+  Static views do not expire merely because time passes. Gesture ownership is
+  explicitly excluded from camera screenshot evidence.
+- On the flat standalone Map, pan and pinch share one presentation policy,
+  `mapViewPresenter.hpp`. It keeps three cameras apart: the requested camera,
+  the accepted raster with the projection it was rendered with, and the
+  effective screen camera (that raster seen through a scale and offset). The
+  base image, rider marker and route line read one snapshot of it. Releasing a
+  gesture keeps the frame exactly as the fingers left it; it is not put back at
+  1x for the old zoom. When a raster is accepted, the placement is rebased on
+  that raster's own camera in the same UI update, so the world point under the
+  fingers and the effective scale do not move, and only then is the residual
+  eased out on the UI tick. A current job rendered for an earlier camera is
+  shown if it covers the held view and otherwise skipped. The preview is
+  bounded to the raster's pixels while the full drag or zoom is still what
+  gets requested. With `m` spare raster pixels per side (64 at rest on the
+  round 1.75-inch panel) a drag of up to `2m - 2` px per axis hands over
+  without the picture moving. A longer one cannot be shown by either raster
+  in between: the swap moves the picture by the excess and the rest is eased.
+  A new gesture is accepted while waiting or easing and starts
+  from the picture on screen; a released pinch asks for the runtime zoom
+  nearest to that picture. A failed render backs off (250 ms doubling to
+  2 s) and after three failures or 8 s reports exhaustion; the held frame,
+  the requested zoom and touch all stay. At rest the placement is the identity
+  crop described above. Perspective frames (3D Terrain), Map + Navigation and
+  e-paper keep the older preview/settlement path.
 
 ## Ownership and memory
 
@@ -108,6 +130,10 @@ remain readable; malformed present headers fail closed.
    capability/persistence tests, guidance/debug integration tests and Swift
    navigation tests. Build iOS through its repository wrapper. Build both
    firmware families through the locked helper or explicit both-target CI.
+   `esp32/tools/simulator_map_view_replay.py` replays standalone Map pans on
+   the 1.75-inch emulator and checks the held picture, the handoff and the
+   marker from panel pixels. It is not part of dev-check, and the emulator's
+   single touch contact rules out the pinch.
 2. Confirm the connected model and stable USB serial, exact clean commit and
    remote-debug profile. Obtain fresh flash authorization and retain post-flash
    identity/ready evidence under `AGENTS.md`. Use a signed FMB v4 fixture with

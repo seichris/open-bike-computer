@@ -42,7 +42,8 @@ struct Decision {
 
 class Controller {
 public:
-  Decision update(const Frame &frame, uint8_t runtimeZoom) {
+  Decision update(const Frame &frame, uint8_t runtimeZoom,
+                  bool presenterOwnsZoom = false) {
     if (frame.sequence == lastSequence_) {
       return {};
     }
@@ -56,7 +57,7 @@ public:
     }
 
     if (frame.count < 2) {
-      return handleContactLoss(frame.count);
+      return handleContactLoss(frame.count, presenterOwnsZoom);
     }
     releaseFrames_ = 0;
 
@@ -121,8 +122,11 @@ public:
       filteredRatio_ = (kNewSampleWeight * rawRatio) +
                        ((1.0 - kNewSampleWeight) * filteredRatio_);
     }
-    filteredRatio_ =
-        map_transform::clampPreviewRatio(filteredRatio_, baseZoom_);
+    // A new gesture can start while the requested zoom is still rendering.
+    // In that case only the presenter knows the scale the fingers started on.
+    if (!presenterOwnsZoom)
+      filteredRatio_ =
+          map_transform::clampPreviewRatio(filteredRatio_, baseZoom_);
     return {Action::Update, filteredRatio_, midpointX, midpointY, baseZoom_};
   }
 
@@ -188,7 +192,7 @@ private:
     return first.id != second.id;
   }
 
-  Decision handleContactLoss(uint8_t contactCount) {
+  Decision handleContactLoss(uint8_t contactCount, bool presenterOwnsZoom) {
     if (state_ == State::Idle)
       return {};
     if (contactCount == 0) {
@@ -200,14 +204,18 @@ private:
       return {};
 
     if (state_ == State::Active) {
-      const double effectiveScale =
-          map_transform::worldToScreenScale(baseZoom_) * filteredRatio_;
-      const uint8_t target =
-          map_transform::nearestRuntimeZoom(effectiveScale);
       if (contactCount == 0)
         state_ = State::Idle;
       else
         state_ = State::SuppressedUntilRelease;
+      if (presenterOwnsZoom) {
+        return {Action::Commit, filteredRatio_, lastMidpointX_,
+                lastMidpointY_, baseZoom_};
+      }
+      const double effectiveScale =
+          map_transform::worldToScreenScale(baseZoom_) * filteredRatio_;
+      const uint8_t target =
+          map_transform::nearestRuntimeZoom(effectiveScale);
       if (target == baseZoom_) {
         return {Action::Cancel, filteredRatio_, lastMidpointX_,
                 lastMidpointY_, baseZoom_};

@@ -257,14 +257,31 @@ pipeline; `isPosMoved` stays pending while a course-up heading is deferred (undo
 settlementPending/capturedFollowGps/hasZoomOutBackdrop`, `:612` backdrop `prepared`.
 Idle / Active / SettlementPending / Animating (unobservable: struct zeroed before the
 LVGL animation ends, `:8408`). Backdrop support is hard-wired off (`:7821`, `:7838`) so
-three fields and ~10 branches are dead state.
+three fields and ~10 branches are dead state. Since the view presenter (below) this
+machine runs only for perspective standalone frames and builds without the stable
+camera.
+
+**MAP-9a Flat standalone view presenter** — `maps/src/mapViewPresenter.hpp`
+`Presenter::phase_`: Rest / Panning / Pinching / Awaiting / Easing, explicit and
+host-tested (`tools/tests/test_map_view_presenter.cpp`). Owns pan and pinch on flat
+standalone Map frames with the stable camera on. `Maps::viewPresenter` is fed at
+publication (`evaluate` before the raster is taken, `accept` in the swap), sampled on
+the UI tick, and reset when the map objects are rebuilt, the tile changes or a
+perspective frame is published. A released pinch asks for the runtime zoom nearest to
+the picture left on screen (`pinchZoom`), which `commitPinchZoom` returns to the screen
+code. Three flags sit beside it in `Maps`: `viewPresentationApplied_` (the base image
+still carries a presenter transform that the first tick at rest removes),
+`viewPanSettling_` (a released drag holds its render request for the settlement delay)
+and `viewExhaustionReported_` (the exhaustion warning is logged once per wait).
+Easing has no LVGL animation, so nothing can write the canvas after a newer gesture.
 
 **MAP-10 Drag presentation + rolling raster** — `utils/src/mapDragPreview.hpp:82-86`
 `active_`, `settlementPending_`, `committedAtMs_`; `maps.hpp:723-738` `usesRollingRaster`,
 `waitsForRollingRaster`, `hasBackdrop`. Idle / DraggingOnRaster / DraggingWaiting /
 DraggingStatic / SettlementPending / HandedToPinch. `settlementPending_` ends only when
 a frame publishes or a cancel arrives; a failing render parks it until the failure retry.
-`active && settlementPending` is reachable (begin during settlement).
+`active && settlementPending` is reachable (begin during settlement). Flat standalone
+frames no longer enter it (MAP-9a).
 
 **MAP-11 Rolling raster window** — `maps.hpp:702-716` `rollingRasterWindow.valid`,
 `rollingForegroundReady`. Invalid / Building / Valid / Valid+Foreground; reuse decided

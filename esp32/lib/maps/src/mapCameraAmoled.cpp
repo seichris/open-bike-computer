@@ -62,7 +62,10 @@ void Maps::serviceStableCamera(uint32_t nowMs) {
   renderer_diagnostics::noteCameraForWindow(
       visibleRenderResult.version.diagnosticsWindowId, sample);
   cameraEvidence = sample;
-  if (required && uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs) {
+  // A camera whose render just failed while a gesture's view is held is asked
+  // for again on the presenter's backoff, not every refresh interval.
+  if (required && viewPresenter.retryDue(nowMs) &&
+      uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs) {
     RenderRequest request;
     if (buildRenderRequest(zoom, nowMs, request) && submitRenderRequest(request))
       lastCameraRequestMs = nowMs;

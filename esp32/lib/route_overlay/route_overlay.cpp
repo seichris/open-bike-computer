@@ -259,11 +259,18 @@ void drawRouteSnapshotImpl(
   const auto present = [&](double x, double y) {
     if (presentation == nullptr)
       return map_presentation::ScreenPoint{x, y};
-    return map_presentation::presentFramePoint(
+    const auto shown = map_presentation::presentFramePoint(
         {x, y},
         {presentation->inputPivotX, presentation->inputPivotY},
         {presentation->outputPivotX, presentation->outputPivotY},
         presentation->rotationRad);
+    if (presentation->scale == 1.0)
+      return shown;
+    return map_presentation::ScreenPoint{
+        presentation->outputPivotX +
+            (shown.x - presentation->outputPivotX) * presentation->scale,
+        presentation->outputPivotY +
+            (shown.y - presentation->outputPivotY) * presentation->scale};
   };
 
   const bool raised = presentation && presentation->raiseForElevation;
