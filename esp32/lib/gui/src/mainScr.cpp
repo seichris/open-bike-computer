@@ -503,6 +503,7 @@ static void processMapPinchZoom() {
     return;
   }
   const auto touchFrame = getTouchFrameSnapshot();
+  const bool viewPinch = mapView.isViewPinchActive();
   map_pinch_zoom::Decision decision;
   if (!standaloneMapAcceptsMultiTouch()) {
     decision = mapPinchController.cancelForContext(touchFrame.count);
@@ -512,8 +513,8 @@ static void processMapPinchZoom() {
          mapView.isDragSettlementPending())) {
       mapView.handoffDragPreviewToPinch();
     }
-    decision =
-        mapPinchController.update(pinchFrameFromTouch(touchFrame), zoom);
+    decision = mapPinchController.update(pinchFrameFromTouch(touchFrame),
+                                         zoom, viewPinch);
   }
 
   switch (decision.action) {
@@ -529,12 +530,16 @@ static void processMapPinchZoom() {
     mapView.updatePinchPreview(decision.previewRatio, decision.midpointX,
                                decision.midpointY);
     break;
-  case map_pinch_zoom::Action::Commit:
-    zoom = decision.targetZoom;
-    mapView.commitPinchZoom(zoom, decision.previewRatio, decision.midpointX,
-                            decision.midpointY);
-    requestMapRender(map_render_policy::Reason::Zoom);
+  case map_pinch_zoom::Action::Commit: {
+    // The map view has the last word on the zoom: it settles on the picture
+    // the fingers left on screen, which the recognizer cannot see.
+    const uint8_t previousZoom = zoom;
+    zoom = mapView.commitPinchZoom(decision.targetZoom, decision.previewRatio,
+                                   decision.midpointX, decision.midpointY);
+    if (!viewPinch || zoom != previousZoom)
+      requestMapRender(map_render_policy::Reason::Zoom);
     break;
+  }
   case map_pinch_zoom::Action::Cancel:
     mapView.cancelPinchPreview();
     break;
@@ -2479,7 +2484,7 @@ static void refreshNearbyMarkers(uint32_t nowMs) {
   if (!nearby.showingMap || !nearby.haveResults ||
       !mapView.hasPublishedMapFrame()) return;
   if (!mapView.isDragPreviewActive() && !mapView.isDragSettlementPending() &&
-      nearby.lastLayoutMs != 0 &&
+      !mapView.isViewPresentationEngaged() && nearby.lastLayoutMs != 0 &&
       static_cast<uint32_t>(nowMs - nearby.lastLayoutMs) < 100U) return;
   nearby.lastLayoutMs = nowMs;
   auto &projected = nearby.projected;
@@ -2774,6 +2779,10 @@ static void showMainTile(tileName tile) {
   if (tile != MAP && tile != NEARBY) {
     mapView.cancelDragPreview();
   }
+  // A held or easing gesture view belongs to the screen it was made on. Every
+  // tile change starts from the accepted frame as rendered; map-backed tiles
+  // stay concealed below until a frame for the destination is published.
+  mapView.resetViewPresentation();
   if (isMapBackedTile(activeTile)) {
     // Map and Map + Navigation share one front canvas but have different
     // style/projection semantics. Conceal that canvas for every map-backed

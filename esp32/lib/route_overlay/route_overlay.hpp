@@ -49,6 +49,9 @@ struct RoutePresentationTransform {
   double outputPivotX = 0.0;
   double outputPivotY = 0.0;
   double rotationRad = 0.0;
+  // Magnification about the output pivot. 1 except while the standalone map
+  // holds a scaled frame between a pinch and the raster that settles it.
+  double scale = 1.0;
   const void *elevationContext = nullptr;
   map_projection::ProjectedPoint (*raiseForElevation)(
       const void *, map_transform::WorldPoint,

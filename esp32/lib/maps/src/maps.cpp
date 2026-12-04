@@ -949,6 +949,11 @@ static map_drag_preview::CanvasExtent canvasExtent(
           static_cast<uint16_t>(drawBuffer->header.h)};
 }
 
+// Where LVGL puts the first pixel of a center-aligned child of that extent.
+static int32_t centerAlignedOrigin(int32_t containerExtent, int32_t extent) {
+  return containerExtent / 2 - extent / 2;
+}
+
 static void setPinchCanvasScale(void *object, int32_t scale) {
   lv_image_set_scale(static_cast<lv_obj_t *>(object),
                      static_cast<uint32_t>(scale));
@@ -5929,6 +5934,30 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       return false;
     }
   }
+  if (viewPresenter.engaged() && viewPresenterEligible() &&
+      !readyRenderResult.projection.isBirdsEye() &&
+      viewPresenter.evaluate(viewRaster(readyRenderResult),
+                             requestedViewCamera()) ==
+          map_view_presenter::Verdict::Defer) {
+    // A gesture's view is being held. This job is current but was rendered
+    // for another camera and cannot continue that view without uncovering
+    // the panel, so the worker moves on to the camera that was asked for.
+#if FIRMWARE_DIAGNOSTICS
+    renderer_diagnostics::noteJobForWindow(
+        readyRenderResult.version.diagnosticsWindowId,
+        renderer_diagnostics::JobEvent::Stale);
+#endif
+    renderJobs.rejectReadyAsStale();
+    readyRenderResultValid = false;
+    isPosMoved = true;
+    redrawMap = true;
+    const TaskHandle_t worker = renderWorkerTaskHandle;
+    xSemaphoreGive(renderStateMutex);
+    if (worker != nullptr)
+      xTaskNotifyGive(worker);
+    MAPIO_LOG("MAPIO: render-view deferred before publication\n");
+    return false;
+  }
   const size_t requiredFrameBytes =
       static_cast<size_t>(readyRenderResult.renderStridePixels) *
       readyRenderResult.renderHeight * sizeof(uint16_t);
@@ -6033,7 +6062,21 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   finishDragSettlement();
   finishPinchSettlement();
   updatePresentedPose(nowMs);
-  updatePresentedFrameTransform();
+  // The raster swap and the placement that keeps the picture where it was
+  // belong to this one UI update: the presenter rebases on the camera this
+  // frame was really rendered with before anything is drawn from it.
+  if (map_profile_protocol::STABLE_CAMERA_ENABLED && isMainScreen &&
+      isMapScreenActive() && mapTile != nullptr &&
+      !result.projection.isBirdsEye()) {
+    syncViewPanel();
+    viewPresenter.accept(viewRaster(result), requestedViewCamera(), nowMs);
+  } else {
+    viewPresenter.reset();
+  }
+  if (viewPresenter.engaged() || viewPresentationApplied_)
+    applyViewPresentation();
+  if (!viewPresenter.engaged())
+    updatePresentedFrameTransform();
   renderLiveForeground();
   lv_obj_invalidate(canvasMap);
   const uint32_t swapDurationUs = micros() - swapStartedUs;
@@ -6306,6 +6349,15 @@ void Maps::renderLiveForeground() {
     hideForeground();
     return;
   }
+  // The route is redrawn through the same snapshot as the base image while a
+  // released gesture waits for or eases onto its raster. With a finger down
+  // it stays hidden: redrawing it for every touch sample is not worth it.
+  const map_view_presenter::Snapshot view = viewPresenter.snapshot();
+  const bool viewOwnsPlacement = view.hasRaster && !view.identity;
+  if (viewPresenter.fingerDown()) {
+    hideForeground();
+    return;
+  }
   const uint16_t width = mapScrWidth;
   const uint16_t height = mapSet.mapFullScreen ? mapScrFull : mapScrHeight;
   const size_t required = rgb565A8BufferSize(width, height);
@@ -6365,6 +6417,14 @@ void Maps::renderLiveForeground() {
   presentationSignature = fnvMix64(presentationSignature, height);
   presentationSignature =
       fnvMix64(presentationSignature, routeLineWidth);
+  if (viewOwnsPlacement) {
+    presentationSignature =
+        fnvMix64(presentationSignature, doubleBits(view.placement.scale));
+    presentationSignature =
+        fnvMix64(presentationSignature, doubleBits(view.placement.offset.x));
+    presentationSignature =
+        fnvMix64(presentationSignature, doubleBits(view.placement.offset.y));
+  }
   if (presentationSignature == lastForegroundPresentationSignature &&
       !lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN)) {
     return;
@@ -6401,6 +6461,16 @@ void Maps::renderLiveForeground() {
   presentation.outputPivotY =
       visibleProjection.anchorY() - visibleRenderResult.overscanPixels;
   presentation.rotationRad = rotationDelta;
+  if (viewOwnsPlacement && mapTile != nullptr) {
+    // Where the placement puts the frame's pivot, in this canvas's pixels.
+    const auto pivotOnTile =
+        view.placement.toScreen({projectedPivot.x, projectedPivot.y});
+    presentation.outputPivotX =
+        pivotOnTile.x - centerAlignedOrigin(lv_obj_get_width(mapTile), width);
+    presentation.outputPivotY =
+        pivotOnTile.y - centerAlignedOrigin(lv_obj_get_height(mapTile), height);
+    presentation.scale = view.placement.scale;
+  }
   if (visibleRenderResult.navigationTerrain) {
     presentation.elevationContext = visibleRenderResult.navigationTerrain.get();
     presentation.raiseForElevation = [](
@@ -6428,7 +6498,143 @@ void Maps::renderLiveForeground() {
 bool Maps::presentationGestureOwnsTransforms() const {
   return dragPreviewController.active() ||
          dragPreviewController.settlementPending() ||
-         pinchPresentation.active || pinchPresentation.settlementPending;
+         pinchPresentation.active || pinchPresentation.settlementPending ||
+         viewPresenter.engaged();
+}
+
+bool Maps::viewPresenterEligible() const {
+  // Scale and translation can re-place only a flat frame. The presenter holds
+  // the raster on screen, so a frame published for another screen or in
+  // perspective leaves it empty and the older gesture path takes over.
+  return map_profile_protocol::STABLE_CAMERA_ENABLED && mapSet.vectorMap &&
+         isMainScreen && isMapScreenActive() && mapTile != nullptr &&
+         canvasMap != nullptr && publishedMapFrame && hasVisibleProjection &&
+         !visibleProjection.isBirdsEye() && viewPresenter.hasRaster() &&
+         viewPresenter.raster().sequence ==
+             visibleRenderResult.version.sequence;
+}
+
+map_view_presenter::Raster
+Maps::viewRaster(const RenderResult &result) const {
+  // The camera the frame was actually rendered with, not the one wanted now.
+  const map_projection::Config &config = result.projection.config();
+  map_view_presenter::Raster raster;
+  raster.sequence = result.version.sequence;
+  raster.center = config.worldOrigin;
+  raster.anchor = {config.anchorX - config.rasterCellOffset.x,
+                   config.anchorY - config.rasterCellOffset.y};
+  raster.zoom = config.zoom;
+  raster.rotationRad = config.rotationRad;
+  raster.width = result.renderWidth;
+  raster.height = result.renderHeight;
+  if (mapTile != nullptr) {
+    raster.rest = {
+        static_cast<double>(centerAlignedOrigin(lv_obj_get_width(mapTile),
+                                                result.renderWidth)),
+        static_cast<double>(centerAlignedOrigin(lv_obj_get_height(mapTile),
+                                                result.renderHeight))};
+  }
+  raster.follow = result.followPosition;
+  return raster;
+}
+
+map_view_presenter::Camera Maps::requestedViewCamera() const {
+  map_view_presenter::Camera camera;
+  camera.center = {static_cast<double>(Maps::point.x),
+                   static_cast<double>(Maps::point.y)};
+  camera.zoom = map_transform::clampRuntimeZoom(zoom);
+  camera.follow = Maps::followGps;
+  return camera;
+}
+
+map_view_presenter::ScreenPoint Maps::tilePoint(int16_t screenX,
+                                                int16_t screenY) const {
+  lv_area_t tile;
+  lv_obj_get_coords(mapTile, &tile);
+  return {static_cast<double>(screenX - tile.x1),
+          static_cast<double>(screenY - tile.y1)};
+}
+
+void Maps::syncViewPanel() {
+  if (mapTile == nullptr)
+    return;
+  viewPresenter.setPanel(map_view_presenter::panelFor(
+      lv_obj_get_width(mapTile), lv_obj_get_height(mapTile),
+      board::display::round));
+}
+
+void Maps::applyRequestedViewCamera(const map_view_presenter::Camera &camera) {
+  if (camera.follow) {
+    Maps::followGps = true;
+  } else {
+    Maps::point.x = static_cast<int32_t>(std::lround(camera.center.x));
+    Maps::point.y = static_cast<int32_t>(std::lround(camera.center.y));
+    Maps::followGps = false;
+  }
+  Maps::isPosMoved = true;
+  Maps::redrawMap = true;
+}
+
+void Maps::applyViewPresentation() {
+  if (canvasMap == nullptr || mapTile == nullptr)
+    return;
+  const map_view_presenter::Snapshot view = viewPresenter.snapshot();
+  if (!view.hasRaster || view.identity) {
+    if (!viewPresentationApplied_)
+      return;
+    // Back at rest: the accepted raster is shown exactly as rendered, and
+    // the ordinary stable-camera presentation owns it again.
+    lv_img_set_angle(canvasMap, 0);
+    lv_image_set_scale(canvasMap, LV_SCALE_NONE);
+    lv_image_set_pivot(canvasMap, 0, 0);
+    lv_obj_center(canvasMap);
+    lv_obj_invalidate(canvasMap);
+    viewPresentationApplied_ = false;
+    lastFramePresentationSignature = 0;
+    lastForegroundPresentationSignature = 0;
+    updatePositionOverlay();
+    return;
+  }
+
+  const map_view_presenter::Raster &raster = viewPresenter.raster();
+  const map_view_presenter::ImageTransform image =
+      map_view_presenter::imageTransformFor(view.placement, raster,
+                                            view.focal);
+  // canvasMap stays center-aligned; its position is an offset from there.
+  const int32_t alignedX = image.left - static_cast<int32_t>(raster.rest.x);
+  const int32_t alignedY = image.top - static_cast<int32_t>(raster.rest.y);
+  lv_point_t pivot{};
+  lv_image_get_pivot(canvasMap, &pivot);
+  const bool unchanged =
+      viewPresentationApplied_ && pivot.x == image.pivotX &&
+      pivot.y == image.pivotY &&
+      static_cast<uint32_t>(lv_image_get_scale_x(canvasMap)) == image.scale &&
+      lv_obj_get_x_aligned(canvasMap) == alignedX &&
+      lv_obj_get_y_aligned(canvasMap) == alignedY &&
+      !lv_obj_has_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
+  if (!unchanged) {
+    lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_img_set_angle(canvasMap, 0);
+    lv_image_set_pivot(canvasMap, image.pivotX, image.pivotY);
+    lv_image_set_scale(canvasMap, image.scale);
+    lv_obj_set_pos(canvasMap, alignedX, alignedY);
+    lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_invalidate(canvasMap);
+    viewPresentationApplied_ = true;
+  }
+  // The rider marker reads the same snapshot in the same update.
+  updatePositionOverlay();
+}
+
+void Maps::resetViewPresentation() {
+  viewPresenter.abandon();
+  viewPanSettling_ = false;
+  viewExhaustionReported_ = false;
+  applyViewPresentation();
+}
+
+void Maps::noteViewRenderFailure(uint32_t nowMs) {
+  viewPresenter.noteFailure(nowMs);
 }
 
 renderer_diagnostics::CameraSample Maps::captureCameraMetadata() const {
@@ -6451,8 +6657,31 @@ bool Maps::serviceRenderPipeline(uint32_t nowMs) {
     return false;
   invalidateRenderSemantics(nowMs);
   updatePresentedPose(nowMs);
+  // The flat standalone presentation does not outlive its screen or its
+  // projection: leaving either puts the accepted raster back as rendered.
+  if ((viewPresenter.engaged() || viewPresentationApplied_) &&
+      !viewPresenterEligible())
+    resetViewPresentation();
+  // Easing is sampled here, on the UI tick. There is no animation callback
+  // that could write the canvas after a newer gesture has taken it.
+  const map_view_presenter::Snapshot view = viewPresenter.sample(nowMs);
+  if (viewPanSettling_ &&
+      static_cast<uint32_t>(nowMs - viewPanReleasedAtMs_) >=
+          map_drag_preview::kSettlementDelayMs)
+    viewPanSettling_ = false;
+  if (view.exhausted != viewExhaustionReported_) {
+    viewExhaustionReported_ = view.exhausted;
+    if (view.exhausted) {
+      ESP_LOGW(TAG,
+               "Map view still waiting for zoom %u: holding frame %lu, "
+               "retrying slowly",
+               static_cast<unsigned>(map_transform::clampRuntimeZoom(zoom)),
+               static_cast<unsigned long>(view.rasterSequence));
+    }
+  }
   const bool gestureActive = dragPreviewController.active() ||
-                             pinchPresentation.active;
+                             pinchPresentation.active ||
+                             viewPresenter.fingerDown();
   const bool settlementPending =
       dragPreviewController.settlementPending() ||
       pinchPresentation.settlementPending;
@@ -6464,7 +6693,19 @@ bool Maps::serviceRenderPipeline(uint32_t nowMs) {
   if (gestureActive || (settlementPending && !published))
     return false;
   serviceStableCamera(nowMs);
-  updatePresentedFrameTransform();
+  if (viewPresenter.engaged() || viewPresentationApplied_)
+    applyViewPresentation();
+  if (!viewPresenter.engaged())
+    updatePresentedFrameTransform();
+  if (viewPresenter.phase() == map_view_presenter::Phase::Awaiting &&
+      !isPosMoved && viewPresenter.retryDue(nowMs) &&
+      !dragPreviewBlocksMapRender(nowMs) &&
+      !hasPendingRenderForCurrentScreen()) {
+    // Nothing is rendering for the camera being waited on (its job was
+    // deferred, failed or superseded): ask for it again.
+    isPosMoved = true;
+    redrawMap = true;
+  }
   renderLiveForeground();
   return published;
 }
@@ -6579,6 +6820,8 @@ bool Maps::takeRenderFailure() {
   if (pending)
     recoveryPending_ = true;
   xSemaphoreGive(renderStateMutex);
+  if (pending)
+    noteViewRenderFailure(millis());
   return pending;
 }
 
@@ -7394,6 +7637,11 @@ bool Maps::takeVectorMapFolderActivationResult(
  *
  */
 void Maps::deleteMapScrSprites() {
+  // The raster the presenter holds dies with these objects.
+  viewPresenter.reset();
+  viewPresentationApplied_ = false;
+  viewPanSettling_ = false;
+  viewExhaustionReported_ = false;
   cancelDragPreview();
   cancelPinchPreview();
   pinchZoomOutBackdrop = {};
@@ -7515,6 +7763,10 @@ void Maps::createMapScrSprites() {
   memset(bufMapForeground, 0, foregroundBytes);
   invalidateRollingRasterWindow();
   invalidatePinchZoomOutBackdrop();
+  viewPresenter.reset();
+  viewPresentationApplied_ = false;
+  viewPanSettling_ = false;
+  viewExhaustionReported_ = false;
   publishedMapFrame = false;
   publishedMapFound = false;
   framePublicationPending = false;
@@ -8383,6 +8635,20 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
     return false;
   }
 
+  if (viewPresenterEligible() && !dragPreviewController.settlementPending()) {
+    // Flat standalone map: the drag starts from whatever is on screen now,
+    // including a frame still waiting for its raster or easing onto it.
+    syncViewPanel();
+    if (viewPresenter.beginPan(millis())) {
+      viewPanSettling_ = false;
+      if (Maps::canvasForeground != nullptr)
+        lv_obj_add_flag(Maps::canvasForeground, LV_OBJ_FLAG_HIDDEN);
+      lastForegroundPresentationSignature = 0;
+      applyViewPresentation();
+      return true;
+    }
+  }
+
   const uint8_t normalizedZoom = map_transform::clampRuntimeZoom(baseZoom);
   const bool continuingSettlement =
       dragPreviewController.settlementPending();
@@ -8492,6 +8758,12 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
 }
 
 void Maps::updateDragPreview(int16_t sessionDx, int16_t sessionDy) {
+  if (viewPresenter.phase() == map_view_presenter::Phase::Panning) {
+    viewPresenter.updatePan({static_cast<double>(sessionDx),
+                             static_cast<double>(sessionDy)});
+    applyViewPresentation();
+    return;
+  }
   if (!dragPreviewController.active())
     return;
   applyDragPreviewOffset(dragPreviewController.preview(sessionDx, sessionDy));
@@ -8506,6 +8778,18 @@ void Maps::updateDragPreview(int16_t sessionDx, int16_t sessionDy) {
 
 void Maps::commitDragPreview(int16_t sessionDx, int16_t sessionDy,
                              uint32_t nowMs) {
+  if (viewPresenter.phase() == map_view_presenter::Phase::Panning) {
+    // The camera asked for is the whole drag, even where the picture stopped
+    // at the frame's edge. The frame on screen stays where the finger left
+    // it until a raster for that camera can take over.
+    applyRequestedViewCamera(viewPresenter.endPan(
+        {static_cast<double>(sessionDx), static_cast<double>(sessionDy)},
+        map_transform::clampRuntimeZoom(zoom), nowMs));
+    viewPanSettling_ = true;
+    viewPanReleasedAtMs_ = nowMs;
+    applyViewPresentation();
+    return;
+  }
   if (!dragPreviewController.active())
     return;
   const map_drag_preview::Offset committed =
@@ -8546,6 +8830,15 @@ void Maps::commitDragPreview(int16_t sessionDx, int16_t sessionDy,
 }
 
 void Maps::handoffDragPreviewToPinch() {
+  if (viewPresenter.phase() == map_view_presenter::Phase::Panning) {
+    // The pinch takes over the picture under the fingers, so the camera is
+    // the one on screen rather than the full distance the finger travelled.
+    applyRequestedViewCamera(viewPresenter.handPanToPinch(
+        map_transform::clampRuntimeZoom(zoom), millis()));
+    viewPanSettling_ = false;
+    applyViewPresentation();
+    return;
+  }
   if (!dragPreviewController.active() &&
       !dragPreviewController.settlementPending()) {
     return;
@@ -8609,6 +8902,10 @@ void Maps::resetDragPresentationVisuals() {
 }
 
 void Maps::cancelDragPreview() {
+  if (viewPresenter.phase() == map_view_presenter::Phase::Panning) {
+    viewPresenter.cancelGesture(requestedViewCamera(), millis());
+    applyViewPresentation();
+  }
   if (dragPreviewController.active() ||
       dragPreviewController.settlementPending()) {
     resetDragPresentationVisuals();
@@ -8632,6 +8929,26 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
       dragPreviewController.active() ||
       dragPreviewController.settlementPending()) {
     return false;
+  }
+
+  if (viewPresenterEligible() && !pinchPresentation.active) {
+    // Flat standalone map: a pinch is accepted in every phase and starts
+    // from the picture on screen, whichever zoom its raster was drawn at.
+    syncViewPanel();
+    if (viewPresenter.beginPinch(tilePoint(midpointX, midpointY),
+                                 Maps::followGps, millis())) {
+      viewPanSettling_ = false;
+      if (Maps::canvasForeground != nullptr)
+        lv_obj_add_flag(Maps::canvasForeground, LV_OBJ_FLAG_HIDDEN);
+      lastForegroundPresentationSignature = 0;
+      lv_obj_set_style_bg_color(mapTile, lv_color_hex(kMapBackgroundColor), 0);
+      lv_obj_set_style_bg_opa(mapTile, LV_OPA_COVER, 0);
+      applyViewPresentation();
+#ifdef WAVESHARE_TOUCH_DIAGNOSTICS
+      recordPinchPreviewFrame(true);
+#endif
+      return true;
+    }
   }
 
   pinchPresentation.active = true;
@@ -8752,6 +9069,14 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
 
 void Maps::updatePinchPreview(double previewRatio, int16_t midpointX,
                               int16_t midpointY) {
+  if (viewPresenter.phase() == map_view_presenter::Phase::Pinching) {
+    viewPresenter.updatePinch(previewRatio, tilePoint(midpointX, midpointY));
+    applyViewPresentation();
+#ifdef WAVESHARE_TOUCH_DIAGNOSTICS
+    recordPinchPreviewFrame();
+#endif
+    return;
+  }
   if (!pinchPresentation.active || Maps::canvasMap == nullptr) {
     return;
   }
@@ -8840,6 +9165,12 @@ void Maps::resetPinchPresentationVisuals() {
 }
 
 void Maps::cancelPinchPreview() {
+  if (viewPresenter.phase() == map_view_presenter::Phase::Pinching) {
+    // Abandoned, not committed: the requested camera is unchanged and the
+    // picture eases back to it (or goes on waiting for it) from where it is.
+    viewPresenter.cancelGesture(requestedViewCamera(), millis());
+    applyViewPresentation();
+  }
   if (Maps::canvasMap != nullptr) {
     lv_anim_delete(Maps::canvasMap, setPinchCanvasScale);
   }
@@ -8850,13 +9181,26 @@ void Maps::cancelPinchPreview() {
   restoreRollingForeground();
 }
 
-void Maps::commitPinchZoom(uint8_t targetZoom, double finalPreviewRatio,
-                           int16_t finalMidpointX,
-                           int16_t finalMidpointY) {
-  if (!pinchPresentation.active) {
-    return;
-  }
+uint8_t Maps::commitPinchZoom(uint8_t targetZoom, double finalPreviewRatio,
+                              int16_t finalMidpointX,
+                              int16_t finalMidpointY) {
   targetZoom = map_transform::clampRuntimeZoom(targetZoom);
+  if (viewPresenter.phase() == map_view_presenter::Phase::Pinching) {
+    // Release keeps the scaled frame exactly as the fingers left it. The
+    // presenter holds it until a raster at the zoom nearest that picture is
+    // accepted, then rebases on that raster's camera and eases out the rest.
+    const map_view_presenter::Camera previous = requestedViewCamera();
+    const map_view_presenter::Camera requested = viewPresenter.endPinch(
+        finalPreviewRatio, tilePoint(finalMidpointX, finalMidpointY),
+        millis(), &previous);
+    if (requested.zoom != previous.zoom)
+      applyRequestedViewCamera(requested);
+    applyViewPresentation();
+    return requested.zoom;
+  }
+  if (!pinchPresentation.active) {
+    return targetZoom;
+  }
   if (!pinchPresentation.capturedFollowGps) {
     const double anchorX = pinchPresentation.anchorScreenX;
     const double anchorY = pinchPresentation.anchorScreenY;
@@ -8887,6 +9231,7 @@ void Maps::commitPinchZoom(uint8_t targetZoom, double finalPreviewRatio,
   pinchPresentation.settlementPending = true;
   Maps::isPosMoved = true;
   Maps::redrawMap = true;
+  return targetZoom;
 }
 
 void Maps::finishPinchSettlement() {
@@ -9087,8 +9432,12 @@ void Maps::updatePositionOverlay() {
   const uint32_t displayStartMs = MAPIO_TIME_MS();
   // Drag/pinch preview code owns the marker transform together with the base
   // image. A normal 30 ms presentation tick must not overwrite that preview
-  // or its settlement endpoint while a replacement frame is pending.
-  if (presentationGestureOwnsTransforms())
+  // or its settlement endpoint while a replacement frame is pending. The flat
+  // standalone presenter is the exception: its marker is placed below, from
+  // the same snapshot that places the image.
+  const map_view_presenter::Snapshot view = viewPresenter.snapshot();
+  const bool viewOwnsPlacement = view.hasRaster && !view.identity;
+  if (presentationGestureOwnsTransforms() && !viewOwnsPlacement)
     return;
   // Update Arrow Position
   if (Maps::canvasArrow) {
@@ -9116,6 +9465,23 @@ void Maps::updatePositionOverlay() {
       const map_transform::WorldPoint rider{presentedPose.position.x,
                                             presentedPose.position.y};
       const auto projected = projectVisibleRider(rider);
+      if (viewOwnsPlacement) {
+        const auto shown = view.placement.toScreen({projected.x, projected.y});
+        if (!projected.valid || shown.x < 0 || shown.y < 0 ||
+            shown.x >= lv_obj_get_width(mapTile) ||
+            shown.y >= lv_obj_get_height(mapTile)) {
+          lv_obj_add_flag(canvasArrow, LV_OBJ_FLAG_HIDDEN);
+          return;
+        }
+        updateCurrentPositionMarker(canvasArrow, presentedPose.headingValid
+            ? map_camera::markerAngle(visibleProjection, rider, presentedPose.headingDegrees)
+            : 0.0);
+        const int half = currentMarkerSize() / 2;
+        lv_obj_set_pos(canvasArrow, map_transform::quantizePixel(shown.x) - half,
+                       map_transform::quantizePixel(shown.y) - half);
+        lv_obj_clear_flag(canvasArrow, LV_OBJ_FLAG_HIDDEN);
+        return;
+      }
       const double x = projected.x - visibleRenderResult.overscanPixels;
       const double y = projected.y - visibleRenderResult.overscanPixels;
       if (!projected.valid || x < 0 || y < 0 ||

@@ -44,6 +44,7 @@
 #include "mapSurface.hpp"
 #include "mapTerrain.hpp"
 #include "mapTransform.hpp"
+#include "mapViewPresenter.hpp"
 #include "mapVars.h"
 #include "../../board/board.hpp"
 #include "map_projection.hpp"
@@ -577,6 +578,19 @@ private:
                                           bool mapVisible,
                                           bool guidanceScreenActive);
   bool presentationGestureOwnsTransforms() const;
+  // Flat standalone pan and pinch: one presentation policy decides what the
+  // base image, rider marker and route line show between a gesture and the
+  // raster that settles it. Perspective frames, guidance and builds without
+  // the stable camera keep the older drag/pinch presentation below.
+  bool viewPresenterEligible() const;
+  map_view_presenter::Raster viewRaster(const RenderResult &result) const;
+  map_view_presenter::Camera requestedViewCamera() const;
+  map_view_presenter::ScreenPoint tilePoint(int16_t screenX,
+                                            int16_t screenY) const;
+  void syncViewPanel();
+  void applyRequestedViewCamera(const map_view_presenter::Camera &camera);
+  void applyViewPresentation();
+  void noteViewRenderFailure(uint32_t nowMs);
   uint64_t styleSignature(const ScreenMapRenderSettings &style) const;
   uint64_t navigationSignatureForScreen(bool guidanceScreenActive) const;
   uint64_t projectionSignature(uint8_t zoom, uint16_t viewportWidth,
@@ -781,6 +795,16 @@ private:
     map_drag_preview::Offset presentedOffset = {};
   } dragPresentation;
 
+  map_view_presenter::Presenter viewPresenter;
+  // The base image currently carries a presenter transform that the first
+  // tick back at rest must take off again.
+  bool viewPresentationApplied_ = false;
+  bool viewExhaustionReported_ = false;
+  // A released drag waits kSettlementDelayMs before its camera is requested,
+  // so a quick second drag does not start a render it will supersede.
+  bool viewPanSettling_ = false;
+  uint32_t viewPanReleasedAtMs_ = 0;
+
   void applyDragPreviewOffset(map_drag_preview::Offset offset);
   Point32 dragPreviewVisibleCenter() const;
   void syncDragPreviewCenterToPresentedOffset();
@@ -892,7 +916,20 @@ public:
   void handoffDragPreviewToPinch();
   void cancelDragPreview();
   void finishDragSettlement();
+  // Lifecycle reset of the flat gesture presentation: the map screen was left
+  // or rebuilt, so no held view, wait or ease may outlive it.
+  void resetViewPresentation();
   bool dragPreviewBlocksMapRender(uint32_t nowMs) const {
+    if (viewPresenter.phase() == map_view_presenter::Phase::Panning)
+      return true;
+    if (viewPanSettling_ &&
+        static_cast<uint32_t>(nowMs - viewPanReleasedAtMs_) <
+            map_drag_preview::kSettlementDelayMs)
+      return true;
+    // A failed render for an awaited camera is retried on a backoff rather
+    // than as fast as the scheduler can ask.
+    if (!viewPresenter.retryDue(nowMs))
+      return true;
     // A prepared standalone-Map raster should start replenishing its edge on
     // the first update after release. The generic delay is useful for legacy
     // viewport rerenders, but here it only lets a rapid second drag consume
@@ -903,19 +940,34 @@ public:
             : map_drag_preview::kSettlementDelayMs;
     return dragPreviewController.blocksRender(nowMs, settlementDelay);
   }
-  bool isDragPreviewActive() const { return dragPreviewController.active(); }
+  bool isDragPreviewActive() const {
+    return dragPreviewController.active() ||
+           viewPresenter.phase() == map_view_presenter::Phase::Panning;
+  }
   bool isDragSettlementPending() const {
     return dragPreviewController.settlementPending();
   }
+  // True while the standalone map shows anything but an accepted raster as
+  // rendered: a finger is down, a raster is awaited, or a residual is easing.
+  bool isViewPresentationEngaged() const { return viewPresenter.engaged(); }
   bool beginPinchPreview(int16_t midpointX, int16_t midpointY,
                          uint8_t baseZoom);
   void updatePinchPreview(double previewRatio, int16_t midpointX,
                           int16_t midpointY);
   void cancelPinchPreview();
-  void commitPinchZoom(uint8_t targetZoom, double finalPreviewRatio,
-                       int16_t finalMidpointX, int16_t finalMidpointY);
+  // Returns the zoom now being asked for. On the flat standalone map that is
+  // the runtime zoom nearest to the picture the fingers left on screen, which
+  // differs from the recognizer's target when the pinch began on a frame that
+  // was still waiting for an earlier request.
+  uint8_t commitPinchZoom(uint8_t targetZoom, double finalPreviewRatio,
+                          int16_t finalMidpointX, int16_t finalMidpointY);
   void finishPinchSettlement();
-  bool isPinchPreviewActive() const { return pinchPresentation.active; }
+  bool isPinchPreviewActive() const {
+    return pinchPresentation.active || isViewPinchActive();
+  }
+  bool isViewPinchActive() const {
+    return viewPresenter.phase() == map_view_presenter::Phase::Pinching;
+  }
   bool isPinchSettlementPending() const {
     return pinchPresentation.settlementPending;
   }
