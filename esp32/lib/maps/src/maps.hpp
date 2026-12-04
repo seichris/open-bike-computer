@@ -25,6 +25,7 @@
 #include "../../utils/src/mapRasterWindow.hpp"
 #include "lvgl.h"
 #include "mapBuildingBlock.hpp"
+#include "mapBuildingCoverage.hpp"
 #include "mapPoiBlock.hpp"
 #include "mapPoiLayout.hpp"
 #include "mapNearbyStorage.hpp"
@@ -304,6 +305,8 @@ private:
         map_transform::WorldPoint world, map_projection::ProjectedPoint point) const;
   };
 
+  using BuildingCoverage = map_building_coverage::Mask<PsramAllocator<uint8_t>>;
+
   struct RenderResult {
     map_render_job::Version version{};
     uint32_t requestedAtMs = 0;
@@ -337,6 +340,7 @@ private:
     bool followPosition = true;
     RasterDiagnostics raster{};
     std::shared_ptr<const NavigationTerrain> navigationTerrain;
+    std::shared_ptr<const BuildingCoverage> buildingCoverage;
     uint32_t capturedFixSequence = 0;
     uint32_t capturedFixAtMs = 0;
     double capturedSpeedKmh = 0.0;
@@ -418,7 +422,8 @@ private:
                    map_surface::Rgb565Surface surface);
   bool fillPolygon(
       const Polygon &p, map_surface::Rgb565Surface surface,
-      std::vector<int16_t, PsramAllocator<int16_t>> &scanlineNodes);
+      std::vector<int16_t, PsramAllocator<int16_t>> &scanlineNodes,
+      BuildingCoverage *buildingCoverage = nullptr, bool elevated = false);
   bool fillPolygon(const Polygon &p, lv_obj_t *canvas);
   void drawLine(map_surface::Rgb565Surface surface, int16_t x1, int16_t y1,
                 int16_t x2, int16_t y2, uint16_t color, uint8_t width);
@@ -432,7 +437,8 @@ private:
                      const RenderContext &context, bool drawLabels = true,
                      bool suppressBuildings = false,
                      RasterDiagnostics *diagnostics = nullptr,
-                     std::shared_ptr<const NavigationTerrain> *navigationTerrain = nullptr);
+                     std::shared_ptr<const NavigationTerrain> *navigationTerrain = nullptr,
+                     std::shared_ptr<const BuildingCoverage> *buildingCoverage = nullptr);
   bool readVectorMap(ViewPort &viewPort, MemCache &memCache, lv_obj_t *canvas,
                      uint8_t zoom, double rotation,
                      const map_projection::Projection &projection,
@@ -554,6 +560,7 @@ private:
   bool submitRenderRequest(const RenderRequest &request);
   void cancelActiveRenderWork();
   bool takeWorkerRequest(RenderRequest &request);
+  void discardReadyRenderResult();
   bool publishReadyFrame(uint32_t nowMs);
   bool renderRequestStillCurrent(const RenderRequest &request) const;
   bool renderResultStillCurrent(const RenderResult &result) const;

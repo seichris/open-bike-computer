@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "mapLabelRasterizer.hpp"
+#include "mapBuildingCoverage.hpp"
 #include "mapSurface.hpp"
 
 namespace map_design_replay {
@@ -53,23 +54,34 @@ void stroke(int width, int height, float x0, float y0, float x1, float y1,
   }
 }
 
-inline void smoothLine(map_surface::Rgb565Surface surface, float x0, float y0,
-                       float x1, float y1, float width, uint16_t color) {
+template <typename OnOpaquePixel>
+void smoothLine(map_surface::Rgb565Surface surface, float x0, float y0,
+                float x1, float y1, float width, uint16_t color,
+                OnOpaquePixel onOpaquePixel) {
   stroke(surface.width, surface.height, x0, y0, x1, y1, width, [&](int x, int y, uint8_t alpha) {
     auto &pixel = surface.pixels[y * surface.stridePixels + x];
     pixel = map_label_rasterizer::blendRgb565(pixel, color, alpha);
+    if (alpha == 15)
+      onOpaquePixel(x, y);
   });
 }
 
+inline void smoothLine(map_surface::Rgb565Surface surface, float x0, float y0,
+                       float x1, float y1, float width, uint16_t color) {
+  smoothLine(surface, x0, y0, x1, y1, width, color, [](int, int) {});
+}
+
 inline void smoothRoute(map_surface::Rgb565A8Surface surface, float x0, float y0,
-                        float x1, float y1, float width, uint16_t color) {
+                        float x1, float y1, float width, uint16_t color,
+                        map_building_coverage::RouteOcclusion occlusion = {}) {
   stroke(surface.width, surface.height, x0, y0, x1, y1, width, [&](int x, int y, uint8_t alpha) {
     auto &coverage = surface.alpha[y * surface.alphaStrideBytes + x];
-    const auto opacity = static_cast<uint8_t>(alpha * 17);
+    const auto opacity = occlusion.opacityAt(x, y, alpha * 17);
     // Use coverage union for guidance segments, keeping joins the same blue.
     auto &pixel = surface.pixels[y * surface.colorStridePixels + x];
     if (coverage && pixel != color) {
-      map_label_rasterizer::blendRgb565A8(pixel, coverage, color, alpha);
+      map_label_rasterizer::blendRgb565A8(pixel, coverage, color,
+                                         (opacity + 8U) / 17U);
     } else if (opacity > coverage) {
       pixel = color;
       coverage = opacity;

@@ -11,6 +11,7 @@
 #include "../utils/src/psram_allocator.hpp"
 #include "../maps/src/map_projection.hpp"
 #include "../maps/src/mapSurface.hpp"
+#include "../maps/src/mapBuildingCoverage.hpp"
 #include "navigation_visual_style.hpp"
 #include "../ble_navigation/route_reference_track_protocol.hpp"
 #include "../ble_navigation/device_capabilities_protocol.hpp"
@@ -113,7 +114,8 @@ public:
       const map_projection::Projection &projection, uint8_t baseLineWidth,
       const map_transform::WorldPoint *presentedWorld = nullptr,
       const RoutePresentationTransform *presentation = nullptr,
-      bool smoothEdges = false);
+      bool smoothEdges = false,
+      map_building_coverage::RouteOcclusion occlusion = {});
 
   /**
    * @brief Clear all route points

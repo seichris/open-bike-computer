@@ -375,7 +375,8 @@ void RouteOverlay::drawSnapshot(
     const RouteSnapshot &snapshot, map_surface::Rgb565A8Surface surface,
     const map_projection::Projection &projection, uint8_t baseLineWidth,
     const map_transform::WorldPoint *presentedWorld,
-    const RoutePresentationTransform *presentation, bool smoothEdges) {
+    const RoutePresentationTransform *presentation, bool smoothEdges,
+    map_building_coverage::RouteOcclusion occlusion) {
   if (!surface.valid())
     return;
 #ifdef WAVESHARE_EPAPER_397
@@ -398,7 +399,8 @@ void RouteOverlay::drawSnapshot(
           uint8_t lineWidth) {
         if (smoothEdges) {
           map_design_replay::smoothRoute(surface, x1, y1, x2, y2, lineWidth,
-                                         navigation_visual_style::ROUTE_BLUE_RGB565);
+                                         navigation_visual_style::ROUTE_BLUE_RGB565,
+                                         occlusion);
           return;
         }
         line_rasterizer::drawFilledLine(
