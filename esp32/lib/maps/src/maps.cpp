@@ -3564,7 +3564,23 @@ bool Maps::readVectorMap(
   }
 
   const uint32_t roadsStart = stageTime();
-  const auto drawRoads = [&](bool casing) {
+  const bool timeRoads = FIRMWARE_DIAGNOSTICS && diagnostics != nullptr &&
+                         context.rendererDiagnosticsWindowId != 0;
+  const auto roadTime = [timeRoads]() -> uint32_t {
+    return timeRoads ? micros() : 0;
+  };
+  renderer_diagnostics::DrawStageSample::RoadTiming roadTiming{};
+  if (timeRoads) {
+    for (const auto *block : memCache.blocks) {
+      if (block != nullptr) {
+        ++roadTiming.residentBlocks;
+        roadTiming.activeBlocks += block->inView ? 1U : 0U;
+      }
+    }
+  }
+  const auto drawRoads = [&](
+      bool casing, renderer_diagnostics::DrawStageSample::RoadPass &timing) {
+    const uint32_t passStartedUs = roadTime();
     for (MapBlock *block : memCache.blocks) {
       if (shouldCancelMapRenderWork()) return false;
       if (!block || !block->inView) continue;
@@ -3627,6 +3643,7 @@ bool Maps::readVectorMap(
           const uint8_t width = projection.scaledLineWidth(
               baseWidth,
               (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
+          const uint32_t rasterStartedUs = roadTime();
           if (replayStreet) {
             const uint32_t rgb = dayPalette ? (casing ? 0xACA498 : 0xF3ECDF)
                                             : (casing ? 0x555D60 : 0x343C42);
@@ -3634,24 +3651,32 @@ bool Maps::readVectorMap(
                 surface, projectedStart.x, projectedStart.y, projectedEnd.x,
                 projectedEnd.y, width + (casing ? 2.6f : 0.f),
                 map_design_replay::rgb565(rgb));
-            continue;
+          } else {
+            drawLine(
+                surface,
+                static_cast<int16_t>(
+                    map_transform::quantizePixel(projectedStart.x)),
+                static_cast<int16_t>(
+                    map_transform::quantizePixel(projectedStart.y)),
+                static_cast<int16_t>(
+                    map_transform::quantizePixel(projectedEnd.x)),
+                static_cast<int16_t>(
+                    map_transform::quantizePixel(projectedEnd.y)),
+                displayColor, width);
           }
-          drawLine(
-              surface,
-              static_cast<int16_t>(
-                  map_transform::quantizePixel(projectedStart.x)),
-              static_cast<int16_t>(
-                  map_transform::quantizePixel(projectedStart.y)),
-              static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.x)),
-              static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.y)),
-              displayColor, width);
+          timing.rasterizationUs += roadTime() - rasterStartedUs;
         }
       }
     }
+    // The rest of the pass includes traversal, filtering, projection and
+    // near-plane clipping, including work for rejected geometry.
+    timing.projectionUs = roadTime() - passStartedUs - timing.rasterizationUs;
     return true;
   };
-  if ((designReplay && !drawRoads(true)) || !drawRoads(false))
+  if ((designReplay && !drawRoads(true, roadTiming.casing)) ||
+      !drawRoads(false, roadTiming.fill))
     return false;
+  roadTiming.measured = timeRoads;
   const uint32_t canopySetupStart = stageTime();
 
   struct ReplayCanopy {
@@ -4815,7 +4840,7 @@ bool Maps::readVectorMap(
         roadsStart - drawProfileStart, canopySetupStart - roadsStart,
         buildingStageStart - canopySetupStart,
         annotationStart - buildingStageStart, stageTime() - annotationStart,
-        true, buildingSurfaces};
+        true, buildingSurfaces, roadTiming};
   }
 
   MAPIO_LOG("MAPIO: raw-map ok=1 mode=%s clipped=%lu rejected=%lu "
@@ -5988,6 +6013,21 @@ void Maps::renderWorkerLoop() {
                         (unsigned long)surfaces.projectionUs,
                         (unsigned long)surfaces.polygonFillUs,
                         (unsigned long)surfaces.windowDrawUs);
+        }
+        const auto &roads = diagnosticsSample.drawStages.roadTiming;
+        if (recorded && roads.measured) {
+          Serial.printf("MAPBENCH: roads window=%lu frame=%lu "
+                        "casingProjectionUs=%lu casingRasterizationUs=%lu "
+                        "fillProjectionUs=%lu fillRasterizationUs=%lu "
+                        "residentBlocks=%lu activeBlocks=%lu\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)roads.casing.projectionUs,
+                        (unsigned long)roads.casing.rasterizationUs,
+                        (unsigned long)roads.fill.projectionUs,
+                        (unsigned long)roads.fill.rasterizationUs,
+                        (unsigned long)roads.residentBlocks,
+                        (unsigned long)roads.activeBlocks);
         }
 #else
         (void)recorded;

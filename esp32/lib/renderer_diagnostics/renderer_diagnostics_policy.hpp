@@ -222,6 +222,17 @@ struct DrawStageSample {
     uint32_t windowDrawUs = 0;
     bool measured = false;
   } buildingSurfaces{};
+  struct RoadPass {
+    uint32_t projectionUs = 0;
+    uint32_t rasterizationUs = 0;
+  };
+  struct RoadTiming {
+    RoadPass casing{};
+    RoadPass fill{};
+    uint32_t residentBlocks = 0;
+    uint32_t activeBlocks = 0;
+    bool measured = false;
+  } roadTiming{};
 };
 
 struct RenderSample {

@@ -543,6 +543,15 @@ std::string toJson(const Snapshot &value) {
              << ",\"polygonFillUs\":" << surfaces.polygonFillUs
              << ",\"windowDrawUs\":" << surfaces.windowDrawUs << "}";
       }
+      const auto &roads = value.drawStages.roadTiming;
+      if (roads.measured) {
+        body << ",\"roadTiming\":{\"casingProjectionUs\":" << roads.casing.projectionUs
+             << ",\"casingRasterizationUs\":" << roads.casing.rasterizationUs
+             << ",\"fillProjectionUs\":" << roads.fill.projectionUs
+             << ",\"fillRasterizationUs\":" << roads.fill.rasterizationUs
+             << ",\"residentBlocks\":" << roads.residentBlocks
+             << ",\"activeBlocks\":" << roads.activeBlocks << "}";
+      }
     }
     body << ",\"buildings\":{\"candidates\":" << value.buildings.candidates
        << ",\"selected\":" << value.buildings.selected
