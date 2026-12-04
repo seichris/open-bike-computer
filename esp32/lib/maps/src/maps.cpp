@@ -3229,60 +3229,99 @@ bool Maps::readVectorMap(
     }
   }
 
-  for (MapBlock *block : memCache.blocks) {
-    if (shouldCancelMapRenderWork()) return false;
-    if (!block || !block->inView) continue;
-    ScreenMapRenderSettings blockStyle = style;
-    blockStyle.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(style.visibilityMask, block->formatVersion);
-    const BBox localViewport = viewPort.bbox - block->offset;
-    const auto worldPoint = [&](Point16 point) -> map_transform::WorldPoint {
-      return {double(point.x) + block->offset.x, double(point.y) + block->offset.y};
-    };
-    for (const Polyline &line : block->polylines) {
-      if (shouldCancelMapRenderWork())
-        return false;
-      if (zoom > line.maxZoom || line.points.size() < 2 ||
-          !line.bbox.intersects(localViewport) ||
-          !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
-        continue;
-      }
-      const uint16_t displayColor =
-          board::display::monochrome
-              ? 0x0000
-              : map_line_style::displayColor(line.typeId, line.color,
-                                             line.width, mapNavigationActive);
-      const uint8_t baseWidth =
-          shouldBoostLineWidth(line.typeId, line.width)
-              ? blockStyle.streetLineWidth
-              : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
-      for (size_t index = 0; index + 1 < line.points.size(); ++index) {
-        if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
+  // The Singapore comparison keeps all styling changes scoped to its demo pack.
+  bool streetHierarchy = false;
+  bool asphalt = false;
+  bool joinedEdges = false;
+#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+  if (context.singaporeDemoMap && mapNavigationActive) {
+    using renderer_tuning::Profile;
+    const Profile profile = context.tuning.profile;
+    asphalt = profile == Profile::SingaporeStreetSurfaces ||
+              profile == Profile::SingaporeJoinedStreets;
+    joinedEdges = profile == Profile::SingaporeJoinedStreets;
+    streetHierarchy = asphalt || profile == Profile::SingaporeStreetWidths;
+  }
+#endif
+  constexpr uint16_t streetFill = 0x31E8; // #343c42 in RGB565
+  constexpr uint16_t streetEdge = 0x52EC; // #555d60 in RGB565
+  // A casing pass over the entire road network lets the later fills cover
+  // edges crossing intersection mouths across all loaded blocks.
+  for (int pass = joinedEdges ? 0 : 1; pass <= 1; ++pass) {
+    const bool casing = pass == 0;
+    for (MapBlock *block : memCache.blocks) {
+      if (shouldCancelMapRenderWork()) return false;
+      if (!block || !block->inView) continue;
+      ScreenMapRenderSettings blockStyle = style;
+      blockStyle.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(style.visibilityMask, block->formatVersion);
+      const BBox localViewport = viewPort.bbox - block->offset;
+      const auto worldPoint = [&](Point16 point) -> map_transform::WorldPoint {
+        return {double(point.x) + block->offset.x, double(point.y) + block->offset.y};
+      };
+      for (const Polyline &line : block->polylines) {
+        if (shouldCancelMapRenderWork())
           return false;
-        auto start = projection.groundForWorld(worldPoint(line.points[index]));
-        auto end =
-            projection.groundForWorld(worldPoint(line.points[index + 1]));
-        if (!projection.clipSegmentToNearPlane(start, end)) {
-          ++projectionRejectedCount;
+        if (zoom > line.maxZoom || line.points.size() < 2 ||
+            !line.bbox.intersects(localViewport) ||
+            !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
           continue;
         }
-        const auto projectedStart = projection.projectGround(start);
-        const auto projectedEnd = projection.projectGround(end);
-        if (!projectedStart.valid || !projectedEnd.valid) {
-          ++projectionRejectedCount;
+        const bool street = map_line_style::isStreet(line.typeId, line.color,
+                                                     line.width);
+        if (casing && !street)
           continue;
+        const uint16_t displayColor =
+            board::display::monochrome
+                ? 0x0000
+                : asphalt && street
+                      ? (casing ? streetEdge : streetFill)
+                      : map_line_style::displayColor(line.typeId, line.color,
+                                               line.width, mapNavigationActive);
+        uint8_t baseWidth =
+            shouldBoostLineWidth(line.typeId, line.width)
+                ? blockStyle.streetLineWidth
+                : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
+        if (streetHierarchy && line.typeId != 0 && line.typeId < 100) {
+          const uint8_t styled = static_cast<uint8_t>(
+              std::max<int32_t>(line.width, 1));
+          if (line.typeId <= 5)
+            baseWidth = std::min<uint8_t>(18, static_cast<uint8_t>(styled + 7));
+          else if (street)
+            baseWidth = std::min<uint8_t>(10, static_cast<uint8_t>(styled + 4));
+          else
+            baseWidth = std::min<uint8_t>(3, styled);
         }
-        const uint8_t width = projection.scaledLineWidth(
-            baseWidth,
-            (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
-        drawLine(
-            surface,
-            static_cast<int16_t>(
-                map_transform::quantizePixel(projectedStart.x)),
-            static_cast<int16_t>(
-                map_transform::quantizePixel(projectedStart.y)),
-            static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.x)),
-            static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.y)),
-            displayColor, width);
+        if (casing)
+          baseWidth += 2;
+        for (size_t index = 0; index + 1 < line.points.size(); ++index) {
+          if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
+            return false;
+          auto start = projection.groundForWorld(worldPoint(line.points[index]));
+          auto end =
+              projection.groundForWorld(worldPoint(line.points[index + 1]));
+          if (!projection.clipSegmentToNearPlane(start, end)) {
+            ++projectionRejectedCount;
+            continue;
+          }
+          const auto projectedStart = projection.projectGround(start);
+          const auto projectedEnd = projection.projectGround(end);
+          if (!projectedStart.valid || !projectedEnd.valid) {
+            ++projectionRejectedCount;
+            continue;
+          }
+          const uint8_t width = projection.scaledLineWidth(
+              baseWidth,
+              (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
+          drawLine(
+              surface,
+              static_cast<int16_t>(
+                  map_transform::quantizePixel(projectedStart.x)),
+              static_cast<int16_t>(
+                  map_transform::quantizePixel(projectedStart.y)),
+              static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.x)),
+              static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.y)),
+              displayColor, width);
+        }
       }
     }
   }
