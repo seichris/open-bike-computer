@@ -316,6 +316,22 @@ inline Surface wallSurfaceForEdge(double edgeX, double edgeY) {
   return edgeX > 0.0 ? Surface::WallLight : Surface::WallDark;
 }
 
+// The exporter writes outer rings counter-clockwise and holes clockwise.
+// Normalize older records as well, so the solid always lies on the same
+// side of an oriented edge when deciding which face points at the camera.
+inline int wallFacingSign(const map_building_block::Ring &ring) {
+  int64_t area = 0;
+  for (size_t i = 0; i < ring.points.size(); ++i) {
+    const auto &a = ring.points[i];
+    const auto &b = ring.points[(i + 1) % ring.points.size()];
+    area += static_cast<int64_t>(a.x) * b.y -
+            static_cast<int64_t>(b.x) * a.y;
+  }
+  if (area == 0)
+    return 0;
+  return (area > 0) != ring.hole ? 1 : -1;
+}
+
 struct ScreenPoint {
   int32_t x = 0;
   int32_t y = 0;
@@ -497,6 +513,7 @@ bool renderSurfaces(const map_building_block::Building &building,
 
   if (extrude) {
     for (const auto &ring : building.rings) {
+      const int facing = projection.isBirdsEye() ? wallFacingSign(ring) : 0;
       for (size_t index = 0; index < ring.points.size(); ++index) {
         if ((index & 0x1FU) == 0 && shouldStop())
           return false;
@@ -524,6 +541,15 @@ bool renderSurfaces(const map_building_block::Building &building,
             startGround, minimumHeight, blockMercatorScale);
         const auto endBase = projection.projectElevatedGround(
             endGround, minimumHeight, blockMercatorScale);
+        const double horizontalSpan = endBase.x - startBase.x;
+        // Height changes screen Y only. The base's horizontal direction
+        // therefore gives the projected wall winding without building a quad.
+        if (startBase.valid && endBase.valid && facing != 0 &&
+            horizontalSpan * facing <= 0.0) {
+          if (stats != nullptr)
+            ++stats->suppressedWallFaces;
+          continue;
+        }
         const auto endTop = projection.projectElevatedGround(
             endGround, wallTop, blockMercatorScale);
         const auto startTop = projection.projectElevatedGround(
@@ -544,9 +570,10 @@ bool renderSurfaces(const map_building_block::Building &building,
             {map_transform::quantizePixel(startTop.x),
              map_transform::quantizePixel(startTop.y)},
         };
+        const int shadeDirection = facing < 0 ? -1 : 1;
         if (!drawSurface(
-                wallSurfaceForEdge(endBase.x - startBase.x,
-                                   endBase.y - startBase.y),
+                wallSurfaceForEdge(shadeDirection * horizontalSpan,
+                                   shadeDirection * (endBase.y - startBase.y)),
                 screenRing))
           return false;
         if (stats != nullptr)
@@ -563,13 +590,21 @@ bool renderSurfaces(const map_building_block::Building &building,
       return !shouldStop() && drawSurface(kind, screenRing);
     };
     if (pitch->kind == 1) {
-      const auto &walls = building.rings.front().walls;
+      const auto &outer = building.rings.front();
+      const auto &walls = outer.walls;
+      const int facing = projection.isBirdsEye() ? wallFacingSign(outer) : 0;
       const auto cap = [&](size_t a, size_t ridge, size_t b, size_t edge) {
         if (edge >= walls.size() || !walls[edge])
           return true;
         const auto &first = roofCorners[a];
         const auto &last = roofCorners[b];
-        return face(wallSurfaceForEdge(last.x - first.x, last.y - first.y), {a, ridge, b});
+        const double horizontalSpan = static_cast<double>(last.x) - first.x;
+        if (facing != 0 && horizontalSpan * facing <= 0.0)
+          return true;
+        const int shadeDirection = facing < 0 ? -1 : 1;
+        return face(wallSurfaceForEdge(shadeDirection * horizontalSpan,
+                                       shadeDirection * (last.y - first.y)),
+                    {a, ridge, b});
       };
       if (!cap(3, 4, 0, (pitch->orientation + 3U) % 4U) ||
           !cap(1, 5, 2, (pitch->orientation + 1U) % 4U))
