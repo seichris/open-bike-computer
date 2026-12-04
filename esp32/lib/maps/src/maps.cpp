@@ -3712,7 +3712,7 @@ bool Maps::readVectorMap(
       using map_design_replay::smoothLine;
       const auto clearBuilding = [&](int x, int y) {
         if (coverage)
-          coverage->paintSpan(y, x, x + 1, false);
+          coverage->clearPixel(x, y);
       };
       smoothLine(surface, tree.baseX, tree.baseY, tree.x, tree.y, 1.3f,
                  rgb565(0x545243), clearBuilding);
@@ -3780,11 +3780,18 @@ bool Maps::readVectorMap(
   // The stable camera presents a centered crop of this exact raster.
   if (buildingCoverage && designReplay && extrusionRequested &&
       map_profile_protocol::STABLE_CAMERA_ENABLED) {
-    try {
-      coverage = std::allocate_shared<BuildingCoverage>(
-          PsramAllocator<BuildingCoverage>{}, surface.width, surface.height);
-    } catch (const std::bad_alloc &) {
-      MAPIO_LOG("MAPIO: building coverage allocation unavailable\n");
+    const int gutter = context.labelGutter;
+    const auto bounds = map_building_coverage::Rect{
+        gutter, gutter, gutter + context.labelViewportWidth,
+        gutter + context.labelViewportHeight}.intersection(
+            {0, 0, surface.width, surface.height});
+    if (!bounds.empty()) {
+      try {
+        coverage = std::allocate_shared<BuildingCoverage>(
+            PsramAllocator<BuildingCoverage>{}, bounds);
+      } catch (const std::bad_alloc &) {
+        MAPIO_LOG("MAPIO: building coverage allocation unavailable\n");
+      }
     }
   }
 
@@ -4389,18 +4396,20 @@ bool Maps::readVectorMap(
                   if (!snapshot.ready)
                     throw std::bad_alloc();
                   if (coverage) {
-                    try {
-                      const auto &region = snapshot.region;
-                      snapshot.buildingCoverage.emplace(region.width, region.height);
-                      const auto view = coverage->view();
-                      for (int y = 0; y < region.height; ++y) {
-                        for (int x = 0; x < region.width; ++x) {
-                          if (view.contains(region.x + x, region.y + y))
-                            snapshot.buildingCoverage->paintSpan(y, x, x + 1, true);
-                        }
+                    const auto &region = snapshot.region;
+                    const auto view = coverage->view();
+                    const auto bounds = view.bounds.intersection(
+                        {region.x, region.y, region.x + region.width,
+                         region.y + region.height});
+                    if (!bounds.empty()) {
+                      try {
+                        snapshot.buildingCoverage.emplace(bounds);
+                        for (int y = bounds.top; y < bounds.bottom; ++y)
+                          snapshot.buildingCoverage->copySpanFrom(
+                              view, y, bounds.left, bounds.right);
+                      } catch (const std::bad_alloc &) {
+                        coverage.reset();
                       }
-                    } catch (const std::bad_alloc &) {
-                      coverage.reset();
                     }
                   }
                   ++courtyardSnapshotCount;
@@ -4425,11 +4434,8 @@ bool Maps::readVectorMap(
                     [&](int y, int left, int right) {
                       if (!coverage || !snapshot.buildingCoverage)
                         return;
-                      const auto underlay = snapshot.buildingCoverage->view();
-                      for (int x = left; x < right; ++x) {
-                        coverage->paintSpan(y, x, x + 1, underlay.contains(
-                            x - snapshot.region.x, y - snapshot.region.y));
-                      }
+                      coverage->copySpanFrom(snapshot.buildingCoverage->view(),
+                                             y, left, right);
                     });
               }
 
