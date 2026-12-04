@@ -25,6 +25,7 @@
 #include "mapLabelSelection.hpp"
 #include "mapLineStyle.hpp"
 #include "mapPoiIcon.hpp"
+#include "mapScanline.hpp"
 #include "mapTransform.hpp"
 #include "map_projection.hpp"
 #include "../../ble_navigation/ble_navigation.hpp"
@@ -1969,7 +1970,8 @@ bool Maps::fillPolygon(
     const Polygon &p, map_surface::Rgb565Surface surface,
     std::vector<int16_t, PsramAllocator<int16_t>> &scanlineNodes,
     BuildingCoverage *buildingCoverage, bool elevated) {
-  if (!surface.valid() || p.points.size() < 2)
+  if (!surface.valid() || p.points.size() < 2 || p.bbox.max.x <= 0 ||
+      p.bbox.min.x >= surface.width)
     return true;
 
   int16_t maxY = std::min<int32_t>(p.bbox.max.y, surface.height - 1);
@@ -1997,10 +1999,8 @@ bool Maps::fillPolygon(
           (start.y >= pixelY && end.y < pixelY)) {
         if (nodes >= static_cast<int16_t>(scanlineNodes.size()))
           return false;
-        scanlineNodes[nodes++] = static_cast<int16_t>(
-            start.x + static_cast<double>(pixelY - start.y) /
-                          static_cast<double>(end.y - start.y) *
-                          static_cast<double>(end.x - start.x));
+        scanlineNodes[nodes++] = map_scanline::crossingX(
+            start.x, start.y, end.x, end.y, pixelY);
       }
     }
     std::sort(scanlineNodes.begin(), scanlineNodes.begin() + nodes);
@@ -3105,6 +3105,8 @@ bool Maps::readVectorMap(
   ScreenMapRenderSettings style = context.style;
   const bool mapNavigationActive = context.guidanceScreenActive;
   const uint32_t drawStartMs = MAPIO_TIME_MS();
+  const auto stageTime = [diagnostics]() { return diagnostics ? millis() : 0U; };
+  const uint32_t drawProfileStart = stageTime();
   const bool designReplay = !board::display::monochrome &&
       renderer_tuning::isDesignReplay(context.tuning.profile);
   const bool referenceCoverage = designReplay &&
@@ -3558,6 +3560,7 @@ bool Maps::readVectorMap(
     }
   }
 
+  const uint32_t roadsStart = stageTime();
   const auto drawRoads = [&](bool casing) {
     for (MapBlock *block : memCache.blocks) {
       if (shouldCancelMapRenderWork()) return false;
@@ -3590,18 +3593,30 @@ bool Maps::readVectorMap(
             shouldBoostLineWidth(line.typeId, line.width)
                 ? blockStyle.streetLineWidth
                 : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
+        auto tailGround = projection.groundForWorld(worldPoint(line.points[0]));
+        auto tailProjected = projection.projectGround(tailGround);
         for (size_t index = 0; index + 1 < line.points.size(); ++index) {
           if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
             return false;
-          auto start = projection.groundForWorld(worldPoint(line.points[index]));
-          auto end =
+          auto start = tailGround;
+          auto projectedStart = tailProjected;
+          tailGround =
               projection.groundForWorld(worldPoint(line.points[index + 1]));
-          if (!projection.clipSegmentToNearPlane(start, end)) {
-            ++projectionRejectedCount;
-            continue;
+          tailProjected = projection.projectGround(tailGround);
+          auto projectedEnd = tailProjected;
+          if (!projectedStart.valid || !projectedEnd.valid) {
+            // Clipping is local to this segment. The next segment starts
+            // from the original shared vertex, even when it is offscreen.
+            auto end = tailGround;
+            if (!projection.clipSegmentToNearPlane(start, end)) {
+              ++projectionRejectedCount;
+              continue;
+            }
+            if (!projectedStart.valid)
+              projectedStart = projection.projectGround(start);
+            if (!projectedEnd.valid)
+              projectedEnd = projection.projectGround(end);
           }
-          const auto projectedStart = projection.projectGround(start);
-          const auto projectedEnd = projection.projectGround(end);
           if (!projectedStart.valid || !projectedEnd.valid) {
             ++projectionRejectedCount;
             continue;
@@ -3634,6 +3649,7 @@ bool Maps::readVectorMap(
   };
   if ((designReplay && !drawRoads(true)) || !drawRoads(false))
     return false;
+  const uint32_t canopySetupStart = stageTime();
 
   struct ReplayCanopy {
     double depth;
@@ -3673,6 +3689,7 @@ bool Maps::readVectorMap(
       return a.x < b.x;
     });
   }
+  const uint32_t buildingStageStart = stageTime();
   size_t nextCanopy = 0;
   unsigned windowMarks = 0;
   const auto paintCanopies = [&](double depth) {
@@ -3896,7 +3913,7 @@ bool Maps::readVectorMap(
       size_t selectedPoints = 0;
       uint64_t selectedPixels = 0;
       Polygon buildingPolygon;
-      std::vector<Point16, PsramAllocator<Point16>> screenPoints;
+      auto &screenPoints = buildingPolygon.points;
       map_building_renderer::SurfaceStats fallbackSurfaceStats{};
       for (size_t candidateIndex = 0;
            candidateIndex < fallbackCandidateCount; ++candidateIndex) {
@@ -3953,7 +3970,6 @@ bool Maps::readVectorMap(
                   polygonMaxY = std::max(polygonMaxY, converted.y);
                 }
                 screenPoints.push_back(screenPoints.front());
-                buildingPolygon.points = screenPoints;
                 buildingPolygon.color = roofColor;
                 buildingPolygon.bbox.min = Point16(polygonMinX, polygonMinY);
                 buildingPolygon.bbox.max = Point16(polygonMaxX, polygonMaxY);
@@ -4271,7 +4287,7 @@ bool Maps::readVectorMap(
       constexpr size_t kMaximumCourtyardWorkspacePixels = 180000;
 
       Polygon buildingPolygon;
-      std::vector<Point16, PsramAllocator<Point16>> screenPoints;
+      auto &screenPoints = buildingPolygon.points;
       std::vector<int32_t, PsramAllocator<int32_t>> scanlineNodes;
       MapBuildingVector<map_projection::GroundPoint> holeGround;
       MapBuildingVector<map_projection::GroundPoint> holeClipped;
@@ -4292,6 +4308,7 @@ bool Maps::readVectorMap(
 
         const auto building = item.block->buildingData[item.recordIndex];
         size_t projectedCourtyardPixels = 0;
+        size_t courtyardCount = 0;
         const double roofHeight = item.extruded
                                       ? building.heightDm / 10.0
                                       : 0.0;
@@ -4299,6 +4316,7 @@ bool Maps::readVectorMap(
         for (const auto &ring : building.rings) {
           if (!ring.hole)
             continue;
+          ++courtyardCount;
           holeGround.clear();
           holeGround.reserve(ring.points.size());
           for (size_t pointIndex = 0; pointIndex < ring.points.size(); ++pointIndex) {
@@ -4348,7 +4366,7 @@ bool Maps::readVectorMap(
         std::vector<CourtyardSnapshot, PsramAllocator<CourtyardSnapshot>>
             courtyardSnapshots;
         if (preserveCourtyards)
-          courtyardSnapshots.reserve(building.rings.size());
+          courtyardSnapshots.reserve(courtyardCount);
         size_t restoreIndex = 0;
         const bool rendered = map_building_renderer::renderSurfaces(
             building, item.block->offset.x, item.block->offset.y,
@@ -4464,7 +4482,6 @@ bool Maps::readVectorMap(
                 maxY = std::max(maxY, converted.y);
               }
               screenPoints.push_back(screenPoints.front());
-              buildingPolygon.points = screenPoints;
               buildingPolygon.color = color;
               buildingPolygon.bbox.min = Point16(minX, minY);
               buildingPolygon.bbox.max = Point16(maxX, maxY);
@@ -4596,6 +4613,7 @@ bool Maps::readVectorMap(
     MAPIO_LOG("MAPIO: design profile=%s canopyCount=%u windowMarks=%u\n",
               context.tuning.name, (unsigned)nextCanopy, windowMarks);
   }
+  const uint32_t annotationStart = stageTime();
 
   // Disabled profiles still parse compatible map blocks, but must not link
   // the POI renderer or spend their production image reserve on it.
@@ -4763,6 +4781,12 @@ bool Maps::readVectorMap(
 
   if (buildingCoverage)
     *buildingCoverage = std::move(coverage);
+  if (diagnostics != nullptr) {
+    diagnostics->drawStages = {
+        roadsStart - drawProfileStart, canopySetupStart - roadsStart,
+        buildingStageStart - canopySetupStart,
+        annotationStart - buildingStageStart, stageTime() - annotationStart};
+  }
 
   MAPIO_LOG("MAPIO: raw-map ok=1 mode=%s clipped=%lu rejected=%lu "
             "blocks=%u totalMs=%lu\n",
@@ -5897,6 +5921,7 @@ void Maps::renderWorkerLoop() {
         diagnosticsSample.poiGatherMs = result.raster.poiGatherMs;
         diagnosticsSample.poiLayoutMs = result.raster.poiLayoutMs;
         diagnosticsSample.poiDrawMs = result.raster.poiDrawMs;
+        diagnosticsSample.drawStages = result.raster.drawStages;
         diagnosticsSample.buildings = {
             result.raster.candidateBuildings,
             result.raster.selectedBuildings,

@@ -280,6 +280,7 @@ private:
     uint32_t poiGatherMs = 0;
     uint32_t poiLayoutMs = 0;
     uint32_t poiDrawMs = 0;
+    renderer_diagnostics::DrawStageSample drawStages{};
     std::array<uint32_t, 5> acceptedPoiCategories = {};
     uint8_t buildingLimiterFlags = 0;
     bool allocationFallback = false;

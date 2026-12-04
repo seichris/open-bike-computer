@@ -409,6 +409,8 @@ bool renderSurfaces(const Building &building,
       extrude ? building.minimumHeightDm / 10.0 : 0.0;
   const double height = extrude ? building.heightDm / 10.0 : 0.0;
   MapBuildingVector<ScreenPoint> screenRing;
+  MapBuildingVector<map_projection::GroundPoint> ground;
+  MapBuildingVector<map_projection::GroundPoint> clipped;
 
   if (extrude) {
     for (const auto &ring : building.rings) {
@@ -435,14 +437,16 @@ bool renderSurfaces(const Building &building,
             ++stats->suppressedWallFaces;
           continue;
         }
-        const auto startBase = projection.projectElevatedGround(
-            startGround, minimumHeight, blockMercatorScale);
-        const auto endBase = projection.projectElevatedGround(
-            endGround, minimumHeight, blockMercatorScale);
-        const auto endTop = projection.projectElevatedGround(
-            endGround, height, blockMercatorScale);
-        const auto startTop = projection.projectElevatedGround(
-            startGround, height, blockMercatorScale);
+        const auto startProjected = projection.projectGround(startGround);
+        const auto endProjected = projection.projectGround(endGround);
+        const auto startBase = projection.elevateProjectedPoint(
+            startProjected, minimumHeight, blockMercatorScale);
+        const auto endBase = projection.elevateProjectedPoint(
+            endProjected, minimumHeight, blockMercatorScale);
+        const auto endTop = projection.elevateProjectedPoint(
+            endProjected, height, blockMercatorScale);
+        const auto startTop = projection.elevateProjectedPoint(
+            startProjected, height, blockMercatorScale);
         if (!startBase.valid || !endBase.valid || !endTop.valid ||
             !startTop.valid) {
           if (stats != nullptr)
@@ -471,8 +475,6 @@ bool renderSurfaces(const Building &building,
   }
 
   const auto emitRoofRing = [&](const auto &ring, Surface surface) {
-    MapBuildingVector<map_projection::GroundPoint> ground;
-    MapBuildingVector<map_projection::GroundPoint> clipped;
     ground.clear();
     ground.reserve(ring.points.size());
     for (size_t index = 0; index < ring.points.size(); ++index) {

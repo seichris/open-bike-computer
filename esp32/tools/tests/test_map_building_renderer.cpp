@@ -1,13 +1,43 @@
 #include "../../lib/maps/src/mapBuildingRenderer.hpp"
+#include "../../lib/maps/src/mapScanline.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <random>
 #include <utility>
 #include <vector>
 
 namespace {
+
+void assertScanlineCrossingsMatch() {
+  std::mt19937 generator(42);
+  std::uniform_int_distribution<int32_t> coordinates(INT16_MIN, INT16_MAX);
+  const auto check = [](int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                        int16_t row) {
+    const auto reference = static_cast<int16_t>(
+        x0 + double(row - y0) / double(y1 - y0) * double(x1 - x0));
+    assert(map_scanline::crossingX(x0, y0, x1, y1, row) == reference);
+  };
+  for (int i = 0; i < 200000; ++i) {
+    const int16_t x0 = coordinates(generator);
+    const int16_t x1 = coordinates(generator);
+    const int16_t y0 = coordinates(generator);
+    const int16_t y1 = coordinates(generator);
+    if (y0 == y1)
+      continue;
+    const int16_t row = std::uniform_int_distribution<int32_t>(
+        std::min(y0, y1), std::max(y0, y1))(generator);
+    check(x0, y0, x1, y1, row);
+    check(x1, y1, x0, y0, row);
+  }
+  for (int16_t row = 0; row <= 50; ++row) {
+    check(0, 0, 50, 50, row);
+    check(-50, 0, 0, 50, row);
+    check(INT16_MIN, 0, INT16_MIN, 50, row);
+  }
+}
 
 using map_building_renderer::ScreenPoint;
 using map_building_renderer::Surface;
@@ -478,6 +508,7 @@ void assertFailureRetryCooldown() {
 } // namespace
 
 int main() {
+  assertScanlineCrossingsMatch();
   // Native render extents for the 1.75-inch and 2.06-inch layouts.
   assertExtrudedCourtyard(466, 366);
   assertExtrudedCourtyard(410, 430);

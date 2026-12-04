@@ -226,13 +226,18 @@ public:
   ProjectedPoint projectElevatedGround(
       GroundPoint ground, double physicalHeightMeters,
       double blockMercatorScale = 1.0) const {
-    ProjectedPoint projected = projectGround(ground);
+    return elevateProjectedPoint(projectGround(ground), physicalHeightMeters,
+                                 blockMercatorScale);
+  }
+
+  ProjectedPoint elevateProjectedPoint(ProjectedPoint projected,
+                                       double physicalHeightMeters,
+                                       double blockMercatorScale) const {
     if (!projected.valid || !(physicalHeightMeters > 0.0))
       return projected;
     const double correctedHeight =
         physicalHeightMeters * std::max(1.0, blockMercatorScale);
-    projected.y -= correctedHeight *
-                   map_transform::worldToScreenScale(config_.zoom) *
+    projected.y -= correctedHeight * worldToScreenScale_ *
                    projected.depthScale;
     return projected;
   }
