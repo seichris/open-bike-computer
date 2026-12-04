@@ -560,7 +560,7 @@ private:
                                    bool guidanceScreenActive,
                                    RenderRequest &request);
   bool submitRenderRequest(const RenderRequest &request);
-  void cancelActiveRenderWork();
+  void cancelActiveRenderWork(bool discardPending = false);
   bool takeWorkerRequest(RenderRequest &request);
   void discardReadyRenderResult();
   bool publishReadyFrame(uint32_t nowMs);
@@ -862,6 +862,7 @@ public:
   uint32_t currentMapEpoch() const { return mapEpoch; }
   bool pollShutdownQuiescence();
   bool takeVectorMapFolderActivationResult(VectorMapActivationResult &result);
+  void releaseRouteCoverageOnScreenExit();
   void deleteMapScrSprites();
   void createMapScrSprites();
   renderer_diagnostics::CameraSample captureCameraMetadata() const;

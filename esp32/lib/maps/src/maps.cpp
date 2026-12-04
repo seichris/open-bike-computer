@@ -5106,7 +5106,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
     cancelActiveRenderWork();
 }
 
-void Maps::cancelActiveRenderWork() {
+void Maps::cancelActiveRenderWork(bool discardPending) {
   if (renderStateMutex == nullptr) {
     gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
     return;
@@ -5117,8 +5117,33 @@ void Maps::cancelActiveRenderWork() {
     // after this cancellation, never the new atomic token with old job state.
     gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
     renderJobs.requestCancellation();
+    if (discardPending) {
+      latestRenderRequestValid = false;
+      if (readyRenderResultValid) {
+#if FIRMWARE_DIAGNOSTICS
+        renderer_diagnostics::noteJobForWindow(
+            readyRenderResult.version.diagnosticsWindowId,
+            renderer_diagnostics::JobEvent::Stale);
+#endif
+        renderJobs.rejectReadyAsStale();
+        discardReadyRenderResult();
+      }
+    }
     xSemaphoreGive(renderStateMutex);
   }
+}
+
+void Maps::releaseRouteCoverageOnScreenExit() {
+  const bool canHoldRouteCoverage = !board::display::monochrome &&
+      renderer_tuning::isDesignReplay(rendererTuningProfile_);
+  if (!visibleRenderResult.buildingCoverage && !canHoldRouteCoverage)
+    return;
+
+  visibleRenderResult.buildingCoverage.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(0);
+  lastForegroundPresentationSignature = 0;
+  // Retire hidden worker results as well as the last published mask.
+  cancelActiveRenderWork(true);
 }
 
 void Maps::updatePresentedPose(uint32_t nowMs) {
@@ -9505,6 +9530,12 @@ bool Maps::generateVectorMap(uint8_t requestedZoom) {
 
 bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
                                      bool guidanceScreenActive) {
+  // An occlusion mask belongs to a visible map. Wait for the map screen
+  // before rendering a profile that would retain a new mask in PSRAM.
+  if (!board::display::monochrome &&
+      renderer_tuning::isDesignReplay(rendererTuningProfile_)) {
+    return false;
+  }
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr || canvasMapTemp == nullptr ||
       renderWorkerTaskHandle == nullptr) {
