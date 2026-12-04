@@ -3361,6 +3361,15 @@ visible for removal while disabling reuse. Busy rejections and owner failures
 publish a revision and the exact request result. BLE status requests received
 while a chunk stream is active schedule a fresh snapshot after it finishes.
 
+Library work runs on the card this boot mounted. A Bike Computer whose card was
+missing or failed at startup, or was lost since, has none until it restarts, so
+it answers every queued library action at once with `known:false`, `busy:false`,
+an empty inventory and `error` (and, for an explicit command, `commandError`)
+`library_storage_unavailable`. It never leaves such a list busy. A card that is
+mounted but failed a write check (`sd_unwritable`, `stream_storage_unavailable`)
+still lists, and its library commands still run: removal is the remedy for a
+full card, and a command that cannot write reports its own error.
+
 ## Route elevation profiles (ELV1 v1)
 
 CAP2 extended feature word (TLV type `3`) bit `2` (`route_elevation_v1`)

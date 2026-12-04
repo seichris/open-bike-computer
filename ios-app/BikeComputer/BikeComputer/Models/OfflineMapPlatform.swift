@@ -1847,6 +1847,8 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
             return "The Bike Computer is busy with another map task and updates its saved maps when it finishes. If this does not clear, restart the Bike Computer."
         case "stream_settle_previous":
             return "The Bike Computer is still cleaning up the map it used before. Try again shortly, or choose that earlier map again first."
+        case "library_storage_unavailable":
+            return "The Bike Computer has no usable microSD card, so it cannot show or store maps. Insert or reseat the card, then restart the Bike Computer."
         default:
             return "Could not update the device maps. Refresh and try again."
         }

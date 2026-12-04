@@ -160,6 +160,7 @@ public:
   int32_t libraryLatitudeE7_=0,libraryLongitudeE7_=0;
   std::string operationQuery_;Recovery commitRecovery_;
   std::function<bool(void(*)(void*),void*)> storageControlSubmit_;
+  std::function<bool()> streamStorageProbe_;
   void(*queuedWork_)(void*)=nullptr;void*queuedContext_=nullptr;
   std::string pendingMapRoot_,pendingMapSessionId_,pendingMapId_,pendingMapOperationID_,pendingMapLibraryCommandID_;
   std::string terminalOperationID_,terminalSessionID_,terminalMapID_,rollbackOperationID_,rollbackSession_;
@@ -377,6 +378,61 @@ int main(){using namespace map_transfer;
     MapTransferHttpServer::libraryTask(&pending);
     assert(pending.librarySubmitted_==issued);
     if(!issued)assert(pending.libraryCommandError_=="library_owner"&&pending.libraryRevision_==1);
+  }
+
+  // The library runs on this boot's card. Storage pins its backend at startup,
+  // so a Bicino whose card was missing or failed has none until it restarts.
+  // It answers every queued action instead of holding it: a list that only
+  // reports busy never ends, hides the cause and holds back the app's prompts.
+  for(const bool probed:{false,true}){
+    reset();MapTransferHttpServer bare;
+    if(probed)bare.streamStorageProbe_=[]{return false;};else bare.streamStorageAvailable_=false;
+    bare.libraryKnown_=false;bare.libraryAction_="refresh"; // Production's state at boot.
+    assert(bare.mapLibraryJson(true).find("\"busy\":true")!=std::string::npos);
+    bare.submitLibraryTask();
+    assert(!bare.queuedWork_&&bare.owner.dispatches==0&&bare.installer_.scans==0);
+    const auto json=bare.mapLibraryJson(true);
+    assert(json.find("\"known\":false")!=std::string::npos&&json.find("\"busy\":false")!=std::string::npos);
+    assert(json.find("\"error\":\"library_storage_unavailable\"")!=std::string::npos);
+    assert(bare.libraryRevision_==1&&bare.operationStatusNotification_);
+    // Settled: later ticks and GPS fixes change nothing and notify nobody.
+    bare.operationStatusNotification_=false;
+    for(int tick=0;tick<10;++tick){
+      clockMs+=5000;bare.considerMapSuggestion(0,0,false);bare.considerAutomaticMap(0,0,false);bare.submitLibraryTask();
+    }
+    assert(bare.libraryAction_.empty()&&bare.libraryRevision_==1&&!bare.operationStatusNotification_);
+    // The rider's Refresh is answered the same way, once per request.
+    assert(bare.requestMapLibrary("refresh"));bare.submitLibraryTask();
+    assert(bare.libraryAction_.empty()&&bare.libraryError_=="library_storage_unavailable"&&bare.libraryRevision_==2);
+    // A command gets its own result and touches nothing.
+    assert(bare.requestMapLibrary("remove","city",std::string(64,'b'),std::string(32,'9')));bare.submitLibraryTask();
+    assert(bare.libraryCommandID_==std::string(32,'9')&&bare.libraryCommandError_=="library_storage_unavailable");
+    assert(bare.libraryRequestID_.empty()&&bare.installer_.removed==0&&!bare.queuedWork_);
+  }
+  {
+    // A card lost while the Bicino runs is gone for the boot as well: the
+    // list it showed is dropped with the same answer.
+    reset();MapTransferHttpServer lost;bool card=true;lost.streamStorageProbe_=[&card]{return card;};
+    lost.owner.result=ESP_OK;lost.libraryMaps_={city()};
+    lost.libraryAction_="refresh";lost.submitLibraryTask();assert(lost.runQueued()&&lost.libraryKnown_);
+    card=false;assert(lost.requestMapLibrary("refresh"));lost.submitLibraryTask();
+    assert(!lost.queuedWork_&&!lost.libraryKnown_&&lost.libraryMaps_.empty());
+    assert(lost.mapLibraryJson(true).find("\"busy\":false")!=std::string::npos);
+    // A card that only failed a write check (full or locked) is still this
+    // boot's card. Its list keeps working, and removal, the remedy for a full
+    // card, runs instead of waiting for a write check that cannot pass.
+    reset();MapTransferHttpServer full;full.streamStorageProbe_=[]{return true;};
+    full.streamStorageAvailable_=false;full.owner.result=ESP_OK;full.libraryMaps_={city()};
+    assert(full.requestMapLibrary("remove","city",std::string(64,'b'),std::string(32,'8')));
+    full.submitLibraryTask();assert(full.runQueued());
+    assert(full.installer_.removed==1&&full.libraryCommandID_==std::string(32,'8')&&full.libraryCommandError_.empty());
+    assert(full.libraryAction_.empty()&&full.libraryError_.empty());
+    // Transfer mode only postpones a queued action; it ends by itself.
+    MapTransferHttpServer transferring;transferring.server.enabled=true;transferring.libraryAction_="refresh";
+    transferring.submitLibraryTask();
+    assert(!transferring.queuedWork_&&transferring.libraryAction_=="refresh"&&transferring.libraryError_.empty());
+    transferring.server.enabled=false;transferring.submitLibraryTask();
+    assert(transferring.queuedWork_&&transferring.librarySubmitted_);
   }
 
   // N1: a full-card refusal before payload writes resolves only its own Receiving
