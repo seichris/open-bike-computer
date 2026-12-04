@@ -14,6 +14,7 @@ enum class Profile : uint8_t {
   High = 3,
   DesignNight = 4,
   DesignDay = 5,
+  DesignNightReference = 6,
 };
 
 #if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
@@ -26,7 +27,8 @@ constexpr Profile kDefaultProfile =
 
 constexpr bool isDesignReplay(Profile profile) {
   return kDesignReplayEnabled &&
-         (profile == Profile::DesignNight || profile == Profile::DesignDay);
+         (profile == Profile::DesignNight || profile == Profile::DesignDay ||
+          profile == Profile::DesignNightReference);
 }
 
 struct BuildingQuotas {
@@ -81,6 +83,10 @@ constexpr Definition kDesignDay{
     Profile::DesignDay, "design-day", kDesignNight.buildings, 6,
 };
 
+constexpr Definition kDesignNightReference{
+    Profile::DesignNightReference, "design-night-reference", kDesignNight.buildings, 6,
+};
+
 inline const Definition &definition(Profile profile) {
   switch (profile) {
   case Profile::Flat:
@@ -93,6 +99,8 @@ inline const Definition &definition(Profile profile) {
     return kDesignNight;
   case Profile::DesignDay:
     return kDesignDay;
+  case Profile::DesignNightReference:
+    return kDesignNightReference;
   case Profile::Current:
   default:
     return kCurrent;
@@ -105,7 +113,8 @@ inline bool parse(const char *value, Profile &profile) {
   if (value == nullptr)
     return false;
   for (const Definition *candidate :
-       {&kFlat, &kCurrent, &kMedium, &kHigh, &kDesignNight, &kDesignDay}) {
+       {&kFlat, &kCurrent, &kMedium, &kHigh, &kDesignNight, &kDesignDay,
+        &kDesignNightReference}) {
     if ((!kDesignReplayEnabled && candidate->profile > Profile::High))
       continue;
     if (std::strcmp(value, candidate->name) == 0) {

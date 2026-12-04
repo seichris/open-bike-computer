@@ -366,6 +366,7 @@ struct Snapshot {
   uint32_t timestampMs = 0;
   uint32_t measurementWindowId = 0;
   uint32_t windowStartedAtMs = 0;
+  uint32_t visibleRouteMaskBytes = 0;
   BuildIdentity build{};
   RunIdentity run{};
   renderer_tuning::Profile profile = renderer_tuning::Profile::Current;

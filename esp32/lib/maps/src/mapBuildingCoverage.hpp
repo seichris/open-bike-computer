@@ -49,6 +49,7 @@ public:
               uint8_t{0}) {}
 
   View view() const { return {bits_.data(), bounds_, stride_}; }
+  size_t byteSize() const { return bits_.size(); }
 
   void clearPixel(int x, int y) {
     if (x >= bounds_.left && x < bounds_.right && y >= bounds_.top &&

@@ -309,6 +309,8 @@ private:
 
   struct RenderResult {
     map_render_job::Version version{};
+    uint32_t cancellationGeneration = 0;
+    renderer_tuning::Profile tuningProfile = renderer_tuning::Profile::Current;
     uint32_t requestedAtMs = 0;
     uint32_t sceneGeneration = 0;
     bool sceneReused = false;

@@ -101,7 +101,26 @@ unsigned drawWindows(map_surface::Rgb565Surface surface, const Points &quad,
     return 0;
   const int columns = std::clamp(width / 8, 2, 7);
   const int rows = std::clamp(height / 11, 1, 7);
+  const int markWidth = std::clamp(width / (columns * 2), 2, 3);
+  const int markHeight = std::clamp(height / (rows * 2), 2, 4);
   const uint16_t color = map_label_rasterizer::blendRgb565(wallColor, 0, 3);
+  const auto drawMark = [&](int centerX, int centerY, int w, int h) {
+    const int left = centerX - (w - 1) / 2;
+    const int top = centerY - (h - 1) / 2;
+    if (left < 0 || top < 0 || left + w > surface.width || top + h > surface.height)
+      return false;
+    // Check the entire mark before writing so windows stay on the facade.
+    for (int y = top; y < top + h; ++y) {
+      const auto *pixels = surface.row(y) + left;
+      if (std::any_of(pixels, pixels + w, [wallColor](uint16_t pixel) {
+            return pixel != wallColor;
+          }))
+        return false;
+    }
+    for (int y = top; y < top + h; ++y)
+      std::fill_n(surface.row(y) + left, w, color);
+    return true;
+  };
   unsigned marks = 0;
   for (int row = 0; row < rows; ++row) {
     const float v = (row + 0.5f) / rows;
@@ -109,16 +128,9 @@ unsigned drawWindows(map_surface::Rgb565Surface surface, const Points &quad,
       const float u = (column + 0.5f) / columns;
       const int x = std::lround((a.x + (b.x-a.x)*u)*(1-v) + (d.x + (c.x-d.x)*u)*v);
       const int y = std::lround((a.y + (b.y-a.y)*u)*(1-v) + (d.y + (c.y-d.y)*u)*v);
-      if (x < 0 || y < 0 || x + 1 >= surface.width || y + 1 >= surface.height)
-        continue;
-      auto *top = surface.pixels + y * surface.stridePixels + x;
-      auto *bottom = top + surface.stridePixels;
-      // Small or foreshortened wall faces keep windows inside painted pixels.
-      if (top[0] != wallColor || top[1] != wallColor ||
-          bottom[0] != wallColor || bottom[1] != wallColor)
-        continue;
-      top[0] = top[1] = bottom[0] = bottom[1] = color;
-      ++marks;
+      if (drawMark(x, y, markWidth, markHeight) ||
+          ((markWidth > 2 || markHeight > 2) && drawMark(x, y, 2, 2)))
+        ++marks;
     }
   }
   return marks;

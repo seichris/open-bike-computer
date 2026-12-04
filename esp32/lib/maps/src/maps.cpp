@@ -3138,6 +3138,8 @@ bool Maps::readVectorMap(
   const uint32_t drawStartMs = MAPIO_TIME_MS();
   const bool designReplay = !board::display::monochrome &&
       renderer_tuning::isDesignReplay(context.tuning.profile);
+  const bool referenceCoverage = designReplay &&
+      context.tuning.profile == renderer_tuning::Profile::DesignNightReference;
   std::shared_ptr<BuildingCoverage> coverage;
   const bool dayPalette = context.tuning.profile == renderer_tuning::Profile::DesignDay;
   surface.clear(designReplay
@@ -3711,7 +3713,9 @@ bool Maps::readVectorMap(
       using map_design_replay::rgb565;
       using map_design_replay::smoothLine;
       const auto clearBuilding = [&](int x, int y) {
-        if (coverage)
+        if (coverage && referenceCoverage)
+          coverage->paintSpan(y, x, x + 1, false);
+        else if (coverage)
           coverage->clearPixel(x, y);
       };
       smoothLine(surface, tree.baseX, tree.baseY, tree.x, tree.y, 1.3f,
@@ -3781,10 +3785,10 @@ bool Maps::readVectorMap(
   if (buildingCoverage && designReplay && extrusionRequested &&
       map_profile_protocol::STABLE_CAMERA_ENABLED) {
     const int gutter = context.labelGutter;
-    const auto bounds = map_building_coverage::Rect{
-        gutter, gutter, gutter + context.labelViewportWidth,
-        gutter + context.labelViewportHeight}.intersection(
-            {0, 0, surface.width, surface.height});
+    const map_building_coverage::Rect raster{0, 0, surface.width, surface.height};
+    const auto bounds = referenceCoverage ? raster : raster.intersection(
+        {gutter, gutter, gutter + context.labelViewportWidth,
+         gutter + context.labelViewportHeight});
     if (!bounds.empty()) {
       try {
         coverage = std::allocate_shared<BuildingCoverage>(
@@ -4403,10 +4407,19 @@ bool Maps::readVectorMap(
                          region.y + region.height});
                     if (!bounds.empty()) {
                       try {
-                        snapshot.buildingCoverage.emplace(bounds);
-                        for (int y = bounds.top; y < bounds.bottom; ++y)
-                          snapshot.buildingCoverage->copySpanFrom(
-                              view, y, bounds.left, bounds.right);
+                        if (referenceCoverage) {
+                          snapshot.buildingCoverage.emplace(
+                              map_building_coverage::Rect{0, 0, region.width, region.height});
+                          for (int y = 0; y < region.height; ++y)
+                            for (int x = 0; x < region.width; ++x)
+                              if (view.contains(region.x + x, region.y + y))
+                                snapshot.buildingCoverage->paintSpan(y, x, x + 1, true);
+                        } else {
+                          snapshot.buildingCoverage.emplace(bounds);
+                          for (int y = bounds.top; y < bounds.bottom; ++y)
+                            snapshot.buildingCoverage->copySpanFrom(
+                                view, y, bounds.left, bounds.right);
+                        }
                       } catch (const std::bad_alloc &) {
                         coverage.reset();
                       }
@@ -4434,8 +4447,14 @@ bool Maps::readVectorMap(
                     [&](int y, int left, int right) {
                       if (!coverage || !snapshot.buildingCoverage)
                         return;
-                      coverage->copySpanFrom(snapshot.buildingCoverage->view(),
-                                             y, left, right);
+                      const auto underlay = snapshot.buildingCoverage->view();
+                      if (referenceCoverage) {
+                        for (int x = left; x < right; ++x)
+                          coverage->paintSpan(y, x, x + 1, underlay.contains(
+                              x - snapshot.region.x, y - snapshot.region.y));
+                      } else {
+                        coverage->copySpanFrom(underlay, y, left, right);
+                      }
                     });
               }
 
@@ -5443,9 +5462,23 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
     return false;
   if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
     return false;
+  const uint32_t cancellationGeneration =
+      gMapRenderCancellationGeneration.load(std::memory_order_acquire);
+  if (readyRenderResultValid &&
+      readyRenderResult.cancellationGeneration != cancellationGeneration) {
+    renderJobs.rejectReadyAsStale();
+#if FIRMWARE_DIAGNOSTICS
+    renderer_diagnostics::noteJobForWindow(
+        readyRenderResult.version.diagnosticsWindowId,
+        renderer_diagnostics::JobEvent::Stale);
+#endif
+    discardReadyRenderResult();
+  }
   bool available =
       pendingStorageControl_ == nullptr && !pendingVectorMapActivationValid &&
       !completedVectorMapActivationValid && latestRenderRequestValid &&
+      latestRenderRequest.version.sequence ==
+          gMapRenderLatestSequence.load(std::memory_order_acquire) &&
       latestRenderRequest.version.sequence > lastTakenRenderSequence &&
       renderJobs.beginLatest();
   if (available) {
@@ -5758,6 +5791,8 @@ void Maps::renderWorkerLoop() {
       const uint32_t startMs = millis();
       RenderResult result;
       result.version = request.version;
+      result.cancellationGeneration = request.cancellationGeneration;
+      result.tuningProfile = request.context.tuning.profile;
       result.requestedAtMs = request.requestedAtMs;
       result.effectiveRotationMode = request.context.effectiveRotationMode;
       result.labelDensity = request.context.style.labelDensity;
@@ -5908,15 +5943,15 @@ void Maps::renderWorkerLoop() {
 #endif
         const map_render_job::StopReason stopReason = renderJobs.checkpoint(
             renderWorkerShutdown.load(std::memory_order_acquire));
-        const bool latest = stopReason == map_render_job::StopReason::None;
+        const bool latest = stopReason == map_render_job::StopReason::None &&
+            request.cancellationGeneration ==
+                gMapRenderCancellationGeneration.load(std::memory_order_acquire);
         if (completed && latest && renderJobs.completeActive()) {
 #if FIRMWARE_DIAGNOSTICS
           renderer_diagnostics::noteJobForWindow(
               request.version.diagnosticsWindowId,
               renderer_diagnostics::JobEvent::Completed);
 #endif
-          readyRenderResult = result;
-          readyRenderResultValid = true;
           MAPIO_LOG(
               "MAPIO: render-ready seq=%lu durationMs=%lu blocksMs=%lu "
               "drawMs=%lu mapFound=%u selected=%lu extruded=%lu flat=%lu "
@@ -5933,6 +5968,8 @@ void Maps::renderWorkerLoop() {
               result.raster.allocationFallback ? 1U : 0U,
               (unsigned long)result.psramFree,
               (unsigned long)result.psramLargest);
+          readyRenderResult = std::move(result);
+          readyRenderResultValid = true;
         } else {
 #if FIRMWARE_DIAGNOSTICS
           // Screen teardown may already have invalidated and accounted for
@@ -6157,6 +6194,10 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   lv_image_set_scale(canvasMap, LV_SCALE_NONE);
   lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
   visibleRenderResult = result;
+  result.buildingCoverage.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(
+      visibleRenderResult.buildingCoverage
+          ? visibleRenderResult.buildingCoverage->byteSize() : 0);
   cameraLag.reflected(result.requestedAtMs);
   recoveryPending_ = false;
   visibleFrameAcceptedAtMs_ = nowMs;
@@ -6470,8 +6511,10 @@ void Maps::renderLiveForeground() {
     hideForeground();
     return;
   }
-  const uint16_t width = mapScrWidth;
-  const uint16_t height = mapSet.mapFullScreen ? mapScrFull : mapScrHeight;
+  // The route and its mask follow the accepted raster until the replacement
+  // viewport is published, even when the toolbar has already resized.
+  const uint16_t width = visibleRenderResult.viewportWidth;
+  const uint16_t height = visibleRenderResult.viewportHeight;
   const size_t required = rgb565A8BufferSize(width, height);
   if (width == 0 || height == 0 || required > bufMapForegroundSize) {
     hideForeground();
@@ -6587,7 +6630,7 @@ void Maps::renderLiveForeground() {
   RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
                              &presented, &presentation,
                              !board::display::monochrome &&
-                                 renderer_tuning::isDesignReplay(rendererTuningProfile_),
+                                 renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile),
                              occlusion);
 
   lv_obj_clear_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
@@ -7101,6 +7144,8 @@ void Maps::finalizeVectorMapFolderSwitchOnUi() {
   invalidateRollingRasterWindow();
   publishedMapFound = false;
   publishedMapFrame = false;
+  visibleRenderResult.buildingCoverage.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(0);
   mapAvailabilityKnown = false;
   mapAvailabilityTransitionPending = false;
   isPosMoved = true;
@@ -7606,6 +7651,8 @@ void Maps::deleteMapScrSprites() {
 
   hasVisibleProjection = false;
   publishedMapFrame = false;
+  visibleRenderResult.buildingCoverage.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(0);
   cameraLag = {};
   cameraEvidence = {};
   lastCameraRequestMs = 0;

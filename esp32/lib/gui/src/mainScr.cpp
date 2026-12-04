@@ -1949,8 +1949,10 @@ void fullScreenEvent(lv_event_t *event) {
     lv_obj_add_flag(notifyBarIcons, LV_OBJ_FLAG_HIDDEN);
   }
 
-  mapView.deleteMapScrSprites();
-  mapView.createMapScrSprites();
+  if (!map_profile_protocol::STABLE_CAMERA_ENABLED || !mapView.hasMapCanvas()) {
+    mapView.deleteMapScrSprites();
+    mapView.createMapScrSprites();
+  }
 
   requestMapRender(map_render_policy::Reason::Style);
 
