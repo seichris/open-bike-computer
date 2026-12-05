@@ -514,6 +514,9 @@ void MapTransferHttpServer::ownedLibraryTask(void *context, const char *, bool) 
 void MapTransferHttpServer::executeLibraryTask() try {
   std::string action, session, receipt, requestID;
   { StateGuard guard(*this); action = libraryAction_; session = librarySession_; receipt = libraryReceipt_; requestID = libraryRequestID_; }
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("COLDLIBRARY action=%s t=%lu\n", action.c_str(), (unsigned long)millis());
+#endif
   InstallStatus result{true, "ok", ""};
   // Settle a journaled manual Use against the canonical pointer before anything
   // else. After its renderer ACK, rollback or a reboot this pins manual

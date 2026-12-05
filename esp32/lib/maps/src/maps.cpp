@@ -6158,6 +6158,14 @@ void Maps::renderWorkerLoop() {
       gMapRenderLastCheckpointUs = micros();
       gMapRenderLastIdleReleaseUs = gMapRenderLastCheckpointUs;
       const uint32_t startMs = millis();
+#if DEVICE_REMOTE_DEBUG
+      if (startMs < 30000U || request.detail != RenderDetail::Full)
+        Serial.printf("COLDWORK begin frame=%lu window=%lu stage=%u t=%lu req=%lu\n",
+                      (unsigned long)request.version.sequence,
+                      (unsigned long)request.version.diagnosticsWindowId,
+                      (unsigned)request.detail, (unsigned long)startMs,
+                      (unsigned long)request.requestedAtMs);
+#endif
       RenderResult result;
       result.version = request.version;
       result.cancellationGeneration = request.cancellationGeneration;
@@ -6272,6 +6280,13 @@ void Maps::renderWorkerLoop() {
         ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: preserving prior frame");
       }
       result.durationMs = millis() - startMs;
+#if DEVICE_REMOTE_DEBUG
+      if (startMs < 30000U || request.detail != RenderDetail::Full)
+        Serial.printf("COLDWORK end frame=%lu stage=%u t=%lu blockMs=%lu drawMs=%lu ok=%u\n",
+                      (unsigned long)request.version.sequence, (unsigned)request.detail,
+                      (unsigned long)millis(), (unsigned long)result.blocksMs,
+                      (unsigned long)result.drawMs, completed ? 1U : 0U);
+#endif
       result.psramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
       result.psramLargest =
           heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
@@ -8019,7 +8034,15 @@ bool Maps::processPendingStorageControl() {
   runtime_watchdog_diagnostics::notePhase(
       runtime_watchdog_diagnostics::Role::MapRender,
       runtime_watchdog_diagnostics::Phase::MapActivation, 0);
+#if DEVICE_REMOTE_DEBUG
+  const auto startedAt = millis();
+  Serial.printf("COLDSTORAGE begin t=%lu\n", (unsigned long)startedAt);
+#endif
   work(context); // Command owns its completion mailbox and failure handling.
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("COLDSTORAGE end t=%lu elapsedMs=%lu\n",
+                (unsigned long)millis(), (unsigned long)(millis() - startedAt));
+#endif
   runtime_watchdog_diagnostics::notePhase(
       runtime_watchdog_diagnostics::Role::MapRender,
       runtime_watchdog_diagnostics::Phase::Waiting, 0);
