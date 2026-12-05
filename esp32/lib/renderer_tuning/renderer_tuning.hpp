@@ -16,6 +16,7 @@ enum class Profile : uint8_t {
   DesignDay = 5,
   DesignNightReference = 6,
   DesignNightPredictive = 7,
+  DesignNightTurns = 8,
 };
 
 #if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
@@ -30,7 +31,14 @@ constexpr bool isDesignReplay(Profile profile) {
   return kDesignReplayEnabled &&
          (profile == Profile::DesignNight || profile == Profile::DesignDay ||
           profile == Profile::DesignNightReference ||
-          profile == Profile::DesignNightPredictive);
+          profile == Profile::DesignNightPredictive ||
+          profile == Profile::DesignNightTurns);
+}
+
+constexpr bool hasCameraLead(Profile profile) {
+  return kDesignReplayEnabled &&
+         (profile == Profile::DesignNightPredictive ||
+          profile == Profile::DesignNightTurns);
 }
 
 struct BuildingQuotas {
@@ -93,6 +101,10 @@ constexpr Definition kDesignNightPredictive{
     Profile::DesignNightPredictive, "design-night-predictive", kDesignNight.buildings, 6,
 };
 
+constexpr Definition kDesignNightTurns{
+    Profile::DesignNightTurns, "design-night-turns", kDesignNight.buildings, 6,
+};
+
 inline const Definition &definition(Profile profile) {
   switch (profile) {
   case Profile::Flat:
@@ -109,6 +121,8 @@ inline const Definition &definition(Profile profile) {
     return kDesignNightReference;
   case Profile::DesignNightPredictive:
     return kDesignNightPredictive;
+  case Profile::DesignNightTurns:
+    return kDesignNightTurns;
   case Profile::Current:
   default:
     return kCurrent;
@@ -122,7 +136,7 @@ inline bool parse(const char *value, Profile &profile) {
     return false;
   for (const Definition *candidate :
        {&kFlat, &kCurrent, &kMedium, &kHigh, &kDesignNight, &kDesignDay,
-        &kDesignNightReference, &kDesignNightPredictive}) {
+        &kDesignNightReference, &kDesignNightPredictive, &kDesignNightTurns}) {
     if ((!kDesignReplayEnabled && candidate->profile > Profile::High))
       continue;
     if (std::strcmp(value, candidate->name) == 0) {

@@ -1,4 +1,5 @@
 #include "../../lib/maps/src/mapCamera.hpp"
+#include "../../lib/maps/src/mapCameraTurn.hpp"
 #include "../../lib/ble_navigation/map_profile_protocol.hpp"
 #include "../../lib/ble_navigation/device_capabilities_protocol.hpp"
 #include <cassert>
@@ -14,6 +15,23 @@ int main() {
   assert(predictiveLeadMeters(7, 1400, 2000, 1) == 7);
   assert(predictiveLeadMeters(7, 1700, 2000, 1) == 0);
   assert(predictiveLeadMeters(0, 100, 2000, 1) == 0);
+  using map_transform::WorldPoint;
+  const WorldPoint route[] = {{0, -18}, {0, 10}, {0, 10}, {25, 10}};
+  const auto pointAt = [&](size_t index) { return route[index]; };
+  assert(!upcomingCameraTurn(4, pointAt, 0, 9));
+  assert(!upcomingCameraTurn(4, pointAt, 180, 24));
+  const auto turn = upcomingCameraTurn(4, pointAt, 0, 20);
+  assert(turn && std::fabs(turn->distanceToCorner - 10.0) < 1e-8 &&
+         std::fabs(turn->exitDegrees - 90.0) < 1e-8);
+  using Decision = TurnPublication;
+  assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500) == Decision::Wait);
+  assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500) == Decision::Wait);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 900) == Decision::Publish);
+  assert(turnPublication(*turn, {0, 11}, true, 0, 7, 200, true, 600) == Decision::Discard);
+  assert(turnPublication(*turn, {0, -3}, true, 0, 0, 200, true, 600) == Decision::Discard);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900) == Decision::Discard);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900) == Decision::Discard);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500) == Decision::Discard);
   for (auto mode : {Mode::Flat, Mode::BirdsEye}) {
     for (auto dimensions : {std::pair<int, int>{466, 366}, {466, 466},
                             {410, 402}, {410, 502}, {502, 410}}) {

@@ -75,7 +75,8 @@ void Maps::serviceStableCamera(uint32_t nowMs) {
     const double dy = (target.y - visibleRenderResult.center.y) * scale;
     Serial.printf(
         "CAMBENCH window=%lu profile=%s zoom=%u t=%lu frame=%lu req=%lu "
-        "fix=%lu course=%u mapBearing=%d speed=%u alongCm=%ld crossCm=%ld\n",
+        "fix=%lu course=%u mapBearing=%d speed=%u alongCm=%ld crossCm=%ld "
+        "leadCm=%ld turnFrame=%u fixAgeMs=%lu\n",
         (unsigned long)visibleRenderResult.version.diagnosticsWindowId,
         renderer_tuning::name(visibleRenderResult.tuningProfile), (unsigned)zoom,
         (unsigned long)nowMs, (unsigned long)sample.frameSequence,
@@ -84,7 +85,10 @@ void Maps::serviceStableCamera(uint32_t nowMs) {
         (unsigned)gps.gpsData.heading, (int)sample.displayedBearingTenths,
         (unsigned)gps.gpsData.speed,
         std::lround(100.0 * (dx * std::sin(course) + dy * std::cos(course))),
-        std::lround(100.0 * (dx * std::cos(course) - dy * std::sin(course))));
+        std::lround(100.0 * (dx * std::cos(course) - dy * std::sin(course))),
+        std::lround(100.0 * visibleRenderResult.cameraLeadMeters),
+        visibleRenderResult.cameraTurn ? 1U : 0U,
+        (unsigned long)presentedPose.observationAgeMs);
   }
 #endif
   if (required && uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs) {

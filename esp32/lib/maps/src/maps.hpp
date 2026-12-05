@@ -34,6 +34,7 @@
 #include "mapNearbyViewport.hpp"
 #include "mapBuildingRenderer.hpp"
 #include "mapCamera.hpp"
+#include "mapCameraTurn.hpp"
 #include "mapContourBlock.hpp"
 #include "mapContourLabels.hpp"
 #include "mapFontAsset.hpp"
@@ -289,6 +290,8 @@ private:
   struct RenderRequest {
     map_render_job::Version version{};
     uint32_t requestedAtMs = 0;
+    std::optional<map_camera::CameraTurn> cameraTurn;
+    double cameraLeadMeters = 0.0;
     map_transform::WorldPoint center{};
     RenderContext context{};
     uint64_t styleSignature = 0;
@@ -339,6 +342,9 @@ private:
     uint32_t cancellationGeneration = 0;
     renderer_tuning::Profile tuningProfile = renderer_tuning::Profile::Current;
     uint32_t requestedAtMs = 0;
+    uint32_t readyAtMs = 0;
+    std::optional<map_camera::CameraTurn> cameraTurn;
+    double cameraLeadMeters = 0.0;
     uint32_t sceneGeneration = 0;
     bool sceneReused = false;
     uint8_t effectiveRotationMode = 0;

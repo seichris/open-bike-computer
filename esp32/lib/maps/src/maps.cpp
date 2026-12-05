@@ -5459,21 +5459,51 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     }
   }
 
-  // Render toward where the rider is expected when this worker pass finishes,
-  // while capping the lead to the proven overscan budget. Presentation still
-  // anchors the live rider at the normal screen point; only the source-frame
-  // coverage is asymmetric in the direction of travel.
+  request.version.routeRevision = routeOverlay.revision();
+  // Aim the full raster at the expected position at worker completion. In
+  // stable-camera modes the entire raster, including its mask, swaps together.
   if (map_profile_protocol::STABLE_CAMERA_ENABLED &&
-      renderer_tuning::kDesignReplayEnabled &&
-      request.context.tuning.profile == renderer_tuning::Profile::DesignNightPredictive &&
+      renderer_tuning::hasCameraLead(request.context.tuning.profile) &&
       followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
       headingResolver.source() == map_presentation::HeadingResolver::Source::Measured) {
-    const double leadWorld = worldUnitsPerMeter * map_camera::predictiveLeadMeters(
+    const double leadMeters = map_camera::predictiveLeadMeters(
         speedMetersPerSecond, presentedPose.observationAgeMs,
         expectedLatencyMs, pixelsPerMeter);
+    request.cameraLeadMeters = leadMeters;
     const double course = gps.gpsData.heading * map_presentation::kPi / 180.0;
-    request.center.x += std::sin(course) * leadWorld;
-    request.center.y += std::cos(course) * leadWorld;
+    if (request.context.tuning.profile == renderer_tuning::Profile::DesignNightTurns &&
+        guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
+        leadMeters > 0.0) {
+      const auto route = routeOverlay.snapshot();
+      constexpr double kMetersPerMicrodegree =
+          map_presentation::kPi * EARTH_RADIUS / (180.0 * 1e6);
+      const double rawLat = gps.gpsData.latitude * 1e6;
+      const double rawLon = gps.gpsData.longitude * 1e6;
+      const auto localPoint = [&](size_t index) {
+        return map_transform::WorldPoint{
+            (route.points[index].lon - rawLon) * kMetersPerMicrodegree / worldUnitsPerMeter,
+            (route.points[index].lat - rawLat) * kMetersPerMicrodegree};
+      };
+      request.cameraTurn = map_camera::upcomingCameraTurn(
+          route.count, localPoint, gps.gpsData.heading, leadMeters);
+      if (request.cameraTurn) {
+        auto &turn = *request.cameraTurn;
+        turn.corner = {
+            request.context.measuredGpsWorld.x + turn.corner.x * worldUnitsPerMeter,
+            request.context.measuredGpsWorld.y + turn.corner.y * worldUnitsPerMeter};
+        const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
+        const double exitLead = (leadMeters - turn.distanceToCorner) * worldUnitsPerMeter;
+        request.center = {turn.corner.x + std::sin(exit) * exitLead,
+                          turn.corner.y + std::cos(exit) * exitLead};
+        request.rotationRad = -exit;
+        request.version.routeRevision = route.revision;
+      }
+    }
+    if (!request.cameraTurn) {
+      const double leadWorld = worldUnitsPerMeter * leadMeters;
+      request.center.x += std::sin(course) * leadWorld;
+      request.center.y += std::cos(course) * leadWorld;
+    }
   } else if (!map_profile_protocol::STABLE_CAMERA_ENABLED && followPosition &&
       hasPresentedPose && presentedPose.headingValid) {
     const double leadPixels = map_presentation::refreshLeadPixels(
@@ -5490,7 +5520,6 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     }
   }
 
-  request.version.routeRevision = routeOverlay.revision();
   request.version.navigationEpoch = navigationEpoch;
   request.version.styleEpoch = styleEpoch;
   request.version.mapEpoch = mapEpoch;
@@ -5880,6 +5909,8 @@ void Maps::renderWorkerLoop() {
       result.cancellationGeneration = request.cancellationGeneration;
       result.tuningProfile = request.context.tuning.profile;
       result.requestedAtMs = request.requestedAtMs;
+      result.cameraTurn = request.cameraTurn;
+      result.cameraLeadMeters = request.cameraLeadMeters;
       result.effectiveRotationMode = request.context.effectiveRotationMode;
       result.labelDensity = request.context.style.labelDensity;
       result.labelOrientation = request.context.style.labelOrientation;
@@ -6084,6 +6115,7 @@ void Maps::renderWorkerLoop() {
               result.raster.allocationFallback ? 1U : 0U,
               (unsigned long)result.psramFree,
               (unsigned long)result.psramLargest);
+          result.readyAtMs = millis();
           readyRenderResult = std::move(result);
           readyRenderResultValid = true;
         } else {
@@ -6203,6 +6235,52 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     MAPIO_LOG("MAPIO: render-stale rejected before publication\n");
     return false;
   }
+  if (readyRenderResult.cameraTurn) {
+    const auto &turn = *readyRenderResult.cameraTurn;
+    const double latitude = gps.gpsData.latitude;
+    const double scale = std::max(
+        0.2, std::cos(latitude * map_presentation::kPi / 180.0));
+    const map_transform::WorldPoint offset{
+        (lon2x(gps.gpsData.longitude) - turn.corner.x) * scale,
+        (lat2y(latitude) - turn.corner.y) * scale};
+    const uint32_t fixAge = hasPresentedPose
+        ? presentedPose.observationAgeMs : UINT32_MAX;
+    const bool measuredHeading = gps.gpsData.headingValid && gps.gpsData.heading < 360 &&
+        headingResolver.source() == map_presentation::HeadingResolver::Source::Measured;
+    const auto readyAge = static_cast<int32_t>(nowMs - readyRenderResult.readyAtMs);
+    const auto decision = map_camera::turnPublication(
+        turn, offset, measuredHeading, gps.gpsData.heading, gps.gpsData.speed / 3.6,
+        fixAge, routeOverlay.revision() == readyRenderResult.version.routeRevision &&
+                    readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback,
+        readyAge);
+    if (decision == map_camera::TurnPublication::Wait) {
+      xSemaphoreGive(renderStateMutex);
+      return false;
+    }
+    if (decision == map_camera::TurnPublication::Discard) {
+      const auto version = readyRenderResult.version;
+#if FIRMWARE_DIAGNOSTICS
+      renderer_diagnostics::noteJobForWindow(version.diagnosticsWindowId,
+                                             renderer_diagnostics::JobEvent::Stale);
+#endif
+      renderJobs.rejectReadyAsStale();
+      discardReadyRenderResult();
+      if (latestRenderRequestValid && latestRenderRequest.cameraTurn)
+        latestRenderRequestValid = false;
+      isPosMoved = true;
+      redrawMap = true;
+      const TaskHandle_t worker = renderWorkerTaskHandle;
+      xSemaphoreGive(renderStateMutex);
+      if (worker != nullptr)
+        xTaskNotifyGive(worker);
+#if FIRMWARE_DIAGNOSTICS
+      Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld decision=discard\n",
+                    (unsigned long)version.diagnosticsWindowId,
+                    (unsigned long)version.sequence, (unsigned long)nowMs, (long)readyAge);
+#endif
+      return false;
+    }
+  }
   if (readyRenderResult.followPosition && hasPresentedPose) {
     const map_transform::WorldPoint current{presentedPose.position.x,
                                              presentedPose.position.y};
@@ -6310,6 +6388,14 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   lv_image_set_scale(canvasMap, LV_SCALE_NONE);
   lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
   visibleRenderResult = result;
+#if FIRMWARE_DIAGNOSTICS
+  if (result.cameraTurn) {
+    Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld decision=publish\n",
+                  (unsigned long)result.version.diagnosticsWindowId,
+                  (unsigned long)result.version.sequence, (unsigned long)nowMs,
+                  (long)static_cast<int32_t>(nowMs - result.readyAtMs));
+  }
+#endif
   result.buildingCoverage.reset();
   renderer_diagnostics::noteVisibleRouteMaskBytes(
       visibleRenderResult.buildingCoverage
