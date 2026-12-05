@@ -368,6 +368,23 @@ void testStoppedTurnNeedsIndependentExitEvidence() {
   readyNearDeadline();
   assert(decide(first, 79, 3000, 9400) == Decision::Publish);
 
+  for (const double side : {-1.0, 1.0}) {
+    turn.exitDegrees = map_presentation::normalizeDegrees(side * 76);
+    const double branch = turn.exitDegrees + side * 28;
+    readyNearDeadline();
+    // On the sharper wrong branch, position drift brings the first fix back
+    // into the exit corridor. The lagging heading still points out of it.
+    const auto nearFork = offset(offset({0, 0}, 3, branch), 1.45, branch - side * 90);
+    const auto beyondFork = offset(offset({0, 0}, 7, branch), 0.75, branch - side * 90);
+    assert(decide(nearFork, turn.exitDegrees + side * 5, 3000, 9400) == Decision::Wait);
+    assert(decide(beyondFork, branch - side * 8, 4000, 10400) == Decision::UnconfirmedExit);
+
+    readyNearDeadline();
+    const auto onExit = offset({0, 0}, 3, turn.exitDegrees);
+    assert(decide(onExit, turn.exitDegrees + side * 2, 3000, 9400) == Decision::Publish);
+  }
+  turn.exitDegrees = 76;
+
   // If course alone spikes toward the exit, a plausible off-axis position
   // must still take the corroboration path, even with noise toward the exit.
   readyNearDeadline();

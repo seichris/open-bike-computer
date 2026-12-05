@@ -367,7 +367,9 @@ inline TurnPublication turnPublication(
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
   const double alongExit = dx * std::sin(exit) + dy * std::cos(exit);
   const double crossExit = dx * std::cos(exit) - dy * std::sin(exit);
-  const double exitHeadingError = courseDifference(course, turn.exitDegrees);
+  const double signedExitHeadingError =
+      map_presentation::signedHeadingDelta(turn.exitDegrees, course);
+  const double exitHeadingError = std::fabs(signedExitHeadingError);
   // Past a turn sharper than 90 degrees, a rider still on the approach also
   // projects forward onto the exit. Require the measured position to be
   // nearer the exit than the approach leg behind the corner.
@@ -398,15 +400,24 @@ inline TurnPublication turnPublication(
     if (!wait || !wait->retainedAtStop)
       return TurnPublication::Publish;
 
-    // The broad exit corridor admits nearby branches. Publish immediately
-    // only when both measured course and position point tightly down the exit.
-    // Still use displacement between distinct fixes when either is ambiguous.
+    // Close to the fork, a fix can land on the exit while its course is
+    // already veering away. Check where that course crosses a line farther
+    // down the exit before trusting a single fix. Otherwise wait for measured
+    // displacement between two fixes.
     constexpr double kDirectExitCourseError = 12.0;
     constexpr double kDirectExitCrossToAlongRatio = 0.18;
+    constexpr double kDirectExitCorridorMeters = 1.0;
+    constexpr double kDirectExitCheckMeters = 20.0;
     if (fixAgeMs <= 850 && speed >= 3.0 && alongExit >= 2.0 &&
         exitHeadingError <= kDirectExitCourseError &&
-        std::fabs(crossExit) <= std::min(1.0, alongExit * kDirectExitCrossToAlongRatio))
-      return TurnPublication::Publish;
+        std::fabs(crossExit) <= std::min(kDirectExitCorridorMeters,
+                                        alongExit * kDirectExitCrossToAlongRatio)) {
+      const double remaining = std::max(0.0, kDirectExitCheckMeters - alongExit);
+      const double projectedCross = crossExit + remaining *
+          std::tan(signedExitHeadingError * map_presentation::kPi / 180.0);
+      if (std::fabs(projectedCross) <= kDirectExitCorridorMeters)
+        return TurnPublication::Publish;
+    }
 
     wait->exitFix = TurnFrameWait::ExitFix{
         measuredFixMs, requestAgeMs - std::min(requestAgeMs, fixAgeMs), alongExit, crossExit};
