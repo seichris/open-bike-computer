@@ -277,6 +277,8 @@ public:
     std::vector<map_terrain::ShadeGrid> fineShade;
     std::vector<Polygon> polygons;
     std::vector<Polyline> polylines;
+    size_t polygonCount() const { return polygons.size(); }
+    size_t polylineCount() const { return polylines.size(); }
   };
   struct MemCache {
     std::vector<MapBlock *> blocks;
@@ -351,7 +353,8 @@ public:
   bool recoverRenderWorkerIfNeeded() { return true; }
   void cancelNearbySearch() {}
   void pauseNearbySearchOnStorageOwner() { activeNearbyCursor.reset(); }
-  MapBlock *readMapBlockBinary(const char *, size_t) {
+  void discardReadyRenderResult() { readyRenderResultValid = false; }
+  MapBlock *readMapBlockBinary(std::unique_ptr<char, decltype(&free)>, size_t) {
     auto *block = new MapBlock();
     block->formatVersion = binaryFormatVersion;
     isMapFound = true;
