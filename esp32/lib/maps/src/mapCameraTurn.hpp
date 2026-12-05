@@ -280,12 +280,14 @@ inline TurnPublication turnPublication(
   if (!measuredHeading) return TurnPublication::NoMeasuredHeading;
   if (fixAgeMs >= 1700U) return TurnPublication::StaleFix;
   if (speed < 1.0) return TurnPublication::Stopped;
-  // A warm raster can finish before the rider is due at the corner. Give
-  // confirmation its usual grace after both estimated arrival and readiness.
-  // The estimate is fixed at submission so new fixes cannot extend the hold.
-  constexpr uint32_t kConfirmationGraceMs = 1500;
-  if (readyAgeMs >= static_cast<int32_t>(kConfirmationGraceMs) &&
-      requestAgeMs >= turn.expectedArrivalAfterRequestMs + kConfirmationGraceMs)
+  // Allow two 1 Hz fixes and time for the presenter to check them after the
+  // expected corner arrival. The heading can change one fix before the rider
+  // is far enough onto the exit to confirm. The estimate is fixed at request
+  // time so new fixes cannot extend the hold.
+  constexpr uint32_t kArrivalGraceMs = 2500;
+  constexpr int32_t kReadyGraceMs = 1500;
+  if (readyAgeMs >= kReadyGraceMs &&
+      requestAgeMs >= turn.expectedArrivalAfterRequestMs + kArrivalGraceMs)
     return TurnPublication::Expired;
   const double dx = riderFromCorner.x, dy = riderFromCorner.y;
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;

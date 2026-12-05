@@ -200,10 +200,15 @@ void testWarmTurnConfirmation() {
          Decision::Wait);
   assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1870, 3659) ==
          Decision::Publish);
-  assert(turnPublication(turn, {0, -4}, true, 0, 2, 200, true, 2404, 4193) ==
+  assert(turnPublication(turn, {0, -4}, true, 0, 2, 200, true, 3404, 5193) ==
          Decision::Wait);
-  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 2405, 4194) ==
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 3405, 5194) ==
          Decision::Expired);
+  // The hardware's next presentation tick arrived 1616 ms after the
+  // estimated corner time. The confirming fix was already available.
+  turn.expectedArrivalAfterRequestMs = 2172;
+  assert(turnPublication(turn, onExit, true, 75, 7, 237, true, 2014, 3788) ==
+         Decision::Publish);
 
   // Geometry and live inputs still take priority over extending the wait.
   assert(turnPublication(turn, {0, 11}, true, 0, 7, 50, true, 1870, 3659) ==
@@ -285,7 +290,7 @@ int main() {
   assert(turnPublication(*turn, {5, 0}, false, 90, 7, 200, true, 900, 1600) == Decision::NoMeasuredHeading);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900, 1600) == Decision::StaleFix);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900, 1600) == Decision::RouteChanged);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500, 2200) == Decision::Expired);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500, 2500) == Decision::Expired);
   for (auto mode : {Mode::Flat, Mode::BirdsEye}) {
     for (auto dimensions : {std::pair<int, int>{466, 366}, {466, 466},
                             {410, 402}, {410, 502}, {502, 410}}) {
