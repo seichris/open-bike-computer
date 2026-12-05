@@ -691,6 +691,7 @@ private:
   uint32_t headingSessionEpoch = 1;
   map_pose_input_policy::Tracker poseInputTracker;
   map_presentation::Presenter posePresenter;
+  std::optional<uint32_t> lastStoppedCameraFixMs_;
   map_presentation::HeadingResolver headingResolver;
   map_presentation::PresentedPose presentedPose{};
   bool hasPresentedPose = false;

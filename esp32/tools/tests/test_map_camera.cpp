@@ -400,6 +400,26 @@ void testStoppedTurnNeedsIndependentExitEvidence() {
   assert(decide(first, 76, 2150, 9400) == Decision::Wait);
   readyNearDeadline();
   assert(decide(offset({0, 0}, 1.8, 76), 76, 3000, 9400) == Decision::Wait);
+
+  // This frame was built after the restart and has no stop in its own state.
+  // The recent physical stop still prevents the replacement from bypassing
+  // corroboration. Once started, verification survives the end of that window.
+  wait = {};
+  assert(turnPublication(turn, wrongFirst, true, 57, 4, 100, true, 800, 1600,
+                         &wait, 5990, 1000) == Decision::Wait);
+  assert(!wait.retainedAtStop && wait.exitFix.has_value());
+  assert(turnPublication(turn, wrongSecond, true, 53, 4, 100, true, 1800, 2600,
+                         &wait, 6990, 1000) == Decision::UnconfirmedExit);
+
+  wait = {};
+  assert(turnPublication(turn, first, true, 77, 4, 100, true, 800, 1600,
+                         &wait, 4000, 1000) == Decision::Publish);
+  wait = {};
+  assert(turnPublication(turn, wrongFirst, true, 57, 4, 100, true, 800, 1600,
+                         &wait, 6000, 1000) == Decision::Wait);
+  wait = {};
+  assert(turnPublication(turn, wrongFirst, true, 57, 4, 100, true, 800, 1600,
+                         &wait, 7600, 1000) == Decision::Publish);
 }
 
 } // namespace

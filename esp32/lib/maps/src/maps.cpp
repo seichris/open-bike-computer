@@ -5129,6 +5129,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
     ++headingSessionEpoch;
     headingResolver.setNavigationSession(false, headingSessionEpoch);
     posePresenter.resetHeading(nowMs);
+    lastStoppedCameraFixMs_.reset();
     presentedPose.headingDegrees = 0.0;
     presentedPose.headingValid = false;
     // Re-run display heading through the new epoch without manufacturing a
@@ -5269,6 +5270,12 @@ void Maps::updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible) {
     if (poseInputAction ==
         map_pose_input_policy::Action::ObservePhysicalFix) {
       posePresenter.observe(fix, nowMs);
+      // Remember a fresh stationary observation across render jobs. A turn
+      // built after resuming needs the same check as one held through the stop.
+      if (mapVisible && routeActive && sourceSample.ageKnown &&
+          sourceSample.speedAvailable && nowMs - fix.timestampMs < 1700U &&
+          fix.speedMetersPerSecond < 1.0)
+        lastStoppedCameraFixMs_ = fix.timestampMs;
     } else {
       posePresenter.updateHeading(resolvedHeading, headingValid, nowMs);
     }
@@ -6332,7 +6339,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     const auto decision = usable ? map_camera::turnPublication(
         turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
         fixAge, sameExit, readyAge, requestAge, turnWait,
-        presentedPose.sourceTimestampMs) : map_camera::TurnPublication::UnusableRaster;
+        presentedPose.sourceTimestampMs, lastStoppedCameraFixMs_)
+        : map_camera::TurnPublication::UnusableRaster;
     if (decision == map_camera::TurnPublication::Wait) {
       xSemaphoreGive(renderStateMutex);
       return false;

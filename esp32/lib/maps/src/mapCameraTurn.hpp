@@ -313,7 +313,8 @@ inline TurnPublication turnPublication(
     const CameraTurn &turn, map_transform::WorldPoint riderFromCorner,
     bool measuredHeading, double course, double speed, uint32_t fixAgeMs,
     bool sameRoute, int32_t readyAgeMs, uint32_t requestAgeMs,
-    TurnFrameWait *wait = nullptr, uint32_t measuredFixMs = 0) {
+    TurnFrameWait *wait = nullptr, uint32_t measuredFixMs = 0,
+    std::optional<uint32_t> lastStoppedFixMs = std::nullopt) {
   if (!sameRoute) return TurnPublication::RouteChanged;
   if (!measuredHeading) return TurnPublication::NoMeasuredHeading;
   if (fixAgeMs >= 1700U) return TurnPublication::StaleFix;
@@ -329,16 +330,20 @@ inline TurnPublication turnPublication(
   constexpr int32_t kStoppedReadyLimitMs = 7500;
   constexpr uint32_t kResumedConfirmationMs = 2500;
   constexpr uint32_t kExitVerificationMs = 1600;
+  constexpr uint32_t kRecentStopMs = 5000;
+  const uint32_t requestedAtMs = measuredFixMs + fixAgeMs - requestAgeMs;
+  const bool recentlyStopped = lastStoppedFixMs &&
+      (measuredFixMs - *lastStoppedFixMs < kRecentStopMs ||
+       requestedAtMs - *lastStoppedFixMs < kRecentStopMs);
   const auto *firstExit = wait && wait->exitFix ? &*wait->exitFix : nullptr;
-  if (wait && wait->retainedAtStop) {
-    if (firstExit) {
-      if (speed < 1.0 || requestAgeMs - firstExit->requestAgeMs >= kExitVerificationMs)
-        return TurnPublication::UnconfirmedExit;
-    } else if (readyAgeMs >= kStoppedReadyLimitMs ||
-               (wait->resumeAtRequestAgeMs &&
-                requestAgeMs - *wait->resumeAtRequestAgeMs >= kResumedConfirmationMs)) {
-      return TurnPublication::Expired;
-    }
+  if (firstExit) {
+    if (speed < 1.0 || requestAgeMs - firstExit->requestAgeMs >= kExitVerificationMs)
+      return TurnPublication::UnconfirmedExit;
+  } else if (wait && wait->retainedAtStop &&
+             (readyAgeMs >= kStoppedReadyLimitMs ||
+              (wait->resumeAtRequestAgeMs &&
+               requestAgeMs - *wait->resumeAtRequestAgeMs >= kResumedConfirmationMs))) {
+    return TurnPublication::Expired;
   }
   if (speed < 1.0) {
     const bool stoppedOnApproach = alongApproach >= -12.0 && alongApproach <= -0.5 &&
@@ -361,7 +366,7 @@ inline TurnPublication turnPublication(
   constexpr uint32_t kArrivalGraceMs = 2500;
   constexpr uint32_t kStraightArrivalGraceMs = 1500;
   constexpr int32_t kReadyGraceMs = 1500;
-  if ((!wait || !wait->retainedAtStop) && readyAgeMs >= kReadyGraceMs &&
+  if (!firstExit && (!wait || !wait->retainedAtStop) && readyAgeMs >= kReadyGraceMs &&
       requestAgeMs >= turn.expectedArrivalAfterRequestMs + kArrivalGraceMs)
     return TurnPublication::Expired;
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
@@ -397,7 +402,7 @@ inline TurnPublication turnPublication(
     return TurnPublication::Wait;
   }
   if (onExit) {
-    if (!wait || !wait->retainedAtStop)
+    if (!wait || (!wait->retainedAtStop && !recentlyStopped))
       return TurnPublication::Publish;
 
     // Close to the fork, a fix can land on the exit while its course is
