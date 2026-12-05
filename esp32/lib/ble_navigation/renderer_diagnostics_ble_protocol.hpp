@@ -30,7 +30,7 @@ constexpr size_t WINDOW_REQUEST_MAX_BYTES =
     WINDOW_REQUEST_FIXED_BYTES + WINDOW_ROUTE_ID_MAX_BYTES;
 constexpr uint8_t CURRENT_PROFILE = 1;
 constexpr uint8_t MAXIMUM_PROFILE = static_cast<uint8_t>(
-    renderer_tuning::kDesignReplayEnabled ? renderer_tuning::Profile::DesignDay
+    renderer_tuning::kDesignReplayEnabled ? renderer_tuning::Profile::DesignNightTurns
                                           : renderer_tuning::Profile::High);
 
 struct RouteMarker {
