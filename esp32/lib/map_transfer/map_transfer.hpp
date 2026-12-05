@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -296,6 +297,17 @@ public:
   // Inventory readers can yield before checking the next file and discard
   // their partial snapshot. Selection always uses the complete validation.
   using InventoryYield = bool (*)();
+  struct LibraryScan {
+    // No directory descriptor or mutable map-root reference survives a slice.
+    bool enumerated = false;
+    std::vector<std::string> sessions;
+    size_t nextSession = 0;
+    std::vector<InstalledMap> maps;
+    std::optional<InstalledMap> candidate;
+    MapManifest manifest;
+    size_t nextFile = 0;
+  };
+  InstallStatus resumeMapLibrary(LibraryScan &scan, InventoryYield shouldYield) const;
   InstallStatus readInstalledMap(const std::string &sessionId, InstalledMap &map,
                                 bool requirePayload = true,
                                 InventoryYield shouldYield = nullptr) const;
@@ -413,6 +425,10 @@ private:
   std::string manifestReceipt(const MapManifest &manifest) const;
   InstallStatus readInstalledManifest(const std::string &root,
                                       MapManifest &manifest) const;
+  InstallStatus readInstalledMapMetadata(const std::string &sessionId,
+                                         InstalledMap &map, MapManifest &manifest) const;
+  bool finishInstalledMapAvailability(InstalledMap &map, const MapManifest &manifest,
+                                      size_t &nextFile, InventoryYield shouldYield) const;
   bool installedMapReceiptMatches(const std::string &root,
                                   const MapManifest &manifest) const;
   bool installedMapContentsMatch(const std::string &root,

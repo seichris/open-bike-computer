@@ -5843,8 +5843,7 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
     discardReadyRenderResult();
   }
   bool available =
-      (pendingStorageControl_ == nullptr ||
-       (pendingStorageControlDeferrable_ && firstMapRenderPendingLocked())) &&
+      (pendingStorageControl_ == nullptr || pendingStorageControlDeferrable_) &&
       !pendingVectorMapActivationValid &&
       !completedVectorMapActivationValid && latestRenderRequestValid &&
       latestRenderRequest.version.sequence ==
@@ -7852,6 +7851,20 @@ bool Maps::firstMapRenderPending() const {
   return pending;
 }
 
+bool Maps::shouldYieldLibraryScan() const {
+  if (renderStateMutex == nullptr ||
+      xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
+    return false;
+  // A short slice between regular renders gives the library forward progress
+  // even on a ride with continuous GPS. The first map needs priority at once.
+  const bool yield = firstMapRenderPendingLocked() ||
+      (latestRenderRequestValid &&
+       latestRenderRequest.version.sequence > lastTakenRenderSequence &&
+       millis() - storageControlStartedAtMs_ >= 35U);
+  xSemaphoreGive(renderStateMutex);
+  return yield;
+}
+
 bool Maps::requestStorageControl(void (*work)(void *), void *context,
                                  bool deferrable) {
   if (shutdownAdmissionClosed_.load(std::memory_order_acquire)) return false;
@@ -8052,9 +8065,11 @@ bool Maps::processPendingStorageControl() {
   }
   auto work = pendingStorageControl_;
   void *context = pendingStorageControlContext_;
+  const bool deferrable = pendingStorageControlDeferrable_;
   pendingStorageControl_ = nullptr;
   pendingStorageControlContext_ = nullptr;
   pendingStorageControlDeferrable_ = false;
+  storageControlStartedAtMs_ = millis();
   xSemaphoreGive(renderStateMutex);
   if (work == nullptr)
     return false;
@@ -8077,7 +8092,9 @@ bool Maps::processPendingStorageControl() {
   runtime_watchdog_diagnostics::notePhase(
       runtime_watchdog_diagnostics::Role::MapRender,
       runtime_watchdog_diagnostics::Phase::Waiting, 0);
-  return true;
+  // After a background slice, allow the queued camera render to run before
+  // checking for another storage slice. Foreground commands keep precedence.
+  return !deferrable;
 }
 
 bool Maps::requestVectorMapFolderActivation(const std::string &folder) try {

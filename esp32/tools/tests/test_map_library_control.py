@@ -117,9 +117,14 @@ struct Installer {
     ++removed;return {true,"ok",""};
   }
   bool pruneObsoleteInstalledMaps(const std::string& = "", bool (*)() = nullptr){return true;}
-  InstallStatus readMapLibrary(std::vector<InstalledMap>&, bool (*shouldYield)() = nullptr){
+  InstallStatus resumeMapLibrary(MapTransferInstaller::LibraryScan&, bool (*shouldYield)()){
     calls+='L';++scans;
     if(shouldYield&&shouldYield())return {false,"library_deferred",""};
+    if(throwRefresh){throwRefresh=false;throw std::bad_alloc();}
+    return {true,"ok",""};
+  }
+  InstallStatus readMapLibrary(std::vector<InstalledMap>&){
+    calls+='L';++scans;
     if(throwRefresh){throwRefresh=false;throw std::bad_alloc();}
     return {true,"ok",""};
   }
@@ -165,8 +170,11 @@ public:
   int32_t libraryLatitudeE7_=0,libraryLongitudeE7_=0;
   std::string operationQuery_;Recovery commitRecovery_;
   std::function<bool(void(*)(void*),void*,bool)> storageControlSubmit_;
+  bool (*firstViewYield_)()=nullptr;
   bool (*inventoryYield_)()=nullptr;
-  bool queuedDeferrable_=false;
+  std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
+  std::string libraryScanPolicyError_;
+  bool libraryNeedsNextSlice_=false,queuedDeferrable_=false;
   std::function<bool()> streamStorageProbe_;
   void(*queuedWork_)(void*)=nullptr;void*queuedContext_=nullptr;
   std::string pendingMapRoot_,pendingMapSessionId_,pendingMapId_,pendingMapOperationID_,pendingMapLibraryCommandID_;
@@ -512,14 +520,13 @@ int main(){using namespace map_transfer;
   {
     reset();MapTransferHttpServer refresh;liveHome(refresh);
     refresh.owner.result=ESP_OK;
-    static int checkpoints;
-    checkpoints=0;
-    refresh.inventoryYield_=[] {return ++checkpoints==4;};
+    refresh.inventoryYield_=[] {return true;};
     const std::string request(32,'9');
     assert(refresh.requestMapLibrary("refresh","","",request));
     refresh.submitLibraryTask();
     assert(refresh.queuedDeferrable_&&refresh.runQueued());
-    assert(refresh.installer_.scans==1&&refresh.libraryAction_=="refresh"&&!refresh.librarySubmitted_);
+    assert(refresh.installer_.scans==1&&refresh.libraryAction_=="refresh");
+    assert(refresh.librarySubmitted_&&refresh.libraryNeedsNextSlice_&&refresh.libraryScan_);
     assert(refresh.libraryKnown_&&refresh.libraryMaps_.size()==2&&refresh.libraryRevision_==0);
     assert(refresh.libraryRequestID_==request&&refresh.libraryCommandID_.empty());
     refresh.inventoryYield_=[] {return false;};

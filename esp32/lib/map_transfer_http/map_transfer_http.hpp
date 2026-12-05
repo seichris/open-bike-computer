@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 
 // Explicit direct dependency for PlatformIO circular-library include paths.
 #include <WiFi.h>
@@ -69,8 +70,10 @@ public:
   void resumePendingActivations();
   using StorageControlSubmit = bool (*)(void (*)(void *), void *, bool);
   void setStorageControlSubmit(StorageControlSubmit submit) { storageControlSubmit_ = submit; }
-  void setInventoryYield(MapTransferInstaller::InventoryYield shouldYield) {
-    inventoryYield_ = shouldYield;
+  void setInventoryYield(MapTransferInstaller::InventoryYield firstView,
+                         MapTransferInstaller::InventoryYield pendingRender) {
+    firstViewYield_ = firstView;
+    inventoryYield_ = pendingRender;
   }
   void setOperationOwner(firmware_update::DeviceOperationOwner *owner);
   std::string selectionHealthJson() const;
@@ -241,7 +244,11 @@ private:
   void releaseCommitGrant();
   enum class RollbackKind { None, Transfer, Runtime };
   StorageControlSubmit storageControlSubmit_ = nullptr;
+  MapTransferInstaller::InventoryYield firstViewYield_ = nullptr;
   MapTransferInstaller::InventoryYield inventoryYield_ = nullptr;
+  std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
+  bool libraryNeedsNextSlice_ = false;
+  std::string libraryScanPolicyError_;
   firmware_update::DeviceOperationOwner *operationOwner_ = nullptr;
   RollbackKind rollbackKind_ = RollbackKind::None;
   bool rollbackSubmitted_ = false;

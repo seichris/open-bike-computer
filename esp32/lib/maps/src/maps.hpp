@@ -580,6 +580,7 @@ private:
   void (*pendingStorageControl_)(void *) = nullptr;
   void *pendingStorageControlContext_ = nullptr;
   bool pendingStorageControlDeferrable_ = false;
+  uint32_t storageControlStartedAtMs_ = 0;
   // A probe that passes its block/font contract may hand the validated label
   // font to the immediately following root switch on the same storage owner.
   map_probe_diagnostics::Result
@@ -895,6 +896,7 @@ public:
   bool requestStorageControl(void (*work)(void *), void *context,
                              bool deferrable = false);
   bool firstMapRenderPending() const;
+  bool shouldYieldLibraryScan() const;
   uint32_t requestNearbySearch(map_nearby_query::Position rider,
                                uint32_t selectedMask, double radiusM);
   void cancelNearbySearch();
