@@ -31,7 +31,7 @@ TurnPublication publication(const CameraTurn &turn, WorldPoint rider,
                             double course, bool sameRoute, double speed = 7) {
   return map_camera::turnPublication(
       turn, {rider.x - turn.corner.x, rider.y - turn.corner.y}, true, course,
-      speed, 200, sameRoute, 700);
+      speed, 200, sameRoute, 700, 1700);
 }
 
 // Geometry of OrchardEdgeRoutes in the iOS renderer benchmark, in metres
@@ -182,6 +182,53 @@ void testOrchardReroute() {
   assert(publication(*earlyLeft, {0, 0}, kApproach, true) == TurnPublication::Wait);
 }
 
+void testWarmTurnConfirmation() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 75;
+  turn.expectedArrivalAfterRequestMs = estimateTurnArrivalMs(21, 7, 306);
+  assert(turn.expectedArrivalAfterRequestMs == 2694);
+  assert(estimateTurnArrivalMs(80, 7, 200) == kTurnPlanningHorizonMs);
+  assert(estimateTurnArrivalMs(1, 7, 400) == 0);
+  assert(estimateTurnArrivalMs(21, 0, 306) == 0);
+  assert(estimateTurnArrivalMs(21, 7, 1700) == 0);
+
+  // The old ready-only deadline discarded the Orchard frame at this age.
+  const auto onExit = offset({0, 0}, 6, turn.exitDegrees);
+  assert(turnPublication(turn, {0, -0.5}, true, 75, 7, 728, true, 1592, 3381) ==
+         Decision::Wait);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1870, 3659) ==
+         Decision::Publish);
+  assert(turnPublication(turn, {0, -4}, true, 0, 2, 200, true, 2404, 4193) ==
+         Decision::Wait);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 2405, 4194) ==
+         Decision::Expired);
+
+  // Geometry and live inputs still take priority over extending the wait.
+  assert(turnPublication(turn, {0, 11}, true, 0, 7, 50, true, 1870, 3659) ==
+         Decision::MissedTurn);
+  assert(turnPublication(turn, {0, -3}, true, 0, 0, 50, true, 1870, 3659) ==
+         Decision::Stopped);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, false, 1870, 3659) ==
+         Decision::RouteChanged);
+  assert(turnPublication(turn, onExit, true, 75, 7, 1700, true, 1870, 3659) ==
+         Decision::StaleFix);
+  constexpr double kSharpExit = 122.0;
+  turn.exitDegrees = kSharpExit;
+  assert(turnPublication(turn, {0, -4}, true, kSharpExit, 7, 50, true, 1870, 3659) ==
+         Decision::Wait);
+  turn.exitDegrees = 75;
+  // A cold render that finishes after the expected arrival still gets its
+  // ready-time grace. A timestamp sampled before readiness is also valid.
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, -1, 5000) ==
+         Decision::Publish);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1499, 6499) ==
+         Decision::Publish);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1500, 6500) ==
+         Decision::Expired);
+}
+
 } // namespace
 
 int main() {
@@ -229,15 +276,16 @@ int main() {
   using Decision = TurnPublication;
   testSharpContinuation();
   testOrchardReroute();
-  assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500) == Decision::Wait);
-  assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500) == Decision::Wait);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900) == Decision::Publish);
-  assert(turnPublication(*turn, {0, 11}, true, 0, 7, 200, true, 600) == Decision::MissedTurn);
-  assert(turnPublication(*turn, {0, -3}, true, 0, 0, 200, true, 600) == Decision::Stopped);
-  assert(turnPublication(*turn, {5, 0}, false, 90, 7, 200, true, 900) == Decision::NoMeasuredHeading);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900) == Decision::StaleFix);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900) == Decision::RouteChanged);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500) == Decision::Expired);
+  testWarmTurnConfirmation();
+  assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500, 1200) == Decision::Wait);
+  assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500, 1200) == Decision::Wait);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900, 1600) == Decision::Publish);
+  assert(turnPublication(*turn, {0, 11}, true, 0, 7, 200, true, 600, 1300) == Decision::MissedTurn);
+  assert(turnPublication(*turn, {0, -3}, true, 0, 0, 200, true, 600, 1300) == Decision::Stopped);
+  assert(turnPublication(*turn, {5, 0}, false, 90, 7, 200, true, 900, 1600) == Decision::NoMeasuredHeading);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900, 1600) == Decision::StaleFix);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900, 1600) == Decision::RouteChanged);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500, 2200) == Decision::Expired);
   for (auto mode : {Mode::Flat, Mode::BirdsEye}) {
     for (auto dimensions : {std::pair<int, int>{466, 366}, {466, 466},
                             {410, 402}, {410, 502}, {502, 410}}) {

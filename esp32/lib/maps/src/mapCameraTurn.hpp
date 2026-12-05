@@ -19,7 +19,18 @@ struct CameraTurn {
   std::array<map_transform::WorldPoint, kExitPathPoints> exitPath{};
   size_t exitPathCount = 0;
   double distanceToCorner = 0.0;
+  uint32_t expectedArrivalAfterRequestMs = 0;
 };
+
+inline uint32_t estimateTurnArrivalMs(double distanceToCorner, double speed,
+                                     uint32_t fixAgeMs) {
+  if (!std::isfinite(distanceToCorner) || predictionFreshness(speed, fixAgeMs) == 0.0)
+    return 0;
+  // The geometry uses the last measured fix. The request may be newer.
+  const double remainingMs = distanceToCorner * 1000.0 / speed - fixAgeMs;
+  return static_cast<uint32_t>(std::clamp(
+      remainingMs, 0.0, static_cast<double>(kTurnPlanningHorizonMs)));
+}
 
 inline double courseDegrees(double east, double north) {
   return map_presentation::normalizeDegrees(
@@ -264,12 +275,18 @@ inline const char *turnDiscardReason(TurnPublication decision) {
 inline TurnPublication turnPublication(
     const CameraTurn &turn, map_transform::WorldPoint riderFromCorner,
     bool measuredHeading, double course, double speed, uint32_t fixAgeMs,
-    bool sameRoute, int32_t readyAgeMs) {
+    bool sameRoute, int32_t readyAgeMs, uint32_t requestAgeMs) {
   if (!sameRoute) return TurnPublication::RouteChanged;
   if (!measuredHeading) return TurnPublication::NoMeasuredHeading;
   if (fixAgeMs >= 1700U) return TurnPublication::StaleFix;
   if (speed < 1.0) return TurnPublication::Stopped;
-  if (readyAgeMs >= 1500) return TurnPublication::Expired;
+  // A warm raster can finish before the rider is due at the corner. Give
+  // confirmation its usual grace after both estimated arrival and readiness.
+  // The estimate is fixed at submission so new fixes cannot extend the hold.
+  constexpr uint32_t kConfirmationGraceMs = 1500;
+  if (readyAgeMs >= static_cast<int32_t>(kConfirmationGraceMs) &&
+      requestAgeMs >= turn.expectedArrivalAfterRequestMs + kConfirmationGraceMs)
+    return TurnPublication::Expired;
   const double dx = riderFromCorner.x, dy = riderFromCorner.y;
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
   const double alongExit = dx * std::sin(exit) + dy * std::cos(exit);

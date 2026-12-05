@@ -33,18 +33,19 @@ inline double predictiveLeadMeters(double speed, uint32_t fixAgeMs,
   return freshness * std::min({speed * horizon, 25.0, 18.0 / pixelsPerMeter});
 }
 
+constexpr uint32_t kTurnPlanningHorizonMs = 3200;
+
 // A turn can need a different map block from the last approach render.
 // Reserve time for GPS cadence and worker handoff without advancing the raster
 // origin by the same amount. The heading and position still gate publication.
 inline double turnLookaheadMeters(double speed, uint32_t fixAgeMs,
                                   uint32_t expectedRenderMs) {
-  constexpr uint32_t kHorizonLimitMs = 3200;
   constexpr uint32_t kSchedulingMarginMs = 1700;
   const double freshness = predictionFreshness(speed, fixAgeMs);
   if (freshness == 0.0)
     return 0.0;
   const uint32_t horizonMs =
-      std::min(expectedRenderMs, kHorizonLimitMs - kSchedulingMarginMs) +
+      std::min(expectedRenderMs, kTurnPlanningHorizonMs - kSchedulingMarginMs) +
       kSchedulingMarginMs;
   return freshness * std::min(25.0, speed * (horizonMs / 1000.0));
 }
