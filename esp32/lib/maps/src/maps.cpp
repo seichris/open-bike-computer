@@ -6241,6 +6241,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     return false;
   }
   [[maybe_unused]] bool turnRouteRefreshed = false;
+  std::optional<double> confirmedTurnHeading;
   if (readyRenderResult.cameraTurn) {
     const auto &turn = *readyRenderResult.cameraTurn;
     const double latitude = gps.gpsData.latitude;
@@ -6251,7 +6252,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
         (lat2y(latitude) - turn.corner.y) * scale};
     const uint32_t fixAge = hasPresentedPose
         ? presentedPose.observationAgeMs : UINT32_MAX;
-    const bool measuredHeading = gps.gpsData.headingValid && gps.gpsData.heading < 360 &&
+    const uint16_t measuredCourse = gps.gpsData.heading;
+    const bool measuredHeading = gps.gpsData.headingValid && measuredCourse < 360 &&
         headingResolver.source() == map_presentation::HeadingResolver::Source::Measured;
     const auto readyAge = static_cast<int32_t>(nowMs - readyRenderResult.readyAtMs);
     const auto route = routeOverlay.snapshot();
@@ -6263,7 +6265,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
         }, scale);
     const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
     const auto decision = usable ? map_camera::turnPublication(
-        turn, offset, measuredHeading, gps.gpsData.heading, gps.gpsData.speed / 3.6,
+        turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
         fixAge, sameExit, readyAge) : map_camera::TurnPublication::UnusableRaster;
     if (decision == map_camera::TurnPublication::Wait) {
       xSemaphoreGive(renderStateMutex);
@@ -6294,6 +6296,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #endif
       return false;
     }
+    confirmedTurnHeading = measuredCourse;
   }
   if (readyRenderResult.followPosition && hasPresentedPose) {
     const map_transform::WorldPoint current{presentedPose.position.x,
@@ -6382,6 +6385,17 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #endif
   result = std::move(readyRenderResult);
   discardReadyRenderResult();
+  [[maybe_unused]] bool turnDroppedQueued = false;
+  if (confirmedTurnHeading) {
+    // While Ready, the worker cannot take the queued request. Retire any
+    // pre-confirmation request before releasing the buffer and worker.
+    turnDroppedQueued = latestRenderRequestValid &&
+        latestRenderRequest.version.sequence > publishedVersion.sequence;
+    latestRenderRequestValid = false;
+    // A request queued after the GPS fix can still carry the old heading
+    // during convergence. Start subsequent requests from the confirmed fix.
+    posePresenter.settleHeading(*confirmedTurnHeading);
+  }
   std::swap(bufMapScreen, bufMapTemp);
   std::swap(bufMapScreenSize, bufMapTempSize);
   const map_render_job::Diagnostics jobDiagnostics = renderJobs.diagnostics();
@@ -6405,11 +6419,11 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #if FIRMWARE_DIAGNOSTICS
   if (result.cameraTurn) {
     Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
-                  "decision=publish routeRefreshed=%u\n",
+                  "decision=publish routeRefreshed=%u droppedQueued=%u\n",
                   (unsigned long)result.version.diagnosticsWindowId,
                   (unsigned long)result.version.sequence, (unsigned long)nowMs,
                   (long)static_cast<int32_t>(nowMs - result.readyAtMs),
-                  turnRouteRefreshed ? 1U : 0U);
+                  turnRouteRefreshed ? 1U : 0U, turnDroppedQueued ? 1U : 0U);
   }
 #endif
   result.buildingCoverage.reset();

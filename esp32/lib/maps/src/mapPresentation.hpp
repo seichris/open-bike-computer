@@ -357,6 +357,18 @@ public:
     headingConvergenceStartMs_ = nowMs;
   }
 
+  // A confirmed camera turn has already shown the new bearing. Finish its
+  // heading transition without changing the physical fix or position blend.
+  void settleHeading(double measuredDegrees) {
+    if (!hasFix_)
+      return;
+    const double heading = normalizeDegrees(measuredDegrees);
+    current_.headingDegrees = heading;
+    current_.headingValid = true;
+    previousPresented_.headingDegrees = heading;
+    previousPresented_.headingValid = true;
+  }
+
   bool hasFix() const { return hasFix_; }
 
   PresentedPose present(uint32_t nowMs) const {
