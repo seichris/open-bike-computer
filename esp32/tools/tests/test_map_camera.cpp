@@ -234,6 +234,43 @@ void testWarmTurnConfirmation() {
          Decision::Expired);
 }
 
+void testSlowMissReturnsToNormalDeadline() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 285;
+  turn.expectedArrivalAfterRequestMs = 1478;
+  TurnApproachProgress progress;
+  const auto check = [&](WorldPoint rider, double course, uint32_t fixMs,
+                         int32_t readyAge, uint32_t requestAge) {
+    return turnPublication(turn, rider, true, course, 1.5, 200, true,
+                           readyAge, requestAge, &progress, fixMs);
+  };
+
+  assert(check({0, 1.2}, 0, 2000, 342, 2156) == Decision::Wait);
+  // Multiple UI checks of the first fix do not make a confirmed straight miss.
+  assert(check({0, 1.2}, 0, 2000, 1500, 3314) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 3000, 1499, 3313) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 3000, 1500, 3314) == Decision::MissedTurn);
+
+  // A course already swinging onto the exit at the old deadline retains
+  // the later confirmation window even when the position is a little ahead.
+  progress = {};
+  turn.expectedArrivalAfterRequestMs = 1954;
+  assert(check({0, 1.2}, 0, 2000, 1190, 2966) == Decision::Wait);
+  assert(check({0, 2.7}, 285, 3000, 1700, 3476) == Decision::Wait);
+  const auto onExit = offset({0, 0}, 3, turn.exitDegrees);
+  assert(check(onExit, 285, 4000, 2235, 4011) == Decision::Publish);
+
+  // A stray fix outside the corridor or a fix that went backwards in time
+  // cannot turn the first position into valid forward continuation evidence.
+  progress = {};
+  assert(check({0, 1.2}, 0, 4000, 1400, 3176) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 3900, 1750, 3526) == Decision::Wait);
+  assert(check({5, 2.7}, 0, 5000, 1750, 3526) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 6000, 1750, 3526) == Decision::Wait);
+}
+
 } // namespace
 
 int main() {
@@ -282,6 +319,7 @@ int main() {
   testSharpContinuation();
   testOrchardReroute();
   testWarmTurnConfirmation();
+  testSlowMissReturnsToNormalDeadline();
   assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500, 1200) == Decision::Wait);
   assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500, 1200) == Decision::Wait);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900, 1600) == Decision::Publish);

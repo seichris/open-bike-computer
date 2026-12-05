@@ -257,6 +257,28 @@ enum class TurnPublication {
   MissedTurn, UnusableRaster
 };
 
+struct TurnApproachProgress {
+  std::optional<uint32_t> fixAtMs;
+  double alongMeters = 0.0;
+  bool continuedStraight = false;
+
+  void observe(uint32_t measuredFixMs, double along, bool onContinuation) {
+    if (!onContinuation) {
+      *this = {};
+      return;
+    }
+    const uint32_t elapsed = fixAtMs ? measuredFixMs - *fixAtMs : 0;
+    if (fixAtMs && (elapsed == 0 || elapsed > INT32_MAX))
+      return;
+    // The first position can be close to the corner. Require an independent
+    // fix farther along the straight continuation before cutting the wait.
+    continuedStraight = fixAtMs && elapsed <= 2000U &&
+                        along >= 2.0 && along - alongMeters >= 0.5;
+    fixAtMs = measuredFixMs;
+    alongMeters = along;
+  }
+};
+
 inline const char *turnDiscardReason(TurnPublication decision) {
   switch (decision) {
   case TurnPublication::RouteChanged: return "route-changed";
@@ -275,7 +297,8 @@ inline const char *turnDiscardReason(TurnPublication decision) {
 inline TurnPublication turnPublication(
     const CameraTurn &turn, map_transform::WorldPoint riderFromCorner,
     bool measuredHeading, double course, double speed, uint32_t fixAgeMs,
-    bool sameRoute, int32_t readyAgeMs, uint32_t requestAgeMs) {
+    bool sameRoute, int32_t readyAgeMs, uint32_t requestAgeMs,
+    TurnApproachProgress *approachProgress = nullptr, uint32_t measuredFixMs = 0) {
   if (!sameRoute) return TurnPublication::RouteChanged;
   if (!measuredHeading) return TurnPublication::NoMeasuredHeading;
   if (fixAgeMs >= 1700U) return TurnPublication::StaleFix;
@@ -285,6 +308,7 @@ inline TurnPublication turnPublication(
   // is far enough onto the exit to confirm. The estimate is fixed at request
   // time so new fixes cannot extend the hold.
   constexpr uint32_t kArrivalGraceMs = 2500;
+  constexpr uint32_t kStraightArrivalGraceMs = 1500;
   constexpr int32_t kReadyGraceMs = 1500;
   if (readyAgeMs >= kReadyGraceMs &&
       requestAgeMs >= turn.expectedArrivalAfterRequestMs + kArrivalGraceMs)
@@ -295,21 +319,32 @@ inline TurnPublication turnPublication(
   const double crossExit = dx * std::cos(exit) - dy * std::sin(exit);
   const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
   const double alongApproach = dx * std::sin(approach) + dy * std::cos(approach);
+  const double crossApproach = dx * std::cos(approach) - dy * std::sin(approach);
+  const double approachHeadingError = courseDifference(course, turn.approachDegrees);
+  const double exitHeadingError = courseDifference(course, turn.exitDegrees);
   // Past a turn sharper than 90 degrees, a rider still on the approach also
   // projects forward onto the exit. Require the measured position to be
   // nearer the exit than the approach leg behind the corner.
   const double approachDistance = alongApproach >= 0.0
       ? std::hypot(dx, dy)
-      : std::fabs(dx * std::cos(approach) - dy * std::sin(approach));
+      : std::fabs(crossApproach);
   if (alongExit >= 1.0 && std::fabs(crossExit) <= 12.0 &&
       std::fabs(crossExit) < approachDistance &&
-      courseDifference(course, turn.exitDegrees) <= 25.0 &&
-      courseDifference(course, turn.exitDegrees) <
-          courseDifference(course, turn.approachDegrees))
+      exitHeadingError <= 25.0 && exitHeadingError < approachHeadingError)
     return TurnPublication::Publish;
 
-  return alongApproach >= 10.0
-      ? TurnPublication::MissedTurn : TurnPublication::Wait;
+  if (alongApproach >= 10.0)
+    return TurnPublication::MissedTurn;
+  if (approachProgress) {
+    const bool onContinuation = alongApproach >= 0.5 &&
+        std::fabs(crossApproach) <= 4.0 && approachHeadingError <= 12.0 &&
+        exitHeadingError > 25.0;
+    approachProgress->observe(measuredFixMs, alongApproach, onContinuation);
+    if (approachProgress->continuedStraight && readyAgeMs >= kReadyGraceMs &&
+        requestAgeMs >= turn.expectedArrivalAfterRequestMs + kStraightArrivalGraceMs)
+      return TurnPublication::MissedTurn;
+  }
+  return TurnPublication::Wait;
 }
 
 } // namespace map_camera

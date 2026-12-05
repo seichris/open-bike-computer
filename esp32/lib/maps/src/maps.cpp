@@ -6328,9 +6328,11 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     const bool sameExit = cameraTurnMatchesRoute(
         turn, readyRenderResult.version.routeRevision, route);
     const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
+    auto *approachProgress = hasPresentedPose ? &readyRenderResult.turnApproachProgress : nullptr;
     const auto decision = usable ? map_camera::turnPublication(
         turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
-        fixAge, sameExit, readyAge, requestAge) : map_camera::TurnPublication::UnusableRaster;
+        fixAge, sameExit, readyAge, requestAge, approachProgress,
+        presentedPose.sourceTimestampMs) : map_camera::TurnPublication::UnusableRaster;
     if (decision == map_camera::TurnPublication::Wait) {
       xSemaphoreGive(renderStateMutex);
       return false;
