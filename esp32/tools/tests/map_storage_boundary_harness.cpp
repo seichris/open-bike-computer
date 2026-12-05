@@ -332,6 +332,7 @@ public:
   SemaphoreHandle_t renderStateMutex = this;
   void (*pendingStorageControl_)(void *) = nullptr;
   void *pendingStorageControlContext_ = nullptr;
+  bool pendingStorageControlDeferrable_ = false;
   bool pendingVectorMapActivationValid = false;
   bool completedVectorMapActivationValid = false;
   bool pendingNearbySearchValid = false;
@@ -370,7 +371,8 @@ public:
       uint8_t probedBlockVersion = 0);
   map_probe_diagnostics::Result
   activateVectorMapFolderOnStorageOwner(const std::string &folder);
-  bool requestStorageControl(void (*work)(void *), void *context);
+  bool firstMapRenderPendingLocked() const { return false; }
+  bool requestStorageControl(void (*work)(void *), void *context, bool deferrable = false);
   bool requestVectorMapFolderActivation(const std::string &folder);
   bool processPendingNearbySearch();
   void bindMapStorageRoot(const char *root);

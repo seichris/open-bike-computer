@@ -476,7 +476,7 @@ void MapTransferHttpServer::submitLibraryTask() {
       !pendingRendererAcknowledgement_ && pendingMapRoot_.empty() &&
       activationState_.acceptsUploads() && rollbackKind_ == RollbackKind::None &&
       storageControlSubmit_ && operationOwner_)
-    librarySubmitted_ = storageControlSubmit_(libraryTask, this);
+    librarySubmitted_ = storageControlSubmit_(libraryTask, this, libraryAction_ == "refresh");
 }
 
 void MapTransferHttpServer::libraryTask(void *context) {
@@ -517,6 +517,20 @@ void MapTransferHttpServer::executeLibraryTask() try {
 #if DEVICE_REMOTE_DEBUG
   Serial.printf("COLDLIBRARY action=%s t=%lu\n", action.c_str(), (unsigned long)millis());
 #endif
+  const auto shouldYield = action == "refresh" ? inventoryYield_ : nullptr;
+  const auto deferRefresh = [this] {
+    // Keep the queued action and its request ID. The last published library
+    // and its revision are still authoritative until the retry finishes.
+    StateGuard guard(*this);
+    librarySubmitted_ = false;
+#if DEVICE_REMOTE_DEBUG
+    Serial.printf("COLDLIBRARY deferred t=%lu\n", (unsigned long)millis());
+#endif
+  };
+  if (shouldYield && shouldYield()) {
+    deferRefresh();
+    return;
+  }
   InstallStatus result{true, "ok", ""};
   // Settle a journaled manual Use against the canonical pointer before anything
   // else. After its renderer ACK, rollback or a reboot this pins manual
@@ -639,8 +653,29 @@ void MapTransferHttpServer::executeLibraryTask() try {
   std::vector<InstalledMap> maps;
   InstallStatus inventory{true, "ok", ""};
   if (action == "refresh" || action == "remove") {
-    if (action == "refresh") installer_.pruneObsoleteInstalledMaps();
-    inventory = installer_.readMapLibrary(maps);
+    if (shouldYield && shouldYield()) {
+      deferRefresh();
+      return;
+    }
+    if (action == "refresh") {
+#if DEVICE_REMOTE_DEBUG
+      Serial.printf("COLDLIBRARY prune t=%lu\n", (unsigned long)millis());
+#endif
+      installer_.pruneObsoleteInstalledMaps("", shouldYield);
+      if (shouldYield && shouldYield()) {
+        deferRefresh();
+        return;
+      }
+    }
+#if DEVICE_REMOTE_DEBUG
+    Serial.printf("COLDLIBRARY inventory action=%s t=%lu\n", action.c_str(),
+                  (unsigned long)millis());
+#endif
+    inventory = installer_.readMapLibrary(maps, shouldYield);
+    if (inventory.code == "library_deferred") {
+      deferRefresh();
+      return;
+    }
   } else { StateGuard guard(*this); maps = libraryMaps_; }
   ActiveMapSelection selected;
   const bool changed = result.ok && selecting && installer_.readActiveMap(selected).ok;
@@ -749,7 +784,7 @@ void MapTransferHttpServer::submitPendingRollback() {
   lockState();
   if (rollbackKind_ != RollbackKind::None && !rollbackSubmitted_ &&
       storageControlSubmit_ != nullptr)
-    rollbackSubmitted_ = storageControlSubmit_(rollbackTask, this);
+    rollbackSubmitted_ = storageControlSubmit_(rollbackTask, this, false);
   unlockState();
 }
 
@@ -824,7 +859,7 @@ void MapTransferHttpServer::submitPendingOperationTask() {
   if ((!operationQuery_.empty() || !terminalOperationID_.empty() ||
        (commitRecovery_.armed && commitRecoveryDue())) &&
       !operationTaskSubmitted_ && storageControlSubmit_ != nullptr)
-    operationTaskSubmitted_ = storageControlSubmit_(operationTask,this);
+    operationTaskSubmitted_ = storageControlSubmit_(operationTask, this, false);
   unlockState();
 }
 void MapTransferHttpServer::operationTask(void *context) {

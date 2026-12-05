@@ -67,8 +67,11 @@ public:
   void acknowledgeActivatedMapRoot(const std::string &root, bool loaded);
   bool takeAutomaticExitRequest();
   void resumePendingActivations();
-  using StorageControlSubmit = bool (*)(void (*)(void *), void *);
+  using StorageControlSubmit = bool (*)(void (*)(void *), void *, bool);
   void setStorageControlSubmit(StorageControlSubmit submit) { storageControlSubmit_ = submit; }
+  void setInventoryYield(MapTransferInstaller::InventoryYield shouldYield) {
+    inventoryYield_ = shouldYield;
+  }
   void setOperationOwner(firmware_update::DeviceOperationOwner *owner);
   std::string selectionHealthJson() const;
   // Boot recovery/storage worker only: resolves retained operation identity.
@@ -238,6 +241,7 @@ private:
   void releaseCommitGrant();
   enum class RollbackKind { None, Transfer, Runtime };
   StorageControlSubmit storageControlSubmit_ = nullptr;
+  MapTransferInstaller::InventoryYield inventoryYield_ = nullptr;
   firmware_update::DeviceOperationOwner *operationOwner_ = nullptr;
   RollbackKind rollbackKind_ = RollbackKind::None;
   bool rollbackSubmitted_ = false;

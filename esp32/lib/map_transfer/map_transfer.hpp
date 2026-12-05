@@ -293,8 +293,14 @@ public:
       const ActiveMapSelection &selection,
       MapPresentationRevision &revision) const;
   InstallStatus readActiveMapId(std::string &mapId) const;
-  InstallStatus readInstalledMap(const std::string &sessionId, InstalledMap &map, bool requirePayload = true) const;
-  InstallStatus readMapLibrary(std::vector<InstalledMap> &maps) const;
+  // Inventory readers can yield before checking the next file and discard
+  // their partial snapshot. Selection always uses the complete validation.
+  using InventoryYield = bool (*)();
+  InstallStatus readInstalledMap(const std::string &sessionId, InstalledMap &map,
+                                bool requirePayload = true,
+                                InventoryYield shouldYield = nullptr) const;
+  InstallStatus readMapLibrary(std::vector<InstalledMap> &maps,
+                              InventoryYield shouldYield = nullptr) const;
   bool mapRootHasBlock(const std::string &root, int32_t latitudeE7, int32_t longitudeE7) const;
   bool installedMapCovers(const InstalledMap &map, int32_t latitudeE7, int32_t longitudeE7) const;
   InstallStatus selectInstalledMap(const std::string &sessionId,
@@ -325,7 +331,8 @@ public:
   InstallStatus discardAllUnselectedStreamMaps() const;
   bool pruneStagingSessions(const std::string &keepSessionId) const;
   bool pruneObsoleteInstalledMaps(
-      const std::string &keepInstallingSessionId = "") const;
+      const std::string &keepInstallingSessionId = "",
+      InventoryYield shouldYield = nullptr) const;
   bool markPendingArchiveActivation(const std::string &sessionId) const;
   bool readPendingArchiveActivation(std::string &sessionId) const;
   bool clearPendingArchiveActivation() const;

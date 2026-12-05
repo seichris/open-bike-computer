@@ -572,12 +572,14 @@ private:
   bool takeVectorMapActivationRequest(VectorMapActivationRequest &request);
   bool processPendingVectorMapActivation();
   bool processPendingStorageControl();
+  bool firstMapRenderPendingLocked() const;
   bool processPendingNearbySearch();
 #if MAP_POIS_RUNTIME_ENABLED
   void pauseNearbySearchOnStorageOwner();
 #endif
   void (*pendingStorageControl_)(void *) = nullptr;
   void *pendingStorageControlContext_ = nullptr;
+  bool pendingStorageControlDeferrable_ = false;
   // A probe that passes its block/font contract may hand the validated label
   // font to the immediately following root switch on the same storage owner.
   map_probe_diagnostics::Result
@@ -890,7 +892,9 @@ public:
   bool requestVectorMapFolderActivation(const std::string &folder);
   // Bounded command admission; callback/context must live through completion.
   // Runs between jobs on the sole map storage owner, never on the UI task.
-  bool requestStorageControl(void (*work)(void *), void *context);
+  bool requestStorageControl(void (*work)(void *), void *context,
+                             bool deferrable = false);
+  bool firstMapRenderPending() const;
   uint32_t requestNearbySearch(map_nearby_query::Position rider,
                                uint32_t selectedMask, double radiusM);
   void cancelNearbySearch();

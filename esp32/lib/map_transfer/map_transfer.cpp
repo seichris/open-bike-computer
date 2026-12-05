@@ -3864,7 +3864,10 @@ const InstalledMap *coveringLibraryMap(const std::vector<InstalledMap> &maps,
 }
 
 InstallStatus MapTransferInstaller::readInstalledMap(
-    const std::string &sessionId, InstalledMap &map, bool requirePayload) const {
+    const std::string &sessionId, InstalledMap &map, bool requirePayload,
+    InventoryYield shouldYield) const {
+  if (shouldYield && shouldYield())
+    return fail("library_deferred", "");
   // Reset in place: an aggregate temporary consumes hundreds of stack bytes
   // with libstdc++ even when the metadata workspace itself lives in PSRAM.
   map.sessionId.clear(); map.mapId.clear(); map.root.clear();
@@ -3923,6 +3926,8 @@ InstallStatus MapTransferInstaller::readInstalledMap(
       return fail("library_receipt", "installed archive receipt is invalid");
   }
   for (const auto &file : manifest.files) {
+    if (shouldYield && shouldYield())
+      return fail("library_deferred", "");
     uint64_t bytes = 0;
     if (!startsWith(file.publishPath, kVectMapPrefix) ||
         !fileSize(joinPath(path, file.publishPath.substr(std::strlen(kVectMapPrefix))), bytes) ||
@@ -3938,15 +3943,23 @@ InstallStatus MapTransferInstaller::readInstalledMap(
   return {true, "library_installed", ""};
 }
 
-InstallStatus MapTransferInstaller::readMapLibrary(std::vector<InstalledMap> &maps) const {
+InstallStatus MapTransferInstaller::readMapLibrary(
+    std::vector<InstalledMap> &maps, InventoryYield shouldYield) const {
   maps.clear();
   const auto root = joinPath(storageRoot_, "/VECTMAP/.maps");
   const std::unique_ptr<DIR, DirectoryCloser> dir(::opendir(root.c_str()));
   if (!dir) return errno == ENOENT ? InstallStatus{true, "ok", ""}
                                  : fail("library_read", "could not read map library");
   while (const auto *entry = ::readdir(dir.get())) {
+    if (!safeId(entry->d_name))
+      continue;
     InstalledMap map;
-    if (safeId(entry->d_name) && readInstalledMap(entry->d_name, map, false).ok) {
+    const auto status = readInstalledMap(entry->d_name, map, false, shouldYield);
+    if (status.code == "library_deferred") {
+      maps.clear();
+      return status;
+    }
+    if (status.ok) {
       if (maps.size() == kMaximumLibraryMaps) {
         // Keep a bounded, removable page even after external SD changes.
         break;
@@ -4122,7 +4135,7 @@ InstallStatus MapTransferInstaller::reconcileManualSelectionIntent() const {
 }
 
 bool MapTransferInstaller::pruneObsoleteInstalledMaps(
-    const std::string &keepInstallingSessionId) const {
+    const std::string &keepInstallingSessionId, InventoryYield shouldYield) const {
   if (!keepInstallingSessionId.empty() && !safeId(keepInstallingSessionId))
     return false;
   ActiveMapSelection selected;
@@ -4159,6 +4172,10 @@ bool MapTransferInstaller::pruneObsoleteInstalledMaps(
   bool ok = true;
   struct dirent *entry = nullptr;
   while ((entry = ::readdir(dir)) != nullptr) {
+    if (shouldYield && shouldYield()) {
+      ::closedir(dir);
+      return false;
+    }
     const std::string name = entry->d_name;
     if (name == "." || name == "..")
       continue;

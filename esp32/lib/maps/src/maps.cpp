@@ -5843,7 +5843,9 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
     discardReadyRenderResult();
   }
   bool available =
-      pendingStorageControl_ == nullptr && !pendingVectorMapActivationValid &&
+      (pendingStorageControl_ == nullptr ||
+       (pendingStorageControlDeferrable_ && firstMapRenderPendingLocked())) &&
+      !pendingVectorMapActivationValid &&
       !completedVectorMapActivationValid && latestRenderRequestValid &&
       latestRenderRequest.version.sequence ==
           gMapRenderLatestSequence.load(std::memory_order_acquire) &&
@@ -7833,7 +7835,25 @@ Maps::probeVectorMapFolderOnStorageOwner(const std::string &folder,
   return result;
 }
 
-bool Maps::requestStorageControl(void (*work)(void *), void *context) {
+bool Maps::firstMapRenderPendingLocked() const {
+  return latestRenderRequestValid &&
+      latestRenderRequest.detail != RenderDetail::Full &&
+      (latestRenderRequest.version.sequence > lastTakenRenderSequence ||
+       renderJobs.state() != map_render_job::State::Idle);
+}
+
+bool Maps::firstMapRenderPending() const {
+  if (renderStateMutex == nullptr)
+    return false;
+  if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
+    return false;
+  const bool pending = firstMapRenderPendingLocked();
+  xSemaphoreGive(renderStateMutex);
+  return pending;
+}
+
+bool Maps::requestStorageControl(void (*work)(void *), void *context,
+                                 bool deferrable) {
   if (shutdownAdmissionClosed_.load(std::memory_order_acquire)) return false;
   // Queued map operations read and write map storage; refuse them up front.
   if (!mapFilesAvailable()) return false;
@@ -7843,24 +7863,30 @@ bool Maps::requestStorageControl(void (*work)(void *), void *context) {
     return false;
   if (xSemaphoreTake(renderStateMutex, 0) != pdTRUE)
     return false;
-  if (pendingStorageControl_ != nullptr) {
+  if (pendingStorageControl_ != nullptr ||
+      (deferrable && firstMapRenderPendingLocked())) {
     xSemaphoreGive(renderStateMutex);
     return false;
   }
   pendingStorageControl_ = work;
   pendingStorageControlContext_ = context;
-  gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
-  renderJobs.requestCancellation();
-  latestRenderRequestValid = false;
-  if (renderJobs.state() == map_render_job::State::Ready) {
+  pendingStorageControlDeferrable_ = deferrable;
+  // A library refresh may resume after a first view without invalidating the
+  // scene. Commands that can change the selected root keep their priority.
+  if (!deferrable) {
+    gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
+    renderJobs.requestCancellation();
+    latestRenderRequestValid = false;
+    if (renderJobs.state() == map_render_job::State::Ready) {
 #if FIRMWARE_DIAGNOSTICS
-    renderer_diagnostics::noteJobForWindow(
-        renderJobs.ready().diagnosticsWindowId,
-        renderer_diagnostics::JobEvent::Stale);
+      renderer_diagnostics::noteJobForWindow(
+          renderJobs.ready().diagnosticsWindowId,
+          renderer_diagnostics::JobEvent::Stale);
 #endif
-    renderJobs.rejectReadyAsStale();
+      renderJobs.rejectReadyAsStale();
+    }
+    discardReadyRenderResult();
   }
-  discardReadyRenderResult();
   const TaskHandle_t worker = renderWorkerTaskHandle;
   xSemaphoreGive(renderStateMutex);
   xTaskNotifyGive(worker);
@@ -8020,10 +8046,15 @@ void Maps::pauseNearbySearchOnStorageOwner() {
 bool Maps::processPendingStorageControl() {
   if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
     return false;
+  if (pendingStorageControlDeferrable_ && firstMapRenderPendingLocked()) {
+    xSemaphoreGive(renderStateMutex);
+    return false;
+  }
   auto work = pendingStorageControl_;
   void *context = pendingStorageControlContext_;
   pendingStorageControl_ = nullptr;
   pendingStorageControlContext_ = nullptr;
+  pendingStorageControlDeferrable_ = false;
   xSemaphoreGive(renderStateMutex);
   if (work == nullptr)
     return false;
