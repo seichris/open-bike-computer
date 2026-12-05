@@ -13,6 +13,22 @@ constexpr uint32_t kMaximumLagMs = 500;
 constexpr double kPositionTolerancePixels = 1.0;
 constexpr double kBearingToleranceDegrees = 0.5;
 
+// Lead the render origin along the measured course. The live pose and bearing
+// still own presentation, including at intersections.
+inline double predictiveLeadMeters(double speed, uint32_t fixAgeMs,
+                                   uint32_t drawMs, double pixelsPerMeter) {
+  constexpr uint32_t kFreshMs = 1100;
+  constexpr uint32_t kStaleMs = 1700;
+  if (!std::isfinite(speed) || speed < 1.0 ||
+      !std::isfinite(pixelsPerMeter) || pixelsPerMeter <= 0 ||
+      fixAgeMs >= kStaleMs)
+    return 0.0;
+  const double freshness = fixAgeMs <= kFreshMs ? 1.0 :
+      static_cast<double>(kStaleMs - fixAgeMs) / (kStaleMs - kFreshMs);
+  const double horizon = std::min<uint32_t>(drawMs, 3200U) / 1000.0;
+  return freshness * std::min({speed * horizon, 25.0, 18.0 / pixelsPerMeter});
+}
+
 inline uint64_t projectionSignature(const map_projection::Projection &p) {
   uint64_t hash = 1469598103934665603ULL;
   const auto &c = p.config();

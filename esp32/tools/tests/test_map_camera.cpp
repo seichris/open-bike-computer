@@ -8,6 +8,12 @@
 int main() {
   using namespace map_camera;
   using map_projection::Mode;
+  assert(predictiveLeadMeters(7, 100, 2000, 1) == 14);
+  assert(predictiveLeadMeters(7, 100, 2800, 1) == 18);
+  assert(predictiveLeadMeters(10, 100, 2800, 0.5) == 25);
+  assert(predictiveLeadMeters(7, 1400, 2000, 1) == 7);
+  assert(predictiveLeadMeters(7, 1700, 2000, 1) == 0);
+  assert(predictiveLeadMeters(0, 100, 2000, 1) == 0);
   for (auto mode : {Mode::Flat, Mode::BirdsEye}) {
     for (auto dimensions : {std::pair<int, int>{466, 366}, {466, 466},
                             {410, 402}, {410, 502}, {502, 410}}) {

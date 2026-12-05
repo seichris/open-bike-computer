@@ -662,6 +662,9 @@ private:
   bool mapAvailabilityTransitionPending = false;
   MapAvailabilityTransition mapAvailabilityTransition{};
   uint32_t lastCompletedRenderDurationMs = 1000;
+#if FIRMWARE_DIAGNOSTICS
+  uint32_t lastMovingCameraSampleMs_ = 0;
+#endif
   uint32_t navigationEpoch = 1;
   uint32_t styleEpoch = 1;
   uint32_t mapEpoch = 1;

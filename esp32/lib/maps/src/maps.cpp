@@ -5463,7 +5463,18 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   // while capping the lead to the proven overscan budget. Presentation still
   // anchors the live rider at the normal screen point; only the source-frame
   // coverage is asymmetric in the direction of travel.
-  if (!map_profile_protocol::STABLE_CAMERA_ENABLED && followPosition &&
+  if (map_profile_protocol::STABLE_CAMERA_ENABLED &&
+      renderer_tuning::kDesignReplayEnabled &&
+      request.context.tuning.profile == renderer_tuning::Profile::DesignNightPredictive &&
+      followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
+      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured) {
+    const double leadWorld = worldUnitsPerMeter * map_camera::predictiveLeadMeters(
+        speedMetersPerSecond, presentedPose.observationAgeMs,
+        expectedLatencyMs, pixelsPerMeter);
+    const double course = gps.gpsData.heading * map_presentation::kPi / 180.0;
+    request.center.x += std::sin(course) * leadWorld;
+    request.center.y += std::cos(course) * leadWorld;
+  } else if (!map_profile_protocol::STABLE_CAMERA_ENABLED && followPosition &&
       hasPresentedPose && presentedPose.headingValid) {
     const double leadPixels = map_presentation::refreshLeadPixels(
         speedMetersPerSecond, pixelsPerMeter, expectedLatencyMs, 0.0, 0.0,

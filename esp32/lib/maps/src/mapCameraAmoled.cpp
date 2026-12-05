@@ -62,6 +62,31 @@ void Maps::serviceStableCamera(uint32_t nowMs) {
   renderer_diagnostics::noteCameraForWindow(
       visibleRenderResult.version.diagnosticsWindowId, sample);
   cameraEvidence = sample;
+#if FIRMWARE_DIAGNOSTICS
+  if (renderer_tuning::kDesignReplayEnabled &&
+      visibleRenderResult.version.diagnosticsWindowId != 0 &&
+      visibleRenderResult.followPosition && hasPresentedPose &&
+      gps.gpsData.headingValid && gps.gpsData.heading < 360 &&
+      uint32_t(nowMs - lastMovingCameraSampleMs_) >= 250U) {
+    lastMovingCameraSampleMs_ = nowMs;
+    const double course = gps.gpsData.heading * map_presentation::kPi / 180.0;
+    const double scale = std::cos(gps.gpsData.latitude * map_presentation::kPi / 180.0);
+    const double dx = (target.x - visibleRenderResult.center.x) * scale;
+    const double dy = (target.y - visibleRenderResult.center.y) * scale;
+    Serial.printf(
+        "CAMBENCH window=%lu profile=%s zoom=%u t=%lu frame=%lu req=%lu "
+        "fix=%lu course=%u mapBearing=%d speed=%u alongCm=%ld crossCm=%ld\n",
+        (unsigned long)visibleRenderResult.version.diagnosticsWindowId,
+        renderer_tuning::name(visibleRenderResult.tuningProfile), (unsigned)zoom,
+        (unsigned long)nowMs, (unsigned long)sample.frameSequence,
+        (unsigned long)sample.requestedAtMs,
+        (unsigned long)presentedPose.sourceTimestampMs,
+        (unsigned)gps.gpsData.heading, (int)sample.displayedBearingTenths,
+        (unsigned)gps.gpsData.speed,
+        std::lround(100.0 * (dx * std::sin(course) + dy * std::cos(course))),
+        std::lround(100.0 * (dx * std::cos(course) - dy * std::sin(course))));
+  }
+#endif
   if (required && uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs) {
     RenderRequest request;
     if (buildRenderRequest(zoom, nowMs, request) && submitRenderRequest(request))
