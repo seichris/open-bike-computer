@@ -34,6 +34,13 @@ int main() {
   assert(!routeWindowKeepsTurnExit(
       *turn, 2, [&](size_t i) { return reversed[i]; }, 1.0));
   assert(!routeWindowKeepsTurnExit(*turn, 0, pointAt, 1.0));
+  const WorldPoint shortExitLeg[] = {{0, -18}, {0, 10}, {9.6, 10}, {122, 11.3}};
+  const auto multiSegmentTurn = upcomingCameraTurn(
+      4, [&](size_t i) { return shortExitLeg[i]; }, 0, 20);
+  assert(multiSegmentTurn && multiSegmentTurn->exitEnd.x == 122);
+  const WorldPoint passedFirstVertex[] = {{13, 10.05}, {122, 11.3}};
+  assert(routeWindowKeepsTurnExit(*multiSegmentTurn, 2,
+      [&](size_t i) { return passedFirstVertex[i]; }, 1.0));
   using Decision = TurnPublication;
   assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500) == Decision::Wait);
   assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500) == Decision::Wait);

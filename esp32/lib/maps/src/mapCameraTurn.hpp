@@ -23,6 +23,8 @@ inline double courseDifference(double first, double second) {
   return std::fabs(map_presentation::signedHeadingDelta(first, second));
 }
 
+constexpr double kExitGeometryToleranceMeters = 2.0;
+
 template <typename PointAt>
 std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
                                             double measuredDegrees,
@@ -69,9 +71,29 @@ std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
       continue;
     const double exit = courseDegrees(dx, dy);
     const double angle = courseDifference(exit, approachDegrees);
-    if (angle >= 25.0)
-      return angle <= 135.0 ? std::optional<CameraTurn>(
-          CameraTurn{approachDegrees, exit, corner, end, remaining}) : std::nullopt;
+    if (angle >= 25.0) {
+      if (angle > 135.0) return std::nullopt;
+      // Short vertices in a straight exit can disappear from the live window
+      // while the frame is rendering. Anchor to the end of the straight run
+      // through the first 30 metres, allowing small digitization offsets.
+      constexpr double kExitPrefixMeters = 30.0;
+      const double east = dx / length;
+      const double north = dy / length;
+      auto exitEnd = end;
+      for (size_t j = i + 1; j < count &&
+           std::hypot(exitEnd.x - corner.x, exitEnd.y - corner.y) < kExitPrefixMeters; ++j) {
+        const auto next = pointAt(j);
+        const double legX = next.x - exitEnd.x;
+        const double legY = next.y - exitEnd.y;
+        if (std::hypot(legX, legY) < 0.1) continue;
+        const double cross = (next.x - corner.x) * north - (next.y - corner.y) * east;
+        if (std::fabs(cross) > kExitGeometryToleranceMeters ||
+            courseDifference(courseDegrees(legX, legY), exit) > 8.0)
+          break;
+        exitEnd = next;
+      }
+      return CameraTurn{approachDegrees, exit, corner, exitEnd, remaining};
+    }
     remaining += length;
     corner = end;
   }
@@ -83,22 +105,21 @@ std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
 template <typename PointAt>
 bool routeWindowKeepsTurnExit(const CameraTurn &turn, size_t count,
                               PointAt pointAt, double metersPerWorldUnit) {
-  constexpr double kGeometryToleranceMeters = 2.0;
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
   const double east = std::sin(exit);
   const double north = std::cos(exit);
   for (size_t i = 1; i < count; ++i) {
     const auto end = pointAt(i);
     if (std::hypot(end.x - turn.exitEnd.x, end.y - turn.exitEnd.y) *
-            metersPerWorldUnit > kGeometryToleranceMeters)
+            metersPerWorldUnit > kExitGeometryToleranceMeters)
       continue;
     const auto start = pointAt(i - 1);
     const double dx = (start.x - turn.corner.x) * metersPerWorldUnit;
     const double dy = (start.y - turn.corner.y) * metersPerWorldUnit;
     const double legX = (end.x - start.x) * metersPerWorldUnit;
     const double legY = (end.y - start.y) * metersPerWorldUnit;
-    if (dx * east + dy * north >= -kGeometryToleranceMeters &&
-        std::fabs(dx * north - dy * east) <= kGeometryToleranceMeters &&
+    if (dx * east + dy * north >= -kExitGeometryToleranceMeters &&
+        std::fabs(dx * north - dy * east) <= kExitGeometryToleranceMeters &&
         std::hypot(legX, legY) >= 1.0 &&
         courseDifference(courseDegrees(legX, legY), turn.exitDegrees) <= 15.0)
       return true;
