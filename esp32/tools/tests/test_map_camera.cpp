@@ -294,7 +294,7 @@ void testPreparedTurnWaitsThroughStop() {
          Decision::Wait);
   assert(wait.resumeAtRequestAgeMs == 5300);
   const auto first = offset({0, 0}, 3, turn.exitDegrees);
-  assert(turnPublication(turn, first, true, 76, 4, 100, true, 3651, 6500, &wait, 3000) ==
+  assert(turnPublication(turn, first, true, 92, 4, 100, true, 3651, 6500, &wait, 3000) ==
          Decision::Wait);
   assert(turnPublication(turn, exit, true, 76, 4, 200, true, 3751, 6600, &wait, 3000) ==
          Decision::Wait);
@@ -352,7 +352,7 @@ void testStoppedTurnNeedsIndependentExitEvidence() {
 
   readyNearDeadline();
   const auto first = offset({0, 0}, 3, 76);
-  assert(decide(first, 76, 3000, 9400) == Decision::Wait);
+  assert(decide(first, 92, 3000, 9400) == Decision::Wait);
   // The late first fix opens only enough time for an independent observation.
   assert(decide(offset(first, 5, 76), 76, 4000, 10400) == Decision::Publish);
   assert(decide(offset(first, 5, 76), 76, 4000, 10900) == Decision::UnconfirmedExit);
@@ -364,6 +364,25 @@ void testStoppedTurnNeedsIndependentExitEvidence() {
   const auto wrongSecond = offset(offset({0, 0}, 11, 48), 1.7, 138);
   assert(decide(wrongFirst, 57, 3000, 9400) == Decision::Wait);
   assert(decide(wrongSecond, 53, 4000, 10400) == Decision::UnconfirmedExit);
+
+  readyNearDeadline();
+  assert(decide(first, 79, 3000, 9400) == Decision::Publish);
+
+  // If course alone spikes toward the exit, a plausible off-axis position
+  // must still take the corroboration path, even with noise toward the exit.
+  readyNearDeadline();
+  const auto offAxis = offset(offset({0, 0}, 6, 48), 1.7, 138);
+  assert(decide(offAxis, 76, 3000, 9400) == Decision::Wait);
+  assert(decide(wrongSecond, 53, 4000, 10400) == Decision::UnconfirmedExit);
+
+  // Slow, older, or very near-corner fixes are too uncertain to publish early.
+  readyNearDeadline();
+  assert(turnPublication(turn, first, true, 76, 2.9, 100, true, 7300, 9400, &wait, 3000) ==
+         Decision::Wait);
+  readyNearDeadline();
+  assert(decide(first, 76, 2150, 9400) == Decision::Wait);
+  readyNearDeadline();
+  assert(decide(offset({0, 0}, 1.8, 76), 76, 3000, 9400) == Decision::Wait);
 }
 
 } // namespace

@@ -6493,14 +6493,15 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #if FIRMWARE_DIAGNOSTICS
   if (result.cameraTurn) {
     Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
-                  "decision=publish routeRefreshed=%u droppedQueued=%u requestAge=%lu arrivalMs=%lu heldAtStop=%u\n",
+                  "decision=publish routeRefreshed=%u droppedQueued=%u requestAge=%lu arrivalMs=%lu heldAtStop=%u exitFixes=%u\n",
                   (unsigned long)result.version.diagnosticsWindowId,
                   (unsigned long)result.version.sequence, (unsigned long)nowMs,
                   (long)static_cast<int32_t>(nowMs - result.readyAtMs),
                   turnRouteRefreshed ? 1U : 0U, turnDroppedQueued ? 1U : 0U,
                   (unsigned long)(nowMs - result.requestedAtMs),
                   (unsigned long)result.cameraTurn->expectedArrivalAfterRequestMs,
-                  result.turnFrameWait.retainedAtStop ? 1U : 0U);
+                  result.turnFrameWait.retainedAtStop ? 1U : 0U,
+                  result.turnFrameWait.exitFix.has_value() ? 2U : 1U);
   }
 #endif
   result.buildingCoverage.reset();

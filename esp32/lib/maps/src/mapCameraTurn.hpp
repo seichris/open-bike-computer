@@ -397,6 +397,17 @@ inline TurnPublication turnPublication(
   if (onExit) {
     if (!wait || !wait->retainedAtStop)
       return TurnPublication::Publish;
+
+    // The broad exit corridor admits nearby branches. Publish immediately
+    // only when both measured course and position point tightly down the exit.
+    // Still use displacement between distinct fixes when either is ambiguous.
+    constexpr double kDirectExitCourseError = 12.0;
+    constexpr double kDirectExitCrossToAlongRatio = 0.18;
+    if (fixAgeMs <= 850 && speed >= 3.0 && alongExit >= 2.0 &&
+        exitHeadingError <= kDirectExitCourseError &&
+        std::fabs(crossExit) <= std::min(1.0, alongExit * kDirectExitCrossToAlongRatio))
+      return TurnPublication::Publish;
+
     wait->exitFix = TurnFrameWait::ExitFix{
         measuredFixMs, requestAgeMs - std::min(requestAgeMs, fixAgeMs), alongExit, crossExit};
     return TurnPublication::Wait;
