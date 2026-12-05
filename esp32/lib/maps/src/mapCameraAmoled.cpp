@@ -91,7 +91,8 @@ void Maps::serviceStableCamera(uint32_t nowMs) {
         (unsigned long)presentedPose.observationAgeMs);
   }
 #endif
-  if (required && uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs) {
+  if (exitRecoveryPending_ ||
+      (required && uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs)) {
     RenderRequest request;
     if (buildRenderRequest(zoom, nowMs, request) && submitRenderRequest(request))
       lastCameraRequestMs = nowMs;

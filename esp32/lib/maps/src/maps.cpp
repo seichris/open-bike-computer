@@ -5130,6 +5130,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
     headingResolver.setNavigationSession(false, headingSessionEpoch);
     posePresenter.resetHeading(nowMs);
     lastStoppedCameraFixMs_.reset();
+    exitRecoveryPending_ = false;
     presentedPose.headingDegrees = 0.0;
     presentedPose.headingValid = false;
     // Re-run display heading through the new epoch without manufacturing a
@@ -5439,9 +5440,11 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   request.context.labelGutter = request.overscanPixels;
   request.context.effectiveRotationMode = rotationMode == ROT_COURSE_UP ? 1 : 0;
 
+  const bool recoveringExit = exitRecoveryPending_ && guidanceScreenActive &&
+                              rotationMode == ROT_COURSE_UP && presentedPose.headingValid;
   request.rotationRad = 0.0;
   if (rotationMode == ROT_COURSE_UP) {
-    if (cameraHeadingValid_) {
+    if (cameraHeadingValid_ && !recoveringExit) {
       // The family's filtered camera heading wins where it is set.
       request.rotationRad =
           -cameraHeadingDegrees_ * 3.14159265358979323846 / 180.0;
@@ -5477,9 +5480,10 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
         speedMetersPerSecond, presentedPose.observationAgeMs,
         expectedLatencyMs, pixelsPerMeter);
     request.cameraLeadMeters = leadMeters;
-    const double course = gps.gpsData.heading * map_presentation::kPi / 180.0;
+    const double leadHeading = recoveringExit ? presentedPose.headingDegrees : gps.gpsData.heading;
+    const double course = leadHeading * map_presentation::kPi / 180.0;
     if (request.context.tuning.profile == renderer_tuning::Profile::DesignNightTurns &&
-        guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
+        !recoveringExit && guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
         leadMeters > 0.0) {
       const auto route = routeOverlay.snapshot();
       constexpr double kMetersPerMicrodegree =
@@ -5601,6 +5605,7 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
 #endif
   latestRenderRequest = request;
   latestRenderRequestValid = true;
+  exitRecoveryPending_ = false;
   if (renderJobs.state() == map_render_job::State::Ready &&
       !map_render_job::Version::sameFrame(renderJobs.ready(),
                                           request.version)) {
@@ -6347,13 +6352,22 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     }
     if (decision != map_camera::TurnPublication::Publish) {
       const auto version = readyRenderResult.version;
+      const auto recoveryHeading = decision == map_camera::TurnPublication::UnconfirmedExit && turnWait
+          ? turnWait->recoveryHeading : std::nullopt;
+      [[maybe_unused]] const bool droppedRecoveryQueue = recoveryHeading &&
+          latestRenderRequestValid && latestRenderRequest.version.sequence > version.sequence;
 #if FIRMWARE_DIAGNOSTICS
       renderer_diagnostics::noteJobForWindow(version.diagnosticsWindowId,
                                              renderer_diagnostics::JobEvent::Stale);
 #endif
       renderJobs.rejectReadyAsStale();
       discardReadyRenderResult();
-      if (latestRenderRequestValid && latestRenderRequest.cameraTurn) {
+      if (recoveryHeading) {
+        // No ordinary request queued before corroboration may take the worker.
+        latestRenderRequestValid = false;
+        posePresenter.settleHeading(*recoveryHeading);
+        exitRecoveryPending_ = true;
+      } else if (latestRenderRequestValid && latestRenderRequest.cameraTurn) {
         const bool hasReplacement = decision == map_camera::TurnPublication::RouteChanged &&
             latestRenderRequest.version.sequence > version.sequence &&
             cameraTurnMatchesRoute(*latestRenderRequest.cameraTurn,
@@ -6369,12 +6383,15 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
         xTaskNotifyGive(worker);
 #if FIRMWARE_DIAGNOSTICS
       Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
-                    "decision=discard reason=%s routeRefreshed=%u requestAge=%lu arrivalMs=%lu\n",
+                    "decision=discard reason=%s routeRefreshed=%u requestAge=%lu arrivalMs=%lu "
+                    "recoveryBearingTenths=%d droppedRecoveryQueue=%u\n",
                     (unsigned long)version.diagnosticsWindowId,
                     (unsigned long)version.sequence, (unsigned long)nowMs, (long)readyAge,
                     map_camera::turnDiscardReason(decision), turnRouteRefreshed ? 1U : 0U,
                     (unsigned long)requestAge,
-                    (unsigned long)expectedArrivalMs);
+                    (unsigned long)expectedArrivalMs,
+                    recoveryHeading ? static_cast<int>(std::lround(*recoveryHeading * 10.0)) : -1,
+                    droppedRecoveryQueue ? 1U : 0U);
 #endif
       return false;
     }

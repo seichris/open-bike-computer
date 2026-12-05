@@ -378,10 +378,20 @@ void testStoppedTurnNeedsIndependentExitEvidence() {
     const auto beyondFork = offset(offset({0, 0}, 7, branch), 0.75, branch - side * 90);
     assert(decide(nearFork, turn.exitDegrees + side * 5, 3000, 9400) == Decision::Wait);
     assert(decide(beyondFork, branch - side * 8, 4000, 10400) == Decision::UnconfirmedExit);
+    assert(wait.recoveryHeading && courseDifference(*wait.recoveryHeading, branch) < 3.0);
+
+    // Displacement and course pointing to opposite sides are insufficient
+    // evidence to force a recovery bearing.
+    readyNearDeadline();
+    assert(decide(nearFork, turn.exitDegrees + side * 5, 3000, 9400) == Decision::Wait);
+    assert(decide(beyondFork, turn.exitDegrees - side * 20, 4000, 10400) ==
+           Decision::UnconfirmedExit);
+    assert(!wait.recoveryHeading);
 
     readyNearDeadline();
     const auto onExit = offset({0, 0}, 3, turn.exitDegrees);
     assert(decide(onExit, turn.exitDegrees + side * 2, 3000, 9400) == Decision::Publish);
+    assert(!wait.recoveryHeading);
   }
   turn.exitDegrees = 76;
 

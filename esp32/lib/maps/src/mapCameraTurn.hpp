@@ -290,6 +290,7 @@ struct TurnFrameWait {
   TurnApproachProgress approach;
   std::optional<uint32_t> resumeAtRequestAgeMs;
   std::optional<ExitFix> exitFix;
+  std::optional<double> recoveryHeading;
   bool retainedAtStop = false;
 };
 
@@ -393,10 +394,21 @@ inline TurnPublication turnPublication(
       constexpr double kMaxCrossToAlongRatio = 0.30; // About 17 degrees.
       const double progress = alongExit - firstExit->alongMeters;
       if (progress >= kMinimumExitProgressMeters) {
-        const bool followsExit =
-            std::fabs(crossExit - firstExit->crossMeters) <= progress * kMaxCrossToAlongRatio;
-        return onExit && followsExit ? TurnPublication::Publish
-                                    : TurnPublication::UnconfirmedExit;
+        const double crossProgress = crossExit - firstExit->crossMeters;
+        const bool followsExit = std::fabs(crossProgress) <= progress * kMaxCrossToAlongRatio;
+        if (onExit && followsExit)
+          return TurnPublication::Publish;
+        // When both displacement and reported course leave the planned exit
+        // on the same side, use them to aim the first ordinary map redraw.
+        const double movementError = std::atan2(crossProgress, progress) *
+                                     180.0 / map_presentation::kPi;
+        if (!followsExit && elapsed >= 400U && exitHeadingError >= 12.0 &&
+            movementError * signedExitHeadingError > 0.0 &&
+            std::fabs(movementError - signedExitHeadingError) <= 25.0) {
+          wait->recoveryHeading = map_presentation::normalizeDegrees(
+              turn.exitDegrees + (signedExitHeadingError + movementError) * 0.5);
+        }
+        return TurnPublication::UnconfirmedExit;
       }
     }
     return TurnPublication::Wait;
