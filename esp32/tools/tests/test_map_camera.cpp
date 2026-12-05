@@ -6,6 +6,170 @@
 #include <cmath>
 #include <utility>
 
+namespace {
+
+using map_camera::CameraTurn;
+using map_camera::TurnPublication;
+using map_transform::WorldPoint;
+
+WorldPoint offset(WorldPoint from, double meters, double heading) {
+  const double radians = heading * map_presentation::kPi / 180.0;
+  return {from.x + meters * std::sin(radians), from.y + meters * std::cos(radians)};
+}
+
+bool near(WorldPoint a, WorldPoint b, double tolerance = 1e-6) {
+  return std::hypot(a.x - b.x, a.y - b.y) < tolerance;
+}
+
+template <size_t N>
+bool keeps(const CameraTurn &turn, const WorldPoint (&window)[N]) {
+  return map_camera::routeWindowKeepsTurnExit(
+      turn, N, [&](size_t i) { return window[i]; }, 1.0);
+}
+
+TurnPublication publication(const CameraTurn &turn, WorldPoint rider,
+                            double course, bool sameRoute, double speed = 7) {
+  return map_camera::turnPublication(
+      turn, {rider.x - turn.corner.x, rider.y - turn.corner.y}, true, course,
+      speed, 200, sameRoute, 700);
+}
+
+// Geometry of OrchardEdgeRoutes in the iOS renderer benchmark, in metres
+// around a rider 15 m before the junction on the 222 degree approach.
+constexpr double kApproach = 222.0;
+const WorldPoint kRider{0, 0};
+const WorldPoint kStart = offset(kRider, 25, kApproach - 180);
+const WorldPoint kJunction = offset(kRider, 15, kApproach);
+
+void testSharpContinuation() {
+  const auto chamfer = offset(kJunction, 2.8, kApproach);
+  const auto exitVertex = offset(chamfer, 5.7, kApproach + 110);
+  const auto sharpEnd = offset(exitVertex, 300, kApproach + 123);
+  const WorldPoint sharp[] = {kStart, kJunction, chamfer, exitVertex, sharpEnd};
+  const auto turn = map_camera::upcomingCameraTurn(
+      5, [&](size_t i) { return sharp[i]; }, kApproach, 25);
+  // The 2.8 m leg continues the approach, so the exit is the real 332 degree
+  // leg rather than the 303 degree chord from the junction.
+  assert(turn && near(turn->corner, chamfer));
+  assert(std::fabs(turn->exitDegrees - 332.0) < 1e-6);
+  assert(std::fabs(turn->distanceToCorner - 17.8) < 1e-6);
+  // The 13 degree bend stays in the bounded exit, clipped at 30 m.
+  assert(turn->exitPathCount == 2 && near(turn->exitPath[0], exitVertex));
+  assert(near(turn->exitPath[1], offset(exitVertex, 24.3, kApproach + 123)));
+
+  // Refreshed windows that keep the route: before the turn, on the first
+  // exit leg, at the dropped exit vertex, and clipped after the bend.
+  const auto onFirstLeg = offset(chamfer, 2, kApproach + 110);
+  const auto afterBend = offset(exitVertex, 3, kApproach + 123);
+  const WorldPoint beforeTurn[] = {offset(kRider, 5, kApproach), kJunction, chamfer,
+                                   exitVertex, sharpEnd};
+  const WorldPoint firstLeg[] = {onFirstLeg, exitVertex, sharpEnd};
+  const WorldPoint atVertex[] = {exitVertex, sharpEnd};
+  const WorldPoint clippedAfterBend[] = {afterBend, sharpEnd};
+  assert(keeps(*turn, beforeTurn));
+  assert(keeps(*turn, firstLeg));
+  assert(keeps(*turn, atVertex));
+  assert(keeps(*turn, clippedAfterBend));
+
+  // Wrong direction along the exit, or a window that has moved beyond the
+  // bounded exit, does not keep the turn.
+  const WorldPoint reversed[] = {afterBend, exitVertex, chamfer, kJunction};
+  const WorldPoint beyond[] = {offset(exitVertex, 40, kApproach + 123), sharpEnd};
+  assert(!keeps(*turn, reversed));
+  assert(!keeps(*turn, beyond));
+
+  using Decision = TurnPublication;
+  const bool refreshed = keeps(*turn, clippedAfterBend);
+  assert(publication(*turn, afterBend, kApproach + 123, refreshed) == Decision::Publish);
+  assert(publication(*turn, onFirstLeg, kApproach + 110, keeps(*turn, firstLeg)) ==
+         Decision::Publish);
+  // Still on the approach: a measured course that already reads the exit
+  // must wait, even though a turn sharper than 90 degrees makes the approach
+  // project forward onto the exit.
+  assert(publication(*turn, offset(kJunction, 3, kApproach - 180), kApproach + 110,
+                     true) == Decision::Wait);
+  assert(publication(*turn, kJunction, kApproach + 110, true) == Decision::Wait);
+  // On the exit but riding against it, or with the approach course.
+  assert(publication(*turn, afterBend, kApproach + 123 - 180, refreshed) == Decision::Wait);
+  assert(publication(*turn, onFirstLeg, kApproach, refreshed) == Decision::Wait);
+  assert(publication(*turn, afterBend, kApproach + 123, refreshed, 0) == Decision::Stopped);
+  assert(publication(*turn, offset(chamfer, 11, kApproach), kApproach, true) ==
+         Decision::MissedTurn);
+
+  // A 2.8 m along-approach leg before a right-angle exit (CAMTURN-02).
+  const WorldPoint chamferRoute[] = {{0, -10}, {0, 10}, {0, 12.8}, {16, 12.8}};
+  const auto square = map_camera::upcomingCameraTurn(
+      4, [&](size_t i) { return chamferRoute[i]; }, 0, 20);
+  assert(square && near(square->corner, {0, 12.8}) &&
+         std::fabs(square->exitDegrees - 90.0) < 1e-6);
+  const WorldPoint squareRefresh[] = {{2, 12.8}, {16, 12.8}};
+  assert(keeps(*square, squareRefresh));
+}
+
+void testOrchardReroute() {
+  const auto originalExit = offset(kJunction, 60, kApproach + 76);
+  const auto originalEnd = offset(originalExit, 200, kApproach + 76);
+  const WorldPoint original[] = {kStart, kJunction, originalExit, originalEnd};
+  const auto turn = map_camera::upcomingCameraTurn(
+      4, [&](size_t i) { return original[i]; }, kApproach, 25);
+  assert(turn && near(turn->corner, kJunction) &&
+         std::fabs(turn->exitDegrees - 298.0) < 1e-6);
+  assert(turn->exitPathCount == 1 &&
+         near(turn->exitPath[0], offset(kJunction, 30, kApproach + 76)));
+
+  // The covered Orchard refreshes still keep the original right turn.
+  const auto onExit = offset(kJunction, 3, kApproach + 76);
+  const WorldPoint beforeTurn[] = {offset(kRider, 5, kApproach), kJunction,
+                                   originalExit, originalEnd};
+  const WorldPoint afterTurn[] = {onExit, originalExit, originalEnd};
+  assert(keeps(*turn, beforeTurn));
+  assert(keeps(*turn, afterTurn));
+  assert(publication(*turn, onExit, kApproach + 76, true) == TurnPublication::Publish);
+
+  // The replacement goes straight 18 m and turns left onto 147 degrees.
+  const auto newJunction = offset(kJunction, 18, kApproach);
+  const auto newExit = offset(newJunction, 60, kApproach - 75);
+  const auto rerouteEnd = offset(newExit, 220, kApproach - 75);
+  const WorldPoint replacement[] = {offset(kRider, 5, kApproach), kJunction,
+                                    newJunction, newExit, rerouteEnd};
+  const WorldPoint replacementPast[] = {offset(kJunction, 3, kApproach), newJunction,
+                                        newExit, rerouteEnd};
+  const WorldPoint replacementAtCorner[] = {kJunction, newJunction, newExit, rerouteEnd};
+  assert(!keeps(*turn, replacement));
+  assert(!keeps(*turn, replacementPast));
+  assert(!keeps(*turn, replacementAtCorner));
+  assert(publication(*turn, onExit, kApproach + 76, keeps(*turn, replacement)) ==
+         TurnPublication::RouteChanged);
+
+  // Routes that rejoin the saved exit farther ahead, cut the corner, or run
+  // parallel to it fail closed.
+  const auto rejoin = offset(kJunction, 20, kApproach + 76);
+  const WorldPoint farRejoin[] = {offset(kRider, 5, kApproach), kJunction, newJunction,
+                                  rejoin, originalExit, originalEnd};
+  const WorldPoint farRejoinPast[] = {offset(kJunction, 3, kApproach), newJunction,
+                                      rejoin, originalExit, originalEnd};
+  const WorldPoint cutCorner[] = {offset(kRider, 5, kApproach), rejoin, originalExit};
+  const auto shift = [](WorldPoint p) { return offset(p, 5, kApproach + 76 - 90); };
+  const WorldPoint parallel[] = {shift(onExit), shift(originalExit), shift(originalEnd)};
+  const WorldPoint parallelBefore[] = {offset(kRider, 5, kApproach), shift(kJunction),
+                                       shift(originalExit), shift(originalEnd)};
+  assert(!keeps(*turn, farRejoin));
+  assert(!keeps(*turn, farRejoinPast));
+  assert(!keeps(*turn, cutCorner));
+  assert(!keeps(*turn, parallel));
+  assert(!keeps(*turn, parallelBefore));
+
+  // The replacement produces its own later left-turn frame instead.
+  const auto left = map_camera::upcomingCameraTurn(
+      5, [&](size_t i) { return replacement[i]; }, kApproach, 35);
+  assert(left && near(left->corner, newJunction) &&
+         std::fabs(left->exitDegrees - 147.0) < 1e-6);
+  assert(!map_camera::upcomingCameraTurn(
+      5, [&](size_t i) { return replacement[i]; }, kApproach, 25));
+}
+
+} // namespace
+
 int main() {
   using namespace map_camera;
   using map_projection::Mode;
@@ -37,11 +201,15 @@ int main() {
   const WorldPoint shortExitLeg[] = {{0, -18}, {0, 10}, {9.6, 10}, {122, 11.3}};
   const auto multiSegmentTurn = upcomingCameraTurn(
       4, [&](size_t i) { return shortExitLeg[i]; }, 0, 20);
-  assert(multiSegmentTurn && multiSegmentTurn->exitEnd.x == 122);
+  assert(multiSegmentTurn && multiSegmentTurn->exitPathCount == 2 &&
+         multiSegmentTurn->exitPath[0].x == 9.6 &&
+         std::fabs(multiSegmentTurn->exitPath[1].x - 30.0) < 0.01);
   const WorldPoint passedFirstVertex[] = {{13, 10.05}, {122, 11.3}};
   assert(routeWindowKeepsTurnExit(*multiSegmentTurn, 2,
       [&](size_t i) { return passedFirstVertex[i]; }, 1.0));
   using Decision = TurnPublication;
+  testSharpContinuation();
+  testOrchardReroute();
   assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500) == Decision::Wait);
   assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500) == Decision::Wait);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900) == Decision::Publish);

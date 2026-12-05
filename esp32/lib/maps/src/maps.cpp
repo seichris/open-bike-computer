@@ -5491,9 +5491,11 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
         turn.corner = {
             request.context.measuredGpsWorld.x + turn.corner.x * worldUnitsPerMeter,
             request.context.measuredGpsWorld.y + turn.corner.y * worldUnitsPerMeter};
-        turn.exitEnd = {
-            request.context.measuredGpsWorld.x + turn.exitEnd.x * worldUnitsPerMeter,
-            request.context.measuredGpsWorld.y + turn.exitEnd.y * worldUnitsPerMeter};
+        for (size_t i = 0; i < turn.exitPathCount; ++i) {
+          auto &point = turn.exitPath[i];
+          point = {request.context.measuredGpsWorld.x + point.x * worldUnitsPerMeter,
+                   request.context.measuredGpsWorld.y + point.y * worldUnitsPerMeter};
+        }
         const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
         const double exitLead = (leadMeters - turn.distanceToCorner) * worldUnitsPerMeter;
         request.center = {turn.corner.x + std::sin(exit) * exitLead,

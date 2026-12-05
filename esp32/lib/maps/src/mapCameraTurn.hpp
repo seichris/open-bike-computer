@@ -1,16 +1,23 @@
 #pragma once
 
 #include "mapCamera.hpp"
+#include <algorithm>
+#include <array>
 #include <optional>
 
 // The caller supplies points in a common local east/north plane, in metres.
 namespace map_camera {
 
+constexpr size_t kExitPathPoints = 5;
+
 struct CameraTurn {
   double approachDegrees = 0.0;
   double exitDegrees = 0.0;
   map_transform::WorldPoint corner{};
-  map_transform::WorldPoint exitEnd{};
+  // Exit vertices after the corner, clipped to a bounded prefix whose legs
+  // stay near exitDegrees.
+  std::array<map_transform::WorldPoint, kExitPathPoints> exitPath{};
+  size_t exitPathCount = 0;
   double distanceToCorner = 0.0;
 };
 
@@ -24,6 +31,19 @@ inline double courseDifference(double first, double second) {
 }
 
 constexpr double kExitGeometryToleranceMeters = 2.0;
+constexpr double kExitPrefixMeters = 30.0;
+constexpr double kExitBendDegrees = 15.0;
+
+inline double segmentDistance(map_transform::WorldPoint p,
+                              map_transform::WorldPoint a,
+                              map_transform::WorldPoint b, double *fraction = nullptr) {
+  const double dx = b.x - a.x, dy = b.y - a.y;
+  const double lengthSq = dx * dx + dy * dy;
+  const double t = lengthSq <= 0.0 ? 0.0 : std::min(1.0, std::max(0.0,
+      ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq));
+  if (fraction) *fraction = t;
+  return std::hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
 
 template <typename PointAt>
 std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
@@ -67,32 +87,51 @@ std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
     const auto end = pointAt(i);
     const double dx = end.x - corner.x, dy = end.y - corner.y;
     const double length = std::hypot(dx, dy);
-    if (length < kMinimumLegMeters)
+    if (length < 0.1)
       continue;
     const double exit = courseDegrees(dx, dy);
     const double angle = courseDifference(exit, approachDegrees);
-    if (angle >= 25.0) {
-      if (angle > 135.0) return std::nullopt;
-      // Short vertices in a straight exit can disappear from the live window
-      // while the frame is rendering. Anchor to the end of the straight run
-      // through the first 30 metres, allowing small digitization offsets.
-      constexpr double kExitPrefixMeters = 30.0;
-      const double east = dx / length;
-      const double north = dy / length;
-      auto exitEnd = end;
-      for (size_t j = i + 1; j < count &&
-           std::hypot(exitEnd.x - corner.x, exitEnd.y - corner.y) < kExitPrefixMeters; ++j) {
-        const auto next = pointAt(j);
-        const double legX = next.x - exitEnd.x;
-        const double legY = next.y - exitEnd.y;
-        if (std::hypot(legX, legY) < 0.1) continue;
-        const double cross = (next.x - corner.x) * north - (next.y - corner.y) * east;
-        if (std::fabs(cross) > kExitGeometryToleranceMeters ||
-            courseDifference(courseDegrees(legX, legY), exit) > 8.0)
-          break;
-        exitEnd = next;
+    if (length < kMinimumLegMeters) {
+      // A short leg that continues the approach, such as a stop-line split,
+      // moves the corner forward. A short turning chamfer stays part of the
+      // chord to the next vertex.
+      if (angle < kApproachToleranceDegrees) {
+        remaining += length;
+        corner = end;
       }
-      return CameraTurn{approachDegrees, exit, corner, exitEnd, remaining};
+      continue;
+    }
+    if (angle >= kApproachToleranceDegrees) {
+      if (angle > 135.0) return std::nullopt;
+      // Keep a short exit polyline so a refreshed window that has already
+      // dropped early exit vertices can still be matched in order.
+      CameraTurn turn{approachDegrees, exit, corner, {}, 0, remaining};
+      auto last = corner;
+      double travelled = 0.0;
+      const auto append = [&](map_transform::WorldPoint next) {
+        const double leg = std::hypot(next.x - last.x, next.y - last.y);
+        if (travelled + leg >= kExitPrefixMeters) {
+          const double keep = (kExitPrefixMeters - travelled) / leg;
+          next = {last.x + (next.x - last.x) * keep, last.y + (next.y - last.y) * keep};
+          turn.exitPath[turn.exitPathCount++] = next;
+          return false;
+        }
+        turn.exitPath[turn.exitPathCount++] = next;
+        travelled += leg;
+        last = next;
+        return turn.exitPathCount < kExitPathPoints;
+      };
+      if (append(end)) {
+        for (size_t j = i + 1; j < count; ++j) {
+          const auto next = pointAt(j);
+          const double legX = next.x - last.x, legY = next.y - last.y;
+          if (std::hypot(legX, legY) < 0.1) continue;
+          if (courseDifference(courseDegrees(legX, legY), exit) > kExitBendDegrees ||
+              !append(next))
+            break;
+        }
+      }
+      return turn;
     }
     remaining += length;
     corner = end;
@@ -100,31 +139,106 @@ std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
   return std::nullopt;
 }
 
-// The live route window can start partway along the exit leg after the turn.
-// Match its original endpoint and directed line, allowing the clipped start.
+// A refreshed route window keeps the turn only when it reaches the saved
+// corner from the approach side and then follows the saved exit polyline in
+// order. The window may start partway along the exit after the turn, and may
+// leave the saved polyline only after covering all of it. Rejoining the exit
+// farther ahead, cutting the corner, or running parallel fails closed.
 template <typename PointAt>
 bool routeWindowKeepsTurnExit(const CameraTurn &turn, size_t count,
                               PointAt pointAt, double metersPerWorldUnit) {
-  const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
-  const double east = std::sin(exit);
-  const double north = std::cos(exit);
-  for (size_t i = 1; i < count; ++i) {
-    const auto end = pointAt(i);
-    if (std::hypot(end.x - turn.exitEnd.x, end.y - turn.exitEnd.y) *
-            metersPerWorldUnit > kExitGeometryToleranceMeters)
-      continue;
-    const auto start = pointAt(i - 1);
-    const double dx = (start.x - turn.corner.x) * metersPerWorldUnit;
-    const double dy = (start.y - turn.corner.y) * metersPerWorldUnit;
-    const double legX = (end.x - start.x) * metersPerWorldUnit;
-    const double legY = (end.y - start.y) * metersPerWorldUnit;
-    if (dx * east + dy * north >= -kExitGeometryToleranceMeters &&
-        std::fabs(dx * north - dy * east) <= kExitGeometryToleranceMeters &&
-        std::hypot(legX, legY) >= 1.0 &&
-        courseDifference(courseDegrees(legX, legY), turn.exitDegrees) <= 15.0)
-      return true;
+  constexpr double tolerance = kExitGeometryToleranceMeters;
+  const size_t pathCount = std::min(turn.exitPathCount, kExitPathPoints);
+  if (count == 0 || pathCount == 0)
+    return false;
+  const auto local = [&](map_transform::WorldPoint point) {
+    return map_transform::WorldPoint{(point.x - turn.corner.x) * metersPerWorldUnit,
+                                     (point.y - turn.corner.y) * metersPerWorldUnit};
+  };
+  std::array<map_transform::WorldPoint, kExitPathPoints + 1> path{};
+  std::array<double, kExitPathPoints + 1> along{};
+  for (size_t k = 0; k < pathCount; ++k) {
+    path[k + 1] = local(turn.exitPath[k]);
+    along[k + 1] = along[k] + std::hypot(path[k + 1].x - path[k].x,
+                                         path[k + 1].y - path[k].y);
   }
-  return false;
+  const double total = along[pathCount];
+  const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
+  const double approachEast = std::sin(approach), approachNorth = std::cos(approach);
+  const double reach = turn.distanceToCorner + 5.0;
+
+  struct Match { bool found = false; size_t segment = 0; double along = 0.0, distance = 0.0; };
+  const auto project = [&](map_transform::WorldPoint p, size_t first) {
+    Match best;
+    for (size_t j = first; j < pathCount; ++j) {
+      double fraction = 0.0;
+      const double distance = segmentDistance(p, path[j], path[j + 1], &fraction);
+      if (best.found ? distance < best.distance : distance <= tolerance) {
+        best.found = true;
+        best.segment = j;
+        best.distance = distance;
+        best.along = along[j] + fraction * (along[j + 1] - along[j]);
+      }
+    }
+    return best;
+  };
+  // Saved vertices strictly between two window positions must lie on the
+  // window leg joining them, so the window cannot skip part of the exit.
+  const auto covers = [&](map_transform::WorldPoint from, map_transform::WorldPoint to,
+                          double low, double high) {
+    for (size_t k = 0; k <= pathCount; ++k) {
+      if (along[k] > low + 1e-6 && along[k] < high - 1e-6 &&
+          segmentDistance(path[k], from, to) > tolerance)
+        return false;
+    }
+    return true;
+  };
+
+  bool onExit = false;
+  size_t segment = 0;
+  double reached = 0.0, start = 0.0;
+  map_transform::WorldPoint previous{};
+  for (size_t i = 0; i < count; ++i) {
+    const auto p = local(pointAt(i));
+    const auto match = project(p, segment);
+    if (!onExit) {
+      const double alongApproach = p.x * approachEast + p.y * approachNorth;
+      const double approachDistance = alongApproach >= 0.0
+          ? std::hypot(p.x, p.y)
+          : std::fabs(p.x * approachNorth - p.y * approachEast);
+      if (match.found && match.distance < approachDistance) {
+        if (i > 0 && !covers(previous, p, -1.0, match.along))
+          return false;
+        onExit = true;
+        segment = match.segment;
+        reached = match.along;
+        start = i == 0 ? match.along : 0.0;
+      } else if (i > 0 && covers(previous, p, -1.0, total + 1.0)) {
+        // One window leg runs from the approach through the corner and the
+        // whole saved exit.
+        onExit = true;
+        reached = total;
+        break;
+      } else if (std::hypot(p.x, p.y) > reach || alongApproach > tolerance) {
+        return false;
+      }
+      previous = p;
+      continue;
+    }
+    if (match.found && match.along >= reached - 1.0) {
+      if (!covers(previous, p, reached, match.along))
+        return false;
+      segment = match.segment;
+      reached = std::max(reached, match.along);
+      previous = p;
+      continue;
+    }
+    if (!covers(previous, p, reached, total + 1.0))
+      return false;
+    reached = total;
+    break;
+  }
+  return onExit && reached >= start + 1.0;
 }
 
 enum class TurnPublication {
@@ -160,14 +274,21 @@ inline TurnPublication turnPublication(
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
   const double alongExit = dx * std::sin(exit) + dy * std::cos(exit);
   const double crossExit = dx * std::cos(exit) - dy * std::sin(exit);
+  const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
+  const double alongApproach = dx * std::sin(approach) + dy * std::cos(approach);
+  // Past a turn sharper than 90 degrees, a rider still on the approach also
+  // projects forward onto the exit. Require the measured position to be
+  // nearer the exit than the approach leg behind the corner.
+  const double approachDistance = alongApproach >= 0.0
+      ? std::hypot(dx, dy)
+      : std::fabs(dx * std::cos(approach) - dy * std::sin(approach));
   if (alongExit >= 1.0 && std::fabs(crossExit) <= 12.0 &&
+      std::fabs(crossExit) < approachDistance &&
       courseDifference(course, turn.exitDegrees) <= 25.0 &&
       courseDifference(course, turn.exitDegrees) <
           courseDifference(course, turn.approachDegrees))
     return TurnPublication::Publish;
 
-  const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
-  const double alongApproach = dx * std::sin(approach) + dy * std::cos(approach);
   return alongApproach >= 10.0
       ? TurnPublication::MissedTurn : TurnPublication::Wait;
 }
