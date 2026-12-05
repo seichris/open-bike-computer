@@ -32,6 +32,8 @@
 #include "mapNearbyStorage.hpp"
 #include "mapNearbyLayout.hpp"
 #include "mapNearbyViewport.hpp"
+
+struct RouteSnapshot;
 #include "mapBuildingRenderer.hpp"
 #include "mapCamera.hpp"
 #include "mapCameraTurn.hpp"
@@ -593,6 +595,8 @@ private:
                                    bool guidanceScreenActive,
                                    RenderRequest &request);
   bool submitRenderRequest(const RenderRequest &request);
+  bool cameraTurnMatchesRoute(const map_camera::CameraTurn &turn,
+                              uint32_t turnRevision, const RouteSnapshot &route);
   void cancelActiveRenderWork(bool discardPending = false);
   bool takeWorkerRequest(RenderRequest &request);
   void discardReadyRenderResult();
@@ -632,6 +636,8 @@ private:
   TaskHandle_t renderWorkerTaskHandle = nullptr;
   map_render_job::LatestWins renderJobs;
   RenderRequest latestRenderRequest{};
+  // Captured with renderJobs.active() under renderStateMutex.
+  std::optional<map_camera::CameraTurn> activeCameraTurn_;
   RenderResult readyRenderResult{};
   bool latestRenderRequestValid = false;
   uint32_t lastTakenRenderSequence = 0;

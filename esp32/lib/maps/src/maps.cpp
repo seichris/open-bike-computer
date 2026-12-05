@@ -5534,12 +5534,53 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   return true;
 }
 
+bool Maps::cameraTurnMatchesRoute(const map_camera::CameraTurn &turn,
+                                  uint32_t turnRevision, const RouteSnapshot &route) {
+  if (route.revision == turnRevision)
+    return true;
+  const double scale = std::max(
+      0.2, std::cos(gps.gpsData.latitude * map_presentation::kPi / 180.0));
+  return map_camera::routeWindowKeepsTurnExit(
+      turn, route.count, [&](size_t index) {
+        const auto &point = route.points[index];
+        return map_transform::WorldPoint{lon2x(point.lon / 1e6), lat2y(point.lat / 1e6)};
+      }, scale);
+}
+
 bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
   if (renderStateMutex == nullptr || renderWorkerTaskHandle == nullptr)
     return false;
   RenderRequest request = immutableRequest;
   if (xSemaphoreTake(renderStateMutex, 0) != pdTRUE)
     return false;
+  // Give an already planned turn a chance to start after the active job
+  // yields. A late ordinary request can otherwise overwrite the turn as the
+  // rider crosses the corner. Expired turns and new map semantics still win.
+  constexpr uint32_t kTurnQueueLimitMs = 1500;
+  if (!request.cameraTurn && latestRenderRequestValid &&
+      latestRenderRequest.cameraTurn &&
+      latestRenderRequest.version.sequence > lastTakenRenderSequence &&
+      map_render_job::Version::sameFrame(latestRenderRequest.version, request.version) &&
+      request.requestedAtMs - latestRenderRequest.requestedAtMs < kTurnQueueLimitMs &&
+      cameraTurnMatchesRoute(*latestRenderRequest.cameraTurn,
+          latestRenderRequest.version.routeRevision, routeOverlay.snapshot())) {
+    xSemaphoreGive(renderStateMutex);
+    return true;
+  }
+  [[maybe_unused]] map_render_job::Version replacedTurn{};
+  if (request.cameraTurn && renderJobs.state() == map_render_job::State::Rendering &&
+      activeCameraTurn_ && request.version.routeRevision != renderJobs.active().routeRevision) {
+    const auto route = routeOverlay.snapshot();
+    if (route.revision == request.version.routeRevision &&
+        !cameraTurnMatchesRoute(*activeCameraTurn_, renderJobs.active().routeRevision, route)) {
+      // A geometry refresh that keeps the old exit still allows its render
+      // to finish. A real reroute frees the worker at its next checkpoint.
+      replacedTurn = renderJobs.active();
+      renderJobs.requestCancellation();
+      gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
+      activeCameraTurn_.reset();
+    }
+  }
   request.version = renderJobs.submit(request.version);
 #if FIRMWARE_DIAGNOSTICS
   renderer_diagnostics::noteJobForWindow(
@@ -5565,6 +5606,15 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
   xSemaphoreGive(renderStateMutex);
   if (worker != nullptr)
     xTaskNotifyGive(worker);
+#if FIRMWARE_DIAGNOSTICS
+  if (replacedTurn.sequence != 0) {
+    Serial.printf("CAMQUEUE window=%lu t=%lu retired=%lu replacement=%lu "
+                  "reason=route-replaced\n",
+                  (unsigned long)request.version.diagnosticsWindowId,
+                  (unsigned long)request.requestedAtMs, (unsigned long)replacedTurn.sequence,
+                  (unsigned long)request.version.sequence);
+  }
+#endif
   MAPIO_LOG("MAPIO: render-submit seq=%lu route=%lu nav=%lu style=%lu "
             "map=%lu projection=%lu center=(%.1f,%.1f) rotation=%.3f\n",
             (unsigned long)request.version.sequence,
@@ -5608,6 +5658,7 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
       request.cancellationGeneration =
           gMapRenderCancellationGeneration.load(std::memory_order_acquire);
       lastTakenRenderSequence = request.version.sequence;
+      activeCameraTurn_ = request.cameraTurn;
 #if FIRMWARE_DIAGNOSTICS
       renderer_diagnostics::noteJobForWindow(
           request.version.diagnosticsWindowId,
@@ -6258,11 +6309,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     const auto readyAge = static_cast<int32_t>(nowMs - readyRenderResult.readyAtMs);
     const auto route = routeOverlay.snapshot();
     turnRouteRefreshed = route.revision != readyRenderResult.version.routeRevision;
-    const bool sameExit = !turnRouteRefreshed || map_camera::routeWindowKeepsTurnExit(
-        turn, route.count, [&](size_t index) {
-          const auto &point = route.points[index];
-          return map_transform::WorldPoint{lon2x(point.lon / 1e6), lat2y(point.lat / 1e6)};
-        }, scale);
+    const bool sameExit = cameraTurnMatchesRoute(
+        turn, readyRenderResult.version.routeRevision, route);
     const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
     const auto decision = usable ? map_camera::turnPublication(
         turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
@@ -6279,8 +6327,14 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #endif
       renderJobs.rejectReadyAsStale();
       discardReadyRenderResult();
-      if (latestRenderRequestValid && latestRenderRequest.cameraTurn)
-        latestRenderRequestValid = false;
+      if (latestRenderRequestValid && latestRenderRequest.cameraTurn) {
+        const bool hasReplacement = decision == map_camera::TurnPublication::RouteChanged &&
+            latestRenderRequest.version.sequence > version.sequence &&
+            cameraTurnMatchesRoute(*latestRenderRequest.cameraTurn,
+                latestRenderRequest.version.routeRevision, route);
+        if (!hasReplacement)
+          latestRenderRequestValid = false;
+      }
       isPosMoved = true;
       redrawMap = true;
       const TaskHandle_t worker = renderWorkerTaskHandle;
