@@ -13,20 +13,40 @@ constexpr uint32_t kMaximumLagMs = 500;
 constexpr double kPositionTolerancePixels = 1.0;
 constexpr double kBearingToleranceDegrees = 0.5;
 
+inline double predictionFreshness(double speed, uint32_t fixAgeMs) {
+  constexpr uint32_t kFreshMs = 1100;
+  constexpr uint32_t kStaleMs = 1700;
+  if (!std::isfinite(speed) || speed < 1.0 || fixAgeMs >= kStaleMs)
+    return 0.0;
+  return fixAgeMs <= kFreshMs ? 1.0 :
+      static_cast<double>(kStaleMs - fixAgeMs) / (kStaleMs - kFreshMs);
+}
+
 // Lead the render origin along the measured course. The live pose and bearing
 // still own presentation, including at intersections.
 inline double predictiveLeadMeters(double speed, uint32_t fixAgeMs,
                                    uint32_t drawMs, double pixelsPerMeter) {
-  constexpr uint32_t kFreshMs = 1100;
-  constexpr uint32_t kStaleMs = 1700;
-  if (!std::isfinite(speed) || speed < 1.0 ||
-      !std::isfinite(pixelsPerMeter) || pixelsPerMeter <= 0 ||
-      fixAgeMs >= kStaleMs)
+  const double freshness = predictionFreshness(speed, fixAgeMs);
+  if (freshness == 0.0 || !std::isfinite(pixelsPerMeter) || pixelsPerMeter <= 0)
     return 0.0;
-  const double freshness = fixAgeMs <= kFreshMs ? 1.0 :
-      static_cast<double>(kStaleMs - fixAgeMs) / (kStaleMs - kFreshMs);
   const double horizon = std::min<uint32_t>(drawMs, 3200U) / 1000.0;
   return freshness * std::min({speed * horizon, 25.0, 18.0 / pixelsPerMeter});
+}
+
+// A turn can need a different map block from the last approach render.
+// Reserve time for GPS cadence and worker handoff without advancing the raster
+// origin by the same amount. The heading and position still gate publication.
+inline double turnLookaheadMeters(double speed, uint32_t fixAgeMs,
+                                  uint32_t expectedRenderMs) {
+  constexpr uint32_t kHorizonLimitMs = 3200;
+  constexpr uint32_t kSchedulingMarginMs = 1700;
+  const double freshness = predictionFreshness(speed, fixAgeMs);
+  if (freshness == 0.0)
+    return 0.0;
+  const uint32_t horizonMs =
+      std::min(expectedRenderMs, kHorizonLimitMs - kSchedulingMarginMs) +
+      kSchedulingMarginMs;
+  return freshness * std::min(25.0, speed * (horizonMs / 1000.0));
 }
 
 inline uint64_t projectionSignature(const map_projection::Projection &p) {

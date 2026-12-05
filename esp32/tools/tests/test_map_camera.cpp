@@ -166,6 +166,20 @@ void testOrchardReroute() {
          std::fabs(left->exitDegrees - 147.0) < 1e-6);
   assert(!map_camera::upcomingCameraTurn(
       5, [&](size_t i) { return replacement[i]; }, kApproach, 25));
+
+  // On the zoom 2 run the replacement arrived about 20 m before the turn.
+  // The 1.4 s approach render only leads the raster by about 10 m, but the
+  // planner can now queue the left turn from this same approach fix.
+  const auto rerouteFix = offset(kRider, 13, kApproach);
+  const auto atFix = [&](size_t i) {
+    return WorldPoint{replacement[i].x - rerouteFix.x, replacement[i].y - rerouteFix.y};
+  };
+  const double rasterLead = map_camera::predictiveLeadMeters(7, 200, 1400, 1.2);
+  assert(!map_camera::upcomingCameraTurn(5, atFix, kApproach, rasterLead));
+  const double turnLookahead = map_camera::turnLookaheadMeters(7, 200, 1400);
+  const auto earlyLeft = map_camera::upcomingCameraTurn(5, atFix, kApproach, turnLookahead);
+  assert(earlyLeft && near(earlyLeft->corner, atFix(2)) && earlyLeft->distanceToCorner > rasterLead);
+  assert(publication(*earlyLeft, {0, 0}, kApproach, true) == TurnPublication::Wait);
 }
 
 } // namespace
@@ -179,6 +193,11 @@ int main() {
   assert(predictiveLeadMeters(7, 1400, 2000, 1) == 7);
   assert(predictiveLeadMeters(7, 1700, 2000, 1) == 0);
   assert(predictiveLeadMeters(0, 100, 2000, 1) == 0);
+  assert(turnLookaheadMeters(7, 100, 1400) > 20);
+  assert(turnLookaheadMeters(7, 1400, 1400) < 12);
+  assert(turnLookaheadMeters(7, 1700, 1400) == 0);
+  assert(turnLookaheadMeters(0, 100, 2000) == 0);
+  assert(turnLookaheadMeters(12, 100, 5000) == 25);
   using map_transform::WorldPoint;
   const WorldPoint route[] = {{0, -18}, {0, 10}, {0, 10}, {25, 10}};
   const auto pointAt = [&](size_t index) { return route[index]; };

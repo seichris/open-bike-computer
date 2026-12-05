@@ -5484,8 +5484,10 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
             (route.points[index].lon - rawLon) * kMetersPerMicrodegree / worldUnitsPerMeter,
             (route.points[index].lat - rawLat) * kMetersPerMicrodegree};
       };
+      const double turnLookahead = map_camera::turnLookaheadMeters(
+          speedMetersPerSecond, presentedPose.observationAgeMs, expectedLatencyMs);
       request.cameraTurn = map_camera::upcomingCameraTurn(
-          route.count, localPoint, gps.gpsData.heading, leadMeters);
+          route.count, localPoint, gps.gpsData.heading, turnLookahead);
       if (request.cameraTurn) {
         auto &turn = *request.cameraTurn;
         turn.corner = {
@@ -5497,7 +5499,8 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
                    request.context.measuredGpsWorld.y + point.y * worldUnitsPerMeter};
         }
         const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
-        const double exitLead = (leadMeters - turn.distanceToCorner) * worldUnitsPerMeter;
+        const double exitLead = std::max(0.0, leadMeters - turn.distanceToCorner) *
+                                worldUnitsPerMeter;
         request.center = {turn.corner.x + std::sin(exit) * exitLead,
                           turn.corner.y + std::cos(exit) * exitLead};
         request.rotationRad = -exit;
@@ -6102,6 +6105,15 @@ void Maps::renderWorkerLoop() {
             request.context.rendererDiagnosticsWindowId,
             request.context.tuning.profile, diagnosticsSample);
 #if defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+        if (recorded) {
+          Serial.printf("CAMWORK window=%lu frame=%lu queueMs=%lu blockMs=%lu "
+                        "drawMs=%lu workMs=%lu turn=%u\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)(startMs - request.requestedAtMs),
+                        (unsigned long)result.blocksMs, (unsigned long)result.drawMs,
+                        (unsigned long)result.durationMs, request.cameraTurn ? 1U : 0U);
+        }
         const auto &surfaces = diagnosticsSample.drawStages.buildingSurfaces;
         if (recorded && surfaces.measured) {
           Serial.printf("MAPBENCH: building-surfaces window=%lu frame=%lu "
