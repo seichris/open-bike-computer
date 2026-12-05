@@ -69,7 +69,7 @@ bool visitGeometry(Reader &reader, Select select, Draw draw, Cancel cancelled) {
             !reader.read(coordinate, sizeof(coordinate)))
           return false;
         const Point current{readLeI16(coordinate), readLeI16(coordinate + 2)};
-        draw(previous, current);
+        draw(previous, current, point == 1);
         previous = current;
       }
     }

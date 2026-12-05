@@ -42,7 +42,8 @@ int main() {
     assert(line.minX == 10 && line.maxX == 20);
     return true;
   };
-  const auto draw = [&](map_street_preview::Point a, map_street_preview::Point b) {
+  const auto draw = [&](map_street_preview::Point a, map_street_preview::Point b, bool firstSegment) {
+    assert(firstSegment);
     assert(a.x == 10 && a.y == 5 && b.x == 20 && b.y == 6);
     ++drawn;
   };

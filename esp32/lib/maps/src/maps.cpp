@@ -2171,23 +2171,45 @@ bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
           return false;
         color = design ? map_design_replay::rgb565(day ? 0x82796D : 0x64747E)
                        : map_line_style::displayColor(line.type, line.color, line.width, true);
-        width = line.width >= 5 ? 3 : 2;
+        width = line.width >= 5 ? 3 : 1;
         return true;
       };
-      const auto draw = [&](map_street_preview::Point a, map_street_preview::Point b) {
-        auto start = projection.groundForWorld({double(x) + a.x, double(y) + a.y});
-        auto end = projection.groundForWorld({double(x) + b.x, double(y) + b.y});
-        if (!projection.clipSegmentToNearPlane(start, end))
-          return;
-        const auto first = projection.projectGround(start), last = projection.projectGround(end);
-        if (!first.valid || !last.valid)
-          return;
+      const auto ground = [&](map_street_preview::Point point) {
+        return projection.groundForWorld({double(x) + point.x, double(y) + point.y});
+      };
+      map_projection::GroundPoint tail{};
+      map_projection::ProjectedPoint tailPixel{};
+      const auto draw = [&](map_street_preview::Point a, map_street_preview::Point b, bool firstSegment) {
+        if (firstSegment) {
+          tail = ground(a);
+          tailPixel = projection.projectGround(tail);
+        }
+        auto start = tail;
+        auto first = tailPixel;
+        tail = ground(b);
+        tailPixel = projection.projectGround(tail);
+        auto last = tailPixel;
+        if (!first.valid || !last.valid) {
+          auto end = tail;
+          if (!projection.clipSegmentToNearPlane(start, end))
+            return;
+          first = projection.projectGround(start);
+          last = projection.projectGround(end);
+          if (!first.valid || !last.valid)
+            return;
+        }
         float x1 = first.x, y1 = first.y, x2 = last.x, y2 = last.y;
         if (!line_rasterizer::detail::clipLine(x1, y1, x2, y2, 0, 0,
                                                surface.width - 1, surface.height - 1))
           return;
-        drawLine(surface, map_transform::quantizePixel(x1), map_transform::quantizePixel(y1),
-                 map_transform::quantizePixel(x2), map_transform::quantizePixel(y2), color, width);
+        const int ix1 = map_transform::quantizePixel(x1), iy1 = map_transform::quantizePixel(y1);
+        const int ix2 = map_transform::quantizePixel(x2), iy2 = map_transform::quantizePixel(y2);
+        if (width == 1) {
+          line_rasterizer::detail::drawThinLine(surface.pixels, surface.width, surface.height,
+                                               surface.stridePixels, ix1, iy1, ix2, iy2, color);
+        } else {
+          drawLine(surface, ix1, iy1, ix2, iy2, color, width);
+        }
         ++segments;
       };
       if (!map_street_preview::visitGeometry(reader, select, draw, cancelled))
