@@ -240,7 +240,7 @@ void testSlowMissReturnsToNormalDeadline() {
   CameraTurn turn;
   turn.exitDegrees = 285;
   turn.expectedArrivalAfterRequestMs = 1478;
-  TurnApproachProgress progress;
+  TurnFrameWait progress;
   const auto check = [&](WorldPoint rider, double course, uint32_t fixMs,
                          int32_t readyAge, uint32_t requestAge) {
     return turnPublication(turn, rider, true, course, 1.5, 200, true,
@@ -269,6 +269,59 @@ void testSlowMissReturnsToNormalDeadline() {
   assert(check({0, 2.7}, 0, 3900, 1750, 3526) == Decision::Wait);
   assert(check({5, 2.7}, 0, 5000, 1750, 3526) == Decision::Wait);
   assert(check({0, 2.7}, 0, 6000, 1750, 3526) == Decision::Wait);
+}
+
+void testPreparedTurnWaitsThroughStop() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  turn.expectedArrivalAfterRequestMs = 1656;
+  const WorldPoint approach{0, -5};
+  const auto exit = offset({0, 0}, 3, turn.exitDegrees);
+  TurnFrameWait wait;
+
+  // A slow approach alone does not extend the ready-frame lifetime.
+  assert(turnPublication(turn, approach, true, 0, 0.8, 100, true, 153, 3002, &wait) ==
+         Decision::Stopped);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 153, 3002, &wait) ==
+         Decision::Wait);
+  assert(wait.retainedAtStop);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 1700, 4549, &wait) ==
+         Decision::Wait);
+  // An exit heading must still wait while the position remains on approach.
+  assert(turnPublication(turn, approach, true, 76, 2, 100, true, 2551, 5400, &wait) ==
+         Decision::Wait);
+  assert(wait.resumeAtRequestAgeMs == 5300);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 3651, 6500, &wait) ==
+         Decision::Publish);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, false, 3651, 6500, &wait) ==
+         Decision::RouteChanged);
+  assert(turnPublication(turn, exit, true, 76, 4, 1700, true, 3651, 6500, &wait) ==
+         Decision::StaleFix);
+
+  // Stopping again after resuming does not restart the moving deadline.
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 4351, 7200, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 4951, 7800, &wait) ==
+         Decision::Expired);
+
+  wait = {};
+  assert(turnPublication(turn, {5, -3}, true, 0, 0, 100, true, 0, 1800, &wait) ==
+         Decision::Stopped);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 928, 2733, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 7499, 9304, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 7500, 9305, &wait) ==
+         Decision::Expired);
+
+  // A resumed rider taking a different exit cannot display the saved turn.
+  wait = {};
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 928, 2733, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, {0, 11}, true, 0, 4, 100, true, 5000, 6805, &wait) ==
+         Decision::MissedTurn);
 }
 
 } // namespace
@@ -320,6 +373,7 @@ int main() {
   testOrchardReroute();
   testWarmTurnConfirmation();
   testSlowMissReturnsToNormalDeadline();
+  testPreparedTurnWaitsThroughStop();
   assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500, 1200) == Decision::Wait);
   assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500, 1200) == Decision::Wait);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900, 1600) == Decision::Publish);

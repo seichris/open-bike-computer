@@ -279,6 +279,12 @@ struct TurnApproachProgress {
   }
 };
 
+struct TurnFrameWait {
+  TurnApproachProgress approach;
+  std::optional<uint32_t> resumeAtRequestAgeMs;
+  bool retainedAtStop = false;
+};
+
 inline const char *turnDiscardReason(TurnPublication decision) {
   switch (decision) {
   case TurnPublication::RouteChanged: return "route-changed";
@@ -298,11 +304,41 @@ inline TurnPublication turnPublication(
     const CameraTurn &turn, map_transform::WorldPoint riderFromCorner,
     bool measuredHeading, double course, double speed, uint32_t fixAgeMs,
     bool sameRoute, int32_t readyAgeMs, uint32_t requestAgeMs,
-    TurnApproachProgress *approachProgress = nullptr, uint32_t measuredFixMs = 0) {
+    TurnFrameWait *wait = nullptr, uint32_t measuredFixMs = 0) {
   if (!sameRoute) return TurnPublication::RouteChanged;
   if (!measuredHeading) return TurnPublication::NoMeasuredHeading;
   if (fixAgeMs >= 1700U) return TurnPublication::StaleFix;
-  if (speed < 1.0) return TurnPublication::Stopped;
+  const double dx = riderFromCorner.x, dy = riderFromCorner.y;
+  const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
+  const double alongApproach = dx * std::sin(approach) + dy * std::cos(approach);
+  const double crossApproach = dx * std::cos(approach) - dy * std::sin(approach);
+  const double approachHeadingError = courseDifference(course, turn.approachDegrees);
+
+  // Keep the completed raster through a brief stop on the approach. It
+  // owns the single back buffer until confirmation or either deadline.
+  // Neither another stop nor another GPS fix can restart either deadline.
+  constexpr int32_t kStoppedReadyLimitMs = 7500;
+  constexpr uint32_t kResumedConfirmationMs = 2500;
+  if (wait && wait->retainedAtStop) {
+    if (readyAgeMs >= kStoppedReadyLimitMs ||
+        (wait->resumeAtRequestAgeMs &&
+         requestAgeMs - *wait->resumeAtRequestAgeMs >= kResumedConfirmationMs))
+      return TurnPublication::Expired;
+  }
+  if (speed < 1.0) {
+    const bool stoppedOnApproach = alongApproach >= -12.0 && alongApproach <= -0.5 &&
+        std::fabs(crossApproach) <= 4.0 && approachHeadingError <= 20.0;
+    if (!wait || !stoppedOnApproach || (speed != 0.0 && !wait->retainedAtStop))
+      return TurnPublication::Stopped;
+    if (readyAgeMs >= kStoppedReadyLimitMs)
+      return TurnPublication::Expired;
+    wait->retainedAtStop = true;
+    wait->approach = {};
+    return TurnPublication::Wait;
+  }
+  if (wait && wait->retainedAtStop && !wait->resumeAtRequestAgeMs)
+    wait->resumeAtRequestAgeMs = requestAgeMs - std::min(requestAgeMs, fixAgeMs);
+
   // Allow two 1 Hz fixes and time for the presenter to check them after the
   // expected corner arrival. The heading can change one fix before the rider
   // is far enough onto the exit to confirm. The estimate is fixed at request
@@ -310,17 +346,12 @@ inline TurnPublication turnPublication(
   constexpr uint32_t kArrivalGraceMs = 2500;
   constexpr uint32_t kStraightArrivalGraceMs = 1500;
   constexpr int32_t kReadyGraceMs = 1500;
-  if (readyAgeMs >= kReadyGraceMs &&
+  if ((!wait || !wait->retainedAtStop) && readyAgeMs >= kReadyGraceMs &&
       requestAgeMs >= turn.expectedArrivalAfterRequestMs + kArrivalGraceMs)
     return TurnPublication::Expired;
-  const double dx = riderFromCorner.x, dy = riderFromCorner.y;
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
   const double alongExit = dx * std::sin(exit) + dy * std::cos(exit);
   const double crossExit = dx * std::cos(exit) - dy * std::sin(exit);
-  const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
-  const double alongApproach = dx * std::sin(approach) + dy * std::cos(approach);
-  const double crossApproach = dx * std::cos(approach) - dy * std::sin(approach);
-  const double approachHeadingError = courseDifference(course, turn.approachDegrees);
   const double exitHeadingError = courseDifference(course, turn.exitDegrees);
   // Past a turn sharper than 90 degrees, a rider still on the approach also
   // projects forward onto the exit. Require the measured position to be
@@ -335,12 +366,12 @@ inline TurnPublication turnPublication(
 
   if (alongApproach >= 10.0)
     return TurnPublication::MissedTurn;
-  if (approachProgress) {
+  if (wait) {
     const bool onContinuation = alongApproach >= 0.5 &&
         std::fabs(crossApproach) <= 4.0 && approachHeadingError <= 12.0 &&
         exitHeadingError > 25.0;
-    approachProgress->observe(measuredFixMs, alongApproach, onContinuation);
-    if (approachProgress->continuedStraight && readyAgeMs >= kReadyGraceMs &&
+    wait->approach.observe(measuredFixMs, alongApproach, onContinuation);
+    if (wait->approach.continuedStraight && readyAgeMs >= kReadyGraceMs &&
         requestAgeMs >= turn.expectedArrivalAfterRequestMs + kStraightArrivalGraceMs)
       return TurnPublication::MissedTurn;
   }

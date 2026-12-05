@@ -6328,10 +6328,10 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     const bool sameExit = cameraTurnMatchesRoute(
         turn, readyRenderResult.version.routeRevision, route);
     const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
-    auto *approachProgress = hasPresentedPose ? &readyRenderResult.turnApproachProgress : nullptr;
+    auto *turnWait = hasPresentedPose ? &readyRenderResult.turnFrameWait : nullptr;
     const auto decision = usable ? map_camera::turnPublication(
         turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
-        fixAge, sameExit, readyAge, requestAge, approachProgress,
+        fixAge, sameExit, readyAge, requestAge, turnWait,
         presentedPose.sourceTimestampMs) : map_camera::TurnPublication::UnusableRaster;
     if (decision == map_camera::TurnPublication::Wait) {
       xSemaphoreGive(renderStateMutex);
@@ -6493,13 +6493,14 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 #if FIRMWARE_DIAGNOSTICS
   if (result.cameraTurn) {
     Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
-                  "decision=publish routeRefreshed=%u droppedQueued=%u requestAge=%lu arrivalMs=%lu\n",
+                  "decision=publish routeRefreshed=%u droppedQueued=%u requestAge=%lu arrivalMs=%lu heldAtStop=%u\n",
                   (unsigned long)result.version.diagnosticsWindowId,
                   (unsigned long)result.version.sequence, (unsigned long)nowMs,
                   (long)static_cast<int32_t>(nowMs - result.readyAtMs),
                   turnRouteRefreshed ? 1U : 0U, turnDroppedQueued ? 1U : 0U,
                   (unsigned long)(nowMs - result.requestedAtMs),
-                  (unsigned long)result.cameraTurn->expectedArrivalAfterRequestMs);
+                  (unsigned long)result.cameraTurn->expectedArrivalAfterRequestMs,
+                  result.turnFrameWait.retainedAtStop ? 1U : 0U);
   }
 #endif
   result.buildingCoverage.reset();

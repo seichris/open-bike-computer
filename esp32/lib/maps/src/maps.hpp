@@ -346,7 +346,7 @@ private:
     uint32_t requestedAtMs = 0;
     uint32_t readyAtMs = 0;
     std::optional<map_camera::CameraTurn> cameraTurn;
-    map_camera::TurnApproachProgress turnApproachProgress;
+    map_camera::TurnFrameWait turnFrameWait;
     double cameraLeadMeters = 0.0;
     uint32_t sceneGeneration = 0;
     bool sceneReused = false;
