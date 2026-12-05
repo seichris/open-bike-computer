@@ -23,15 +23,27 @@ int main() {
   const auto turn = upcomingCameraTurn(4, pointAt, 0, 20);
   assert(turn && std::fabs(turn->distanceToCorner - 10.0) < 1e-8 &&
          std::fabs(turn->exitDegrees - 90.0) < 1e-8);
+  const WorldPoint refreshed[] = {{5, 10}, {25, 10}, {25, 50}};
+  const WorldPoint diverted[] = {{5, 16}, {25, 10}, {25, 50}};
+  const WorldPoint reversed[] = {{25, 10}, {5, 10}};
+  const bool refreshedConfirms = routeWindowKeepsTurnExit(
+      *turn, 3, [&](size_t i) { return refreshed[i]; }, 1.0);
+  assert(refreshedConfirms);
+  assert(!routeWindowKeepsTurnExit(
+      *turn, 3, [&](size_t i) { return diverted[i]; }, 1.0));
+  assert(!routeWindowKeepsTurnExit(
+      *turn, 2, [&](size_t i) { return reversed[i]; }, 1.0));
+  assert(!routeWindowKeepsTurnExit(*turn, 0, pointAt, 1.0));
   using Decision = TurnPublication;
   assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500) == Decision::Wait);
   assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500) == Decision::Wait);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 900) == Decision::Publish);
-  assert(turnPublication(*turn, {0, 11}, true, 0, 7, 200, true, 600) == Decision::Discard);
-  assert(turnPublication(*turn, {0, -3}, true, 0, 0, 200, true, 600) == Decision::Discard);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900) == Decision::Discard);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900) == Decision::Discard);
-  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500) == Decision::Discard);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900) == Decision::Publish);
+  assert(turnPublication(*turn, {0, 11}, true, 0, 7, 200, true, 600) == Decision::MissedTurn);
+  assert(turnPublication(*turn, {0, -3}, true, 0, 0, 200, true, 600) == Decision::Stopped);
+  assert(turnPublication(*turn, {5, 0}, false, 90, 7, 200, true, 900) == Decision::NoMeasuredHeading);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900) == Decision::StaleFix);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900) == Decision::RouteChanged);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500) == Decision::Expired);
   for (auto mode : {Mode::Flat, Mode::BirdsEye}) {
     for (auto dimensions : {std::pair<int, int>{466, 366}, {466, 466},
                             {410, 402}, {410, 502}, {502, 410}}) {

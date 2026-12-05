@@ -10,6 +10,7 @@ struct CameraTurn {
   double approachDegrees = 0.0;
   double exitDegrees = 0.0;
   map_transform::WorldPoint corner{};
+  map_transform::WorldPoint exitEnd{};
   double distanceToCorner = 0.0;
 };
 
@@ -70,22 +71,70 @@ std::optional<CameraTurn> upcomingCameraTurn(size_t count, PointAt pointAt,
     const double angle = courseDifference(exit, approachDegrees);
     if (angle >= 25.0)
       return angle <= 135.0 ? std::optional<CameraTurn>(
-          CameraTurn{approachDegrees, exit, corner, remaining}) : std::nullopt;
+          CameraTurn{approachDegrees, exit, corner, end, remaining}) : std::nullopt;
     remaining += length;
     corner = end;
   }
   return std::nullopt;
 }
 
-enum class TurnPublication { Wait, Publish, Discard };
+// The live route window can start partway along the exit leg after the turn.
+// Match its original endpoint and directed line, allowing the clipped start.
+template <typename PointAt>
+bool routeWindowKeepsTurnExit(const CameraTurn &turn, size_t count,
+                              PointAt pointAt, double metersPerWorldUnit) {
+  constexpr double kGeometryToleranceMeters = 2.0;
+  const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
+  const double east = std::sin(exit);
+  const double north = std::cos(exit);
+  for (size_t i = 1; i < count; ++i) {
+    const auto end = pointAt(i);
+    if (std::hypot(end.x - turn.exitEnd.x, end.y - turn.exitEnd.y) *
+            metersPerWorldUnit > kGeometryToleranceMeters)
+      continue;
+    const auto start = pointAt(i - 1);
+    const double dx = (start.x - turn.corner.x) * metersPerWorldUnit;
+    const double dy = (start.y - turn.corner.y) * metersPerWorldUnit;
+    const double legX = (end.x - start.x) * metersPerWorldUnit;
+    const double legY = (end.y - start.y) * metersPerWorldUnit;
+    if (dx * east + dy * north >= -kGeometryToleranceMeters &&
+        std::fabs(dx * north - dy * east) <= kGeometryToleranceMeters &&
+        std::hypot(legX, legY) >= 1.0 &&
+        courseDifference(courseDegrees(legX, legY), turn.exitDegrees) <= 15.0)
+      return true;
+  }
+  return false;
+}
+
+enum class TurnPublication {
+  Wait, Publish, RouteChanged, NoMeasuredHeading, StaleFix, Stopped, Expired,
+  MissedTurn, UnusableRaster
+};
+
+inline const char *turnDiscardReason(TurnPublication decision) {
+  switch (decision) {
+  case TurnPublication::RouteChanged: return "route-changed";
+  case TurnPublication::NoMeasuredHeading: return "no-measured-heading";
+  case TurnPublication::StaleFix: return "stale-fix";
+  case TurnPublication::Stopped: return "stopped";
+  case TurnPublication::Expired: return "expired";
+  case TurnPublication::MissedTurn: return "missed-turn";
+  case TurnPublication::UnusableRaster: return "unusable-raster";
+  case TurnPublication::Wait:
+  case TurnPublication::Publish: break;
+  }
+  return "none";
+}
 
 inline TurnPublication turnPublication(
     const CameraTurn &turn, map_transform::WorldPoint riderFromCorner,
     bool measuredHeading, double course, double speed, uint32_t fixAgeMs,
     bool sameRoute, int32_t readyAgeMs) {
-  if (!sameRoute || !measuredHeading || fixAgeMs >= 1700U ||
-      speed < 1.0 || readyAgeMs >= 1500)
-    return TurnPublication::Discard;
+  if (!sameRoute) return TurnPublication::RouteChanged;
+  if (!measuredHeading) return TurnPublication::NoMeasuredHeading;
+  if (fixAgeMs >= 1700U) return TurnPublication::StaleFix;
+  if (speed < 1.0) return TurnPublication::Stopped;
+  if (readyAgeMs >= 1500) return TurnPublication::Expired;
   const double dx = riderFromCorner.x, dy = riderFromCorner.y;
   const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
   const double alongExit = dx * std::sin(exit) + dy * std::cos(exit);
@@ -99,7 +148,7 @@ inline TurnPublication turnPublication(
   const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
   const double alongApproach = dx * std::sin(approach) + dy * std::cos(approach);
   return alongApproach >= 10.0
-      ? TurnPublication::Discard : TurnPublication::Wait;
+      ? TurnPublication::MissedTurn : TurnPublication::Wait;
 }
 
 } // namespace map_camera

@@ -5491,6 +5491,9 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
         turn.corner = {
             request.context.measuredGpsWorld.x + turn.corner.x * worldUnitsPerMeter,
             request.context.measuredGpsWorld.y + turn.corner.y * worldUnitsPerMeter};
+        turn.exitEnd = {
+            request.context.measuredGpsWorld.x + turn.exitEnd.x * worldUnitsPerMeter,
+            request.context.measuredGpsWorld.y + turn.exitEnd.y * worldUnitsPerMeter};
         const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
         const double exitLead = (leadMeters - turn.distanceToCorner) * worldUnitsPerMeter;
         request.center = {turn.corner.x + std::sin(exit) * exitLead,
@@ -6235,6 +6238,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     MAPIO_LOG("MAPIO: render-stale rejected before publication\n");
     return false;
   }
+  [[maybe_unused]] bool turnRouteRefreshed = false;
   if (readyRenderResult.cameraTurn) {
     const auto &turn = *readyRenderResult.cameraTurn;
     const double latitude = gps.gpsData.latitude;
@@ -6248,16 +6252,22 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     const bool measuredHeading = gps.gpsData.headingValid && gps.gpsData.heading < 360 &&
         headingResolver.source() == map_presentation::HeadingResolver::Source::Measured;
     const auto readyAge = static_cast<int32_t>(nowMs - readyRenderResult.readyAtMs);
-    const auto decision = map_camera::turnPublication(
+    const auto route = routeOverlay.snapshot();
+    turnRouteRefreshed = route.revision != readyRenderResult.version.routeRevision;
+    const bool sameExit = !turnRouteRefreshed || map_camera::routeWindowKeepsTurnExit(
+        turn, route.count, [&](size_t index) {
+          const auto &point = route.points[index];
+          return map_transform::WorldPoint{lon2x(point.lon / 1e6), lat2y(point.lat / 1e6)};
+        }, scale);
+    const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
+    const auto decision = usable ? map_camera::turnPublication(
         turn, offset, measuredHeading, gps.gpsData.heading, gps.gpsData.speed / 3.6,
-        fixAge, routeOverlay.revision() == readyRenderResult.version.routeRevision &&
-                    readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback,
-        readyAge);
+        fixAge, sameExit, readyAge) : map_camera::TurnPublication::UnusableRaster;
     if (decision == map_camera::TurnPublication::Wait) {
       xSemaphoreGive(renderStateMutex);
       return false;
     }
-    if (decision == map_camera::TurnPublication::Discard) {
+    if (decision != map_camera::TurnPublication::Publish) {
       const auto version = readyRenderResult.version;
 #if FIRMWARE_DIAGNOSTICS
       renderer_diagnostics::noteJobForWindow(version.diagnosticsWindowId,
@@ -6274,9 +6284,11 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       if (worker != nullptr)
         xTaskNotifyGive(worker);
 #if FIRMWARE_DIAGNOSTICS
-      Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld decision=discard\n",
+      Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
+                    "decision=discard reason=%s routeRefreshed=%u\n",
                     (unsigned long)version.diagnosticsWindowId,
-                    (unsigned long)version.sequence, (unsigned long)nowMs, (long)readyAge);
+                    (unsigned long)version.sequence, (unsigned long)nowMs, (long)readyAge,
+                    map_camera::turnDiscardReason(decision), turnRouteRefreshed ? 1U : 0U);
 #endif
       return false;
     }
@@ -6390,10 +6402,12 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   visibleRenderResult = result;
 #if FIRMWARE_DIAGNOSTICS
   if (result.cameraTurn) {
-    Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld decision=publish\n",
+    Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
+                  "decision=publish routeRefreshed=%u\n",
                   (unsigned long)result.version.diagnosticsWindowId,
                   (unsigned long)result.version.sequence, (unsigned long)nowMs,
-                  (long)static_cast<int32_t>(nowMs - result.readyAtMs));
+                  (long)static_cast<int32_t>(nowMs - result.readyAtMs),
+                  turnRouteRefreshed ? 1U : 0U);
   }
 #endif
   result.buildingCoverage.reset();
