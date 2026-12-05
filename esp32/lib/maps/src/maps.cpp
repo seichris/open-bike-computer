@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <esp_memory_utils.h>
 #include "mapBlockFormat.hpp"
+#include "mapStreetPreview.hpp"
 #include "mapByteOrder.hpp"
 #include "mapBuildingRenderer.hpp"
 #include "mapBuildingAdmission.hpp"
@@ -2049,6 +2050,154 @@ void Maps::drawLine(lv_obj_t *canvas, int16_t x1, int16_t y1, int16_t x2,
   drawLine(rgb565SurfaceForCanvas(canvas), x1, y1, x2, y2, color, width);
 }
 
+String Maps::mapBlockBasePath(Point32 offset) const {
+  const int32_t blockX = (offset.x >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
+  const int32_t blockY = (offset.y >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
+  const int32_t folderX = offset.x >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
+  const int32_t folderY = offset.y >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
+  char folder[12];
+  snprintf(folder, sizeof(folder), "%+04d%+04d", int(folderX), int(folderY));
+  return vectorMapFolder + folder + "/" + blockX + "_" + blockY;
+}
+
+namespace {
+class StreetPrefixReader {
+public:
+  static constexpr size_t kBufferBytes = 32 * 1024;
+
+  StreetPrefixReader(int file, size_t size, uint8_t *buffer)
+      : file_(file), remaining_(size), buffer_(buffer) {}
+
+  bool read(uint8_t *output, size_t size) {
+    if (size > remaining_)
+      return false;
+    while (size != 0) {
+      if (next_ == end_) {
+        if (shouldCancelMapRenderWork())
+          return false;
+        const ssize_t received = ::read(file_, buffer_, std::min(remaining_, kBufferBytes));
+        if (received <= 0)
+          return false;
+        next_ = 0;
+        end_ = static_cast<size_t>(received);
+      }
+      const size_t count = std::min(size, end_ - next_);
+      memcpy(output, buffer_ + next_, count);
+      output += count;
+      next_ += count;
+      size -= count;
+      remaining_ -= count;
+    }
+    return true;
+  }
+
+  bool skip(size_t size) {
+    if (size > remaining_)
+      return false;
+    const size_t available = end_ - next_;
+    if (size <= available) {
+      next_ += size;
+    } else {
+      if (::lseek(file_, static_cast<off_t>(size - available), SEEK_CUR) < 0)
+        return false;
+      next_ = end_ = 0;
+    }
+    remaining_ -= size;
+    return true;
+  }
+
+private:
+  int file_;
+  size_t remaining_;
+  uint8_t *buffer_;
+  size_t next_ = 0;
+  size_t end_ = 0;
+};
+} // namespace
+
+bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
+                             map_surface::Rgb565Surface surface) {
+  if (!mapFilesAvailable() || !surface.valid())
+    return false;
+  const uint32_t started = millis();
+  // A slow or unavailable preview must yield to the regular map pipeline.
+  const auto cancelled = [started] {
+    return millis() - started >= 1750U || shouldCancelMapRenderWork();
+  };
+  const bool design = renderer_tuning::isDesignReplay(request.context.tuning.profile);
+  const bool day = request.context.tuning.profile == renderer_tuning::Profile::DesignDay;
+  surface.clear(design ? map_design_replay::rgb565(day ? 0xDCD5C6 : 0x080D14)
+                       : kMapBackgroundColor);
+  std::unique_ptr<uint8_t, decltype(&free)> bytes(
+      static_cast<uint8_t *>(heap_caps_malloc(StreetPrefixReader::kBufferBytes,
+                                             MALLOC_CAP_SPIRAM)), &free);
+  if (!bytes)
+    return false;
+
+  BBox bounds = result.viewport.bbox;
+  const auto &projection = result.projection;
+  constexpr int32_t step = 1 << MAPBLOCK_SIZE_BITS;
+  uint32_t segments = 0;
+  unsigned blocks = 0;
+  for (int64_t y = bounds.min.y & ~MAPBLOCK_MASK; y <= bounds.max.y; y += step) {
+    for (int64_t x = bounds.min.x & ~MAPBLOCK_MASK; x <= bounds.max.x; x += step) {
+      if (++blocks > MAPBLOCKS_MAX || cancelled())
+        return false;
+      const Point32 origin(static_cast<int32_t>(x), static_cast<int32_t>(y));
+      const String path = mapBlockBasePath(origin) + ".fmb";
+      const int fd = ::open(path.c_str(), O_RDONLY);
+      if (fd < 0) {
+        if (errno == ENOENT)
+          continue;
+        return false;
+      }
+      struct CloseFile {
+        int fd;
+        ~CloseFile() { ::close(fd); }
+      } closeFile{fd};
+      struct stat info;
+      if (fstat(fd, &info) != 0 || info.st_size < 8 ||
+          info.st_size > static_cast<off_t>(map_block_format::kMaximumBlockBytes))
+        return false;
+      StreetPrefixReader reader(fd, static_cast<size_t>(info.st_size), bytes.get());
+      const BBox local = bounds - origin;
+      uint16_t color = 0;
+      uint8_t width = 0;
+      const auto select = [&](const map_street_preview::Line &line) {
+        const BBox box(Point32(line.minX, line.minY), Point32(line.maxX, line.maxY));
+        if (request.zoom > line.maxZoom || !box.intersects(local) ||
+            !map_line_style::isStreet(line.type, line.color, line.width) ||
+            !isLineVisible(line.type, line.color, line.width, request.context.style))
+          return false;
+        color = design ? map_design_replay::rgb565(day ? 0x82796D : 0x64747E)
+                       : map_line_style::displayColor(line.type, line.color, line.width, true);
+        width = line.width >= 5 ? 3 : 2;
+        return true;
+      };
+      const auto draw = [&](map_street_preview::Point a, map_street_preview::Point b) {
+        auto start = projection.groundForWorld({double(x) + a.x, double(y) + a.y});
+        auto end = projection.groundForWorld({double(x) + b.x, double(y) + b.y});
+        if (!projection.clipSegmentToNearPlane(start, end))
+          return;
+        const auto first = projection.projectGround(start), last = projection.projectGround(end);
+        if (!first.valid || !last.valid)
+          return;
+        float x1 = first.x, y1 = first.y, x2 = last.x, y2 = last.y;
+        if (!line_rasterizer::detail::clipLine(x1, y1, x2, y2, 0, 0,
+                                               surface.width - 1, surface.height - 1))
+          return;
+        drawLine(surface, map_transform::quantizePixel(x1), map_transform::quantizePixel(y1),
+                 map_transform::quantizePixel(x2), map_transform::quantizePixel(y2), color, width);
+        ++segments;
+      };
+      if (!map_street_preview::visitGeometry(reader, select, draw, cancelled))
+        return false;
+    }
+  }
+  result.previewSegments = segments;
+  return segments != 0 && !cancelled();
+}
+
 /**
  * @brief Get bounding objects in memory block
  *
@@ -2125,15 +2274,7 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
     ESP_LOGI(TAG, "getMapBlocks loading missing: offset(%d, %d)", req.x, req.y);
 
     // Block is not in memory => load from disk
-    int32_t blockX = (req.x >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
-    int32_t blockY = (req.y >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
-    int32_t folderNameX = req.x >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
-    int32_t folderNameY = req.y >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
-
-    char folderName[12];
-    snprintf(folderName, 12, "%+04d%+04d", (int)folderNameX, (int)folderNameY);
-    String fileName =
-        vectorMapFolder + folderName + "/" + blockX + "_" + blockY;
+    const String fileName = mapBlockBasePath(req);
 
     log_i("Attempting to load map file: %s", fileName.c_str());
 
@@ -5484,6 +5625,8 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     const double course = leadHeading * map_presentation::kPi / 180.0;
     if (request.context.tuning.profile == renderer_tuning::Profile::DesignNightTurns &&
         !recoveringExit && guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
+        visibleRenderResult.detail != RenderDetail::TryStreetPreview &&
+        renderResultStillCurrent(visibleRenderResult) &&
         leadMeters > 0.0) {
       const auto route = routeOverlay.snapshot();
       constexpr double kMetersPerMicrodegree =
@@ -5547,6 +5690,13 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   request.version.projectionEpoch = projectionEpoch;
   request.version.diagnosticsWindowId =
       request.context.rendererDiagnosticsWindowId;
+  if (map_profile_protocol::STABLE_CAMERA_ENABLED && !board::display::monochrome &&
+      mapVisible && !request.cameraTurn &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      cachedBlockCount.load(std::memory_order_acquire) == 0 &&
+      (!publishedMapFrame || !renderResultStillCurrent(visibleRenderResult))) {
+    request.detail = RenderDetail::TryStreetPreview;
+  }
   return true;
 }
 
@@ -5569,6 +5719,15 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
   RenderRequest request = immutableRequest;
   if (xSemaphoreTake(renderStateMutex, 0) != pdTRUE)
     return false;
+  // The upgrade follows its accepted preview with the exact same projection.
+  // New map semantics still invalidate it via the existing render epochs.
+  if (latestRenderRequestValid &&
+      latestRenderRequest.detail == RenderDetail::UpgradeStreetPreview &&
+      latestRenderRequest.version.sequence > lastTakenRenderSequence &&
+      map_render_job::Version::sameFrame(latestRenderRequest.version, request.version)) {
+    xSemaphoreGive(renderStateMutex);
+    return true;
+  }
   // Give an already planned turn a chance to start after the active job
   // yields. A late ordinary request can otherwise overwrite the turn as the
   // rider crosses the corner. Expired turns and new map semantics still win.
@@ -5982,6 +6141,7 @@ void Maps::renderWorkerLoop() {
       result.cancellationGeneration = request.cancellationGeneration;
       result.tuningProfile = request.context.tuning.profile;
       result.requestedAtMs = request.requestedAtMs;
+      result.detail = request.detail;
       result.cameraTurn = request.cameraTurn;
       result.cameraLeadMeters = request.cameraLeadMeters;
       result.effectiveRotationMode = request.context.effectiveRotationMode;
@@ -6032,42 +6192,56 @@ void Maps::renderWorkerLoop() {
             runtime_watchdog_diagnostics::Role::MapRender,
             runtime_watchdog_diagnostics::Phase::MapBlockPlanning,
             request.version.sequence);
-        const uint32_t blocksStartMs = millis();
-        const bool blocksLoaded = prepareMapScene(request, result);
-        result.blocksMs = millis() - blocksStartMs;
-        result.mapFound = isMapFound.load(std::memory_order_acquire);
-        if (blocksLoaded && !shouldCancelMapRenderWork()) {
-          const size_t requiredBytes = request.renderStridePixels *
-                                       request.renderHeight * sizeof(uint16_t);
-          if (bufMapTemp != nullptr && requiredBytes <= bufMapTempSize) {
-            runtime_watchdog_diagnostics::notePhase(
-                runtime_watchdog_diagnostics::Role::MapRender,
-                runtime_watchdog_diagnostics::Phase::MapRaster,
-                request.version.sequence);
-            map_surface::Rgb565Surface target{
-                static_cast<uint16_t *>(bufMapTemp), request.renderWidth,
-                request.renderHeight, request.renderStridePixels};
-            const uint32_t drawStartMs = millis();
-            completed = readVectorMap(
-                result.viewport, memCache, target, request.zoom,
-                request.rotationRad, result.projection, request.context, true,
-                false, &result.raster, &result.navigationTerrain,
-                &result.buildingCoverage);
-            result.drawMs = millis() - drawStartMs;
-            if (completed) {
-              if (result.mapFound) {
-                logMapMemorySnapshot("canvas-draw");
-              } else {
-                logMapMemorySnapshot("canvas-no-map");
-                logMapMemorySnapshot("canvas-draw-empty");
+        const size_t requiredBytes = request.renderStridePixels *
+                                     request.renderHeight * sizeof(uint16_t);
+        if (bufMapTemp != nullptr && requiredBytes <= bufMapTempSize) {
+          map_surface::Rgb565Surface target{static_cast<uint16_t *>(bufMapTemp),
+              request.renderWidth, request.renderHeight, request.renderStridePixels};
+          if (request.detail == RenderDetail::TryStreetPreview) {
+            const uint32_t previewStart = millis();
+            completed = drawStreetPreview(request, result, target);
+            result.mapFound = completed;
+            result.drawMs = millis() - previewStart;
+#if DEVICE_REMOTE_DEBUG
+            Serial.printf("COLDPREP window=%lu frame=%lu zoom=%u usable=%u ms=%lu segments=%lu\n",
+                          (unsigned long)request.version.diagnosticsWindowId,
+                          (unsigned long)request.version.sequence, (unsigned)request.zoom,
+                          completed ? 1U : 0U, (unsigned long)result.drawMs,
+                          (unsigned long)result.previewSegments);
+#endif
+            if (!completed)
+              result.detail = RenderDetail::Full;
+          }
+          if (!completed && !shouldCancelMapRenderWork()) {
+            const uint32_t blocksStartMs = millis();
+            const bool blocksLoaded = prepareMapScene(request, result);
+            result.blocksMs = millis() - blocksStartMs;
+            result.mapFound = isMapFound.load(std::memory_order_acquire);
+            if (blocksLoaded && !shouldCancelMapRenderWork()) {
+              runtime_watchdog_diagnostics::notePhase(
+                  runtime_watchdog_diagnostics::Role::MapRender,
+                  runtime_watchdog_diagnostics::Phase::MapRaster,
+                  request.version.sequence);
+              const uint32_t drawStartMs = millis();
+              completed = readVectorMap(
+                  result.viewport, memCache, target, request.zoom,
+                  request.rotationRad, result.projection, request.context, true,
+                  false, &result.raster, &result.navigationTerrain,
+                  &result.buildingCoverage);
+              result.drawMs = millis() - drawStartMs;
+              if (completed) {
+                if (result.mapFound) {
+                  logMapMemorySnapshot("canvas-draw");
+                } else {
+                  logMapMemorySnapshot("canvas-no-map");
+                  logMapMemorySnapshot("canvas-draw-empty");
+                }
               }
             }
-          } else {
-            ESP_LOGE(TAG,
-                     "Map render back buffer invariant failed required=%u "
-                     "capacity=%u",
-                     (unsigned)requiredBytes, (unsigned)bufMapTempSize);
           }
+        } else {
+          ESP_LOGE(TAG, "Map render back buffer invariant failed required=%u capacity=%u",
+                   (unsigned)requiredBytes, (unsigned)bufMapTempSize);
         }
       }
       catch (const std::bad_alloc &) {
@@ -6198,6 +6372,18 @@ void Maps::renderWorkerLoop() {
               (unsigned long)result.psramFree,
               (unsigned long)result.psramLargest);
           result.readyAtMs = millis();
+          if (result.detail == RenderDetail::TryStreetPreview) {
+            RenderRequest upgrade = request;
+            upgrade.detail = RenderDetail::UpgradeStreetPreview;
+            upgrade.version = renderJobs.submit(upgrade.version);
+            latestRenderRequest = upgrade;
+            latestRenderRequestValid = true;
+            gMapRenderLatestSequence.store(upgrade.version.sequence, std::memory_order_release);
+#if FIRMWARE_DIAGNOSTICS
+            renderer_diagnostics::noteJobForWindow(upgrade.version.diagnosticsWindowId,
+                                                   renderer_diagnostics::JobEvent::Requested);
+#endif
+          }
           readyRenderResult = std::move(result);
           readyRenderResultValid = true;
         } else {
@@ -6544,7 +6730,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       result.capturedHeadingDegrees,
       result.capturedHeadingValid,
   };
-  lastCompletedRenderDurationMs = std::max<uint32_t>(250U, result.durationMs);
+  if (result.detail != RenderDetail::TryStreetPreview)
+    lastCompletedRenderDurationMs = std::max<uint32_t>(250U, result.durationMs);
   visibleProjection = result.projection;
   hasVisibleProjection = true;
   viewPort = result.viewport;
@@ -6994,6 +7181,31 @@ renderer_diagnostics::CameraSample Maps::captureCameraMetadata() const {
       lv_obj_has_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
   return sample;
 }
+
+#if DEVICE_REMOTE_DEBUG
+void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
+  const auto &frame = visibleRenderResult;
+  if (!publishedMapFrame || !isMainScreen ||
+      (!isMapScreenActive() && !isMapGuidanceScreenActive()) ||
+      frame.detail == RenderDetail::Full ||
+      frame.version.sequence == lastColdMapPanelSequence_)
+    return;
+  lastColdMapPanelSequence_ = frame.version.sequence;
+  Serial.printf("COLDMAP window=%lu frame=%lu stage=%s zoom=%u t=%lu req=%lu "
+                "blockMs=%lu drawMs=%lu segments=%lu buildings=%lu maskBytes=%u "
+                "cxDm=%ld cyDm=%ld bearingTenths=%ld\n",
+                (unsigned long)frame.version.diagnosticsWindowId,
+                (unsigned long)frame.version.sequence,
+                frame.detail == RenderDetail::TryStreetPreview ? "preview" : "full",
+                (unsigned)frame.viewport.zoom, (unsigned long)nowMs,
+                (unsigned long)frame.requestedAtMs, (unsigned long)frame.blocksMs,
+                (unsigned long)frame.drawMs, (unsigned long)frame.previewSegments,
+                (unsigned long)frame.raster.extrudedBuildings,
+                frame.buildingCoverage ? (unsigned)frame.buildingCoverage->byteSize() : 0U,
+                std::lround(frame.center.x * 10), std::lround(frame.center.y * 10),
+                std::lround(frame.rotationRad * 1800 / map_presentation::kPi));
+}
+#endif
 
 bool Maps::serviceRenderPipeline(uint32_t nowMs) {
   (void)recoverRenderWorkerIfNeeded();

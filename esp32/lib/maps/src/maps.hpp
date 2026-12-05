@@ -289,6 +289,8 @@ private:
     bool allocationFallback = false;
   };
 
+  enum class RenderDetail : uint8_t { Full, TryStreetPreview, UpgradeStreetPreview };
+
   struct RenderRequest {
     map_render_job::Version version{};
     uint32_t requestedAtMs = 0;
@@ -312,6 +314,7 @@ private:
     double rotationRad = 0.0;
     uint32_t cancellationGeneration = 0;
     bool birdsEye = false;
+    RenderDetail detail = RenderDetail::Full;
     // Fix provenance, filled by the family's captureRequestProvenance().
     uint32_t capturedFixSequence = 0;
     uint32_t capturedFixAtMs = 0;
@@ -345,6 +348,8 @@ private:
     renderer_tuning::Profile tuningProfile = renderer_tuning::Profile::Current;
     uint32_t requestedAtMs = 0;
     uint32_t readyAtMs = 0;
+    RenderDetail detail = RenderDetail::Full;
+    uint32_t previewSegments = 0;
     std::optional<map_camera::CameraTurn> cameraTurn;
     map_camera::TurnFrameWait turnFrameWait;
     double cameraLeadMeters = 0.0;
@@ -619,6 +624,9 @@ private:
                          double rotationDelta) const;
   void captureRequestProvenance(RenderRequest &request) const;
   bool prepareMapScene(const RenderRequest &request, RenderResult &result);
+  bool drawStreetPreview(const RenderRequest &request, RenderResult &result,
+                         map_surface::Rgb565Surface surface);
+  String mapBlockBasePath(Point32 offset) const;
   void invalidateRenderSemantics(uint32_t nowMs);
   void invalidateRenderSemanticsForScreen(uint32_t nowMs, uint8_t zoom,
                                           bool mapVisible,
@@ -677,6 +685,9 @@ private:
   uint32_t lastCompletedRenderDurationMs = 1000;
 #if FIRMWARE_DIAGNOSTICS
   uint32_t lastMovingCameraSampleMs_ = 0;
+#endif
+#if DEVICE_REMOTE_DEBUG
+  uint32_t lastColdMapPanelSequence_ = 0;
 #endif
   uint32_t navigationEpoch = 1;
   uint32_t styleEpoch = 1;
@@ -911,6 +922,9 @@ public:
   void deleteMapScrSprites();
   void createMapScrSprites();
   renderer_diagnostics::CameraSample captureCameraMetadata() const;
+#if DEVICE_REMOTE_DEBUG
+  void noteColdMapPanelFlush(uint32_t nowMs);
+#endif
   void generateRenderMap(uint8_t zoom);
   bool generateVectorMap(uint8_t zoom);
   bool prepareVectorMapForScreen(uint8_t zoom, bool guidanceScreenActive);

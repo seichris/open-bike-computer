@@ -182,6 +182,9 @@ static uint32_t wavesharePowerPairingGeneration = 0;
 // Called by the panel driver only after a frame has reached the display. This
 // keeps physical confirmation disabled until the comparison code is visible.
 void appDisplayFlushCompleted() {
+#if DEVICE_REMOTE_DEBUG
+  mapView.noteColdMapPanelFlush(millis());
+#endif
   if (isWaitingPairingComparisonVisible()) {
     bleNavServer.noteOwnershipDisplayFlushCompleted();
   }
