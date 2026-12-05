@@ -278,7 +278,7 @@ void testPreparedTurnWaitsThroughStop() {
   turn.exitDegrees = 76;
   turn.expectedArrivalAfterRequestMs = 1656;
   const WorldPoint approach{0, -5};
-  const auto exit = offset({0, 0}, 3, turn.exitDegrees);
+  const auto exit = offset({0, 0}, 5, turn.exitDegrees);
   TurnFrameWait wait;
 
   // A slow approach alone does not extend the ready-frame lifetime.
@@ -293,7 +293,14 @@ void testPreparedTurnWaitsThroughStop() {
   assert(turnPublication(turn, approach, true, 76, 2, 100, true, 2551, 5400, &wait) ==
          Decision::Wait);
   assert(wait.resumeAtRequestAgeMs == 5300);
-  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 3651, 6500, &wait) ==
+  const auto first = offset({0, 0}, 3, turn.exitDegrees);
+  assert(turnPublication(turn, first, true, 76, 4, 100, true, 3651, 6500, &wait, 3000) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 200, true, 3751, 6600, &wait, 3000) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 3751, 6600, &wait, 2999) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 4651, 7500, &wait, 4000) ==
          Decision::Publish);
   assert(turnPublication(turn, exit, true, 76, 4, 100, false, 3651, 6500, &wait) ==
          Decision::RouteChanged);
@@ -301,6 +308,7 @@ void testPreparedTurnWaitsThroughStop() {
          Decision::StaleFix);
 
   // Stopping again after resuming does not restart the moving deadline.
+  wait.exitFix.reset();
   assert(turnPublication(turn, approach, true, 0, 0, 100, true, 4351, 7200, &wait) ==
          Decision::Wait);
   assert(turnPublication(turn, exit, true, 76, 4, 100, true, 4951, 7800, &wait) ==
@@ -322,6 +330,40 @@ void testPreparedTurnWaitsThroughStop() {
          Decision::Wait);
   assert(turnPublication(turn, {0, 11}, true, 0, 4, 100, true, 5000, 6805, &wait) ==
          Decision::MissedTurn);
+}
+
+void testStoppedTurnNeedsIndependentExitEvidence() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  TurnFrameWait wait;
+  const auto readyNearDeadline = [&] {
+    wait = {};
+    assert(turnPublication(turn, {0, -5}, true, 0, 0, 100, true, 5300, 7400, &wait, 1000) ==
+           Decision::Wait);
+    assert(turnPublication(turn, {0, -4}, true, 0, 2, 100, true, 6300, 8400, &wait, 2000) ==
+           Decision::Wait);
+  };
+  const auto decide = [&](WorldPoint position, double course, uint32_t fixMs, uint32_t requestAge) {
+    return turnPublication(turn, position, true, course, 6, requestAge - fixMs - 6300, true,
+                           static_cast<int32_t>(requestAge - 2100), requestAge, &wait, fixMs);
+  };
+
+  readyNearDeadline();
+  const auto first = offset({0, 0}, 3, 76);
+  assert(decide(first, 76, 3000, 9400) == Decision::Wait);
+  // The late first fix opens only enough time for an independent observation.
+  assert(decide(offset(first, 5, 76), 76, 4000, 10400) == Decision::Publish);
+  assert(decide(offset(first, 5, 76), 76, 4000, 10900) == Decision::UnconfirmedExit);
+
+  readyNearDeadline();
+  // Both noisy headings fit the broad exit check. The measured travel
+  // between the two fixes still follows the wrong branch.
+  const auto wrongFirst = offset(offset({0, 0}, 4, 48), 0.8, 138);
+  const auto wrongSecond = offset(offset({0, 0}, 11, 48), 1.7, 138);
+  assert(decide(wrongFirst, 57, 3000, 9400) == Decision::Wait);
+  assert(decide(wrongSecond, 53, 4000, 10400) == Decision::UnconfirmedExit);
 }
 
 } // namespace
@@ -374,6 +416,7 @@ int main() {
   testWarmTurnConfirmation();
   testSlowMissReturnsToNormalDeadline();
   testPreparedTurnWaitsThroughStop();
+  testStoppedTurnNeedsIndependentExitEvidence();
   assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500, 1200) == Decision::Wait);
   assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500, 1200) == Decision::Wait);
   assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900, 1600) == Decision::Publish);

@@ -254,7 +254,7 @@ bool routeWindowKeepsTurnExit(const CameraTurn &turn, size_t count,
 
 enum class TurnPublication {
   Wait, Publish, RouteChanged, NoMeasuredHeading, StaleFix, Stopped, Expired,
-  MissedTurn, UnusableRaster
+  MissedTurn, UnconfirmedExit, UnusableRaster
 };
 
 struct TurnApproachProgress {
@@ -280,8 +280,16 @@ struct TurnApproachProgress {
 };
 
 struct TurnFrameWait {
+  struct ExitFix {
+    uint32_t atMs;
+    uint32_t requestAgeMs;
+    double alongMeters;
+    double crossMeters;
+  };
+
   TurnApproachProgress approach;
   std::optional<uint32_t> resumeAtRequestAgeMs;
+  std::optional<ExitFix> exitFix;
   bool retainedAtStop = false;
 };
 
@@ -293,6 +301,7 @@ inline const char *turnDiscardReason(TurnPublication decision) {
   case TurnPublication::Stopped: return "stopped";
   case TurnPublication::Expired: return "expired";
   case TurnPublication::MissedTurn: return "missed-turn";
+  case TurnPublication::UnconfirmedExit: return "unconfirmed-exit";
   case TurnPublication::UnusableRaster: return "unusable-raster";
   case TurnPublication::Wait:
   case TurnPublication::Publish: break;
@@ -315,15 +324,21 @@ inline TurnPublication turnPublication(
   const double approachHeadingError = courseDifference(course, turn.approachDegrees);
 
   // Keep the completed raster through a brief stop on the approach. It
-  // owns the single back buffer until confirmation or either deadline.
-  // Neither another stop nor another GPS fix can restart either deadline.
+  // owns the single back buffer until confirmation or expiry. The first
+  // eligible exit fix can open one short window for an independent fix.
   constexpr int32_t kStoppedReadyLimitMs = 7500;
   constexpr uint32_t kResumedConfirmationMs = 2500;
+  constexpr uint32_t kExitVerificationMs = 1600;
+  const auto *firstExit = wait && wait->exitFix ? &*wait->exitFix : nullptr;
   if (wait && wait->retainedAtStop) {
-    if (readyAgeMs >= kStoppedReadyLimitMs ||
-        (wait->resumeAtRequestAgeMs &&
-         requestAgeMs - *wait->resumeAtRequestAgeMs >= kResumedConfirmationMs))
+    if (firstExit) {
+      if (speed < 1.0 || requestAgeMs - firstExit->requestAgeMs >= kExitVerificationMs)
+        return TurnPublication::UnconfirmedExit;
+    } else if (readyAgeMs >= kStoppedReadyLimitMs ||
+               (wait->resumeAtRequestAgeMs &&
+                requestAgeMs - *wait->resumeAtRequestAgeMs >= kResumedConfirmationMs)) {
       return TurnPublication::Expired;
+    }
   }
   if (speed < 1.0) {
     const bool stoppedOnApproach = alongApproach >= -12.0 && alongApproach <= -0.5 &&
@@ -359,10 +374,33 @@ inline TurnPublication turnPublication(
   const double approachDistance = alongApproach >= 0.0
       ? std::hypot(dx, dy)
       : std::fabs(crossApproach);
-  if (alongExit >= 1.0 && std::fabs(crossExit) <= 12.0 &&
+  const bool onExit = alongExit >= 1.0 && std::fabs(crossExit) <= 12.0 &&
       std::fabs(crossExit) < approachDistance &&
-      exitHeadingError <= 25.0 && exitHeadingError < approachHeadingError)
-    return TurnPublication::Publish;
+      exitHeadingError <= 25.0 && exitHeadingError < approachHeadingError;
+  if (firstExit) {
+    const uint32_t elapsed = measuredFixMs - firstExit->atMs;
+    if (elapsed != 0 && elapsed <= INT32_MAX) {
+      // Use measured displacement along the saved exit to corroborate the
+      // reported course. A nearby branch can pass the course check twice.
+      constexpr double kMinimumExitProgressMeters = 1.5;
+      constexpr double kMaxCrossToAlongRatio = 0.30; // About 17 degrees.
+      const double progress = alongExit - firstExit->alongMeters;
+      if (progress >= kMinimumExitProgressMeters) {
+        const bool followsExit =
+            std::fabs(crossExit - firstExit->crossMeters) <= progress * kMaxCrossToAlongRatio;
+        return onExit && followsExit ? TurnPublication::Publish
+                                    : TurnPublication::UnconfirmedExit;
+      }
+    }
+    return TurnPublication::Wait;
+  }
+  if (onExit) {
+    if (!wait || !wait->retainedAtStop)
+      return TurnPublication::Publish;
+    wait->exitFix = TurnFrameWait::ExitFix{
+        measuredFixMs, requestAgeMs - std::min(requestAgeMs, fixAgeMs), alongExit, crossExit};
+    return TurnPublication::Wait;
+  }
 
   if (alongApproach >= 10.0)
     return TurnPublication::MissedTurn;
