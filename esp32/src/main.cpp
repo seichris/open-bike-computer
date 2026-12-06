@@ -90,6 +90,13 @@ extern Storage storage;
 extern Battery battery;
 extern Power power;
 extern Maps mapView;
+
+#if DEVICE_REMOTE_DEBUG
+bool appMapGuidanceMarkerArea(lv_area_t &area) {
+  return isMainScreen && isMapGuidanceScreenActive() &&
+         mapView.positionMarkerArea(area);
+}
+#endif
 device_transfer::HttpTransferServer deviceTransferHttp;
 map_transfer::MapTransferHttpServer mapTransferHttp;
 firmware_update::FirmwareUpdateHttpServer firmwareUpdateHttp;
@@ -2535,6 +2542,7 @@ void loop() {
   }
   displayPowerManager.applyPendingPanelChange();
   if (displayPowerManager.takeFullRefreshRequired()) {
+    panel_video::invalidateArrowWindow();
     lv_obj_invalidate(lv_screen_active());
   }
 

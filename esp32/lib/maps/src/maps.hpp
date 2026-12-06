@@ -956,6 +956,9 @@ public:
   bool takeMapAvailabilityTransition(MapAvailabilityTransition &transition);
   bool hasPublishedMapFrame() const { return publishedMapFrame; }
   bool hasMapCanvas() const { return canvasMap != nullptr; }
+#if DEVICE_REMOTE_DEBUG
+  bool positionMarkerArea(lv_area_t &area) const;
+#endif
   void displayMap();
   void updatePositionOverlay();
   void updateSocialOverlay();

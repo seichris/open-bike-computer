@@ -69,6 +69,10 @@ bool created = false;
 uint32_t startedAt = 0;
 uint32_t offered = 0;
 std::atomic<bool> active{false};
+bool arrowWindows = false;
+uint32_t windowEpoch = 0;
+std::atomic<uint32_t> fullWrites{0}, windowWrites{0}, unchanged{0};
+std::atomic<uint32_t> panelBytes{0}, fullTransferUs{0}, windowTransferUs{0};
 std::atomic<bool> finished{false};
 std::atomic<bool> encodeFinished{false};
 std::atomic<bool> sdFailed{false};
@@ -278,6 +282,15 @@ void recordFrames(void *) {
                   static_cast<unsigned long>(peakEncodeUs),
                   static_cast<unsigned long>(peakWriteUs),
                   static_cast<unsigned long>(millis()));
+    Serial.printf("PANELWIN mode=%s full=%lu partial=%lu unchanged=%lu "
+                  "panelBytes=%lu fullTransferUs=%lu partialTransferUs=%lu\n",
+                  arrowWindows ? "arrow" : "full",
+                  static_cast<unsigned long>(fullWrites.load()),
+                  static_cast<unsigned long>(windowWrites.load()),
+                  static_cast<unsigned long>(unchanged.load()),
+                  static_cast<unsigned long>(panelBytes.load()),
+                  static_cast<unsigned long>(fullTransferUs.load()),
+                  static_cast<unsigned long>(windowTransferUs.load()));
   } else {
     Serial.println("\nBCVIDEO ERROR sd-record");
   }
@@ -348,7 +361,7 @@ void startExport(const char *name = nullptr) {
   created = true;
 }
 
-void start(uint32_t now) {
+void start(uint32_t now, bool useWindows) {
   if (created)
     return;
   for (auto &frame : frames)
@@ -371,6 +384,14 @@ void start(uint32_t now) {
     xQueueSend(available, &slot, 0);
   startedAt = now;
   offered = 0;
+  arrowWindows = useWindows;
+  ++windowEpoch;
+  fullWrites.store(0);
+  windowWrites.store(0);
+  unchanged.store(0);
+  panelBytes.store(0);
+  fullTransferUs.store(0);
+  windowTransferUs.store(0);
   peakEncodeUs = 0;
   sdFailed.store(false);
   encodeFinished.store(false);
@@ -404,7 +425,9 @@ void poll(uint32_t now) {
       if (used < sizeof(command)) {
         command[used] = '\0';
         if (std::strcmp(command, "BCVIDEO START") == 0)
-          start(now);
+          start(now, false);
+        else if (std::strcmp(command, "BCVIDEO START PARTIAL") == 0)
+          start(now, true);
         else if (std::strcmp(command, "BCVIDEO EXPORT") == 0)
           startExport();
         else if (std::strncmp(command, "BCVIDEO EXPORT ", 15) == 0)
@@ -418,9 +441,19 @@ void poll(uint32_t now) {
 }
 
 void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
-           uint32_t shownAt) {
+           uint32_t shownAt, uint32_t writtenPixels, uint32_t transferUs) {
   if (!active.load() || width != kWidth || height != kHeight)
     return;
+  panelBytes.fetch_add(writtenPixels * sizeof(uint16_t));
+  if (writtenPixels == 0) {
+    unchanged.fetch_add(1);
+  } else if (writtenPixels == uint32_t(width) * height) {
+    fullWrites.fetch_add(1);
+    fullTransferUs.fetch_add(transferUs);
+  } else {
+    windowWrites.fetch_add(1);
+    windowTransferUs.fetch_add(transferUs);
+  }
   const uint32_t sequence = ++offered;
   uint8_t slot;
   if (xQueueReceive(available, &slot, 0) != pdTRUE)
@@ -430,10 +463,17 @@ void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
   xQueueSend(pending, &frame, 0);
 }
 
+bool useArrowWindows() { return active.load() && arrowWindows; }
+uint32_t arrowWindowEpoch() { return windowEpoch; }
+void invalidateArrowWindow() { ++windowEpoch; }
+
 } // namespace panel_video
 #elif DEVICE_REMOTE_DEBUG
 namespace panel_video {
 void poll(uint32_t) {}
-void offer(const uint16_t *, uint16_t, uint16_t, uint32_t) {}
+void offer(const uint16_t *, uint16_t, uint16_t, uint32_t, uint32_t, uint32_t) {}
+bool useArrowWindows() { return false; }
+uint32_t arrowWindowEpoch() { return 0; }
+void invalidateArrowWindow() {}
 } // namespace panel_video
 #endif

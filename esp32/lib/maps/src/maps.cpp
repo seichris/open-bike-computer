@@ -10205,6 +10205,15 @@ void Maps::updateSocialOverlay() {
   social_riders::endFrame();
 }
 
+#if DEVICE_REMOTE_DEBUG
+bool Maps::positionMarkerArea(lv_area_t &area) const {
+  if (!canvasArrow || !lv_obj_is_visible(canvasArrow))
+    return false;
+  lv_obj_get_coords(canvasArrow, &area);
+  return true;
+}
+#endif
+
 void Maps::updatePositionOverlay() {
   updateSocialOverlay();
   const uint32_t displayStartMs = MAPIO_TIME_MS();

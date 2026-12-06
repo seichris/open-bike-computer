@@ -16,6 +16,7 @@
 #include "../device_debug/device_debug_frame_store.hpp"
 #include "../device_debug/device_debug_input.hpp"
 #include "../device_debug/panel_video.hpp"
+#include "panel_arrow_window.hpp"
 #if AUTOMATIC_LIGHT_SLEEP_EXPERIMENT && defined(WAVESHARE_AMOLED_206)
 #include "../power_management/active_low_wake_interrupt_gate.hpp"
 #endif
@@ -29,6 +30,7 @@
 
 
 #include <cstring>
+#include <esp_heap_caps.h>
 #if AUTOMATIC_LIGHT_SLEEP_EXPERIMENT && defined(WAVESHARE_AMOLED_206)
 #include <driver/gpio.h>
 #endif
@@ -46,6 +48,9 @@
 
 extern void appDisplayFlushCompleted();
 extern void appRemoteDebugPointerActivity();
+#if DEVICE_REMOTE_DEBUG
+extern bool appMapGuidanceMarkerArea(lv_area_t &area);
+#endif
 
 // ============================================================================
 // DISPLAY CONFIGURATION (Arduino_GFX)
@@ -182,6 +187,85 @@ static void drawDisplayTestPatterns(uint8_t appliedRotation) {
 // Using low-level methods for proper partial update handling
 // ============================================================================
 
+#if DEVICE_REMOTE_DEBUG
+namespace {
+constexpr int kArrowWindowSide = 128;
+
+struct ArrowTransfer {
+  panel_arrow_window::Result result = panel_arrow_window::Result::Full;
+  panel_arrow_window::Rect area;
+  uint16_t *pixels = nullptr;
+};
+
+ArrowTransfer prepareArrowTransfer(const uint16_t *logical, int width, int height,
+                                   bool fullRotatedFrame, bool displayActive) {
+  using namespace panel_arrow_window;
+  static uint16_t *history = nullptr;
+  static bool matchedPrevious = false;
+  static bool triedAllocation = false;
+  static uint32_t epoch = 0;
+  static Rect previousMarker;
+  if (!panel_video::useArrowWindows()) {
+    heap_caps_free(history);
+    history = nullptr;
+    matchedPrevious = false;
+    triedAllocation = false;
+    return {};
+  }
+  const uint32_t currentEpoch = panel_video::arrowWindowEpoch();
+  if (currentEpoch != epoch) {
+    epoch = currentEpoch;
+    matchedPrevious = false;
+  }
+  lv_area_t bounds;
+  if (!fullRotatedFrame || !displayActive || !appMapGuidanceMarkerArea(bounds)) {
+    matchedPrevious = false;
+    return {};
+  }
+  const size_t framePixels = size_t(width) * height;
+  if (!triedAllocation) {
+    triedAllocation = true;
+    history = static_cast<uint16_t *>(heap_caps_aligned_alloc(
+        16, (framePixels + kArrowWindowSide * kArrowWindowSide) * sizeof(uint16_t),
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  }
+  if (!history)
+    return {};
+
+  constexpr int kAntialiasPadding = 3;
+  const Rect currentMarker{bounds.x1 - kAntialiasPadding, bounds.y1 - kAntialiasPadding,
+                           bounds.x2 + 1 + kAntialiasPadding,
+                           bounds.y2 + 1 + kAntialiasPadding};
+  Rect dirty;
+  const Result result = matchedPrevious
+      ? find(logical, history, width, height, unite(previousMarker, currentMarker), dirty)
+      : Result::Full;
+  matchedPrevious = true;
+  previousMarker = currentMarker;
+  if (result == Result::Unchanged)
+    return {Result::Unchanged, {}, nullptr};
+  if (result == Result::Full || dirty.width() > kArrowWindowSide ||
+      dirty.height() > kArrowWindowSide) {
+    std::memcpy(history, logical, framePixels * sizeof(uint16_t));
+    return {};
+  }
+
+  uint16_t *patch = history + framePixels;
+  const int offset = dirty.top * width + dirty.left;
+  const Rect panel = clockwise(dirty, height);
+  lv_draw_sw_rotate(logical + offset, patch, dirty.width(), dirty.height(),
+                    width * sizeof(uint16_t), panel.width() * sizeof(uint16_t),
+                    LV_DISPLAY_ROTATION_270, LV_COLOR_FORMAT_RGB565);
+  copyPatch(logical + offset, width, history + offset, width,
+            dirty.width(), dirty.height());
+  auto *shadow = reinterpret_cast<uint16_t *>(disp_rotation_buf);
+  copyPatch(patch, panel.width(), shadow + panel.top * height + panel.left,
+            height, panel.width(), panel.height());
+  return {Result::Window, panel, patch};
+}
+} // namespace
+#endif
+
 void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   // LVGL may have queued a refresh just before the inactivity transition. The
   // logical frame remains dirty for the synchronized full refresh on wake, but
@@ -208,8 +292,17 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   int32_t targetY = area->y1;
   uint32_t targetW = w;
   uint32_t targetH = h;
+  const bool rotated = displayRotation == waveshare_board::display::ROTATION_90;
 
-  if (displayRotation == waveshare_board::display::ROTATION_90) {
+#if DEVICE_REMOTE_DEBUG
+  const ArrowTransfer arrowTransfer = prepareArrowTransfer(
+      pixels, w, h,
+      rotated && disp_rotation_buf != nullptr && area->x1 == 0 && area->y1 == 0 &&
+          w == SCREEN_WIDTH && h == SCREEN_HEIGHT,
+      displayPowerManager.state() == display_power::State::Active);
+#endif
+
+  if (rotated) {
     if (disp_rotation_buf == NULL) {
       Serial.println("ERROR: missing LVGL software-rotation buffer");
 #if POWER_METRICS
@@ -226,9 +319,12 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
     targetY = area->x1;
     targetW = h;
     targetH = w;
-    lv_draw_sw_rotate(px_map, disp_rotation_buf, w, h,
-                      w * sizeof(uint16_t), targetW * sizeof(uint16_t),
-                      LV_DISPLAY_ROTATION_270, LV_COLOR_FORMAT_RGB565);
+#if DEVICE_REMOTE_DEBUG
+    if (arrowTransfer.result == panel_arrow_window::Result::Full)
+#endif
+      lv_draw_sw_rotate(px_map, disp_rotation_buf, w, h,
+                        w * sizeof(uint16_t), targetW * sizeof(uint16_t),
+                        LV_DISPLAY_ROTATION_270, LV_COLOR_FORMAT_RGB565);
     pixels = reinterpret_cast<uint16_t *>(disp_rotation_buf);
   }
 
@@ -237,10 +333,29 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   qspiStartUs = micros();
 #endif
 
-  gfx->startWrite();
-  gfx->writeAddrWindow(targetX, targetY, targetW, targetH);
-  gfx->writePixels(pixels, targetW * targetH);
-  gfx->endWrite();
+  const auto writeWindow = [](int x, int y, int width, int height,
+                              uint16_t *data) {
+    gfx->startWrite();
+    gfx->writeAddrWindow(x, y, width, height);
+    gfx->writePixels(data, width * height);
+    gfx->endWrite();
+  };
+#if DEVICE_REMOTE_DEBUG
+  const uint32_t transferStartUs = micros();
+  uint32_t writtenPixels = targetW * targetH;
+  if (arrowTransfer.result == panel_arrow_window::Result::Window) {
+    const auto &changed = arrowTransfer.area;
+    writtenPixels = changed.width() * changed.height();
+    writeWindow(changed.left, changed.top, changed.width(), changed.height(),
+                arrowTransfer.pixels);
+  } else if (arrowTransfer.result == panel_arrow_window::Result::Unchanged) {
+    writtenPixels = 0;
+  } else
+#endif
+    writeWindow(targetX, targetY, targetW, targetH, pixels);
+#if DEVICE_REMOTE_DEBUG
+  const uint32_t transferUs = micros() - transferStartUs;
+#endif
 
 #if defined(WAVESHARE_AMOLED_175) && FIRMWARE_DIAGNOSTICS
   if (displayFlushCount == 0) {
@@ -270,7 +385,7 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   device_debug::frameStore().offerPanelFrame(
       pixels, static_cast<uint16_t>(targetW), static_cast<uint16_t>(targetH),
       static_cast<uint16_t>(targetW * sizeof(uint16_t)), millis());
-  panel_video::offer(pixels, targetW, targetH, millis());
+  panel_video::offer(pixels, targetW, targetH, millis(), writtenPixels, transferUs);
 #endif
 
   // Inform LVGL 9 that flushing is complete
