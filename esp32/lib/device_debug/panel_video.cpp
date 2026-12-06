@@ -2,15 +2,22 @@
 
 #if DEVICE_REMOTE_DEBUG && defined(WAVESHARE_AMOLED_175)
 #include "panel_video_codec.hpp"
+#include "../storage/storage.hpp"
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
+#include <fcntl.h>
 #include <freertos/queue.h>
+#include <freertos/ringbuf.h>
 
 #include <array>
 #include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
+
+extern Storage storage;
 
 namespace panel_video {
 namespace {
@@ -21,8 +28,9 @@ constexpr size_t kFrameBytes = size_t(kWidth) * kHeight * sizeof(uint16_t);
 constexpr size_t kPacketCapacity = 192 * 1024;
 constexpr uint32_t kMaximumDurationMs = 50000;
 constexpr size_t kUsbChunkPayload = 2048;
-constexpr uint32_t kUsbFrameDeadlineMs = 1800;
+constexpr uint32_t kUsbFrameDeadlineMs = 12000;
 constexpr uint32_t kUsbRetryMs = 22;
+constexpr size_t kWriteBufferBytes = 512 * 1024;
 
 struct Frame {
   uint8_t slot;
@@ -50,15 +58,22 @@ struct ChunkHeader {
 };
 static_assert(sizeof(ChunkHeader) == 24);
 
-std::array<uint16_t *, 2> frames;
+std::array<uint16_t *, 3> frames;
 uint8_t *packet = nullptr;
 QueueHandle_t available = nullptr;
 QueueHandle_t pending = nullptr;
+RingbufHandle_t writeQueue = nullptr;
+StaticRingbuffer_t writeQueueState;
+uint8_t *writeBuffer = nullptr;
 bool created = false;
 uint32_t startedAt = 0;
 uint32_t offered = 0;
 std::atomic<bool> active{false};
 std::atomic<bool> finished{false};
+std::atomic<bool> encodeFinished{false};
+std::atomic<bool> sdFailed{false};
+uint32_t peakEncodeUs = 0;
+char savedPath[40]{};
 
 class WireControl {
 public:
@@ -96,6 +111,11 @@ void releaseBuffers() {
   }
   heap_caps_free(packet);
   packet = nullptr;
+  if (writeQueue)
+    vRingbufferDelete(writeQueue);
+  writeQueue = nullptr;
+  heap_caps_free(writeBuffer);
+  writeBuffer = nullptr;
   if (available)
     vQueueDelete(available);
   if (pending)
@@ -138,15 +158,27 @@ bool sendPacket(uint32_t sequence, size_t bytes, WireControl &control) {
   return true;
 }
 
-void writeFrames(void *) {
-  uint32_t sent = 0;
-  uint32_t payloadBytes = 0;
-  uint32_t peakEncodeUs = 0;
+int createRecording(char (&path)[40]) {
+  if (!storage.mapStorageAvailable())
+    return -1;
+  const uint32_t seed = millis();
+  for (uint32_t attempt = 0; attempt < 32; ++attempt) {
+    std::snprintf(path, sizeof(path), "%s/BV%06lX.BCV",
+                  storage.mapStorageRoot(),
+                  static_cast<unsigned long>((seed + attempt) & 0xffffffU));
+    const int descriptor = storage.openDescriptor(path, O_WRONLY | O_CREAT | O_EXCL);
+    if (descriptor >= 0 || errno != EEXIST)
+      return descriptor;
+  }
+  return -1;
+}
+
+void encodeFrames(void *) {
   uint8_t previous = frames.size();
   uint32_t previousSequence = 0;
   WireControl control;
   Frame frame;
-  while (active.load() || uxQueueMessagesWaiting(pending) != 0) {
+  while (!sdFailed.load() && (active.load() || uxQueueMessagesWaiting(pending) != 0)) {
     control.poll();
     if (xQueueReceive(pending, &frame, pdMS_TO_TICKS(10)) != pdTRUE)
       continue;
@@ -171,24 +203,149 @@ void writeFrames(void *) {
     header.baseSequence = previousSequence;
     std::memcpy(packet, &header, sizeof(header));
     const size_t bytes = sizeof(header) + header.size;
-    if (sendPacket(frame.sequence, bytes, control)) {
-      ++sent;
-      payloadBytes += header.size;
-      if (previous != frames.size())
-        xQueueSend(available, &previous, 0);
-      previous = frame.slot;
-      previousSequence = frame.sequence;
-    } else {
+    void *queued = nullptr;
+    if (xRingbufferSendAcquire(writeQueue, &queued, bytes, 0) != pdTRUE) {
       xQueueSend(available, &frame.slot, 0);
+      continue;
     }
+    std::memcpy(queued, packet, bytes);
+    xRingbufferSendComplete(writeQueue, queued);
+    if (previous != frames.size())
+      xQueueSend(available, &previous, 0);
+    previous = frame.slot;
+    previousSequence = frame.sequence;
   }
-  Serial.printf("\nBCVIDEO DONE offered=%lu sent=%lu bytes=%lu peakEncodeUs=%lu\n",
-                static_cast<unsigned long>(offered),
-                static_cast<unsigned long>(sent),
-                static_cast<unsigned long>(payloadBytes),
-                static_cast<unsigned long>(peakEncodeUs));
+  encodeFinished.store(true);
+  vTaskDelete(nullptr);
+}
+
+void recordFrames(void *) {
+  char path[40]{};
+  const int descriptor = createRecording(path);
+  active.store(descriptor >= 0);
+  const bool encoderStarted = descriptor >= 0 &&
+      xTaskCreatePinnedToCore(encodeFrames, "panel_video_encode", 4096,
+                             nullptr, 1, nullptr, 0) == pdPASS;
+  if (!encoderStarted) {
+    active.store(false);
+    if (descriptor >= 0)
+      storage.closeDescriptor(descriptor);
+    Serial.println("BCVIDEO ERROR sd-open-or-encode-worker");
+    finished.store(true);
+    vTaskDelete(nullptr);
+    return;
+  }
+  Serial.printf("BCVIDEO READY 466 466 RGB565LE uptimeMs=%lu\n",
+                static_cast<unsigned long>(millis()));
+  uint32_t recorded = 0;
+  uint32_t payloadBytes = 0;
+  uint32_t peakWriteUs = 0;
+  bool healthy = true;
+  for (;;) {
+    size_t bytes = 0;
+    const bool encoderDone = encodeFinished.load();
+    auto *queued = static_cast<uint8_t *>(
+        xRingbufferReceive(writeQueue, &bytes, encoderDone ? 0 : pdMS_TO_TICKS(20)));
+    if (!queued) {
+      if (encoderDone)
+        break;
+      continue;
+    }
+    if (healthy) {
+      const uint32_t writeStarted = micros();
+      healthy = storage.writeDescriptor(descriptor, queued, bytes) == bytes;
+      peakWriteUs = std::max(peakWriteUs, uint32_t(micros() - writeStarted));
+      if (healthy) {
+        ++recorded;
+        payloadBytes += bytes;
+      } else {
+        active.store(false);
+        sdFailed.store(true);
+      }
+    }
+    vRingbufferReturnItem(writeQueue, queued);
+  }
+  if (healthy)
+    healthy = storage.syncDescriptor(descriptor) == 0;
+  const bool closed = storage.closeDescriptor(descriptor) == 0;
+  if (healthy && closed && recorded != 0) {
+    std::memcpy(savedPath, path, sizeof(savedPath));
+    Serial.printf("\nBCVIDEO SD_DONE path=%s offered=%lu recorded=%lu bytes=%lu "
+                  "peakEncodeUs=%lu peakWriteUs=%lu uptimeMs=%lu\n",
+                  path, static_cast<unsigned long>(offered),
+                  static_cast<unsigned long>(recorded),
+                  static_cast<unsigned long>(payloadBytes),
+                  static_cast<unsigned long>(peakEncodeUs),
+                  static_cast<unsigned long>(peakWriteUs),
+                  static_cast<unsigned long>(millis()));
+  } else {
+    Serial.println("\nBCVIDEO ERROR sd-record");
+  }
   finished.store(true);
   vTaskDelete(nullptr);
+}
+
+void exportFrames(void *) {
+  const int descriptor = storage.openDescriptor(savedPath, O_RDONLY);
+  bool healthy = descriptor >= 0;
+  uint32_t sent = 0;
+  WireControl control;
+  while (healthy) {
+    PacketHeader header;
+    const auto result = storage.readDescriptor(
+        descriptor, reinterpret_cast<uint8_t *>(&header), sizeof(header));
+    if (!result.error && result.eof && result.returned == 0)
+      break;
+    healthy = result.returned == sizeof(header) && !result.error &&
+              std::memcmp(header.magic, "BCV3", 4) == 0 &&
+              header.size > 0 && header.size <= kPacketCapacity - sizeof(header);
+    if (!healthy)
+      break;
+    std::memcpy(packet, &header, sizeof(header));
+    const auto payload = storage.readDescriptor(
+        descriptor, packet + sizeof(header), header.size);
+    healthy = payload.returned == header.size && !payload.error &&
+              sendPacket(header.sequence, sizeof(header) + header.size, control);
+    if (healthy)
+      ++sent;
+  }
+  if (descriptor >= 0)
+    healthy = storage.closeDescriptor(descriptor) == 0 && healthy;
+  if (healthy)
+    Serial.printf("\nBCVIDEO DONE sent=%lu\n", static_cast<unsigned long>(sent));
+  else
+    Serial.println("\nBCVIDEO ERROR sd-export");
+  finished.store(true);
+  vTaskDelete(nullptr);
+}
+
+bool isRecordingName(const char *name) {
+  return std::strlen(name) == 12 && std::strncmp(name, "BV", 2) == 0 &&
+         std::strspn(name + 2, "0123456789ABCDEF") == 6 &&
+         std::strcmp(name + 8, ".BCV") == 0;
+}
+
+void startExport(const char *name = nullptr) {
+  if (name) {
+    if (!isRecordingName(name)) {
+      Serial.println("BCVIDEO ERROR invalid-recording-name");
+      return;
+    }
+    std::snprintf(savedPath, sizeof(savedPath), "/sdcard/%s", name);
+  }
+  if (!storage.mapStorageAvailable() || savedPath[0] == '\0') {
+    Serial.println("BCVIDEO ERROR no-saved-recording");
+    return;
+  }
+  packet = static_cast<uint8_t *>(heap_caps_malloc(kPacketCapacity, MALLOC_CAP_SPIRAM));
+  finished.store(false);
+  if (!packet || xTaskCreatePinnedToCore(exportFrames, "panel_video_export", 6144,
+                                        nullptr, 1, nullptr, 0) != pdPASS) {
+    releaseBuffers();
+    Serial.println("BCVIDEO ERROR export-worker");
+    return;
+  }
+  created = true;
 }
 
 void start(uint32_t now) {
@@ -197,9 +354,15 @@ void start(uint32_t now) {
   for (auto &frame : frames)
     frame = static_cast<uint16_t *>(heap_caps_malloc(kFrameBytes, MALLOC_CAP_SPIRAM));
   packet = static_cast<uint8_t *>(heap_caps_malloc(kPacketCapacity, MALLOC_CAP_SPIRAM));
+  writeBuffer = static_cast<uint8_t *>(heap_caps_malloc(
+      kWriteBufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (writeBuffer)
+    writeQueue = xRingbufferCreateStatic(
+        kWriteBufferBytes, RINGBUF_TYPE_NOSPLIT, writeBuffer, &writeQueueState);
   available = xQueueCreate(frames.size(), sizeof(uint8_t));
   pending = xQueueCreate(frames.size(), sizeof(Frame));
-  if (!frames[0] || !frames[1] || !packet || !available || !pending) {
+  if (!frames[0] || !frames[1] || !frames[2] || !packet ||
+      !writeQueue || !available || !pending) {
     releaseBuffers();
     Serial.println("BCVIDEO ERROR allocation");
     return;
@@ -208,9 +371,11 @@ void start(uint32_t now) {
     xQueueSend(available, &slot, 0);
   startedAt = now;
   offered = 0;
+  peakEncodeUs = 0;
+  sdFailed.store(false);
+  encodeFinished.store(false);
   finished.store(false);
-  active.store(true);
-  if (xTaskCreatePinnedToCore(writeFrames, "panel_video", 6144, nullptr, 1,
+  if (xTaskCreatePinnedToCore(recordFrames, "panel_video", 6144, nullptr, 1,
                              nullptr, 0) != pdPASS) {
     active.store(false);
     releaseBuffers();
@@ -218,7 +383,6 @@ void start(uint32_t now) {
     return;
   }
   created = true;
-  Serial.println("BCVIDEO READY 466 466 RGB565LE");
 }
 } // namespace
 
@@ -230,7 +394,7 @@ void poll(uint32_t now) {
   if (created)
     return;
 
-  static char command[24];
+  static char command[32];
   static size_t used = 0;
   for (unsigned read = 0; read < sizeof(command) && Serial.available(); ++read) {
     const int ch = Serial.read();
@@ -241,6 +405,10 @@ void poll(uint32_t now) {
         command[used] = '\0';
         if (std::strcmp(command, "BCVIDEO START") == 0)
           start(now);
+        else if (std::strcmp(command, "BCVIDEO EXPORT") == 0)
+          startExport();
+        else if (std::strncmp(command, "BCVIDEO EXPORT ", 15) == 0)
+          startExport(command + 15);
       }
       used = 0;
     } else if (used < sizeof(command)) {
