@@ -40,7 +40,13 @@ constexpr uint8_t MAP_NAVIGATION_LABEL_TEXT_SIZE_SETTING_ID = 33;
 constexpr uint8_t MAP_NAVIGATION_LABEL_ORIENTATION_SETTING_ID = 34;
 constexpr uint8_t MAP_NAVIGATION_3D_BUILDINGS_SETTING_ID = 35;
 constexpr uint8_t MAP_NAVIGATION_ROTATION_SETTING_ID = 37;
+constexpr uint8_t MAP_NAVIGATION_BATTERY_SAVING_SETTING_ID = 40;
 constexpr bool STABLE_CAMERA_ENABLED = MAP_STABLE_CAMERA != 0;
+
+constexpr bool movesMapWithRider(bool boardSupportsMotion, bool batterySaving,
+                                 bool followRecording, bool arrowRecording) {
+  return followRecording || (boardSupportsMotion && !batterySaving && !arrowRecording);
+}
 constexpr bool POIS_RUNTIME_ENABLED = MAP_POIS_RUNTIME_ENABLED != 0;
 
 inline uint8_t navigationRotation(int32_t value) {

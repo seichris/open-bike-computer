@@ -1,7 +1,8 @@
 #include "panel_video.hpp"
 
-#if DEVICE_REMOTE_DEBUG && defined(WAVESHARE_AMOLED_175)
+#if DEVICE_REMOTE_DEBUG
 #include "panel_video_codec.hpp"
+#include "../board/board.hpp"
 #include "../storage/storage.hpp"
 
 #include <Arduino.h>
@@ -452,6 +453,8 @@ void start(uint32_t now, Mode mode) {
 } // namespace
 
 void poll(uint32_t now) {
+  if constexpr (!board::display::navigationMapMotion)
+    return;
   if (created && finished.load())
     releaseBuffers();
   if (active.load() && now - startedAt >= kMaximumDurationMs)
@@ -488,6 +491,8 @@ void poll(uint32_t now) {
 
 void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
            uint32_t shownAt, uint32_t writtenPixels, uint32_t transferUs) {
+  if constexpr (!board::display::navigationMapMotion)
+    return;
   if (!active.load() || width != kWidth || height != kHeight)
     return;
   offering.store(true);
@@ -525,14 +530,5 @@ bool useFollowCamera() { return active.load() && captureMode == Mode::Follow; }
 uint32_t arrowWindowEpoch() { return windowEpoch; }
 void invalidateArrowWindow() { ++windowEpoch; }
 
-} // namespace panel_video
-#elif DEVICE_REMOTE_DEBUG
-namespace panel_video {
-void poll(uint32_t) {}
-void offer(const uint16_t *, uint16_t, uint16_t, uint32_t, uint32_t, uint32_t) {}
-bool useArrowWindows() { return false; }
-bool useFollowCamera() { return false; }
-uint32_t arrowWindowEpoch() { return 0; }
-void invalidateArrowWindow() {}
 } // namespace panel_video
 #endif

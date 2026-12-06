@@ -347,7 +347,7 @@ class DeviceDebugHttpContractTests(unittest.TestCase):
         self.assertIn("rendererTransferStatus.enabled", renderer_loop)
         self.assertIn('rendererTransferStatus.mode == "debug"', renderer_loop)
         self.assertIn(
-            "rejected window restored current profile", renderer_loop
+            "rejected window restored default profile", renderer_loop
         )
 
     def test_generic_status_exposes_network_selection_without_password(self):

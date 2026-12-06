@@ -559,6 +559,12 @@ static inline bool isRouteOverlayVisible(const MapRenderSettings &settings) {
   return (settings.navigationOverlayVisibilityMask & (1 << 8)) != 0;
 }
 
+static bool movesMapWithRider() {
+  return map_profile_protocol::movesMapWithRider(
+      board::display::navigationMapMotion, mapNavigationBatterySavingEnabled(),
+      panel_video::useFollowCamera(), panel_video::useArrowWindows());
+}
+
 static inline bool isCurrentPositionVisible(const MapRenderSettings &settings) {
 #if FIRMWARE_DIAGNOSTICS
   if (!isMapGuidanceScreenActive() &&
@@ -5229,8 +5235,8 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
                                      presentedPose.position.y}
                                : context.measuredGpsWorld;
   context.guidanceScreenActive = guidanceScreenActive;
-  context.followViewportShift = guidanceScreenActive && panel_video::useFollowCamera();
-  context.bakeGuidanceRoute = context.followViewportShift &&
+  context.followViewportShift = guidanceScreenActive && movesMapWithRider();
+  context.bakeGuidanceRoute = guidanceScreenActive && panel_video::useFollowCamera() &&
       isRouteOverlayVisible(mapRenderSettings) &&
       (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
       (context.style.visibilityMask & map_terrain::MASK) == 0 &&
@@ -5384,10 +5390,13 @@ Maps::navigationSignatureForScreen(bool guidanceScreenActive) const {
   hash = fnvMix64(hash, guidanceSession ? 1U : 0U);
   hash = fnvMix64(hash, guidanceScreenActive ? 1U : 0U);
   hash = fnvMix64(hash, static_cast<uint8_t>(rotationMode));
-  // Starting or stopping a follow recording changes what the worker may
-  // bake. Refresh even if the staged rider is standing at the anchor.
-  if (guidanceScreenActive && guidanceSession && panel_video::useFollowCamera())
-    hash = fnvMix64(hash, 1U);
+  if (guidanceScreenActive) {
+    // Mode changes affect the mask gutter. Capture also changes what the
+    // worker may bake, even if the staged rider is still at the anchor.
+    hash = fnvMix64(hash, movesMapWithRider());
+    if (guidanceSession)
+      hash = fnvMix64(hash, panel_video::useFollowCamera());
+  }
   return hash;
 }
 
@@ -7175,9 +7184,9 @@ void Maps::updatePresentedFrameTransform() {
     return;
   if (map_profile_protocol::STABLE_CAMERA_ENABLED) {
     // Keep the accepted perspective and bearing between new 3D rasters. In
-    // the follow experiment, translate the same overscanned pixels as the
+    // fixed-rider mode, translate the same overscanned pixels as the
     // rider moves. An uncovered position leaves the marker free to move.
-    if (panel_video::useFollowCamera() && isMapGuidanceScreenActive() &&
+    if (movesMapWithRider() && isMapGuidanceScreenActive() &&
         publishedMapFound && visibleRenderResult.followPosition &&
         hasPresentedPose) {
       const auto rider = projectVisibleRider(

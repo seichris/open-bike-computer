@@ -1598,6 +1598,15 @@ requests extended bit `6`, screen activation (see
 The current iPhone client negotiates version `37`; older direct Watch clients
 remain valid at version `23`. Bit `23` remains the
 renderer replay capability and must never be interpreted as World Radio.
+
+On a supported 1.75-inch AMOLED firmware, optional CAP2 TLV type `6` reports
+the Map + Navigation Battery Saving preference. Its single payload byte is
+`0` for a fixed rider arrow over a moving map and `1` for a moving rider arrow
+over a map held between redraws. The owner app writes the same values through
+Map Settings ID `40`. The device stores the preference for all Map + Navigation
+screens, and absent preferences default to `0`. Clients that do not handle
+this TLV can skip it, and other boards omit it.
+
 Firmware sets extended bit `3` only when `MAP_POIS_RUNTIME_ENABLED=1` and the
 configurable-screen store and characteristic are ready. The opt-in
 `*_REMOTE_DEBUG` and `*_POI_LIFECYCLE_QUALIFICATION` profiles (including the

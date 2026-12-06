@@ -200,5 +200,10 @@ int main() {
   const TestProfile mapNavigation{2};
   assert(&select(map, mapNavigation, false) == &map);
   assert(&select(map, mapNavigation, true) == &mapNavigation);
+  static_assert(movesMapWithRider(true, false, false, false));
+  static_assert(!movesMapWithRider(true, true, false, false));
+  static_assert(!movesMapWithRider(false, false, false, false));
+  static_assert(!movesMapWithRider(true, false, false, true));
+  static_assert(movesMapWithRider(true, true, true, false));
   return 0;
 }

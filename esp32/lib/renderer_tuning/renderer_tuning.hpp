@@ -19,7 +19,7 @@ enum class Profile : uint8_t {
   DesignNightTurns = 8,
 };
 
-#if defined(WAVESHARE_AMOLED_175) && defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+#if defined(MAP_NAVIGATION_DESIGN_REPLAY) && MAP_NAVIGATION_DESIGN_REPLAY
 constexpr bool kDesignReplayEnabled = true;
 #else
 constexpr bool kDesignReplayEnabled = false;
