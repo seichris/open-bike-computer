@@ -3784,6 +3784,46 @@ bool Maps::readVectorMap(
       }
     }
   }
+  struct ProjectedRoadStroke {
+    float x0, y0, x1, y1;
+    uint16_t color;
+    uint8_t width;
+    bool street;
+  };
+  const uint16_t casingColor =
+      map_design_replay::rgb565(dayPalette ? 0xACA498 : 0x555D60);
+  const uint16_t streetFillColor =
+      map_design_replay::rgb565(dayPalette ? 0xF3ECDF : 0x343C42);
+  const auto drawRoadStroke = [&](const ProjectedRoadStroke &stroke, bool casing) {
+    if (stroke.street) {
+      map_design_replay::smoothLine(surface, stroke.x0, stroke.y0,
+                                  stroke.x1, stroke.y1,
+                                  stroke.width + (casing ? 2.6f : 0.f),
+                                  casing ? casingColor : stroke.color);
+    } else {
+      // The projected stroke stores the same int16_t coordinates previously
+      // passed to drawLine. A float represents every int16_t exactly.
+      drawLine(surface, static_cast<int16_t>(stroke.x0), static_cast<int16_t>(stroke.y0),
+               static_cast<int16_t>(stroke.x1), static_cast<int16_t>(stroke.y1),
+               stroke.color, stroke.width);
+    }
+  };
+
+  // Retain one frame's fill strokes while drawing casings. The order remains
+  // all casings followed by all fills. Re-run the original fill traversal if
+  // the bounded PSRAM workspace cannot hold the frame.
+  using RoadStrokes = std::vector<ProjectedRoadStroke, PsramAllocator<ProjectedRoadStroke>>;
+  RoadStrokes fillStrokes;
+  constexpr size_t kMaxRoadStrokeCount = (120U * 1024U) / sizeof(ProjectedRoadStroke);
+  bool reuseFillProjection = designReplay;
+  if (reuseFillProjection) {
+    try {
+      fillStrokes.reserve(kMaxRoadStrokeCount);
+    } catch (const std::bad_alloc &) {
+      reuseFillProjection = false;
+    }
+  }
+
   const auto drawRoads = [&](
       bool casing, renderer_diagnostics::DrawStageSample::RoadPass &timing) {
     const uint32_t passStartedUs = roadTime();
@@ -3807,7 +3847,7 @@ bool Maps::readVectorMap(
         }
         const bool replayStreet = designReplay &&
             map_line_style::isStreet(line.typeId, line.color, line.width);
-        if (casing && !replayStreet)
+        if (casing && !replayStreet && !reuseFillProjection)
           continue;
         const uint16_t displayColor =
             board::display::monochrome
@@ -3849,27 +3889,25 @@ bool Maps::readVectorMap(
           const uint8_t width = projection.scaledLineWidth(
               baseWidth,
               (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
-          const uint32_t rasterStartedUs = roadTime();
-          if (replayStreet) {
-            const uint32_t rgb = dayPalette ? (casing ? 0xACA498 : 0xF3ECDF)
-                                            : (casing ? 0x555D60 : 0x343C42);
-            map_design_replay::smoothLine(
-                surface, projectedStart.x, projectedStart.y, projectedEnd.x,
-                projectedEnd.y, width + (casing ? 2.6f : 0.f),
-                map_design_replay::rgb565(rgb));
-          } else {
-            drawLine(
-                surface,
-                static_cast<int16_t>(
-                    map_transform::quantizePixel(projectedStart.x)),
-                static_cast<int16_t>(
-                    map_transform::quantizePixel(projectedStart.y)),
-                static_cast<int16_t>(
-                    map_transform::quantizePixel(projectedEnd.x)),
-                static_cast<int16_t>(
-                    map_transform::quantizePixel(projectedEnd.y)),
-                displayColor, width);
+          const auto coordinate = [replayStreet](double value) -> float {
+            return replayStreet ? static_cast<float>(value) :
+                static_cast<int16_t>(map_transform::quantizePixel(value));
+          };
+          const ProjectedRoadStroke stroke{
+              coordinate(projectedStart.x), coordinate(projectedStart.y),
+              coordinate(projectedEnd.x), coordinate(projectedEnd.y),
+              replayStreet ? streetFillColor : displayColor, width, replayStreet};
+          if (casing && reuseFillProjection) {
+            if (fillStrokes.size() == kMaxRoadStrokeCount)
+              reuseFillProjection = false;
+            else
+              fillStrokes.push_back(stroke);
           }
+
+          if (casing && !replayStreet)
+            continue;
+          const uint32_t rasterStartedUs = roadTime();
+          drawRoadStroke(stroke, casing);
           timing.rasterizationUs += roadTime() - rasterStartedUs;
         }
       }
@@ -3879,9 +3917,25 @@ bool Maps::readVectorMap(
     timing.projectionUs = roadTime() - passStartedUs - timing.rasterizationUs;
     return true;
   };
-  if ((designReplay && !drawRoads(true, roadTiming.casing)) ||
-      !drawRoads(false, roadTiming.fill))
+  if (designReplay && !drawRoads(true, roadTiming.casing))
     return false;
+  if (reuseFillProjection) {
+    const uint32_t passStartedUs = roadTime();
+    for (size_t index = 0; index < fillStrokes.size(); ++index) {
+      if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
+        return false;
+      const uint32_t rasterStartedUs = roadTime();
+      drawRoadStroke(fillStrokes[index], false);
+      roadTiming.fill.rasterizationUs += roadTime() - rasterStartedUs;
+    }
+    roadTiming.fill.projectionUs =
+        roadTime() - passStartedUs - roadTiming.fill.rasterizationUs;
+    roadTiming.reusedFillStrokes = fillStrokes.size();
+  } else if (!drawRoads(false, roadTiming.fill)) {
+    return false;
+  }
+  roadTiming.fillWorkspaceBytes = fillStrokes.capacity() * sizeof(ProjectedRoadStroke);
+  RoadStrokes{}.swap(fillStrokes);
   roadTiming.measured = timeRoads;
   const uint32_t canopySetupStart = stageTime();
 
@@ -6394,12 +6448,27 @@ void Maps::renderWorkerLoop() {
                         (unsigned long)surfaces.polygonFillUs,
                         (unsigned long)surfaces.windowDrawUs);
         }
-        const auto &roads = diagnosticsSample.drawStages.roadTiming;
+        const auto &stages = diagnosticsSample.drawStages;
+        if (recorded && stages.measured) {
+          Serial.printf("MAPBENCH: stages window=%lu frame=%lu groundMs=%lu "
+                        "roadsMs=%lu canopySetupMs=%lu buildingsAndCanopiesMs=%lu "
+                        "annotationsMs=%lu buildings=%lu psramFree=%lu psramLargest=%lu\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)stages.groundMs, (unsigned long)stages.roadsMs,
+                        (unsigned long)stages.canopySetupMs,
+                        (unsigned long)stages.buildingsAndCanopiesMs,
+                        (unsigned long)stages.annotationsMs,
+                        (unsigned long)result.raster.extrudedBuildings,
+                        (unsigned long)result.psramFree, (unsigned long)result.psramLargest);
+        }
+        const auto &roads = stages.roadTiming;
         if (recorded && roads.measured) {
           Serial.printf("MAPBENCH: roads window=%lu frame=%lu "
                         "casingProjectionUs=%lu casingRasterizationUs=%lu "
                         "fillProjectionUs=%lu fillRasterizationUs=%lu "
-                        "residentBlocks=%lu activeBlocks=%lu\n",
+                        "residentBlocks=%lu activeBlocks=%lu reusedFillStrokes=%lu "
+                        "fillWorkspaceBytes=%lu\n",
                         (unsigned long)request.context.rendererDiagnosticsWindowId,
                         (unsigned long)request.version.sequence,
                         (unsigned long)roads.casing.projectionUs,
@@ -6407,7 +6476,9 @@ void Maps::renderWorkerLoop() {
                         (unsigned long)roads.fill.projectionUs,
                         (unsigned long)roads.fill.rasterizationUs,
                         (unsigned long)roads.residentBlocks,
-                        (unsigned long)roads.activeBlocks);
+                        (unsigned long)roads.activeBlocks,
+                        (unsigned long)roads.reusedFillStrokes,
+                        (unsigned long)roads.fillWorkspaceBytes);
         }
 #else
         (void)recorded;

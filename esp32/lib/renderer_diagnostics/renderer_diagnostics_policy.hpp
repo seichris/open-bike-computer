@@ -232,6 +232,8 @@ struct DrawStageSample {
     uint32_t residentBlocks = 0;
     uint32_t activeBlocks = 0;
     bool measured = false;
+    uint32_t reusedFillStrokes = 0;
+    uint32_t fillWorkspaceBytes = 0;
   } roadTiming{};
 };
 
