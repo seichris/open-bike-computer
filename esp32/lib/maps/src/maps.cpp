@@ -38,9 +38,8 @@
 #include "renderer_stack_metrics.hpp"
 #include "../../runtime_watchdog_diagnostics/runtime_watchdog_diagnostics.hpp"
 #include "../../utils/src/line_rasterizer.hpp"
-#include "mapRoadRaster.hpp"
-#include <esp_rom_crc.h>
 #include "mapDesignReplay.hpp"
+#include "mapRoadRaster.hpp"
 #include "../../ui_scheduler/ui_scheduler.hpp"
 
 #ifndef FIRMWARE_DIAGNOSTICS
@@ -3786,17 +3785,21 @@ bool Maps::readVectorMap(
       }
     }
   }
-  using ProjectedRoadStroke = map_road_raster::Stroke;
+  struct ProjectedRoadStroke {
+    float x0, y0, x1, y1;
+    uint16_t color;
+    uint8_t width;
+    bool street;
+  };
   const uint16_t casingColor =
       map_design_replay::rgb565(dayPalette ? 0xACA498 : 0x555D60);
   const uint16_t streetFillColor =
       map_design_replay::rgb565(dayPalette ? 0xF3ECDF : 0x343C42);
   const auto drawRoadStroke = [&](const ProjectedRoadStroke &stroke, bool casing) {
     if (stroke.street) {
-      map_design_replay::smoothLine(surface, stroke.x0, stroke.y0,
-                                  stroke.x1, stroke.y1,
-                                  stroke.width + (casing ? 2.6f : 0.f),
-                                  casing ? casingColor : stroke.color);
+      map_road_raster::drawStreet(surface, stroke.x0, stroke.y0,
+          stroke.x1, stroke.y1, stroke.width,
+          casing ? casingColor : stroke.color, casing);
     } else {
       // The projected stroke stores the same int16_t coordinates previously
       // passed to drawLine. A float represents every int16_t exactly.
@@ -3946,83 +3949,6 @@ bool Maps::readVectorMap(
   } else if (!drawRoads(false, roadTiming.fill)) {
     return false;
   }
-#if FIRMWARE_DIAGNOSTICS
-  // Orchard experiment only: compare raster variants on identical projected
-  // commands without ever publishing the scratch buffer.
-  static bool rasterCompared[4]{};
-  if (timeRoads && designReplay && zoom >= 2 && zoom <= 3 &&
-      !rasterCompared[zoom] && reuseFillProjection &&
-      roadTiming.activeBlocks == 2 && !fillStrokes.empty()) {
-    constexpr int bandHeight = 8;
-    const size_t frameBytes = surface.width * surface.height * sizeof(uint16_t);
-    const size_t bandBytes = surface.width * bandHeight * sizeof(uint16_t);
-    const size_t internalBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const size_t psramBefore = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    std::unique_ptr<uint16_t, decltype(&heap_caps_free)> scratch(
-        static_cast<uint16_t *>(heap_caps_malloc(frameBytes,
-            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), heap_caps_free);
-    std::unique_ptr<uint16_t, decltype(&heap_caps_free)> band(
-        static_cast<uint16_t *>(heap_caps_malloc(bandBytes,
-            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)), heap_caps_free);
-    if (scratch) {
-      const auto cancel = [] { return shouldCancelMapRenderWork(); };
-      const map_surface::Rgb565Surface target{
-          scratch.get(), surface.width, surface.height, size_t(surface.width)};
-      uint32_t baselineCrc = 0;
-      const auto measure = [&](const char *name, auto render) {
-        for (int y = 0; y < surface.height; ++y) {
-          const auto *src = surface.row(y);
-          auto *dst = target.row(y);
-          for (int x = 0; x < surface.width; ++x)
-            dst[x] = src[x] ^ static_cast<uint16_t>(y * 193 + x * 37);
-        }
-        const uint32_t start = micros();
-        const bool completed = render();
-        const uint32_t elapsed = micros() - start;
-        if (!completed)
-          return false;
-        const uint32_t crc = esp_rom_crc32_le(
-            0, reinterpret_cast<const uint8_t *>(scratch.get()), frameBytes);
-        Serial.printf("ROADAB zoom=%u mode=%s us=%lu crc=%08lx match=%d strokes=%u width=%d height=%d internalFree=%u psramFree=%u bandBytes=%u\n",
-                      zoom, name, (unsigned long)elapsed, (unsigned long)crc,
-                      baselineCrc == 0 || crc == baselineCrc, (unsigned)fillStrokes.size(),
-                      (int)surface.width, (int)surface.height,
-                      (unsigned)internalBefore, (unsigned)psramBefore,
-                      band ? (unsigned)bandBytes : 0U);
-        if (baselineCrc == 0)
-          baselineCrc = crc;
-        return true;
-      };
-      const auto direct = [&](auto fasterEdge, auto skipInterior) {
-        return map_road_raster::drawPass<fasterEdge.value, skipInterior.value>(
-                   target, fillStrokes, casingColor, true, cancel) &&
-               map_road_raster::drawPass<fasterEdge.value, skipInterior.value>(
-                   target, fillStrokes, casingColor, false, cancel);
-      };
-      // Exclude threshold calibration from the warm comparison and print its
-      // separate one-time cost.
-      const uint32_t initStart = micros();
-      const auto &firstThresholds = map_road_raster::coverage(1, false);
-      Serial.printf("ROADAB zoom=%u edgeInitUs=%lu threshold=%g\n",
-                    zoom, (unsigned long)(micros() - initStart),
-                    firstThresholds.minimumDistanceSquared[1]);
-      if (!(measure("baseline", [&] { return direct(std::false_type{}, std::false_type{}); }) &&
-            measure("casing", [&] { return direct(std::false_type{}, std::true_type{}); }) &&
-            measure("edge", [&] { return direct(std::true_type{}, std::false_type{}); }) &&
-            measure("edge-casing", [&] { return direct(std::true_type{}, std::true_type{}); }) &&
-            (!band || (measure("bands", [&] {
-                return map_road_raster::drawBands(target, band.get(), bandHeight,
-                    fillStrokes, casingColor, cancel);
-              }) && measure("combined", [&] {
-                return map_road_raster::drawBands<true, true>(target, band.get(),
-                    bandHeight, fillStrokes, casingColor, cancel);
-              }))) &&
-            measure("baseline-repeat", [&] { return direct(std::false_type{}, std::false_type{}); })))
-        return false;
-      rasterCompared[zoom] = true;
-    }
-  }
-#endif
   RoadStrokes{}.swap(fillStrokes);
   roadTiming.measured = timeRoads;
   const uint32_t canopySetupStart = stageTime();
