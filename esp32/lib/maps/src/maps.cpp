@@ -3862,10 +3862,11 @@ bool Maps::readVectorMap(
                 ? 0x0000
                 : map_line_style::displayColor(line.typeId, line.color,
                                                line.width, mapNavigationActive);
-        const uint8_t baseWidth =
-            shouldBoostLineWidth(line.typeId, line.width)
-                ? blockStyle.streetLineWidth
-                : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
+        uint8_t baseWidth = static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
+        if (replayStreet)
+          baseWidth = map_profile_protocol::streetWidthForClass(baseWidth, blockStyle.streetLineWidth);
+        else if (shouldBoostLineWidth(line.typeId, line.width))
+          baseWidth = blockStyle.streetLineWidth;
         auto tailGround = projection.groundForWorld(worldPoint(line.points[0]));
         auto tailProjected = projection.projectGround(tailGround);
         for (size_t index = 0; index + 1 < line.points.size(); ++index) {

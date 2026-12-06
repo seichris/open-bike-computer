@@ -310,6 +310,13 @@ inline int32_t legacyStreetWidthBoostFromAbsolute(int32_t width) {
   return clampAbsoluteStreetWidth(width) - DEFAULT_STREET_WIDTH;
 }
 
+// Apply the rider's adjustment to each exported street class width.
+inline uint8_t streetWidthForClass(uint8_t classWidth, uint8_t widthSetting) {
+  const int32_t baseWidth = classWidth == 0 ? 1 : classWidth;
+  return static_cast<uint8_t>(clampAbsoluteStreetWidth(
+      baseWidth + legacyStreetWidthBoostFromAbsolute(widthSetting)));
+}
+
 template <typename Profile>
 inline const Profile &select(const Profile &mapStyle,
                              const Profile &mapNavigationStyle,

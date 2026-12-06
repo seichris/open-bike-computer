@@ -53,6 +53,13 @@ int main() {
           BIRDS_EYE_PERSPECTIVE_EXTENDED_CAPABILITY_MASK |
           BIRDS_EYE_STRONGER_PERSPECTIVE_EXTENDED_CAPABILITY_MASK));
   assert(DEFAULT_STREET_WIDTH == 4);
+  assert(streetWidthForClass(2, DEFAULT_STREET_WIDTH) == 2);
+  assert(streetWidthForClass(6, DEFAULT_STREET_WIDTH) == 6);
+  assert(streetWidthForClass(12, DEFAULT_STREET_WIDTH) == 12);
+  assert(streetWidthForClass(2, 7) == 5);
+  assert(streetWidthForClass(12, 7) == 15);
+  assert(streetWidthForClass(2, 1) == 1);
+  assert(streetWidthForClass(12, 24) == 24);
   assert(MAP_DEFAULT_DETAIL_LEVEL == 2);
   assert(MAP_DEFAULT_ROUTE_LINE_WIDTH == 4);
   assert(MAP_DEFAULT_ZOOM_LEVEL == 3);
