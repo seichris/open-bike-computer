@@ -129,11 +129,12 @@ int main() {
       ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE,
       extendedPower, true, output, sizeof(output), screens, sizeof(screens),
       ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_FEATURE);
-  // The optional display and position-source records are the only TLVs
-  // after the extended word.
+  // The optional display, position-source, and battery-setting records
+  // follow the extended word.
   assert(extendedSize == 36 &&
          extendedSize + device_capabilities_protocol::BOARD_DISPLAY_TLV_BYTES +
-                 device_capabilities_protocol::POSITION_SOURCE_TLV_BYTES ==
+                 device_capabilities_protocol::POSITION_SOURCE_TLV_BYTES +
+                 device_capabilities_protocol::NAVIGATION_BATTERY_SAVING_TLV_BYTES ==
              sizeof(output));
   assert(output[8] == 0x80); // Terrain keeps its shipped first-word allocation.
   assert(output[9] == 1 && output[14] == 2); // Power and screen TLVs survive.
