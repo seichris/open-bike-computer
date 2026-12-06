@@ -7190,7 +7190,6 @@ void Maps::beginGuidanceFrameHandoff(const RenderResult &next, uint32_t nowMs) {
       old.projection.isHorizontal() || next.projection.isHorizontal() ||
       old.cameraTurn || next.cameraTurn || isExitPreviewPair(old.detail) ||
       isExitPreviewPair(next.detail) ||
-      old.version.routeRevision != next.version.routeRevision ||
       old.version.navigationEpoch != next.version.navigationEpoch ||
       old.styleSignature != next.styleSignature ||
       old.projectionSignature != next.projectionSignature)
@@ -7202,9 +7201,13 @@ void Maps::beginGuidanceFrameHandoff(const RenderResult &next, uint32_t nowMs) {
       next.rotationRad * 180.0 / map_presentation::kPi);
   if (std::abs(courseDelta) > kCourseLimit)
     return;
-  const auto adjustment = map_handoff::registerFrame(
+  auto adjustment = map_handoff::registerFrame(
       old.projection, next.projection,
       {presentedPose.position.x, presentedPose.position.y});
+  // After a route update, ease only the heading. The incoming raster already
+  // contains the current route, so this never fades in the previous route.
+  if (old.version.routeRevision != next.version.routeRevision)
+    adjustment.scale = 1.0;
   const int scale = std::lround(adjustment.scale * LV_SCALE_NONE);
   const int angle = mapAngleTenths(adjustment.angle);
   if (scale == LV_SCALE_NONE && angle == 0)
@@ -7283,6 +7286,11 @@ void Maps::updatePresentedFrameTransform(uint32_t nowMs) {
       if (pivot.x != handoffPivot_.x || pivot.y != handoffPivot_.y)
         lv_image_set_pivot(canvasMap, handoffPivot_.x, handoffPivot_.y);
     }
+    // Use nearest-neighbor sampling for the temporary correction. At rest the
+    // unscaled raster keeps the renderer's original antialiased road edges.
+    const bool antialias = scale == LV_SCALE_NONE && angle == 0;
+    if (lv_image_get_antialias(canvasMap) != antialias)
+      lv_image_set_antialias(canvasMap, antialias);
     if (lv_img_get_angle(canvasMap) != angle)
       lv_img_set_angle(canvasMap, angle);
     if (lv_image_get_scale_x(canvasMap) != scale)

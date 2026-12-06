@@ -42,7 +42,8 @@ static void checkFrameHandoff() {
   transition.notePanelFlush();
   assert(transition.current(850).angle == 0);
   transition = {fit, 100, 0};
-  assert(transition.current(1200).scale == 1);
+  assert(transition.current(100 + map_handoff::Transition::kMaximumMs).angle == fit.angle);
+  assert(transition.current(101 + map_handoff::Transition::kMaximumMs).angle == 0);
 }
 
 int main() {

@@ -71,7 +71,7 @@ inline bool coversRoundViewport(double renderWidth, double renderHeight,
 
 struct Transition {
   static constexpr uint8_t kSteps = 3;
-  static constexpr uint32_t kMaximumMs = 1050;
+  static constexpr uint32_t kMaximumMs = 1350;
   Adjustment initial{};
   uint32_t startedAt = 0;
   uint8_t shown = kSteps;
@@ -83,8 +83,7 @@ struct Transition {
   Adjustment current(uint32_t now) const {
     if (!active(now))
       return {};
-    const double t = double(shown) / kSteps;
-    const double remaining = 1.0 - t * t * (3.0 - 2.0 * t);
+    const double remaining = double(kSteps - shown) / kSteps;
     return {1.0 + (initial.scale - 1.0) * remaining,
             initial.angle * remaining};
   }
