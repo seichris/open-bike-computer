@@ -1,9 +1,52 @@
 #include "../../lib/maps/src/mapPresentation.hpp"
+#include "../../lib/maps/src/mapHandoff.hpp"
 
 #include <cassert>
 #include <cmath>
 
+static void checkFrameHandoff() {
+  using namespace map_projection;
+  Config config{};
+  config.mode = Mode::BirdsEye;
+  config.viewportWidth = config.viewportHeight = 594;
+  config.anchorX = 297;
+  config.anchorY = 324;
+  config.zoom = 2;
+  const Projection before(config);
+  config.worldOrigin = before.worldForGround({0, 14});
+  config.rotationRad = -7 * map_presentation::kPi / 180;
+  const Projection after(config);
+  const auto rider = config.worldOrigin;
+  const auto fit = map_handoff::registerFrame(before, after, rider);
+  assert(std::abs(fit.angle) > 0.07 && std::abs(fit.angle) < 0.16);
+  const map_presentation::ScreenPoint pivot{after.anchorX(), after.anchorY()};
+  const auto held = map_handoff::transformPoint(pivot, pivot, fit);
+  assert(held.x == pivot.x && held.y == pivot.y);
+  const auto point = after.worldForGround(after.groundForScreen(pivot.x + 90, pivot.y - 85));
+  const auto oldPoint = before.projectWorld(point);
+  const auto oldRider = before.projectWorld(rider);
+  const map_presentation::ScreenPoint target{
+      pivot.x + oldPoint.x - oldRider.x, pivot.y + oldPoint.y - oldRider.y};
+  const map_presentation::ScreenPoint sample{pivot.x + 90, pivot.y - 85};
+  const auto adjusted = map_handoff::transformPoint(sample, pivot, fit);
+  assert(std::hypot(adjusted.x - target.x, adjusted.y - target.y) <
+         std::hypot(sample.x - target.x, sample.y - target.y));
+  assert(map_handoff::coversRoundViewport(594, 594, 466, 466, pivot, {0, 12}, fit, 16));
+  assert(!map_handoff::coversRoundViewport(500, 500, 466, 466, {250, 275},
+                                           {25, 0}, {0.97, 0.1}, 16));
+  map_handoff::Transition transition{fit, 100, 0};
+  assert(transition.current(100).angle == fit.angle);
+  transition.notePanelFlush();
+  assert(std::abs(transition.current(350).angle) < std::abs(fit.angle));
+  transition.notePanelFlush();
+  transition.notePanelFlush();
+  assert(transition.current(850).angle == 0);
+  transition = {fit, 100, 0};
+  assert(transition.current(1200).scale == 1);
+}
+
 int main() {
+  checkFrameHandoff();
   using namespace map_presentation;
 
   assert(normalizeDegrees(-1.0) == 359.0);

@@ -41,6 +41,7 @@ struct BakedRoute;
 #include "mapContourBlock.hpp"
 #include "mapContourLabels.hpp"
 #include "mapFontAsset.hpp"
+#include "mapHandoff.hpp"
 #include "mapLabelBlock.hpp"
 #include "mapLabelLayout.hpp"
 #include "mapPoseInputPolicy.hpp"
@@ -628,7 +629,8 @@ private:
   bool renderResultStillCurrent(const RenderResult &result) const;
   void updatePresentedPose(uint32_t nowMs);
   void updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible);
-  void updatePresentedFrameTransform();
+  void updatePresentedFrameTransform(uint32_t nowMs);
+  void beginGuidanceFrameHandoff(const RenderResult &next, uint32_t nowMs);
   void renderLiveForeground();
   void restoreBakedRoute();
   map_projection::ProjectedPoint projectVisibleRider(
@@ -744,6 +746,9 @@ private:
   uint64_t lastFramePresentationSignature = 0;
   uint64_t lastForegroundPresentationSignature = 0;
   map_presentation::ScreenPoint stableViewportShift{};
+  map_handoff::Transition guidanceHandoff_{};
+  map_handoff::Adjustment shownHandoff_{};
+  map_presentation::ScreenPoint handoffPivot_{};
   RenderResult visibleRenderResult{};
   map_camera::Lag cameraLag;
   uint32_t lastCameraRequestMs = 0;

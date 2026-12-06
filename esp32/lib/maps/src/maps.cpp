@@ -7060,6 +7060,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   xSemaphoreGive(renderStateMutex);
 
   const uint32_t swapStartedUs = micros();
+  beginGuidanceFrameHandoff(result, nowMs);
   lv_canvas_set_buffer(canvasMap, bufMapScreen, result.renderWidth,
                        result.renderHeight, LV_COLOR_FORMAT_RGB565);
   lv_canvas_set_buffer(canvasMapTemp, bufMapTemp, result.renderWidth,
@@ -7155,7 +7156,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   if (viewPresenter.engaged() || viewPresentationApplied_)
     applyViewPresentation();
   if (!viewPresenter.engaged())
-    updatePresentedFrameTransform();
+    updatePresentedFrameTransform(nowMs);
   renderLiveForeground();
   lv_obj_invalidate(canvasMap);
   const uint32_t swapDurationUs = micros() - swapStartedUs;
@@ -7178,14 +7179,55 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   return true;
 }
 
-void Maps::updatePresentedFrameTransform() {
+void Maps::beginGuidanceFrameHandoff(const RenderResult &next, uint32_t nowMs) {
+  const bool interrupted = guidanceHandoff_.active(nowMs);
+  guidanceHandoff_ = {};
+  const auto &old = visibleRenderResult;
+  if (interrupted || !panel_video::useFollowCamera() ||
+      !isMapGuidanceScreenActive() || !hasVisibleProjection || !hasPresentedPose ||
+      !publishedMapFound || !old.bakedRoute || !next.mapFound || !next.bakedRoute ||
+      !old.projection.isBirdsEye() || !next.projection.isBirdsEye() ||
+      old.projection.isHorizontal() || next.projection.isHorizontal() ||
+      old.cameraTurn || next.cameraTurn || isExitPreviewPair(old.detail) ||
+      isExitPreviewPair(next.detail) ||
+      old.version.routeRevision != next.version.routeRevision ||
+      old.version.navigationEpoch != next.version.navigationEpoch ||
+      old.styleSignature != next.styleSignature ||
+      old.projectionSignature != next.projectionSignature)
+    return;
+
+  constexpr double kCourseLimit = 12.0;
+  const double courseDelta = map_presentation::signedHeadingDelta(
+      old.rotationRad * 180.0 / map_presentation::kPi,
+      next.rotationRad * 180.0 / map_presentation::kPi);
+  if (std::abs(courseDelta) > kCourseLimit)
+    return;
+  const auto adjustment = map_handoff::registerFrame(
+      old.projection, next.projection,
+      {presentedPose.position.x, presentedPose.position.y});
+  const int scale = std::lround(adjustment.scale * LV_SCALE_NONE);
+  const int angle = mapAngleTenths(adjustment.angle);
+  if (scale == LV_SCALE_NONE && angle == 0)
+    return;
+  guidanceHandoff_ = {adjustment, nowMs, 0};
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("FOLLOWJOIN frame=%lu t=%lu scale=%d angle=%d\n",
+                (unsigned long)next.version.sequence, (unsigned long)nowMs,
+                scale, angle);
+#endif
+}
+
+void Maps::updatePresentedFrameTransform(uint32_t nowMs) {
   stableViewportShift = {};
+  shownHandoff_ = {};
   if (!publishedMapFrame || canvasMap == nullptr || !hasVisibleProjection)
     return;
   if (map_profile_protocol::STABLE_CAMERA_ENABLED) {
     // Keep the accepted perspective and bearing between new 3D rasters. In
     // fixed-rider mode, translate the same overscanned pixels as the
     // rider moves. An uncovered position leaves the marker free to move.
+    int32_t angle = 0;
+    int32_t scale = LV_SCALE_NONE;
     if (movesMapWithRider() && isMapGuidanceScreenActive() &&
         publishedMapFound && visibleRenderResult.followPosition &&
         hasPresentedPose) {
@@ -7200,17 +7242,51 @@ void Maps::updatePresentedFrameTransform() {
              double(map_transform::quantizePixel(visibleProjection.anchorY()) -
                     map_transform::quantizePixel(rider.y))},
             MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
+        if (guidanceHandoff_.active(nowMs) && panel_video::useFollowCamera() &&
+            visibleRenderResult.bakedRoute &&
+            visibleRenderResult.version.routeRevision == routeOverlay.revision() &&
+            visibleRenderResult.bakedRoute->width ==
+                currentMapStyleSettings().routeLineWidth &&
+            isRouteOverlayVisible(mapRenderSettings) &&
+            (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack())) {
+          handoffPivot_ = {double(map_transform::quantizePixel(rider.x)),
+                           double(map_transform::quantizePixel(rider.y))};
+          const auto step = guidanceHandoff_.current(nowMs);
+          const int32_t candidateScale = std::lround(step.scale * LV_SCALE_NONE);
+          const int32_t candidateAngle = mapAngleTenths(step.angle);
+          const map_handoff::Adjustment quantized{
+              candidateScale / double(LV_SCALE_NONE),
+              candidateAngle * map_presentation::kPi / 1800.0};
+          if (map_handoff::coversRoundViewport(
+                  visibleRenderResult.renderWidth, visibleRenderResult.renderHeight,
+                  visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight,
+                  handoffPivot_, stableViewportShift, quantized, MAP_RENDER_SAFETY_PIXELS)) {
+            shownHandoff_ = quantized;
+            scale = candidateScale;
+            angle = (candidateAngle + 3600) % 3600;
+          } else {
+            guidanceHandoff_ = {};
+          }
+        }
       }
     }
     const int32_t x = static_cast<int32_t>(stableViewportShift.x);
     const int32_t y = static_cast<int32_t>(stableViewportShift.y);
-    if (lv_img_get_angle(canvasMap) != 0 ||
-        lv_obj_get_style_align(canvasMap, LV_PART_MAIN) != LV_ALIGN_CENTER ||
+    if (lv_obj_get_style_align(canvasMap, LV_PART_MAIN) != LV_ALIGN_CENTER ||
         lv_obj_get_x_aligned(canvasMap) != x ||
         lv_obj_get_y_aligned(canvasMap) != y) {
-      lv_img_set_angle(canvasMap, 0);
       lv_obj_align(canvasMap, LV_ALIGN_CENTER, x, y);
     }
+    if (scale != LV_SCALE_NONE || angle != 0) {
+      lv_point_t pivot{};
+      lv_image_get_pivot(canvasMap, &pivot);
+      if (pivot.x != handoffPivot_.x || pivot.y != handoffPivot_.y)
+        lv_image_set_pivot(canvasMap, handoffPivot_.x, handoffPivot_.y);
+    }
+    if (lv_img_get_angle(canvasMap) != angle)
+      lv_img_set_angle(canvasMap, angle);
+    if (lv_image_get_scale_x(canvasMap) != scale)
+      lv_image_set_scale(canvasMap, scale);
     // Keep the last complete camera visible while its replacement renders.
     // It may be behind the live pose briefly, but replacing useful map context
     // with a loading state is worse during active navigation.
@@ -7799,6 +7875,8 @@ renderer_diagnostics::CameraSample Maps::captureCameraMetadata() const {
 
 #if DEVICE_REMOTE_DEBUG
 void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
+  if (isMainScreen && isMapGuidanceScreenActive())
+    guidanceHandoff_.notePanelFlush();
   const auto &frame = visibleRenderResult;
   if (!publishedMapFrame || !isMainScreen ||
       (!isMapScreenActive() && !isMapGuidanceScreenActive()) ||
@@ -7870,7 +7948,7 @@ bool Maps::serviceRenderPipeline(uint32_t nowMs) {
   if (viewPresenter.engaged() || viewPresentationApplied_)
     applyViewPresentation();
   if (!viewPresenter.engaged())
-    updatePresentedFrameTransform();
+    updatePresentedFrameTransform(nowMs);
   if (viewPresenter.phase() == map_view_presenter::Phase::Awaiting &&
       !isPosMoved && viewPresenter.retryDue(nowMs) &&
       !dragPreviewBlocksMapRender(nowMs) &&
@@ -10627,9 +10705,12 @@ void Maps::updateSocialOverlay() {
       // has no terrain data and the ground is flat). Map's 3D Terrain keeps no
       // heights and hides position overlays, so friends there are edge badges.
       const auto *terrain=visibleRenderResult.navigationTerrain.get();
+      const auto sourceCenter=map_handoff::transformPoint(
+          {w/2-ox+visibleRenderResult.overscanPixels-stableViewportShift.x,
+           h/2-oy+visibleRenderResult.overscanPixels-stableViewportShift.y},
+          handoffPivot_, {1.0/shownHandoff_.scale, -shownHandoff_.angle});
       const auto placement=social_riders::placeRider(visibleProjection,world,
-          w/2-ox+visibleRenderResult.overscanPixels-stableViewportShift.x,
-          h/2-oy+visibleRenderResult.overscanPixels-stableViewportShift.y,
+          sourceCenter.x, sourceCenter.y,
           terrain!=nullptr || isMapGuidanceScreenActive(),
           [terrain](map_transform::WorldPoint at,map_projection::ProjectedPoint point)
               -> std::optional<map_projection::ProjectedPoint> {
@@ -10638,8 +10719,10 @@ void Maps::updateSocialOverlay() {
                            : std::optional<map_projection::ProjectedPoint>(point);
           });
       const auto &p=placement.point;
-      x=ox+p.x-visibleRenderResult.overscanPixels+stableViewportShift.x;
-      y=oy+p.y-visibleRenderResult.overscanPixels+stableViewportShift.y;
+      const auto adjusted=map_handoff::transformPoint(
+          {p.x, p.y}, handoffPivot_, shownHandoff_);
+      x=ox+adjusted.x-visibleRenderResult.overscanPixels+stableViewportShift.x;
+      y=oy+adjusted.y-visibleRenderResult.overscanPixels+stableViewportShift.y;
       fits=p.valid && placement.onMap &&
           social_riders::fits(x,y,w,h,round,badge.halfWidth(),badge.halfHeight());
       if(!p.valid)continue;
@@ -10741,7 +10824,8 @@ void Maps::updatePositionOverlay() {
         return;
       }
       updateCurrentPositionMarker(canvasArrow, presentedPose.headingValid
-          ? map_camera::markerAngle(visibleProjection, rider, presentedPose.headingDegrees)
+          ? map_camera::markerAngle(visibleProjection, rider, presentedPose.headingDegrees) +
+                shownHandoff_.angle * 180.0 / map_presentation::kPi
           : 0.0);
       const int half = currentMarkerSize() / 2;
       const int originX = gui_layout::centeredViewportOrigin(
