@@ -480,10 +480,15 @@ int main() {
   assert(!gridBudget.feed(gridHeavy.data(), gridHeavy.size()));
 
   for (const auto &fixture : golden) {
-    map_block_format::StreamValidator binaryStream("tile.fmb");
-    for (const uint8_t byte : fixture.second)
-      assert(binaryStream.feed(&byte, 1));
-    assert(binaryStream.finish());
+    const auto &bytes = fixture.second;
+    for (size_t chunkSize : {1U, 17U, 257U, 1024U}) {
+      map_block_format::StreamValidator binaryStream("tile.fmb");
+      for (size_t offset = 0; offset < bytes.size(); offset += chunkSize) {
+        assert(binaryStream.feed(bytes.data() + offset,
+                                 std::min(chunkSize, bytes.size() - offset)));
+      }
+      assert(binaryStream.finish());
+    }
   }
 
   const std::string legacyAscii =

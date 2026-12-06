@@ -1816,6 +1816,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
   bool validationInterrupted = false;
   const auto block = map_block_format::ValidatedBlock::parse(
       bytes, fileSize, shouldCancelMapRenderWork, &validationInterrupted);
+  [[maybe_unused]] const uint32_t validatedAtMs = MAPIO_TIME_MS();
   if (!block) {
     if (!validationInterrupted)
       ESP_LOGE(TAG, "Invalid or unsupported binary map block");
@@ -1894,6 +1895,15 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
     }
     Maps::isMapFound = true;
     const uint32_t gridMs = MAPIO_TIME_MS() - gridStartMs;
+#if DEVICE_REMOTE_DEBUG
+    if (onMapRenderWorkerTask()) {
+      Serial.printf("COLDDECODE frame=%lu bytes=%u validationMs=%lu "
+                    "indexMs=%lu gridMs=%lu\n",
+                    (unsigned long)gMapRenderActiveSequence.load(std::memory_order_relaxed),
+                    (unsigned)fileSize, (unsigned long)(validatedAtMs - parseStartMs),
+                    (unsigned long)(gridStartMs - validatedAtMs), (unsigned long)gridMs);
+    }
+#endif
     MAPIO_LOG("MAPIO: vector-parse format=binary size=%u version=%u "
               "polygons=%u lines=%u buildingRecords=%u buildingRings=%u "
               "buildingPoints=%u poiRecords=%u heightExplicit=%u heightLevels=%u "
@@ -5749,7 +5759,8 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       mapVisible && !request.cameraTurn &&
       (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
       cachedBlockCount.load(std::memory_order_acquire) == 0 &&
-      (!publishedMapFrame || !renderResultStillCurrent(visibleRenderResult))) {
+      (!publishedMapFrame || !publishedMapFound ||
+       !renderResultStillCurrent(visibleRenderResult))) {
     request.detail = RenderDetail::TryStreetPreview;
   }
   return true;
