@@ -5379,6 +5379,10 @@ Maps::navigationSignatureForScreen(bool guidanceScreenActive) const {
   hash = fnvMix64(hash, guidanceSession ? 1U : 0U);
   hash = fnvMix64(hash, guidanceScreenActive ? 1U : 0U);
   hash = fnvMix64(hash, static_cast<uint8_t>(rotationMode));
+  // Starting or stopping a follow recording changes what the worker may
+  // bake. Refresh even if the staged rider is standing at the anchor.
+  if (guidanceScreenActive && guidanceSession && panel_video::useFollowCamera())
+    hash = fnvMix64(hash, 1U);
   return hash;
 }
 
@@ -8218,7 +8222,7 @@ bool Maps::shouldYieldLibraryScan() const {
     return false;
   // A short slice between regular renders gives the library forward progress
   // even on a ride with continuous GPS. The first map needs priority at once.
-  const bool yield = firstMapRenderPendingLocked() ||
+  const bool yield = panel_video::useFollowCamera() || firstMapRenderPendingLocked() ||
       (latestRenderRequestValid &&
        latestRenderRequest.version.sequence > lastTakenRenderSequence &&
        millis() - storageControlStartedAtMs_ >= 35U);
