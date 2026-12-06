@@ -2444,6 +2444,16 @@ void loop() {
         if (renderer_diagnostics::beginWindow(
                 windowId, identity, profile, now,
                 currentGpsPacketSequence)) {
+#if DEVICE_REMOTE_DEBUG
+          // Temporary 13 ms boundary fixture for this exact Orchard BLE replay.
+          constexpr char orchardRoute[] =
+              "947b1cc13260ba573728b21810d47881d1450215184eeb8c035cba79fef1fa3a";
+          mapView.setOrchardExpiryWindow(
+              profile == renderer_tuning::Profile::DesignNightTurns &&
+              std::strcmp(identity.routeFixtureSha256.c_str(), orchardRoute) == 0
+                  ? windowId : 0,
+              identity.repeat == 2);
+#endif
           mapView.setRendererTuningProfile(profile, now);
           ordinaryRendererSessionActive = true;
           ordinaryWindowApplied = true;
