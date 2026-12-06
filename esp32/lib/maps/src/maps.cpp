@@ -3863,7 +3863,7 @@ bool Maps::readVectorMap(
                 : map_line_style::displayColor(line.typeId, line.color,
                                                line.width, mapNavigationActive);
         const uint8_t baseWidth =
-            shouldBoostLineWidth(line.typeId, line.width)
+            !replayStreet && shouldBoostLineWidth(line.typeId, line.width)
                 ? blockStyle.streetLineWidth
                 : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
         auto tailGround = projection.groundForWorld(worldPoint(line.points[0]));
