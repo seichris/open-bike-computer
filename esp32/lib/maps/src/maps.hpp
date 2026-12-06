@@ -34,6 +34,7 @@
 #include "mapNearbyViewport.hpp"
 
 struct RouteSnapshot;
+struct BakedRoute;
 #include "mapBuildingRenderer.hpp"
 #include "mapCamera.hpp"
 #include "mapCameraTurn.hpp"
@@ -245,6 +246,7 @@ private:
     uint16_t labelViewportHeight = 0;
     uint16_t labelGutter = 0;
     bool followViewportShift = false;
+    bool bakeGuidanceRoute = false;
     uint8_t effectiveRotationMode = 0;
   };
 
@@ -392,6 +394,7 @@ private:
     RasterDiagnostics raster{};
     std::shared_ptr<const NavigationTerrain> navigationTerrain;
     std::shared_ptr<const BuildingCoverage> buildingCoverage;
+    std::shared_ptr<const BakedRoute> bakedRoute;
     uint32_t capturedFixSequence = 0;
     uint32_t capturedFixAtMs = 0;
     double capturedSpeedKmh = 0.0;
@@ -548,7 +551,8 @@ private:
                        map_surface::Rgb565Surface surface, uint8_t zoom,
                        double rotation, const RenderContext &context,
                        const map_projection::Projection &projection,
-                       const map_terrain::LineSurface *terrain = nullptr);
+                       const map_terrain::LineSurface *terrain = nullptr,
+                       BuildingCoverage *coverage = nullptr);
 #if FIRMWARE_DIAGNOSTICS
   bool drawTerrainLines(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
                         const RenderContext &context, map_terrain::LineSurface &lines,
@@ -625,6 +629,7 @@ private:
   void updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible);
   void updatePresentedFrameTransform();
   void renderLiveForeground();
+  void restoreBakedRoute();
   map_projection::ProjectedPoint projectVisibleRider(
       map_transform::WorldPoint rider) const;
   // Defined per display family in mapCameraAmoled.cpp / mapCameraEpaper.cpp:

@@ -206,6 +206,48 @@ inline void smoothRoute(map_surface::Rgb565A8Surface surface, float x0, float y0
   });
 }
 
+// Accumulate the union of the smooth strokes before blending against the
+// map. Overlapping segments must not make a covered pixel brighter.
+inline void accumulateRouteInk(uint8_t *ink, int width, int height, float x0,
+                               float y0, float x1, float y1, float lineWidth) {
+  const size_t stride = (static_cast<size_t>(width) + 1) / 2;
+  stroke(width, height, x0, y0, x1, y1, lineWidth,
+         [&](int x, int y, uint8_t opacity) {
+           auto &pair = ink[static_cast<size_t>(y) * stride + x / 2];
+           const unsigned shift = (x % 2) * 4;
+           const unsigned value = (pair >> shift) & 0xf;
+           if (opacity > value)
+             pair = static_cast<uint8_t>((pair & ~(0xfU << shift)) |
+                                         (opacity << shift));
+         });
+}
+
+template <typename SavePixel>
+void compositeRouteInk(map_surface::Rgb565Surface surface, const uint8_t *ink,
+                       uint16_t color, map_building_coverage::RouteOcclusion occlusion,
+                       SavePixel savePixel) {
+  const size_t stride = (static_cast<size_t>(surface.width) + 1) / 2;
+  for (int y = 0; y < surface.height; ++y) {
+    for (size_t column = 0; column < stride; ++column) {
+      const uint8_t pair = ink[static_cast<size_t>(y) * stride + column];
+      if (pair == 0)
+        continue;
+      for (int i = 0; i < 2; ++i) {
+        const uint8_t alpha = (pair >> (i * 4)) & 0xf;
+        if (alpha == 0)
+          continue;
+        const int x = static_cast<int>(column * 2) + i;
+        const auto opacity = occlusion.opacityAt(x, y, alpha * 17);
+        const size_t index = static_cast<size_t>(y) * surface.stridePixels + x;
+        const uint16_t base = surface.pixels[index];
+        savePixel(index, base);
+        surface.pixels[index] =
+            map_label_rasterizer::blendRgb565(base, color, (opacity + 8U) / 17U);
+      }
+    }
+  }
+}
+
 template <typename Points>
 unsigned drawWindows(map_surface::Rgb565Surface surface, const Points &quad,
                      uint16_t wallColor) {

@@ -414,6 +414,46 @@ void RouteOverlay::drawSnapshot(
       });
 }
 
+std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
+    const RouteSnapshot &snapshot, map_surface::Rgb565Surface surface,
+    const map_projection::Projection &projection, uint8_t baseLineWidth,
+    const map_transform::WorldPoint &rider,
+    map_building_coverage::RouteOcclusion occlusion) try {
+  if (!surface.valid() || !snapshot.hasRoute())
+    return {};
+  const size_t inkBytes = ((static_cast<size_t>(surface.width) + 1) / 2) *
+                         surface.height;
+  std::unique_ptr<uint8_t, decltype(&free)> ink(
+      static_cast<uint8_t *>(heap_caps_calloc(inkBytes, 1, MALLOC_CAP_SPIRAM)),
+      &free);
+  if (!ink)
+    return {};
+  drawRouteSnapshotImpl(
+      snapshot, projection, baseLineWidth, &rider, nullptr,
+      [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint8_t width) {
+        map_design_replay::accumulateRouteInk(ink.get(), surface.width,
+                                            surface.height, x1, y1, x2, y2, width);
+      });
+  auto route = std::allocate_shared<BakedRoute>(PsramAllocator<BakedRoute>{});
+  route->width = baseLineWidth;
+  size_t inkPixels = 0;
+  for (size_t index = 0; index < inkBytes; ++index) {
+    inkPixels += (ink.get()[index] >> 4) != 0;
+    inkPixels += (ink.get()[index] & 0xf) != 0;
+  }
+  // Reserve before changing any map pixels, so allocation failure leaves the
+  // original raster available to the live overlay.
+  route->underlay.reserve(inkPixels);
+  map_design_replay::compositeRouteInk(
+      surface, ink.get(), navigation_visual_style::ROUTE_BLUE_RGB565, occlusion,
+      [&](size_t index, uint16_t baseColor) {
+        route->underlay.push_back({static_cast<uint32_t>(index), baseColor});
+      });
+  return route;
+} catch (const std::bad_alloc &) {
+  return {};
+}
+
 bool RouteReferenceTrack::apply(
     const route_reference_track_protocol::Frame &frame) {
   using route_reference_track_protocol::FrameKind;

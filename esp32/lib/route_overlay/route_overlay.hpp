@@ -19,6 +19,7 @@
 #include <Arduino.h>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 /**
@@ -58,6 +59,20 @@ struct RoutePresentationTransform {
   // Segments are split at its lines so the route follows the drawn surface
   // instead of bridging dips between distant points. 0 leaves them whole.
   double elevationGridStep = 0.0;
+};
+
+struct BakedRoute {
+  struct Pixel {
+    uint32_t offset;
+    uint16_t baseColor;
+  };
+  std::vector<Pixel, PsramAllocator<Pixel>> underlay;
+  uint8_t width = 0;
+
+  void restore(uint16_t *pixels) const {
+    for (const auto &pixel : underlay)
+      pixels[pixel.offset] = pixel.baseColor;
+  }
 };
 
 /**
@@ -116,6 +131,12 @@ public:
       const RoutePresentationTransform *presentation = nullptr,
       bool smoothEdges = false,
       map_building_coverage::RouteOcclusion occlusion = {});
+
+  static std::shared_ptr<const BakedRoute> bakeSnapshot(
+      const RouteSnapshot &snapshot, map_surface::Rgb565Surface surface,
+      const map_projection::Projection &projection, uint8_t baseLineWidth,
+      const map_transform::WorldPoint &rider,
+      map_building_coverage::RouteOcclusion occlusion);
 
   /**
    * @brief Clear all route points

@@ -921,7 +921,9 @@ static void updateCurrentPositionMarker(lv_obj_t *marker,
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   const bool fresh = gps_input_freshness::presentationSample(
       gps.presentationSample, bleNavServer.getDebugStats().gpsSource).fresh(millis());
-  lv_obj_set_style_opa(marker, fresh ? LV_OPA_COVER : LV_OPA_50, 0);
+  const lv_opa_t opacity = fresh ? LV_OPA_COVER : LV_OPA_50;
+  if (lv_obj_get_style_opa(marker, LV_PART_MAIN) != opacity)
+    lv_obj_set_style_opa(marker, opacity, 0);
   const uint8_t scale = currentMarkerScale();
   const int16_t rotationTenths = static_cast<int16_t>(
       std::round(map_presentation::normalizeDegrees(rotationDegrees) * 10.0));
@@ -3115,7 +3117,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                         pixels, screenWidth, screenHeight, stride, bitmap.fill,
                         bitmap.distance, bitmap.width, bitmap.height,
                         glyphX26_6, glyphY26_6, transform, pass, fillColor,
-                        haloColor, shouldCancelMapRenderWork);
+                        haloColor, shouldCancelMapRenderWork, surface.glyphCoverage);
           if (!drawn)
             return false;
           penX26_6 += glyph.xAdvance26_6;
@@ -3271,9 +3273,16 @@ bool Maps::drawFrameLabels(ViewPort &viewPort, MemCache &memCache,
                            map_surface::Rgb565Surface surface, uint8_t zoom,
                            double rotation, const RenderContext &context,
                            const map_projection::Projection &projection,
-                           const map_terrain::LineSurface *terrain) {
+                           const map_terrain::LineSurface *terrain,
+                           BuildingCoverage *coverage) {
   map_surface::LabelSurface labelSurface;
   labelSurface.color = surface;
+  if (coverage) {
+    labelSurface.glyphCoverage.context = coverage;
+    labelSurface.glyphCoverage.mark = [](void *mask, int32_t x, int32_t y) {
+      static_cast<BuildingCoverage *>(mask)->paintSpan(y, x, x + 1, true);
+    };
+  }
   const map_projection::Projection *labelProjection =
       terrain ? &projection : nullptr;
   if ((terrain || map_profile_protocol::STABLE_CAMERA_ENABLED) &&
@@ -3286,6 +3295,7 @@ bool Maps::drawFrameLabels(ViewPort &viewPort, MemCache &memCache,
     labelSurface.color.pixels += gutter * surface.stridePixels + gutter;
     labelSurface.color.width = context.labelViewportWidth;
     labelSurface.color.height = context.labelViewportHeight;
+    labelSurface.glyphCoverage.offset = gutter;
     labelProjection = &projection;
   }
   return drawStreetLabels(viewPort, memCache, labelSurface, zoom, rotation,
@@ -4106,7 +4116,9 @@ bool Maps::readVectorMap(
           context.buildings3DEnabled);
 
   // Keep coverage for every source pixel the translated viewport can show.
-  if (buildingCoverage && designReplay && extrusionRequested &&
+  if (buildingCoverage && designReplay &&
+      (extrusionRequested || (mapNavigationActive && drawLabels &&
+                              style.labelDensity != 0)) &&
       map_profile_protocol::STABLE_CAMERA_ENABLED) {
     const int gutter = context.labelGutter;
     const int shiftMargin = context.followViewportShift
@@ -5142,7 +5154,7 @@ bool Maps::readVectorMap(
 #endif
 
   if (drawLabels && !drawFrameLabels(viewPort, memCache, surface, zoom, rotation,
-                                     context, projection))
+                                     context, projection, nullptr, coverage.get()))
     return false;
 
   if (buildingCoverage)
@@ -5213,6 +5225,11 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
                                : context.measuredGpsWorld;
   context.guidanceScreenActive = guidanceScreenActive;
   context.followViewportShift = guidanceScreenActive && panel_video::useFollowCamera();
+  context.bakeGuidanceRoute = context.followViewportShift &&
+      isRouteOverlayVisible(mapRenderSettings) &&
+      (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
+      (context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      renderer_tuning::isDesignReplay(context.tuning.profile);
   context.navigationSessionActive =
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   context.followPosition = followGps || guidanceScreenActive;
@@ -5501,6 +5518,7 @@ void Maps::cancelActiveRenderWork(bool discardPending) {
 }
 
 void Maps::releaseRouteCoverageOnScreenExit() {
+  restoreBakedRoute();
   const bool canHoldRouteCoverage = !board::display::monochrome &&
       renderer_tuning::isDesignReplay(rendererTuningProfile_);
   if (!visibleRenderResult.buildingCoverage && !canHoldRouteCoverage)
@@ -6481,6 +6499,15 @@ void Maps::renderWorkerLoop() {
                     false, &result.raster, &result.navigationTerrain,
                     &result.buildingCoverage);
               }
+              if (completed && result.mapFound && request.context.bakeGuidanceRoute &&
+                  result.buildingCoverage && !shouldCancelMapRenderWork()) {
+                const RouteSnapshot route = routeOverlay.snapshot();
+                if (route.revision == request.version.routeRevision) {
+                  result.bakedRoute = RouteOverlay::bakeSnapshot(
+                      route, target, result.projection, request.context.style.routeLineWidth,
+                      request.context.presentedWorld, {result.buildingCoverage->view()});
+                }
+              }
               result.drawMs = millis() - drawStartMs;
               if (completed) {
                 if (result.mapFound) {
@@ -6765,6 +6792,7 @@ void Maps::renderWorkerLoop() {
 void Maps::discardReadyRenderResult() {
   readyRenderResultValid = false;
   readyRenderResult.buildingCoverage.reset();
+  readyRenderResult.bakedRoute.reset();
 }
 
 bool Maps::publishReadyFrame(uint32_t nowMs) {
@@ -7004,6 +7032,13 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   lv_image_set_scale(canvasMap, LV_SCALE_NONE);
   lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
   visibleRenderResult = result;
+#if DEVICE_REMOTE_DEBUG
+  if (result.bakedRoute) {
+    Serial.printf("FOLLOWBAKE frame=%lu t=%lu drawMs=%lu ink=%u\n",
+                  (unsigned long)result.version.sequence, (unsigned long)nowMs,
+                  (unsigned long)result.drawMs, (unsigned)result.bakedRoute->underlay.size());
+  }
+#endif
 #if FIRMWARE_DIAGNOSTICS
   if (result.cameraTurn) {
     Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
@@ -7338,6 +7373,16 @@ map_projection::ProjectedPoint Maps::projectVisibleRider(
   return terrain ? terrain->raise(rider, point) : point;
 }
 
+void Maps::restoreBakedRoute() {
+  if (!visibleRenderResult.bakedRoute)
+    return;
+  if (publishedMapFrame && bufMapScreen != nullptr && canvasMap != nullptr) {
+    visibleRenderResult.bakedRoute->restore(static_cast<uint16_t *>(bufMapScreen));
+    lv_obj_invalidate(canvasMap);
+  }
+  visibleRenderResult.bakedRoute.reset();
+}
+
 void Maps::renderLiveForeground() {
   if (canvasForeground == nullptr) {
     lastForegroundPresentationSignature = 0;
@@ -7348,11 +7393,25 @@ void Maps::renderLiveForeground() {
     if (!lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN))
       lv_obj_add_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   };
+  const RouteSnapshot route = routeOverlay.snapshot();
+  if (visibleRenderResult.bakedRoute) {
+    if (panel_video::useFollowCamera() && route.hasRoute() &&
+        route.revision == visibleRenderResult.version.routeRevision &&
+        visibleRenderResult.bakedRoute->width ==
+            currentMapStyleSettings().routeLineWidth &&
+        isRouteOverlayVisible(mapRenderSettings) &&
+        (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack())) {
+      hideForeground();
+      return;
+    }
+    // A route change can arrive before the worker publishes another map.
+    // Restore the base immediately and let the live overlay draw the new route.
+    restoreBakedRoute();
+  }
   if (bufMapForeground == nullptr) {
     hideForeground();
     return;
   }
-  const RouteSnapshot route = routeOverlay.snapshot();
   if (!publishedMapFrame || !hasVisibleProjection || !route.hasRoute() ||
       !isRouteOverlayVisible(mapRenderSettings) || !hasPresentedPose) {
     hideForeground();
@@ -8031,6 +8090,7 @@ void Maps::finalizeVectorMapFolderSwitchOnUi() {
   publishedMapFound = false;
   publishedMapFrame = false;
   visibleRenderResult.buildingCoverage.reset();
+  visibleRenderResult.bakedRoute.reset();
   renderer_diagnostics::noteVisibleRouteMaskBytes(0);
   mapAvailabilityKnown = false;
   mapAvailabilityTransitionPending = false;
@@ -8360,7 +8420,8 @@ void Maps::pauseNearbySearchOnStorageOwner() {
 bool Maps::processPendingStorageControl() {
   if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
     return false;
-  if (pendingStorageControlDeferrable_ && firstMapRenderPendingLocked()) {
+  if (pendingStorageControlDeferrable_ &&
+      (firstMapRenderPendingLocked() || panel_video::useFollowCamera())) {
     xSemaphoreGive(renderStateMutex);
     return false;
   }
@@ -8593,6 +8654,7 @@ void Maps::deleteMapScrSprites() {
   hasVisibleProjection = false;
   publishedMapFrame = false;
   visibleRenderResult.buildingCoverage.reset();
+  visibleRenderResult.bakedRoute.reset();
   renderer_diagnostics::noteVisibleRouteMaskBytes(0);
   cameraLag = {};
   cameraEvidence = {};

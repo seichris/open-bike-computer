@@ -166,6 +166,33 @@ void checkRouteOcclusion() {
   assert(opacity[shiftedY * width + 14] == 255);
   assert(opacity[shiftedY * width + 20] == 51);
   assert(opacity[shiftedY * width + 25] == 255);
+
+  // A street letter and its outline both occlude the route, as do buildings.
+  constexpr uint8_t fill[] = {15, 0};
+  constexpr uint8_t halo[] = {0, 3};
+  const map_label_rasterizer::GlyphCoverage glyphCoverage{
+      &mask, [](void *state, int32_t x, int32_t row) {
+        static_cast<map_building_coverage::Mask<> *>(state)->paintSpan(row, x, x + 1, true);
+      }};
+  for (uint8_t pass = 0; pass < 2; ++pass)
+    assert(map_label_rasterizer::drawGlyphPass(
+        color.data(), width, height, width, fill, halo, 2, 1, 0, 0, {24, y},
+        pass, 0xffff, 0, nullptr, glyphCoverage));
+
+  std::array<uint8_t, width * height / 2> ink{};
+  for (int segment = 0; segment < 2; ++segment)
+    map_design_replay::accumulateRouteInk(ink.data(), width, height, 4, y, 28, y, 14);
+  const auto base = color;
+  std::array<uint16_t, width * height> underlay{};
+  map_design_replay::compositeRouteInk(
+      {color.data(), width, height, width}, ink.data(), blue, {mask.view()},
+      [&](size_t index, uint16_t original) { underlay[index] = original; });
+  for (int x : {15, 24, 25}) {
+    const size_t index = y * width + x;
+    assert(color[index] == map_label_rasterizer::blendRgb565(base[index], blue, 3));
+    assert(underlay[index] == base[index]);
+  }
+  assert(color[y * width + 8] == blue);
 }
 
 } // namespace
