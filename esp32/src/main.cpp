@@ -605,7 +605,7 @@ bool startRemoteDeviceDebugSession() {
                                     "remote debug session could not start");
     return false;
   }
-  mapView.setRendererTuningProfile(renderer_tuning::Profile::Current,
+  mapView.setRendererTuningProfile(renderer_tuning::kDefaultProfile,
                                    millis());
   renderer_diagnostics::beginSession(true, millis());
 #if FIRMWARE_DIAGNOSTICS
@@ -613,7 +613,7 @@ bool startRemoteDeviceDebugSession() {
 #endif
   if (!deviceTransferHttp.setEnabled(true, "debug")) {
     deviceTransferHttp.clearPreferredNetwork();
-    mapView.setRendererTuningProfile(renderer_tuning::Profile::Current,
+    mapView.setRendererTuningProfile(renderer_tuning::kDefaultProfile,
                                      millis());
     renderer_diagnostics::endSession(millis());
     deviceDebugHttp.cancelSession();
@@ -648,7 +648,7 @@ bool stopActiveDeviceTransfer() {
     // state and snapshot are reclaimed.
     const bool revoked = deviceTransferHttp.setEnabled(false);
     deviceDebugHttp.cancelSession();
-    mapView.setRendererTuningProfile(renderer_tuning::Profile::Current,
+    mapView.setRendererTuningProfile(renderer_tuning::kDefaultProfile,
                                      millis());
     renderer_diagnostics::endSession(millis());
 #if FIRMWARE_DIAGNOSTICS
@@ -2149,9 +2149,9 @@ void loop() {
         rendererTransferStatus.mode == "debug") {
       if (!rendererRequestMatchesActiveMap(rendererRunRequest.identity)) {
         mapView.setRendererTuningProfile(
-            renderer_tuning::Profile::Current, now);
+            renderer_tuning::kDefaultProfile, now);
         Serial.println(
-            "RENDERER_DIAGNOSTICS: rejected window restored current profile");
+            "RENDERER_DIAGNOSTICS: rejected window restored default profile");
       } else {
         const uint32_t currentGpsPacketSequence =
             bleNavServer.getDebugStats().gpsPacketCount;
@@ -2160,9 +2160,9 @@ void loop() {
                 rendererRunRequest.profile, now,
                 currentGpsPacketSequence)) {
           mapView.setRendererTuningProfile(
-              renderer_tuning::Profile::Current, now);
+              renderer_tuning::kDefaultProfile, now);
           Serial.println(
-              "RENDERER_DIAGNOSTICS: inactive window restored current profile");
+              "RENDERER_DIAGNOSTICS: inactive window restored default profile");
         } else {
           mapView.setRendererTuningProfile(rendererRunRequest.profile, now);
           device_debug::frameStore().requestNextFrame();
@@ -2456,11 +2456,11 @@ void loop() {
       }
       if (!ordinaryWindowApplied) {
         mapView.setRendererTuningProfile(
-            renderer_tuning::Profile::Current, now);
+            renderer_tuning::kDefaultProfile, now);
         renderer_diagnostics::endSession(now);
         ordinaryRendererSessionActive = false;
         Serial.println(
-            "RENDERER_DIAGNOSTICS: rejected ordinary window restored current profile");
+            "RENDERER_DIAGNOSTICS: rejected ordinary window restored default profile");
       }
     }
   }
@@ -2473,7 +2473,7 @@ void loop() {
         !rendererSessionBleStats.authenticated ||
         rendererTransferBecameActive) {
       mapView.setRendererTuningProfile(
-          renderer_tuning::Profile::Current, now);
+          renderer_tuning::kDefaultProfile, now);
       renderer_diagnostics::endSession(now);
       ordinaryRendererSessionActive = false;
     }

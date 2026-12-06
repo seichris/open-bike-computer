@@ -25,7 +25,7 @@ constexpr bool kDesignReplayEnabled = true;
 constexpr bool kDesignReplayEnabled = false;
 #endif
 constexpr Profile kDefaultProfile =
-    kDesignReplayEnabled ? Profile::DesignNight : Profile::Current;
+    kDesignReplayEnabled ? Profile::DesignNightTurns : Profile::Current;
 
 constexpr bool isDesignReplay(Profile profile) {
   return kDesignReplayEnabled &&
