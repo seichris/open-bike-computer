@@ -182,6 +182,7 @@ struct MapRenderSettings {
 };
 
 extern MapRenderSettings mapRenderSettings;
+bool mapNavigationBatterySavingEnabled();
 const ScreenMapRenderSettings &currentMapStyleSettings();
 
 NavigationData getCurrentNavigationData();

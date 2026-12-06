@@ -171,6 +171,21 @@ public:
   }
 
   const Config &config() const { return config_; }
+
+  // Rebase a centered crop without rebuilding the optics or near plane.
+  // The same world point moves by the crop inset in raster coordinates.
+  Projection insetRaster(uint16_t pixels) const {
+    if (pixels * 2U >= config_.viewportWidth || pixels * 2U >= config_.viewportHeight)
+      return *this;
+    Projection cropped = *this;
+    cropped.config_.viewportWidth -= pixels * 2U;
+    cropped.config_.viewportHeight -= pixels * 2U;
+    cropped.config_.anchorX -= pixels;
+    cropped.config_.anchorY -= pixels;
+    cropped.config_.horizontalHorizonY -= pixels;
+    return cropped;
+  }
+
   Mode mode() const { return config_.mode; }
   bool isBirdsEye() const { return config_.mode != Mode::Flat; }
   bool isHorizontal() const { return config_.mode == Mode::Horizontal; }
@@ -226,13 +241,18 @@ public:
   ProjectedPoint projectElevatedGround(
       GroundPoint ground, double physicalHeightMeters,
       double blockMercatorScale = 1.0) const {
-    ProjectedPoint projected = projectGround(ground);
+    return elevateProjectedPoint(projectGround(ground), physicalHeightMeters,
+                                 blockMercatorScale);
+  }
+
+  ProjectedPoint elevateProjectedPoint(ProjectedPoint projected,
+                                       double physicalHeightMeters,
+                                       double blockMercatorScale) const {
     if (!projected.valid || !(physicalHeightMeters > 0.0))
       return projected;
     const double correctedHeight =
         physicalHeightMeters * std::max(1.0, blockMercatorScale);
-    projected.y -= correctedHeight *
-                   map_transform::worldToScreenScale(config_.zoom) *
+    projected.y -= correctedHeight * worldToScreenScale_ *
                    projected.depthScale;
     return projected;
   }

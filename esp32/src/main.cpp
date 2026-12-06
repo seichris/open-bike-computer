@@ -49,6 +49,7 @@
 #include "maps.hpp"
 #include "device_transfer_http.hpp"
 #include "device_debug_http.hpp"
+#include "panel_video.hpp"
 #include "firmware_update_http.hpp"
 #include "firmware_maintenance.hpp"
 #include "firmware_metadata.hpp"
@@ -89,6 +90,13 @@ extern Storage storage;
 extern Battery battery;
 extern Power power;
 extern Maps mapView;
+
+#if DEVICE_REMOTE_DEBUG
+bool appMapGuidanceMarkerArea(lv_area_t &area) {
+  return isMainScreen && isMapGuidanceScreenActive() &&
+         mapView.positionMarkerArea(area);
+}
+#endif
 device_transfer::HttpTransferServer deviceTransferHttp;
 map_transfer::MapTransferHttpServer mapTransferHttp;
 firmware_update::FirmwareUpdateHttpServer firmwareUpdateHttp;
@@ -182,6 +190,9 @@ static uint32_t wavesharePowerPairingGeneration = 0;
 // Called by the panel driver only after a frame has reached the display. This
 // keeps physical confirmation disabled until the comparison code is visible.
 void appDisplayFlushCompleted() {
+#if DEVICE_REMOTE_DEBUG
+  mapView.noteColdMapPanelFlush(millis());
+#endif
   if (isWaitingPairingComparisonVisible()) {
     bleNavServer.noteOwnershipDisplayFlushCompleted();
   }
@@ -602,7 +613,7 @@ bool startRemoteDeviceDebugSession() {
                                     "remote debug session could not start");
     return false;
   }
-  mapView.setRendererTuningProfile(renderer_tuning::Profile::Current,
+  mapView.setRendererTuningProfile(renderer_tuning::kDefaultProfile,
                                    millis());
   renderer_diagnostics::beginSession(true, millis());
 #if FIRMWARE_DIAGNOSTICS
@@ -610,7 +621,7 @@ bool startRemoteDeviceDebugSession() {
 #endif
   if (!deviceTransferHttp.setEnabled(true, "debug")) {
     deviceTransferHttp.clearPreferredNetwork();
-    mapView.setRendererTuningProfile(renderer_tuning::Profile::Current,
+    mapView.setRendererTuningProfile(renderer_tuning::kDefaultProfile,
                                      millis());
     renderer_diagnostics::endSession(millis());
     deviceDebugHttp.cancelSession();
@@ -645,7 +656,7 @@ bool stopActiveDeviceTransfer() {
     // state and snapshot are reclaimed.
     const bool revoked = deviceTransferHttp.setEnabled(false);
     deviceDebugHttp.cancelSession();
-    mapView.setRendererTuningProfile(renderer_tuning::Profile::Current,
+    mapView.setRendererTuningProfile(renderer_tuning::kDefaultProfile,
                                      millis());
     renderer_diagnostics::endSession(millis());
 #if FIRMWARE_DIAGNOSTICS
@@ -1960,9 +1971,13 @@ void setup() {
   });
   mapTransferHttp.setStreamStorageAvailable(storage.mapStorageAvailable() &&
                                             storage.getSdLoaded());
-  mapTransferHttp.setStorageControlSubmit([](void (*work)(void *), void *context) {
-    return mapView.requestStorageControl(work, context);
-  });
+  mapTransferHttp.setStorageControlSubmit(
+      [](void (*work)(void *), void *context, bool deferrable) {
+        return mapView.requestStorageControl(work, context, deferrable);
+      });
+  mapTransferHttp.setInventoryYield(
+      [] { return mapView.firstMapRenderPending(); },
+      [] { return mapView.shouldYieldLibraryScan(); });
   firmwareUpdateHttp.configure(&deviceTransferHttp);
   mapTransferHttp.setOperationOwner(firmwareUpdateHttp.operationOwner());
   deviceTransferHttp.setStatusChangedCallback(
@@ -2099,6 +2114,7 @@ void loop() {
     return;
   }
   uint32_t now = millis();
+  panel_video::poll(now);
   ride_diagnostics::process(now);
   const uint32_t wakeReasons =
       pendingUiWakeReasons | ui_scheduler::wait(0);
@@ -2142,9 +2158,9 @@ void loop() {
         rendererTransferStatus.mode == "debug") {
       if (!rendererRequestMatchesActiveMap(rendererRunRequest.identity)) {
         mapView.setRendererTuningProfile(
-            renderer_tuning::Profile::Current, now);
+            renderer_tuning::kDefaultProfile, now);
         Serial.println(
-            "RENDERER_DIAGNOSTICS: rejected window restored current profile");
+            "RENDERER_DIAGNOSTICS: rejected window restored default profile");
       } else {
         const uint32_t currentGpsPacketSequence =
             bleNavServer.getDebugStats().gpsPacketCount;
@@ -2153,9 +2169,9 @@ void loop() {
                 rendererRunRequest.profile, now,
                 currentGpsPacketSequence)) {
           mapView.setRendererTuningProfile(
-              renderer_tuning::Profile::Current, now);
+              renderer_tuning::kDefaultProfile, now);
           Serial.println(
-              "RENDERER_DIAGNOSTICS: inactive window restored current profile");
+              "RENDERER_DIAGNOSTICS: inactive window restored default profile");
         } else {
           mapView.setRendererTuningProfile(rendererRunRequest.profile, now);
           device_debug::frameStore().requestNextFrame();
@@ -2449,11 +2465,11 @@ void loop() {
       }
       if (!ordinaryWindowApplied) {
         mapView.setRendererTuningProfile(
-            renderer_tuning::Profile::Current, now);
+            renderer_tuning::kDefaultProfile, now);
         renderer_diagnostics::endSession(now);
         ordinaryRendererSessionActive = false;
         Serial.println(
-            "RENDERER_DIAGNOSTICS: rejected ordinary window restored current profile");
+            "RENDERER_DIAGNOSTICS: rejected ordinary window restored default profile");
       }
     }
   }
@@ -2466,7 +2482,7 @@ void loop() {
         !rendererSessionBleStats.authenticated ||
         rendererTransferBecameActive) {
       mapView.setRendererTuningProfile(
-          renderer_tuning::Profile::Current, now);
+          renderer_tuning::kDefaultProfile, now);
       renderer_diagnostics::endSession(now);
       ordinaryRendererSessionActive = false;
     }
@@ -2526,6 +2542,7 @@ void loop() {
   }
   displayPowerManager.applyPendingPanelChange();
   if (displayPowerManager.takeFullRefreshRequired()) {
+    panel_video::invalidateArrowWindow();
     lv_obj_invalidate(lv_screen_active());
   }
 

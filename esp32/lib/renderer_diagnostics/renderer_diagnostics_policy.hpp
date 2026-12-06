@@ -209,6 +209,34 @@ struct PoiPassSample {
   std::array<uint32_t, 5> acceptedCategories{};
 };
 
+struct DrawStageSample {
+  uint32_t groundMs = 0;
+  uint32_t roadsMs = 0;
+  uint32_t canopySetupMs = 0;
+  uint32_t buildingsAndCanopiesMs = 0;
+  uint32_t annotationsMs = 0;
+  bool measured = false;
+  struct BuildingSurfaces {
+    uint32_t projectionUs = 0;
+    uint32_t polygonFillUs = 0;
+    uint32_t windowDrawUs = 0;
+    bool measured = false;
+  } buildingSurfaces{};
+  struct RoadPass {
+    uint32_t projectionUs = 0;
+    uint32_t rasterizationUs = 0;
+  };
+  struct RoadTiming {
+    RoadPass casing{};
+    RoadPass fill{};
+    uint32_t residentBlocks = 0;
+    uint32_t activeBlocks = 0;
+    bool measured = false;
+    uint32_t reusedFillStrokes = 0;
+    uint32_t fillWorkspaceBytes = 0;
+  } roadTiming{};
+};
+
 struct RenderSample {
   uint32_t totalMs = 0;
   uint32_t blockLoadMs = 0;
@@ -220,6 +248,7 @@ struct RenderSample {
   uint32_t poiDrawMs = 0;
   BuildingPassSample buildings{};
   PoiPassSample pois{};
+  DrawStageSample drawStages{};
 };
 
 struct JobCounters {
@@ -366,6 +395,7 @@ struct Snapshot {
   uint32_t timestampMs = 0;
   uint32_t measurementWindowId = 0;
   uint32_t windowStartedAtMs = 0;
+  uint32_t visibleRouteMaskBytes = 0;
   BuildIdentity build{};
   RunIdentity run{};
   renderer_tuning::Profile profile = renderer_tuning::Profile::Current;
@@ -395,6 +425,7 @@ struct Snapshot {
   uint16_t maximumMarkerResidualTenths = 0;
   BuildingPassSample buildings{};
   PoiPassSample pois{};
+  DrawStageSample drawStages{};
   std::array<uint32_t, 6> limiterPasses{};
   JobCounters jobs{};
   uint32_t interrupted = 0;
@@ -756,6 +787,7 @@ public:
     result.buildings = buildings_;
     result.buildings.allocationFallback = allocationFallbackObserved_;
     result.pois = pois_;
+    result.drawStages = drawStages_;
     result.limiterPasses = limiterPasses_;
     result.jobs = jobs_;
     result.interrupted = interrupted_;
@@ -787,6 +819,7 @@ private:
     poiTotal_.note(sample.poiGatherMs + sample.poiLayoutMs + sample.poiDrawMs);
     buildings_ = sample.buildings;
     pois_ = sample.pois;
+    drawStages_ = sample.drawStages;
     allocationFallbackObserved_ =
         allocationFallbackObserved_ || sample.buildings.allocationFallback;
     for (size_t index = 0; index < limiterPasses_.size(); ++index) {
@@ -889,6 +922,7 @@ private:
     maximumMarkerResidualTenths_ = 0;
     buildings_ = {};
     pois_ = {};
+    drawStages_ = {};
     allocationFallbackObserved_ = false;
     limiterPasses_.fill(0);
     jobs_ = {};
@@ -941,6 +975,7 @@ private:
   uint16_t maximumMarkerResidualTenths_ = 0;
   BuildingPassSample buildings_{};
   PoiPassSample pois_{};
+  DrawStageSample drawStages_{};
   bool allocationFallbackObserved_ = false;
   std::array<uint32_t, 6> limiterPasses_{};
   JobCounters jobs_{};

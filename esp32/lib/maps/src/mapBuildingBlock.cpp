@@ -22,6 +22,64 @@ bool fail(std::string *error, const char *message) {
 
 } // namespace
 
+Point PackedPoints::operator[](size_t index) const {
+  const auto *point = bytes + index * 4U;
+  return {sle16(point), sle16(point + 2)};
+}
+
+PackedRing PackedRings::Iterator::operator*() const {
+  const uint16_t count = le16(bytes);
+  return {(bytes[2] & 1U) != 0, {bytes + 4, count},
+          {bytes + 4 + 4U * count, count}};
+}
+
+PackedRings::Iterator &PackedRings::Iterator::operator++() {
+  const uint16_t count = le16(bytes);
+  bytes += 4U + 4U * count + (count + 7U) / 8U;
+  --remaining;
+  return *this;
+}
+
+bool PackedBlock::index(const map_block_format::ValidatedBlock &block,
+                        bool (*cancelled)()) {
+  offsets_.clear();
+  stats = {};
+  const auto section = block.section(map_block_format::SectionType::Buildings);
+  if (section.length == 0)
+    return true;
+  bytes_ = block.data() + section.offset;
+  stats.records = le16(bytes_);
+  offsets_.reserve(stats.records);
+  const uint8_t *record = bytes_ + 8;
+  for (uint32_t index = 0; index < stats.records; ++index) {
+    if ((index & 31U) == 0 && cancelled && cancelled()) {
+      offsets_.clear();
+      stats = {};
+      return false;
+    }
+    offsets_.push_back(static_cast<uint32_t>(record - bytes_));
+    const uint8_t provenance = record[2];
+    if (provenance < stats.provenance.size())
+      ++stats.provenance[provenance];
+    const uint16_t ringCount = le16(record + 16);
+    stats.rings += ringCount;
+    auto ring = PackedRings::Iterator{record + 18, ringCount};
+    while (ring.remaining != 0) {
+      stats.points += le16(ring.bytes);
+      ++ring;
+    }
+    record = ring.bytes;
+  }
+  return true;
+}
+
+PackedBuilding PackedBlock::operator[](size_t index) const {
+  const uint8_t *record = bytes_ + offsets_[index];
+  return {record[1], le16(record + 4), le16(record + 6),
+          sle16(record + 8), sle16(record + 10), sle16(record + 12),
+          sle16(record + 14), {record + 18, le16(record + 16)}};
+}
+
 size_t Block::decodedBytes() const {
   size_t bytes = buildings.capacity() * sizeof(Building);
   for (const auto &building : buildings) {

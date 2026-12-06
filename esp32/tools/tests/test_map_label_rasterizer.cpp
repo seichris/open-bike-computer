@@ -1,9 +1,12 @@
 #include "../../lib/maps/src/mapLabelRasterizer.hpp"
+#include "../../lib/maps/src/mapDesignReplay.hpp"
+#include "../../lib/maps/src/mapRoadRaster.hpp"
 
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <random>
 
 namespace {
 
@@ -18,9 +21,187 @@ uint32_t fnv1a(const uint16_t *pixels, size_t count) {
   return value;
 }
 
+void checkClippedStrokes() {
+  constexpr int width = 74;
+  constexpr int height = 59;
+  constexpr int stride = 79;
+  std::array<uint16_t, stride * height> reference{};
+  std::array<uint16_t, stride * height> fast{};
+  for (size_t index = 0; index < reference.size(); ++index)
+    reference[index] = fast[index] = uint16_t(index * 107U);
+  const map_surface::Rgb565Surface surface{fast.data(), width, height, stride};
+  const auto check = [&](float x0, float y0, float x1, float y1, float diameter,
+                         uint16_t color) {
+    map_design_replay::stroke(width, height, x0, y0, x1, y1, diameter,
+                              [&](int x, int y, uint8_t alpha) {
+      auto &pixel = reference[y * stride + x];
+      pixel = map_label_rasterizer::blendRgb565(pixel, color, alpha);
+    });
+    map_design_replay::smoothLine(surface, x0, y0, x1, y1, diameter, color);
+    assert(reference == fast);
+  };
+
+  // Caps near the screen edge, crossing the whole raster, and long segments
+  // that miss a corner even though their unpadded bounds overlap.
+  check(-4.1f, 23.5f, -4.1f, 23.5f, 9.f, 0x2222);
+  check(-20.f, 60.f, 71.f, 60.f, 6.6f, 0xf3ff);
+  check(32.f, -8192.f, 46.f, 8192.f, 19.f, 0x591f);
+  check(-16000.f, -500.f, 250.f, 70.f, 26.6f, 0x711f);
+  check(-65.3f, 100.f, 26.f, -94.3f, 4.4f, 0x177f);
+  check(2.f, 0.f, 42.f, 1.e-40f, 12.f, 0xb7bf);
+
+  std::mt19937 generator(27291);
+  std::uniform_real_distribution<float> coordinate(-160.f, 225.f);
+  std::uniform_real_distribution<float> longCoordinate(-8000.f, 8000.f);
+  std::uniform_real_distribution<float> diameter(0.75f, 26.6f);
+  for (unsigned index = 0; index < 12000; ++index) {
+    float x0 = coordinate(generator);
+    float y0 = coordinate(generator);
+    float x1 = coordinate(generator);
+    float y1 = coordinate(generator);
+    switch (index & 7U) {
+    case 0: x1 = x0; break;
+    case 1: y1 = y0; break;
+    case 2: x1 = x0; y1 = y0; break;
+    case 3:
+      x0 = longCoordinate(generator);
+      x1 = longCoordinate(generator);
+      y0 = longCoordinate(generator);
+      y1 = longCoordinate(generator);
+      break;
+    }
+    check(x0, y0, x1, y1, diameter(generator), uint16_t(generator()));
+  }
+}
+
+void checkTightStreetBounds() {
+  constexpr int width = 74;
+  constexpr int height = 59;
+  constexpr int stride = 79;
+  constexpr uint16_t color = 0x5a63;
+  constexpr std::array<std::array<float, 4>, 8> segments{{
+      {{10.3f, -40.7f, 90.1f, 120.9f}},
+      {{90.f, 70.f, -30.f, -10.f}},
+      {{0.f, 0.f, 64.f, 16.f}},
+      {{0.f, 0.f, 16.f, 64.f}},
+      {{0.f, 0.f, 64.001f, 16.f}},
+      {{0.f, 0.f, 15.999f, 64.f}},
+      {{-8192.f, -8192.f, 8192.f, 8192.f}},
+      {{8000.f, -8192.f, -8000.f, 8000.f}},
+  }};
+  std::array<uint16_t, stride * height> reference{};
+  std::array<uint16_t, stride * height> tightened{};
+  const map_surface::Rgb565Surface original{reference.data(), width, height, stride};
+  const map_surface::Rgb565Surface candidate{tightened.data(), width, height, stride};
+  for (const auto &segment : segments) {
+    const auto [x0, y0, x1, y1] = segment;
+    for (uint8_t fillWidth = 1; fillWidth <= 24; ++fillWidth) {
+      for (bool casing : {false, true}) {
+        for (size_t index = 0; index < reference.size(); ++index)
+          reference[index] = tightened[index] = uint16_t(index * 107U);
+        map_design_replay::smoothLine(original, x0, y0, x1, y1,
+                                     fillWidth + (casing ? 2.6f : 0.f), color);
+        map_road_raster::drawStreet(candidate, x0, y0, x1, y1, fillWidth, color, casing);
+        assert(tightened == reference);
+      }
+    }
+  }
+}
+
+void checkLargerFacadeWindows() {
+  constexpr int width = 40;
+  constexpr int height = 32;
+  constexpr uint16_t wallColor = 0xB596;
+  std::array<uint16_t, width * height> pixels;
+  pixels.fill(wallColor);
+  const map_surface::Rgb565Surface surface{pixels.data(), width, height, width};
+  struct Point { int x, y; };
+  std::array<Point, 4> wall{{{8, 24}, {32, 24}, {32, 8}, {8, 8}}};
+  const uint16_t shade = map_label_rasterizer::blendRgb565(wallColor, 0, 3);
+
+  assert(map_design_replay::drawWindows(surface, wall, wallColor) == 3);
+  assert(std::count(pixels.begin(), pixels.end(), shade) == 3 * 5 * 6);
+
+  // An adjacent face can have exactly the same color. Its pixels still
+  // cannot receive a window from this sloped face, in either winding.
+  wall = {{{8, 24}, {32, 16}, {32, 8}, {8, 16}}};
+  for (int winding = 0; winding < 2; ++winding) {
+    pixels.fill(wallColor);
+    assert(map_design_replay::drawWindows(surface, wall, wallColor) == 3);
+    for (int y = 0; y < height; ++y) {
+      for (int x = 0; x < width; ++x) {
+        if (surface.row(y)[x] == shade)
+          assert(x >= 8 && x <= 32 && 56 <= 3 * y + x && 3 * y + x <= 80);
+      }
+    }
+    std::swap(wall[0], wall[1]);
+    std::swap(wall[2], wall[3]);
+  }
+}
+
+void checkRouteOcclusion() {
+  constexpr int width = 32;
+  constexpr int height = 24;
+  constexpr int y = 12;
+  constexpr uint16_t blue = 0x041f;
+  std::array<uint16_t, width * height> color{};
+  std::array<uint8_t, width * height> opacity{};
+  const map_surface::Rgb565A8Surface surface{
+      color.data(), opacity.data(), width, height, width, width};
+  map_building_coverage::Mask<> mask({0, 0, width, height});
+  mask.paintSpan(y, 12, 19, true);
+  map_design_replay::smoothRoute(surface, 4.f, float(y), 28.f, float(y),
+                                14.f, blue, {mask.view(), 0});
+  assert(opacity[y * width + 8] == 255 && color[y * width + 8] == blue);
+  assert(opacity[y * width + 15] == 51 && color[y * width + 15] == blue);
+  assert(opacity[y * width + 24] == 255 && color[y * width + 24] == blue);
+
+  constexpr int shiftX = 5;
+  constexpr int shiftY = -3;
+  constexpr int shiftedY = y + shiftY;
+  surface.clearAlpha();
+  map_design_replay::smoothRoute(
+      surface, 4.f, float(shiftedY), 28.f, float(shiftedY), 14.f, blue,
+      {mask.view(), 0, shiftX, shiftY});
+  assert(opacity[shiftedY * width + 14] == 255);
+  assert(opacity[shiftedY * width + 20] == 51);
+  assert(opacity[shiftedY * width + 25] == 255);
+
+  // A street letter and its outline both occlude the route, as do buildings.
+  constexpr uint8_t fill[] = {15, 0};
+  constexpr uint8_t halo[] = {0, 3};
+  const map_label_rasterizer::GlyphCoverage glyphCoverage{
+      &mask, [](void *state, int32_t x, int32_t row) {
+        static_cast<map_building_coverage::Mask<> *>(state)->paintSpan(row, x, x + 1, true);
+      }};
+  for (uint8_t pass = 0; pass < 2; ++pass)
+    assert(map_label_rasterizer::drawGlyphPass(
+        color.data(), width, height, width, fill, halo, 2, 1, 0, 0, {24, y},
+        pass, 0xffff, 0, nullptr, glyphCoverage));
+
+  std::array<uint8_t, width * height / 2> ink{};
+  for (int segment = 0; segment < 2; ++segment)
+    map_design_replay::accumulateRouteInk(ink.data(), width, height, 4, y, 28, y, 14);
+  const auto base = color;
+  std::array<uint16_t, width * height> underlay{};
+  map_design_replay::compositeRouteInk(
+      {color.data(), width, height, width}, ink.data(), blue, {mask.view()},
+      [&](size_t index, uint16_t original) { underlay[index] = original; });
+  for (int x : {15, 24, 25}) {
+    const size_t index = y * width + x;
+    assert(color[index] == map_label_rasterizer::blendRgb565(base[index], blue, 3));
+    assert(underlay[index] == base[index]);
+  }
+  assert(color[y * width + 8] == blue);
+}
+
 } // namespace
 
 int main() {
+  checkClippedStrokes();
+  checkTightStreetBounds();
+  checkLargerFacadeWindows();
+  checkRouteOcclusion();
   using namespace map_label_rasterizer;
   assert(blendRgb565(0x0000, 0xffff, 0) == 0x0000);
   assert(blendRgb565(0x0000, 0xffff, 15) == 0xffff);

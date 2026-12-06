@@ -2036,6 +2036,21 @@ static void testPersistentMapLibrary() {
   assert(!installer.removeInstalledMap(maps[5].sessionId, maps[5].manifestReceipt).ok);
   assert(installer.removeInstalledMap(maps[2].sessionId, maps[2].manifestReceipt).ok);
   assert(installer.readMapLibrary(maps).ok && maps.size() == 5);
+  // Resume the real filesystem scan across repeated pauses. It must keep
+  // each file size and payload contribution exactly once.
+  map_transfer::MapTransferInstaller::LibraryScan scan;
+  static unsigned yieldChecks = 0;
+  const auto shouldYield = [] { return ++yieldChecks % 3 == 0; };
+  auto scanStatus = installer.resumeMapLibrary(scan, shouldYield);
+  assert(scanStatus.code == "library_deferred");
+  for (unsigned slices = 0; scanStatus.code == "library_deferred" && slices < 32; ++slices)
+    scanStatus = installer.resumeMapLibrary(scan, shouldYield);
+  assert(scanStatus.ok && scan.maps.size() == maps.size());
+  for (size_t i = 0; i < maps.size(); ++i) {
+    assert(scan.maps[i].sessionId == maps[i].sessionId);
+    assert(scan.maps[i].available == maps[i].available);
+    assert(scan.maps[i].payloadBytes == maps[i].payloadBytes);
+  }
   // Same-size corruption is deliberately invisible to cheap inventory, but
   // must be rejected before selecting/reusing the installed payload.
   const auto corrupt = root + maps[1].root + "/+0000+0000/0.fmb";

@@ -277,6 +277,8 @@ public:
     std::vector<map_terrain::ShadeGrid> fineShade;
     std::vector<Polygon> polygons;
     std::vector<Polyline> polylines;
+    size_t polygonCount() const { return polygons.size(); }
+    size_t polylineCount() const { return polylines.size(); }
   };
   struct MemCache {
     std::vector<MapBlock *> blocks;
@@ -332,6 +334,7 @@ public:
   SemaphoreHandle_t renderStateMutex = this;
   void (*pendingStorageControl_)(void *) = nullptr;
   void *pendingStorageControlContext_ = nullptr;
+  bool pendingStorageControlDeferrable_ = false;
   bool pendingVectorMapActivationValid = false;
   bool completedVectorMapActivationValid = false;
   bool pendingNearbySearchValid = false;
@@ -350,7 +353,8 @@ public:
   bool recoverRenderWorkerIfNeeded() { return true; }
   void cancelNearbySearch() {}
   void pauseNearbySearchOnStorageOwner() { activeNearbyCursor.reset(); }
-  MapBlock *readMapBlockBinary(const char *, size_t) {
+  void discardReadyRenderResult() { readyRenderResultValid = false; }
+  MapBlock *readMapBlockBinary(std::unique_ptr<char, decltype(&free)>, size_t) {
     auto *block = new MapBlock();
     block->formatVersion = binaryFormatVersion;
     isMapFound = true;
@@ -370,7 +374,8 @@ public:
       uint8_t probedBlockVersion = 0);
   map_probe_diagnostics::Result
   activateVectorMapFolderOnStorageOwner(const std::string &folder);
-  bool requestStorageControl(void (*work)(void *), void *context);
+  bool firstMapRenderPendingLocked() const { return false; }
+  bool requestStorageControl(void (*work)(void *), void *context, bool deferrable = false);
   bool requestVectorMapFolderActivation(const std::string &folder);
   bool processPendingNearbySearch();
   void bindMapStorageRoot(const char *root);

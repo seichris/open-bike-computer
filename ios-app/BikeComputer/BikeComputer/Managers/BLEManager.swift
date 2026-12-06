@@ -508,6 +508,8 @@ enum DeviceBLEProtocol {
     static let displayInactivityTimeoutsSettingID: UInt8 = 38
     /// One friend-marker size (percent, 100–300) for every device map screen.
     static let friendMarkerScaleSettingID: UInt8 = 39
+    static let navigationBatterySavingSettingID: UInt8 = 40
+    static let navigationBatterySavingTLVType: UInt8 = 6
     static let friendMarkerScaleSettingCoalescingKey = "friend-marker-scale-setting"
     static let currentScreenMaskMarker: Int32 = 1 << 30
     static let defaultMapStreetLabelsEnabled = true
@@ -1114,6 +1116,7 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var supports3DBuildings: Bool = false
     @Published private(set) var supportsMapPois: Bool = false
     @Published private(set) var supportsMapNavigationOrientation = false
+    @Published private(set) var navigationBatterySaving: Bool?
     @Published private(set) var supportsGroupRiders = false
     @Published private(set) var supportsFriendMarkerScale = false
     /// Route elevation profiles (ELV1) and the optional Elevation screen.
@@ -5806,6 +5809,14 @@ class BLEManager: NSObject, ObservableObject {
     private func sendPhoneBatteryStatus(force: Bool = false) {}
 #endif
 
+    func setNavigationBatterySaving(_ enabled: Bool) {
+        guard navigationBatterySaving != nil else { return }
+        if sendSetting(id: DeviceBLEProtocol.navigationBatterySavingSettingID,
+                       value: enabled ? 1 : 0) {
+            navigationBatterySaving = enabled
+        }
+    }
+
     private static func isLegacyMapProfileSetting(_ id: UInt8) -> Bool {
         id == 1 || id == 2 || id == 3 || id == 7 || id == 8 || id == 9 || id == 10
     }
@@ -5966,6 +5977,7 @@ class BLEManager: NSObject, ObservableObject {
         supports3DBuildings = false
         supportsMapPois = false
         supportsMapNavigationOrientation = false
+        navigationBatterySaving = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -7647,6 +7659,7 @@ class BLEManager: NSObject, ObservableObject {
         supports3DBuildings = false
         supportsMapPois = false
         supportsMapNavigationOrientation = false
+        navigationBatterySaving = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -11220,6 +11233,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supports3DBuildings = false
         supportsMapPois = false
         supportsMapNavigationOrientation = false
+        navigationBatterySaving = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -11286,6 +11300,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         let powerButtonConfig: Data?
         var parsedDisplay: DeviceDisplayMetadata?
         var parsedPositionSource: DevicePositionSourceMetadata?
+        var parsedNavigationBatterySaving: Bool?
         var screenConfigurationCapabilities:
             DeviceScreenConfigurationCapabilities? = nil
         var extendedFeatureFlags: UInt32 = 0
@@ -11357,6 +11372,12 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                         break
                     }
                     parsedPositionSource = metadata
+                } else if type == DeviceBLEProtocol.navigationBatterySavingTLVType {
+                    guard length == 1, data[offset] <= 1 else {
+                        valid = false
+                        break
+                    }
+                    parsedNavigationBatterySaving = data[offset] == 1
                 } else if type == RideBLEGeneratedProtocolV1
                     .screenConfigurationCapabilityTLVType {
                     guard let parsed = DeviceScreenConfigurationCapabilities(
@@ -11391,6 +11412,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             return true
         }
         positionSourceMetadata = parsedPositionSource
+        navigationBatterySaving = parsedNavigationBatterySaving
         if parsedDisplay?.isEPaper == true { hardwareLabel = "Waveshare ePaper 3.97" }
         let legacyFlags = UInt8(truncatingIfNeeded: flags)
         let hasDeviceSounds = legacyFlags & DeviceBLEProtocol.deviceSoundsCapabilityMask != 0

@@ -1954,8 +1954,10 @@ void fullScreenEvent(lv_event_t *event) {
     lv_obj_add_flag(notifyBarIcons, LV_OBJ_FLAG_HIDDEN);
   }
 
-  mapView.deleteMapScrSprites();
-  mapView.createMapScrSprites();
+  if (!map_profile_protocol::STABLE_CAMERA_ENABLED || !mapView.hasMapCanvas()) {
+    mapView.deleteMapScrSprites();
+    mapView.createMapScrSprites();
+  }
 
   requestMapRender(map_render_policy::Reason::Style);
 
@@ -2838,6 +2840,7 @@ static void showMainTile(tileName tile) {
     mapTileTransitionStartedMs = 0;
     mapTileTransitionUsedRenderAhead = false;
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+    mapView.releaseRouteCoverageOnScreenExit();
     lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(rideStatsTile, LV_OBJ_FLAG_HIDDEN);
     if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {

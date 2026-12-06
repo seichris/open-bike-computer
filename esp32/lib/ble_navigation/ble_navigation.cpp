@@ -146,6 +146,11 @@ extern bool isMapGuidanceScreenActive();
 // Map rendering settings moved to header for external access
 // Global map render settings (accessible from maps.cpp)
 MapRenderSettings mapRenderSettings;
+static std::atomic<bool> navigationBatterySaving{false};
+
+bool mapNavigationBatterySavingEnabled() {
+  return navigationBatterySaving.load();
+}
 
 // NVS Preferences for persistent settings
 static Preferences settingsPrefs;
@@ -5296,7 +5301,12 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
   const bool speakerAvailable = waveshare_board::speaker::isAvailable();
   const bool powerButtonHonkAvailable =
       waveshare_board::speaker::isPowerButtonHonkAvailable();
-  uint8_t response[device_capabilities_protocol::CAP2_MAX_BYTES] = {
+  constexpr bool supportsNavigationMotion =
+      board::display::navigationMapMotion && map_profile_protocol::STABLE_CAMERA_ENABLED;
+  constexpr size_t capacity = supportsNavigationMotion
+      ? device_capabilities_protocol::CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING
+      : device_capabilities_protocol::CAP2_MAX_BYTES;
+  uint8_t response[capacity] = {
       'C', 'A', 'P', 'S',
       static_cast<uint8_t>(
           waveshare_board::speaker::capabilityFlags(
@@ -5539,13 +5549,15 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
       extendedFeatureFlags &= ~device_capabilities_protocol::epaper_policy::
           UNSUPPORTED_EXTENDED_FEATURES;
     }
+    const bool batterySaving = mapNavigationBatterySavingEnabled();
     responseSize = device_capabilities_protocol::encodeCap2(
         featureFlags, powerPayload,
         includePowerButtonConfig && powerButtonHonkAvailable, response,
         sizeof(response), screenConfigurationTLV,
         screenConfigurationTLVLength, extendedFeatureFlags,
         includeDisplay ? displayMetadata : nullptr,
-        includePositionSource ? positionSourceMetadata : nullptr);
+        includePositionSource ? positionSourceMetadata : nullptr,
+        supportsNavigationMotion ? &batterySaving : nullptr);
     if (responseSize == 0) {
       Serial.println("BLE Capabilities: CAP2 encoding failed");
       return;
@@ -6895,6 +6907,24 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
         settingsPrefs, mapRenderSettings.mapNavigationRotationMode);
     settingsPrefs.end();
     break;
+  case map_profile_protocol::MAP_NAVIGATION_BATTERY_SAVING_SETTING_ID: {
+    if (!board::display::navigationMapMotion ||
+        !map_profile_protocol::STABLE_CAMERA_ENABLED ||
+        settingValue < 0 || settingValue > 1)
+      return;
+    const bool enabled = settingValue == 1;
+    if (mapNavigationBatterySavingEnabled() == enabled)
+      return;
+    if (!settingsPrefs.begin("mapSettings", false))
+      return;
+    const bool saved = settingsPrefs.putBool("navBattery", enabled) == 1;
+    settingsPrefs.end();
+    if (saved) {
+      navigationBatterySaving.store(enabled);
+      requestMapRender(map_render_policy::Reason::Style);
+    }
+    return;
+  }
   default:
     Serial.printf("BLE Settings: Unknown setting ID %d from %s\n", settingId,
                   source == nullptr ? "unknown" : source);
@@ -8378,6 +8408,8 @@ static void loadSettingsFromNVS() {
   mapRenderSettings.mapRotationMode = prefs.getUChar("mapRotMode", 0);
   mapRenderSettings.mapNavigationRotationMode =
       map_profile_persistence::loadNavigationRotation(prefs);
+  navigationBatterySaving.store(
+      board::display::navigationMapMotion && prefs.getBool("navBattery", false));
   mapRenderSettings.tapToSwitchScreens = prefs.getUChar("tapSwitch", 0);
   mapRenderSettings.friendMarkerScalePercent = social_riders::clampMarkerScale(
       prefs.getUShort("friendScale", social_riders::MIN_MARKER_SCALE));

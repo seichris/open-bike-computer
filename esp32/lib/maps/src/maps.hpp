@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <math.h>
 #include <memory>
@@ -25,13 +26,18 @@
 #include "../../utils/src/mapRasterWindow.hpp"
 #include "lvgl.h"
 #include "mapBuildingBlock.hpp"
+#include "mapBuildingCoverage.hpp"
 #include "mapPoiBlock.hpp"
 #include "mapPoiLayout.hpp"
 #include "mapNearbyStorage.hpp"
 #include "mapNearbyLayout.hpp"
 #include "mapNearbyViewport.hpp"
+
+struct RouteSnapshot;
+struct BakedRoute;
 #include "mapBuildingRenderer.hpp"
 #include "mapCamera.hpp"
+#include "mapCameraTurn.hpp"
 #include "mapContourBlock.hpp"
 #include "mapContourLabels.hpp"
 #include "mapFontAsset.hpp"
@@ -139,6 +145,23 @@ private:
     uint8_t maxZoom;
     uint8_t typeId; // Feature type: 0=unknown, 100+=buildings, 150+=nature
   };
+  struct MapPoints {
+    const Point16 *decoded = nullptr;
+    const uint8_t *encoded = nullptr;
+    size_t count = 0;
+    size_t size() const { return count; }
+    Point16 operator[](size_t index) const;
+  };
+  struct GeometryView {
+    BBox bbox;
+    MapPoints points;
+    uint16_t color;
+    uint8_t width;
+    uint8_t maxZoom;
+    uint8_t typeId;
+    const void *identity;
+  };
+  using MapFile = std::unique_ptr<char, decltype(&free)>;
   // Spatial grid constants for polygon culling optimization
   static const int GRID_BITS = 4;              // 16x16 grid
   static const int GRID_SIZE = 1 << GRID_BITS; // 16 cells per axis
@@ -152,10 +175,18 @@ private:
     double mercatorScale = 1.0;
     bool inView = false;
     uint8_t formatVersion = 1;
+    MapFile binaryFile{nullptr, &free};
+    std::vector<uint32_t, PsramAllocator<uint32_t>> polygonOffsets;
+    std::vector<uint32_t, PsramAllocator<uint32_t>> polylineOffsets;
     std::vector<Polyline, PsramAllocator<Polyline>> polylines;
     std::vector<Polygon, PsramAllocator<Polygon>> polygons;
+    size_t polygonCount() const;
+    size_t polylineCount() const;
+    GeometryView polygonAt(size_t index) const;
+    GeometryView polylineAt(size_t index) const;
+    GeometryView binaryGeometryAt(uint32_t offset, bool line) const;
     map_label_block::Block labelData;
-    map_building_block::Block buildingData;
+    map_building_block::PackedBlock buildingData;
     map_poi_block::Block poiData;
     map_contour_block::Block contourData;
 #if FIRMWARE_DIAGNOSTICS
@@ -215,6 +246,8 @@ private:
     uint16_t labelViewportWidth = 0;
     uint16_t labelViewportHeight = 0;
     uint16_t labelGutter = 0;
+    bool followViewportShift = false;
+    bool bakeGuidanceRoute = false;
     uint8_t effectiveRotationMode = 0;
   };
 
@@ -254,14 +287,25 @@ private:
     uint32_t poiGatherMs = 0;
     uint32_t poiLayoutMs = 0;
     uint32_t poiDrawMs = 0;
+    renderer_diagnostics::DrawStageSample drawStages{};
     std::array<uint32_t, 5> acceptedPoiCategories = {};
     uint8_t buildingLimiterFlags = 0;
     bool allocationFallback = false;
   };
 
+  enum class RenderDetail : uint8_t {
+    Full, TryStreetPreview, UpgradeStreetPreview, TryExitPreview, UpgradeExitPreview
+  };
+  static bool isExitPreviewPair(RenderDetail detail) {
+    return detail == RenderDetail::TryExitPreview ||
+           detail == RenderDetail::UpgradeExitPreview;
+  }
+
   struct RenderRequest {
     map_render_job::Version version{};
     uint32_t requestedAtMs = 0;
+    std::optional<map_camera::CameraTurn> cameraTurn;
+    double cameraLeadMeters = 0.0;
     map_transform::WorldPoint center{};
     RenderContext context{};
     uint64_t styleSignature = 0;
@@ -276,10 +320,12 @@ private:
     uint16_t renderWidth = 0;
     uint16_t renderHeight = 0;
     uint16_t overscanPixels = 0;
+    uint16_t recoveryRasterInset = 0;
     size_t renderStridePixels = 0;
     double rotationRad = 0.0;
     uint32_t cancellationGeneration = 0;
     bool birdsEye = false;
+    RenderDetail detail = RenderDetail::Full;
     // Fix provenance, filled by the family's captureRequestProvenance().
     uint32_t capturedFixSequence = 0;
     uint32_t capturedFixAtMs = 0;
@@ -305,9 +351,19 @@ private:
         map_transform::WorldPoint world, map_projection::ProjectedPoint point) const;
   };
 
+  using BuildingCoverage = map_building_coverage::Mask<PsramAllocator<uint8_t>>;
+
   struct RenderResult {
     map_render_job::Version version{};
+    uint32_t cancellationGeneration = 0;
+    renderer_tuning::Profile tuningProfile = renderer_tuning::Profile::Current;
     uint32_t requestedAtMs = 0;
+    uint32_t readyAtMs = 0;
+    RenderDetail detail = RenderDetail::Full;
+    uint32_t previewSegments = 0;
+    std::optional<map_camera::CameraTurn> cameraTurn;
+    map_camera::TurnFrameWait turnFrameWait;
+    double cameraLeadMeters = 0.0;
     uint32_t sceneGeneration = 0;
     bool sceneReused = false;
     uint8_t effectiveRotationMode = 0;
@@ -338,6 +394,8 @@ private:
     bool followPosition = true;
     RasterDiagnostics raster{};
     std::shared_ptr<const NavigationTerrain> navigationTerrain;
+    std::shared_ptr<const BuildingCoverage> buildingCoverage;
+    std::shared_ptr<const BakedRoute> bakedRoute;
     uint32_t capturedFixSequence = 0;
     uint32_t capturedFixAtMs = 0;
     double capturedSpeedKmh = 0.0;
@@ -412,14 +470,15 @@ private:
                    std::vector<Point16, PsramAllocator<Point16>> &points);
   BBox parseBbox(String str);
   MapBlock *readMapBlock(String fileName);
-  MapBlock *readMapBlockBinary(const char *buffer, size_t fileSize);
+  MapBlock *readMapBlockBinary(MapFile file, size_t fileSize);
   bool buildPolygonGrid(
       MapBlock *mblock); // Build spatial grid for polygon culling
   bool fillPolygon(const Polygon &p,
                    map_surface::Rgb565Surface surface);
   bool fillPolygon(
       const Polygon &p, map_surface::Rgb565Surface surface,
-      std::vector<int16_t, PsramAllocator<int16_t>> &scanlineNodes);
+      std::vector<int16_t, PsramAllocator<int16_t>> &scanlineNodes,
+      BuildingCoverage *buildingCoverage = nullptr, bool elevated = false);
   bool fillPolygon(const Polygon &p, lv_obj_t *canvas);
   void drawLine(map_surface::Rgb565Surface surface, int16_t x1, int16_t y1,
                 int16_t x2, int16_t y2, uint16_t color, uint8_t width);
@@ -433,7 +492,9 @@ private:
                      const RenderContext &context, bool drawLabels = true,
                      bool suppressBuildings = false,
                      RasterDiagnostics *diagnostics = nullptr,
-                     std::shared_ptr<const NavigationTerrain> *navigationTerrain = nullptr);
+                     std::shared_ptr<const NavigationTerrain> *navigationTerrain = nullptr,
+                     std::shared_ptr<const BuildingCoverage> *buildingCoverage = nullptr,
+                     uint32_t *exitPreviewSegments = nullptr);
   bool readVectorMap(ViewPort &viewPort, MemCache &memCache, lv_obj_t *canvas,
                      uint8_t zoom, double rotation,
                      const map_projection::Projection &projection,
@@ -491,7 +552,8 @@ private:
                        map_surface::Rgb565Surface surface, uint8_t zoom,
                        double rotation, const RenderContext &context,
                        const map_projection::Projection &projection,
-                       const map_terrain::LineSurface *terrain = nullptr);
+                       const map_terrain::LineSurface *terrain = nullptr,
+                       BuildingCoverage *coverage = nullptr);
 #if FIRMWARE_DIAGNOSTICS
   bool drawTerrainLines(ViewPort &viewPort, MemCache &memCache, uint8_t zoom,
                         const RenderContext &context, map_terrain::LineSurface &lines,
@@ -524,12 +586,15 @@ private:
   bool takeVectorMapActivationRequest(VectorMapActivationRequest &request);
   bool processPendingVectorMapActivation();
   bool processPendingStorageControl();
+  bool firstMapRenderPendingLocked() const;
   bool processPendingNearbySearch();
 #if MAP_POIS_RUNTIME_ENABLED
   void pauseNearbySearchOnStorageOwner();
 #endif
   void (*pendingStorageControl_)(void *) = nullptr;
   void *pendingStorageControlContext_ = nullptr;
+  bool pendingStorageControlDeferrable_ = false;
+  uint32_t storageControlStartedAtMs_ = 0;
   // A probe that passes its block/font contract may hand the validated label
   // font to the immediately following root switch on the same storage owner.
   map_probe_diagnostics::Result
@@ -553,8 +618,11 @@ private:
                                    bool guidanceScreenActive,
                                    RenderRequest &request);
   bool submitRenderRequest(const RenderRequest &request);
-  void cancelActiveRenderWork();
+  bool cameraTurnMatchesRoute(const map_camera::CameraTurn &turn,
+                              uint32_t turnRevision, const RouteSnapshot &route);
+  void cancelActiveRenderWork(bool discardPending = false);
   bool takeWorkerRequest(RenderRequest &request);
+  void discardReadyRenderResult();
   bool publishReadyFrame(uint32_t nowMs);
   bool renderRequestStillCurrent(const RenderRequest &request) const;
   bool renderResultStillCurrent(const RenderResult &result) const;
@@ -562,6 +630,7 @@ private:
   void updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible);
   void updatePresentedFrameTransform();
   void renderLiveForeground();
+  void restoreBakedRoute();
   map_projection::ProjectedPoint projectVisibleRider(
       map_transform::WorldPoint rider) const;
   // Defined per display family in mapCameraAmoled.cpp / mapCameraEpaper.cpp:
@@ -573,6 +642,9 @@ private:
                          double rotationDelta) const;
   void captureRequestProvenance(RenderRequest &request) const;
   bool prepareMapScene(const RenderRequest &request, RenderResult &result);
+  bool drawStreetPreview(const RenderRequest &request, RenderResult &result,
+                         map_surface::Rgb565Surface surface);
+  String mapBlockBasePath(Point32 offset) const;
   void invalidateRenderSemantics(uint32_t nowMs);
   void invalidateRenderSemanticsForScreen(uint32_t nowMs, uint8_t zoom,
                                           bool mapVisible,
@@ -604,6 +676,8 @@ private:
   TaskHandle_t renderWorkerTaskHandle = nullptr;
   map_render_job::LatestWins renderJobs;
   RenderRequest latestRenderRequest{};
+  // Captured with renderJobs.active() under renderStateMutex.
+  std::optional<map_camera::CameraTurn> activeCameraTurn_;
   RenderResult readyRenderResult{};
   bool latestRenderRequestValid = false;
   uint32_t lastTakenRenderSequence = 0;
@@ -640,6 +714,12 @@ private:
   bool mapAvailabilityTransitionPending = false;
   MapAvailabilityTransition mapAvailabilityTransition{};
   uint32_t lastCompletedRenderDurationMs = 1000;
+#if FIRMWARE_DIAGNOSTICS
+  uint32_t lastMovingCameraSampleMs_ = 0;
+#endif
+#if DEVICE_REMOTE_DEBUG
+  uint32_t lastColdMapPanelSequence_ = 0;
+#endif
   uint32_t navigationEpoch = 1;
   uint32_t styleEpoch = 1;
   uint32_t mapEpoch = 1;
@@ -648,11 +728,14 @@ private:
   uint64_t lastNavigationSignature = 0;
   uint64_t lastProjectionSignature = 0;
   renderer_tuning::Profile rendererTuningProfile_ =
-      renderer_tuning::Profile::Current;
+      renderer_tuning::kDefaultProfile;
   uint64_t lastHeadingSessionSignature = 0;
   uint32_t headingSessionEpoch = 1;
   map_pose_input_policy::Tracker poseInputTracker;
   map_presentation::Presenter posePresenter;
+  std::optional<uint32_t> lastStoppedCameraFixMs_;
+  map_camera::ExpiredTurnRetryGuard expiredTurnRetry_;
+  bool exitRecoveryPending_ = false;
   map_presentation::HeadingResolver headingResolver;
   map_presentation::PresentedPose presentedPose{};
   bool hasPresentedPose = false;
@@ -660,6 +743,7 @@ private:
   uint32_t lastPredictionExhaustedMs = 0;
   uint64_t lastFramePresentationSignature = 0;
   uint64_t lastForegroundPresentationSignature = 0;
+  map_presentation::ScreenPoint stableViewportShift{};
   RenderResult visibleRenderResult{};
   map_camera::Lag cameraLag;
   uint32_t lastCameraRequestMs = 0;
@@ -849,7 +933,10 @@ public:
   bool requestVectorMapFolderActivation(const std::string &folder);
   // Bounded command admission; callback/context must live through completion.
   // Runs between jobs on the sole map storage owner, never on the UI task.
-  bool requestStorageControl(void (*work)(void *), void *context);
+  bool requestStorageControl(void (*work)(void *), void *context,
+                             bool deferrable = false);
+  bool firstMapRenderPending() const;
+  bool shouldYieldLibraryScan() const;
   uint32_t requestNearbySearch(map_nearby_query::Position rider,
                                uint32_t selectedMask, double radiusM);
   void cancelNearbySearch();
@@ -877,9 +964,13 @@ public:
   uint32_t currentMapEpoch() const { return mapEpoch; }
   bool pollShutdownQuiescence();
   bool takeVectorMapFolderActivationResult(VectorMapActivationResult &result);
+  void releaseRouteCoverageOnScreenExit();
   void deleteMapScrSprites();
   void createMapScrSprites();
   renderer_diagnostics::CameraSample captureCameraMetadata() const;
+#if DEVICE_REMOTE_DEBUG
+  void noteColdMapPanelFlush(uint32_t nowMs);
+#endif
   void generateRenderMap(uint8_t zoom);
   bool generateVectorMap(uint8_t zoom);
   bool prepareVectorMapForScreen(uint8_t zoom, bool guidanceScreenActive);
@@ -896,6 +987,9 @@ public:
   bool takeMapAvailabilityTransition(MapAvailabilityTransition &transition);
   bool hasPublishedMapFrame() const { return publishedMapFrame; }
   bool hasMapCanvas() const { return canvasMap != nullptr; }
+#if DEVICE_REMOTE_DEBUG
+  bool positionMarkerArea(lv_area_t &area) const;
+#endif
   void displayMap();
   void updatePositionOverlay();
   void updateSocialOverlay();

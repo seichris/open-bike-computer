@@ -199,6 +199,26 @@ int main() {
   assert(std::fabs(continuedAlongPhysicalFix.position.y) < 1e-6);
   assert(std::fabs(continuedAlongPhysicalFix.headingDegrees) < 1e-6);
 
+  // A confirmed turn starts new base renders at the measured exit course,
+  // even if the ordinary presenter was still blending from the approach.
+  Presenter confirmedTurn;
+  confirmedTurn.observe({{0.0, 0.0}, 222.0, true, 7.0, 1.0, 1000}, 1000);
+  confirmedTurn.observe({{3.0, -4.0}, 333.0, true, 7.0, 1.0, 2000}, 2000);
+  const Presenter positionReference = confirmedTurn;
+  assert(confirmedTurn.present(2010).headingDegrees < 250.0);
+  confirmedTurn.settleHeading(333.0);
+  for (const uint32_t time : {2010U, 2300U, 4000U}) {
+    const auto before = positionReference.present(time);
+    const auto after = confirmedTurn.present(time);
+    assert(after.headingValid && after.headingDegrees == 333.0);
+    assert(after.position.x == before.position.x && after.position.y == before.position.y);
+    assert(after.sourceTimestampMs == before.sourceTimestampMs);
+    assert(after.observationAgeMs == before.observationAgeMs);
+  }
+  confirmedTurn.observe({{1.0, 2.0}, 345.0, true, 7.0, 1.0, 3000}, 3000);
+  assert(confirmedTurn.present(3000).headingDegrees == 333.0);
+  assert(confirmedTurn.present(3350).headingDegrees == 345.0);
+
   // Receiving route/heading work later must not make an old physical fix
   // fresh. The source timestamp, not the UI observation time, owns the
   // prediction horizon.
