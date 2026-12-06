@@ -353,6 +353,16 @@ private:
     uint32_t previewSegments = 0;
     std::optional<map_camera::CameraTurn> cameraTurn;
     map_camera::TurnFrameWait turnFrameWait;
+#if DEVICE_REMOTE_DEBUG
+    struct OrchardApproachFix {
+      map_transform::WorldPoint offset;
+      uint32_t timestampMs;
+      double speed;
+      uint16_t course;
+    };
+    std::optional<OrchardApproachFix> orchardApproachFix;
+    bool orchardDeadlineStepped = false;
+#endif
     double cameraLeadMeters = 0.0;
     uint32_t sceneGeneration = 0;
     bool sceneReused = false;
@@ -707,6 +717,9 @@ private:
   map_pose_input_policy::Tracker poseInputTracker;
   map_presentation::Presenter posePresenter;
   std::optional<uint32_t> lastStoppedCameraFixMs_;
+#if DEVICE_REMOTE_DEBUG
+  uint32_t orchardExpiryWindow_ = 0;
+#endif
   map_camera::ExpiredTurnRetryGuard expiredTurnRetry_;
   bool exitRecoveryPending_ = false;
   map_presentation::HeadingResolver headingResolver;
@@ -858,6 +871,9 @@ private:
   void resetDragPresentationVisuals();
 
 public:
+#if DEVICE_REMOTE_DEBUG
+  void setOrchardExpiryWindow(uint32_t window) { orchardExpiryWindow_ = window; }
+#endif
   struct VectorMapActivationResult {
     std::string folder;
     bool loaded = false;

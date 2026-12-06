@@ -257,6 +257,8 @@ enum class TurnPublication {
   MissedTurn, UnconfirmedExit, UnusableRaster
 };
 
+constexpr int32_t kStoppedReadyLimitMs = 7500;
+
 class ExpiredTurnRetryGuard {
  public:
   void remember(const CameraTurn &turn) {
@@ -373,7 +375,6 @@ inline TurnPublication turnPublication(
   // Keep the completed raster through a brief stop on the approach. It
   // owns the single back buffer until confirmation or expiry. The first
   // eligible exit fix can open one short window for an independent fix.
-  constexpr int32_t kStoppedReadyLimitMs = 7500;
   constexpr uint32_t kResumedConfirmationMs = 2500;
   constexpr uint32_t kExitVerificationMs = 1600;
   constexpr uint32_t kRecentStopMs = 5000;

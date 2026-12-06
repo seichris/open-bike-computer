@@ -6746,9 +6746,66 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
     const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
     auto *turnWait = hasPresentedPose ? &readyRenderResult.turnFrameWait : nullptr;
     [[maybe_unused]] const bool checkingNextFix = turnWait && turnWait->expiryApproachFixMs;
-    const auto decision = usable ? map_camera::turnPublication(
+    int32_t policyReadyAge = readyAge;
+    std::optional<map_camera::TurnPublication> steppedDecision;
+#if DEVICE_REMOTE_DEBUG && FIRMWARE_DIAGNOSTICS
+    if (orchardExpiryWindow_ != 0 &&
+        readyRenderResult.version.diagnosticsWindowId == orchardExpiryWindow_ &&
+        (readyRenderResult.viewport.zoom == 2 || readyRenderResult.viewport.zoom == 3) &&
+        usable && measuredHeading && sameExit && turnWait && turnWait->retainedAtStop) {
+      auto &approachFix = readyRenderResult.orchardApproachFix;
+      auto &stepped = readyRenderResult.orchardDeadlineStepped;
+      const double speed = gps.gpsData.speed / 3.6;
+      const uint32_t sourceMs = presentedPose.sourceTimestampMs;
+      if (!stepped && !turnWait->exitFix) {
+        // Keep this raster through the scheduled approach. Step only the
+        // ready-age deadline on the saved physical approach fix, exactly
+        // 13 source-clock milliseconds before the next physical fork fix.
+        policyReadyAge = std::min(readyAge, map_camera::kStoppedReadyLimitMs - 1);
+        const double approach = turn.approachDegrees * map_presentation::kPi / 180.0;
+        const double along = offset.x * std::sin(approach) + offset.y * std::cos(approach);
+        const double cross = offset.x * std::cos(approach) - offset.y * std::sin(approach);
+        if (speed >= 3.0 && fixAge < 1250 && along >= -2.5 && along <= 0.0 &&
+            std::fabs(cross) <= 3.0 &&
+            map_camera::courseDifference(measuredCourse, turn.approachDegrees) <= 10.0) {
+          approachFix = RenderResult::OrchardApproachFix{offset, sourceMs, speed, measuredCourse};
+        } else if (approachFix && sourceMs != approachFix->timestampMs &&
+                   speed >= 3.0 &&
+                   map_camera::courseDifference(measuredCourse, turn.exitDegrees) <= 25.0) {
+          constexpr uint32_t gapMs = 13;
+          const uint32_t deadlineMs = sourceMs - gapMs;
+          const uint32_t approachAge = deadlineMs - approachFix->timestampMs;
+          const auto step = map_camera::turnPublication(
+              turn, approachFix->offset, true, approachFix->course, approachFix->speed,
+              approachAge, sameExit, map_camera::kStoppedReadyLimitMs,
+              deadlineMs - readyRenderResult.requestedAtMs, turnWait,
+              approachFix->timestampMs, lastStoppedCameraFixMs_);
+          Serial.printf("ORCHARD13 window=%lu frame=%lu zoom=%u gapMs=%lu "
+                        "deadlineFixMs=%lu forkFixMs=%lu previousFixMs=%lu "
+                        "previousAgeMs=%lu readyAgeMs=%ld course=%u wait=%u armed=%u "
+                        "buildings=%lu maskBytes=%u\n",
+                        (unsigned long)orchardExpiryWindow_,
+                        (unsigned long)readyRenderResult.version.sequence,
+                        (unsigned)readyRenderResult.viewport.zoom, (unsigned long)gapMs,
+                        (unsigned long)deadlineMs, (unsigned long)sourceMs,
+                        (unsigned long)approachFix->timestampMs, (unsigned long)approachAge,
+                        (long)map_camera::kStoppedReadyLimitMs, (unsigned)measuredCourse,
+                        step == map_camera::TurnPublication::Wait ? 1U : 0U,
+                        turnWait->expiryApproachFixMs ? 1U : 0U,
+                        (unsigned long)readyRenderResult.raster.extrudedBuildings,
+                        readyRenderResult.buildingCoverage
+                            ? (unsigned)readyRenderResult.buildingCoverage->byteSize() : 0U);
+          stepped = true;
+          if (step != map_camera::TurnPublication::Wait)
+            steppedDecision = step;
+        }
+      }
+      if (stepped) policyReadyAge = std::max(readyAge, map_camera::kStoppedReadyLimitMs);
+    }
+#endif
+    const auto decision = steppedDecision ? *steppedDecision : usable ? map_camera::turnPublication(
         turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
-        fixAge, sameExit, readyAge, requestAge, turnWait,
+        fixAge, sameExit, policyReadyAge, requestAge, turnWait,
         presentedPose.sourceTimestampMs, lastStoppedCameraFixMs_)
         : map_camera::TurnPublication::UnusableRaster;
     if (decision == map_camera::TurnPublication::Wait) {
