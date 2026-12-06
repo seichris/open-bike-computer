@@ -16,12 +16,47 @@ constexpr uint16_t rgb565(uint32_t rgb) {
   return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x07e0) | ((rgb >> 3) & 0x001f);
 }
 
+struct OpaqueSpan {
+  int first = 0;
+  int last = -1;
+};
+
+inline OpaqueSpan opaqueSpan(int left, int right, float inner,
+                             float y, float x0, float y0, float y1,
+                             float dx, float reciprocalDy,
+                             float minimumX, float maximumX) {
+  const float offsetY = y - y0;
+  const float radius = inner - 0.25f - std::max({0.f, -offsetY, y - y1});
+  if (radius <= 0.f)
+    return {};
+  // This L1 distance bound leaves a subpixel guard for float rounding.
+  const float firstX = reciprocalDy > 0.f
+      ? x0 + std::clamp(offsetY * reciprocalDy, 0.f, 1.f) * dx : minimumX;
+  const float lastX = reciprocalDy > 0.f ? firstX : maximumX;
+  return {
+      std::max(left, static_cast<int>(std::ceil(firstX - radius))),
+      std::min(right, static_cast<int>(std::floor(lastX + radius)))};
+}
+
+inline uint8_t strokeAlpha(float distanceSquared, float outer,
+                           float innerSquared, float outerSquared) {
+  if (distanceSquared >= outerSquared)
+    return 0;
+  if (distanceSquared <= innerSquared)
+    return 15;
+  return static_cast<uint8_t>(
+      std::lround((outer - std::sqrt(distanceSquared)) * 15.f));
+}
+
 // Visit only the capsule's row spans. Keep the opaque interior and feather
 // the one-pixel perimeter without allocating an oversampled framebuffer.
-template <typename DrawPixel, typename FillOpaqueSpan = std::nullptr_t>
+template <typename DrawPixel, typename FillOpaqueSpan = std::nullptr_t,
+          typename EdgeAlpha = std::nullptr_t>
 void stroke(int width, int height, float x0, float y0, float x1, float y1,
             float diameter, DrawPixel drawPixel,
-            FillOpaqueSpan fillOpaqueSpan = nullptr) {
+            FillOpaqueSpan fillOpaqueSpan = nullptr,
+            int firstRow = 0, int lastRow = INT32_MAX,
+            float coveredFillWidth = 0.f, EdgeAlpha edgeAlpha = nullptr) {
   constexpr bool spansEnabled =
       !std::is_same_v<FillOpaqueSpan, std::nullptr_t>;
   const float radius = diameter * 0.5f;
@@ -62,6 +97,8 @@ void stroke(int width, int height, float x0, float y0, float x1, float y1,
       bottom = std::min(bottom, static_cast<int>(std::floor(leaveY + padding)));
     }
   }
+  top = std::max(top, firstRow);
+  bottom = std::min(bottom, lastRow - 1);
   if (top > bottom)
     return;
   const float lengthSquared = dx * dx + dy * dy;
@@ -86,31 +123,36 @@ void stroke(int width, int height, float x0, float y0, float x1, float y1,
         const float distanceSquared = ex * ex + ey * ey;
         if (distanceSquared >= outerSquared)
           continue;
-        const auto alpha = distanceSquared <= innerSquared ? uint8_t{15} :
-            static_cast<uint8_t>(std::lround((outer - std::sqrt(distanceSquared)) * 15.f));
+        uint8_t alpha;
+        if constexpr (std::is_same_v<EdgeAlpha, std::nullptr_t>) {
+          alpha = strokeAlpha(distanceSquared, outer, innerSquared, outerSquared);
+        } else {
+          alpha = distanceSquared <= innerSquared ? 15 : edgeAlpha(distanceSquared);
+        }
         if (alpha)
           drawPixel(x, y, alpha);
       }
     };
     if constexpr (spansEnabled) {
       if (useOpaqueSpans && right - left >= 5 && inner >= 1.5f) {
-        const float offsetY = y - y0;
-        const float radiusAtRow = inner - 0.25f - std::max({0.f, -offsetY, y - y1});
-        // These spans lie strictly inside the capsule. The horizontal
-        // distance to a same-row centerline point, or the L1 distance to a
-        // cap, bounds the Euclidean distance used by the feathering kernel.
-        if (radiusAtRow > 0.f) {
-          const float centerX = dy > 0.f
-              ? x0 + std::clamp(offsetY * reciprocalDy, 0.f, 1.f) * dx : minimumX;
-          const float lastCenterX = dy > 0.f ? centerX : maximumX;
-          const int first = std::max(left, static_cast<int>(std::ceil(centerX - radiusAtRow)));
-          const int last = std::min(right, static_cast<int>(std::floor(lastCenterX + radiusAtRow)));
-          if (last - first >= 3) {
-            drawRange(left, first - 1);
-            fillOpaqueSpan(y, first, last + 1);
-            drawRange(last + 1, right);
-            continue;
+        const auto span = opaqueSpan(left, right, inner, y, x0, y0, y1,
+                                    dx, reciprocalDy, minimumX, maximumX);
+        if (span.last - span.first >= 3) {
+          drawRange(left, span.first - 1);
+          // The corresponding opaque street fill is painted after every
+          // casing. Inside it the casing cannot contribute to the result.
+          const auto covered = coveredFillWidth >= 4.f
+              ? opaqueSpan(span.first, span.last, coveredFillWidth * 0.5f - 0.5f,
+                           y, x0, y0, y1, dx, reciprocalDy, minimumX, maximumX)
+              : OpaqueSpan{};
+          if (covered.first <= covered.last) {
+            fillOpaqueSpan(y, span.first, covered.first);
+            fillOpaqueSpan(y, covered.last + 1, span.last + 1);
+          } else {
+            fillOpaqueSpan(y, span.first, span.last + 1);
           }
+          drawRange(span.last + 1, right);
+          continue;
         }
       }
     }

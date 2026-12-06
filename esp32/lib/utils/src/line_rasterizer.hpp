@@ -6,6 +6,13 @@
 
 namespace line_rasterizer {
 
+struct RasterRows {
+  int32_t first = 0;
+  int32_t end = INT32_MAX;
+
+  bool contains(int32_t y) const { return y >= first && y < end; }
+};
+
 namespace detail {
 
 struct PointF {
@@ -15,21 +22,21 @@ struct PointF {
 
 template <typename Pixel>
 inline void plot(Pixel *buf, int32_t width, int32_t height,
-                 uint32_t stride, int32_t x, int32_t y, Pixel color) {
-  if (x >= 0 && x < width && y >= 0 && y < height)
-    buf[y * stride + x] = color;
+                 uint32_t stride, int32_t x, int32_t y, Pixel color, RasterRows rows) {
+  if (x >= 0 && x < width && y < height && rows.contains(y))
+    buf[(y - rows.first) * stride + x] = color;
 }
 
 template <typename Pixel>
 inline void fillSpan(Pixel *buf, int32_t width, int32_t height,
                      uint32_t stride, int32_t y, int32_t x1, int32_t x2,
-                     Pixel color) {
-  if (y < 0 || y >= height || x2 < 0 || x1 >= width)
+                     Pixel color, RasterRows rows) {
+  if (y >= height || x2 < 0 || x1 >= width)
     return;
 
   x1 = std::max<int32_t>(x1, 0);
   x2 = std::min<int32_t>(x2, width - 1);
-  Pixel *row = buf + y * stride;
+  Pixel *row = buf + (y - rows.first) * stride;
   for (int32_t x = x1; x <= x2; ++x)
     row[x] = color;
 }
@@ -37,15 +44,16 @@ inline void fillSpan(Pixel *buf, int32_t width, int32_t height,
 template <typename Pixel>
 inline void drawThinLine(Pixel *buf, int32_t width, int32_t height,
                          uint32_t stride, int32_t x1, int32_t y1, int32_t x2,
-                         int32_t y2, Pixel color) {
+                         int32_t y2, Pixel color, RasterRows rows = {}) {
   int32_t dx = std::abs(x2 - x1);
   int32_t sx = x1 < x2 ? 1 : -1;
   int32_t dy = -std::abs(y2 - y1);
   int32_t sy = y1 < y2 ? 1 : -1;
   int32_t error = dx + dy;
 
-  while (true) {
-    plot(buf, width, height, stride, x1, y1, color);
+  // The public entry point sorts endpoints by row before clipping.
+  while (y1 < rows.end) {
+    plot(buf, width, height, stride, x1, y1, color, rows);
     if (x1 == x2 && y1 == y2)
       break;
 
@@ -127,7 +135,7 @@ inline bool clipLine(float &x1, float &y1, float &x2, float &y2, float minX,
 template <typename Pixel>
 inline void fillConvexQuad(Pixel *buf, int32_t width, int32_t height,
                            uint32_t stride, const PointF (&points)[4],
-                           Pixel color) {
+                           Pixel color, RasterRows rows) {
   float minY = points[0].y;
   float maxY = points[0].y;
   for (uint8_t i = 1; i < 4; ++i) {
@@ -136,9 +144,9 @@ inline void fillConvexQuad(Pixel *buf, int32_t width, int32_t height,
   }
 
   const int32_t firstY =
-      std::max<int32_t>(0, static_cast<int32_t>(std::ceil(minY)));
+      std::max(rows.first, static_cast<int32_t>(std::ceil(minY)));
   const int32_t lastY =
-      std::min<int32_t>(height - 1, static_cast<int32_t>(std::floor(maxY)));
+      std::min({height - 1, rows.end - 1, static_cast<int32_t>(std::floor(maxY))});
 
   for (int32_t y = firstY; y <= lastY; ++y) {
     float minX = 0.0f;
@@ -184,7 +192,7 @@ inline void fillConvexQuad(Pixel *buf, int32_t width, int32_t height,
     if (foundIntersection) {
       fillSpan(buf, width, height, stride, y,
                static_cast<int32_t>(std::ceil(minX)),
-               static_cast<int32_t>(std::floor(maxX)), color);
+               static_cast<int32_t>(std::floor(maxX)), color, rows);
     }
   }
 }
@@ -192,11 +200,11 @@ inline void fillConvexQuad(Pixel *buf, int32_t width, int32_t height,
 template <typename Pixel>
 inline void fillDisc(Pixel *buf, int32_t width, int32_t height,
                      uint32_t stride, float centerX, float centerY,
-                     float radius, Pixel color) {
+                     float radius, Pixel color, RasterRows rows) {
   const int32_t firstY =
-      std::max<int32_t>(0, static_cast<int32_t>(std::ceil(centerY - radius)));
-  const int32_t lastY = std::min<int32_t>(
-      height - 1, static_cast<int32_t>(std::floor(centerY + radius)));
+      std::max(rows.first, static_cast<int32_t>(std::ceil(centerY - radius)));
+  const int32_t lastY = std::min({
+      height - 1, rows.end - 1, static_cast<int32_t>(std::floor(centerY + radius))});
   const float radiusSquared = radius * radius;
 
   for (int32_t y = firstY; y <= lastY; ++y) {
@@ -208,7 +216,7 @@ inline void fillDisc(Pixel *buf, int32_t width, int32_t height,
     const float xRadius = std::sqrt(remaining);
     fillSpan(buf, width, height, stride, y,
              static_cast<int32_t>(std::ceil(centerX - xRadius)),
-             static_cast<int32_t>(std::floor(centerX + xRadius)), color);
+             static_cast<int32_t>(std::floor(centerX + xRadius)), color, rows);
   }
 }
 
@@ -225,9 +233,11 @@ inline void fillDisc(Pixel *buf, int32_t width, int32_t height,
 template <typename Pixel>
 inline void drawFilledLine(Pixel *buf, int32_t width, int32_t height,
                            uint32_t stride, int16_t x1, int16_t y1, int16_t x2,
-                           int16_t y2, Pixel color, uint8_t lineWidth) {
+                           int16_t y2, Pixel color, uint8_t lineWidth,
+                           RasterRows rows = {}) {
   if (buf == nullptr || width <= 0 || height <= 0 ||
-      stride < static_cast<uint32_t>(width))
+      stride < static_cast<uint32_t>(width) || rows.first < 0 ||
+      rows.first >= rows.end)
     return;
 
   lineWidth = std::max<uint8_t>(lineWidth, 1);
@@ -253,7 +263,7 @@ inline void drawFilledLine(Pixel *buf, int32_t width, int32_t height,
         static_cast<int32_t>(std::round(startX)),
         static_cast<int32_t>(std::round(startY)),
         static_cast<int32_t>(std::round(endX)),
-        static_cast<int32_t>(std::round(endY)), color);
+        static_cast<int32_t>(std::round(endY)), color, rows);
     return;
   }
 
@@ -267,7 +277,7 @@ inline void drawFilledLine(Pixel *buf, int32_t width, int32_t height,
                              ? static_cast<float>(lineWidth) * 0.5f
                              : (static_cast<float>(lineWidth) - 1.0f) * 0.5f;
     detail::fillDisc(buf, width, height, stride, startX + centerOffset,
-                     startY + centerOffset, radius, color);
+                     startY + centerOffset, radius, color, rows);
     return;
   }
 
@@ -292,16 +302,16 @@ inline void drawFilledLine(Pixel *buf, int32_t width, int32_t height,
       {endX + normalX * upperOffset, endY + normalY * upperOffset},
       {endX + normalX * lowerOffset, endY + normalY * lowerOffset},
   };
-  detail::fillConvexQuad(buf, width, height, stride, quad, color);
+  detail::fillConvexQuad(buf, width, height, stride, quad, color, rows);
 
   const float shiftedStartX = startX + normalX * centerOffset;
   const float shiftedStartY = startY + normalY * centerOffset;
   const float shiftedEndX = endX + normalX * centerOffset;
   const float shiftedEndY = endY + normalY * centerOffset;
   detail::fillDisc(buf, width, height, stride, shiftedStartX, shiftedStartY,
-                   radius, color);
+                   radius, color, rows);
   detail::fillDisc(buf, width, height, stride, shiftedEndX, shiftedEndY, radius,
-                   color);
+                   color, rows);
 }
 
 } // namespace line_rasterizer
