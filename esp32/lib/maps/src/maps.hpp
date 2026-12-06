@@ -706,6 +706,7 @@ private:
   map_pose_input_policy::Tracker poseInputTracker;
   map_presentation::Presenter posePresenter;
   std::optional<uint32_t> lastStoppedCameraFixMs_;
+  map_camera::ExpiredTurnRetryGuard expiredTurnRetry_;
   bool exitRecoveryPending_ = false;
   map_presentation::HeadingResolver headingResolver;
   map_presentation::PresentedPose presentedPose{};

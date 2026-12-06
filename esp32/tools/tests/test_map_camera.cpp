@@ -432,6 +432,68 @@ void testStoppedTurnNeedsIndependentExitEvidence() {
                          &wait, 7600, 1000) == Decision::Publish);
 }
 
+void testResumedTurnAtExpiry() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  TurnFrameWait wait;
+  const auto prime = [&] {
+    wait = {};
+    assert(turnPublication(turn, {0, -5}, true, 0, 0, 100, true, 5510, 6880,
+                           &wait, 10000) == Decision::Wait);
+    assert(turnPublication(turn, {0, -4.4}, true, 0, 2, 100, true, 5580, 6950,
+                           &wait, 11000) == Decision::Wait);
+    // Orchard's next approach fix was about 1 m from the corner. The ready
+    // frame expired 13 ms before the next fix was received.
+    assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 987, true, 7512, 8878,
+                           &wait, 12000) == Decision::Wait);
+  };
+  prime();
+  const double wrongExit = turn.exitDegrees + 28;
+  const auto nearFork = offset(offset({0, 0}, 3, wrongExit), 1.45, wrongExit - 90);
+  const auto afterFork = offset(offset({0, 0}, 7, wrongExit), 0.75, wrongExit - 90);
+  assert(turnPublication(turn, nearFork, true, 81, 4, 30, true, 7560, 8921,
+                         &wait, 13000) == Decision::Wait);
+  assert(turnPublication(turn, afterFork, true, 96, 4, 30, true, 8560, 9921,
+                         &wait, 14000) == Decision::UnconfirmedExit);
+  assert(wait.recoveryHeading && courseDifference(*wait.recoveryHeading, wrongExit) < 3);
+
+  prime();
+  assert(turnPublication(turn, offset({0, 0}, 3, 76), true, 76, 4, 30, true,
+                         7560, 8921, &wait, 13000) == Decision::Publish);
+
+  prime();
+  assert(turnPublication(turn, {0, 1}, true, 0, 4, 30, true, 7560, 8921,
+                         &wait, 13000) == Decision::Expired);
+  prime();
+  assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 1250, true, 7775, 9141,
+                         &wait, 12000) == Decision::Expired);
+}
+
+void testExpiredTurnRetryGuard() {
+  using namespace map_camera;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  turn.exitPath[0] = offset({0, 0}, 30, turn.exitDegrees);
+  turn.exitPathCount = 1;
+  ExpiredTurnRetryGuard guard;
+  assert(!guard.blocks(turn, 1.0));
+  guard.remember(turn);
+  guard.observePosition({0, -1}, 1.0);
+  assert(guard.blocks(turn, 1.0));
+  auto refreshed = turn;
+  refreshed.exitPath[0] = offset({0, 0}, 10, turn.exitDegrees);
+  assert(guard.blocks(refreshed, 1.0));
+  auto reroute = turn;
+  reroute.exitDegrees += 10;
+  reroute.exitPath[0] = offset({0, 0}, 30, reroute.exitDegrees);
+  assert(!guard.blocks(reroute, 1.0));
+  assert(guard.blocks(turn, 1.0));
+  guard.observePosition({0, -31}, 1.0);
+  assert(!guard.blocks(turn, 1.0));
+}
+
 } // namespace
 
 int main() {
@@ -482,6 +544,8 @@ int main() {
   testWarmTurnConfirmation();
   testSlowMissReturnsToNormalDeadline();
   testPreparedTurnWaitsThroughStop();
+  testResumedTurnAtExpiry();
+  testExpiredTurnRetryGuard();
   testStoppedTurnNeedsIndependentExitEvidence();
   assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500, 1200) == Decision::Wait);
   assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500, 1200) == Decision::Wait);

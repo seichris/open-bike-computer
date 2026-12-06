@@ -5376,6 +5376,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
   } else if (lastNavigationSignature != currentNavigation) {
     lastNavigationSignature = currentNavigation;
     ++navigationEpoch;
+    expiredTurnRetry_.reset();
     isPosMoved = true;
     redrawMap = true;
     semanticChanged = true;
@@ -5404,6 +5405,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
     headingResolver.setNavigationSession(false, headingSessionEpoch);
     posePresenter.resetHeading(nowMs);
     lastStoppedCameraFixMs_.reset();
+    expiredTurnRetry_.reset();
     exitRecoveryPending_ = false;
     presentedPose.headingDegrees = 0.0;
     presentedPose.headingValid = false;
@@ -5545,6 +5547,9 @@ void Maps::updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible) {
     if (poseInputAction ==
         map_pose_input_policy::Action::ObservePhysicalFix) {
       posePresenter.observe(fix, nowMs);
+      if (sourceSample.ageKnown && nowMs - fix.timestampMs < 1700U)
+        expiredTurnRetry_.observePosition(
+            {fix.position.x, fix.position.y}, 1.0 / fix.worldUnitsPerMeter);
       // Remember a fresh stationary observation across render jobs. A turn
       // built after resuming needs the same check as one held through the stop.
       if (mapVisible && routeActive && sourceSample.ageKnown &&
@@ -5787,6 +5792,18 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
           point = {request.context.measuredGpsWorld.x + point.x * worldUnitsPerMeter,
                    request.context.measuredGpsWorld.y + point.y * worldUnitsPerMeter};
         }
+        if (expiredTurnRetry_.blocks(turn, 1.0 / worldUnitsPerMeter)) {
+          request.cameraTurn.reset();
+#if FIRMWARE_DIAGNOSTICS
+          if (expiredTurnRetry_.firstBlockedReport())
+            Serial.printf("CAMQUEUE window=%lu t=%lu reason=expired-turn-repeat\n",
+                          (unsigned long)request.context.rendererDiagnosticsWindowId,
+                          (unsigned long)nowMs);
+#endif
+        }
+      }
+      if (request.cameraTurn) {
+        const auto &turn = *request.cameraTurn;
         const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
         const double exitLead = std::max(0.0, leadMeters - turn.distanceToCorner) *
                                 worldUnitsPerMeter;
@@ -6694,17 +6711,27 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
         turn, readyRenderResult.version.routeRevision, route);
     const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
     auto *turnWait = hasPresentedPose ? &readyRenderResult.turnFrameWait : nullptr;
+    [[maybe_unused]] const bool checkingNextFix = turnWait && turnWait->expiryApproachFixMs;
     const auto decision = usable ? map_camera::turnPublication(
         turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
         fixAge, sameExit, readyAge, requestAge, turnWait,
         presentedPose.sourceTimestampMs, lastStoppedCameraFixMs_)
         : map_camera::TurnPublication::UnusableRaster;
     if (decision == map_camera::TurnPublication::Wait) {
+#if FIRMWARE_DIAGNOSTICS
+      if (turnWait && turnWait->expiryApproachFixMs && !checkingNextFix)
+        Serial.printf("CAMQUEUE window=%lu t=%lu reason=awaiting-next-turn-fix\n",
+                      (unsigned long)readyRenderResult.version.diagnosticsWindowId,
+                      (unsigned long)nowMs);
+#endif
       xSemaphoreGive(renderStateMutex);
       return false;
     }
     if (decision != map_camera::TurnPublication::Publish) {
       const auto version = readyRenderResult.version;
+      if (decision == map_camera::TurnPublication::Expired && turnWait &&
+          turnWait->retainedAtStop && gps.gpsData.speed / 3.6 >= 1.0)
+        expiredTurnRetry_.remember(turn);
       const auto recoveryHeading = decision == map_camera::TurnPublication::UnconfirmedExit && turnWait
           ? turnWait->recoveryHeading : std::nullopt;
       [[maybe_unused]] const bool droppedRecoveryQueue = recoveryHeading &&

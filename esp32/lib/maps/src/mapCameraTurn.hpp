@@ -257,6 +257,50 @@ enum class TurnPublication {
   MissedTurn, UnconfirmedExit, UnusableRaster
 };
 
+class ExpiredTurnRetryGuard {
+ public:
+  void remember(const CameraTurn &turn) {
+    expired_ = turn;
+    reported_ = false;
+  }
+
+  void reset() { expired_.reset(); }
+
+  void observePosition(map_transform::WorldPoint rider, double metersPerWorldUnit) {
+    if (expired_ &&
+        distanceFromCorner(rider, metersPerWorldUnit) > kExitPrefixMeters)
+      reset();
+  }
+
+  bool blocks(const CameraTurn &candidate, double metersPerWorldUnit) const {
+    if (!expired_ || distanceFromCorner(candidate.corner, metersPerWorldUnit) >
+                         2.0 * kExitGeometryToleranceMeters ||
+        courseDifference(candidate.approachDegrees, expired_->approachDegrees) > kExitBendDegrees ||
+        courseDifference(candidate.exitDegrees, expired_->exitDegrees) > kExitBendDegrees)
+      return false;
+    // A sliding route window can change revision even for the same corner.
+    // Match its exit geometry so a genuinely different branch can pre-render.
+    return routeWindowKeepsTurnExit(
+        *expired_, candidate.exitPathCount + 1,
+        [&](size_t i) { return i == 0 ? candidate.corner : candidate.exitPath[i - 1]; },
+        metersPerWorldUnit);
+  }
+
+  bool firstBlockedReport() {
+    if (reported_) return false;
+    reported_ = true;
+    return true;
+  }
+
+ private:
+  double distanceFromCorner(map_transform::WorldPoint point, double scale) const {
+    return std::hypot(point.x - expired_->corner.x, point.y - expired_->corner.y) * scale;
+  }
+
+  std::optional<CameraTurn> expired_;
+  bool reported_ = false;
+};
+
 struct TurnApproachProgress {
   std::optional<uint32_t> fixAtMs;
   double alongMeters = 0.0;
@@ -289,6 +333,7 @@ struct TurnFrameWait {
 
   TurnApproachProgress approach;
   std::optional<uint32_t> resumeAtRequestAgeMs;
+  std::optional<uint32_t> expiryApproachFixMs;
   std::optional<ExitFix> exitFix;
   std::optional<double> recoveryHeading;
   bool retainedAtStop = false;
@@ -337,13 +382,14 @@ inline TurnPublication turnPublication(
       (measuredFixMs - *lastStoppedFixMs < kRecentStopMs ||
        requestedAtMs - *lastStoppedFixMs < kRecentStopMs);
   const auto *firstExit = wait && wait->exitFix ? &*wait->exitFix : nullptr;
+  const bool retainedDeadline = !firstExit && wait && wait->retainedAtStop &&
+      (readyAgeMs >= kStoppedReadyLimitMs ||
+       (wait->resumeAtRequestAgeMs &&
+        requestAgeMs - *wait->resumeAtRequestAgeMs >= kResumedConfirmationMs));
   if (firstExit) {
     if (speed < 1.0 || requestAgeMs - firstExit->requestAgeMs >= kExitVerificationMs)
       return TurnPublication::UnconfirmedExit;
-  } else if (wait && wait->retainedAtStop &&
-             (readyAgeMs >= kStoppedReadyLimitMs ||
-              (wait->resumeAtRequestAgeMs &&
-               requestAgeMs - *wait->resumeAtRequestAgeMs >= kResumedConfirmationMs))) {
+  } else if (retainedDeadline && speed < 1.0) {
     return TurnPublication::Expired;
   }
   if (speed < 1.0) {
@@ -385,6 +431,26 @@ inline TurnPublication turnPublication(
   const bool onExit = alongExit >= 1.0 && std::fabs(crossExit) <= 12.0 &&
       std::fabs(crossExit) < approachDistance &&
       exitHeadingError <= 25.0 && exitHeadingError < approachHeadingError;
+  if (retainedDeadline) {
+    // A rider who has restarted and is just short of the corner can be one
+    // GPS sample away from a decision. Hold the existing raster through that
+    // sample, using the source clock so UI ticks cannot prolong the wait.
+    constexpr uint32_t kNextFixLimitMs = 1250;
+    if (!wait->expiryApproachFixMs && fixAgeMs >= 750 && fixAgeMs < kNextFixLimitMs &&
+        alongApproach >= -6.0 && alongApproach <= 0.0 &&
+        std::fabs(crossApproach) <= 4.0 && approachHeadingError <= 20.0)
+      wait->expiryApproachFixMs = measuredFixMs;
+    if (!wait->expiryApproachFixMs)
+      return TurnPublication::Expired;
+    const uint32_t sinceApproachFix = measuredFixMs - *wait->expiryApproachFixMs;
+    if (sinceApproachFix >= kNextFixLimitMs ||
+        fixAgeMs >= kNextFixLimitMs - sinceApproachFix)
+      return TurnPublication::Expired;
+    if (sinceApproachFix == 0)
+      return TurnPublication::Wait;
+    if (!onExit)
+      return TurnPublication::Expired;
+  }
   if (firstExit) {
     const uint32_t elapsed = measuredFixMs - firstExit->atMs;
     if (elapsed != 0 && elapsed <= INT32_MAX) {
