@@ -219,8 +219,9 @@ constexpr size_t POSITION_SOURCE_TLV_BYTES =
 constexpr size_t CAP2_MAX_BYTES =
     CAP2_BASE_BYTES + 2 + POWER_BUTTON_CONFIG_BYTES +
     SCREEN_CONFIGURATION_TLV_BYTES + EXTENDED_FEATURE_TLV_BYTES +
-    BOARD_DISPLAY_TLV_BYTES + POSITION_SOURCE_TLV_BYTES +
-    NAVIGATION_BATTERY_SAVING_TLV_BYTES;
+    BOARD_DISPLAY_TLV_BYTES + POSITION_SOURCE_TLV_BYTES;
+constexpr size_t CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING =
+    CAP2_MAX_BYTES + NAVIGATION_BATTERY_SAVING_TLV_BYTES;
 
 // The board display record and, after it, the position-source record are the
 // last TLVs, so responses without them keep the established byte layout.

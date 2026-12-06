@@ -119,7 +119,8 @@ int main() {
                   device_capabilities_protocol::WATCH_GPS_MOTION_EVIDENCE_V1_FEATURE)) == 0);
   static_assert((device_capabilities_protocol::MAP_NAVIGATION_ORIENTATION_FEATURE &
                  device_capabilities_protocol::WATCH_GPS_MOTION_EVIDENCE_V1_FEATURE) == 0);
-  uint8_t output[device_capabilities_protocol::CAP2_MAX_BYTES]{};
+  uint8_t output[
+      device_capabilities_protocol::CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING]{};
   static_assert(ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE == (1UL << 31));
   static_assert(ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_FEATURE == 1);
   static_assert(ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_MINIMUM_CLIENT_VERSION == 30);

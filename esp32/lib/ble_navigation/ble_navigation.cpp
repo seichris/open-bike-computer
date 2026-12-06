@@ -5301,7 +5301,12 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
   const bool speakerAvailable = waveshare_board::speaker::isAvailable();
   const bool powerButtonHonkAvailable =
       waveshare_board::speaker::isPowerButtonHonkAvailable();
-  uint8_t response[device_capabilities_protocol::CAP2_MAX_BYTES] = {
+  constexpr bool supportsNavigationMotion =
+      board::display::navigationMapMotion && map_profile_protocol::STABLE_CAMERA_ENABLED;
+  constexpr size_t capacity = supportsNavigationMotion
+      ? device_capabilities_protocol::CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING
+      : device_capabilities_protocol::CAP2_MAX_BYTES;
+  uint8_t response[capacity] = {
       'C', 'A', 'P', 'S',
       static_cast<uint8_t>(
           waveshare_board::speaker::capabilityFlags(
@@ -5552,8 +5557,7 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
         screenConfigurationTLVLength, extendedFeatureFlags,
         includeDisplay ? displayMetadata : nullptr,
         includePositionSource ? positionSourceMetadata : nullptr,
-        board::display::navigationMapMotion && map_profile_protocol::STABLE_CAMERA_ENABLED
-            ? &batterySaving : nullptr);
+        supportsNavigationMotion ? &batterySaving : nullptr);
     if (responseSize == 0) {
       Serial.println("BLE Capabilities: CAP2 encoding failed");
       return;
