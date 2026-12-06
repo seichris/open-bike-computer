@@ -144,9 +144,9 @@ void assertOSMHeightsChangeProjectedSurfaces() {
       lowerRoof, 466, 366, map_projection::Mode::BirdsEye, true);
   assert(samePoint(original[0].points[0], lowerRoofCommands[0].points[0]));
   assert(!samePoint(original[0].points[2], lowerRoofCommands[0].points[2]));
-  assert(original[3].surface == Surface::Roof);
-  assert(lowerRoofCommands[3].surface == Surface::Roof);
-  assert(!samePoints(original[3].points, lowerRoofCommands[3].points));
+  assert(original[2].surface == Surface::Roof);
+  assert(lowerRoofCommands[2].surface == Surface::Roof);
+  assert(!samePoints(original[2].points, lowerRoofCommands[2].points));
 
   const auto scaled = render(building, 466, 366,
                              map_projection::Mode::BirdsEye, true, 2.0);
@@ -158,17 +158,45 @@ void assertOSMHeightsChangeProjectedSurfaces() {
 void assertExtrudedCourtyard(uint16_t width, uint16_t height) {
   const auto commands = render(buildingWithCourtyard(), width, height,
                                map_projection::Mode::BirdsEye, true);
-  assert(commands.size() == 5);
+  assert(commands.size() == 4);
   assert(isWall(commands[0].surface));
-  assert(isWall(commands[1].surface));
-  assert(commands[2].surface == Surface::CourtyardCapture);
-  assert(commands[3].surface == Surface::Roof);
-  assert(commands[4].surface == Surface::Courtyard);
+  assert(commands[1].surface == Surface::CourtyardCapture);
+  assert(commands[2].surface == Surface::Roof);
+  assert(commands[3].surface == Surface::Courtyard);
   assert(commands[0].points.size() == 4);
-  assert(commands[1].points.size() == 4);
+  assert(commands[1].points.size() >= 3);
   assert(commands[2].points.size() >= 3);
   assert(commands[3].points.size() >= 3);
-  assert(commands[4].points.size() >= 3);
+}
+
+void assertFarWallIsHiddenRegardlessOfRingOrder() {
+  auto building = buildingWithCourtyard();
+  for (auto &ring : building.rings)
+    std::fill(ring.walls.begin(), ring.walls.end(), 1);
+  const auto capture = [&]() {
+    return render(building, 466, 466, map_projection::Mode::BirdsEye, true);
+  };
+  const auto visible = capture();
+  assert(std::count_if(visible.begin(), visible.end(),
+                       [](const Command &command) {
+                         return isWall(command.surface);
+                       }) == 4);
+  assert(visible[0].points[0].y > visible[1].points[0].y);
+  for (auto &ring : building.rings) {
+    std::reverse(ring.points.begin(), ring.points.end());
+    std::rotate(ring.points.begin(), ring.points.begin() + 1, ring.points.end());
+  }
+  const auto reversed = capture();
+  assert(visible.size() == reversed.size());
+  for (const auto &wall : visible) {
+    if (!isWall(wall.surface))
+      continue;
+    assert(std::any_of(reversed.begin(), reversed.end(), [&](const Command &face) {
+      return face.surface == wall.surface && std::is_permutation(
+          wall.points.begin(), wall.points.end(), face.points.begin(),
+          face.points.end(), samePoint);
+    }));
+  }
 }
 
 void assertFlatFallbacks() {
@@ -399,9 +427,9 @@ void assertNearPlaneMatrix() {
           const auto wallCount = std::count_if(
               commands.begin(), commands.end(),
               [](const Command &command) { return isWall(command.surface); });
-          // One rear wall is wholly behind the near plane. Both crossing side
-          // walls and the ordinary front wall must survive.
-          assert(wallCount == 3);
+          // The near face is clipped, the far face points away, and a side
+          // can collapse to an edge at the depth-scale clamp.
+          assert(wallCount <= 2);
           for (const auto &command : commands) {
             assert(command.points.size() >= 3);
             for (const auto &point : command.points) {
@@ -512,6 +540,7 @@ int main() {
   // Native render extents for the 1.75-inch and 2.06-inch layouts.
   assertExtrudedCourtyard(466, 366);
   assertExtrudedCourtyard(410, 430);
+  assertFarWallIsHiddenRegardlessOfRingOrder();
   assertOSMHeightsChangeProjectedSurfaces();
   assertFlatFallbacks();
   assertOrderingAndBudget();

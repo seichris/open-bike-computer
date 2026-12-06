@@ -269,6 +269,21 @@ inline Surface wallSurfaceForEdge(double edgeX, double edgeY) {
   return edgeX > 0.0 ? Surface::WallLight : Surface::WallDark;
 }
 
+// Older packs can carry either winding. Use ring orientation and the hole
+// bit together so we consistently keep the wall facing the camera.
+template <typename Ring>
+inline int wallFacingSign(const Ring &ring) {
+  int64_t area = 0;
+  for (size_t i = 0; i < ring.points.size(); ++i) {
+    const auto &a = ring.points[i];
+    const auto &b = ring.points[(i + 1) % ring.points.size()];
+    area += static_cast<int64_t>(a.x) * b.y - static_cast<int64_t>(b.x) * a.y;
+  }
+  if (area == 0)
+    return 0;
+  return (area > 0) != ring.hole ? 1 : -1;
+}
+
 struct ScreenPoint {
   int32_t x = 0;
   int32_t y = 0;
@@ -467,6 +482,7 @@ bool renderSurfaces(const Building &building,
 
     size_t ringStart = 0;
     for (const auto &ring : building.rings) {
+      const int facing = projection.isBirdsEye() ? wallFacingSign(ring) : 0;
       for (size_t index = 0; index < ring.points.size(); ++index) {
         if ((index & 0x1FU) == 0 && shouldStop())
           return false;
@@ -496,6 +512,14 @@ bool renderSurfaces(const Building &building,
             ++stats->suppressedWallFaces;
           continue;
         }
+        // Height changes screen Y only. The X span of the clipped base
+        // gives the projected wall winding without rasterizing the quad.
+        const double horizontalSpan = end.x - start.x;
+        if (facing != 0 && horizontalSpan * facing <= 0.0) {
+          if (stats != nullptr)
+            ++stats->suppressedWallFaces;
+          continue;
+        }
         screenRing = {
             {map_transform::quantizePixel(start.x),
              map_transform::quantizePixel(start.baseY)},
@@ -506,8 +530,10 @@ bool renderSurfaces(const Building &building,
             {map_transform::quantizePixel(start.x),
              map_transform::quantizePixel(start.topY)},
         };
+        const int shadeDirection = facing < 0 ? -1 : 1;
         if (!drawSurface(
-                wallSurfaceForEdge(end.x - start.x, end.baseY - start.baseY),
+                wallSurfaceForEdge(shadeDirection * horizontalSpan,
+                                   shadeDirection * (end.baseY - start.baseY)),
                 screenRing))
           return false;
         if (stats != nullptr)
