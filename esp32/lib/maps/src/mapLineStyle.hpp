@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include "../../ble_navigation/map_profile_protocol.hpp"
 
 namespace map_line_style {
 
 constexpr uint16_t kWhiteRgb565 = 0xFFFF;
+constexpr uint16_t kRedPathRgb565 = 0xFA45;
 
 constexpr bool isStreet(uint8_t typeId, uint16_t color, uint8_t width) {
   if (typeId != 0) {
@@ -23,7 +25,11 @@ constexpr bool isStreet(uint8_t typeId, uint16_t color, uint8_t width) {
 }
 
 constexpr uint16_t displayColor(uint8_t typeId, uint16_t color, uint8_t width,
-                                bool mapNavigationActive) {
+                                bool mapNavigationActive,
+                                uint16_t pathColor = kWhiteRgb565) {
+  if (color == kRedPathRgb565 &&
+      (typeId == 0 || map_profile_protocol::isPathTypeId(typeId)))
+    return pathColor;
   return mapNavigationActive && isStreet(typeId, color, width)
              ? kWhiteRgb565
              : color;

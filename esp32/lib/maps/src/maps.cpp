@@ -489,7 +489,7 @@ static inline VisibilityClass legacyPolygonVisibilityClass(uint16_t color) {
 
 static inline VisibilityClass legacyLineVisibilityClass(uint16_t color,
                                                         uint8_t width) {
-  if (color == 0xFA45 || color == 0xAB00 || color == 0xA42B)
+  if (color == map_line_style::kRedPathRgb565 || color == 0xAB00 || color == 0xA42B)
     return VisibilityClass::Path;
   if (color == 0x632C && width <= 1)
     return VisibilityClass::Path;
@@ -3797,6 +3797,8 @@ bool Maps::readVectorMap(
       map_design_replay::rgb565(dayPalette ? 0xACA498 : 0x555D60);
   const uint16_t streetFillColor =
       map_design_replay::rgb565(dayPalette ? 0xF3ECDF : 0x343C42);
+  const uint16_t pathColor = designReplay ? casingColor
+                                         : map_line_style::kWhiteRgb565;
   const auto drawRoadStroke = [&](const ProjectedRoadStroke &stroke, bool casing) {
     if (stroke.street) {
       map_road_raster::drawStreet(surface, stroke.x0, stroke.y0,
@@ -3861,7 +3863,8 @@ bool Maps::readVectorMap(
             board::display::monochrome
                 ? 0x0000
                 : map_line_style::displayColor(line.typeId, line.color,
-                                               line.width, mapNavigationActive);
+                                               line.width, mapNavigationActive,
+                                               pathColor);
         uint8_t baseWidth = static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
         if (replayStreet)
           baseWidth = map_profile_protocol::streetWidthForClass(baseWidth, blockStyle.streetLineWidth);

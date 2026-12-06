@@ -201,7 +201,7 @@ inline bool isServiceRoadTypeId(uint8_t typeId) { return typeId == 10; }
 
 inline bool isTrackTypeId(uint8_t typeId) { return typeId == 50; }
 
-inline bool isPathTypeId(uint8_t typeId) {
+constexpr bool isPathTypeId(uint8_t typeId) {
   return typeId > 50 && typeId < 100;
 }
 
