@@ -723,6 +723,7 @@ private:
   uint32_t lastPredictionExhaustedMs = 0;
   uint64_t lastFramePresentationSignature = 0;
   uint64_t lastForegroundPresentationSignature = 0;
+  map_presentation::ScreenPoint stableViewportShift{};
   RenderResult visibleRenderResult{};
   map_camera::Lag cameraLag;
   uint32_t lastCameraRequestMs = 0;

@@ -146,6 +146,26 @@ inline bool frameCoversViewport(double renderWidth, double renderHeight,
   return true;
 }
 
+// Recenter a published raster without changing its perspective. The small
+// translation shares the same bounds as the coverage proof above.
+inline ScreenPoint boundedViewportShift(double renderWidth, double renderHeight,
+                                        double viewportWidth, double viewportHeight,
+                                        ScreenPoint desired, double safetyPixels,
+                                        bool roundViewport) {
+  const double visibleWidth =
+      roundViewport ? std::max(viewportWidth, viewportHeight) : viewportWidth;
+  const double visibleHeight = roundViewport ? visibleWidth : viewportHeight;
+  constexpr double kMaximumPerspectiveShift = 32.0;
+  const auto limit = [&](double render, double visible) {
+    return std::clamp(std::floor((render - visible) * 0.5 - safetyPixels),
+                      0.0, kMaximumPerspectiveShift);
+  };
+  const double xLimit = limit(renderWidth, visibleWidth);
+  const double yLimit = limit(renderHeight, visibleHeight);
+  return {std::clamp(std::round(desired.x), -xLimit, xLimit),
+          std::clamp(std::round(desired.y), -yLimit, yLimit)};
+}
+
 struct Fix {
   WorldPoint position{};
   double headingDegrees = 0.0;

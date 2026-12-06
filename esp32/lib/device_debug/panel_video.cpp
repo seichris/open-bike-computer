@@ -69,7 +69,8 @@ bool created = false;
 uint32_t startedAt = 0;
 uint32_t offered = 0;
 std::atomic<bool> active{false};
-bool arrowWindows = false;
+enum class Mode { Full, Arrow, Follow };
+Mode captureMode = Mode::Full;
 uint32_t windowEpoch = 0;
 std::atomic<uint32_t> fullWrites{0}, windowWrites{0}, unchanged{0};
 std::atomic<uint32_t> panelBytes{0}, fullTransferUs{0}, windowTransferUs{0};
@@ -284,7 +285,8 @@ void recordFrames(void *) {
                   static_cast<unsigned long>(millis()));
     Serial.printf("PANELWIN mode=%s full=%lu partial=%lu unchanged=%lu "
                   "panelBytes=%lu fullTransferUs=%lu partialTransferUs=%lu\n",
-                  arrowWindows ? "arrow" : "full",
+                  captureMode == Mode::Follow ? "follow" :
+                      (captureMode == Mode::Arrow ? "arrow" : "full"),
                   static_cast<unsigned long>(fullWrites.load()),
                   static_cast<unsigned long>(windowWrites.load()),
                   static_cast<unsigned long>(unchanged.load()),
@@ -361,7 +363,7 @@ void startExport(const char *name = nullptr) {
   created = true;
 }
 
-void start(uint32_t now, bool useWindows) {
+void start(uint32_t now, Mode mode) {
   if (created)
     return;
   for (auto &frame : frames)
@@ -384,7 +386,7 @@ void start(uint32_t now, bool useWindows) {
     xQueueSend(available, &slot, 0);
   startedAt = now;
   offered = 0;
-  arrowWindows = useWindows;
+  captureMode = mode;
   ++windowEpoch;
   fullWrites.store(0);
   windowWrites.store(0);
@@ -425,9 +427,11 @@ void poll(uint32_t now) {
       if (used < sizeof(command)) {
         command[used] = '\0';
         if (std::strcmp(command, "BCVIDEO START") == 0)
-          start(now, false);
+          start(now, Mode::Full);
         else if (std::strcmp(command, "BCVIDEO START PARTIAL") == 0)
-          start(now, true);
+          start(now, Mode::Arrow);
+        else if (std::strcmp(command, "BCVIDEO START FOLLOW") == 0)
+          start(now, Mode::Follow);
         else if (std::strcmp(command, "BCVIDEO EXPORT") == 0)
           startExport();
         else if (std::strncmp(command, "BCVIDEO EXPORT ", 15) == 0)
@@ -463,7 +467,8 @@ void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
   xQueueSend(pending, &frame, 0);
 }
 
-bool useArrowWindows() { return active.load() && arrowWindows; }
+bool useArrowWindows() { return active.load() && captureMode == Mode::Arrow; }
+bool useFollowCamera() { return active.load() && captureMode == Mode::Follow; }
 uint32_t arrowWindowEpoch() { return windowEpoch; }
 void invalidateArrowWindow() { ++windowEpoch; }
 
@@ -473,6 +478,7 @@ namespace panel_video {
 void poll(uint32_t) {}
 void offer(const uint16_t *, uint16_t, uint16_t, uint32_t, uint32_t, uint32_t) {}
 bool useArrowWindows() { return false; }
+bool useFollowCamera() { return false; }
 uint32_t arrowWindowEpoch() { return 0; }
 void invalidateArrowWindow() {}
 } // namespace panel_video
