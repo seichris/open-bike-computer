@@ -446,7 +446,7 @@ void MapTransferHttpServer::submitLibraryTask() {
   std::function<bool()> probe;
   {
     StateGuard guard(*this);
-    if (libraryAction_.empty() || librarySubmitted_) return;
+    if (libraryAction_.empty() || (librarySubmitted_ && !libraryNeedsNextSlice_)) return;
     probe = streamStorageProbe_;
   }
   // The probe names this boot's card. Storage pins its backend at startup and
@@ -456,8 +456,9 @@ void MapTransferHttpServer::submitLibraryTask() {
   // runs. So the write check does not gate the library.
   const bool mounted = probe ? probe() : streamStorageAvailable_;
   StateGuard guard(*this);
-  if (libraryAction_.empty() || librarySubmitted_) return;
+  if (libraryAction_.empty() || (librarySubmitted_ && !libraryNeedsNextSlice_)) return;
   if (!mounted) {
+    libraryScan_.reset(); libraryNeedsNextSlice_ = librarySubmitted_ = false;
     // Nothing can list, use or remove a map. Answer the queued action now: a
     // list that only reports busy never ends, hides the cause and holds back
     // the app's map prompts.
@@ -475,8 +476,11 @@ void MapTransferHttpServer::submitLibraryTask() {
       terminalOperationID_.empty() && !commitRecovery_.pending() &&
       !pendingRendererAcknowledgement_ && pendingMapRoot_.empty() &&
       activationState_.acceptsUploads() && rollbackKind_ == RollbackKind::None &&
-      storageControlSubmit_ && operationOwner_)
-    librarySubmitted_ = storageControlSubmit_(libraryTask, this);
+      storageControlSubmit_ && operationOwner_ &&
+      storageControlSubmit_(libraryTask, this, libraryAction_ == "refresh")) {
+    librarySubmitted_ = true;
+    libraryNeedsNextSlice_ = false;
+  }
 }
 
 void MapTransferHttpServer::libraryTask(void *context) {
@@ -492,6 +496,8 @@ void MapTransferHttpServer::libraryTask(void *context) {
     const bool quiet = ((failed == "automatic-select" || failed == "suggest") && server->libraryRequestID_.empty()) ||
                        (failed == "refresh" && server->libraryError_ == "library_owner");
     server->librarySubmitted_ = false;
+    server->libraryNeedsNextSlice_ = false;
+    server->libraryScan_.reset();
     server->libraryAction_ = failed == "refresh" ? "refresh" : "";
     server->librarySession_.clear(); server->libraryReceipt_.clear();
     server->librarySelectionStarted_ = false;
@@ -514,13 +520,32 @@ void MapTransferHttpServer::ownedLibraryTask(void *context, const char *, bool) 
 void MapTransferHttpServer::executeLibraryTask() try {
   std::string action, session, receipt, requestID;
   { StateGuard guard(*this); action = libraryAction_; session = librarySession_; receipt = libraryReceipt_; requestID = libraryRequestID_; }
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("COLDLIBRARY action=%s t=%lu\n", action.c_str(), (unsigned long)millis());
+#endif
+  const auto shouldYield = action == "refresh" ? firstViewYield_ : nullptr;
+  const bool resumingInventory = action == "refresh" && libraryScan_;
+  const auto deferRefresh = [this] {
+    // Keep the queued action and its request ID. While there is a partial
+    // scan, retain the library's admission fence so no map roots change
+    // between slices. Publish only a completed scan.
+    StateGuard guard(*this);
+    libraryNeedsNextSlice_ = librarySubmitted_ = bool(libraryScan_);
+#if DEVICE_REMOTE_DEBUG
+    Serial.printf("COLDLIBRARY deferred t=%lu\n", (unsigned long)millis());
+#endif
+  };
+  if (shouldYield && shouldYield()) {
+    deferRefresh();
+    return;
+  }
   InstallStatus result{true, "ok", ""};
   // Settle a journaled manual Use against the canonical pointer before anything
   // else. After its renderer ACK, rollback or a reboot this pins manual
   // selection only if that exact pointer survived; otherwise policy is unchanged.
   // A selection retried after allocation failure has not been acknowledged yet.
-  std::string policyError;
-  if (!librarySelectionStarted_) {
+  std::string policyError = resumingInventory ? libraryScanPolicyError_ : std::string{};
+  if (!resumingInventory && !librarySelectionStarted_) {
     const auto reconciled = installer_.reconcileManualSelectionIntent();
     if (!reconciled.ok) policyError = reconciled.code;
   }
@@ -596,7 +621,7 @@ void MapTransferHttpServer::executeLibraryTask() try {
   // stays in the pointer as the previous map, and Refresh lists the library
   // whatever the result. A selection retried after allocation failure may
   // already have moved the pointer, so it still hands that map to the renderer.
-  if (result.ok && (selecting || action == "refresh")) {
+  if (result.ok && (selecting || (action == "refresh" && !resumingInventory))) {
     auto settled = installer_.settleSelectionStreamMaps();
     if (selecting && !librarySelectionStarted_ && settled.code == "stream_settle_previous") {
       ActiveMapSelection current;
@@ -635,8 +660,35 @@ void MapTransferHttpServer::executeLibraryTask() try {
   }
   std::vector<InstalledMap> maps;
   InstallStatus inventory{true, "ok", ""};
-  if (action == "refresh" || action == "remove") {
-    if (action == "refresh") installer_.pruneObsoleteInstalledMaps();
+  if (action == "refresh") {
+    if (shouldYield && shouldYield()) {
+      deferRefresh();
+      return;
+    }
+    if (!libraryScan_) {
+#if DEVICE_REMOTE_DEBUG
+      Serial.printf("COLDLIBRARY prune t=%lu\n", (unsigned long)millis());
+#endif
+      installer_.pruneObsoleteInstalledMaps("", shouldYield);
+      if (shouldYield && shouldYield()) {
+        deferRefresh();
+        return;
+      }
+#if DEVICE_REMOTE_DEBUG
+      Serial.printf("COLDLIBRARY inventory action=%s t=%lu\n", action.c_str(),
+                    (unsigned long)millis());
+#endif
+      libraryScan_ = std::make_unique<MapTransferInstaller::LibraryScan>();
+      libraryScanPolicyError_ = policyError;
+    }
+    inventory = installer_.resumeMapLibrary(*libraryScan_, inventoryYield_);
+    if (inventory.code == "library_deferred") {
+      deferRefresh();
+      return;
+    }
+    maps = std::move(libraryScan_->maps);
+    libraryScan_.reset();
+  } else if (action == "remove") {
     inventory = installer_.readMapLibrary(maps);
   } else { StateGuard guard(*this); maps = libraryMaps_; }
   ActiveMapSelection selected;
@@ -693,6 +745,7 @@ void MapTransferHttpServer::executeLibraryTask() try {
     }
     libraryAction_.clear(); librarySession_.clear(); libraryReceipt_.clear(); libraryRequestID_.clear(); librarySelectionStarted_ = false;
     librarySubmitted_ = false;
+    libraryNeedsNextSlice_ = false;
     // A repeated transient probe failure changes neither inventory nor error:
     // do not make the phone reassemble its pages for it.
     const bool unchanged = transientProbeFailure && previousError == libraryError_;
@@ -728,7 +781,9 @@ void MapTransferHttpServer::recoverLibraryTask(const char *code) {
     }
     libraryRequestID_.clear(); libraryAction_ = "refresh";
   }
-  librarySubmitted_ = false; scheduleLibraryRetry(5000U);
+  libraryScan_.reset();
+  libraryNeedsNextSlice_ = librarySubmitted_ = false;
+  scheduleLibraryRetry(5000U);
   ++libraryRevision_; libraryPageOffset_ = 0; operationStatusNotification_ = true;
 }
 
@@ -746,7 +801,7 @@ void MapTransferHttpServer::submitPendingRollback() {
   lockState();
   if (rollbackKind_ != RollbackKind::None && !rollbackSubmitted_ &&
       storageControlSubmit_ != nullptr)
-    rollbackSubmitted_ = storageControlSubmit_(rollbackTask, this);
+    rollbackSubmitted_ = storageControlSubmit_(rollbackTask, this, false);
   unlockState();
 }
 
@@ -821,7 +876,7 @@ void MapTransferHttpServer::submitPendingOperationTask() {
   if ((!operationQuery_.empty() || !terminalOperationID_.empty() ||
        (commitRecovery_.armed && commitRecoveryDue())) &&
       !operationTaskSubmitted_ && storageControlSubmit_ != nullptr)
-    operationTaskSubmitted_ = storageControlSubmit_(operationTask,this);
+    operationTaskSubmitted_ = storageControlSubmit_(operationTask, this, false);
   unlockState();
 }
 void MapTransferHttpServer::operationTask(void *context) {

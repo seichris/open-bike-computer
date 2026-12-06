@@ -6,6 +6,10 @@
 #include <limits>
 #include <tuple>
 
+#if defined(ESP_PLATFORM)
+#include <esp_rom_crc.h>
+#endif
+
 namespace map_block_format {
 namespace {
 
@@ -21,11 +25,19 @@ uint32_t littleEndian32(const uint8_t *bytes) {
          (static_cast<uint32_t>(bytes[3]) << 24U);
 }
 
-uint32_t crc32Byte(uint32_t crc, uint8_t byte) {
-  crc ^= byte;
-  for (uint8_t bit = 0; bit < 8; ++bit)
-    crc = (crc >> 1U) ^ (0xEDB88320U & (0U - (crc & 1U)));
+uint32_t extendSectionCrc(uint32_t crc, const uint8_t *data, size_t size) {
+#if defined(ESP_PLATFORM)
+  // The validator keeps the raw reflected CRC state. The ROM inverts on
+  // entry and exit, so undo both inversions at each chunk boundary.
+  return ~esp_rom_crc32_le(~crc, data, static_cast<uint32_t>(size));
+#else
+  for (size_t index = 0; index < size; ++index) {
+    crc ^= data[index];
+    for (uint8_t bit = 0; bit < 8; ++bit)
+      crc = (crc >> 1U) ^ (0xEDB88320U & (0U - (crc & 1U)));
+  }
   return crc;
+#endif
 }
 
 bool unsignedValue(const std::string &text, uint32_t maximum,
@@ -137,10 +149,32 @@ bool StreamValidator::feed(const uint8_t *data, size_t size) {
     return false;
   }
   bytesSeen_ += size;
-  for (size_t index = 0; index < size; ++index) {
+  size_t index = 0;
+  while (index < size) {
+    if (binaryState_ == BinaryState::V3Sections) {
+      const size_t consumed = feedV3Section(data + index, size - index);
+      if (consumed == 0) {
+        failed_ = true;
+        return false;
+      }
+      index += consumed;
+      continue;
+    }
+    if ((binaryState_ == BinaryState::PolygonPoints ||
+         binaryState_ == BinaryState::PolylinePoints) && binaryRemaining_ > 1) {
+      // The legacy geometry validator counts these point bytes without
+      // inspecting their values. Leave the last byte to its state transition.
+      const size_t skipped = std::min(size - index, binaryRemaining_ - 1);
+      binaryRemaining_ -= skipped;
+      binaryBytesProcessed_ += skipped;
+      index += skipped;
+      if (index == size)
+        break;
+    }
+    const uint8_t byte = data[index++];
     const bool accepted = format_ == Format::Binary
-                              ? feedBinary(data[index])
-                              : format_ == Format::Ascii && feedAscii(data[index]);
+                              ? feedBinary(byte)
+                              : format_ == Format::Ascii && feedAscii(byte);
     if (!accepted) {
       failed_ = true;
       return false;
@@ -178,14 +212,12 @@ bool StreamValidator::addPolygonGridEntries(int16_t minX, int16_t minY,
 }
 
 bool StreamValidator::feedBinary(uint8_t byte) {
-  const size_t byteOffset = binaryBytesProcessed_++;
+  ++binaryBytesProcessed_;
   if (binaryState_ == BinaryState::Complete)
     return false;
   if (binaryState_ == BinaryState::V3DirectoryHeader ||
       binaryState_ == BinaryState::V3DirectoryEntries)
     return feedV3Directory(byte);
-  if (binaryState_ == BinaryState::V3Sections)
-    return feedV3Sections(byte, byteOffset);
   if (binaryState_ == BinaryState::Header) {
     small_[smallSize_++] = byte;
     if (smallSize_ != 4)
@@ -391,26 +423,31 @@ bool StreamValidator::beginV3Section(uint8_t sectionIndex) {
   return true;
 }
 
-bool StreamValidator::feedV3Sections(uint8_t byte, size_t byteOffset) {
+size_t StreamValidator::feedV3Section(const uint8_t *data, size_t available) {
   if (v3CurrentSection_ >= v3SectionCount_)
-    return false;
+    return 0;
   const V3Section &section = v3Sections_[v3CurrentSection_];
-  if (byteOffset != static_cast<size_t>(section.offset) + v3SectionBytesSeen_ ||
+  if (binaryBytesProcessed_ != static_cast<size_t>(section.offset) + v3SectionBytesSeen_ ||
       v3SectionBytesSeen_ >= section.length)
-    return false;
-  v3SectionCrc_ = crc32Byte(v3SectionCrc_, byte);
-  v3SectionBytesSeen_++;
-  if (!feedV3SectionRecord(byte))
-    return false;
-  if (v3SectionBytesSeen_ != section.length)
-    return true;
-  if (!finishV3Section() || (v3SectionCrc_ ^ 0xFFFFFFFFU) != section.crc32)
-    return false;
-  if (++v3CurrentSection_ == v3SectionCount_) {
-    binaryState_ = BinaryState::Complete;
-    return true;
+    return 0;
+  const size_t count = std::min(available,
+      static_cast<size_t>(section.length - v3SectionBytesSeen_));
+  v3SectionCrc_ = extendSectionCrc(v3SectionCrc_, data, count);
+  for (size_t index = 0; index < count; ++index) {
+    if (!feedV3SectionRecord(data[index]))
+      return 0;
   }
-  return beginV3Section(v3CurrentSection_);
+  binaryBytesProcessed_ += count;
+  v3SectionBytesSeen_ += count;
+  if (v3SectionBytesSeen_ == section.length) {
+    if (!finishV3Section() || (v3SectionCrc_ ^ 0xFFFFFFFFU) != section.crc32)
+      return 0;
+    if (++v3CurrentSection_ == v3SectionCount_)
+      binaryState_ = BinaryState::Complete;
+    else if (!beginV3Section(v3CurrentSection_))
+      return 0;
+  }
+  return count;
 }
 
 bool StreamValidator::feedV3Utf8(uint8_t byte) {

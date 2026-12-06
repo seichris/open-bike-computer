@@ -23,6 +23,12 @@ struct Point {
 
 using InterruptCheck = bool (*)();
 
+struct GlyphCoverage {
+  void *context = nullptr;
+  void (*mark)(void *, int32_t, int32_t) = nullptr;
+  int32_t offset = 0;
+};
+
 inline int32_t roundedDivide(int64_t numerator, int64_t denominator) {
   const int64_t half = denominator / 2;
   return static_cast<int32_t>(numerator >= 0
@@ -107,7 +113,7 @@ inline bool drawGlyphPass(
     uint16_t glyphWidth, uint16_t glyphHeight, int32_t glyphX26_6,
     int32_t glyphY26_6, const TransformQ15 &transform, uint8_t pass,
     uint16_t fillColor, uint16_t haloColor,
-    InterruptCheck shouldInterrupt = nullptr) {
+    InterruptCheck shouldInterrupt = nullptr, GlyphCoverage coverage = {}) {
   if (pixels == nullptr || fill == nullptr || distance == nullptr ||
       screenWidth <= 0 || screenHeight <= 0 ||
       stride < static_cast<uint32_t>(screenWidth) ||
@@ -137,6 +143,9 @@ inline bool drawGlyphPass(
           target.y < screenHeight) {
         uint16_t &destination = pixels[target.y * stride + target.x];
         destination = blendRgb565(destination, color, alpha);
+        if (coverage.mark)
+          coverage.mark(coverage.context, target.x + coverage.offset,
+                        target.y + coverage.offset);
       }
     }
   }

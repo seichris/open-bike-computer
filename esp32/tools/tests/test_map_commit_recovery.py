@@ -459,8 +459,8 @@ public:
   uint32_t storageProgressSequence() const { return progress; }
   bool pendingRendererAcknowledgement_ = false, operationTaskSubmitted_ = false;
   std::string operationQuery_, terminalOperationID_;
-  bool (*storageControlSubmit_)(void (*)(void *), void *) =
-      [](void (*)(void *), void *) { return true; };
+  bool (*storageControlSubmit_)(void (*)(void *), void *, bool) =
+      [](void (*)(void *), void *, bool deferrable) { assert(!deferrable); return true; };
   static void operationTask(void *) {}
   void lockState() {}
   void unlockState() {}

@@ -146,6 +146,27 @@ inline bool frameCoversViewport(double renderWidth, double renderHeight,
   return true;
 }
 
+inline constexpr int kMaximumPerspectiveShift = 32;
+
+// Recenter a published raster without changing its perspective. The small
+// translation shares the same bounds as the coverage proof above.
+inline ScreenPoint boundedViewportShift(double renderWidth, double renderHeight,
+                                        double viewportWidth, double viewportHeight,
+                                        ScreenPoint desired, double safetyPixels,
+                                        bool roundViewport) {
+  const double visibleWidth =
+      roundViewport ? std::max(viewportWidth, viewportHeight) : viewportWidth;
+  const double visibleHeight = roundViewport ? visibleWidth : viewportHeight;
+  const auto limit = [&](double render, double visible) {
+    return std::clamp(std::floor((render - visible) * 0.5 - safetyPixels),
+                      0.0, double(kMaximumPerspectiveShift));
+  };
+  const double xLimit = limit(renderWidth, visibleWidth);
+  const double yLimit = limit(renderHeight, visibleHeight);
+  return {std::clamp(std::round(desired.x), -xLimit, xLimit),
+          std::clamp(std::round(desired.y), -yLimit, yLimit)};
+}
+
 struct Fix {
   WorldPoint position{};
   double headingDegrees = 0.0;
@@ -355,6 +376,18 @@ public:
     current_.headingDegrees = normalizeDegrees(headingDegrees);
     current_.headingValid = headingValid;
     headingConvergenceStartMs_ = nowMs;
+  }
+
+  // A confirmed camera turn has already shown the new bearing. Finish its
+  // heading transition without changing the physical fix or position blend.
+  void settleHeading(double measuredDegrees) {
+    if (!hasFix_)
+      return;
+    const double heading = normalizeDegrees(measuredDegrees);
+    current_.headingDegrees = heading;
+    current_.headingValid = true;
+    previousPresented_.headingDegrees = heading;
+    previousPresented_.headingValid = true;
   }
 
   bool hasFix() const { return hasFix_; }

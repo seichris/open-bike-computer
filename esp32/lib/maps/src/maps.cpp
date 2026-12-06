@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <esp_memory_utils.h>
 #include "mapBlockFormat.hpp"
+#include "mapStreetPreview.hpp"
 #include "mapByteOrder.hpp"
 #include "mapBuildingRenderer.hpp"
 #include "mapBuildingAdmission.hpp"
@@ -25,9 +26,11 @@
 #include "mapLabelSelection.hpp"
 #include "mapLineStyle.hpp"
 #include "mapPoiIcon.hpp"
+#include "mapScanline.hpp"
 #include "mapTransform.hpp"
 #include "map_projection.hpp"
 #include "../../ble_navigation/ble_navigation.hpp"
+#include "../../device_debug/panel_video.hpp"
 #include "../../gui/src/guiLayout.hpp"
 #include "../../gui/src/navigationContentMode.hpp"
 #include "../../power_management/power_management.hpp"
@@ -36,6 +39,8 @@
 #include "renderer_stack_metrics.hpp"
 #include "../../runtime_watchdog_diagnostics/runtime_watchdog_diagnostics.hpp"
 #include "../../utils/src/line_rasterizer.hpp"
+#include "mapDesignReplay.hpp"
+#include "mapRoadRaster.hpp"
 #include "../../ui_scheduler/ui_scheduler.hpp"
 
 #ifndef FIRMWARE_DIAGNOSTICS
@@ -51,11 +56,15 @@ const char *TAG PROGMEM = "Maps";
 #if defined(WAVESHARE_MAPIO_TIMING_LOG) ||                                  \
     defined(WAVESHARE_TOUCH_DIAGNOSTICS)
 #define MAPIO_LOG(...) Serial.printf(__VA_ARGS__)
-#define MAPIO_TIME_MS() millis()
 #else
 #define MAPIO_LOG(...)                                                        \
   do {                                                                        \
   } while (0)
+#endif
+#if defined(WAVESHARE_MAPIO_TIMING_LOG) ||                                  \
+    defined(WAVESHARE_TOUCH_DIAGNOSTICS) || DEVICE_REMOTE_DEBUG
+#define MAPIO_TIME_MS() millis()
+#else
 #define MAPIO_TIME_MS() 0
 #endif
 
@@ -159,9 +168,6 @@ bool mapFilesAvailable() { return storage.mapStorageAvailable(); }
 bool shouldCancelMapRenderWork() {
   if (onMapRenderWorkerTask()) {
     const uint32_t nowUs = micros();
-    runtime_watchdog_diagnostics::heartbeat(
-        runtime_watchdog_diagnostics::Role::MapRender,
-        gMapRenderActiveSequence.load(std::memory_order_relaxed));
     if (gMapRenderLastCheckpointUs != 0) {
       const uint32_t elapsedUs = nowUs - gMapRenderLastCheckpointUs;
       gMapRenderSliceCount.fetch_add(1, std::memory_order_relaxed);
@@ -178,6 +184,12 @@ bool shouldCancelMapRenderWork() {
       if (gMapRenderLastIdleReleaseUs == 0 ||
           static_cast<uint32_t>(nowUs - gMapRenderLastIdleReleaseUs) >=
               kMapRenderIdleReleaseIntervalUs) {
+        // Phase transitions are recorded separately and the retained slot
+        // only refreshes progress once a second. Avoid validating that slot
+        // at every vertex. Cancellation still checks each checkpoint.
+        runtime_watchdog_diagnostics::heartbeat(
+            runtime_watchdog_diagnostics::Role::MapRender,
+            gMapRenderActiveSequence.load(std::memory_order_relaxed));
         vTaskDelay(pdMS_TO_TICKS(1));
         gMapRenderLastIdleReleaseUs = micros();
       }
@@ -478,7 +490,7 @@ static inline VisibilityClass legacyPolygonVisibilityClass(uint16_t color) {
 
 static inline VisibilityClass legacyLineVisibilityClass(uint16_t color,
                                                         uint8_t width) {
-  if (color == 0xFA45 || color == 0xAB00 || color == 0xA42B)
+  if (color == map_line_style::kRedPathRgb565 || color == 0xAB00 || color == 0xA42B)
     return VisibilityClass::Path;
   if (color == 0x632C && width <= 1)
     return VisibilityClass::Path;
@@ -909,7 +921,9 @@ static void updateCurrentPositionMarker(lv_obj_t *marker,
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   const bool fresh = gps_input_freshness::presentationSample(
       gps.presentationSample, bleNavServer.getDebugStats().gpsSource).fresh(millis());
-  lv_obj_set_style_opa(marker, fresh ? LV_OPA_COVER : LV_OPA_50, 0);
+  const lv_opa_t opacity = fresh ? LV_OPA_COVER : LV_OPA_50;
+  if (lv_obj_get_style_opa(marker, LV_PART_MAIN) != opacity)
+    lv_obj_set_style_opa(marker, opacity, 0);
   const uint8_t scale = currentMarkerScale();
   const int16_t rotationTenths = static_cast<int16_t>(
       std::round(map_presentation::normalizeDegrees(rotationDegrees) * 10.0));
@@ -1406,8 +1420,22 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       return blockOwner.release();
     }
 
+    constexpr size_t kDirectReadChunkBytes = 16 * 1024;
+    constexpr size_t kDmaReadChunkBytes = 8 * 1024;
+    std::unique_ptr<char, decltype(&free)> dmaBuffer(nullptr, &free);
+#if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
+    if (fileSize >= kDmaReadChunkBytes &&
+        storage.storageBackend() == StorageBackend::NativeSdmmc) {
+      // ESP32-S3 SDMMC cannot DMA into PSRAM. Supplying an internal buffer
+      // lets FatFs read contiguous sectors in one transfer. Keep the buffer
+      // local to I/O and fall back to the original read under heap pressure.
+      dmaBuffer.reset(static_cast<char *>(heap_caps_aligned_alloc(
+          32, kDmaReadChunkBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
+    }
+#endif
+    const size_t chunkBytes = dmaBuffer ? kDmaReadChunkBytes : kDirectReadChunkBytes;
+    [[maybe_unused]] const size_t stagingBytes = dmaBuffer ? kDmaReadChunkBytes : 0;
     const uint32_t readStartMs = MAPIO_TIME_MS();
-    constexpr size_t READ_CHUNK_BYTES = 16 * 1024;
     size_t bytesRead = 0;
     bool readInterrupted = false;
     while (bytesRead < fileSize) {
@@ -1415,16 +1443,19 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
         readInterrupted = true;
         break;
       }
-      const size_t remaining = fileSize - bytesRead;
-      const size_t requested =
-          remaining < READ_CHUNK_BYTES ? remaining : READ_CHUNK_BYTES;
-      const ssize_t chunkRead = ::read(fd, file + bytesRead, requested);
+      const size_t requested = std::min(fileSize - bytesRead, chunkBytes);
+      char *const destination = file + bytesRead;
+      const ssize_t chunkRead = ::read(fd, dmaBuffer ? dmaBuffer.get() : destination,
+                                      requested);
       if (chunkRead <= 0) {
         break;
       }
+      if (dmaBuffer)
+        std::memcpy(destination, dmaBuffer.get(), static_cast<size_t>(chunkRead));
       bytesRead += static_cast<size_t>(chunkRead);
     }
     ::close(fd);
+    dmaBuffer.reset();
     const uint32_t readMs = MAPIO_TIME_MS() - readStartMs;
 
     if (readInterrupted) {
@@ -1461,7 +1492,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
 
     if (isBinary) {
       const uint32_t parseStartMs = MAPIO_TIME_MS();
-      blockOwner.reset(readMapBlockBinary(file, fileSize));
+      blockOwner.reset(readMapBlockBinary(std::move(fileOwner), fileSize));
       mblock = blockOwner.get();
 #if FIRMWARE_DIAGNOSTICS
       // Optional terrain rasters use separate bounded PSRAM allocations.
@@ -1508,6 +1539,18 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
         return blockOwner.release();
       }
       const uint32_t parseGridMs = MAPIO_TIME_MS() - parseStartMs;
+#if DEVICE_REMOTE_DEBUG
+      if (onMapRenderWorkerTask()) {
+        Serial.printf("COLDBLOCK frame=%lu bytes=%u readMs=%lu "
+                      "parseGridMs=%lu totalMs=%lu dmaBytes=%u ok=%u\n",
+                      (unsigned long)gMapRenderActiveSequence.load(std::memory_order_relaxed),
+                      (unsigned)fileSize, (unsigned long)readMs,
+                      (unsigned long)parseGridMs,
+                      (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
+                      (unsigned)stagingBytes,
+                      Maps::isMapFound.load(std::memory_order_relaxed) ? 1U : 0U);
+      }
+#endif
       MAPIO_LOG("MAPIO: block ok=1 file=%s format=binary size=%u "
                 "openMs=%lu statMs=%lu readMs=%lu parseGridMs=%lu "
                 "totalMs=%lu polygons=%u lines=%u\n",
@@ -1515,8 +1558,8 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
                 (unsigned long)statMs, (unsigned long)readMs,
                 (unsigned long)parseGridMs,
                 (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
-                (unsigned)mblock->polygons.size(),
-                (unsigned)mblock->polylines.size());
+                (unsigned)mblock->polygonCount(),
+                (unsigned)mblock->polylineCount());
       fileOwner.reset();
       return blockOwner.release();
     }
@@ -1714,8 +1757,8 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
               (unsigned long)(gridStartMs - parseStartMs),
               (unsigned long)gridMs,
               (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
-              (unsigned)mblock->polygons.size(),
-              (unsigned)mblock->polylines.size());
+              (unsigned)mblock->polygonCount(),
+              (unsigned)mblock->polylineCount());
       // File descriptor was already closed via ::close(fd) after reading.
       fileOwner.reset();
       return blockOwner.release();
@@ -1729,16 +1772,60 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
   }
 }
 
-/**
- * @brief High performance binary map block reader
- * Supports both v1 (legacy) and v2 (with typeId) formats
- */
-Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize) {
+Point16 Maps::MapPoints::operator[](size_t index) const {
+  if (decoded != nullptr)
+    return decoded[index];
+  const uint8_t *point = encoded + index * 4U;
+  return {map_byte_order::readLeI16(point), map_byte_order::readLeI16(point + 2)};
+}
+
+size_t Maps::MapBlock::polygonCount() const {
+  return binaryFile ? polygonOffsets.size() : polygons.size();
+}
+
+size_t Maps::MapBlock::polylineCount() const {
+  return binaryFile ? polylineOffsets.size() : polylines.size();
+}
+
+Maps::GeometryView Maps::MapBlock::binaryGeometryAt(uint32_t offset,
+                                                    bool line) const {
+  const uint8_t *record = reinterpret_cast<const uint8_t *>(binaryFile.get()) + offset;
+  const uint8_t *style = record + 2U + line;
+  const bool hasTypeId = formatVersion >= 2;
+  const uint8_t *bounds = style + 1U + hasTypeId;
+  const auto width = static_cast<uint8_t>(line ? record[2] : 0U);
+  const auto typeId = static_cast<uint8_t>(hasTypeId ? style[1] : 0U);
+  return {BBox(Point32(map_byte_order::readLeI16(bounds),
+                       map_byte_order::readLeI16(bounds + 2)),
+               Point32(map_byte_order::readLeI16(bounds + 4),
+                       map_byte_order::readLeI16(bounds + 6))),
+          {nullptr, bounds + 10, map_byte_order::readLe16(bounds + 8)},
+          map_byte_order::readLe16(record), width, style[0], typeId, record};
+}
+
+Maps::GeometryView Maps::MapBlock::polygonAt(size_t index) const {
+  if (binaryFile)
+    return binaryGeometryAt(polygonOffsets[index], false);
+  const auto &polygon = polygons[index];
+  return {polygon.bbox, {polygon.points.data(), nullptr, polygon.points.size()},
+          polygon.color, 0, polygon.maxZoom, polygon.typeId, &polygon};
+}
+
+Maps::GeometryView Maps::MapBlock::polylineAt(size_t index) const {
+  if (binaryFile)
+    return binaryGeometryAt(polylineOffsets[index], true);
+  const auto &line = polylines[index];
+  return {line.bbox, {line.points.data(), nullptr, line.points.size()},
+          line.color, line.width, line.maxZoom, line.typeId, &line};
+}
+
+Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
   const uint32_t parseStartMs = MAPIO_TIME_MS();
-  const auto *bytes = reinterpret_cast<const uint8_t *>(file);
+  const auto *bytes = reinterpret_cast<const uint8_t *>(file.get());
   bool validationInterrupted = false;
   const auto block = map_block_format::ValidatedBlock::parse(
       bytes, fileSize, shouldCancelMapRenderWork, &validationInterrupted);
+  [[maybe_unused]] const uint32_t validatedAtMs = MAPIO_TIME_MS();
   if (!block) {
     if (!validationInterrupted)
       ESP_LOGE(TAG, "Invalid or unsupported binary map block");
@@ -1750,168 +1837,101 @@ Maps::MapBlock *Maps::readMapBlockBinary(const char *file, size_t fileSize) {
   try {
     blockOwner.reset(new MapBlock());
     MapBlock *mblock = blockOwner.get();
-    size_t offset = 0;
-
+    mblock->binaryFile = std::move(file);
     const uint8_t version = block->version();
-    bool hasTypeId = (version >= 2);
     mblock->formatVersion = version;
-    ESP_LOGI(TAG, "Map file version: %d (typeId: %s)", version,
-             hasTypeId ? "yes" : "no");
-    offset += 4;
-
-  // Polygons
-  uint16_t polyCount = map_byte_order::readLe16(bytes + offset);
-  offset += 2;
-  mblock->polygons.reserve(polyCount);
-
-  for (int i = 0; i < polyCount; i++) {
-    if ((i & 0x1F) == 0 && shouldCancelMapRenderWork()) {
+    size_t offset = 4;
+    // Keep the validated geometry in its file buffer. Record offsets give
+    // labels and the spatial grid random access without copying coordinates.
+    const auto indexGeometry = [&](auto &offsets, size_t fixedBytes) {
+      const uint16_t count = map_byte_order::readLe16(bytes + offset);
+      offset += 2;
+      offsets.reserve(count);
+      for (uint16_t index = 0; index < count; ++index) {
+        if ((index & 31U) == 0 && shouldCancelMapRenderWork())
+          return false;
+        offsets.push_back(static_cast<uint32_t>(offset));
+        offset += fixedBytes;
+        const uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
+        offset += 2U + 4U * pointCount;
+      }
+      return true;
+    };
+    const size_t polygonHeaderBytes = version >= 2 ? 12U : 11U;
+    if (!indexGeometry(mblock->polygonOffsets, polygonHeaderBytes) ||
+        !indexGeometry(mblock->polylineOffsets, polygonHeaderBytes + 1U)) {
       Maps::isMapFound = false;
-      blockOwner.reset();
       return new MapBlock();
     }
-    Polygon poly;
-    poly.color = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    poly.maxZoom = bytes[offset];
-    offset += 1;
+    const uint16_t lineCount = block->polylineCount();
 
-    // V2: Read typeId after maxZoom
-    if (hasTypeId) {
-      poly.typeId = bytes[offset];
-      offset += 1;
-    } else {
-      poly.typeId = 0; // Unknown for legacy maps
+    if (version >= 3) {
+      std::string labelError;
+      if (!map_label_block::decode(*block, lineCount, mblock->labelData, &labelError)) {
+        ESP_LOGE(TAG, "Could not decode FMB v3 labels: %s", labelError.c_str());
+        Maps::isMapFound = false;
+        return new MapBlock();
+      }
     }
-
-    poly.bbox.min.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    poly.bbox.min.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    poly.bbox.max.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    poly.bbox.max.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-
-    uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    poly.points.resize(pointCount);
-    memcpy(poly.points.data(), bytes + offset, pointCount * 4);
-    offset += pointCount * 4;
-    mblock->polygons.push_back(poly);
-  }
-
-  // Polylines
-  uint16_t lineCount = map_byte_order::readLe16(bytes + offset);
-  offset += 2;
-  mblock->polylines.reserve(lineCount);
-
-  for (int i = 0; i < lineCount; i++) {
-    if ((i & 0x1F) == 0 && shouldCancelMapRenderWork()) {
+    if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
+                                                   shouldCancelMapRenderWork)) {
       Maps::isMapFound = false;
-      blockOwner.reset();
       return new MapBlock();
     }
-    Polyline line;
-    line.color = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    line.width = bytes[offset];
-    offset += 1;
-    line.maxZoom = bytes[offset];
-    offset += 1;
-
-    // V2: Read typeId after maxZoom
-    if (hasTypeId) {
-      line.typeId = bytes[offset];
-      offset += 1;
-    } else {
-      line.typeId = 0; // Unknown for legacy maps
-    }
-
-    line.bbox.min.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    line.bbox.min.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    line.bbox.max.x = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-    line.bbox.max.y = map_byte_order::readLeI16(bytes + offset);
-    offset += 2;
-
-    uint16_t pointCount = map_byte_order::readLe16(bytes + offset);
-    offset += 2;
-    line.points.resize(pointCount);
-    memcpy(line.points.data(), bytes + offset, pointCount * 4);
-    offset += pointCount * 4;
-    mblock->polylines.push_back(line);
-  }
-
-  if (version >= 3) {
-    std::string labelError;
-    if (!map_label_block::decode(*block, lineCount, mblock->labelData, &labelError)) {
-      ESP_LOGE(TAG, "Could not decode FMB v3 labels: %s", labelError.c_str());
+    if (version >= 4 &&
+        !mblock->buildingData.index(*block, shouldCancelMapRenderWork)) {
       Maps::isMapFound = false;
-      blockOwner.reset();
       return new MapBlock();
     }
-  }
-  if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
-                                                 shouldCancelMapRenderWork)) {
-    Maps::isMapFound = false;
-    blockOwner.reset();
-    return new MapBlock();
-  }
-  if (version >= 4) {
-    std::string buildingError;
-    if (!map_building_block::decode(*block, mblock->buildingData, &buildingError)) {
-      ESP_LOGE(TAG, "Could not decode FMB v4 buildings: %s",
-               buildingError.c_str());
-      Maps::isMapFound = false;
-      blockOwner.reset();
-      return new MapBlock();
+    if (version >= 6) {
+      std::string poiError;
+      if (!map_poi_block::decode(*block, mblock->poiData, &poiError)) {
+        ESP_LOGE(TAG, "Could not decode FMB v6 POIs: %s", poiError.c_str());
+        Maps::isMapFound = false;
+        return new MapBlock();
+      }
     }
-  }
-  if (version >= 6) {
-    std::string poiError;
-    if (!map_poi_block::decode(*block, mblock->poiData, &poiError)) {
-      ESP_LOGE(TAG, "Could not decode FMB v6 POIs: %s", poiError.c_str());
-      Maps::isMapFound = false;
-      blockOwner.reset();
-      return new MapBlock();
-    }
-  }
 
-  // Build spatial grid for polygon culling optimization
-  const uint32_t gridStartMs = MAPIO_TIME_MS();
-  if (!buildPolygonGrid(mblock)) {
-    if (shouldCancelMapRenderWork()) {
-      Maps::isMapFound = false;
-      blockOwner.reset();
-      return new MapBlock();
+    // Build spatial grid for polygon culling optimization
+    const uint32_t gridStartMs = MAPIO_TIME_MS();
+    if (!buildPolygonGrid(mblock)) {
+      if (shouldCancelMapRenderWork()) {
+        Maps::isMapFound = false;
+        return new MapBlock();
+      }
+      ESP_LOGE(TAG, "Could not allocate bounded polygon grid");
+      throw std::bad_alloc();
     }
-    ESP_LOGE(TAG, "Could not allocate bounded polygon grid");
-    throw std::bad_alloc();
-  }
-  Maps::isMapFound = true;
-  const uint32_t gridMs = MAPIO_TIME_MS() - gridStartMs;
-  MAPIO_LOG("MAPIO: vector-parse format=binary size=%u version=%u "
-            "polygons=%u lines=%u buildingRecords=%u buildingRings=%u "
-            "buildingPoints=%u poiRecords=%u heightExplicit=%u heightLevels=%u "
-            "heightInherited=%u heightLocalMedian=%u heightClassDefault=%u "
-            "parseMs=%lu gridMs=%lu totalMs=%lu\n",
-            (unsigned)fileSize, version, (unsigned)mblock->polygons.size(),
-            (unsigned)mblock->polylines.size(),
-            (unsigned)mblock->buildingData.stats.records,
-            (unsigned)mblock->buildingData.stats.rings,
-            (unsigned)mblock->buildingData.stats.points,
-            (unsigned)mblock->poiData.stats.records,
-            (unsigned)mblock->buildingData.stats.provenance[0],
-            (unsigned)mblock->buildingData.stats.provenance[1],
-            (unsigned)mblock->buildingData.stats.provenance[2],
-            (unsigned)mblock->buildingData.stats.provenance[3],
-            (unsigned)mblock->buildingData.stats.provenance[4],
-            (unsigned long)(gridStartMs - parseStartMs),
-            (unsigned long)gridMs,
-            (unsigned long)(MAPIO_TIME_MS() - parseStartMs));
+    Maps::isMapFound = true;
+    const uint32_t gridMs = MAPIO_TIME_MS() - gridStartMs;
+#if DEVICE_REMOTE_DEBUG
+    if (onMapRenderWorkerTask()) {
+      Serial.printf("COLDDECODE frame=%lu bytes=%u validationMs=%lu "
+                    "indexMs=%lu gridMs=%lu\n",
+                    (unsigned long)gMapRenderActiveSequence.load(std::memory_order_relaxed),
+                    (unsigned)fileSize, (unsigned long)(validatedAtMs - parseStartMs),
+                    (unsigned long)(gridStartMs - validatedAtMs), (unsigned long)gridMs);
+    }
+#endif
+    MAPIO_LOG("MAPIO: vector-parse format=binary size=%u version=%u "
+              "polygons=%u lines=%u buildingRecords=%u buildingRings=%u "
+              "buildingPoints=%u poiRecords=%u heightExplicit=%u heightLevels=%u "
+              "heightInherited=%u heightLocalMedian=%u heightClassDefault=%u "
+              "parseMs=%lu gridMs=%lu totalMs=%lu\n",
+              (unsigned)fileSize, version, (unsigned)mblock->polygonCount(),
+              (unsigned)mblock->polylineCount(),
+              (unsigned)mblock->buildingData.stats.records,
+              (unsigned)mblock->buildingData.stats.rings,
+              (unsigned)mblock->buildingData.stats.points,
+              (unsigned)mblock->poiData.stats.records,
+              (unsigned)mblock->buildingData.stats.provenance[0],
+              (unsigned)mblock->buildingData.stats.provenance[1],
+              (unsigned)mblock->buildingData.stats.provenance[2],
+              (unsigned)mblock->buildingData.stats.provenance[3],
+              (unsigned)mblock->buildingData.stats.provenance[4],
+              (unsigned long)(gridStartMs - parseStartMs),
+              (unsigned long)gridMs,
+              (unsigned long)(MAPIO_TIME_MS() - parseStartMs));
     return blockOwner.release();
   } catch (const std::bad_alloc &) {
     ESP_LOGE(TAG, "PSRAM exhausted while decoding binary map block");
@@ -1936,12 +1956,12 @@ bool Maps::buildPolygonGrid(MapBlock *mblock) {
     mblock->polygonGrid.resize(GRID_SIZE * GRID_SIZE);
 
     size_t totalEntries = 0;
-    for (uint16_t i = 0; i < mblock->polygons.size(); i++) {
+    for (uint16_t i = 0; i < mblock->polygonCount(); i++) {
       if ((i & 0x1F) == 0 && shouldCancelMapRenderWork()) {
         mblock->polygonGrid.clear();
         return false;
       }
-      const auto &poly = mblock->polygons[i];
+      const auto &poly = mblock->polygonAt(i);
 
       // Calculate which grid cells this polygon's bounding box overlaps.
       // CELL_SHIFT converts block coords (0-4095) to a cell index (0-15).
@@ -1973,9 +1993,9 @@ bool Maps::buildPolygonGrid(MapBlock *mblock) {
 
     log_d(
         "Built polygon grid: %d polygons -> %d cell entries (%.1fx expansion)",
-        mblock->polygons.size(), totalEntries,
-        mblock->polygons.size() > 0
-            ? (float)totalEntries / mblock->polygons.size()
+        mblock->polygonCount(), totalEntries,
+        mblock->polygonCount() > 0
+            ? (float)totalEntries / mblock->polygonCount()
             : 0.0f);
     return true;
   } catch (const std::bad_alloc &) {
@@ -2004,8 +2024,10 @@ bool Maps::fillPolygon(const Polygon &p,
 
 bool Maps::fillPolygon(
     const Polygon &p, map_surface::Rgb565Surface surface,
-    std::vector<int16_t, PsramAllocator<int16_t>> &scanlineNodes) {
-  if (!surface.valid() || p.points.size() < 2)
+    std::vector<int16_t, PsramAllocator<int16_t>> &scanlineNodes,
+    BuildingCoverage *buildingCoverage, bool elevated) {
+  if (!surface.valid() || p.points.size() < 2 || p.bbox.max.x <= 0 ||
+      p.bbox.min.x >= surface.width)
     return true;
 
   int16_t maxY = std::min<int32_t>(p.bbox.max.y, surface.height - 1);
@@ -2033,10 +2055,8 @@ bool Maps::fillPolygon(
           (start.y >= pixelY && end.y < pixelY)) {
         if (nodes >= static_cast<int16_t>(scanlineNodes.size()))
           return false;
-        scanlineNodes[nodes++] = static_cast<int16_t>(
-            start.x + static_cast<double>(pixelY - start.y) /
-                          static_cast<double>(end.y - start.y) *
-                          static_cast<double>(end.x - start.x));
+        scanlineNodes[nodes++] = map_scanline::crossingX(
+            start.x, start.y, end.x, end.y, pixelY);
       }
     }
     std::sort(scanlineNodes.begin(), scanlineNodes.begin() + nodes);
@@ -2055,6 +2075,8 @@ bool Maps::fillPolygon(
           row[x] = ((x + pixelY) % 16 == 0) ? 0x0000 : 0xFFFF;
       } else {
         std::fill(row + startX, row + endX, p.color);
+        if (buildingCoverage != nullptr)
+          buildingCoverage->paintSpan(pixelY, startX, endX, elevated);
       }
     }
   }
@@ -2078,6 +2100,176 @@ void Maps::drawLine(map_surface::Rgb565Surface surface, int16_t x1,
 void Maps::drawLine(lv_obj_t *canvas, int16_t x1, int16_t y1, int16_t x2,
                     int16_t y2, uint16_t color, uint8_t width) {
   drawLine(rgb565SurfaceForCanvas(canvas), x1, y1, x2, y2, color, width);
+}
+
+String Maps::mapBlockBasePath(Point32 offset) const {
+  const int32_t blockX = (offset.x >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
+  const int32_t blockY = (offset.y >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
+  const int32_t folderX = offset.x >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
+  const int32_t folderY = offset.y >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
+  char folder[12];
+  snprintf(folder, sizeof(folder), "%+04d%+04d", int(folderX), int(folderY));
+  return vectorMapFolder + folder + "/" + blockX + "_" + blockY;
+}
+
+namespace {
+class StreetPrefixReader {
+public:
+  static constexpr size_t kBufferBytes = 32 * 1024;
+
+  StreetPrefixReader(int file, size_t size, uint8_t *buffer)
+      : file_(file), remaining_(size), buffer_(buffer) {}
+
+  bool read(uint8_t *output, size_t size) {
+    if (size > remaining_)
+      return false;
+    while (size != 0) {
+      if (next_ == end_) {
+        if (shouldCancelMapRenderWork())
+          return false;
+        const ssize_t received = ::read(file_, buffer_, std::min(remaining_, kBufferBytes));
+        if (received <= 0)
+          return false;
+        next_ = 0;
+        end_ = static_cast<size_t>(received);
+      }
+      const size_t count = std::min(size, end_ - next_);
+      memcpy(output, buffer_ + next_, count);
+      output += count;
+      next_ += count;
+      size -= count;
+      remaining_ -= count;
+    }
+    return true;
+  }
+
+  bool skip(size_t size) {
+    if (size > remaining_)
+      return false;
+    const size_t available = end_ - next_;
+    if (size <= available) {
+      next_ += size;
+    } else {
+      if (::lseek(file_, static_cast<off_t>(size - available), SEEK_CUR) < 0)
+        return false;
+      next_ = end_ = 0;
+    }
+    remaining_ -= size;
+    return true;
+  }
+
+private:
+  int file_;
+  size_t remaining_;
+  uint8_t *buffer_;
+  size_t next_ = 0;
+  size_t end_ = 0;
+};
+} // namespace
+
+bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
+                             map_surface::Rgb565Surface surface) {
+  if (!mapFilesAvailable() || !surface.valid())
+    return false;
+  const uint32_t started = millis();
+  // A slow or unavailable preview must yield to the regular map pipeline.
+  const auto cancelled = [started] {
+    return millis() - started >= 1750U || shouldCancelMapRenderWork();
+  };
+  const bool design = renderer_tuning::isDesignReplay(request.context.tuning.profile);
+  const bool day = request.context.tuning.profile == renderer_tuning::Profile::DesignDay;
+  surface.clear(design ? map_design_replay::rgb565(day ? 0xDCD5C6 : 0x080D14)
+                       : kMapBackgroundColor);
+  std::unique_ptr<uint8_t, decltype(&free)> bytes(
+      static_cast<uint8_t *>(heap_caps_malloc(StreetPrefixReader::kBufferBytes,
+                                             MALLOC_CAP_SPIRAM)), &free);
+  if (!bytes)
+    return false;
+
+  BBox bounds = result.viewport.bbox;
+  const auto &projection = result.projection;
+  constexpr int32_t step = 1 << MAPBLOCK_SIZE_BITS;
+  uint32_t segments = 0;
+  unsigned blocks = 0;
+  for (int64_t y = bounds.min.y & ~MAPBLOCK_MASK; y <= bounds.max.y; y += step) {
+    for (int64_t x = bounds.min.x & ~MAPBLOCK_MASK; x <= bounds.max.x; x += step) {
+      if (++blocks > MAPBLOCKS_MAX || cancelled())
+        return false;
+      const Point32 origin(static_cast<int32_t>(x), static_cast<int32_t>(y));
+      const String path = mapBlockBasePath(origin) + ".fmb";
+      const int fd = ::open(path.c_str(), O_RDONLY);
+      if (fd < 0) {
+        if (errno == ENOENT)
+          continue;
+        return false;
+      }
+      struct CloseFile {
+        int fd;
+        ~CloseFile() { ::close(fd); }
+      } closeFile{fd};
+      struct stat info;
+      if (fstat(fd, &info) != 0 || info.st_size < 8 ||
+          info.st_size > static_cast<off_t>(map_block_format::kMaximumBlockBytes))
+        return false;
+      StreetPrefixReader reader(fd, static_cast<size_t>(info.st_size), bytes.get());
+      const BBox local = bounds - origin;
+      uint16_t color = 0;
+      uint8_t width = 0;
+      const auto select = [&](const map_street_preview::Line &line) {
+        const BBox box(Point32(line.minX, line.minY), Point32(line.maxX, line.maxY));
+        if (request.zoom > line.maxZoom || !box.intersects(local) ||
+            !map_line_style::isStreet(line.type, line.color, line.width) ||
+            !isLineVisible(line.type, line.color, line.width, request.context.style))
+          return false;
+        color = design ? map_design_replay::rgb565(day ? 0x82796D : 0x64747E)
+                       : map_line_style::displayColor(line.type, line.color, line.width, true);
+        width = line.width >= 5 ? 3 : 1;
+        return true;
+      };
+      const auto ground = [&](map_street_preview::Point point) {
+        return projection.groundForWorld({double(x) + point.x, double(y) + point.y});
+      };
+      map_projection::GroundPoint tail{};
+      map_projection::ProjectedPoint tailPixel{};
+      const auto draw = [&](map_street_preview::Point a, map_street_preview::Point b, bool firstSegment) {
+        if (firstSegment) {
+          tail = ground(a);
+          tailPixel = projection.projectGround(tail);
+        }
+        auto start = tail;
+        auto first = tailPixel;
+        tail = ground(b);
+        tailPixel = projection.projectGround(tail);
+        auto last = tailPixel;
+        if (!first.valid || !last.valid) {
+          auto end = tail;
+          if (!projection.clipSegmentToNearPlane(start, end))
+            return;
+          first = projection.projectGround(start);
+          last = projection.projectGround(end);
+          if (!first.valid || !last.valid)
+            return;
+        }
+        float x1 = first.x, y1 = first.y, x2 = last.x, y2 = last.y;
+        if (!line_rasterizer::detail::clipLine(x1, y1, x2, y2, 0, 0,
+                                               surface.width - 1, surface.height - 1))
+          return;
+        const int ix1 = map_transform::quantizePixel(x1), iy1 = map_transform::quantizePixel(y1);
+        const int ix2 = map_transform::quantizePixel(x2), iy2 = map_transform::quantizePixel(y2);
+        if (width == 1) {
+          line_rasterizer::detail::drawThinLine(surface.pixels, surface.width, surface.height,
+                                               surface.stridePixels, ix1, iy1, ix2, iy2, color);
+        } else {
+          drawLine(surface, ix1, iy1, ix2, iy2, color, width);
+        }
+        ++segments;
+      };
+      if (!map_street_preview::visitGeometry(reader, select, draw, cancelled))
+        return false;
+    }
+  }
+  result.previewSegments = segments;
+  return segments != 0 && !cancelled();
 }
 
 /**
@@ -2156,15 +2348,7 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
     ESP_LOGI(TAG, "getMapBlocks loading missing: offset(%d, %d)", req.x, req.y);
 
     // Block is not in memory => load from disk
-    int32_t blockX = (req.x >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
-    int32_t blockY = (req.y >> MAPBLOCK_SIZE_BITS) & MAPFOLDER_MASK;
-    int32_t folderNameX = req.x >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
-    int32_t folderNameY = req.y >> (MAPFOLDER_SIZE_BITS + MAPBLOCK_SIZE_BITS);
-
-    char folderName[12];
-    snprintf(folderName, 12, "%+04d%+04d", (int)folderNameX, (int)folderNameY);
-    String fileName =
-        vectorMapFolder + folderName + "/" + blockX + "_" + blockY;
+    const String fileName = mapBlockBasePath(req);
 
     log_i("Attempting to load map file: %s", fileName.c_str());
 
@@ -2392,7 +2576,8 @@ bool Maps::drawContourLabels(
   size_t segments = 0;
   for (const auto *block : memCache.blocks)
     if (block && block->inView)
-      for (const auto &road : block->polylines) {
+      for (size_t lineIndex = 0; lineIndex < block->polylineCount(); ++lineIndex) {
+        const auto road = block->polylineAt(lineIndex);
         if (zoom > road.maxZoom)
           continue;
         for (size_t i = 1; i < road.points.size(); ++i) {
@@ -2689,9 +2874,9 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
         const auto &label = block->labelData.labels[labelIndex];
         if (label.rank != rankBucket || zoom < label.minZoom ||
             zoom > label.maxZoom ||
-            label.polylineIndex >= block->polylines.size())
+            label.polylineIndex >= block->polylineCount())
           continue;
-        const Polyline &road = block->polylines[label.polylineIndex];
+        const auto road = block->polylineAt(label.polylineIndex);
         if (!isLineVisible(road.typeId, road.color, road.width, style))
           continue;
 
@@ -2754,7 +2939,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                 return false;
               if (block->terrain.empty())
                 continue;
-              segment = terrain->label(block->terrain.front(), &road, a, b,
+              segment = terrain->label(block->terrain.front(), road.identity, a, b,
                                        measuredWidth, style.labelOrientation == 0);
             } else
 #endif
@@ -2937,7 +3122,7 @@ bool Maps::drawStreetLabels(ViewPort &viewPort, MemCache &memCache,
                         pixels, screenWidth, screenHeight, stride, bitmap.fill,
                         bitmap.distance, bitmap.width, bitmap.height,
                         glyphX26_6, glyphY26_6, transform, pass, fillColor,
-                        haloColor, shouldCancelMapRenderWork);
+                        haloColor, shouldCancelMapRenderWork, surface.glyphCoverage);
           if (!drawn)
             return false;
           penX26_6 += glyph.xAdvance26_6;
@@ -3060,7 +3245,8 @@ bool Maps::drawTerrainLines(ViewPort &viewPort, MemCache &memCache,
     style.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(
         style.visibilityMask, block->formatVersion);
     const BBox local = viewPort.bbox - block->offset;
-    for (const auto &road : block->polylines) {
+    for (size_t lineIndex = 0; lineIndex < block->polylineCount(); ++lineIndex) {
+      const auto road = block->polylineAt(lineIndex);
       if (shouldCancelMapRenderWork())
         return false;
       const auto kind = road.typeId
@@ -3080,7 +3266,7 @@ bool Maps::drawTerrainLines(ViewPort &viewPort, MemCache &memCache,
                              ? style.streetLineWidth
                              : road.width;
       if (!draw(bi, road.points, 0, road.points.size(), color, width,
-                names ? &road : nullptr))
+                names ? road.identity : nullptr))
         return false;
     }
   }
@@ -3092,9 +3278,16 @@ bool Maps::drawFrameLabels(ViewPort &viewPort, MemCache &memCache,
                            map_surface::Rgb565Surface surface, uint8_t zoom,
                            double rotation, const RenderContext &context,
                            const map_projection::Projection &projection,
-                           const map_terrain::LineSurface *terrain) {
+                           const map_terrain::LineSurface *terrain,
+                           BuildingCoverage *coverage) {
   map_surface::LabelSurface labelSurface;
   labelSurface.color = surface;
+  if (coverage) {
+    labelSurface.glyphCoverage.context = coverage;
+    labelSurface.glyphCoverage.mark = [](void *mask, int32_t x, int32_t y) {
+      static_cast<BuildingCoverage *>(mask)->paintSpan(y, x, x + 1, true);
+    };
+  }
   const map_projection::Projection *labelProjection =
       terrain ? &projection : nullptr;
   if ((terrain || map_profile_protocol::STABLE_CAMERA_ENABLED) &&
@@ -3107,6 +3300,7 @@ bool Maps::drawFrameLabels(ViewPort &viewPort, MemCache &memCache,
     labelSurface.color.pixels += gutter * surface.stridePixels + gutter;
     labelSurface.color.width = context.labelViewportWidth;
     labelSurface.color.height = context.labelViewportHeight;
+    labelSurface.glyphCoverage.offset = gutter;
     labelProjection = &projection;
   }
   return drawStreetLabels(viewPort, memCache, labelSurface, zoom, rotation,
@@ -3127,7 +3321,10 @@ bool Maps::readVectorMap(
     const map_projection::Projection &projection, const RenderContext &context,
     bool drawLabels, bool suppressBuildings,
     RasterDiagnostics *diagnostics,
-    [[maybe_unused]] std::shared_ptr<const NavigationTerrain> *navigationTerrain) {
+    [[maybe_unused]] std::shared_ptr<const NavigationTerrain> *navigationTerrain,
+    std::shared_ptr<const BuildingCoverage> *buildingCoverage,
+    uint32_t *exitPreviewSegments) {
+  const bool exitPreview = exitPreviewSegments != nullptr;
   if (diagnostics != nullptr)
     *diagnostics = {};
   if (!surface.valid())
@@ -3136,7 +3333,17 @@ bool Maps::readVectorMap(
   ScreenMapRenderSettings style = context.style;
   const bool mapNavigationActive = context.guidanceScreenActive;
   const uint32_t drawStartMs = MAPIO_TIME_MS();
-  surface.clear(kMapBackgroundColor);
+  const auto stageTime = [diagnostics]() { return diagnostics ? millis() : 0U; };
+  const uint32_t drawProfileStart = stageTime();
+  const bool designReplay = !board::display::monochrome &&
+      renderer_tuning::isDesignReplay(context.tuning.profile);
+  const bool referenceCoverage = designReplay &&
+      context.tuning.profile == renderer_tuning::Profile::DesignNightReference;
+  std::shared_ptr<BuildingCoverage> coverage;
+  const bool dayPalette = context.tuning.profile == renderer_tuning::Profile::DesignDay;
+  surface.clear(designReplay
+                    ? map_design_replay::rgb565(dayPalette ? 0xDCD5C6 : 0x080D14)
+                    : kMapBackgroundColor);
   poiReservedRegions.clear();
   poiLayoutSignature = 1469598103934665603ULL;
 
@@ -3386,7 +3593,7 @@ bool Maps::readVectorMap(
               static_cast<double>(point.y) + block->offset.y};
     };
 
-    const size_t polygonCount = block->polygons.size();
+    const size_t polygonCount = block->polygonCount();
     std::vector<uint8_t, PsramAllocator<uint8_t>> visited(polygonCount, 0);
     const int minCellX =
         std::max(0, static_cast<int>(localViewport.min.x >> CELL_SHIFT));
@@ -3406,7 +3613,7 @@ bool Maps::readVectorMap(
       visited[polygonIndex] = true;
       if ((polygonChecks++ & 0x0fU) == 0 && shouldCancelMapRenderWork())
         return false;
-      const Polygon &polygon = block->polygons[polygonIndex];
+      const auto polygon = block->polygonAt(polygonIndex);
       if (zoom > polygon.maxZoom || !polygon.bbox.intersects(localViewport) ||
           !isPolygonVisible(polygon.typeId, polygon.color, blockStyle)) {
         return true;
@@ -3437,6 +3644,15 @@ bool Maps::readVectorMap(
       projectedPolygon.points.clear();
       projectedPolygon.points.reserve(projectedGround->size() + 1U);
       projectedPolygon.color = polygon.color;
+      if (dayPalette && designReplay) {
+        const auto category = polygon.typeId
+            ? visibilityClassForTypeId(polygon.typeId)
+            : legacyPolygonVisibilityClass(polygon.color);
+        if (category == VisibilityClass::Water)
+          projectedPolygon.color = map_design_replay::rgb565(0xA5BFCA);
+        if (category == VisibilityClass::GreenSpace)
+          projectedPolygon.color = map_design_replay::rgb565(0xA5B496);
+      }
       if constexpr (board::display::monochrome) {
         // Sparse diagonal area hatching is distinct from roads and route weight.
         projectedPolygon.color = 0xFFFF;
@@ -3572,67 +3788,289 @@ bool Maps::readVectorMap(
     }
   }
 
-  for (MapBlock *block : memCache.blocks) {
-    if (shouldCancelMapRenderWork()) return false;
-    if (!block || !block->inView) continue;
-    ScreenMapRenderSettings blockStyle = style;
-    blockStyle.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(style.visibilityMask, block->formatVersion);
-    const BBox localViewport = viewPort.bbox - block->offset;
-    const auto worldPoint = [&](Point16 point) -> map_transform::WorldPoint {
-      return {double(point.x) + block->offset.x, double(point.y) + block->offset.y};
-    };
-    for (const Polyline &line : block->polylines) {
-      if (shouldCancelMapRenderWork())
-        return false;
-      if (zoom > line.maxZoom || line.points.size() < 2 ||
-          !line.bbox.intersects(localViewport) ||
-          !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
-        continue;
-      }
-      const uint16_t displayColor =
-          board::display::monochrome
-              ? 0x0000
-              : map_line_style::displayColor(line.typeId, line.color,
-                                             line.width, mapNavigationActive);
-      const uint8_t baseWidth =
-          shouldBoostLineWidth(line.typeId, line.width)
-              ? blockStyle.streetLineWidth
-              : static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
-      for (size_t index = 0; index + 1 < line.points.size(); ++index) {
-        if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
-          return false;
-        auto start = projection.groundForWorld(worldPoint(line.points[index]));
-        auto end =
-            projection.groundForWorld(worldPoint(line.points[index + 1]));
-        if (!projection.clipSegmentToNearPlane(start, end)) {
-          ++projectionRejectedCount;
-          continue;
-        }
-        const auto projectedStart = projection.projectGround(start);
-        const auto projectedEnd = projection.projectGround(end);
-        if (!projectedStart.valid || !projectedEnd.valid) {
-          ++projectionRejectedCount;
-          continue;
-        }
-        const uint8_t width = projection.scaledLineWidth(
-            baseWidth,
-            (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
-        drawLine(
-            surface,
-            static_cast<int16_t>(
-                map_transform::quantizePixel(projectedStart.x)),
-            static_cast<int16_t>(
-                map_transform::quantizePixel(projectedStart.y)),
-            static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.x)),
-            static_cast<int16_t>(map_transform::quantizePixel(projectedEnd.y)),
-            displayColor, width);
+  const uint32_t roadsStart = stageTime();
+  const bool timeRoads = FIRMWARE_DIAGNOSTICS && diagnostics != nullptr &&
+                         context.rendererDiagnosticsWindowId != 0;
+  const auto roadTime = [timeRoads]() -> uint32_t {
+    return timeRoads ? micros() : 0;
+  };
+  renderer_diagnostics::DrawStageSample::RoadTiming roadTiming{};
+  if (timeRoads) {
+    for (const auto *block : memCache.blocks) {
+      if (block != nullptr) {
+        ++roadTiming.residentBlocks;
+        roadTiming.activeBlocks += block->inView ? 1U : 0U;
       }
     }
   }
+  struct ProjectedRoadStroke {
+    float x0, y0, x1, y1;
+    uint16_t color;
+    uint8_t width;
+    bool street;
+  };
+  const uint16_t casingColor =
+      map_design_replay::rgb565(dayPalette ? 0xACA498 : 0x555D60);
+  const uint16_t streetFillColor =
+      map_design_replay::rgb565(dayPalette ? 0xF3ECDF : 0x343C42);
+  const uint16_t pathColor = designReplay ? casingColor
+                                         : map_line_style::kWhiteRgb565;
+  const auto drawRoadStroke = [&](const ProjectedRoadStroke &stroke, bool casing) {
+    if (stroke.street) {
+      map_road_raster::drawStreet(surface, stroke.x0, stroke.y0,
+          stroke.x1, stroke.y1, stroke.width,
+          casing ? casingColor : stroke.color, casing);
+    } else {
+      // The projected stroke stores the same int16_t coordinates previously
+      // passed to drawLine. A float represents every int16_t exactly.
+      drawLine(surface, static_cast<int16_t>(stroke.x0), static_cast<int16_t>(stroke.y0),
+               static_cast<int16_t>(stroke.x1), static_cast<int16_t>(stroke.y1),
+               stroke.color, stroke.width);
+    }
+  };
+
+  // Retain one frame's fill strokes while drawing casings. The order remains
+  // all casings followed by all fills. Re-run the original fill traversal if
+  // the bounded PSRAM workspace cannot hold the frame.
+  using RoadStrokes = std::vector<ProjectedRoadStroke, PsramAllocator<ProjectedRoadStroke>>;
+  RoadStrokes fillStrokes;
+  const size_t maxRoadStrokeCount =
+      ((zoom >= 3 ? 160U : 64U) * 1024U) / sizeof(ProjectedRoadStroke);
+  bool reuseFillProjection = designReplay && !exitPreview;
+  if (reuseFillProjection) {
+    try {
+      fillStrokes.reserve(maxRoadStrokeCount);
+    } catch (const std::bad_alloc &) {
+      reuseFillProjection = false;
+    }
+  }
+
+  const uint16_t exitStreetColor =
+      map_design_replay::rgb565(dayPalette ? 0x82796D : 0x64747E);
+  const auto drawRoads = [&](
+      bool casing, renderer_diagnostics::DrawStageSample::RoadPass &timing) {
+    const uint32_t passStartedUs = roadTime();
+    for (MapBlock *block : memCache.blocks) {
+      if (shouldCancelMapRenderWork()) return false;
+      if (!block || !block->inView) continue;
+      ScreenMapRenderSettings blockStyle = style;
+      blockStyle.visibilityMask = map_profile_protocol::visibilityMaskForMapVersion(style.visibilityMask, block->formatVersion);
+      const BBox localViewport = viewPort.bbox - block->offset;
+      const auto worldPoint = [&](Point16 point) -> map_transform::WorldPoint {
+        return {double(point.x) + block->offset.x, double(point.y) + block->offset.y};
+      };
+      for (size_t lineIndex = 0; lineIndex < block->polylineCount(); ++lineIndex) {
+        const auto line = block->polylineAt(lineIndex);
+        if (shouldCancelMapRenderWork())
+          return false;
+        if (zoom > line.maxZoom || line.points.size() < 2 ||
+            !line.bbox.intersects(localViewport) ||
+            !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
+          continue;
+        }
+        const bool street = (designReplay || exitPreview) &&
+            map_line_style::isStreet(line.typeId, line.color, line.width);
+        if (exitPreview && !street)
+          continue;
+        const bool replayStreet = designReplay && street;
+        if (casing && !replayStreet && !reuseFillProjection)
+          continue;
+        const uint16_t displayColor =
+            board::display::monochrome
+                ? 0x0000
+                : map_line_style::displayColor(line.typeId, line.color,
+                                               line.width, mapNavigationActive,
+                                               pathColor);
+        uint8_t baseWidth = static_cast<uint8_t>(std::max<int32_t>(line.width, 1));
+        if (replayStreet)
+          baseWidth = map_profile_protocol::streetWidthForClass(baseWidth, blockStyle.streetLineWidth);
+        else if (shouldBoostLineWidth(line.typeId, line.width))
+          baseWidth = blockStyle.streetLineWidth;
+        auto tailGround = projection.groundForWorld(worldPoint(line.points[0]));
+        auto tailProjected = projection.projectGround(tailGround);
+        for (size_t index = 0; index + 1 < line.points.size(); ++index) {
+          if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
+            return false;
+          auto start = tailGround;
+          auto projectedStart = tailProjected;
+          tailGround =
+              projection.groundForWorld(worldPoint(line.points[index + 1]));
+          tailProjected = projection.projectGround(tailGround);
+          auto projectedEnd = tailProjected;
+          if (!projectedStart.valid || !projectedEnd.valid) {
+            // Clipping is local to this segment. The next segment starts
+            // from the original shared vertex, even when it is offscreen.
+            auto end = tailGround;
+            if (!projection.clipSegmentToNearPlane(start, end)) {
+              ++projectionRejectedCount;
+              continue;
+            }
+            if (!projectedStart.valid)
+              projectedStart = projection.projectGround(start);
+            if (!projectedEnd.valid)
+              projectedEnd = projection.projectGround(end);
+          }
+          if (!projectedStart.valid || !projectedEnd.valid) {
+            ++projectionRejectedCount;
+            continue;
+          }
+          if (exitPreview) {
+            float x0 = projectedStart.x, y0 = projectedStart.y;
+            float x1 = projectedEnd.x, y1 = projectedEnd.y;
+            if (!line_rasterizer::detail::clipLine(x0, y0, x1, y1, 0, 0,
+                                                   surface.width - 1, surface.height - 1))
+              continue;
+            const int ix0 = map_transform::quantizePixel(x0);
+            const int iy0 = map_transform::quantizePixel(y0);
+            const int ix1 = map_transform::quantizePixel(x1);
+            const int iy1 = map_transform::quantizePixel(y1);
+            if (line.width >= 5) {
+              drawLine(surface, ix0, iy0, ix1, iy1, exitStreetColor, 3);
+            } else {
+              line_rasterizer::detail::drawThinLine(
+                  surface.pixels, surface.width, surface.height, surface.stridePixels,
+                  ix0, iy0, ix1, iy1, exitStreetColor);
+            }
+            ++*exitPreviewSegments;
+            continue;
+          }
+          const uint8_t width = projection.scaledLineWidth(
+              baseWidth,
+              (projectedStart.depthScale + projectedEnd.depthScale) * 0.5, 24);
+          const auto coordinate = [replayStreet](double value) -> float {
+            return replayStreet ? static_cast<float>(value) :
+                static_cast<int16_t>(map_transform::quantizePixel(value));
+          };
+          const ProjectedRoadStroke stroke{
+              coordinate(projectedStart.x), coordinate(projectedStart.y),
+              coordinate(projectedEnd.x), coordinate(projectedEnd.y),
+              replayStreet ? streetFillColor : displayColor, width, replayStreet};
+          // Use the raster coordinates, including legacy rounding. This
+          // margin exceeds the outline, feather and cap reach in either
+          // stroke kernel. Keep the original endpoints for actual drawing.
+          const float margin = stroke.width + 4.f;
+          if (designReplay &&
+              (std::max(stroke.x0, stroke.x1) < -margin ||
+               std::min(stroke.x0, stroke.x1) > float(surface.width - 1) + margin ||
+               std::max(stroke.y0, stroke.y1) < -margin ||
+               std::min(stroke.y0, stroke.y1) > float(surface.height - 1) + margin)) {
+            continue;
+          }
+          if (casing && reuseFillProjection) {
+            if (fillStrokes.size() == maxRoadStrokeCount)
+              reuseFillProjection = false;
+            else
+              fillStrokes.push_back(stroke);
+          }
+
+          if (casing && !replayStreet)
+            continue;
+          const uint32_t rasterStartedUs = roadTime();
+          drawRoadStroke(stroke, casing);
+          timing.rasterizationUs += roadTime() - rasterStartedUs;
+        }
+      }
+    }
+    // The rest of the pass includes traversal, filtering, projection and
+    // near-plane clipping, including work for rejected geometry.
+    timing.projectionUs = roadTime() - passStartedUs - timing.rasterizationUs;
+    return true;
+  };
+  // The full pass will paint joined streets, buildings and annotations.
+  if (exitPreview)
+    return drawRoads(false, roadTiming.fill) && *exitPreviewSegments != 0;
+  if (designReplay && !drawRoads(true, roadTiming.casing))
+    return false;
+  roadTiming.fillWorkspaceBytes = fillStrokes.capacity() * sizeof(ProjectedRoadStroke);
+  if (!reuseFillProjection)
+    RoadStrokes{}.swap(fillStrokes);
+  if (reuseFillProjection) {
+    const uint32_t passStartedUs = roadTime();
+    for (size_t index = 0; index < fillStrokes.size(); ++index) {
+      if ((index & 0x0fU) == 0 && shouldCancelMapRenderWork())
+        return false;
+      const uint32_t rasterStartedUs = roadTime();
+      drawRoadStroke(fillStrokes[index], false);
+      roadTiming.fill.rasterizationUs += roadTime() - rasterStartedUs;
+    }
+    roadTiming.fill.projectionUs =
+        roadTime() - passStartedUs - roadTiming.fill.rasterizationUs;
+    roadTiming.reusedFillStrokes = fillStrokes.size();
+  } else if (!drawRoads(false, roadTiming.fill)) {
+    return false;
+  }
+  RoadStrokes{}.swap(fillStrokes);
+  roadTiming.measured = timeRoads;
+  const uint32_t canopySetupStart = stageTime();
+
+  struct ReplayCanopy {
+    double depth;
+    float x, y, baseX, baseY, diameter;
+  };
+  std::vector<ReplayCanopy, PsramAllocator<ReplayCanopy>> canopies;
+  if (designReplay) {
+    // A mapped Orchard fixture for the test build and a reproducible route.
+    static constexpr std::array<int32_t, 2> points[] = {
+#include "mapDesignOrchardTrees.inc"
+    };
+    try {
+      for (const auto &point : points) {
+        if (shouldCancelMapRenderWork())
+          return false;
+        if (point[0] < viewPort.bbox.min.x || point[0] > viewPort.bbox.max.x ||
+            point[1] < viewPort.bbox.min.y || point[1] > viewPort.bbox.max.y)
+          continue;
+        auto ground = projection.groundForWorld({double(point[0]), double(point[1])});
+        const auto base = projection.projectGround(ground);
+        const auto crown = projection.projectElevatedGround(ground, 6.5, 1.0003);
+        const float diameter = std::clamp(
+            12.0 * map_transform::worldToScreenScale(zoom) * crown.depthScale, 5.0, 16.0);
+        if (!base.valid || !crown.valid || crown.x + diameter < 0 ||
+            crown.y + diameter < 0 || crown.x - diameter >= surface.width ||
+            crown.y - diameter >= surface.height)
+          continue;
+        canopies.push_back({ground.forward, float(crown.x), float(crown.y),
+                            float(base.x), float(base.y), diameter});
+      }
+    } catch (const std::bad_alloc &) {
+      canopies.clear();
+      MAPIO_LOG("MAPIO: design canopy workspace allocation failed\n");
+    }
+    std::sort(canopies.begin(), canopies.end(), [](const auto &a, const auto &b) {
+      if (a.depth != b.depth) return a.depth > b.depth;
+      return a.x < b.x;
+    });
+  }
+  const uint32_t buildingStageStart = stageTime();
+  size_t nextCanopy = 0;
+  unsigned windowMarks = 0;
+  const auto paintCanopies = [&](double depth) {
+    while (nextCanopy < canopies.size() && canopies[nextCanopy].depth >= depth) {
+      if (shouldCancelMapRenderWork())
+        return false;
+      const auto &tree = canopies[nextCanopy++];
+      using map_design_replay::rgb565;
+      using map_design_replay::smoothLine;
+      const auto clearBuilding = [&](int x, int y) {
+        if (coverage && referenceCoverage)
+          coverage->paintSpan(y, x, x + 1, false);
+        else if (coverage)
+          coverage->clearPixel(x, y);
+      };
+      smoothLine(surface, tree.baseX, tree.baseY, tree.x, tree.y, 1.3f,
+                 rgb565(0x545243), clearBuilding);
+      smoothLine(surface, tree.x, tree.y, tree.x, tree.y, tree.diameter,
+                 rgb565(0x4E6547), clearBuilding);
+      const float x = tree.x - tree.diameter * 0.10f;
+      const float y = tree.y - tree.diameter * 0.09f;
+      smoothLine(surface, x, y, x, y, tree.diameter * 0.73f,
+                 rgb565(0x658054), clearBuilding);
+    }
+    return true;
+  };
 
   struct BuildingItem {
     MapBlock *block = nullptr;
-    const map_building_block::Building *building = nullptr;
     uint16_t recordIndex = 0;
     double painterDepth = 0.0;
     bool extruded = false;
@@ -3646,6 +4084,7 @@ bool Maps::readVectorMap(
   uint32_t courtyardDeferred = 0;
   uint32_t buildingProjectionMs = 0;
   uint32_t buildingDrawMs = 0;
+  renderer_diagnostics::DrawStageSample::BuildingSurfaces buildingSurfaces{};
   uint32_t metadataDeferredBuildings = 0;
   bool buildingAllocationFailed = false;
   uint32_t courtyardSnapshotCount = 0;
@@ -3680,6 +4119,29 @@ bool Maps::readVectorMap(
           buildingsVisible, context.guidanceScreenActive,
           projection.isBirdsEye(),
           context.buildings3DEnabled);
+
+  // Keep coverage for every source pixel the translated viewport can show.
+  if (buildingCoverage && designReplay &&
+      (extrusionRequested || (mapNavigationActive && drawLabels &&
+                              style.labelDensity != 0)) &&
+      map_profile_protocol::STABLE_CAMERA_ENABLED) {
+    const int gutter = context.labelGutter;
+    const int shiftMargin = context.followViewportShift
+        ? map_presentation::kMaximumPerspectiveShift : 0;
+    const map_building_coverage::Rect raster{0, 0, surface.width, surface.height};
+    const auto bounds = referenceCoverage ? raster : raster.intersection(
+        {gutter - shiftMargin, gutter - shiftMargin,
+         gutter + context.labelViewportWidth + shiftMargin,
+         gutter + context.labelViewportHeight + shiftMargin});
+    if (!bounds.empty()) {
+      try {
+        coverage = std::allocate_shared<BuildingCoverage>(
+            PsramAllocator<BuildingCoverage>{}, bounds);
+      } catch (const std::bad_alloc &) {
+        MAPIO_LOG("MAPIO: building coverage allocation unavailable\n");
+      }
+    }
+  }
 
   if (buildingsVisible) {
     if (flatFallbackOnly) {
@@ -3726,11 +4188,11 @@ bool Maps::readVectorMap(
           continue;
         const BBox localViewport = viewPort.bbox - block->offset;
         for (size_t recordIndex = 0;
-             recordIndex < block->buildingData.buildings.size();
+             recordIndex < block->buildingData.size();
              ++recordIndex) {
           if ((recordIndex & 0x1fU) == 0 && shouldCancelMapRenderWork())
             return false;
-          const auto &building = block->buildingData.buildings[recordIndex];
+          const auto &building = block->buildingData[recordIndex];
           const BBox bounds(Point32(building.minX, building.minY),
                             Point32(building.maxX, building.maxY));
           if (!bounds.intersects(localViewport))
@@ -3809,7 +4271,7 @@ bool Maps::readVectorMap(
       size_t selectedPoints = 0;
       uint64_t selectedPixels = 0;
       Polygon buildingPolygon;
-      std::vector<Point16, PsramAllocator<Point16>> screenPoints;
+      auto &screenPoints = buildingPolygon.points;
       map_building_renderer::SurfaceStats fallbackSurfaceStats{};
       for (size_t candidateIndex = 0;
            candidateIndex < fallbackCandidateCount; ++candidateIndex) {
@@ -3831,11 +4293,11 @@ bool Maps::readVectorMap(
         }
         if (block == nullptr ||
             candidate.key.recordIndex >=
-                block->buildingData.buildings.size()) {
+                block->buildingData.size()) {
           continue;
         }
         const auto &building =
-            block->buildingData.buildings[candidate.key.recordIndex];
+            block->buildingData[candidate.key.recordIndex];
         bool rendered = false;
         bool drewFootprint = false;
         try {
@@ -3866,7 +4328,6 @@ bool Maps::readVectorMap(
                   polygonMaxY = std::max(polygonMaxY, converted.y);
                 }
                 screenPoints.push_back(screenPoints.front());
-                buildingPolygon.points = screenPoints;
                 buildingPolygon.color = roofColor;
                 buildingPolygon.bbox.min = Point16(polygonMinX, polygonMinY);
                 buildingPolygon.bbox.max = Point16(polygonMaxX, polygonMaxY);
@@ -3927,11 +4388,11 @@ bool Maps::readVectorMap(
           continue;
         const BBox localViewport = viewPort.bbox - block->offset;
         for (size_t recordIndex = 0;
-             recordIndex < block->buildingData.buildings.size();
+             recordIndex < block->buildingData.size();
              ++recordIndex) {
           if ((recordIndex & 0x1fU) == 0 && shouldCancelMapRenderWork())
             return false;
-          const auto &building = block->buildingData.buildings[recordIndex];
+          const auto &building = block->buildingData[recordIndex];
           const bool mayExtrude =
               extrusionRequested && map_building_renderer::usesExtrusion(
                                         true, building.flags);
@@ -4048,10 +4509,10 @@ bool Maps::readVectorMap(
         }
         if (candidateBlock == nullptr ||
             candidate.key.recordIndex >=
-                candidateBlock->buildingData.buildings.size()) {
+                candidateBlock->buildingData.size()) {
           continue;
         }
-        const auto &building = candidateBlock->buildingData.buildings[
+        const auto &building = candidateBlock->buildingData[
             candidate.key.recordIndex];
         const double projectedArea =
             map_building_renderer::projectedFootprintAreaPixels(
@@ -4147,17 +4608,17 @@ bool Maps::readVectorMap(
         }
         if (selectedBlock == nullptr ||
             candidate.key.recordIndex >=
-                selectedBlock->buildingData.buildings.size()) {
+                selectedBlock->buildingData.size()) {
           continue;
         }
-        const auto &building = selectedBlock->buildingData.buildings[
+        const auto &building = selectedBlock->buildingData[
             candidate.key.recordIndex];
         const map_transform::WorldPoint center{
             static_cast<double>(selectedBlock->offset.x) +
                 (building.minX + building.maxX) * 0.5,
             static_cast<double>(selectedBlock->offset.y) +
                 (building.minY + building.maxY) * 0.5};
-        items.push_back({selectedBlock, &building,
+        items.push_back({selectedBlock,
                          static_cast<uint16_t>(candidate.key.recordIndex),
                          projection.groundForWorld(center).forward,
                          admission[candidateIndex] == 2U});
@@ -4176,42 +4637,53 @@ bool Maps::readVectorMap(
                                      ((rgb >> 5U) & 0x07e0U) |
                                      ((rgb >> 3U) & 0x001fU));
       };
-      const uint16_t roofColor = rgb565(0xB9B2A8);
-      const uint16_t wallLight = rgb565(0x958E84);
-      const uint16_t wallMiddle = rgb565(0x827B72);
-      const uint16_t wallDark = rgb565(0x6D665E);
+      const bool useDayBuildingColors = designReplay && dayPalette;
+      const uint16_t roofColor = rgb565(useDayBuildingColors ? 0xC4B8AA : 0xB9B2A8);
+      const uint16_t wallLight = rgb565(useDayBuildingColors ? 0xA79D8F : 0x958E84);
+      const uint16_t wallMiddle = rgb565(useDayBuildingColors ? 0x91867A : 0x827B72);
+      const uint16_t wallDark = rgb565(useDayBuildingColors ? 0x7B7168 : 0x6D665E);
       constexpr size_t kMaximumCourtyardWorkspacePixels = 180000;
 
       Polygon buildingPolygon;
-      std::vector<Point16, PsramAllocator<Point16>> screenPoints;
+      auto &screenPoints = buildingPolygon.points;
       std::vector<int32_t, PsramAllocator<int32_t>> scanlineNodes;
       MapBuildingVector<map_projection::GroundPoint> holeGround;
       MapBuildingVector<map_projection::GroundPoint> holeClipped;
       MapBuildingVector<map_building_renderer::ScreenPoint> holeScreen;
       map_building_renderer::SurfaceStats surfaceStats{};
+      map_building_renderer::SurfaceWorkspace surfaceWorkspace;
+      const bool timeSurfaces = FIRMWARE_DIAGNOSTICS && diagnostics != nullptr;
+      const auto surfaceTime = [timeSurfaces]() -> uint32_t {
+        return timeSurfaces ? micros() : 0;
+      };
       const uint32_t buildingDrawStartMs = millis();
 
       struct CourtyardSnapshot {
         map_building_workspace::Region region{};
         std::vector<uint16_t, PsramAllocator<uint16_t>> pixels;
+        std::optional<BuildingCoverage> buildingCoverage;
         bool ready = false;
       };
 
       for (const BuildingItem &item : items) {
-        if (shouldCancelMapRenderWork())
+        if (shouldCancelMapRenderWork() || !paintCanopies(item.painterDepth))
           return false;
 
+        const auto building = item.block->buildingData[item.recordIndex];
         size_t projectedCourtyardPixels = 0;
+        size_t courtyardCount = 0;
         const double roofHeight = item.extruded
-                                      ? item.building->heightDm / 10.0
+                                      ? building.heightDm / 10.0
                                       : 0.0;
         bool courtyardFits = true;
-        for (const auto &ring : item.building->rings) {
+        for (const auto &ring : building.rings) {
           if (!ring.hole)
             continue;
+          ++courtyardCount;
           holeGround.clear();
           holeGround.reserve(ring.points.size());
-          for (const auto &point : ring.points) {
+          for (size_t pointIndex = 0; pointIndex < ring.points.size(); ++pointIndex) {
+            const auto point = ring.points[pointIndex];
             holeGround.push_back(projection.groundForWorld(
                 {static_cast<double>(item.block->offset.x + point.x),
                  static_cast<double>(item.block->offset.y + point.y)}));
@@ -4257,11 +4729,9 @@ bool Maps::readVectorMap(
         std::vector<CourtyardSnapshot, PsramAllocator<CourtyardSnapshot>>
             courtyardSnapshots;
         if (preserveCourtyards)
-          courtyardSnapshots.reserve(item.building->rings.size());
+          courtyardSnapshots.reserve(courtyardCount);
         size_t restoreIndex = 0;
-        const bool rendered = map_building_renderer::renderSurfaces(
-            *item.building, item.block->offset.x, item.block->offset.y,
-            item.block->mercatorScale, projection, item.extruded,
+        const auto paintSurface =
             [&](map_building_renderer::Surface kind,
                 const auto &points) -> bool {
               if (shouldCancelMapRenderWork())
@@ -4279,6 +4749,32 @@ bool Maps::readVectorMap(
                       kMaximumCourtyardWorkspacePixels);
                   if (!snapshot.ready)
                     throw std::bad_alloc();
+                  if (coverage) {
+                    const auto &region = snapshot.region;
+                    const auto view = coverage->view();
+                    const auto bounds = view.bounds.intersection(
+                        {region.x, region.y, region.x + region.width,
+                         region.y + region.height});
+                    if (!bounds.empty()) {
+                      try {
+                        if (referenceCoverage) {
+                          snapshot.buildingCoverage.emplace(
+                              map_building_coverage::Rect{0, 0, region.width, region.height});
+                          for (int y = 0; y < region.height; ++y)
+                            for (int x = 0; x < region.width; ++x)
+                              if (view.contains(region.x + x, region.y + y))
+                                snapshot.buildingCoverage->paintSpan(y, x, x + 1, true);
+                        } else {
+                          snapshot.buildingCoverage.emplace(bounds);
+                          for (int y = bounds.top; y < bounds.bottom; ++y)
+                            snapshot.buildingCoverage->copySpanFrom(
+                                view, y, bounds.left, bounds.right);
+                        }
+                      } catch (const std::bad_alloc &) {
+                        coverage.reset();
+                      }
+                    }
+                  }
                   ++courtyardSnapshotCount;
                   largestCourtyardBytes = std::max(
                       largestCourtyardBytes,
@@ -4297,7 +4793,19 @@ bool Maps::readVectorMap(
                   return true;
                 return map_building_workspace::restorePolygon(
                     points, surface, snapshot.region, snapshot.pixels,
-                    scanlineNodes, shouldCancelMapRenderWork);
+                    scanlineNodes, shouldCancelMapRenderWork,
+                    [&](int y, int left, int right) {
+                      if (!coverage || !snapshot.buildingCoverage)
+                        return;
+                      const auto underlay = snapshot.buildingCoverage->view();
+                      if (referenceCoverage) {
+                        for (int x = left; x < right; ++x)
+                          coverage->paintSpan(y, x, x + 1, underlay.contains(
+                              x - snapshot.region.x, y - snapshot.region.y));
+                      } else {
+                        coverage->copySpanFrom(underlay, y, left, right);
+                      }
+                    });
               }
 
               uint16_t color = roofColor;
@@ -4335,12 +4843,20 @@ bool Maps::readVectorMap(
                 maxY = std::max(maxY, converted.y);
               }
               screenPoints.push_back(screenPoints.front());
-              buildingPolygon.points = screenPoints;
               buildingPolygon.color = color;
               buildingPolygon.bbox.min = Point16(minX, minY);
               buildingPolygon.bbox.max = Point16(maxX, maxY);
+              const uint32_t fillStartedUs = surfaceTime();
               const bool filled = fillPolygon(
-                  buildingPolygon, surface, polygonScanlineNodes);
+                  buildingPolygon, surface, polygonScanlineNodes, coverage.get(),
+                  item.extruded);
+              buildingSurfaces.polygonFillUs += surfaceTime() - fillStartedUs;
+              if (filled && designReplay &&
+                  kind != map_building_renderer::Surface::Roof) {
+                const uint32_t windowsStartedUs = surfaceTime();
+                windowMarks += map_design_replay::drawWindows(surface, points, color);
+                buildingSurfaces.windowDrawUs += surfaceTime() - windowsStartedUs;
+              }
               if (!filled && !shouldCancelMapRenderWork()) {
                 // fillPolygon uses a bounded PSRAM node workspace and reports
                 // allocation failure as false. Promote that result into the
@@ -4350,13 +4866,29 @@ bool Maps::readVectorMap(
                 throw std::bad_alloc();
               }
               return filled;
+            };
+        // Surface projection includes geometry setup and clipping, with the
+        // compositor callbacks timed separately and excluded.
+        uint32_t paintingUs = 0;
+        const uint32_t geometryStartedUs = surfaceTime();
+        const bool rendered = map_building_renderer::renderSurfaces(
+            building, item.block->offset.x, item.block->offset.y,
+            item.block->mercatorScale, projection, item.extruded,
+            [&](auto kind, const auto &points) {
+              const uint32_t paintStartedUs = surfaceTime();
+              const bool painted = paintSurface(kind, points);
+              paintingUs += surfaceTime() - paintStartedUs;
+              return painted;
             },
-            &surfaceStats, shouldCancelMapRenderWork);
+            &surfaceStats, shouldCancelMapRenderWork, &surfaceWorkspace);
+        buildingSurfaces.projectionUs +=
+            surfaceTime() - geometryStartedUs - paintingUs;
         if (!rendered)
           return false;
         ++renderedBuildings;
       }
       buildingDrawMs = millis() - buildingDrawStartMs;
+      buildingSurfaces.measured = timeSurfaces;
 
       MAPIO_LOG(
           "MAPIO: buildings candidates=%u retained=%u selected=%u "
@@ -4424,6 +4956,7 @@ bool Maps::readVectorMap(
   }
 
   if (buildingAllocationFailed) {
+    coverage.reset();
     buildingFailureRetryCooldown.recordFailure(
         millis(), buildingContextSignature, buildingRenderRegion);
     MAPIO_LOG("MAPIO: buildings failure=allocation fallback=bounded-flat "
@@ -4456,6 +4989,14 @@ bool Maps::readVectorMap(
     }
     return false;
   }
+
+  if (!paintCanopies(-std::numeric_limits<double>::infinity()))
+    return false;
+  if (designReplay) {
+    MAPIO_LOG("MAPIO: design profile=%s canopyCount=%u windowMarks=%u\n",
+              context.tuning.name, (unsigned)nextCanopy, windowMarks);
+  }
+  const uint32_t annotationStart = stageTime();
 
   // Disabled profiles still parse compatible map blocks, but must not link
   // the POI renderer or spend their production image reserve on it.
@@ -4618,8 +5159,18 @@ bool Maps::readVectorMap(
 #endif
 
   if (drawLabels && !drawFrameLabels(viewPort, memCache, surface, zoom, rotation,
-                                     context, projection))
+                                     context, projection, nullptr, coverage.get()))
     return false;
+
+  if (buildingCoverage)
+    *buildingCoverage = std::move(coverage);
+  if (diagnostics != nullptr) {
+    diagnostics->drawStages = {
+        roadsStart - drawProfileStart, canopySetupStart - roadsStart,
+        buildingStageStart - canopySetupStart,
+        annotationStart - buildingStageStart, stageTime() - annotationStart,
+        true, buildingSurfaces, roadTiming};
+  }
 
   MAPIO_LOG("MAPIO: raw-map ok=1 mode=%s clipped=%lu rejected=%lu "
             "blocks=%u totalMs=%lu\n",
@@ -4678,6 +5229,12 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
                                      presentedPose.position.y}
                                : context.measuredGpsWorld;
   context.guidanceScreenActive = guidanceScreenActive;
+  context.followViewportShift = guidanceScreenActive && panel_video::useFollowCamera();
+  context.bakeGuidanceRoute = context.followViewportShift &&
+      isRouteOverlayVisible(mapRenderSettings) &&
+      (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
+      (context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      renderer_tuning::isDesignReplay(context.tuning.profile);
   context.navigationSessionActive =
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   context.followPosition = followGps || guidanceScreenActive;
@@ -4827,6 +5384,10 @@ Maps::navigationSignatureForScreen(bool guidanceScreenActive) const {
   hash = fnvMix64(hash, guidanceSession ? 1U : 0U);
   hash = fnvMix64(hash, guidanceScreenActive ? 1U : 0U);
   hash = fnvMix64(hash, static_cast<uint8_t>(rotationMode));
+  // Starting or stopping a follow recording changes what the worker may
+  // bake. Refresh even if the staged rider is standing at the anchor.
+  if (guidanceScreenActive && guidanceSession && panel_video::useFollowCamera())
+    hash = fnvMix64(hash, 1U);
   return hash;
 }
 
@@ -4880,6 +5441,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
   } else if (lastNavigationSignature != currentNavigation) {
     lastNavigationSignature = currentNavigation;
     ++navigationEpoch;
+    expiredTurnRetry_.reset();
     isPosMoved = true;
     redrawMap = true;
     semanticChanged = true;
@@ -4907,6 +5469,9 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
     ++headingSessionEpoch;
     headingResolver.setNavigationSession(false, headingSessionEpoch);
     posePresenter.resetHeading(nowMs);
+    lastStoppedCameraFixMs_.reset();
+    expiredTurnRetry_.reset();
+    exitRecoveryPending_ = false;
     presentedPose.headingDegrees = 0.0;
     presentedPose.headingValid = false;
     // Re-run display heading through the new epoch without manufacturing a
@@ -4934,7 +5499,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
     cancelActiveRenderWork();
 }
 
-void Maps::cancelActiveRenderWork() {
+void Maps::cancelActiveRenderWork(bool discardPending) {
   if (renderStateMutex == nullptr) {
     gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
     return;
@@ -4945,8 +5510,34 @@ void Maps::cancelActiveRenderWork() {
     // after this cancellation, never the new atomic token with old job state.
     gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
     renderJobs.requestCancellation();
+    if (discardPending) {
+      latestRenderRequestValid = false;
+      if (readyRenderResultValid) {
+#if FIRMWARE_DIAGNOSTICS
+        renderer_diagnostics::noteJobForWindow(
+            readyRenderResult.version.diagnosticsWindowId,
+            renderer_diagnostics::JobEvent::Stale);
+#endif
+        renderJobs.rejectReadyAsStale();
+        discardReadyRenderResult();
+      }
+    }
     xSemaphoreGive(renderStateMutex);
   }
+}
+
+void Maps::releaseRouteCoverageOnScreenExit() {
+  restoreBakedRoute();
+  const bool canHoldRouteCoverage = !board::display::monochrome &&
+      renderer_tuning::isDesignReplay(rendererTuningProfile_);
+  if (!visibleRenderResult.buildingCoverage && !canHoldRouteCoverage)
+    return;
+
+  visibleRenderResult.buildingCoverage.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(0);
+  lastForegroundPresentationSignature = 0;
+  // Retire hidden worker results as well as the last published mask.
+  cancelActiveRenderWork(true);
 }
 
 void Maps::updatePresentedPose(uint32_t nowMs) {
@@ -5022,6 +5613,15 @@ void Maps::updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible) {
     if (poseInputAction ==
         map_pose_input_policy::Action::ObservePhysicalFix) {
       posePresenter.observe(fix, nowMs);
+      if (sourceSample.ageKnown && nowMs - fix.timestampMs < 1700U)
+        expiredTurnRetry_.observePosition(
+            {fix.position.x, fix.position.y}, 1.0 / fix.worldUnitsPerMeter);
+      // Remember a fresh stationary observation across render jobs. A turn
+      // built after resuming needs the same check as one held through the stop.
+      if (mapVisible && routeActive && sourceSample.ageKnown &&
+          sourceSample.speedAvailable && nowMs - fix.timestampMs < 1700U &&
+          fix.speedMetersPerSecond < 1.0)
+        lastStoppedCameraFixMs_ = fix.timestampMs;
     } else {
       posePresenter.updateHeading(resolvedHeading, headingValid, nowMs);
     }
@@ -5185,9 +5785,21 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   request.context.labelGutter = request.overscanPixels;
   request.context.effectiveRotationMode = rotationMode == ROT_COURSE_UP ? 1 : 0;
 
+  const bool recoveringExit = exitRecoveryPending_ && guidanceScreenActive &&
+                              rotationMode == ROT_COURSE_UP && presentedPose.headingValid;
+  if (recoveringExit && MAP_RENDER_ROUND_VIEWPORT &&
+      map_profile_protocol::STABLE_CAMERA_ENABLED &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0) {
+    constexpr uint16_t kRecoveryMinimumGutter = 16;
+    const uint16_t gutter = map_presentation::minimumRoundViewportOverscan(
+        request.viewportWidth, request.viewportHeight, MAP_RENDER_SAFETY_PIXELS,
+        kRecoveryMinimumGutter);
+    if (request.overscanPixels > gutter)
+      request.recoveryRasterInset = request.overscanPixels - gutter;
+  }
   request.rotationRad = 0.0;
   if (rotationMode == ROT_COURSE_UP) {
-    if (cameraHeadingValid_) {
+    if (cameraHeadingValid_ && !recoveringExit) {
       // The family's filtered camera heading wins where it is set.
       request.rotationRad =
           -cameraHeadingDegrees_ * 3.14159265358979323846 / 180.0;
@@ -5212,11 +5824,78 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     }
   }
 
-  // Render toward where the rider is expected when this worker pass finishes,
-  // while capping the lead to the proven overscan budget. Presentation still
-  // anchors the live rider at the normal screen point; only the source-frame
-  // coverage is asymmetric in the direction of travel.
-  if (!map_profile_protocol::STABLE_CAMERA_ENABLED && followPosition &&
+  request.version.routeRevision = routeOverlay.revision();
+  // Aim the full raster at the expected position at worker completion. In
+  // stable-camera modes the entire raster, including its mask, swaps together.
+  if (map_profile_protocol::STABLE_CAMERA_ENABLED &&
+      renderer_tuning::hasCameraLead(request.context.tuning.profile) &&
+      followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
+      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured) {
+    const double leadMeters = map_camera::predictiveLeadMeters(
+        speedMetersPerSecond, presentedPose.observationAgeMs,
+        expectedLatencyMs, pixelsPerMeter);
+    request.cameraLeadMeters = leadMeters;
+    const double leadHeading = recoveringExit ? presentedPose.headingDegrees : gps.gpsData.heading;
+    const double course = leadHeading * map_presentation::kPi / 180.0;
+    if (request.context.tuning.profile == renderer_tuning::Profile::DesignNightTurns &&
+        !recoveringExit && guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
+        visibleRenderResult.detail != RenderDetail::TryStreetPreview &&
+        visibleRenderResult.detail != RenderDetail::TryExitPreview &&
+        renderResultStillCurrent(visibleRenderResult) &&
+        leadMeters > 0.0) {
+      const auto route = routeOverlay.snapshot();
+      constexpr double kMetersPerMicrodegree =
+          map_presentation::kPi * EARTH_RADIUS / (180.0 * 1e6);
+      const double rawLat = gps.gpsData.latitude * 1e6;
+      const double rawLon = gps.gpsData.longitude * 1e6;
+      const auto localPoint = [&](size_t index) {
+        return map_transform::WorldPoint{
+            (route.points[index].lon - rawLon) * kMetersPerMicrodegree / worldUnitsPerMeter,
+            (route.points[index].lat - rawLat) * kMetersPerMicrodegree};
+      };
+      const double turnLookahead = map_camera::turnLookaheadMeters(
+          speedMetersPerSecond, presentedPose.observationAgeMs, expectedLatencyMs);
+      request.cameraTurn = map_camera::upcomingCameraTurn(
+          route.count, localPoint, gps.gpsData.heading, turnLookahead);
+      if (request.cameraTurn) {
+        auto &turn = *request.cameraTurn;
+        turn.expectedArrivalAfterRequestMs = map_camera::estimateTurnArrivalMs(
+            turn.distanceToCorner, speedMetersPerSecond, presentedPose.observationAgeMs);
+        turn.corner = {
+            request.context.measuredGpsWorld.x + turn.corner.x * worldUnitsPerMeter,
+            request.context.measuredGpsWorld.y + turn.corner.y * worldUnitsPerMeter};
+        for (size_t i = 0; i < turn.exitPathCount; ++i) {
+          auto &point = turn.exitPath[i];
+          point = {request.context.measuredGpsWorld.x + point.x * worldUnitsPerMeter,
+                   request.context.measuredGpsWorld.y + point.y * worldUnitsPerMeter};
+        }
+        if (expiredTurnRetry_.blocks(turn, 1.0 / worldUnitsPerMeter)) {
+          request.cameraTurn.reset();
+#if FIRMWARE_DIAGNOSTICS
+          if (expiredTurnRetry_.firstBlockedReport())
+            Serial.printf("CAMQUEUE window=%lu t=%lu reason=expired-turn-repeat\n",
+                          (unsigned long)request.context.rendererDiagnosticsWindowId,
+                          (unsigned long)nowMs);
+#endif
+        }
+      }
+      if (request.cameraTurn) {
+        const auto &turn = *request.cameraTurn;
+        const double exit = turn.exitDegrees * map_presentation::kPi / 180.0;
+        const double exitLead = std::max(0.0, leadMeters - turn.distanceToCorner) *
+                                worldUnitsPerMeter;
+        request.center = {turn.corner.x + std::sin(exit) * exitLead,
+                          turn.corner.y + std::cos(exit) * exitLead};
+        request.rotationRad = -exit;
+        request.version.routeRevision = route.revision;
+      }
+    }
+    if (!request.cameraTurn) {
+      const double leadWorld = worldUnitsPerMeter * leadMeters;
+      request.center.x += std::sin(course) * leadWorld;
+      request.center.y += std::cos(course) * leadWorld;
+    }
+  } else if (!map_profile_protocol::STABLE_CAMERA_ENABLED && followPosition &&
       hasPresentedPose && presentedPose.headingValid) {
     const double leadPixels = map_presentation::refreshLeadPixels(
         speedMetersPerSecond, pixelsPerMeter, expectedLatencyMs, 0.0, 0.0,
@@ -5232,14 +5911,37 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     }
   }
 
-  request.version.routeRevision = routeOverlay.revision();
   request.version.navigationEpoch = navigationEpoch;
   request.version.styleEpoch = styleEpoch;
   request.version.mapEpoch = mapEpoch;
   request.version.projectionEpoch = projectionEpoch;
   request.version.diagnosticsWindowId =
       request.context.rendererDiagnosticsWindowId;
+  if (request.recoveryRasterInset != 0 &&
+      cachedBlockCount.load(std::memory_order_acquire) != 0) {
+    request.detail = RenderDetail::TryExitPreview;
+  } else if (map_profile_protocol::STABLE_CAMERA_ENABLED && !board::display::monochrome &&
+      mapVisible && !request.cameraTurn &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      cachedBlockCount.load(std::memory_order_acquire) == 0 &&
+      (!publishedMapFrame || !publishedMapFound ||
+       !renderResultStillCurrent(visibleRenderResult))) {
+    request.detail = RenderDetail::TryStreetPreview;
+  }
   return true;
+}
+
+bool Maps::cameraTurnMatchesRoute(const map_camera::CameraTurn &turn,
+                                  uint32_t turnRevision, const RouteSnapshot &route) {
+  if (route.revision == turnRevision)
+    return true;
+  const double scale = std::max(
+      0.2, std::cos(gps.gpsData.latitude * map_presentation::kPi / 180.0));
+  return map_camera::routeWindowKeepsTurnExit(
+      turn, route.count, [&](size_t index) {
+        const auto &point = route.points[index];
+        return map_transform::WorldPoint{lon2x(point.lon / 1e6), lat2y(point.lat / 1e6)};
+      }, scale);
 }
 
 bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
@@ -5248,6 +5950,53 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
   RenderRequest request = immutableRequest;
   if (xSemaphoreTake(renderStateMutex, 0) != pdTRUE)
     return false;
+  // Coalesce same-route camera requests until the matched exit frame is ready.
+  // A changed route or render epoch can still supersede the pair.
+  if (latestRenderRequestValid && isExitPreviewPair(latestRenderRequest.detail) &&
+      (latestRenderRequest.version.sequence > lastTakenRenderSequence ||
+       renderJobs.state() != map_render_job::State::Idle) &&
+      latestRenderRequest.version.routeRevision == request.version.routeRevision &&
+      map_render_job::Version::sameFrame(latestRenderRequest.version, request.version)) {
+    xSemaphoreGive(renderStateMutex);
+    return true;
+  }
+  // The upgrade follows its accepted preview with the exact same projection.
+  // New map semantics still invalidate it via the existing render epochs.
+  if (latestRenderRequestValid &&
+      latestRenderRequest.detail == RenderDetail::UpgradeStreetPreview &&
+      latestRenderRequest.version.sequence > lastTakenRenderSequence &&
+      map_render_job::Version::sameFrame(latestRenderRequest.version, request.version)) {
+    xSemaphoreGive(renderStateMutex);
+    return true;
+  }
+  // Give an already planned turn a chance to start after the active job
+  // yields. A late ordinary request can otherwise overwrite the turn as the
+  // rider crosses the corner. Expired turns and new map semantics still win.
+  constexpr uint32_t kTurnQueueLimitMs = 1500;
+  if (!request.cameraTurn && latestRenderRequestValid &&
+      latestRenderRequest.cameraTurn &&
+      latestRenderRequest.version.sequence > lastTakenRenderSequence &&
+      map_render_job::Version::sameFrame(latestRenderRequest.version, request.version) &&
+      request.requestedAtMs - latestRenderRequest.requestedAtMs < kTurnQueueLimitMs &&
+      cameraTurnMatchesRoute(*latestRenderRequest.cameraTurn,
+          latestRenderRequest.version.routeRevision, routeOverlay.snapshot())) {
+    xSemaphoreGive(renderStateMutex);
+    return true;
+  }
+  [[maybe_unused]] map_render_job::Version replacedTurn{};
+  if (request.cameraTurn && renderJobs.state() == map_render_job::State::Rendering &&
+      activeCameraTurn_ && request.version.routeRevision != renderJobs.active().routeRevision) {
+    const auto route = routeOverlay.snapshot();
+    if (route.revision == request.version.routeRevision &&
+        !cameraTurnMatchesRoute(*activeCameraTurn_, renderJobs.active().routeRevision, route)) {
+      // A geometry refresh that keeps the old exit still allows its render
+      // to finish. A real reroute frees the worker at its next checkpoint.
+      replacedTurn = renderJobs.active();
+      renderJobs.requestCancellation();
+      gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
+      activeCameraTurn_.reset();
+    }
+  }
   request.version = renderJobs.submit(request.version);
 #if FIRMWARE_DIAGNOSTICS
   renderer_diagnostics::noteJobForWindow(
@@ -5256,6 +6005,7 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
 #endif
   latestRenderRequest = request;
   latestRenderRequestValid = true;
+  exitRecoveryPending_ = false;
   if (renderJobs.state() == map_render_job::State::Ready &&
       !map_render_job::Version::sameFrame(renderJobs.ready(),
                                           request.version)) {
@@ -5265,7 +6015,7 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
         renderer_diagnostics::JobEvent::Stale);
 #endif
     renderJobs.rejectReadyAsStale();
-    readyRenderResultValid = false;
+    discardReadyRenderResult();
   }
   gMapRenderLatestSequence.store(request.version.sequence,
                                  std::memory_order_release);
@@ -5273,6 +6023,15 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
   xSemaphoreGive(renderStateMutex);
   if (worker != nullptr)
     xTaskNotifyGive(worker);
+#if FIRMWARE_DIAGNOSTICS
+  if (replacedTurn.sequence != 0) {
+    Serial.printf("CAMQUEUE window=%lu t=%lu retired=%lu replacement=%lu "
+                  "reason=route-replaced\n",
+                  (unsigned long)request.version.diagnosticsWindowId,
+                  (unsigned long)request.requestedAtMs, (unsigned long)replacedTurn.sequence,
+                  (unsigned long)request.version.sequence);
+  }
+#endif
   MAPIO_LOG("MAPIO: render-submit seq=%lu route=%lu nav=%lu style=%lu "
             "map=%lu projection=%lu center=(%.1f,%.1f) rotation=%.3f\n",
             (unsigned long)request.version.sequence,
@@ -5290,9 +6049,24 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
     return false;
   if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
     return false;
+  const uint32_t cancellationGeneration =
+      gMapRenderCancellationGeneration.load(std::memory_order_acquire);
+  if (readyRenderResultValid &&
+      readyRenderResult.cancellationGeneration != cancellationGeneration) {
+    renderJobs.rejectReadyAsStale();
+#if FIRMWARE_DIAGNOSTICS
+    renderer_diagnostics::noteJobForWindow(
+        readyRenderResult.version.diagnosticsWindowId,
+        renderer_diagnostics::JobEvent::Stale);
+#endif
+    discardReadyRenderResult();
+  }
   bool available =
-      pendingStorageControl_ == nullptr && !pendingVectorMapActivationValid &&
+      (pendingStorageControl_ == nullptr || pendingStorageControlDeferrable_) &&
+      !pendingVectorMapActivationValid &&
       !completedVectorMapActivationValid && latestRenderRequestValid &&
+      latestRenderRequest.version.sequence ==
+          gMapRenderLatestSequence.load(std::memory_order_acquire) &&
       latestRenderRequest.version.sequence > lastTakenRenderSequence &&
       renderJobs.beginLatest();
   if (available) {
@@ -5302,6 +6076,7 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
       request.cancellationGeneration =
           gMapRenderCancellationGeneration.load(std::memory_order_acquire);
       lastTakenRenderSequence = request.version.sequence;
+      activeCameraTurn_ = request.cameraTurn;
 #if FIRMWARE_DIAGNOSTICS
       renderer_diagnostics::noteJobForWindow(
           request.version.diagnosticsWindowId,
@@ -5354,7 +6129,9 @@ bool Maps::renderResultStillCurrent(const RenderResult &result) const {
   request.viewportWidth = result.viewportWidth;
   request.viewportHeight = result.viewportHeight;
   request.birdsEye = result.projection.isBirdsEye();
-  return renderRequestStillCurrent(request);
+  return (!isExitPreviewPair(result.detail) ||
+          result.version.routeRevision == routeOverlay.revision()) &&
+         renderRequestStillCurrent(request);
 }
 
 bool Maps::startRenderWorker() {
@@ -5384,7 +6161,7 @@ bool Maps::startRenderWorker() {
   pendingNearbySearchValid = false;
   readyNearbySearchValid = false;
   lastTakenRenderSequence = 0;
-  readyRenderResultValid = false;
+  discardReadyRenderResult();
   renderFailurePending = false;
   // Rasterization needs a deliberately large stack, but Wi-Fi AP startup also
   // needs a sizeable contiguous internal allocation. Keeping this always-on
@@ -5603,9 +6380,22 @@ void Maps::renderWorkerLoop() {
       gMapRenderLastCheckpointUs = micros();
       gMapRenderLastIdleReleaseUs = gMapRenderLastCheckpointUs;
       const uint32_t startMs = millis();
+#if DEVICE_REMOTE_DEBUG
+      if (startMs < 30000U || request.detail != RenderDetail::Full)
+        Serial.printf("COLDWORK begin frame=%lu window=%lu stage=%u t=%lu req=%lu\n",
+                      (unsigned long)request.version.sequence,
+                      (unsigned long)request.version.diagnosticsWindowId,
+                      (unsigned)request.detail, (unsigned long)startMs,
+                      (unsigned long)request.requestedAtMs);
+#endif
       RenderResult result;
       result.version = request.version;
+      result.cancellationGeneration = request.cancellationGeneration;
+      result.tuningProfile = request.context.tuning.profile;
       result.requestedAtMs = request.requestedAtMs;
+      result.detail = request.detail;
+      result.cameraTurn = request.cameraTurn;
+      result.cameraLeadMeters = request.cameraLeadMeters;
       result.effectiveRotationMode = request.context.effectiveRotationMode;
       result.labelDensity = request.context.style.labelDensity;
       result.labelOrientation = request.context.style.labelOrientation;
@@ -5645,6 +6435,18 @@ void Maps::renderWorkerLoop() {
       result.viewport.bbox.max = Point32(
           static_cast<int32_t>(std::ceil(worldBounds.max.x)),
           static_cast<int32_t>(std::ceil(worldBounds.max.y)));
+      if (request.recoveryRasterInset != 0) {
+        // Keep the full camera's world bounds, near plane and selection
+        // budget. The recovered view only needs to paint the centered crop.
+        result.projection = result.projection.insetRaster(request.recoveryRasterInset);
+        result.overscanPixels -= request.recoveryRasterInset;
+        result.renderWidth = result.projection.config().viewportWidth;
+        result.renderHeight = result.projection.config().viewportHeight;
+        result.renderStridePixels =
+            lv_draw_buf_width_to_stride(result.renderWidth, LV_COLOR_FORMAT_RGB565) /
+            sizeof(uint16_t);
+        request.context.labelGutter = result.overscanPixels;
+      }
 
       bool completed = false;
       try {
@@ -5654,41 +6456,81 @@ void Maps::renderWorkerLoop() {
             runtime_watchdog_diagnostics::Role::MapRender,
             runtime_watchdog_diagnostics::Phase::MapBlockPlanning,
             request.version.sequence);
-        const uint32_t blocksStartMs = millis();
-        const bool blocksLoaded = prepareMapScene(request, result);
-        result.blocksMs = millis() - blocksStartMs;
-        result.mapFound = isMapFound.load(std::memory_order_acquire);
-        if (blocksLoaded && !shouldCancelMapRenderWork()) {
-          const size_t requiredBytes = request.renderStridePixels *
-                                       request.renderHeight * sizeof(uint16_t);
-          if (bufMapTemp != nullptr && requiredBytes <= bufMapTempSize) {
-            runtime_watchdog_diagnostics::notePhase(
-                runtime_watchdog_diagnostics::Role::MapRender,
-                runtime_watchdog_diagnostics::Phase::MapRaster,
-                request.version.sequence);
-            map_surface::Rgb565Surface target{
-                static_cast<uint16_t *>(bufMapTemp), request.renderWidth,
-                request.renderHeight, request.renderStridePixels};
-            const uint32_t drawStartMs = millis();
-            completed = readVectorMap(
-                result.viewport, memCache, target, request.zoom,
-                request.rotationRad, result.projection, request.context, true,
-                false, &result.raster, &result.navigationTerrain);
-            result.drawMs = millis() - drawStartMs;
-            if (completed) {
-              if (result.mapFound) {
-                logMapMemorySnapshot("canvas-draw");
-              } else {
-                logMapMemorySnapshot("canvas-no-map");
-                logMapMemorySnapshot("canvas-draw-empty");
+        const size_t requiredBytes = result.renderStridePixels *
+                                     result.renderHeight * sizeof(uint16_t);
+        if (bufMapTemp != nullptr && requiredBytes <= bufMapTempSize) {
+          map_surface::Rgb565Surface target{static_cast<uint16_t *>(bufMapTemp),
+              result.renderWidth, result.renderHeight, result.renderStridePixels};
+          if (request.detail == RenderDetail::TryStreetPreview) {
+            const uint32_t previewStart = millis();
+            completed = drawStreetPreview(request, result, target);
+            result.mapFound = completed;
+            result.drawMs = millis() - previewStart;
+#if DEVICE_REMOTE_DEBUG
+            Serial.printf("COLDPREP window=%lu frame=%lu zoom=%u usable=%u ms=%lu segments=%lu\n",
+                          (unsigned long)request.version.diagnosticsWindowId,
+                          (unsigned long)request.version.sequence, (unsigned)request.zoom,
+                          completed ? 1U : 0U, (unsigned long)result.drawMs,
+                          (unsigned long)result.previewSegments);
+#endif
+            if (!completed)
+              result.detail = RenderDetail::Full;
+          }
+          if (!completed && !shouldCancelMapRenderWork()) {
+            const uint32_t blocksStartMs = millis();
+            const bool cachedExitScene = request.detail == RenderDetail::TryExitPreview &&
+                preparedScene.covers(request.version.mapEpoch,
+                    result.viewport.bbox.min.x, result.viewport.bbox.min.y,
+                    result.viewport.bbox.max.x, result.viewport.bbox.max.y);
+            const bool blocksLoaded = prepareMapScene(request, result);
+            result.blocksMs = millis() - blocksStartMs;
+            result.mapFound = isMapFound.load(std::memory_order_acquire);
+            if (blocksLoaded && !shouldCancelMapRenderWork()) {
+              runtime_watchdog_diagnostics::notePhase(
+                  runtime_watchdog_diagnostics::Role::MapRender,
+                  runtime_watchdog_diagnostics::Phase::MapRaster,
+                  request.version.sequence);
+              const uint32_t drawStartMs = millis();
+              if (cachedExitScene) {
+                completed = readVectorMap(
+                    result.viewport, memCache, target, request.zoom,
+                    request.rotationRad, result.projection, request.context,
+                    false, true, nullptr, nullptr, nullptr, &result.previewSegments);
+              }
+              if (request.detail == RenderDetail::TryExitPreview && !completed) {
+                result.detail = RenderDetail::Full;
+                result.previewSegments = 0;
+              }
+              if (!completed && !shouldCancelMapRenderWork()) {
+                completed = readVectorMap(
+                    result.viewport, memCache, target, request.zoom,
+                    request.rotationRad, result.projection, request.context, true,
+                    false, &result.raster, &result.navigationTerrain,
+                    &result.buildingCoverage);
+              }
+              if (completed && result.mapFound && request.context.bakeGuidanceRoute &&
+                  result.buildingCoverage && !shouldCancelMapRenderWork()) {
+                const RouteSnapshot route = routeOverlay.snapshot();
+                if (route.revision == request.version.routeRevision) {
+                  result.bakedRoute = RouteOverlay::bakeSnapshot(
+                      route, target, result.projection, request.context.style.routeLineWidth,
+                      request.context.presentedWorld, {result.buildingCoverage->view()});
+                }
+              }
+              result.drawMs = millis() - drawStartMs;
+              if (completed) {
+                if (result.mapFound) {
+                  logMapMemorySnapshot("canvas-draw");
+                } else {
+                  logMapMemorySnapshot("canvas-no-map");
+                  logMapMemorySnapshot("canvas-draw-empty");
+                }
               }
             }
-          } else {
-            ESP_LOGE(TAG,
-                     "Map render back buffer invariant failed required=%u "
-                     "capacity=%u",
-                     (unsigned)requiredBytes, (unsigned)bufMapTempSize);
           }
+        } else {
+          ESP_LOGE(TAG, "Map render back buffer invariant failed required=%u capacity=%u",
+                   (unsigned)requiredBytes, (unsigned)bufMapTempSize);
         }
       }
       catch (const std::bad_alloc &) {
@@ -5697,6 +6539,25 @@ void Maps::renderWorkerLoop() {
         ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: preserving prior frame");
       }
       result.durationMs = millis() - startMs;
+#if FIRMWARE_DIAGNOSTICS
+      if (completed && request.recoveryRasterInset != 0)
+        Serial.printf("CAMRECOVERY window=%lu frame=%lu full=%ux%u crop=%ux%u drawMs=%lu "
+                      "buildings=%lu maskBytes=%u\n",
+                      (unsigned long)request.version.diagnosticsWindowId,
+                      (unsigned long)request.version.sequence,
+                      (unsigned)request.renderWidth, (unsigned)request.renderHeight,
+                      (unsigned)result.renderWidth, (unsigned)result.renderHeight,
+                      (unsigned long)result.drawMs,
+                      (unsigned long)result.raster.extrudedBuildings,
+                      result.buildingCoverage ? (unsigned)result.buildingCoverage->byteSize() : 0U);
+#endif
+#if DEVICE_REMOTE_DEBUG
+      if (startMs < 30000U || request.detail != RenderDetail::Full)
+        Serial.printf("COLDWORK end frame=%lu stage=%u t=%lu blockMs=%lu drawMs=%lu ok=%u\n",
+                      (unsigned long)request.version.sequence, (unsigned)request.detail,
+                      (unsigned long)millis(), (unsigned long)result.blocksMs,
+                      (unsigned long)result.drawMs, completed ? 1U : 0U);
+#endif
       result.psramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
       result.psramLargest =
           heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
@@ -5712,6 +6573,7 @@ void Maps::renderWorkerLoop() {
         diagnosticsSample.poiGatherMs = result.raster.poiGatherMs;
         diagnosticsSample.poiLayoutMs = result.raster.poiLayoutMs;
         diagnosticsSample.poiDrawMs = result.raster.poiDrawMs;
+        diagnosticsSample.drawStages = result.raster.drawStages;
         diagnosticsSample.buildings = {
             result.raster.candidateBuildings,
             result.raster.selectedBuildings,
@@ -5735,9 +6597,64 @@ void Maps::renderWorkerLoop() {
             result.raster.decodedPoiBytes,
             result.raster.acceptedPoiCategories,
         };
-        renderer_diagnostics::noteRenderForWindow(
+        const bool recorded = renderer_diagnostics::noteRenderForWindow(
             request.context.rendererDiagnosticsWindowId,
             request.context.tuning.profile, diagnosticsSample);
+#if defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
+        if (recorded) {
+          Serial.printf("CAMWORK window=%lu frame=%lu queueMs=%lu blockMs=%lu "
+                        "drawMs=%lu workMs=%lu turn=%u\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)(startMs - request.requestedAtMs),
+                        (unsigned long)result.blocksMs, (unsigned long)result.drawMs,
+                        (unsigned long)result.durationMs, request.cameraTurn ? 1U : 0U);
+        }
+        const auto &surfaces = diagnosticsSample.drawStages.buildingSurfaces;
+        if (recorded && surfaces.measured) {
+          Serial.printf("MAPBENCH: building-surfaces window=%lu frame=%lu "
+                        "projectionUs=%lu polygonFillUs=%lu windowDrawUs=%lu\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)surfaces.projectionUs,
+                        (unsigned long)surfaces.polygonFillUs,
+                        (unsigned long)surfaces.windowDrawUs);
+        }
+        const auto &stages = diagnosticsSample.drawStages;
+        if (recorded && stages.measured) {
+          Serial.printf("MAPBENCH: stages window=%lu frame=%lu groundMs=%lu "
+                        "roadsMs=%lu canopySetupMs=%lu buildingsAndCanopiesMs=%lu "
+                        "annotationsMs=%lu buildings=%lu psramFree=%lu psramLargest=%lu\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)stages.groundMs, (unsigned long)stages.roadsMs,
+                        (unsigned long)stages.canopySetupMs,
+                        (unsigned long)stages.buildingsAndCanopiesMs,
+                        (unsigned long)stages.annotationsMs,
+                        (unsigned long)result.raster.extrudedBuildings,
+                        (unsigned long)result.psramFree, (unsigned long)result.psramLargest);
+        }
+        const auto &roads = stages.roadTiming;
+        if (recorded && roads.measured) {
+          Serial.printf("MAPBENCH: roads window=%lu frame=%lu "
+                        "casingProjectionUs=%lu casingRasterizationUs=%lu "
+                        "fillProjectionUs=%lu fillRasterizationUs=%lu "
+                        "residentBlocks=%lu activeBlocks=%lu reusedFillStrokes=%lu "
+                        "fillWorkspaceBytes=%lu\n",
+                        (unsigned long)request.context.rendererDiagnosticsWindowId,
+                        (unsigned long)request.version.sequence,
+                        (unsigned long)roads.casing.projectionUs,
+                        (unsigned long)roads.casing.rasterizationUs,
+                        (unsigned long)roads.fill.projectionUs,
+                        (unsigned long)roads.fill.rasterizationUs,
+                        (unsigned long)roads.residentBlocks,
+                        (unsigned long)roads.activeBlocks,
+                        (unsigned long)roads.reusedFillStrokes,
+                        (unsigned long)roads.fillWorkspaceBytes);
+        }
+#else
+        (void)recorded;
+#endif
       }
 #endif
 
@@ -5754,15 +6671,17 @@ void Maps::renderWorkerLoop() {
 #endif
         const map_render_job::StopReason stopReason = renderJobs.checkpoint(
             renderWorkerShutdown.load(std::memory_order_acquire));
-        const bool latest = stopReason == map_render_job::StopReason::None;
+        const bool latest = stopReason == map_render_job::StopReason::None &&
+            request.cancellationGeneration ==
+                gMapRenderCancellationGeneration.load(std::memory_order_acquire) &&
+            (!isExitPreviewPair(request.detail) ||
+             request.version.routeRevision == routeOverlay.revision());
         if (completed && latest && renderJobs.completeActive()) {
 #if FIRMWARE_DIAGNOSTICS
           renderer_diagnostics::noteJobForWindow(
               request.version.diagnosticsWindowId,
               renderer_diagnostics::JobEvent::Completed);
 #endif
-          readyRenderResult = result;
-          readyRenderResultValid = true;
           MAPIO_LOG(
               "MAPIO: render-ready seq=%lu durationMs=%lu blocksMs=%lu "
               "drawMs=%lu mapFound=%u selected=%lu extruded=%lu flat=%lu "
@@ -5779,6 +6698,23 @@ void Maps::renderWorkerLoop() {
               result.raster.allocationFallback ? 1U : 0U,
               (unsigned long)result.psramFree,
               (unsigned long)result.psramLargest);
+          result.readyAtMs = millis();
+          if (result.detail == RenderDetail::TryStreetPreview ||
+              result.detail == RenderDetail::TryExitPreview) {
+            RenderRequest upgrade = request;
+            upgrade.detail = result.detail == RenderDetail::TryExitPreview
+                ? RenderDetail::UpgradeExitPreview : RenderDetail::UpgradeStreetPreview;
+            upgrade.version = renderJobs.submit(upgrade.version);
+            latestRenderRequest = upgrade;
+            latestRenderRequestValid = true;
+            gMapRenderLatestSequence.store(upgrade.version.sequence, std::memory_order_release);
+#if FIRMWARE_DIAGNOSTICS
+            renderer_diagnostics::noteJobForWindow(upgrade.version.diagnosticsWindowId,
+                                                   renderer_diagnostics::JobEvent::Requested);
+#endif
+          }
+          readyRenderResult = std::move(result);
+          readyRenderResultValid = true;
         } else {
 #if FIRMWARE_DIAGNOSTICS
           // Screen teardown may already have invalidated and accounted for
@@ -5843,7 +6779,7 @@ void Maps::renderWorkerLoop() {
     }
 #endif
     renderJobs.cancelActive();
-    readyRenderResultValid = false;
+    discardReadyRenderResult();
     latestRenderRequestValid = false;
     pendingNearbySearchValid = false;
     readyNearbySearchValid = false;
@@ -5860,6 +6796,12 @@ void Maps::renderWorkerLoop() {
   gMapRenderWorkerTaskHandle = nullptr;
   gMapRenderControlOperation.store(false, std::memory_order_release);
   MAPIO_LOG("MAPIO: render-worker stopped\n");
+}
+
+void Maps::discardReadyRenderResult() {
+  readyRenderResultValid = false;
+  readyRenderResult.buildingCoverage.reset();
+  readyRenderResult.bakedRoute.reset();
 }
 
 bool Maps::publishReadyFrame(uint32_t nowMs) {
@@ -5883,13 +6825,103 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
         renderer_diagnostics::JobEvent::Stale);
 #endif
     renderJobs.rejectReadyAsStale();
-    readyRenderResultValid = false;
+    discardReadyRenderResult();
     const TaskHandle_t worker = renderWorkerTaskHandle;
     xSemaphoreGive(renderStateMutex);
     if (worker != nullptr)
       xTaskNotifyGive(worker);
     MAPIO_LOG("MAPIO: render-stale rejected before publication\n");
     return false;
+  }
+  [[maybe_unused]] bool turnRouteRefreshed = false;
+  std::optional<double> confirmedTurnHeading;
+  if (readyRenderResult.cameraTurn) {
+    const auto &turn = *readyRenderResult.cameraTurn;
+    [[maybe_unused]] const auto expectedArrivalMs = turn.expectedArrivalAfterRequestMs;
+    const double latitude = gps.gpsData.latitude;
+    const double scale = std::max(
+        0.2, std::cos(latitude * map_presentation::kPi / 180.0));
+    const map_transform::WorldPoint offset{
+        (lon2x(gps.gpsData.longitude) - turn.corner.x) * scale,
+        (lat2y(latitude) - turn.corner.y) * scale};
+    const uint32_t fixAge = hasPresentedPose
+        ? presentedPose.observationAgeMs : UINT32_MAX;
+    const uint16_t measuredCourse = gps.gpsData.heading;
+    const bool measuredHeading = gps.gpsData.headingValid && measuredCourse < 360 &&
+        headingResolver.source() == map_presentation::HeadingResolver::Source::Measured;
+    const auto readyAge = static_cast<int32_t>(nowMs - readyRenderResult.readyAtMs);
+    const uint32_t requestAge = nowMs - readyRenderResult.requestedAtMs;
+    const auto route = routeOverlay.snapshot();
+    turnRouteRefreshed = route.revision != readyRenderResult.version.routeRevision;
+    const bool sameExit = cameraTurnMatchesRoute(
+        turn, readyRenderResult.version.routeRevision, route);
+    const bool usable = readyRenderResult.mapFound && !readyRenderResult.raster.allocationFallback;
+    auto *turnWait = hasPresentedPose ? &readyRenderResult.turnFrameWait : nullptr;
+    [[maybe_unused]] const bool checkingNextFix = turnWait && turnWait->expiryApproachFixMs;
+    const auto decision = usable ? map_camera::turnPublication(
+        turn, offset, measuredHeading, measuredCourse, gps.gpsData.speed / 3.6,
+        fixAge, sameExit, readyAge, requestAge, turnWait,
+        presentedPose.sourceTimestampMs, lastStoppedCameraFixMs_)
+        : map_camera::TurnPublication::UnusableRaster;
+    if (decision == map_camera::TurnPublication::Wait) {
+#if FIRMWARE_DIAGNOSTICS
+      if (turnWait && turnWait->expiryApproachFixMs && !checkingNextFix)
+        Serial.printf("CAMQUEUE window=%lu t=%lu reason=awaiting-next-turn-fix\n",
+                      (unsigned long)readyRenderResult.version.diagnosticsWindowId,
+                      (unsigned long)nowMs);
+#endif
+      xSemaphoreGive(renderStateMutex);
+      return false;
+    }
+    if (decision != map_camera::TurnPublication::Publish) {
+      const auto version = readyRenderResult.version;
+      if (decision == map_camera::TurnPublication::Expired && turnWait &&
+          turnWait->retainedAtStop && gps.gpsData.speed / 3.6 >= 1.0)
+        expiredTurnRetry_.remember(turn);
+      const auto recoveryHeading = decision == map_camera::TurnPublication::UnconfirmedExit && turnWait
+          ? turnWait->recoveryHeading : std::nullopt;
+      [[maybe_unused]] const bool droppedRecoveryQueue = recoveryHeading &&
+          latestRenderRequestValid && latestRenderRequest.version.sequence > version.sequence;
+#if FIRMWARE_DIAGNOSTICS
+      renderer_diagnostics::noteJobForWindow(version.diagnosticsWindowId,
+                                             renderer_diagnostics::JobEvent::Stale);
+#endif
+      renderJobs.rejectReadyAsStale();
+      discardReadyRenderResult();
+      if (recoveryHeading) {
+        // No ordinary request queued before corroboration may take the worker.
+        latestRenderRequestValid = false;
+        posePresenter.settleHeading(*recoveryHeading);
+        exitRecoveryPending_ = true;
+      } else if (latestRenderRequestValid && latestRenderRequest.cameraTurn) {
+        const bool hasReplacement = decision == map_camera::TurnPublication::RouteChanged &&
+            latestRenderRequest.version.sequence > version.sequence &&
+            cameraTurnMatchesRoute(*latestRenderRequest.cameraTurn,
+                latestRenderRequest.version.routeRevision, route);
+        if (!hasReplacement)
+          latestRenderRequestValid = false;
+      }
+      isPosMoved = true;
+      redrawMap = true;
+      const TaskHandle_t worker = renderWorkerTaskHandle;
+      xSemaphoreGive(renderStateMutex);
+      if (worker != nullptr)
+        xTaskNotifyGive(worker);
+#if FIRMWARE_DIAGNOSTICS
+      Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
+                    "decision=discard reason=%s routeRefreshed=%u requestAge=%lu arrivalMs=%lu "
+                    "recoveryBearingTenths=%d droppedRecoveryQueue=%u\n",
+                    (unsigned long)version.diagnosticsWindowId,
+                    (unsigned long)version.sequence, (unsigned long)nowMs, (long)readyAge,
+                    map_camera::turnDiscardReason(decision), turnRouteRefreshed ? 1U : 0U,
+                    (unsigned long)requestAge,
+                    (unsigned long)expectedArrivalMs,
+                    recoveryHeading ? static_cast<int>(std::lround(*recoveryHeading * 10.0)) : -1,
+                    droppedRecoveryQueue ? 1U : 0U);
+#endif
+      return false;
+    }
+    confirmedTurnHeading = measuredCourse;
   }
   if (readyRenderResult.followPosition && hasPresentedPose) {
     const map_transform::WorldPoint current{presentedPose.position.x,
@@ -5923,7 +6955,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
           readyRenderResult.version.diagnosticsWindowId);
 #endif
       renderJobs.rejectReadyAsStale();
-      readyRenderResultValid = false;
+      discardReadyRenderResult();
       isPosMoved = true;
       redrawMap = true;
       const TaskHandle_t worker = renderWorkerTaskHandle;
@@ -5973,7 +7005,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
         renderer_diagnostics::JobEvent::InvariantFailed);
 #endif
     renderJobs.rejectReadyAsInvariant();
-    readyRenderResultValid = false;
+    discardReadyRenderResult();
     renderFailurePending = true;
     const TaskHandle_t worker = renderWorkerTaskHandle;
     ESP_LOGE(TAG,
@@ -5991,7 +7023,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   }
   if (!renderJobs.takeReady(publishedVersion) ||
       publishedVersion != readyRenderResult.version) {
-    readyRenderResultValid = false;
+    discardReadyRenderResult();
     xSemaphoreGive(renderStateMutex);
     return false;
   }
@@ -6000,8 +7032,19 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       publishedVersion.diagnosticsWindowId,
       renderer_diagnostics::JobEvent::Published);
 #endif
-  result = readyRenderResult;
-  readyRenderResultValid = false;
+  result = std::move(readyRenderResult);
+  discardReadyRenderResult();
+  [[maybe_unused]] bool turnDroppedQueued = false;
+  if (confirmedTurnHeading) {
+    // While Ready, the worker cannot take the queued request. Retire any
+    // pre-confirmation request before releasing the buffer and worker.
+    turnDroppedQueued = latestRenderRequestValid &&
+        latestRenderRequest.version.sequence > publishedVersion.sequence;
+    latestRenderRequestValid = false;
+    // A request queued after the GPS fix can still carry the old heading
+    // during convergence. Start subsequent requests from the confirmed fix.
+    posePresenter.settleHeading(*confirmedTurnHeading);
+  }
   std::swap(bufMapScreen, bufMapTemp);
   std::swap(bufMapScreenSize, bufMapTempSize);
   const map_render_job::Diagnostics jobDiagnostics = renderJobs.diagnostics();
@@ -6022,6 +7065,31 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   lv_image_set_scale(canvasMap, LV_SCALE_NONE);
   lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
   visibleRenderResult = result;
+#if DEVICE_REMOTE_DEBUG
+  if (result.bakedRoute) {
+    Serial.printf("FOLLOWBAKE frame=%lu t=%lu drawMs=%lu ink=%u\n",
+                  (unsigned long)result.version.sequence, (unsigned long)nowMs,
+                  (unsigned long)result.drawMs, (unsigned)result.bakedRoute->underlay.size());
+  }
+#endif
+#if FIRMWARE_DIAGNOSTICS
+  if (result.cameraTurn) {
+    Serial.printf("CAMTURN window=%lu frame=%lu t=%lu readyAge=%ld "
+                  "decision=publish routeRefreshed=%u droppedQueued=%u requestAge=%lu arrivalMs=%lu heldAtStop=%u exitFixes=%u\n",
+                  (unsigned long)result.version.diagnosticsWindowId,
+                  (unsigned long)result.version.sequence, (unsigned long)nowMs,
+                  (long)static_cast<int32_t>(nowMs - result.readyAtMs),
+                  turnRouteRefreshed ? 1U : 0U, turnDroppedQueued ? 1U : 0U,
+                  (unsigned long)(nowMs - result.requestedAtMs),
+                  (unsigned long)result.cameraTurn->expectedArrivalAfterRequestMs,
+                  result.turnFrameWait.retainedAtStop ? 1U : 0U,
+                  result.turnFrameWait.exitFix.has_value() ? 2U : 1U);
+  }
+#endif
+  result.buildingCoverage.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(
+      visibleRenderResult.buildingCoverage
+          ? visibleRenderResult.buildingCoverage->byteSize() : 0);
   cameraLag.reflected(result.requestedAtMs);
   recoveryPending_ = false;
   visibleFrameAcceptedAtMs_ = nowMs;
@@ -6033,7 +7101,9 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       result.capturedHeadingDegrees,
       result.capturedHeadingValid,
   };
-  lastCompletedRenderDurationMs = std::max<uint32_t>(250U, result.durationMs);
+  if (result.detail != RenderDetail::TryStreetPreview &&
+      result.detail != RenderDetail::TryExitPreview)
+    lastCompletedRenderDurationMs = std::max<uint32_t>(250U, result.durationMs);
   visibleProjection = result.projection;
   hasVisibleProjection = true;
   viewPort = result.viewport;
@@ -6100,16 +7170,37 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 }
 
 void Maps::updatePresentedFrameTransform() {
+  stableViewportShift = {};
   if (!publishedMapFrame || canvasMap == nullptr || !hasVisibleProjection)
     return;
   if (map_profile_protocol::STABLE_CAMERA_ENABLED) {
-    // The frame is an accepted camera, not a texture to rotate into another
-    // perspective. Centering crops its symmetric overscan exactly once.
+    // Keep the accepted perspective and bearing between new 3D rasters. In
+    // the follow experiment, translate the same overscanned pixels as the
+    // rider moves. An uncovered position leaves the marker free to move.
+    if (panel_video::useFollowCamera() && isMapGuidanceScreenActive() &&
+        publishedMapFound && visibleRenderResult.followPosition &&
+        hasPresentedPose) {
+      const auto rider = projectVisibleRider(
+          {presentedPose.position.x, presentedPose.position.y});
+      if (rider.valid) {
+        stableViewportShift = map_presentation::boundedViewportShift(
+            visibleRenderResult.renderWidth, visibleRenderResult.renderHeight,
+            visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight,
+            {double(map_transform::quantizePixel(visibleProjection.anchorX()) -
+                    map_transform::quantizePixel(rider.x)),
+             double(map_transform::quantizePixel(visibleProjection.anchorY()) -
+                    map_transform::quantizePixel(rider.y))},
+            MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
+      }
+    }
+    const int32_t x = static_cast<int32_t>(stableViewportShift.x);
+    const int32_t y = static_cast<int32_t>(stableViewportShift.y);
     if (lv_img_get_angle(canvasMap) != 0 ||
-        lv_obj_get_x_aligned(canvasMap) != 0 ||
-        lv_obj_get_y_aligned(canvasMap) != 0) {
+        lv_obj_get_style_align(canvasMap, LV_PART_MAIN) != LV_ALIGN_CENTER ||
+        lv_obj_get_x_aligned(canvasMap) != x ||
+        lv_obj_get_y_aligned(canvasMap) != y) {
       lv_img_set_angle(canvasMap, 0);
-      lv_obj_center(canvasMap);
+      lv_obj_align(canvasMap, LV_ALIGN_CENTER, x, y);
     }
     // Keep the last complete camera visible while its replacement renders.
     // It may be behind the live pose briefly, but replacing useful map context
@@ -6329,6 +7420,16 @@ map_projection::ProjectedPoint Maps::projectVisibleRider(
   return terrain ? terrain->raise(rider, point) : point;
 }
 
+void Maps::restoreBakedRoute() {
+  if (!visibleRenderResult.bakedRoute)
+    return;
+  if (publishedMapFrame && bufMapScreen != nullptr && canvasMap != nullptr) {
+    visibleRenderResult.bakedRoute->restore(static_cast<uint16_t *>(bufMapScreen));
+    lv_obj_invalidate(canvasMap);
+  }
+  visibleRenderResult.bakedRoute.reset();
+}
+
 void Maps::renderLiveForeground() {
   if (canvasForeground == nullptr) {
     lastForegroundPresentationSignature = 0;
@@ -6339,11 +7440,25 @@ void Maps::renderLiveForeground() {
     if (!lv_obj_has_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN))
       lv_obj_add_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   };
+  const RouteSnapshot route = routeOverlay.snapshot();
+  if (visibleRenderResult.bakedRoute) {
+    if (panel_video::useFollowCamera() && route.hasRoute() &&
+        route.revision == visibleRenderResult.version.routeRevision &&
+        visibleRenderResult.bakedRoute->width ==
+            currentMapStyleSettings().routeLineWidth &&
+        isRouteOverlayVisible(mapRenderSettings) &&
+        (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack())) {
+      hideForeground();
+      return;
+    }
+    // A route change can arrive before the worker publishes another map.
+    // Restore the base immediately and let the live overlay draw the new route.
+    restoreBakedRoute();
+  }
   if (bufMapForeground == nullptr) {
     hideForeground();
     return;
   }
-  const RouteSnapshot route = routeOverlay.snapshot();
   if (!publishedMapFrame || !hasVisibleProjection || !route.hasRoute() ||
       !isRouteOverlayVisible(mapRenderSettings) || !hasPresentedPose) {
     hideForeground();
@@ -6358,8 +7473,13 @@ void Maps::renderLiveForeground() {
     hideForeground();
     return;
   }
-  const uint16_t width = mapScrWidth;
-  const uint16_t height = mapSet.mapFullScreen ? mapScrFull : mapScrHeight;
+  // Gesture placement uses the live panel size. Guidance keeps the accepted
+  // raster and route mask registered until the replacement viewport arrives.
+  const uint16_t width = viewOwnsPlacement ? mapScrWidth
+                                           : visibleRenderResult.viewportWidth;
+  const uint16_t height = viewOwnsPlacement
+      ? (mapSet.mapFullScreen ? mapScrFull : mapScrHeight)
+      : visibleRenderResult.viewportHeight;
   const size_t required = rgb565A8BufferSize(width, height);
   if (width == 0 || height == 0 || required > bufMapForegroundSize) {
     hideForeground();
@@ -6413,6 +7533,10 @@ void Maps::renderLiveForeground() {
       fnvMix64(presentationSignature, doubleBits(projectedPivot.y));
   presentationSignature =
       fnvMix64(presentationSignature, doubleBits(rotationDelta));
+  presentationSignature =
+      fnvMix64(presentationSignature, doubleBits(stableViewportShift.x));
+  presentationSignature =
+      fnvMix64(presentationSignature, doubleBits(stableViewportShift.y));
   presentationSignature = fnvMix64(presentationSignature, width);
   presentationSignature = fnvMix64(presentationSignature, height);
   presentationSignature =
@@ -6454,12 +7578,15 @@ void Maps::renderLiveForeground() {
   // the pivot, and the viewport anchor is the target. Route head, route line,
   // arrow, and translated/rotated map therefore share one PresentedPose.
   RoutePresentationTransform presentation;
-  presentation.inputPivotX = projectedPivot.x;
-  presentation.inputPivotY = projectedPivot.y;
+  const bool translated = stableViewportShift.x != 0 || stableViewportShift.y != 0;
+  presentation.inputPivotX = translated ? visibleProjection.anchorX() : projectedPivot.x;
+  presentation.inputPivotY = translated ? visibleProjection.anchorY() : projectedPivot.y;
   presentation.outputPivotX =
-      visibleProjection.anchorX() - visibleRenderResult.overscanPixels;
+      visibleProjection.anchorX() - visibleRenderResult.overscanPixels +
+      stableViewportShift.x;
   presentation.outputPivotY =
-      visibleProjection.anchorY() - visibleRenderResult.overscanPixels;
+      visibleProjection.anchorY() - visibleRenderResult.overscanPixels +
+      stableViewportShift.y;
   presentation.rotationRad = rotationDelta;
   if (viewOwnsPlacement && mapTile != nullptr) {
     // Where the placement puts the frame's pivot, in this canvas's pixels.
@@ -6485,8 +7612,18 @@ void Maps::renderLiveForeground() {
     RouteReferenceTrack::drawSnapshot(routeReferenceTrack.snapshot(), surface,
                                       visibleProjection, routeLineWidth,
                                       &presentation);
+  map_building_coverage::RouteOcclusion occlusion;
+  if (visibleRenderResult.buildingCoverage) {
+    occlusion = {visibleRenderResult.buildingCoverage->view(),
+                 visibleRenderResult.overscanPixels,
+                 static_cast<int>(stableViewportShift.x),
+                 static_cast<int>(stableViewportShift.y)};
+  }
   RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
-                             &presented, &presentation);
+                             &presented, &presentation,
+                             !board::display::monochrome &&
+                                 renderer_tuning::isDesignReplay(visibleRenderResult.tuningProfile),
+                             occlusion);
 
   lv_obj_clear_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
   lv_obj_invalidate(canvasForeground);
@@ -6651,6 +7788,34 @@ renderer_diagnostics::CameraSample Maps::captureCameraMetadata() const {
   return sample;
 }
 
+#if DEVICE_REMOTE_DEBUG
+void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
+  const auto &frame = visibleRenderResult;
+  if (!publishedMapFrame || !isMainScreen ||
+      (!isMapScreenActive() && !isMapGuidanceScreenActive()) ||
+      frame.detail == RenderDetail::Full ||
+      frame.version.sequence == lastColdMapPanelSequence_)
+    return;
+  lastColdMapPanelSequence_ = frame.version.sequence;
+  const bool preview = frame.detail == RenderDetail::TryStreetPreview ||
+                       frame.detail == RenderDetail::TryExitPreview;
+  Serial.printf("%s window=%lu frame=%lu stage=%s zoom=%u t=%lu req=%lu "
+                "blockMs=%lu drawMs=%lu segments=%lu buildings=%lu maskBytes=%u "
+                "cxDm=%ld cyDm=%ld bearingTenths=%ld\n",
+                isExitPreviewPair(frame.detail) ? "CAMEXIT" : "COLDMAP",
+                (unsigned long)frame.version.diagnosticsWindowId,
+                (unsigned long)frame.version.sequence,
+                preview ? "preview" : "full",
+                (unsigned)frame.viewport.zoom, (unsigned long)nowMs,
+                (unsigned long)frame.requestedAtMs, (unsigned long)frame.blocksMs,
+                (unsigned long)frame.drawMs, (unsigned long)frame.previewSegments,
+                (unsigned long)frame.raster.extrudedBuildings,
+                frame.buildingCoverage ? (unsigned)frame.buildingCoverage->byteSize() : 0U,
+                std::lround(frame.center.x * 10), std::lround(frame.center.y * 10),
+                std::lround(frame.rotationRad * 1800 / map_presentation::kPi));
+}
+#endif
+
 bool Maps::serviceRenderPipeline(uint32_t nowMs) {
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr)
@@ -6768,8 +7933,10 @@ Maps::CameraState Maps::captureCameraState() const {
     const auto projected = projectVisibleRider(rider);
     state.riderProjected = projected.valid;
     if (projected.valid) {
-      const double x = projected.x - visibleRenderResult.overscanPixels;
-      const double y = projected.y - visibleRenderResult.overscanPixels;
+      const double x = projected.x - visibleRenderResult.overscanPixels +
+                       stableViewportShift.x;
+      const double y = projected.y - visibleRenderResult.overscanPixels +
+                       stableViewportShift.y;
       const double anchorX = visibleProjection.anchorX() -
                              visibleRenderResult.overscanPixels;
       const double anchorY = visibleProjection.anchorY() -
@@ -7172,6 +8339,9 @@ void Maps::finalizeVectorMapFolderSwitchOnUi() {
   invalidateRollingRasterWindow();
   publishedMapFound = false;
   publishedMapFrame = false;
+  visibleRenderResult.buildingCoverage.reset();
+  visibleRenderResult.bakedRoute.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(0);
   mapAvailabilityKnown = false;
   mapAvailabilityTransitionPending = false;
   isPosMoved = true;
@@ -7275,7 +8445,39 @@ Maps::probeVectorMapFolderOnStorageOwner(const std::string &folder,
   return result;
 }
 
-bool Maps::requestStorageControl(void (*work)(void *), void *context) {
+bool Maps::firstMapRenderPendingLocked() const {
+  return latestRenderRequestValid &&
+      latestRenderRequest.detail != RenderDetail::Full &&
+      (latestRenderRequest.version.sequence > lastTakenRenderSequence ||
+       renderJobs.state() != map_render_job::State::Idle);
+}
+
+bool Maps::firstMapRenderPending() const {
+  if (renderStateMutex == nullptr)
+    return false;
+  if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
+    return false;
+  const bool pending = firstMapRenderPendingLocked();
+  xSemaphoreGive(renderStateMutex);
+  return pending;
+}
+
+bool Maps::shouldYieldLibraryScan() const {
+  if (renderStateMutex == nullptr ||
+      xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
+    return false;
+  // A short slice between regular renders gives the library forward progress
+  // even on a ride with continuous GPS. The first map needs priority at once.
+  const bool yield = panel_video::useFollowCamera() || firstMapRenderPendingLocked() ||
+      (latestRenderRequestValid &&
+       latestRenderRequest.version.sequence > lastTakenRenderSequence &&
+       millis() - storageControlStartedAtMs_ >= 35U);
+  xSemaphoreGive(renderStateMutex);
+  return yield;
+}
+
+bool Maps::requestStorageControl(void (*work)(void *), void *context,
+                                 bool deferrable) {
   if (shutdownAdmissionClosed_.load(std::memory_order_acquire)) return false;
   // Queued map operations read and write map storage; refuse them up front.
   if (!mapFilesAvailable()) return false;
@@ -7285,24 +8487,30 @@ bool Maps::requestStorageControl(void (*work)(void *), void *context) {
     return false;
   if (xSemaphoreTake(renderStateMutex, 0) != pdTRUE)
     return false;
-  if (pendingStorageControl_ != nullptr) {
+  if (pendingStorageControl_ != nullptr ||
+      (deferrable && firstMapRenderPendingLocked())) {
     xSemaphoreGive(renderStateMutex);
     return false;
   }
   pendingStorageControl_ = work;
   pendingStorageControlContext_ = context;
-  gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
-  renderJobs.requestCancellation();
-  latestRenderRequestValid = false;
-  if (renderJobs.state() == map_render_job::State::Ready) {
+  pendingStorageControlDeferrable_ = deferrable;
+  // A library refresh may resume after a first view without invalidating the
+  // scene. Commands that can change the selected root keep their priority.
+  if (!deferrable) {
+    gMapRenderCancellationGeneration.fetch_add(1, std::memory_order_acq_rel);
+    renderJobs.requestCancellation();
+    latestRenderRequestValid = false;
+    if (renderJobs.state() == map_render_job::State::Ready) {
 #if FIRMWARE_DIAGNOSTICS
-    renderer_diagnostics::noteJobForWindow(
-        renderJobs.ready().diagnosticsWindowId,
-        renderer_diagnostics::JobEvent::Stale);
+      renderer_diagnostics::noteJobForWindow(
+          renderJobs.ready().diagnosticsWindowId,
+          renderer_diagnostics::JobEvent::Stale);
 #endif
-    renderJobs.rejectReadyAsStale();
+      renderJobs.rejectReadyAsStale();
+    }
+    discardReadyRenderResult();
   }
-  readyRenderResultValid = false;
   const TaskHandle_t worker = renderWorkerTaskHandle;
   xSemaphoreGive(renderStateMutex);
   xTaskNotifyGive(worker);
@@ -7462,10 +8670,18 @@ void Maps::pauseNearbySearchOnStorageOwner() {
 bool Maps::processPendingStorageControl() {
   if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
     return false;
+  if (pendingStorageControlDeferrable_ &&
+      (firstMapRenderPendingLocked() || panel_video::useFollowCamera())) {
+    xSemaphoreGive(renderStateMutex);
+    return false;
+  }
   auto work = pendingStorageControl_;
   void *context = pendingStorageControlContext_;
+  const bool deferrable = pendingStorageControlDeferrable_;
   pendingStorageControl_ = nullptr;
   pendingStorageControlContext_ = nullptr;
+  pendingStorageControlDeferrable_ = false;
+  storageControlStartedAtMs_ = millis();
   xSemaphoreGive(renderStateMutex);
   if (work == nullptr)
     return false;
@@ -7476,11 +8692,21 @@ bool Maps::processPendingStorageControl() {
   runtime_watchdog_diagnostics::notePhase(
       runtime_watchdog_diagnostics::Role::MapRender,
       runtime_watchdog_diagnostics::Phase::MapActivation, 0);
+#if DEVICE_REMOTE_DEBUG
+  const auto startedAt = millis();
+  Serial.printf("COLDSTORAGE begin t=%lu\n", (unsigned long)startedAt);
+#endif
   work(context); // Command owns its completion mailbox and failure handling.
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("COLDSTORAGE end t=%lu elapsedMs=%lu\n",
+                (unsigned long)millis(), (unsigned long)(millis() - startedAt));
+#endif
   runtime_watchdog_diagnostics::notePhase(
       runtime_watchdog_diagnostics::Role::MapRender,
       runtime_watchdog_diagnostics::Phase::Waiting, 0);
-  return true;
+  // After a background slice, allow the queued camera render to run before
+  // checking for another storage slice. Foreground commands keep precedence.
+  return !deferrable;
 }
 
 bool Maps::requestVectorMapFolderActivation(const std::string &folder) try {
@@ -7516,7 +8742,7 @@ bool Maps::requestVectorMapFolderActivation(const std::string &folder) try {
         renderer_diagnostics::JobEvent::Stale);
 #endif
     renderJobs.rejectReadyAsStale();
-    readyRenderResultValid = false;
+    discardReadyRenderResult();
   }
   const TaskHandle_t worker = renderWorkerTaskHandle;
   xSemaphoreGive(renderStateMutex);
@@ -7670,7 +8896,7 @@ void Maps::deleteMapScrSprites() {
     gMapRenderLatestSequence.store(invalidated.sequence,
                                    std::memory_order_release);
     latestRenderRequestValid = false;
-    readyRenderResultValid = false;
+    discardReadyRenderResult();
     xSemaphoreGive(renderStateMutex);
   } else {
     // The worker also checks this atomic token between bounded work units. If
@@ -7682,6 +8908,9 @@ void Maps::deleteMapScrSprites() {
 
   hasVisibleProjection = false;
   publishedMapFrame = false;
+  visibleRenderResult.buildingCoverage.reset();
+  visibleRenderResult.bakedRoute.reset();
+  renderer_diagnostics::noteVisibleRouteMaskBytes(0);
   cameraLag = {};
   cameraEvidence = {};
   lastCameraRequestMs = 0;
@@ -9390,7 +10619,8 @@ void Maps::updateSocialOverlay() {
       // heights and hides position overlays, so friends there are edge badges.
       const auto *terrain=visibleRenderResult.navigationTerrain.get();
       const auto placement=social_riders::placeRider(visibleProjection,world,
-          w/2-ox+visibleRenderResult.overscanPixels,h/2-oy+visibleRenderResult.overscanPixels,
+          w/2-ox+visibleRenderResult.overscanPixels-stableViewportShift.x,
+          h/2-oy+visibleRenderResult.overscanPixels-stableViewportShift.y,
           terrain!=nullptr || isMapGuidanceScreenActive(),
           [terrain](map_transform::WorldPoint at,map_projection::ProjectedPoint point)
               -> std::optional<map_projection::ProjectedPoint> {
@@ -9399,7 +10629,8 @@ void Maps::updateSocialOverlay() {
                            : std::optional<map_projection::ProjectedPoint>(point);
           });
       const auto &p=placement.point;
-      x=ox+p.x-visibleRenderResult.overscanPixels;y=oy+p.y-visibleRenderResult.overscanPixels;
+      x=ox+p.x-visibleRenderResult.overscanPixels+stableViewportShift.x;
+      y=oy+p.y-visibleRenderResult.overscanPixels+stableViewportShift.y;
       fits=p.valid && placement.onMap &&
           social_riders::fits(x,y,w,h,round,badge.halfWidth(),badge.halfHeight());
       if(!p.valid)continue;
@@ -9426,6 +10657,15 @@ void Maps::updateSocialOverlay() {
   if(!mapAvailable && count) social_riders::showFallbackOrientation(mapTile,courseUp);
   social_riders::endFrame();
 }
+
+#if DEVICE_REMOTE_DEBUG
+bool Maps::positionMarkerArea(lv_area_t &area) const {
+  if (!canvasArrow || !lv_obj_is_visible(canvasArrow))
+    return false;
+  lv_obj_get_coords(canvasArrow, &area);
+  return true;
+}
+#endif
 
 void Maps::updatePositionOverlay() {
   updateSocialOverlay();
@@ -9482,8 +10722,10 @@ void Maps::updatePositionOverlay() {
         lv_obj_clear_flag(canvasArrow, LV_OBJ_FLAG_HIDDEN);
         return;
       }
-      const double x = projected.x - visibleRenderResult.overscanPixels;
-      const double y = projected.y - visibleRenderResult.overscanPixels;
+      const double x = projected.x - visibleRenderResult.overscanPixels +
+                       stableViewportShift.x;
+      const double y = projected.y - visibleRenderResult.overscanPixels +
+                       stableViewportShift.y;
       if (!projected.valid || x < 0 || y < 0 ||
           x >= visibleRenderResult.viewportWidth || y >= visibleRenderResult.viewportHeight) {
         lv_obj_add_flag(canvasArrow, LV_OBJ_FLAG_HIDDEN);
@@ -9652,6 +10894,12 @@ bool Maps::generateVectorMap(uint8_t requestedZoom) {
 
 bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
                                      bool guidanceScreenActive) {
+  // An occlusion mask belongs to a visible map. Wait for the map screen
+  // before rendering a profile that would retain a new mask in PSRAM.
+  if (!board::display::monochrome &&
+      renderer_tuning::isDesignReplay(rendererTuningProfile_)) {
+    return false;
+  }
   (void)recoverRenderWorkerIfNeeded();
   if (canvasMap == nullptr || canvasMapTemp == nullptr ||
       renderWorkerTaskHandle == nullptr) {

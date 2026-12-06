@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -293,8 +294,25 @@ public:
       const ActiveMapSelection &selection,
       MapPresentationRevision &revision) const;
   InstallStatus readActiveMapId(std::string &mapId) const;
-  InstallStatus readInstalledMap(const std::string &sessionId, InstalledMap &map, bool requirePayload = true) const;
-  InstallStatus readMapLibrary(std::vector<InstalledMap> &maps) const;
+  // Inventory readers can yield before checking the next file and discard
+  // their partial snapshot. Selection always uses the complete validation.
+  using InventoryYield = bool (*)();
+  struct LibraryScan {
+    // No directory descriptor or mutable map-root reference survives a slice.
+    bool enumerated = false;
+    std::vector<std::string> sessions;
+    size_t nextSession = 0;
+    std::vector<InstalledMap> maps;
+    std::optional<InstalledMap> candidate;
+    MapManifest manifest;
+    size_t nextFile = 0;
+  };
+  InstallStatus resumeMapLibrary(LibraryScan &scan, InventoryYield shouldYield) const;
+  InstallStatus readInstalledMap(const std::string &sessionId, InstalledMap &map,
+                                bool requirePayload = true,
+                                InventoryYield shouldYield = nullptr) const;
+  InstallStatus readMapLibrary(std::vector<InstalledMap> &maps,
+                              InventoryYield shouldYield = nullptr) const;
   bool mapRootHasBlock(const std::string &root, int32_t latitudeE7, int32_t longitudeE7) const;
   bool installedMapCovers(const InstalledMap &map, int32_t latitudeE7, int32_t longitudeE7) const;
   InstallStatus selectInstalledMap(const std::string &sessionId,
@@ -325,7 +343,8 @@ public:
   InstallStatus discardAllUnselectedStreamMaps() const;
   bool pruneStagingSessions(const std::string &keepSessionId) const;
   bool pruneObsoleteInstalledMaps(
-      const std::string &keepInstallingSessionId = "") const;
+      const std::string &keepInstallingSessionId = "",
+      InventoryYield shouldYield = nullptr) const;
   bool markPendingArchiveActivation(const std::string &sessionId) const;
   bool readPendingArchiveActivation(std::string &sessionId) const;
   bool clearPendingArchiveActivation() const;
@@ -406,6 +425,10 @@ private:
   std::string manifestReceipt(const MapManifest &manifest) const;
   InstallStatus readInstalledManifest(const std::string &root,
                                       MapManifest &manifest) const;
+  InstallStatus readInstalledMapMetadata(const std::string &sessionId,
+                                         InstalledMap &map, MapManifest &manifest) const;
+  bool finishInstalledMapAvailability(InstalledMap &map, const MapManifest &manifest,
+                                      size_t &nextFile, InventoryYield shouldYield) const;
   bool installedMapReceiptMatches(const std::string &root,
                                   const MapManifest &manifest) const;
   bool installedMapContentsMatch(const std::string &root,

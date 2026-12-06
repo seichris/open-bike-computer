@@ -171,6 +171,30 @@ static void checkSharedBlock(const std::vector<uint8_t> &bytes,
   map_poi_block::Block pois;
   map_contour_block::Block contours;
   assert(map_building_block::decode(*block, buildings) && buildings.stats.records == 1);
+  map_building_block::PackedBlock packedBuildings;
+  assert(packedBuildings.index(*block, nullptr) && packedBuildings.size() == 1);
+  const auto packed = packedBuildings[0];
+  const auto &decoded = buildings.buildings[0];
+  assert(packed.flags == decoded.flags && packed.heightDm == decoded.heightDm);
+  assert(packed.minimumHeightDm == decoded.minimumHeightDm);
+  assert(packed.minX == decoded.minX && packed.minY == decoded.minY);
+  assert(packed.maxX == decoded.maxX && packed.maxY == decoded.maxY);
+  assert(packed.rings.size() == decoded.rings.size());
+  size_t ringIndex = 0;
+  for (const auto ring : packed.rings) {
+    const auto &other = decoded.rings[ringIndex++];
+    assert(ring.hole == other.hole && ring.points.size() == other.points.size());
+    for (size_t i = 0; i < ring.points.size(); ++i) {
+      assert(ring.points[i].x == other.points[i].x);
+      assert(ring.points[i].y == other.points[i].y);
+      assert(ring.walls[i] == (other.walls[i] != 0));
+    }
+  }
+  assert(packedBuildings.stats.points == buildings.stats.points);
+  assert(packedBuildings.stats.provenance == buildings.stats.provenance);
+  assert(!packedBuildings.index(*block, [] { return true; }));
+  assert(packedBuildings.size() == 0 && packedBuildings.stats.records == 0);
+  assert(packedBuildings.index(*older, nullptr) && packedBuildings.size() == 0);
   assert(map_building_block::decode(*older, buildings) && buildings.buildings.empty());
   assert(map_contour_block::decode(*block, contours) && contours.records.size() == 2);
   assert(contours.points.size() == 5);
@@ -456,10 +480,15 @@ int main() {
   assert(!gridBudget.feed(gridHeavy.data(), gridHeavy.size()));
 
   for (const auto &fixture : golden) {
-    map_block_format::StreamValidator binaryStream("tile.fmb");
-    for (const uint8_t byte : fixture.second)
-      assert(binaryStream.feed(&byte, 1));
-    assert(binaryStream.finish());
+    const auto &bytes = fixture.second;
+    for (size_t chunkSize : {1U, 17U, 257U, 1024U}) {
+      map_block_format::StreamValidator binaryStream("tile.fmb");
+      for (size_t offset = 0; offset < bytes.size(); offset += chunkSize) {
+        assert(binaryStream.feed(bytes.data() + offset,
+                                 std::min(chunkSize, bytes.size() - offset)));
+      }
+      assert(binaryStream.finish());
+    }
   }
 
   const std::string legacyAscii =
