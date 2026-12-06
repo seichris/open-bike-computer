@@ -226,7 +226,17 @@ unsigned drawWindows(map_surface::Rgb565Surface surface, const Points &quad,
     const int top = centerY - (h - 1) / 2;
     if (left < 0 || top < 0 || left + w > surface.width || top + h > surface.height)
       return false;
-    // Check the entire mark before writing so windows stay on the facade.
+    // Projected walls have vertical sides. Check both ends of the mark
+    // against the sloped wall edges before checking the painted pixels.
+    const auto insideWallAtX = [&](int x) {
+      const int64_t fromA = b.x > a.x ? int64_t(x) - a.x : int64_t(a.x) - x;
+      const int64_t fromB = width - fromA;
+      return fromA >= 0 && fromB >= 0 &&
+             int64_t(top) * width >= fromB * d.y + fromA * c.y &&
+             int64_t(top + h - 1) * width <= fromB * a.y + fromA * b.y;
+    };
+    if (!insideWallAtX(left) || !insideWallAtX(left + w - 1))
+      return false;
     for (int y = top; y < top + h; ++y) {
       const auto *pixels = surface.row(y) + left;
       if (std::any_of(pixels, pixels + w, [wallColor](uint16_t pixel) {
@@ -245,7 +255,8 @@ unsigned drawWindows(map_surface::Rgb565Surface surface, const Points &quad,
       const float u = (column + 0.5f) / columns;
       const int x = std::lround((a.x + (b.x-a.x)*u)*(1-v) + (d.x + (c.x-d.x)*u)*v);
       const int y = std::lround((a.y + (b.y-a.y)*u)*(1-v) + (d.y + (c.y-d.y)*u)*v);
-      if (drawMark(x, y, markWidth, markHeight) ||
+      if (drawMark(x, y, markWidth + 2, markHeight + 2) ||
+          drawMark(x, y, markWidth, markHeight) ||
           ((markWidth > 2 || markHeight > 2) && drawMark(x, y, 2, 2)))
         ++marks;
     }

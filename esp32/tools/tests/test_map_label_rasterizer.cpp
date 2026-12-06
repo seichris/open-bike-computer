@@ -108,6 +108,37 @@ void checkTightStreetBounds() {
   }
 }
 
+void checkLargerFacadeWindows() {
+  constexpr int width = 40;
+  constexpr int height = 32;
+  constexpr uint16_t wallColor = 0xB596;
+  std::array<uint16_t, width * height> pixels;
+  pixels.fill(wallColor);
+  const map_surface::Rgb565Surface surface{pixels.data(), width, height, width};
+  struct Point { int x, y; };
+  std::array<Point, 4> wall{{{8, 24}, {32, 24}, {32, 8}, {8, 8}}};
+  const uint16_t shade = map_label_rasterizer::blendRgb565(wallColor, 0, 3);
+
+  assert(map_design_replay::drawWindows(surface, wall, wallColor) == 3);
+  assert(std::count(pixels.begin(), pixels.end(), shade) == 3 * 5 * 6);
+
+  // An adjacent face can have exactly the same color. Its pixels still
+  // cannot receive a window from this sloped face, in either winding.
+  wall = {{{8, 24}, {32, 16}, {32, 8}, {8, 16}}};
+  for (int winding = 0; winding < 2; ++winding) {
+    pixels.fill(wallColor);
+    assert(map_design_replay::drawWindows(surface, wall, wallColor) == 3);
+    for (int y = 0; y < height; ++y) {
+      for (int x = 0; x < width; ++x) {
+        if (surface.row(y)[x] == shade)
+          assert(x >= 8 && x <= 32 && 56 <= 3 * y + x && 3 * y + x <= 80);
+      }
+    }
+    std::swap(wall[0], wall[1]);
+    std::swap(wall[2], wall[3]);
+  }
+}
+
 void checkRouteOcclusion() {
   constexpr int width = 32;
   constexpr int height = 24;
@@ -131,6 +162,7 @@ void checkRouteOcclusion() {
 int main() {
   checkClippedStrokes();
   checkTightStreetBounds();
+  checkLargerFacadeWindows();
   checkRouteOcclusion();
   using namespace map_label_rasterizer;
   assert(blendRgb565(0x0000, 0xffff, 0) == 0x0000);
