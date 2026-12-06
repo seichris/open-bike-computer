@@ -631,6 +631,8 @@ private:
   void updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible);
   void updatePresentedFrameTransform(uint32_t nowMs);
   void beginGuidanceFrameHandoff(const RenderResult &next, uint32_t nowMs);
+  bool presentReprojectedGuidance(map_transform::WorldPoint rider, uint32_t nowMs);
+  void endGuidanceReprojection();
   void renderLiveForeground();
   void restoreBakedRoute();
   map_projection::ProjectedPoint projectVisibleRider(
@@ -749,6 +751,7 @@ private:
   map_handoff::Transition guidanceHandoff_{};
   map_handoff::Adjustment shownHandoff_{};
   map_presentation::ScreenPoint handoffPivot_{};
+  std::optional<map_projection::Projection> reprojectedGuidance_{};
   RenderResult visibleRenderResult{};
   map_camera::Lag cameraLag;
   uint32_t lastCameraRequestMs = 0;

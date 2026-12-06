@@ -172,6 +172,14 @@ public:
 
   const Config &config() const { return config_; }
 
+  // Shift only the camera center, retaining the cached bearing and optics.
+  Projection recentered(map_transform::WorldPoint center) const {
+    Projection moved = *this;
+    moved.config_.worldOrigin = center;
+    moved.config_.rasterCellOffset = {};
+    return moved;
+  }
+
   // Rebase a centered crop without rebuilding the optics or near plane.
   // The same world point moves by the crop inset in raster coordinates.
   Projection insetRaster(uint16_t pixels) const {

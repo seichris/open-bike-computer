@@ -1,8 +1,46 @@
 #include "../../lib/maps/src/mapPresentation.hpp"
 #include "../../lib/maps/src/mapHandoff.hpp"
+#include "../../lib/maps/src/mapCachedReprojection.hpp"
 
 #include <cassert>
 #include <cmath>
+
+static void checkCachedReprojection() {
+  using namespace map_projection;
+  Config config{};
+  config.mode = Mode::BirdsEye;
+  config.viewportWidth = config.viewportHeight = 48;
+  config.anchorX = 24;
+  config.anchorY = 27;
+  config.zoom = 2;
+  config.rotationRad = -0.63;
+  const Projection source(config);
+  const GroundPoint motion{2, 4};
+  const Projection current =
+      source.recentered(source.worldForGround(motion)).insetRaster(8);
+  const auto rider = current.projectWorld(current.config().worldOrigin);
+  assert(rider.x == 16 && rider.y == 19);
+  uint16_t raster[48 * 48];
+  uint16_t output[32 * 32];
+  for (int i = 0; i < 48 * 48; ++i)
+    raster[i] = uint16_t(i);
+  assert(map_cached_reprojection::draw(source, current, raster, 48, output, 32, 1));
+  // Probe across multiple depths, including the capped near field.
+  for (int y : {2, 18, 29}) {
+    const auto row = map_cached_reprojection::sourceRow(source, current, motion, y);
+    for (int x : {3, 16, 25}) {
+      const auto world = current.worldForGround(current.groundForScreen(x, y));
+      const auto old = source.projectWorld(world);
+      assert(row.valid && old.valid);
+      assert(std::abs(old.y - row.y) < 1e-8);
+      assert(std::abs(old.x - (row.left + (row.right - row.left) * x / 31)) < 1e-8);
+      assert(output[y * 32 + x] == raster[std::lround(old.y) * 48 + std::lround(old.x)]);
+    }
+  }
+  const auto uncovered =
+      source.recentered(source.worldForGround({24, 4})).insetRaster(8);
+  assert(!map_cached_reprojection::draw(source, uncovered, raster, 48, output, 32, 1));
+}
 
 static void checkFrameHandoff() {
   using namespace map_projection;
@@ -47,6 +85,7 @@ static void checkFrameHandoff() {
 }
 
 int main() {
+  checkCachedReprojection();
   checkFrameHandoff();
   using namespace map_presentation;
 

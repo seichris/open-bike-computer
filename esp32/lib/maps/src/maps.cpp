@@ -18,6 +18,7 @@
 #include "mapBuildingRenderer.hpp"
 #include "mapBuildingAdmission.hpp"
 #include "mapBuildingWorkspace.hpp"
+#include "mapCachedReprojection.hpp"
 #include "mapSurface.hpp"
 #include "mapTerrainSurface.hpp"
 #include "mapTerrainLines.hpp"
@@ -7061,6 +7062,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 
   const uint32_t swapStartedUs = micros();
   beginGuidanceFrameHandoff(result, nowMs);
+  reprojectedGuidance_.reset();
   lv_canvas_set_buffer(canvasMap, bufMapScreen, result.renderWidth,
                        result.renderHeight, LV_COLOR_FORMAT_RGB565);
   lv_canvas_set_buffer(canvasMapTemp, bufMapTemp, result.renderWidth,
@@ -7199,25 +7201,96 @@ void Maps::beginGuidanceFrameHandoff(const RenderResult &next, uint32_t nowMs) {
   const double courseDelta = map_presentation::signedHeadingDelta(
       old.rotationRad * 180.0 / map_presentation::kPi,
       next.rotationRad * 180.0 / map_presentation::kPi);
-  if (std::abs(courseDelta) > kCourseLimit)
+  if (std::abs(courseDelta) > kCourseLimit || std::abs(courseDelta) < 0.35)
     return;
   auto adjustment = map_handoff::registerFrame(
       old.projection, next.projection,
       {presentedPose.position.x, presentedPose.position.y});
-  // After a route update, ease only the heading. The incoming raster already
-  // contains the current route, so this never fades in the previous route.
-  if (old.version.routeRevision != next.version.routeRevision)
-    adjustment.scale = 1.0;
-  const int scale = std::lround(adjustment.scale * LV_SCALE_NONE);
+  // Ground reprojection handles translation. Retain the short heading ease
+  // on small bearing changes so the view still follows the accepted turn.
+  adjustment.scale = 1.0;
   const int angle = mapAngleTenths(adjustment.angle);
-  if (scale == LV_SCALE_NONE && angle == 0)
+  if (angle == 0)
     return;
   guidanceHandoff_ = {adjustment, nowMs, 0};
 #if DEVICE_REMOTE_DEBUG
   Serial.printf("FOLLOWJOIN frame=%lu t=%lu scale=%d angle=%d\n",
                 (unsigned long)next.version.sequence, (unsigned long)nowMs,
-                scale, angle);
+                LV_SCALE_NONE, angle);
 #endif
+}
+
+bool Maps::presentReprojectedGuidance(map_transform::WorldPoint rider,
+                                     uint32_t nowMs) {
+  if (!panel_video::useFollowCamera() || guidanceHandoff_.active(nowMs) ||
+      !visibleRenderResult.bakedRoute || visibleRenderResult.navigationTerrain ||
+      !visibleProjection.isBirdsEye() || visibleProjection.isHorizontal() ||
+      visibleRenderResult.cameraTurn || isExitPreviewPair(visibleRenderResult.detail) ||
+      visibleRenderResult.version.routeRevision != routeOverlay.revision() ||
+      visibleRenderResult.bakedRoute->width != currentMapStyleSettings().routeLineWidth ||
+      !isRouteOverlayVisible(mapRenderSettings) ||
+      (RouteReferenceTrack::ENABLED && routeReferenceTrack.hasTrack()))
+    return false;
+
+  const auto ground = visibleProjection.groundForWorld(rider);
+  constexpr double kMaxGroundShift = 48.0;
+  if (!std::isfinite(ground.lateral) || !std::isfinite(ground.forward) ||
+      std::abs(ground.lateral) > kMaxGroundShift ||
+      std::abs(ground.forward) > kMaxGroundShift)
+    return false;
+  const map_projection::GroundPoint snapped{std::round(ground.lateral),
+                                           std::round(ground.forward)};
+  if (snapped.lateral == 0.0 && snapped.forward == 0.0)
+    return false;
+  const auto center = visibleProjection.worldForGround(snapped);
+  if (reprojectedGuidance_ &&
+      reprojectedGuidance_->config().worldOrigin.x == center.x &&
+      reprojectedGuidance_->config().worldOrigin.y == center.y)
+    return true;
+
+  const auto current = visibleProjection.recentered(center).insetRaster(
+      visibleRenderResult.overscanPixels);
+  const auto width = current.config().viewportWidth;
+  const auto height = current.config().viewportHeight;
+  const size_t stride = lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
+  if (!canvasForeground || !bufMapForeground || stride * height > bufMapForegroundSize ||
+      width != visibleRenderResult.viewportWidth || height != visibleRenderResult.viewportHeight)
+    return false;
+
+  // The UI owns the foreground storage. A valid baked route has no live
+  // foreground, so the warp can borrow it while the worker owns the back map.
+  lv_obj_add_flag(canvasForeground, LV_OBJ_FLAG_HIDDEN);
+  [[maybe_unused]] const uint32_t started = micros();
+  if (!map_cached_reprojection::draw(
+          visibleProjection, current, static_cast<const uint16_t *>(bufMapScreen),
+          visibleRenderResult.renderStridePixels, static_cast<uint16_t *>(bufMapForeground),
+          stride / sizeof(uint16_t), MAP_RENDER_SAFETY_PIXELS))
+    return false;
+
+  if (!reprojectedGuidance_) {
+    lv_canvas_set_buffer(canvasMap, bufMapForeground, width, height, LV_COLOR_FORMAT_RGB565);
+    lv_obj_center(canvasMap);
+    lv_img_set_angle(canvasMap, 0);
+    lv_image_set_scale(canvasMap, LV_SCALE_NONE);
+    lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
+  }
+  reprojectedGuidance_ = current;
+  lv_obj_invalidate(canvasMap);
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("FOLLOWWARP frame=%lu t=%lu us=%lu dx=%d dy=%d\n",
+                (unsigned long)visibleRenderResult.version.sequence,
+                (unsigned long)nowMs, (unsigned long)(micros() - started),
+                int(snapped.lateral), int(snapped.forward));
+#endif
+  return true;
+}
+
+void Maps::endGuidanceReprojection() {
+  if (!reprojectedGuidance_)
+    return;
+  reprojectedGuidance_.reset();
+  lv_canvas_set_buffer(canvasMap, bufMapScreen, visibleRenderResult.renderWidth,
+                       visibleRenderResult.renderHeight, LV_COLOR_FORMAT_RGB565);
 }
 
 void Maps::updatePresentedFrameTransform(uint32_t nowMs) {
@@ -7245,6 +7318,9 @@ void Maps::updatePresentedFrameTransform(uint32_t nowMs) {
              double(map_transform::quantizePixel(visibleProjection.anchorY()) -
                     map_transform::quantizePixel(rider.y))},
             MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
+        if (presentReprojectedGuidance(
+                {presentedPose.position.x, presentedPose.position.y}, nowMs))
+          return;
         if (guidanceHandoff_.active(nowMs) && panel_video::useFollowCamera() &&
             visibleRenderResult.bakedRoute &&
             visibleRenderResult.version.routeRevision == routeOverlay.revision() &&
@@ -7273,6 +7349,7 @@ void Maps::updatePresentedFrameTransform(uint32_t nowMs) {
         }
       }
     }
+    endGuidanceReprojection();
     const int32_t x = static_cast<int32_t>(stableViewportShift.x);
     const int32_t y = static_cast<int32_t>(stableViewportShift.y);
     if (lv_obj_get_style_align(canvasMap, LV_PART_MAIN) != LV_ALIGN_CENTER ||
@@ -7518,6 +7595,11 @@ void Maps::restoreBakedRoute() {
     return;
   if (publishedMapFrame && bufMapScreen != nullptr && canvasMap != nullptr) {
     visibleRenderResult.bakedRoute->restore(static_cast<uint16_t *>(bufMapScreen));
+    if (reprojectedGuidance_) {
+      endGuidanceReprojection();
+      lv_obj_align(canvasMap, LV_ALIGN_CENTER, static_cast<int32_t>(stableViewportShift.x),
+                   static_cast<int32_t>(stableViewportShift.y));
+    }
     lv_obj_invalidate(canvasMap);
   }
   visibleRenderResult.bakedRoute.reset();
@@ -7945,6 +8027,8 @@ bool Maps::serviceRenderPipeline(uint32_t nowMs) {
   const bool settlementPending =
       dragPreviewController.settlementPending() ||
       pinchPresentation.settlementPending;
+  if (gestureActive || viewPresenter.engaged())
+    endGuidanceReprojection();
   // An active gesture owns the image pivot/position/scale and its marker. Keep
   // a ready worker frame hidden until release. During settlement, publication
   // is the event that ends ownership; until a replacement is ready, preserve
@@ -9003,6 +9087,7 @@ void Maps::deleteMapScrSprites() {
 
   hasVisibleProjection = false;
   publishedMapFrame = false;
+  reprojectedGuidance_.reset();
   visibleRenderResult.buildingCoverage.reset();
   visibleRenderResult.bakedRoute.reset();
   renderer_diagnostics::noteVisibleRouteMaskBytes(0);
@@ -10713,11 +10798,13 @@ void Maps::updateSocialOverlay() {
       // has no terrain data and the ground is flat). Map's 3D Terrain keeps no
       // heights and hides position overlays, so friends there are edge badges.
       const auto *terrain=visibleRenderResult.navigationTerrain.get();
+      const auto &projection=reprojectedGuidance_ ? *reprojectedGuidance_ : visibleProjection;
+      const int inset=reprojectedGuidance_ ? 0 : visibleRenderResult.overscanPixels;
+      const auto shift=reprojectedGuidance_ ? map_presentation::ScreenPoint{} : stableViewportShift;
       const auto sourceCenter=map_handoff::transformPoint(
-          {w/2-ox+visibleRenderResult.overscanPixels-stableViewportShift.x,
-           h/2-oy+visibleRenderResult.overscanPixels-stableViewportShift.y},
+          {w/2-ox+inset-shift.x, h/2-oy+inset-shift.y},
           handoffPivot_, {1.0/shownHandoff_.scale, -shownHandoff_.angle});
-      const auto placement=social_riders::placeRider(visibleProjection,world,
+      const auto placement=social_riders::placeRider(projection,world,
           sourceCenter.x, sourceCenter.y,
           terrain!=nullptr || isMapGuidanceScreenActive(),
           [terrain](map_transform::WorldPoint at,map_projection::ProjectedPoint point)
@@ -10729,8 +10816,8 @@ void Maps::updateSocialOverlay() {
       const auto &p=placement.point;
       const auto adjusted=map_handoff::transformPoint(
           {p.x, p.y}, handoffPivot_, shownHandoff_);
-      x=ox+adjusted.x-visibleRenderResult.overscanPixels+stableViewportShift.x;
-      y=oy+adjusted.y-visibleRenderResult.overscanPixels+stableViewportShift.y;
+      x=ox+adjusted.x-inset+shift.x;
+      y=oy+adjusted.y-inset+shift.y;
       fits=p.valid && placement.onMap &&
           social_riders::fits(x,y,w,h,round,badge.halfWidth(),badge.halfHeight());
       if(!p.valid)continue;
@@ -10822,10 +10909,12 @@ void Maps::updatePositionOverlay() {
         lv_obj_clear_flag(canvasArrow, LV_OBJ_FLAG_HIDDEN);
         return;
       }
-      const double x = projected.x - visibleRenderResult.overscanPixels +
-                       stableViewportShift.x;
-      const double y = projected.y - visibleRenderResult.overscanPixels +
-                       stableViewportShift.y;
+      const double x = (reprojectedGuidance_ ? visibleProjection.anchorX()
+                                             : projected.x + stableViewportShift.x) -
+                       visibleRenderResult.overscanPixels;
+      const double y = (reprojectedGuidance_ ? visibleProjection.anchorY()
+                                             : projected.y + stableViewportShift.y) -
+                       visibleRenderResult.overscanPixels;
       if (!projected.valid || x < 0 || y < 0 ||
           x >= visibleRenderResult.viewportWidth || y >= visibleRenderResult.viewportHeight) {
         lv_obj_add_flag(canvasArrow, LV_OBJ_FLAG_HIDDEN);
