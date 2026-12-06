@@ -28,7 +28,7 @@ inline uint8_t strokeAlpha(float distanceSquared, float outer,
 
 // Visit only the capsule's row spans. Keep the opaque interior and feather
 // the one-pixel perimeter without allocating an oversampled framebuffer.
-template <typename DrawPixel, typename FillOpaqueSpan = std::nullptr_t,
+template <bool tightenRoadBounds = false, typename DrawPixel, typename FillOpaqueSpan = std::nullptr_t,
           typename EdgeAlpha = std::nullptr_t>
 void stroke(int width, int height, float x0, float y0, float x1, float y1,
             float diameter, DrawPixel drawPixel,
@@ -83,13 +83,38 @@ void stroke(int width, int height, float x0, float y0, float x1, float y1,
       (lengthSquared >= 0.00000001f || (dx == 0.f && dy == 0.f));
   const float outerSquared = outer * outer;
   const float innerSquared = inner * inner;
+  float stripSlope = 0.f;
+  float stripHalfWidth = 0.f;
+  if constexpr (tightenRoadBounds) {
+    // A capsule is contained within a strip about its infinite centerline.
+    // Limit the slope and coordinate ranges so the padding comfortably
+    // exceeds float rounding in both the strip and capsule calculations.
+    const float horizontal = std::abs(dx);
+    if (bounded && dy > 0.f && horizontal >= dy * 0.25f && horizontal <= dy * 4.f) {
+      const float slope = dx * reciprocalDy;
+      const float halfWidth = (outer + 0.125f) * std::sqrt(lengthSquared) * reciprocalDy;
+      if (outer * (1.f + std::abs(slope)) - halfWidth >= 1.f) {
+        stripSlope = slope;
+        stripHalfWidth = halfWidth;
+      }
+    }
+  }
   for (int y = top; y <= bottom; ++y) {
     const float a = dy > 0.f ? std::max(0.f, (y - outer - y0) / dy) : 0.f;
     const float b = dy > 0.f ? std::min(1.f, (y + outer - y0) / dy) : 1.f;
     const float start = x0 + a * dx;
     const float end = x0 + b * dx;
-    const int left = std::max(0, static_cast<int>(std::ceil(std::min(start, end) - outer)));
-    const int right = std::min(width - 1, static_cast<int>(std::floor(std::max(start, end) + outer)));
+    float leftBound = std::min(start, end) - outer;
+    float rightBound = std::max(start, end) + outer;
+    if constexpr (tightenRoadBounds) {
+      if (stripHalfWidth > 0.f) {
+        const float centerX = x0 + (y - y0) * stripSlope;
+        leftBound = std::max(leftBound, centerX - stripHalfWidth);
+        rightBound = std::min(rightBound, centerX + stripHalfWidth);
+      }
+    }
+    const int left = std::max(0, static_cast<int>(std::ceil(leftBound)));
+    const int right = std::min(width - 1, static_cast<int>(std::floor(rightBound)));
     const auto drawRange = [&](int first, int last) {
       for (int x = first; x <= last; ++x) {
         const float nearest = std::clamp(((x - x0) * dx + (y - y0) * dy) * reciprocal, 0.f, 1.f);

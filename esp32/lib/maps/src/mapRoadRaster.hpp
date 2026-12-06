@@ -82,8 +82,8 @@ inline void drawStreet(map_surface::Rgb565Surface surface,
   const auto alpha = [&](float distanceSquared) {
     return thresholds.alpha(distanceSquared);
   };
-  map_design_replay::stroke(surface.width, surface.height, x0, y0, x1, y1,
-                            diameter, pixel, span, alpha);
+  map_design_replay::stroke<true>(surface.width, surface.height, x0, y0, x1, y1,
+                                  diameter, pixel, span, alpha);
 }
 
 } // namespace map_road_raster
