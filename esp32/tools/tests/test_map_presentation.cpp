@@ -40,6 +40,19 @@ static void checkCachedReprojection() {
   const auto uncovered =
       source.recentered(source.worldForGround({24, 4})).insetRaster(8);
   assert(!map_cached_reprojection::draw(source, uncovered, raster, 48, output, 32, 1));
+  for (int forward : {-4, 0, 4}) {
+    const GroundPoint offset{2, double(forward)};
+    const auto moved = source.recentered(source.worldForGround(offset)).insetRaster(8);
+    assert(map_cached_reprojection::draw(source, moved, raster, 48, output, 32, 1));
+    constexpr int unit = 1 << 16;
+    for (int y = 0; y < 32; ++y) {
+      const auto row = map_cached_reprojection::sourceRow(source, moved, offset, y);
+      const auto step = std::lround((row.right - row.left) * unit / 31);
+      const auto start = std::lround(row.left * unit) + unit / 2;
+      for (int x = 0; x < 32; ++x)
+        assert(output[y * 32 + x] == raster[std::lround(row.y) * 48 + (start + x * step) / unit]);
+    }
+  }
 }
 
 static void checkFrameHandoff() {

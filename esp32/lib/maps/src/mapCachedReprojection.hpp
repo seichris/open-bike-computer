@@ -2,6 +2,7 @@
 
 #include "map_projection.hpp"
 #include <cstddef>
+#include <cstring>
 
 namespace map_cached_reprojection {
 
@@ -50,8 +51,21 @@ inline bool draw(const map_projection::Projection &source,
     uint16_t *destination = output + y * outputStride;
     int32_t x = std::lround(row.left * unit) + unit / 2;
     const int32_t step = std::lround((row.right - row.left) * unit / (width - 1));
-    for (int i = 0; i < width; ++i, x += step)
-      destination[i] = input[x >> 16];
+    const int32_t drift = step - unit;
+    // The two cameras are close, so most adjacent samples are adjacent
+    // source pixels. Bulk-copy each run up to the next repeat or skip.
+    for (int remaining = width; remaining > 0;) {
+      const int32_t fraction = x & (unit - 1);
+      int32_t run = remaining;
+      if (drift > 0)
+        run = std::min(run, (unit - fraction - 1) / drift + 1);
+      else if (drift < 0)
+        run = std::min(run, fraction / -drift + 1);
+      std::memcpy(destination, input + (x >> 16), run * sizeof(uint16_t));
+      x += run * step;
+      destination += run;
+      remaining -= run;
+    }
   }
   return true;
 }

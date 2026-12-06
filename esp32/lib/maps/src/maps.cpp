@@ -7077,6 +7077,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   lv_image_set_scale(canvasMap, LV_SCALE_NONE);
   lv_obj_clear_flag(canvasMap, LV_OBJ_FLAG_HIDDEN);
   visibleRenderResult = result;
+  bakedGuidanceRouteRevision_ = result.version.routeRevision;
 #if DEVICE_REMOTE_DEBUG
   if (result.bakedRoute) {
     Serial.printf("FOLLOWBAKE frame=%lu t=%lu drawMs=%lu ink=%u\n",
@@ -7220,16 +7221,44 @@ void Maps::beginGuidanceFrameHandoff(const RenderResult &next, uint32_t nowMs) {
 #endif
 }
 
+void Maps::refreshBakedGuidanceRoute(map_transform::WorldPoint rider) {
+  const auto route = routeOverlay.snapshot();
+  if (route.revision == bakedGuidanceRouteRevision_)
+    return;
+  restoreBakedRoute();
+  // Record the attempt even if memory is tight. The live overlay can show
+  // this revision until a worker frame arrives, without retrying every tick.
+  bakedGuidanceRouteRevision_ = route.revision;
+  const uint8_t width = currentMapStyleSettings().routeLineWidth;
+  map_surface::Rgb565Surface surface{
+      static_cast<uint16_t *>(bufMapScreen), visibleRenderResult.renderWidth,
+      visibleRenderResult.renderHeight, visibleRenderResult.renderStridePixels};
+  [[maybe_unused]] const uint32_t started = micros();
+  visibleRenderResult.bakedRoute = RouteOverlay::bakeSnapshot(
+      route, surface, visibleProjection, width, rider,
+      {visibleRenderResult.buildingCoverage->view()});
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("FOLLOWREBAKE rev=%lu us=%lu baked=%u\n",
+                (unsigned long)route.revision, (unsigned long)(micros() - started),
+                unsigned(visibleRenderResult.bakedRoute != nullptr));
+#endif
+}
+
 bool Maps::presentReprojectedGuidance(map_transform::WorldPoint rider,
                                      uint32_t nowMs) {
   if (!panel_video::useFollowCamera() || guidanceHandoff_.active(nowMs) ||
-      !visibleRenderResult.bakedRoute || visibleRenderResult.navigationTerrain ||
+      !visibleRenderResult.buildingCoverage || visibleRenderResult.navigationTerrain ||
       !visibleProjection.isBirdsEye() || visibleProjection.isHorizontal() ||
       visibleRenderResult.cameraTurn || isExitPreviewPair(visibleRenderResult.detail) ||
-      visibleRenderResult.version.routeRevision != routeOverlay.revision() ||
-      visibleRenderResult.bakedRoute->width != currentMapStyleSettings().routeLineWidth ||
       !isRouteOverlayVisible(mapRenderSettings) ||
       (RouteReferenceTrack::ENABLED && routeReferenceTrack.hasTrack()))
+    return false;
+
+  if (bakedGuidanceRouteRevision_ != routeOverlay.revision())
+    refreshBakedGuidanceRoute(rider);
+  if (!visibleRenderResult.bakedRoute ||
+      bakedGuidanceRouteRevision_ != routeOverlay.revision() ||
+      visibleRenderResult.bakedRoute->width != currentMapStyleSettings().routeLineWidth)
     return false;
 
   const auto ground = visibleProjection.groundForWorld(rider);
@@ -7323,7 +7352,7 @@ void Maps::updatePresentedFrameTransform(uint32_t nowMs) {
           return;
         if (guidanceHandoff_.active(nowMs) && panel_video::useFollowCamera() &&
             visibleRenderResult.bakedRoute &&
-            visibleRenderResult.version.routeRevision == routeOverlay.revision() &&
+            bakedGuidanceRouteRevision_ == routeOverlay.revision() &&
             visibleRenderResult.bakedRoute->width ==
                 currentMapStyleSettings().routeLineWidth &&
             isRouteOverlayVisible(mapRenderSettings) &&
@@ -7618,7 +7647,7 @@ void Maps::renderLiveForeground() {
   const RouteSnapshot route = routeOverlay.snapshot();
   if (visibleRenderResult.bakedRoute) {
     if (panel_video::useFollowCamera() && route.hasRoute() &&
-        route.revision == visibleRenderResult.version.routeRevision &&
+        route.revision == bakedGuidanceRouteRevision_ &&
         visibleRenderResult.bakedRoute->width ==
             currentMapStyleSettings().routeLineWidth &&
         isRouteOverlayVisible(mapRenderSettings) &&
