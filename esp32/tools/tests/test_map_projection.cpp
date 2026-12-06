@@ -1,4 +1,5 @@
 #include "../../lib/maps/src/map_projection.hpp"
+#include "../../lib/maps/src/mapCamera.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -100,6 +101,40 @@ void assertPhysicalHeightProjection() {
       ground, 10.0, map_projection::mercatorScaleForLatitude(60.0));
   assert(equator.valid && latitude60.valid);
   assertNear(base.y - latitude60.y, 2.0 * (base.y - equator.y));
+}
+
+void assertRecoveryCropKeepsFullDetailProjection() {
+  constexpr uint16_t inset = 48;
+  for (const uint8_t zoom : {2, 3}) {
+    for (const uint16_t viewHeight : {466, 410}) {
+      const uint16_t gutter = map_presentation::minimumRoundViewportOverscan(
+          466, viewHeight, 16, 16);
+      const auto full = makeProjection(map_projection::Mode::BirdsEye,
+          466 + 2 * (gutter + inset), viewHeight + 2 * (gutter + inset),
+          zoom, -327.1 * kPi / 180.0);
+      const auto cropped = full.insetRaster(inset);
+      assert(map_camera::cropCovered(cropped.config().viewportWidth,
+          cropped.config().viewportHeight, 466, viewHeight, gutter, 16, true));
+      assertNear(cropped.nearPlaneForward(), full.nearPlaneForward());
+      assertNear(cropped.config().topEdgeScale, full.config().topEdgeScale);
+      for (const auto ground : {map_projection::GroundPoint{0, 0},
+                                map_projection::GroundPoint{-80, 200},
+                                map_projection::GroundPoint{90, -80}}) {
+        for (const double height : {0.0, 35.0}) {
+          const auto a = full.projectElevatedGround(ground, height);
+          const auto b = cropped.projectElevatedGround(ground, height);
+          assert(a.valid && b.valid);
+          assertNear(a.x, b.x + inset);
+          assertNear(a.y, b.y + inset);
+          assertNear(a.depthScale, b.depthScale);
+        }
+      }
+      const auto source = full.groundForScreen(250, 200);
+      const auto target = cropped.groundForScreen(250 - inset, 200 - inset);
+      assertNear(source.lateral, target.lateral);
+      assertNear(source.forward, target.forward);
+    }
+  }
 }
 
 void assertPerspectivePresets() {
@@ -392,6 +427,7 @@ int main() {
   assertFlatParity();
   assertPerspectiveBehavior();
   assertPhysicalHeightProjection();
+  assertRecoveryCropKeepsFullDetailProjection();
   assertPerspectivePresets();
   assertClippingAndInverseBounds();
   assertCappedInverseRoundTrip();

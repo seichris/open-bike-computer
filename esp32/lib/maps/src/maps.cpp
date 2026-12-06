@@ -5721,6 +5721,16 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
 
   const bool recoveringExit = exitRecoveryPending_ && guidanceScreenActive &&
                               rotationMode == ROT_COURSE_UP && presentedPose.headingValid;
+  if (recoveringExit && MAP_RENDER_ROUND_VIEWPORT &&
+      map_profile_protocol::STABLE_CAMERA_ENABLED &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0) {
+    constexpr uint16_t kRecoveryMinimumGutter = 16;
+    const uint16_t gutter = map_presentation::minimumRoundViewportOverscan(
+        request.viewportWidth, request.viewportHeight, MAP_RENDER_SAFETY_PIXELS,
+        kRecoveryMinimumGutter);
+    if (request.overscanPixels > gutter)
+      request.recoveryRasterInset = request.overscanPixels - gutter;
+  }
   request.rotationRad = 0.0;
   if (rotationMode == ROT_COURSE_UP) {
     if (cameraHeadingValid_ && !recoveringExit) {
@@ -6343,6 +6353,18 @@ void Maps::renderWorkerLoop() {
       result.viewport.bbox.max = Point32(
           static_cast<int32_t>(std::ceil(worldBounds.max.x)),
           static_cast<int32_t>(std::ceil(worldBounds.max.y)));
+      if (request.recoveryRasterInset != 0) {
+        // Keep the full camera's world bounds, near plane and selection
+        // budget. The recovered view only needs to paint the centered crop.
+        result.projection = result.projection.insetRaster(request.recoveryRasterInset);
+        result.overscanPixels -= request.recoveryRasterInset;
+        result.renderWidth = result.projection.config().viewportWidth;
+        result.renderHeight = result.projection.config().viewportHeight;
+        result.renderStridePixels =
+            lv_draw_buf_width_to_stride(result.renderWidth, LV_COLOR_FORMAT_RGB565) /
+            sizeof(uint16_t);
+        request.context.labelGutter = result.overscanPixels;
+      }
 
       bool completed = false;
       try {
@@ -6352,11 +6374,11 @@ void Maps::renderWorkerLoop() {
             runtime_watchdog_diagnostics::Role::MapRender,
             runtime_watchdog_diagnostics::Phase::MapBlockPlanning,
             request.version.sequence);
-        const size_t requiredBytes = request.renderStridePixels *
-                                     request.renderHeight * sizeof(uint16_t);
+        const size_t requiredBytes = result.renderStridePixels *
+                                     result.renderHeight * sizeof(uint16_t);
         if (bufMapTemp != nullptr && requiredBytes <= bufMapTempSize) {
           map_surface::Rgb565Surface target{static_cast<uint16_t *>(bufMapTemp),
-              request.renderWidth, request.renderHeight, request.renderStridePixels};
+              result.renderWidth, result.renderHeight, result.renderStridePixels};
           if (request.detail == RenderDetail::TryStreetPreview) {
             const uint32_t previewStart = millis();
             completed = drawStreetPreview(request, result, target);
@@ -6410,6 +6432,18 @@ void Maps::renderWorkerLoop() {
         ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: preserving prior frame");
       }
       result.durationMs = millis() - startMs;
+#if FIRMWARE_DIAGNOSTICS
+      if (completed && request.recoveryRasterInset != 0)
+        Serial.printf("CAMRECOVERY window=%lu frame=%lu full=%ux%u crop=%ux%u drawMs=%lu "
+                      "buildings=%lu maskBytes=%u\n",
+                      (unsigned long)request.version.diagnosticsWindowId,
+                      (unsigned long)request.version.sequence,
+                      (unsigned)request.renderWidth, (unsigned)request.renderHeight,
+                      (unsigned)result.renderWidth, (unsigned)result.renderHeight,
+                      (unsigned long)result.drawMs,
+                      (unsigned long)result.raster.extrudedBuildings,
+                      result.buildingCoverage ? (unsigned)result.buildingCoverage->byteSize() : 0U);
+#endif
 #if DEVICE_REMOTE_DEBUG
       if (startMs < 30000U || request.detail != RenderDetail::Full)
         Serial.printf("COLDWORK end frame=%lu stage=%u t=%lu blockMs=%lu drawMs=%lu ok=%u\n",
