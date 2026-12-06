@@ -25,12 +25,13 @@ namespace {
 constexpr uint16_t kWidth = 466;
 constexpr uint16_t kHeight = 466;
 constexpr size_t kFrameBytes = size_t(kWidth) * kHeight * sizeof(uint16_t);
-constexpr size_t kPacketCapacity = 192 * 1024;
+constexpr size_t kCompressedPacketCapacity = 192 * 1024;
 constexpr uint32_t kMaximumDurationMs = 50000;
 constexpr size_t kUsbChunkPayload = 2048;
 constexpr uint32_t kUsbFrameDeadlineMs = 12000;
 constexpr uint32_t kUsbRetryMs = 22;
 constexpr size_t kWriteBufferBytes = 512 * 1024;
+constexpr size_t kDmaWriteBytes = 16 * 1024;
 
 struct Frame {
   uint8_t slot;
@@ -47,6 +48,9 @@ struct PacketHeader {
   uint32_t baseSequence;
 };
 static_assert(sizeof(PacketHeader) == 24);
+constexpr size_t kPacketCapacity =
+    sizeof(PacketHeader) + literalWordCount(size_t(kWidth) * kHeight) * sizeof(uint16_t);
+static_assert(kPacketCapacity < kWriteBufferBytes);
 
 struct ChunkHeader {
   char magic[4] = {'B', 'C', 'S', '3'};
@@ -65,10 +69,12 @@ QueueHandle_t pending = nullptr;
 RingbufHandle_t writeQueue = nullptr;
 StaticRingbuffer_t writeQueueState;
 uint8_t *writeBuffer = nullptr;
+uint8_t *dmaWriteBuffer = nullptr;
 bool created = false;
 uint32_t startedAt = 0;
 uint32_t offered = 0;
 std::atomic<bool> active{false};
+std::atomic<bool> offering{false};
 enum class Mode { Full, Arrow, Follow };
 Mode captureMode = Mode::Full;
 uint32_t windowEpoch = 0;
@@ -78,6 +84,11 @@ std::atomic<bool> finished{false};
 std::atomic<bool> encodeFinished{false};
 std::atomic<bool> sdFailed{false};
 uint32_t peakEncodeUs = 0;
+uint32_t queuedFrames = 0;
+uint32_t queuedBytes = 0;
+uint32_t slotDrops = 0;
+uint32_t ringDrops = 0;
+uint32_t literalFrames = 0;
 char savedPath[40]{};
 
 class WireControl {
@@ -121,6 +132,8 @@ void releaseBuffers() {
   writeQueue = nullptr;
   heap_caps_free(writeBuffer);
   writeBuffer = nullptr;
+  heap_caps_free(dmaWriteBuffer);
+  dmaWriteBuffer = nullptr;
   if (available)
     vQueueDelete(available);
   if (pending)
@@ -183,38 +196,42 @@ void encodeFrames(void *) {
   uint32_t previousSequence = 0;
   WireControl control;
   Frame frame;
-  while (!sdFailed.load() && (active.load() || uxQueueMessagesWaiting(pending) != 0)) {
+  while (!sdFailed.load() &&
+         (active.load() || offering.load() || uxQueueMessagesWaiting(pending) != 0)) {
     control.poll();
     if (xQueueReceive(pending, &frame, pdMS_TO_TICKS(10)) != pdTRUE)
       continue;
     uint8_t *payload = packet + sizeof(PacketHeader);
     const uint32_t began = micros();
-    const size_t words = encode(
+    size_t words = encode(
         frames[frame.slot], previous == frames.size() ? nullptr : frames[previous],
         size_t(kWidth) * kHeight, reinterpret_cast<uint16_t *>(payload),
-        (kPacketCapacity - sizeof(PacketHeader)) / sizeof(uint16_t));
+        (kCompressedPacketCapacity - sizeof(PacketHeader)) / sizeof(uint16_t));
+    const bool literal = words == 0;
+    if (literal) {
+      words = encodeLiteral(frames[frame.slot], size_t(kWidth) * kHeight,
+                            reinterpret_cast<uint16_t *>(payload),
+                            (kPacketCapacity - sizeof(PacketHeader)) / sizeof(uint16_t));
+    }
     const uint32_t encodeUs = micros() - began;
     if (encodeUs > peakEncodeUs)
       peakEncodeUs = encodeUs;
-    if (words == 0) {
-      xQueueSend(available, &frame.slot, 0);
-      continue;
-    }
     PacketHeader header;
     header.size = words * sizeof(uint16_t);
     header.sequence = frame.sequence;
     header.shownAt = frame.shownAt;
     header.checksum = esp_rom_crc32_le(0, payload, header.size);
-    header.baseSequence = previousSequence;
+    header.baseSequence = literal ? 0 : previousSequence;
     std::memcpy(packet, &header, sizeof(header));
     const size_t bytes = sizeof(header) + header.size;
-    void *queued = nullptr;
-    if (xRingbufferSendAcquire(writeQueue, &queued, bytes, 0) != pdTRUE) {
+    if (xRingbufferSend(writeQueue, packet, bytes, 0) != pdTRUE) {
+      ++ringDrops;
       xQueueSend(available, &frame.slot, 0);
       continue;
     }
-    std::memcpy(queued, packet, bytes);
-    xRingbufferSendComplete(writeQueue, queued);
+    ++queuedFrames;
+    queuedBytes += bytes;
+    literalFrames += literal;
     if (previous != frames.size())
       xQueueSend(available, &previous, 0);
     previous = frame.slot;
@@ -242,47 +259,69 @@ void recordFrames(void *) {
   }
   Serial.printf("BCVIDEO READY 466 466 RGB565LE uptimeMs=%lu\n",
                 static_cast<unsigned long>(millis()));
-  uint32_t recorded = 0;
   uint32_t payloadBytes = 0;
   uint32_t peakWriteUs = 0;
+  uint32_t writeBatches = 0;
+  size_t staged = 0;
   bool healthy = true;
-  for (;;) {
+  const auto writeStaged = [&]() {
+    const uint32_t writeStarted = micros();
+    const bool written = storage.writeDescriptor(descriptor, dmaWriteBuffer, staged) == staged;
+    peakWriteUs = std::max(peakWriteUs, uint32_t(micros() - writeStarted));
+    ++writeBatches;
+    if (written) {
+      payloadBytes += staged;
+      staged = 0;
+    }
+    return written;
+  };
+  while (healthy) {
     size_t bytes = 0;
     const bool encoderDone = encodeFinished.load();
     auto *queued = static_cast<uint8_t *>(
-        xRingbufferReceive(writeQueue, &bytes, encoderDone ? 0 : pdMS_TO_TICKS(20)));
+        xRingbufferReceiveUpTo(writeQueue, &bytes, encoderDone ? 0 : pdMS_TO_TICKS(20),
+                              kDmaWriteBytes - staged));
     if (!queued) {
       if (encoderDone)
         break;
       continue;
     }
-    if (healthy) {
-      const uint32_t writeStarted = micros();
-      healthy = storage.writeDescriptor(descriptor, queued, bytes) == bytes;
-      peakWriteUs = std::max(peakWriteUs, uint32_t(micros() - writeStarted));
-      if (healthy) {
-        ++recorded;
-        payloadBytes += bytes;
-      } else {
-        active.store(false);
-        sdFailed.store(true);
-      }
-    }
+    std::memcpy(dmaWriteBuffer + staged, queued, bytes);
+    staged += bytes;
     vRingbufferReturnItem(writeQueue, queued);
+    // Keep the file offset and source aligned for multi-sector SDMMC DMA.
+    // Writing directly from PSRAM makes the S3 driver write one sector at a time.
+    if (staged == kDmaWriteBytes)
+      healthy = writeStaged();
   }
-  if (healthy)
+  if (healthy && staged)
+    healthy = writeStaged();
+  if (!healthy) {
+    active.store(false);
+    sdFailed.store(true);
+    while (!encodeFinished.load() || offering.load())
+      vTaskDelay(1);
+  }
+  if (healthy && payloadBytes == queuedBytes)
     healthy = storage.syncDescriptor(descriptor) == 0;
+  else
+    healthy = false;
   const bool closed = storage.closeDescriptor(descriptor) == 0;
-  if (healthy && closed && recorded != 0) {
+  if (healthy && closed && queuedFrames != 0) {
     std::memcpy(savedPath, path, sizeof(savedPath));
     Serial.printf("\nBCVIDEO SD_DONE path=%s offered=%lu recorded=%lu bytes=%lu "
                   "peakEncodeUs=%lu peakWriteUs=%lu uptimeMs=%lu\n",
                   path, static_cast<unsigned long>(offered),
-                  static_cast<unsigned long>(recorded),
+                  static_cast<unsigned long>(queuedFrames),
                   static_cast<unsigned long>(payloadBytes),
                   static_cast<unsigned long>(peakEncodeUs),
                   static_cast<unsigned long>(peakWriteUs),
                   static_cast<unsigned long>(millis()));
+    Serial.printf("BCLOSS slot=%lu ring=%lu literal=%lu batches=%lu\n",
+                  static_cast<unsigned long>(slotDrops),
+                  static_cast<unsigned long>(ringDrops),
+                  static_cast<unsigned long>(literalFrames),
+                  static_cast<unsigned long>(writeBatches));
     Serial.printf("PANELWIN mode=%s full=%lu partial=%lu unchanged=%lu "
                   "panelBytes=%lu fullTransferUs=%lu partialTransferUs=%lu\n",
                   captureMode == Mode::Follow ? "follow" :
@@ -371,13 +410,15 @@ void start(uint32_t now, Mode mode) {
   packet = static_cast<uint8_t *>(heap_caps_malloc(kPacketCapacity, MALLOC_CAP_SPIRAM));
   writeBuffer = static_cast<uint8_t *>(heap_caps_malloc(
       kWriteBufferBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  dmaWriteBuffer = static_cast<uint8_t *>(heap_caps_aligned_alloc(
+      32, kDmaWriteBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA));
   if (writeBuffer)
     writeQueue = xRingbufferCreateStatic(
-        kWriteBufferBytes, RINGBUF_TYPE_NOSPLIT, writeBuffer, &writeQueueState);
+        kWriteBufferBytes, RINGBUF_TYPE_BYTEBUF, writeBuffer, &writeQueueState);
   available = xQueueCreate(frames.size(), sizeof(uint8_t));
   pending = xQueueCreate(frames.size(), sizeof(Frame));
   if (!frames[0] || !frames[1] || !frames[2] || !packet ||
-      !writeQueue || !available || !pending) {
+      !writeQueue || !dmaWriteBuffer || !available || !pending) {
     releaseBuffers();
     Serial.println("BCVIDEO ERROR allocation");
     return;
@@ -395,6 +436,7 @@ void start(uint32_t now, Mode mode) {
   fullTransferUs.store(0);
   windowTransferUs.store(0);
   peakEncodeUs = 0;
+  queuedFrames = queuedBytes = slotDrops = ringDrops = literalFrames = 0;
   sdFailed.store(false);
   encodeFinished.store(false);
   finished.store(false);
@@ -448,6 +490,11 @@ void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
            uint32_t shownAt, uint32_t writtenPixels, uint32_t transferUs) {
   if (!active.load() || width != kWidth || height != kHeight)
     return;
+  offering.store(true);
+  if (!active.load()) {
+    offering.store(false);
+    return;
+  }
   panelBytes.fetch_add(writtenPixels * sizeof(uint16_t));
   if (writtenPixels == 0) {
     unchanged.fetch_add(1);
@@ -460,11 +507,17 @@ void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
   }
   const uint32_t sequence = ++offered;
   uint8_t slot;
-  if (xQueueReceive(available, &slot, 0) != pdTRUE)
-    return;
-  std::memcpy(frames[slot], pixels, kFrameBytes);
-  const Frame frame{slot, sequence, shownAt};
-  xQueueSend(pending, &frame, 0);
+  if (xQueueReceive(available, &slot, 0) == pdTRUE) {
+    std::memcpy(frames[slot], pixels, kFrameBytes);
+    const Frame frame{slot, sequence, shownAt};
+    if (xQueueSend(pending, &frame, 0) != pdTRUE) {
+      xQueueSend(available, &slot, 0);
+      ++slotDrops;
+    }
+  } else {
+    ++slotDrops;
+  }
+  offering.store(false);
 }
 
 bool useArrowWindows() { return active.load() && captureMode == Mode::Arrow; }
