@@ -54,11 +54,15 @@ const char *TAG PROGMEM = "Maps";
 #if defined(WAVESHARE_MAPIO_TIMING_LOG) ||                                  \
     defined(WAVESHARE_TOUCH_DIAGNOSTICS)
 #define MAPIO_LOG(...) Serial.printf(__VA_ARGS__)
-#define MAPIO_TIME_MS() millis()
 #else
 #define MAPIO_LOG(...)                                                        \
   do {                                                                        \
   } while (0)
+#endif
+#if defined(WAVESHARE_MAPIO_TIMING_LOG) ||                                  \
+    defined(WAVESHARE_TOUCH_DIAGNOSTICS) || DEVICE_REMOTE_DEBUG
+#define MAPIO_TIME_MS() millis()
+#else
 #define MAPIO_TIME_MS() 0
 #endif
 
@@ -1407,8 +1411,22 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       return blockOwner.release();
     }
 
+    constexpr size_t kDirectReadChunkBytes = 16 * 1024;
+    constexpr size_t kDmaReadChunkBytes = 8 * 1024;
+    std::unique_ptr<char, decltype(&free)> dmaBuffer(nullptr, &free);
+#if defined(ARDUINO) && defined(BOARD_HAS_PSRAM)
+    if (fileSize >= kDmaReadChunkBytes &&
+        storage.storageBackend() == StorageBackend::NativeSdmmc) {
+      // ESP32-S3 SDMMC cannot DMA into PSRAM. Supplying an internal buffer
+      // lets FatFs read contiguous sectors in one transfer. Keep the buffer
+      // local to I/O and fall back to the original read under heap pressure.
+      dmaBuffer.reset(static_cast<char *>(heap_caps_aligned_alloc(
+          32, kDmaReadChunkBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA)));
+    }
+#endif
+    const size_t chunkBytes = dmaBuffer ? kDmaReadChunkBytes : kDirectReadChunkBytes;
+    [[maybe_unused]] const size_t stagingBytes = dmaBuffer ? kDmaReadChunkBytes : 0;
     const uint32_t readStartMs = MAPIO_TIME_MS();
-    constexpr size_t READ_CHUNK_BYTES = 16 * 1024;
     size_t bytesRead = 0;
     bool readInterrupted = false;
     while (bytesRead < fileSize) {
@@ -1416,16 +1434,19 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
         readInterrupted = true;
         break;
       }
-      const size_t remaining = fileSize - bytesRead;
-      const size_t requested =
-          remaining < READ_CHUNK_BYTES ? remaining : READ_CHUNK_BYTES;
-      const ssize_t chunkRead = ::read(fd, file + bytesRead, requested);
+      const size_t requested = std::min(fileSize - bytesRead, chunkBytes);
+      char *const destination = file + bytesRead;
+      const ssize_t chunkRead = ::read(fd, dmaBuffer ? dmaBuffer.get() : destination,
+                                      requested);
       if (chunkRead <= 0) {
         break;
       }
+      if (dmaBuffer)
+        std::memcpy(destination, dmaBuffer.get(), static_cast<size_t>(chunkRead));
       bytesRead += static_cast<size_t>(chunkRead);
     }
     ::close(fd);
+    dmaBuffer.reset();
     const uint32_t readMs = MAPIO_TIME_MS() - readStartMs;
 
     if (readInterrupted) {
@@ -1509,6 +1530,18 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
         return blockOwner.release();
       }
       const uint32_t parseGridMs = MAPIO_TIME_MS() - parseStartMs;
+#if DEVICE_REMOTE_DEBUG
+      if (onMapRenderWorkerTask()) {
+        Serial.printf("COLDBLOCK frame=%lu bytes=%u readMs=%lu "
+                      "parseGridMs=%lu totalMs=%lu dmaBytes=%u ok=%u\n",
+                      (unsigned long)gMapRenderActiveSequence.load(std::memory_order_relaxed),
+                      (unsigned)fileSize, (unsigned long)readMs,
+                      (unsigned long)parseGridMs,
+                      (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
+                      (unsigned)stagingBytes,
+                      Maps::isMapFound.load(std::memory_order_relaxed) ? 1U : 0U);
+      }
+#endif
       MAPIO_LOG("MAPIO: block ok=1 file=%s format=binary size=%u "
                 "openMs=%lu statMs=%lu readMs=%lu parseGridMs=%lu "
                 "totalMs=%lu polygons=%u lines=%u\n",
