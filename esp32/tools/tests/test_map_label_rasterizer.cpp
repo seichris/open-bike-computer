@@ -155,6 +155,17 @@ void checkRouteOcclusion() {
   assert(opacity[y * width + 8] == 255 && color[y * width + 8] == blue);
   assert(opacity[y * width + 15] == 51 && color[y * width + 15] == blue);
   assert(opacity[y * width + 24] == 255 && color[y * width + 24] == blue);
+
+  constexpr int shiftX = 5;
+  constexpr int shiftY = -3;
+  constexpr int shiftedY = y + shiftY;
+  surface.clearAlpha();
+  map_design_replay::smoothRoute(
+      surface, 4.f, float(shiftedY), 28.f, float(shiftedY), 14.f, blue,
+      {mask.view(), 0, shiftX, shiftY});
+  assert(opacity[shiftedY * width + 14] == 255);
+  assert(opacity[shiftedY * width + 20] == 51);
+  assert(opacity[shiftedY * width + 25] == 255);
 }
 
 } // namespace

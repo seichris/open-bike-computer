@@ -4105,14 +4105,17 @@ bool Maps::readVectorMap(
           projection.isBirdsEye(),
           context.buildings3DEnabled);
 
-  // The stable camera presents a centered crop of this exact raster.
+  // Keep coverage for every source pixel the translated viewport can show.
   if (buildingCoverage && designReplay && extrusionRequested &&
       map_profile_protocol::STABLE_CAMERA_ENABLED) {
     const int gutter = context.labelGutter;
+    const int shiftMargin = context.followViewportShift
+        ? map_presentation::kMaximumPerspectiveShift : 0;
     const map_building_coverage::Rect raster{0, 0, surface.width, surface.height};
     const auto bounds = referenceCoverage ? raster : raster.intersection(
-        {gutter, gutter, gutter + context.labelViewportWidth,
-         gutter + context.labelViewportHeight});
+        {gutter - shiftMargin, gutter - shiftMargin,
+         gutter + context.labelViewportWidth + shiftMargin,
+         gutter + context.labelViewportHeight + shiftMargin});
     if (!bounds.empty()) {
       try {
         coverage = std::allocate_shared<BuildingCoverage>(
@@ -5209,6 +5212,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
                                      presentedPose.position.y}
                                : context.measuredGpsWorld;
   context.guidanceScreenActive = guidanceScreenActive;
+  context.followViewportShift = guidanceScreenActive && panel_video::useFollowCamera();
   context.navigationSessionActive =
       routeOverlay.hasRoute() || hasCurrentNavigationData();
   context.followPosition = followGps || guidanceScreenActive;
@@ -7475,7 +7479,9 @@ void Maps::renderLiveForeground() {
   map_building_coverage::RouteOcclusion occlusion;
   if (visibleRenderResult.buildingCoverage) {
     occlusion = {visibleRenderResult.buildingCoverage->view(),
-                 visibleRenderResult.overscanPixels};
+                 visibleRenderResult.overscanPixels,
+                 static_cast<int>(stableViewportShift.x),
+                 static_cast<int>(stableViewportShift.y)};
   }
   RouteOverlay::drawSnapshot(route, surface, visibleProjection, routeLineWidth,
                              &presented, &presentation,

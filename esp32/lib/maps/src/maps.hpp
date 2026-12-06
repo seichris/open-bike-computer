@@ -244,6 +244,7 @@ private:
     uint16_t labelViewportWidth = 0;
     uint16_t labelViewportHeight = 0;
     uint16_t labelGutter = 0;
+    bool followViewportShift = false;
     uint8_t effectiveRotationMode = 0;
   };
 

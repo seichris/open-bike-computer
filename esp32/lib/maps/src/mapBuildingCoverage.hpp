@@ -122,9 +122,12 @@ private:
 struct RouteOcclusion {
   View mask{};
   int cropOffset = 0;
+  int viewportShiftX = 0;
+  int viewportShiftY = 0;
 
   uint8_t opacityAt(int x, int y, uint8_t coverage) const {
-    if (mask.contains(x + cropOffset, y + cropOffset))
+    if (mask.contains(x + cropOffset - viewportShiftX,
+                      y + cropOffset - viewportShiftY))
       return static_cast<uint8_t>((coverage + 2U) / 5U);
     return coverage;
   }
