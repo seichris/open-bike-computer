@@ -3814,11 +3814,12 @@ bool Maps::readVectorMap(
   // the bounded PSRAM workspace cannot hold the frame.
   using RoadStrokes = std::vector<ProjectedRoadStroke, PsramAllocator<ProjectedRoadStroke>>;
   RoadStrokes fillStrokes;
-  constexpr size_t kMaxRoadStrokeCount = (120U * 1024U) / sizeof(ProjectedRoadStroke);
+  const size_t maxRoadStrokeCount =
+      ((zoom >= 3 ? 160U : 64U) * 1024U) / sizeof(ProjectedRoadStroke);
   bool reuseFillProjection = designReplay;
   if (reuseFillProjection) {
     try {
-      fillStrokes.reserve(kMaxRoadStrokeCount);
+      fillStrokes.reserve(maxRoadStrokeCount);
     } catch (const std::bad_alloc &) {
       reuseFillProjection = false;
     }
@@ -3897,8 +3898,19 @@ bool Maps::readVectorMap(
               coordinate(projectedStart.x), coordinate(projectedStart.y),
               coordinate(projectedEnd.x), coordinate(projectedEnd.y),
               replayStreet ? streetFillColor : displayColor, width, replayStreet};
+          // Use the raster coordinates, including legacy rounding. This
+          // margin exceeds the outline, feather and cap reach in either
+          // stroke kernel. Keep the original endpoints for actual drawing.
+          const float margin = stroke.width + 4.f;
+          if (designReplay &&
+              (std::max(stroke.x0, stroke.x1) < -margin ||
+               std::min(stroke.x0, stroke.x1) > float(surface.width - 1) + margin ||
+               std::max(stroke.y0, stroke.y1) < -margin ||
+               std::min(stroke.y0, stroke.y1) > float(surface.height - 1) + margin)) {
+            continue;
+          }
           if (casing && reuseFillProjection) {
-            if (fillStrokes.size() == kMaxRoadStrokeCount)
+            if (fillStrokes.size() == maxRoadStrokeCount)
               reuseFillProjection = false;
             else
               fillStrokes.push_back(stroke);
@@ -3919,6 +3931,9 @@ bool Maps::readVectorMap(
   };
   if (designReplay && !drawRoads(true, roadTiming.casing))
     return false;
+  roadTiming.fillWorkspaceBytes = fillStrokes.capacity() * sizeof(ProjectedRoadStroke);
+  if (!reuseFillProjection)
+    RoadStrokes{}.swap(fillStrokes);
   if (reuseFillProjection) {
     const uint32_t passStartedUs = roadTime();
     for (size_t index = 0; index < fillStrokes.size(); ++index) {
@@ -3934,7 +3949,6 @@ bool Maps::readVectorMap(
   } else if (!drawRoads(false, roadTiming.fill)) {
     return false;
   }
-  roadTiming.fillWorkspaceBytes = fillStrokes.capacity() * sizeof(ProjectedRoadStroke);
   RoadStrokes{}.swap(fillStrokes);
   roadTiming.measured = timeRoads;
   const uint32_t canopySetupStart = stageTime();
