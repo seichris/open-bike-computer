@@ -433,9 +433,10 @@ inline TurnPublication turnPublication(
       exitHeadingError <= 25.0 && exitHeadingError < approachHeadingError;
   if (retainedDeadline) {
     // A rider who has restarted and is just short of the corner can be one
-    // GPS sample away from a decision. Hold the existing raster through that
-    // sample, using the source clock so UI ticks cannot prolong the wait.
+    // GPS sample away from a decision. Bound the gap between captured fixes
+    // separately from the time the UI has to process that sample.
     constexpr uint32_t kNextFixLimitMs = 1250;
+    constexpr uint32_t kNextFixProcessingLimitMs = 1600;
     if (!wait->expiryApproachFixMs && fixAgeMs >= 750 && fixAgeMs < kNextFixLimitMs &&
         alongApproach >= -6.0 && alongApproach <= 0.0 &&
         std::fabs(crossApproach) <= 4.0 && approachHeadingError <= 20.0)
@@ -444,7 +445,7 @@ inline TurnPublication turnPublication(
       return TurnPublication::Expired;
     const uint32_t sinceApproachFix = measuredFixMs - *wait->expiryApproachFixMs;
     if (sinceApproachFix >= kNextFixLimitMs ||
-        fixAgeMs >= kNextFixLimitMs - sinceApproachFix)
+        fixAgeMs >= kNextFixProcessingLimitMs - sinceApproachFix)
       return TurnPublication::Expired;
     if (sinceApproachFix == 0)
       return TurnPublication::Wait;

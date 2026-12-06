@@ -449,25 +449,41 @@ void testResumedTurnAtExpiry() {
     assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 987, true, 7512, 8878,
                            &wait, 12000) == Decision::Wait);
   };
-  prime();
   const double wrongExit = turn.exitDegrees + 28;
   const auto nearFork = offset(offset({0, 0}, 3, wrongExit), 1.45, wrongExit - 90);
   const auto afterFork = offset(offset({0, 0}, 7, wrongExit), 0.75, wrongExit - 90);
-  assert(turnPublication(turn, nearFork, true, 81, 4, 30, true, 7560, 8921,
-                         &wait, 13000) == Decision::Wait);
-  assert(turnPublication(turn, afterFork, true, 96, 4, 30, true, 8560, 9921,
-                         &wait, 14000) == Decision::UnconfirmedExit);
-  assert(wait.recoveryHeading && courseDifference(*wait.recoveryHeading, wrongExit) < 3);
+  const auto plannedExit = offset({0, 0}, 3, 76);
+
+  // A timely fork fix may be processed late. Only the next independent
+  // displacement can corroborate the noisy wrong exit.
+  for (const uint32_t age : {30U, 325U}) {
+    prime();
+    assert(turnPublication(turn, nearFork, true, 81, 4, age, true,
+                           7530 + age, 8891 + age, &wait, 13000) == Decision::Wait);
+    assert(!wait.recoveryHeading);
+    assert(turnPublication(turn, afterFork, true, 96, 4, 30, true,
+                           8560, 9921, &wait, 14000) == Decision::UnconfirmedExit);
+    assert(wait.recoveryHeading && courseDifference(*wait.recoveryHeading, wrongExit) < 3);
+
+    prime();
+    assert(turnPublication(turn, plannedExit, true, 76, 4, age, true,
+                           7530 + age, 8891 + age, &wait, 13000) == Decision::Publish);
+  }
 
   prime();
-  assert(turnPublication(turn, offset({0, 0}, 3, 76), true, 76, 4, 30, true,
-                         7560, 8921, &wait, 13000) == Decision::Publish);
-
+  assert(turnPublication(turn, plannedExit, true, 76, 4, 0, true,
+                         7800, 9141, &wait, 13250) == Decision::Expired);
+  prime();
+  assert(turnPublication(turn, plannedExit, true, 76, 4, 600, true,
+                         8130, 9491, &wait, 13000) == Decision::Expired);
   prime();
   assert(turnPublication(turn, {0, 1}, true, 0, 4, 30, true, 7560, 8921,
                          &wait, 13000) == Decision::Expired);
+
   prime();
   assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 1250, true, 7775, 9141,
+                         &wait, 12000) == Decision::Wait);
+  assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 1600, true, 8125, 9491,
                          &wait, 12000) == Decision::Expired);
 }
 
