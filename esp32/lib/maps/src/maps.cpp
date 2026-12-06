@@ -3306,7 +3306,9 @@ bool Maps::readVectorMap(
     bool drawLabels, bool suppressBuildings,
     RasterDiagnostics *diagnostics,
     [[maybe_unused]] std::shared_ptr<const NavigationTerrain> *navigationTerrain,
-    std::shared_ptr<const BuildingCoverage> *buildingCoverage) {
+    std::shared_ptr<const BuildingCoverage> *buildingCoverage,
+    uint32_t *exitPreviewSegments) {
+  const bool exitPreview = exitPreviewSegments != nullptr;
   if (diagnostics != nullptr)
     *diagnostics = {};
   if (!surface.valid())
@@ -3816,7 +3818,7 @@ bool Maps::readVectorMap(
   RoadStrokes fillStrokes;
   const size_t maxRoadStrokeCount =
       ((zoom >= 3 ? 160U : 64U) * 1024U) / sizeof(ProjectedRoadStroke);
-  bool reuseFillProjection = designReplay;
+  bool reuseFillProjection = designReplay && !exitPreview;
   if (reuseFillProjection) {
     try {
       fillStrokes.reserve(maxRoadStrokeCount);
@@ -3825,6 +3827,8 @@ bool Maps::readVectorMap(
     }
   }
 
+  const uint16_t exitStreetColor =
+      map_design_replay::rgb565(dayPalette ? 0x82796D : 0x64747E);
   const auto drawRoads = [&](
       bool casing, renderer_diagnostics::DrawStageSample::RoadPass &timing) {
     const uint32_t passStartedUs = roadTime();
@@ -3846,8 +3850,11 @@ bool Maps::readVectorMap(
             !isLineVisible(line.typeId, line.color, line.width, blockStyle)) {
           continue;
         }
-        const bool replayStreet = designReplay &&
+        const bool street = (designReplay || exitPreview) &&
             map_line_style::isStreet(line.typeId, line.color, line.width);
+        if (exitPreview && !street)
+          continue;
+        const bool replayStreet = designReplay && street;
         if (casing && !replayStreet && !reuseFillProjection)
           continue;
         const uint16_t displayColor =
@@ -3885,6 +3892,26 @@ bool Maps::readVectorMap(
           }
           if (!projectedStart.valid || !projectedEnd.valid) {
             ++projectionRejectedCount;
+            continue;
+          }
+          if (exitPreview) {
+            float x0 = projectedStart.x, y0 = projectedStart.y;
+            float x1 = projectedEnd.x, y1 = projectedEnd.y;
+            if (!line_rasterizer::detail::clipLine(x0, y0, x1, y1, 0, 0,
+                                                   surface.width - 1, surface.height - 1))
+              continue;
+            const int ix0 = map_transform::quantizePixel(x0);
+            const int iy0 = map_transform::quantizePixel(y0);
+            const int ix1 = map_transform::quantizePixel(x1);
+            const int iy1 = map_transform::quantizePixel(y1);
+            if (line.width >= 5) {
+              drawLine(surface, ix0, iy0, ix1, iy1, exitStreetColor, 3);
+            } else {
+              line_rasterizer::detail::drawThinLine(
+                  surface.pixels, surface.width, surface.height, surface.stridePixels,
+                  ix0, iy0, ix1, iy1, exitStreetColor);
+            }
+            ++*exitPreviewSegments;
             continue;
           }
           const uint8_t width = projection.scaledLineWidth(
@@ -3929,6 +3956,9 @@ bool Maps::readVectorMap(
     timing.projectionUs = roadTime() - passStartedUs - timing.rasterizationUs;
     return true;
   };
+  // The full pass will paint joined streets, buildings and annotations.
+  if (exitPreview)
+    return drawRoads(false, roadTiming.fill) && *exitPreviewSegments != 0;
   if (designReplay && !drawRoads(true, roadTiming.casing))
     return false;
   roadTiming.fillWorkspaceBytes = fillStrokes.capacity() * sizeof(ProjectedRoadStroke);
@@ -5774,6 +5804,7 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
     if (request.context.tuning.profile == renderer_tuning::Profile::DesignNightTurns &&
         !recoveringExit && guidanceScreenActive && publishedMapFrame && rotationMode == ROT_COURSE_UP &&
         visibleRenderResult.detail != RenderDetail::TryStreetPreview &&
+        visibleRenderResult.detail != RenderDetail::TryExitPreview &&
         renderResultStillCurrent(visibleRenderResult) &&
         leadMeters > 0.0) {
       const auto route = routeOverlay.snapshot();
@@ -5850,7 +5881,10 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   request.version.projectionEpoch = projectionEpoch;
   request.version.diagnosticsWindowId =
       request.context.rendererDiagnosticsWindowId;
-  if (map_profile_protocol::STABLE_CAMERA_ENABLED && !board::display::monochrome &&
+  if (request.recoveryRasterInset != 0 &&
+      cachedBlockCount.load(std::memory_order_acquire) != 0) {
+    request.detail = RenderDetail::TryExitPreview;
+  } else if (map_profile_protocol::STABLE_CAMERA_ENABLED && !board::display::monochrome &&
       mapVisible && !request.cameraTurn &&
       (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
       cachedBlockCount.load(std::memory_order_acquire) == 0 &&
@@ -5880,6 +5914,16 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
   RenderRequest request = immutableRequest;
   if (xSemaphoreTake(renderStateMutex, 0) != pdTRUE)
     return false;
+  // Coalesce same-route camera requests until the matched exit frame is ready.
+  // A changed route or render epoch can still supersede the pair.
+  if (latestRenderRequestValid && isExitPreviewPair(latestRenderRequest.detail) &&
+      (latestRenderRequest.version.sequence > lastTakenRenderSequence ||
+       renderJobs.state() != map_render_job::State::Idle) &&
+      latestRenderRequest.version.routeRevision == request.version.routeRevision &&
+      map_render_job::Version::sameFrame(latestRenderRequest.version, request.version)) {
+    xSemaphoreGive(renderStateMutex);
+    return true;
+  }
   // The upgrade follows its accepted preview with the exact same projection.
   // New map semantics still invalidate it via the existing render epochs.
   if (latestRenderRequestValid &&
@@ -6049,7 +6093,9 @@ bool Maps::renderResultStillCurrent(const RenderResult &result) const {
   request.viewportWidth = result.viewportWidth;
   request.viewportHeight = result.viewportHeight;
   request.birdsEye = result.projection.isBirdsEye();
-  return renderRequestStillCurrent(request);
+  return (!isExitPreviewPair(result.detail) ||
+          result.version.routeRevision == routeOverlay.revision()) &&
+         renderRequestStillCurrent(request);
 }
 
 bool Maps::startRenderWorker() {
@@ -6396,6 +6442,10 @@ void Maps::renderWorkerLoop() {
           }
           if (!completed && !shouldCancelMapRenderWork()) {
             const uint32_t blocksStartMs = millis();
+            const bool cachedExitScene = request.detail == RenderDetail::TryExitPreview &&
+                preparedScene.covers(request.version.mapEpoch,
+                    result.viewport.bbox.min.x, result.viewport.bbox.min.y,
+                    result.viewport.bbox.max.x, result.viewport.bbox.max.y);
             const bool blocksLoaded = prepareMapScene(request, result);
             result.blocksMs = millis() - blocksStartMs;
             result.mapFound = isMapFound.load(std::memory_order_acquire);
@@ -6405,11 +6455,23 @@ void Maps::renderWorkerLoop() {
                   runtime_watchdog_diagnostics::Phase::MapRaster,
                   request.version.sequence);
               const uint32_t drawStartMs = millis();
-              completed = readVectorMap(
-                  result.viewport, memCache, target, request.zoom,
-                  request.rotationRad, result.projection, request.context, true,
-                  false, &result.raster, &result.navigationTerrain,
-                  &result.buildingCoverage);
+              if (cachedExitScene) {
+                completed = readVectorMap(
+                    result.viewport, memCache, target, request.zoom,
+                    request.rotationRad, result.projection, request.context,
+                    false, true, nullptr, nullptr, nullptr, &result.previewSegments);
+              }
+              if (request.detail == RenderDetail::TryExitPreview && !completed) {
+                result.detail = RenderDetail::Full;
+                result.previewSegments = 0;
+              }
+              if (!completed && !shouldCancelMapRenderWork()) {
+                completed = readVectorMap(
+                    result.viewport, memCache, target, request.zoom,
+                    request.rotationRad, result.projection, request.context, true,
+                    false, &result.raster, &result.navigationTerrain,
+                    &result.buildingCoverage);
+              }
               result.drawMs = millis() - drawStartMs;
               if (completed) {
                 if (result.mapFound) {
@@ -6566,7 +6628,9 @@ void Maps::renderWorkerLoop() {
             renderWorkerShutdown.load(std::memory_order_acquire));
         const bool latest = stopReason == map_render_job::StopReason::None &&
             request.cancellationGeneration ==
-                gMapRenderCancellationGeneration.load(std::memory_order_acquire);
+                gMapRenderCancellationGeneration.load(std::memory_order_acquire) &&
+            (!isExitPreviewPair(request.detail) ||
+             request.version.routeRevision == routeOverlay.revision());
         if (completed && latest && renderJobs.completeActive()) {
 #if FIRMWARE_DIAGNOSTICS
           renderer_diagnostics::noteJobForWindow(
@@ -6590,9 +6654,11 @@ void Maps::renderWorkerLoop() {
               (unsigned long)result.psramFree,
               (unsigned long)result.psramLargest);
           result.readyAtMs = millis();
-          if (result.detail == RenderDetail::TryStreetPreview) {
+          if (result.detail == RenderDetail::TryStreetPreview ||
+              result.detail == RenderDetail::TryExitPreview) {
             RenderRequest upgrade = request;
-            upgrade.detail = RenderDetail::UpgradeStreetPreview;
+            upgrade.detail = result.detail == RenderDetail::TryExitPreview
+                ? RenderDetail::UpgradeExitPreview : RenderDetail::UpgradeStreetPreview;
             upgrade.version = renderJobs.submit(upgrade.version);
             latestRenderRequest = upgrade;
             latestRenderRequestValid = true;
@@ -6958,7 +7024,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
       result.capturedHeadingDegrees,
       result.capturedHeadingValid,
   };
-  if (result.detail != RenderDetail::TryStreetPreview)
+  if (result.detail != RenderDetail::TryStreetPreview &&
+      result.detail != RenderDetail::TryExitPreview)
     lastCompletedRenderDurationMs = std::max<uint32_t>(250U, result.durationMs);
   visibleProjection = result.projection;
   hasVisibleProjection = true;
@@ -7419,12 +7486,15 @@ void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
       frame.version.sequence == lastColdMapPanelSequence_)
     return;
   lastColdMapPanelSequence_ = frame.version.sequence;
-  Serial.printf("COLDMAP window=%lu frame=%lu stage=%s zoom=%u t=%lu req=%lu "
+  const bool preview = frame.detail == RenderDetail::TryStreetPreview ||
+                       frame.detail == RenderDetail::TryExitPreview;
+  Serial.printf("%s window=%lu frame=%lu stage=%s zoom=%u t=%lu req=%lu "
                 "blockMs=%lu drawMs=%lu segments=%lu buildings=%lu maskBytes=%u "
                 "cxDm=%ld cyDm=%ld bearingTenths=%ld\n",
+                isExitPreviewPair(frame.detail) ? "CAMEXIT" : "COLDMAP",
                 (unsigned long)frame.version.diagnosticsWindowId,
                 (unsigned long)frame.version.sequence,
-                frame.detail == RenderDetail::TryStreetPreview ? "preview" : "full",
+                preview ? "preview" : "full",
                 (unsigned)frame.viewport.zoom, (unsigned long)nowMs,
                 (unsigned long)frame.requestedAtMs, (unsigned long)frame.blocksMs,
                 (unsigned long)frame.drawMs, (unsigned long)frame.previewSegments,

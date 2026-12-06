@@ -289,7 +289,13 @@ private:
     bool allocationFallback = false;
   };
 
-  enum class RenderDetail : uint8_t { Full, TryStreetPreview, UpgradeStreetPreview };
+  enum class RenderDetail : uint8_t {
+    Full, TryStreetPreview, UpgradeStreetPreview, TryExitPreview, UpgradeExitPreview
+  };
+  static bool isExitPreviewPair(RenderDetail detail) {
+    return detail == RenderDetail::TryExitPreview ||
+           detail == RenderDetail::UpgradeExitPreview;
+  }
 
   struct RenderRequest {
     map_render_job::Version version{};
@@ -482,7 +488,8 @@ private:
                      bool suppressBuildings = false,
                      RasterDiagnostics *diagnostics = nullptr,
                      std::shared_ptr<const NavigationTerrain> *navigationTerrain = nullptr,
-                     std::shared_ptr<const BuildingCoverage> *buildingCoverage = nullptr);
+                     std::shared_ptr<const BuildingCoverage> *buildingCoverage = nullptr,
+                     uint32_t *exitPreviewSegments = nullptr);
   bool readVectorMap(ViewPort &viewPort, MemCache &memCache, lv_obj_t *canvas,
                      uint8_t zoom, double rotation,
                      const map_projection::Projection &projection,
