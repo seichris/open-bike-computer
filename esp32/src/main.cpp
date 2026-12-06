@@ -49,6 +49,7 @@
 #include "maps.hpp"
 #include "device_transfer_http.hpp"
 #include "device_debug_http.hpp"
+#include "panel_video.hpp"
 #include "firmware_update_http.hpp"
 #include "firmware_maintenance.hpp"
 #include "firmware_metadata.hpp"
@@ -2106,6 +2107,7 @@ void loop() {
     return;
   }
   uint32_t now = millis();
+  panel_video::poll(now);
   ride_diagnostics::process(now);
   const uint32_t wakeReasons =
       pendingUiWakeReasons | ui_scheduler::wait(0);

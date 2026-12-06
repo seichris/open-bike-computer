@@ -15,6 +15,7 @@
 #endif
 #include "../device_debug/device_debug_frame_store.hpp"
 #include "../device_debug/device_debug_input.hpp"
+#include "../device_debug/panel_video.hpp"
 #if AUTOMATIC_LIGHT_SLEEP_EXPERIMENT && defined(WAVESHARE_AMOLED_206)
 #include "../power_management/active_low_wake_interrupt_gate.hpp"
 #endif
@@ -269,6 +270,7 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
   device_debug::frameStore().offerPanelFrame(
       pixels, static_cast<uint16_t>(targetW), static_cast<uint16_t>(targetH),
       static_cast<uint16_t>(targetW * sizeof(uint16_t)), millis());
+  panel_video::offer(pixels, targetW, targetH, millis());
 #endif
 
   // Inform LVGL 9 that flushing is complete
