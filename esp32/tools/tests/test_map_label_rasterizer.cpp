@@ -1,5 +1,6 @@
 #include "../../lib/maps/src/mapLabelRasterizer.hpp"
 #include "../../lib/maps/src/mapDesignReplay.hpp"
+#include "../../lib/maps/src/mapRoadRaster.hpp"
 
 #include <array>
 #include <cassert>
@@ -73,6 +74,40 @@ void checkClippedStrokes() {
   }
 }
 
+void checkTightStreetBounds() {
+  constexpr int width = 74;
+  constexpr int height = 59;
+  constexpr int stride = 79;
+  constexpr uint16_t color = 0x5a63;
+  constexpr std::array<std::array<float, 4>, 8> segments{{
+      {{10.3f, -40.7f, 90.1f, 120.9f}},
+      {{90.f, 70.f, -30.f, -10.f}},
+      {{0.f, 0.f, 64.f, 16.f}},
+      {{0.f, 0.f, 16.f, 64.f}},
+      {{0.f, 0.f, 64.001f, 16.f}},
+      {{0.f, 0.f, 15.999f, 64.f}},
+      {{-8192.f, -8192.f, 8192.f, 8192.f}},
+      {{8000.f, -8192.f, -8000.f, 8000.f}},
+  }};
+  std::array<uint16_t, stride * height> reference{};
+  std::array<uint16_t, stride * height> tightened{};
+  const map_surface::Rgb565Surface original{reference.data(), width, height, stride};
+  const map_surface::Rgb565Surface candidate{tightened.data(), width, height, stride};
+  for (const auto &segment : segments) {
+    const auto [x0, y0, x1, y1] = segment;
+    for (uint8_t fillWidth = 1; fillWidth <= 24; ++fillWidth) {
+      for (bool casing : {false, true}) {
+        for (size_t index = 0; index < reference.size(); ++index)
+          reference[index] = tightened[index] = uint16_t(index * 107U);
+        map_design_replay::smoothLine(original, x0, y0, x1, y1,
+                                     fillWidth + (casing ? 2.6f : 0.f), color);
+        map_road_raster::drawStreet(candidate, x0, y0, x1, y1, fillWidth, color, casing);
+        assert(tightened == reference);
+      }
+    }
+  }
+}
+
 void checkRouteOcclusion() {
   constexpr int width = 32;
   constexpr int height = 24;
@@ -95,6 +130,7 @@ void checkRouteOcclusion() {
 
 int main() {
   checkClippedStrokes();
+  checkTightStreetBounds();
   checkRouteOcclusion();
   using namespace map_label_rasterizer;
   assert(blendRgb565(0x0000, 0xffff, 0) == 0x0000);
