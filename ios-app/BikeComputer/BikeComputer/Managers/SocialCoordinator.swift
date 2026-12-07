@@ -31,6 +31,12 @@ final class SocialCoordinator: ObservableObject {
     @Published private(set) var photos: [String: UIImage] = [:]
     @Published private(set) var photoRefreshRevision = 0
     @Published var error: String?
+
+    func reportError(_ failure: Error) {
+        guard !Task.isCancelled, !SocialFailure.isCancellation(failure) else { return }
+        error = failure.localizedDescription
+    }
+
     /// Informational outcome, such as an earlier deletion confirmed after relaunch.
     @Published var notice: String?
     @Published var pendingLink: URL?

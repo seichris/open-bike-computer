@@ -9,6 +9,17 @@ import UIKit
 @MainActor
 final class BicinoUserSession: NSObject, ObservableObject, SocialAuthenticating {
     enum State: Equatable { case unavailable, restoring, signedOut, signedIn }
+    enum LoginProvider: String {
+        case apple = "apple.com"
+        case google = "google.com"
+    }
+
+    struct LoginEmail: Identifiable {
+        let provider: LoginProvider
+        let address: String
+
+        var id: LoginProvider { provider }
+    }
     @Published private(set) var state: State = .unavailable
     @Published private(set) var generation = UUID()
     private var auth: Auth?
@@ -19,6 +30,17 @@ final class BicinoUserSession: NSObject, ObservableObject, SocialAuthenticating 
     /// The app-private Keychain group Firebase uses; social installation proofs share it.
     private(set) var keychainGroup: String?
     var currentUID: String? { observedUID }
+
+    var loginEmails: [LoginEmail] {
+        guard state == .signedIn, let user = auth?.currentUser, user.uid == observedUID else { return [] }
+        let identities = user.providerData
+        return identities.compactMap { identity in
+            guard let provider = LoginProvider(rawValue: identity.providerID),
+                  let address = identity.email ?? (identities.count == 1 ? user.email : nil),
+                  !address.isEmpty else { return nil }
+            return LoginEmail(provider: provider, address: address)
+        }
+    }
 
     override init() {
         super.init()
@@ -136,7 +158,7 @@ final class BicinoUserSession: NSObject, ObservableObject, SocialAuthenticating 
         return result.code
     }
 
-    var usesApple: Bool { auth?.currentUser?.providerData.contains { $0.providerID == "apple.com" } ?? false }
+    var usesApple: Bool { auth?.currentUser?.providerData.contains { $0.providerID == LoginProvider.apple.rawValue } ?? false }
 
     func signOut() throws {
         generation = UUID()
