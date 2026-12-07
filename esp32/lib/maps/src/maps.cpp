@@ -6492,7 +6492,7 @@ void Maps::renderLiveForeground() {
   lv_obj_invalidate(canvasForeground);
   lastForegroundPresentationSignature = presentationSignature;
   if (canvasArrow != nullptr)
-    lv_obj_move_foreground(canvasArrow);
+    lv_obj_move_foreground(positionOverlay);
 }
 
 bool Maps::presentationGestureOwnsTransforms() const {
@@ -7692,8 +7692,9 @@ void Maps::deleteMapScrSprites() {
   recoveryPending_ = false;
   lastFramePresentationSignature = 0;
   lastForegroundPresentationSignature = 0;
-  if (Maps::canvasArrow)
-    lv_obj_delete(Maps::canvasArrow);
+  if (positionOverlay)
+    lv_obj_delete(positionOverlay);
+  positionOverlay = nullptr;
   if (Maps::canvasMap)
     lv_obj_delete(Maps::canvasMap);
   if (Maps::canvasMapTemp)
@@ -7802,7 +7803,15 @@ void Maps::createMapScrSprites() {
                           viewportHeight);
   lv_obj_center(Maps::canvasForeground);
 
-  Maps::canvasArrow = lv_obj_create(mapTile);
+  // Move position markers together when the raster stack changes. The arrow
+  // is the first child, so every friend badge stays above it.
+  positionOverlay = lv_obj_create(mapTile);
+  lv_obj_remove_style_all(positionOverlay);
+  lv_obj_set_size(positionOverlay, lv_pct(100), lv_pct(100));
+  lv_obj_remove_flag(positionOverlay, static_cast<lv_obj_flag_t>(
+      LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+  lv_obj_add_flag(positionOverlay, LV_OBJ_FLAG_EVENT_BUBBLE);
+  Maps::canvasArrow = lv_obj_create(positionOverlay);
   lv_obj_remove_style_all(Maps::canvasArrow);
   lv_obj_add_flag(Maps::canvasArrow, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(Maps::canvasArrow, LV_OBJ_FLAG_EVENT_BUBBLE);
@@ -8224,7 +8233,7 @@ bool Maps::renderRollingForeground() {
   lv_obj_clear_flag(Maps::canvasForeground, LV_OBJ_FLAG_HIDDEN);
   lv_obj_invalidate(Maps::canvasForeground);
   if (Maps::canvasArrow != nullptr)
-    lv_obj_move_foreground(Maps::canvasArrow);
+    lv_obj_move_foreground(positionOverlay);
   return true;
 }
 
@@ -8751,7 +8760,7 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
     lv_obj_move_background(Maps::canvasMapTemp);
     lv_obj_move_foreground(Maps::canvasMap);
     if (Maps::canvasArrow != nullptr)
-      lv_obj_move_foreground(Maps::canvasArrow);
+      lv_obj_move_foreground(positionOverlay);
   }
   applyDragPreviewOffset(dragPreviewController.committedOffset());
   return true;
@@ -9059,7 +9068,7 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
     lv_obj_move_background(Maps::canvasMapTemp);
     lv_obj_move_foreground(Maps::canvasMap);
     if (Maps::canvasArrow != nullptr)
-      lv_obj_move_foreground(Maps::canvasArrow);
+      lv_obj_move_foreground(positionOverlay);
   }
 #ifdef WAVESHARE_TOUCH_DIAGNOSTICS
   recordPinchPreviewFrame(true);
@@ -9344,7 +9353,7 @@ void Maps::displayMap() {
 }
 
 void Maps::updateSocialOverlay() {
-  if (!social_riders::ENABLED || !mapTile ||
+  if (!social_riders::ENABLED || !positionOverlay ||
       presentationGestureOwnsTransforms()) { social_riders::hideView(); return; }
   const uint32_t now=millis();
   const bool mapAvailable=hasVisibleProjection && publishedMapFound;
@@ -9421,9 +9430,9 @@ void Maps::updateSocialOverlay() {
     // Nearest-first order retains the closest rider when footprints overlap.
     bool overlaps=false;for(size_t j=0;j<count;++j)if(std::abs(used[j].x-x)<badge.width&&std::abs(used[j].y-y)<badge.height){social_riders::addClusterMember(usedSlots[j]);overlaps=true;break;}
     if(overlaps)continue;
-    usedSlots[count]=i;used[count++]={x,y};social_riders::draw(i,mapTile,x,y,*r,!fits,meters,now,scale);
+    usedSlots[count]=i;used[count++]={x,y};social_riders::draw(i,positionOverlay,x,y,*r,!fits,meters,now,scale);
   }
-  if(!mapAvailable && count) social_riders::showFallbackOrientation(mapTile,courseUp);
+  if(!mapAvailable && count) social_riders::showFallbackOrientation(positionOverlay,courseUp);
   social_riders::endFrame();
 }
 
@@ -9617,7 +9626,7 @@ void Maps::updatePositionOverlay() {
         lv_obj_clear_flag(Maps::canvasArrow, LV_OBJ_FLAG_HIDDEN);
       }
     }
-    lv_obj_move_foreground(Maps::canvasArrow);
+    lv_obj_move_foreground(positionOverlay);
   }
   MAPIO_LOG("MAPIO: display invalidateMs=%lu hasCanvas=%d hasArrow=%d\n",
             (unsigned long)(MAPIO_TIME_MS() - displayStartMs),
