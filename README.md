@@ -92,6 +92,8 @@ A sleek, Garmin-mounted bike computer. Get yours at [Bicino.com](https://bicino.
   </tr>
 </table>
 
+See more pictures and videos of the device in [our gallery](https://bicino.com/gallery).
+
 ## Get started
 
 1. **Buy your bike computer including Garmin mount at [bicino.com](https://bicino.com)** or get a generic [Waveshare 1.75"](https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm?sku=31262), or a [Waveshare 2.06"](https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm).
@@ -152,11 +154,70 @@ Ideas and feature requests are welcome, too! [Open an issue here](https://github
       <sub><b>London</b><br>Borough Market</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/singapore-navigation.webp"><img src="docs/images/bicino-demos/ride-screens/singapore-navigation.webp" width="190" alt="Bicino following a route on Orchard Road, Singapore"></a>
+      <br>
+      <sub><b>Singapore Navigation</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/dubai-navigation.webp"><img src="docs/images/bicino-demos/ride-screens/dubai-navigation.webp" width="190" alt="Bicino showing a right turn near Burj Khalifa, Dubai"></a>
+      <br>
+      <sub><b>Dubai Navigation</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/shanghai-navigation.webp"><img src="docs/images/bicino-demos/ride-screens/shanghai-navigation.webp" width="190" alt="Bicino following the Bund waterfront in Shanghai"></a>
+      <br>
+      <sub><b>Shanghai Navigation</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/3d-terrain.webp"><img src="docs/images/bicino-demos/ride-screens/3d-terrain.webp" width="190" alt="Bicino 3D terrain map showing the Alpe d’Huez climb"></a>
+      <br>
+      <sub><b>3D Terrain</b></sub>
+    </td>
+  </tr>
 </table>
 
-[Explore the Bicino gallery](https://bicino.com/gallery).
-
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+<details>
+<summary>Copernicus DEM terrain attribution</summary>
+
+Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
+and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
+ESA; all rights reserved.
+
+The organisations in charge of the Copernicus programme by law or by
+delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
+
+</details>
+
+## Apple Workout on your Bike Computer
+
+<table width="100%">
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/workout-stats.webp"><img src="docs/images/bicino-demos/ride-screens/workout-stats.webp" width="190" alt="Bicino showing heart rate, heart rate zone, ride distance and workout time"></a>
+      <br>
+      <sub><b>Live Workout Stats</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/power-and-cadence.webp"><img src="docs/images/bicino-demos/ride-screens/power-and-cadence.webp" width="190" alt="Bicino showing power in watts and cadence in revolutions per minute"></a>
+      <br>
+      <sub><b>Watt &amp; Cadence Sensors</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/speed.webp"><img src="docs/images/bicino-demos/ride-screens/speed.webp" width="190" alt="Bicino showing current and average cycling speed"></a>
+      <br>
+      <sub><b>Speed</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/elevation.webp"><img src="docs/images/bicino-demos/ride-screens/elevation.webp" width="190" alt="Bicino showing route elevation, grade, total ascent and the climb ahead"></a>
+      <br>
+      <sub><b>Elevation Data</b></sub>
+    </td>
+  </tr>
+</table>
 
 ## License
 
