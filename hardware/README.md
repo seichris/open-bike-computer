@@ -318,15 +318,25 @@ reconnecting from a fresh app does not overwrite device state with app
 defaults.
 
 The local 2.06 schematic labels the AXP2101 IRQ net `EXIO5`, but does not route
-that net to an ESP32 GPIO or a populated I/O expander. It therefore cannot wake
-firmware through a direct GPIO interrupt on this board revision.
+that net to an ESP32 GPIO or a populated I/O expander. The PMU interrupt
+therefore cannot wake firmware through a direct GPIO interrupt on this board
+revision.
+
+The key itself is visible on a GPIO. The schematic inverts the `PWRON` net with
+a BSS138 onto `SYS_OUT` (10 k pull-up to 3V3) and routes `SYS_OUT` to GPIO10:
+low at rest, high while PWR is held. Waveshare's factory `ButtonTest`
+(`examples/factory/components/ButtonTest` in the demo repository) reads the key
+there as `PWR_GPIO = GPIO_NUM_10`, active-high, with both internal pulls
+disabled, next to the active-low pulled-up BOOT on GPIO0. No other firmware
+function uses GPIO10 on the 2.06 (on the 1.75 it is the I2S data input). See
+[PWR key wake from deep sleep](#9-pwr-key-wake-from-deep-sleep).
 
 ### Buttons, External Pads, And Power
 
 | Function | GPIO / Net | Notes |
 |---|---:|---|
 | BOOT | GPIO0 | Standard ESP32-S3 boot strap / user button |
-| PWR | PMU `PWRON` path | Side power key; not the same behavior as BOOT |
+| PWR | PMU `PWRON` path; `SYS_OUT` on GPIO10 | Side power key; not the same behavior as BOOT. GPIO10 carries the inverted key level (high while held) |
 | UART | U0TXD/U0RXD | Exposed as reserved UART pads per product page/schematic |
 | USB | USB_P/USB_N and reserved USB pads | Type-C connector plus pads |
 | I2C pads | GPIO15/GPIO14 | Shared with onboard devices |
@@ -373,6 +383,7 @@ card, and factory firmware.
 | IMU | Partially verified | QMI8658 found at `0x6B` and reports motion; axis/sign tests still need validation on 2.06 |
 | Audio | Verified / implemented | ES8311 speaker plays generated and embedded 16 kHz PCM; app selects the sound and `0...100%` playback volume, defaulting to 70% |
 | Power / Battery | Partially verified | AXP2101 status readable; runtime and sleep paths never switch PMIC outputs. At boot, one compatibility operation may set only register `0x90` bit `0x80` to recover the established display supply after older firmware left it off; all other bits and voltage registers remain unchanged |
+| PWR key wake from deep sleep | Implemented / validation pending | EXT0 on `SYS_OUT` (GPIO10), compiled only into `WAVESHARE_AMOLED_206_REMOTE_DEBUG` until the [bench acceptance](#9-pwr-key-wake-from-deep-sleep) passes on a 2.06 |
 
 ## 2.06 Bring-up Rules
 
@@ -582,6 +593,12 @@ separate 2.06-inch target.
 | Signal | GPIO |
 |---|---|
 | BOOT | GPIO 0 |
+| PWR | none: AXP2101 `PWRON` only |
+
+The 1.75 schematic also inverts `PWRON` onto `SYS_OUT`, but routes it to
+TCA9554 P4 (`EXIO4`), and the expander's `INT` output has only a pull-up. No
+ESP32-S3 pin sees the key, on the plain board or the GNSS variant (same
+schematic). See [PWR key wake from deep sleep](#9-pwr-key-wake-from-deep-sleep).
 
 ### Breakout Pads (Bottom Edge of PCB)
 
@@ -623,6 +640,13 @@ Safety rules:
   operation may read/modify/write only the PWR-button off-level bits (`3:2`) in
   register `0x27`; charger current/voltage, input limits, BATFET, DCDC, LDO,
   and every other AXP2101 register remain read-only.
+- The PWR-key deep-sleep wake stays inside this allowlist. Arming it before
+  sleep writes `0x41` (enable the key events) and `0x49` (acknowledge old
+  ones) through the guarded helper and reads `0x41` back. The 1.75
+  coprocessor program then only reads `0x49`: the bytes it sends are the
+  device address and that register number, never register data, and it leaves
+  the latched event for the booting firmware to acknowledge. Register `0x27`
+  and the four-second hard-off are untouched.
 - Turn the AMOLED panel off with its controller command. Do not assume an
   AXP2101 enable bit belongs exclusively to the display or another peripheral.
 - A black screen is not sufficient evidence that an AXP rail should be forced;
@@ -651,8 +675,10 @@ Verified firmware behavior:
 - The 1.75 schematic routes AXP2101 `IRQ` to TCA9554 P5 (`EXIO5`). The
   TCA9554's own `INT` pin is not routed to the ESP32, so this is readable only
   through another I2C transaction and is not a firmware wake GPIO. Keep the
-  deadline-based AXP2101 status polling unless a later board revision exposes
-  a direct interrupt.
+  deadline-based AXP2101 status polling while awake unless a later board
+  revision exposes a direct interrupt. In deep sleep the same latched status
+  is what the coprocessor polls
+  ([PWR key wake from deep sleep](#9-pwr-key-wake-from-deep-sleep)).
 
 These rules are intentionally strict for the 1.75-inch board implicated in the
 short investigation. The 2.06-inch board has one separate, established
@@ -768,6 +794,14 @@ GPIO15/GPIO14. Keep the bus conservative:
   the active controller after a failed transaction. Those recovery operations
   caused shared-bus startup failures on the tested board; a reboot remains the
   fallback for a persistent controller fault.
+- One bounded exception drives the two pins without `Wire`: the PWR-key wake
+  coprocessor program on the 1.75. It runs only in deep sleep, after
+  `Wire.end()` released the pins and while the main processor reports itself
+  asleep; it starts a transfer only when both lines are high, never clocks a
+  line that a device holds, never retries within a poll, and after 32 polls in
+  a row without a clean read returns both pins to the digital domain and stops
+  itself. Boot stops it and takes the pins back before `Wire` is configured.
+  It is not a recovery mechanism and must not become one.
 - Avoid large burst reads on this bus unless tested on the connected board.
 
 ### 6. RTC (PCF85063)
@@ -909,6 +943,188 @@ policy/protocol tests prove native-first ordering and app persistence semantics,
 but an exact-head old-HSPI -> warm-reboot compatibility mount -> full-power-off
 -> native-SDMMC sequence remains a physical release gate.
 
+### 9. PWR Key Wake From Deep Sleep
+
+A short press of PWR wakes the board from deep sleep, next to BOOT. The
+firmware enters deep sleep only through the shutdown pipeline (disconnected
+timeout, then the storage, recording, renderer and radio barrier); this
+feature adds a wake source to that one entry and nothing else.
+
+**Status: implemented, physical validation pending on every target.** The
+feature is compiled only with `-DPWR_KEY_DEEP_SLEEP_WAKE=1`, and only these
+developer profiles set it:
+
+| Target | Profile that carries the feature | Route |
+|---|---|---|
+| 1.75 | `WAVESHARE_AMOLED_175_REMOTE_DEBUG` | Coprocessor polls the PMU |
+| 1.75 with GNSS | `WAVESHARE_AMOLED_175_GNSS_REMOTE_DEBUG` | Coprocessor polls the PMU |
+| 2.06 | `WAVESHARE_AMOLED_206_REMOTE_DEBUG` | `SYS_OUT` level on GPIO10 |
+
+Ordinary, production, qualification and release images compile none of it and
+wake on BOOT alone, as before. `tools/tests/test_firmware_profile_config.py`
+fails if the flag appears anywhere else. Each target is its own gate: after
+its bench acceptance below passes and is recorded here, a separate change moves
+the flag into that target's ordinary and production profiles. The 3.97-inch
+e-paper board has no examined route and is not part of this.
+
+#### What is common to both routes
+
+- BOOT stays the EXT1 any-low wake on GPIO0 and is configured first. Every
+  failure of the PWR-key path (PMU unreachable, bus not idle, wake source or
+  coprocessor refused) leaves that sleep waking on BOOT only, and the next
+  boot reports why.
+- Holding PWR for four seconds still cuts power in the PMU. From deep sleep
+  that looks like: the press wakes the board, it starts booting, and the PMU
+  switches it off at four seconds. Register `0x27` is not written by this
+  feature.
+- On the way into sleep, while `Wire` still works, the firmware enables the
+  three PWR-key events (`0x41`) and acknowledges old ones (`0x49`), so only a
+  press made after that is latched.
+- The press that woke the board is silent. At boot the firmware reads the
+  latched press and release edges instead of discarding them and drops every
+  key event until that press has been released plus 250 ms (the PMU reports
+  the short press at release). A release edge that never arrives ends the
+  hold after six seconds, longer than any press the PMU allows. After that the
+  next press is an ordinary one: back to the previous navigation screen, or
+  the pairing confirmation. A boot that was not woken by PWR drops nothing.
+- Each boot prints one line in the wake-configuration stage:
+  `PWR_KEY_WAKE schema=1 source=<level_gpio|pmu_event_poll> wake_cause=<n>
+  woken_by_key=<0|1> armed=<result>`, where `wake_cause` is the SDK value
+  (0 none, 2 EXT0, 3 EXT1, 6 coprocessor) and `armed` is how the previous sleep
+  entry ended: `armed`, `not_attempted` (no deep sleep before this boot),
+  `pmu_events_unavailable`, `bus_not_idle`, `program_rejected`,
+  `wake_source_rejected`, `coprocessor_start_failed` or `key_active_at_sleep`.
+
+#### 2.06: `SYS_OUT` level on GPIO10
+
+EXT0 wakes on GPIO10 high while EXT1 keeps watching BOOT for low. The two
+inputs need opposite levels and the ESP32-S3 has a single EXT1 level for all
+of its pins, so the key cannot be a second EXT1 pin; ESP-IDF 5.5 allows EXT0
+together with EXT1 on this chip. EXT0 keeps the RTC peripheral domain powered
+in sleep, so BOOT's pull-up is enabled in the RTC domain as well. Internal
+pulls on GPIO10 are off; the board's inverter and 10 k pull-up drive it.
+
+If GPIO10 already reads high when the board is about to sleep (key held, or a
+board revision whose net idles high), EXT0 is not armed for that sleep
+(`armed=key_active_at_sleep`): it would wake the board immediately, every
+time.
+
+#### 1.75 and 1.75 with GNSS: the coprocessor polls the PMU
+
+No pin sees the key, so the ULP coprocessor reads the PMU's latched press
+event while the main cores stay in deep sleep. Every 100 ms it reads register
+`0x49` of the AXP2101 (`0x34`) over GPIO15 (SDA) and GPIO14 (SCL), driven as
+open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
+(key pressed) is set. One poll takes about a millisecond.
+
+- The program is a ULP-FSM image assembled at compile time by ordinary C++
+  (`lib/power/pmu_key_poll_program.hpp`) and loaded with `ulp_load_binary()`.
+  The pinned toolchain has neither a ULP assembler nor a RISC-V compiler, and
+  this needs neither, no SDK configuration change and no generated file. A
+  host test runs the same words on a model of the coprocessor, the bus and the
+  PMU.
+- It touches the bus only when the RTC controller reports the main processor
+  asleep and ready to be woken, and only when both lines are high. It sends
+  the device address and the register number, reads one byte, and ends with a
+  STOP. It does not write a register, does not acknowledge the event, does not
+  address another device, does not retry within a poll and has no unbounded
+  loop.
+- A poll without a clean read is a strike (`last_reason` 1 main processor
+  awake, 2 a line was low, 3 no acknowledge). After 32 strikes in a row, about
+  three seconds, the program retires: it returns GPIO15 and GPIO14 to the
+  digital domain and stops its own timer. A clean read resets the count.
+  Strikes of the first kind are normal: the coprocessor keeps its 100 ms
+  rhythm while the board enters sleep and while it boots after a wake, and
+  leaves the bus alone. Strikes of the other two kinds are also counted in
+  `bus_faults`, which is never reset during a sleep.
+- The pins are lent to the RTC domain only after `Wire.end()`, released, and
+  checked to be high first. `setup()` begins by stopping the coprocessor
+  timer, waiting out a poll in progress and returning BOOT, SDA and SCL to the
+  digital domain, before anything configures a pin or the bus.
+- The boot line adds `coprocessor_timer=<0|1>` (still running when the board
+  woke) and, after an armed sleep, `strikes=<n> last_reason=<n>
+  last_status=0x<hhhh> bus_faults=<n>` (`last_status=0xFFFF`: the PMU was
+  never read). A healthy sleep reads `bus_faults=0`, a `last_status` other
+  than `0xFFFF`, and a few strikes with `last_reason=1` from the boot itself.
+  `coprocessor_timer=0` with `strikes=32 last_reason=1` only means the boot
+  took more than three seconds to reach `setup()`; with `last_reason` 2 or 3
+  the program retired on a bus it could not read.
+- The GNSS variant has the same PWR, PMU and bus wiring; its receiver is one
+  more device on the bus that the program never addresses. It is still its own
+  gate, because the receiver stays powered in sleep and shares the two lines.
+
+#### Bench acceptance (per target; none has been run)
+
+Use a board enrolled for the target, on battery and on USB, with the matching
+`*_REMOTE_DEBUG` image built and uploaded by `tools/build_firmware.py`, and
+`tools/capture_boot.py` armed across each sleep and wake so that opening the
+port does not reset the board. Record the exact commit, the captures and the
+results in this section before changing any profile.
+
+1. Cold start after full power removal: the normal ready gates pass and the
+   line reads `wake_cause=0 woken_by_key=0 armed=not_attempted`. Awake PWR
+   actions behave as before: a short press steps back a navigation screen,
+   and PWR confirms a pairing comparison.
+2. Let the board reach deep sleep through the disconnected timeout. Wake it
+   with BOOT: `wake_cause=3 woken_by_key=0 armed=armed`; on the 1.75 also
+   `bus_faults=0`, a `last_status` that is not `0xFFFF` and has bit `1`
+   clear, and `last_reason=1` if any strikes are shown.
+3. Sleep again and tap PWR (well under a second). The board wakes:
+   `wake_cause=2` on the 2.06, `wake_cause=6` on the 1.75, `woken_by_key=1`.
+   The tap causes no screen change or pairing confirmation.
+4. After that boot, a second short press performs its ordinary action once.
+5. Sleep again, press PWR and keep it down for about two seconds while the
+   board boots, then release. Still no action from that press; the next press
+   acts normally.
+6. From sleep, hold PWR past four seconds: the PMU cuts power. A further press
+   powers the board on as a cold start (`wake_cause=0`).
+7. Leave the board asleep for at least an hour, then wake it once with PWR and
+   once with BOOT. On the 1.75 the line must show `bus_faults=0` and a
+   `last_status` other than `0xFFFF`; a fault count, `last_status=0xFFFF` or
+   `last_reason` 2 or 3 means polls failed and is a finding.
+8. Repeat sleep and PWR wake at least 20 times, some of them with the phone
+   reconnecting right after the wake. Touch, the I/O expander, RTC, IMU, SD
+   and (on the GNSS variant) the receiver must start normally every time:
+   no I2C recovery or phantom-device lines at boot.
+9. 2.06 only: hold PWR at the moment the disconnected timeout expires. The
+   board sleeps without waking at once, and the next boot (BOOT wake) reads
+   `armed=key_active_at_sleep`.
+10. Measure deep-sleep current with the feature image and with the ordinary
+    image of the same commit on the same board and battery, and record both.
+    The 2.06 keeps the RTC peripheral domain powered; the 1.75 also runs the
+    coprocessor for about a millisecond ten times a second.
+11. Run one ride-recording and map session, end it, let the board sleep and
+    wake it with PWR: the recording and the SD card are intact, as after a
+    BOOT wake.
+
+What only this bench run can establish, because no host check can: that the
+RTC controller's ready-for-wake bit reads 0 while the main processor runs;
+the coprocessor's instruction timing on silicon; that the PMU latches the
+press edge within one poll period and keeps it; the level and timing of
+`SYS_OUT` on a real 2.06; BOOT's behaviour with the RTC peripheral domain
+kept on; and the added sleep current.
+
+#### Recovery
+
+- The feature never blocks BOOT wake, USB, or the PMU's four-second
+  power-off, so a board that misbehaves in sleep is recovered by a BOOT press,
+  by holding PWR for four seconds and pressing it again, or by removing USB
+  and battery.
+- To take the feature off a board, upload the ordinary profile of the same
+  target (`WAVESHARE_AMOLED_175`, `WAVESHARE_AMOLED_175_GNSS` or
+  `WAVESHARE_AMOLED_206`) with `tools/build_firmware.py`, holding BOOT while
+  reconnecting USB if the port does not appear. That image does not contain
+  the wake path.
+- A 1.75 taken into download mode straight out of deep sleep (BOOT held as it
+  wakes) never runs the feature image's own pin handover. The coprocessor
+  covers that case: about three seconds after the main processor is awake it
+  has returned GPIO15 and GPIO14 to the digital domain and stopped, long
+  before a new image is written and started. A full power removal clears the
+  RTC domain at once.
+- The feature leaves nothing persistent: no NVS key, no PMIC setting beyond
+  the key-event enable bits that awake firmware already sets, no partition or
+  SD content.
+
 ---
 
 ## I2C Device Scan Reference
@@ -937,6 +1153,7 @@ When scanning the I2C bus, you should find:
 | IMU | ✅ Diagnostic | QMI8658 @ 0x6B primary / 0x6A fallback; low-rate diagnostic accel/gyro sampling only |
 | I/O Expander | ✅ Working | TCA9554 @ 0x20 controls touch reset; can be missed early but recovered by shared I2C retry/recovery |
 | Audio | ⚠️ Working / calibration pending | ES8311 + NS4150B playback and BLE-triggered honk verified; the external `F3` speaker's rating and final volume calibration remain unknown |
+| PWR key wake from deep sleep | ⚠️ Implemented / validation pending | Coprocessor poll of the AXP2101 key event, compiled only into `WAVESHARE_AMOLED_175_REMOTE_DEBUG` (and the GNSS variant's remote-debug profile) until the [bench acceptance](#9-pwr-key-wake-from-deep-sleep) passes per target |
 | GNSS | ❌ Not populated on the plain model | The LC76G footprint is unpopulated and the header UART pads are UART0; the assembled variant is target `WAVESHARE_AMOLED_175_GNSS` with its own gates ([waveshare-amoled-175-gnss.md](waveshare-amoled-175-gnss.md)) |
 
 ## Known Issue: I2C Bus Instability

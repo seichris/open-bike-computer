@@ -21,6 +21,7 @@
 #include "firmware_update_http.hpp"
 #include "power.hpp"
 #include "power_management.hpp"
+#include "pwr_key_wake.hpp"
 #include "ride_diagnostics.hpp"
 #include "speaker.hpp"
 #include "ui_scheduler.hpp"
@@ -34,6 +35,46 @@ namespace {
 
 static_assert(!board::touch::ext1WakeSource || board::touch::interrupt <= 21,
               "EXT1 wake needs an RTC GPIO");
+
+// Drops the key events of the press that woke the board from deep sleep.
+// Idle on every other boot.
+pwr_key_wake::policy::WakePressGate wakePressGate;
+
+// Every reader of the PMIC key events goes through here, so the gate sees the
+// release of the wake press whoever happens to read it.
+bool readPowerButtonEvents(
+    waveshare_board::axp2101::PowerButtonEvents &events) {
+  if (!waveshare_board::axp2101::readAndClearPowerButtonEvents(events)) {
+    return false;
+  }
+  if (wakePressGate.swallow(events.positiveEdge, millis())) {
+    events = {};
+  }
+  return true;
+}
+
+// On a boot that the PWR key woke, the PMU still holds the edges of that
+// press (its events were cleared on the way into sleep). This starts key
+// events without discarding them and reads them instead: they say whether the
+// press has ended, and the gate keeps its short-press report from acting as a
+// key press. Returns false, having done nothing, on every other boot.
+bool startKeyEventsAfterPowerKeyWake() {
+  if (!pwr_key_wake::bootWokenByPowerKey()) {
+    return false;
+  }
+  waveshare_board::axp2101::PowerButtonEvents latched;
+  const bool enabled =
+      waveshare_board::axp2101::enablePowerButtonEventsKeepingLatched();
+  const bool read =
+      enabled &&
+      waveshare_board::axp2101::readAndClearPowerButtonEvents(latched);
+  wakePressGate.begin(true, read, latched.negativeEdge, latched.positiveEdge,
+                      millis());
+  if (!enabled) {
+    Serial.println("AXP2101: PWR button-event monitoring unavailable");
+  }
+  return true;
+}
 
 void queueDeviceTransferStatusNotification() {
   bleNavServer.requestDeviceTransferStatusNotification();
@@ -176,8 +217,11 @@ bool processFirmwareMaintenance() {
 void beginInput() {}
 
 void beginAudio() {
+  // First, so that nothing started below can acknowledge the wake press.
+  const bool keptWakePressEvents = startKeyEventsAfterPowerKeyWake();
   waveshare_board::speaker::begin();
-  if (!waveshare_board::axp2101::setPowerButtonEventMonitoring(true)) {
+  if (!keptWakePressEvents &&
+      !waveshare_board::axp2101::setPowerButtonEventMonitoring(true)) {
     Serial.println("AXP2101: PWR button-event monitoring unavailable");
   }
 }
@@ -190,13 +234,12 @@ bool keepBootPairingGateArmed() { return false; }
 
 bool takePowerButtonEvents(
     waveshare_board::axp2101::PowerButtonEvents &events) {
-  return waveshare_board::axp2101::readAndClearPowerButtonEvents(events);
+  return readPowerButtonEvents(events);
 }
 
 bool discardStalePairingInput() {
   waveshare_board::axp2101::PowerButtonEvents stalePowerButtonEvents;
-  return waveshare_board::axp2101::readAndClearPowerButtonEvents(
-      stalePowerButtonEvents);
+  return readPowerButtonEvents(stalePowerButtonEvents);
 }
 
 }  // namespace board::startup
