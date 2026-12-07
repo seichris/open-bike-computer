@@ -321,6 +321,7 @@ private:
     uint16_t renderHeight = 0;
     uint16_t overscanPixels = 0;
     uint16_t recoveryRasterInset = 0;
+    uint16_t followRasterInset = 0;
     size_t renderStridePixels = 0;
     double rotationRad = 0.0;
     uint32_t cancellationGeneration = 0;
