@@ -225,6 +225,16 @@ int main() {
                         frames[fields[0]] = int(fields[-2])
             # Native compiler frames are a regression gate, not an ESP32 total
             # stack budget. The exact linked image still needs IRQ/SDK margins.
+            def frame_size(names):
+                matches = [
+                    value for symbol, value in frames.items()
+                    if any(marker in symbol for marker in names)
+                    and not any(marker in symbol for marker in
+                                ('clE', '$_', 'lambda', 'Workspace', '.cold'))
+                ]
+                self.assertEqual(len(matches), 1, names)
+                return matches[0]
+
             for names, limit in (
                 (('MapOperationStorage4read', 'MapOperationStorage::read'), 384),
                 (('Store7restore', 'Store::restore'), 512),
@@ -234,7 +244,6 @@ int main() {
                 (('selectReadyStreamMap',), 1536),
                 (('recoverStreamActivationTransaction',), 1536),
                 (('finalizeOperation',), 1024),
-                (('readInstalledMap',), 1024),
                 (('readMapLibrary',), 768),
                 (('selectInstalledMap',), 1024),
                 (('removeInstalledMap',), 1536),
@@ -245,9 +254,22 @@ int main() {
                 (('writeActiveMap',), 128),
                 (('persistPredecessorAnchor',), 768),
             ):
-                values = [value for name, value in frames.items() if any(marker in name for marker in names) and "clE" not in name and "$_" not in name and "lambda" not in name and "Workspace" not in name and ".cold" not in name]
-                self.assertEqual(len(values), 1, names)
-                self.assertLessEqual(values[0], limit, names)
+                self.assertLessEqual(frame_size(names), limit, names)
+
+            # The installed-map reader now calls the metadata and payload
+            # helpers in sequence. Match each method by its full name and
+            # include the larger nested frame in the existing reader budget.
+            def installed_reader_frame(method):
+                return frame_size((
+                    f'MapTransferInstaller{len(method)}{method}E',
+                    f'MapTransferInstaller::{method}(',
+                ))
+
+            reader = installed_reader_frame('readInstalledMap')
+            metadata = installed_reader_frame('readInstalledMapMetadata')
+            availability = installed_reader_frame('finishInstalledMapAvailability')
+            self.assertLessEqual(reader + max(metadata, availability), 1024,
+                                 'readInstalledMap and its direct helpers')
 
     def test_actual_storage_rejects_size_races_and_restore_allocation_failure(self):
         compiler = shutil.which('g++')
