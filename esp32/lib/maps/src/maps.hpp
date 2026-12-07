@@ -984,6 +984,7 @@ public:
   void deleteMapScrSprites();
   void createMapScrSprites();
   renderer_diagnostics::CameraSample captureCameraMetadata() const;
+  void noteMapPanelPresented();
 #if DEVICE_REMOTE_DEBUG
   void noteColdMapPanelFlush(uint32_t nowMs);
 #endif

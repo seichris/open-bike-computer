@@ -5829,10 +5829,13 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   }
 
   request.version.routeRevision = routeOverlay.revision();
-  const bool warmRigidFollow =
-      request.context.bakeGuidanceRoute && MAP_RENDER_ROUND_VIEWPORT &&
-      !recoveringExit && request.birdsEye &&
-      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
+  const bool movingGuidance = request.context.followViewportShift &&
+      MAP_RENDER_ROUND_VIEWPORT && request.birdsEye &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0;
+  const bool cameraLead = renderer_tuning::hasCameraLead(
+      request.context.tuning.profile, movingGuidance);
+  const bool warmRigidFollow = movingGuidance && !recoveringExit &&
+      (cameraLead || request.context.bakeGuidanceRoute) &&
       followPosition && hasPresentedPose &&
       publishedMapFound && hasVisibleProjection && visibleRenderResult.drawMs != 0 &&
       (visibleRenderResult.detail == RenderDetail::Full ||
@@ -5848,8 +5851,7 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       : expectedLatencyMs;
   // Aim the full raster at the expected position at worker completion. In
   // stable-camera modes the entire raster, including its mask, swaps together.
-  if (map_profile_protocol::STABLE_CAMERA_ENABLED &&
-      renderer_tuning::hasCameraLead(request.context.tuning.profile) &&
+  if (map_profile_protocol::STABLE_CAMERA_ENABLED && cameraLead &&
       followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
       headingResolver.source() == map_presentation::HeadingResolver::Source::Measured) {
     double leadMeters = map_camera::predictiveLeadMeters(
@@ -7947,13 +7949,16 @@ renderer_diagnostics::CameraSample Maps::captureCameraMetadata() const {
   return sample;
 }
 
-#if DEVICE_REMOTE_DEBUG
-void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
+void Maps::noteMapPanelPresented() {
   if (forwardHandoff_.offset > 0 && isMainScreen && isMapGuidanceScreenActive()) {
     forwardHandoff_.presented(
         static_cast<int>(stableViewportShift.y) - shownForwardHandoffOffset_,
         shownForwardHandoffOffset_);
   }
+}
+
+#if DEVICE_REMOTE_DEBUG
+void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
   const auto &frame = visibleRenderResult;
   if (!publishedMapFrame || !isMainScreen ||
       (!isMapScreenActive() && !isMapGuidanceScreenActive()) ||

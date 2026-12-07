@@ -55,6 +55,25 @@ LV_CONFIG_TEMPLATE = (ROOT / "tools/lv_conf_template.h").read_text(
 
 
 class DeviceDebugHttpContractTests(unittest.TestCase):
+    def test_panel_recorder_retires_its_storage_before_shutdown_drains(self):
+        video = (ROOT / "lib/device_debug/panel_video.cpp").read_text()
+        shutdown = MAIN[MAIN.index("power.configureShutdown("):]
+        self.assertLess(shutdown.index("panel_video::beginShutdown()"),
+                        shutdown.index("panel_video::pollShutdownQuiescence()"))
+        self.assertLess(shutdown.index("panel_video::pollShutdownQuiescence()"),
+                        shutdown.index("storage.pollShutdownQuiescence()"))
+        stop = video[video.index("void beginShutdown() {"):video.index("void poll(uint32_t now)")]
+        self.assertIn("shuttingDown.store(true)", stop)
+        self.assertIn("active.store(false)", stop)
+        self.assertIn("!finished.load()", stop)
+        startup = video[video.index("void recordFrames(void *)"):video.index("void exportFrames(void *)")]
+        self.assertLess(startup.index("active.store(descriptor >= 0)"),
+                        startup.index("if (shuttingDown.load())"))
+        export = video[video.index("void exportFrames(void *)"):video.index("bool isRecordingName(")]
+        self.assertIn("while (healthy && !shuttingDown.load())", export)
+        self.assertLess(export.index("storage.closeDescriptor(descriptor)"),
+                        export.index("finished.store(true)"))
+
     def test_shared_json_builder_preserves_wire_values(self):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / "json-builder"

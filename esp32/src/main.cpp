@@ -191,6 +191,7 @@ static uint32_t wavesharePowerPairingGeneration = 0;
 // Called by the panel driver only after a frame has reached the display. This
 // keeps physical confirmation disabled until the comparison code is visible.
 void appDisplayFlushCompleted() {
+  mapView.noteMapPanelPresented();
 #if DEVICE_REMOTE_DEBUG
   mapView.noteColdMapPanelFlush(millis());
 #endif
@@ -1521,15 +1522,21 @@ void setup() {
   usb_recovery_status::begin();
   power.setShutdownDeferredCallback(showShutdownDeferredNotice);
   power.configureShutdown(
-      []() { deviceTransferHttp.beginShutdown(); return true; },
+      []() {
+        deviceTransferHttp.beginShutdown();
+        mapTransferHttp.beginShutdown();
+        panel_video::beginShutdown();
+        return true;
+      },
       []() {
         deviceTransferHttp.pollShutdown();
         mapTransferHttp.submitPendingOperationTask();
         // A board without the speaker path answers quiescent at once.
         const bool audioStopped = waveshare_board::speaker::pollShutdownQuiescence();
         const bool bleWritesStopped = bleNavServer.pollShutdownQuiescence();
-        return bleWritesStopped && audioStopped && deviceTransferHttp.isShutdownQuiescent() &&
-               mapTransferHttp.shutdownQuiescent();
+        const bool panelVideoStopped = panel_video::pollShutdownQuiescence();
+        return bleWritesStopped && audioStopped && panelVideoStopped &&
+               deviceTransferHttp.isShutdownQuiescent() && mapTransferHttp.shutdownQuiescent();
       },
       []() { return mapView.pollShutdownQuiescence(); },
       []() { return deviceTransferHttp.commitInProgress(); },

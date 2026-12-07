@@ -258,11 +258,17 @@ bool MapTransferHttpServer::streamInstallSupported() const {
 }
 
 bool MapTransferHttpServer::setEnabled(bool enabled) {
-  lockState();
-  const bool rollbackBusy = rollbackKind_ != RollbackKind::None || librarySubmitted_ ||
-      pendingRendererAcknowledgement_ || (!libraryAction_.empty() && libraryAction_ != "refresh");
-  unlockState();
-  if (enabled && rollbackBusy) {
+  bool blocked = false;
+  if (enabled) {
+    StateGuard guard(*this);
+    blocked = libraryShuttingDown_ || rollbackKind_ != RollbackKind::None ||
+        pendingRendererAcknowledgement_ ||
+        (librarySubmitted_ && !libraryNeedsNextSlice_) ||
+        (!libraryAction_.empty() && libraryAction_ != "refresh");
+    if (!blocked)
+      discardIdleLibraryRefreshLocked("library_busy");
+  }
+  if (blocked) {
     setLastError("library_busy", "device map selection is still finishing; try again shortly");
     return false;
   }
@@ -279,6 +285,31 @@ void MapTransferHttpServer::process() {
   submitPendingRollback();
   submitPendingOperationTask();
   submitLibraryTask();
+}
+
+void MapTransferHttpServer::discardIdleLibraryRefreshLocked(const char *code) {
+  if (libraryAction_ != "refresh" || (librarySubmitted_ && !libraryNeedsNextSlice_))
+    return;
+  if (!libraryRequestID_.empty()) {
+    libraryCommandID_ = std::move(libraryRequestID_);
+    libraryCommandError_ = code;
+  }
+  libraryAction_.clear();
+  librarySession_.clear();
+  libraryReceipt_.clear();
+  libraryRequestID_.clear();
+  libraryScan_.reset();
+  libraryScanPolicyError_.clear();
+  libraryNeedsNextSlice_ = librarySubmitted_ = false;
+  ++libraryRevision_;
+  libraryPageOffset_ = 0;
+  operationStatusNotification_ = true;
+}
+
+void MapTransferHttpServer::beginShutdown() {
+  StateGuard guard(*this);
+  libraryShuttingDown_ = true;
+  discardIdleLibraryRefreshLocked("library_shutdown");
 }
 
 bool MapTransferHttpServer::shutdownQuiescent() const {
@@ -306,7 +337,8 @@ bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
   StateGuard guard(*this);
   const bool replacingPausedRefresh = action != "refresh" &&
       libraryAction_ == "refresh" && libraryNeedsNextSlice_;
-  if (transferEnabled || (librarySubmitted_ && !replacingPausedRefresh) ||
+  if (libraryShuttingDown_ || transferEnabled ||
+      (librarySubmitted_ && !replacingPausedRefresh) ||
       (!libraryAction_.empty() && libraryAction_ != "refresh") ||
       pendingCommitGrant_ != 0 || !activationState_.acceptsUploads() ||
       pendingRendererAcknowledgement_ || rollbackKind_ != RollbackKind::None) {
@@ -459,7 +491,8 @@ void MapTransferHttpServer::submitLibraryTask() {
   std::function<bool()> probe;
   {
     StateGuard guard(*this);
-    if (libraryAction_.empty() || (librarySubmitted_ && !libraryNeedsNextSlice_)) return;
+    if (libraryShuttingDown_ || libraryAction_.empty() ||
+        (librarySubmitted_ && !libraryNeedsNextSlice_)) return;
     probe = streamStorageProbe_;
   }
   // The probe names this boot's card. Storage pins its backend at startup and
@@ -469,7 +502,8 @@ void MapTransferHttpServer::submitLibraryTask() {
   // runs. So the write check does not gate the library.
   const bool mounted = probe ? probe() : streamStorageAvailable_;
   StateGuard guard(*this);
-  if (libraryAction_.empty() || (librarySubmitted_ && !libraryNeedsNextSlice_)) return;
+  if (libraryShuttingDown_ || libraryAction_.empty() ||
+      (librarySubmitted_ && !libraryNeedsNextSlice_)) return;
   if (!mounted) {
     libraryScan_.reset(); libraryNeedsNextSlice_ = librarySubmitted_ = false;
     // Nothing can list, use or remove a map. Answer the queued action now: a
@@ -532,7 +566,17 @@ void MapTransferHttpServer::ownedLibraryTask(void *context, const char *, bool) 
 
 void MapTransferHttpServer::executeLibraryTask() try {
   std::string action, session, receipt, requestID;
-  { StateGuard guard(*this); action = libraryAction_; session = librarySession_; receipt = libraryReceipt_; requestID = libraryRequestID_; }
+  {
+    StateGuard guard(*this);
+    if (libraryShuttingDown_ && libraryAction_ == "refresh") {
+      // A queued callback has reached its first safe checkpoint. There is
+      // no storage work left for it to do once the old snapshot is retired.
+      libraryNeedsNextSlice_ = true;
+      discardIdleLibraryRefreshLocked("library_shutdown");
+      return;
+    }
+    action = libraryAction_; session = librarySession_; receipt = libraryReceipt_; requestID = libraryRequestID_;
+  }
 #if DEVICE_REMOTE_DEBUG
   Serial.printf("COLDLIBRARY action=%s t=%lu\n", action.c_str(), (unsigned long)millis());
 #endif
@@ -544,6 +588,8 @@ void MapTransferHttpServer::executeLibraryTask() try {
     // between slices. Publish only a completed scan.
     StateGuard guard(*this);
     libraryNeedsNextSlice_ = librarySubmitted_ = bool(libraryScan_);
+    if (libraryShuttingDown_)
+      discardIdleLibraryRefreshLocked("library_shutdown");
 #if DEVICE_REMOTE_DEBUG
     Serial.printf("COLDLIBRARY deferred t=%lu\n", (unsigned long)millis());
 #endif

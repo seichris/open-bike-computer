@@ -89,6 +89,14 @@ def function_body(source: str, signature: str) -> str:
 class MapGuidanceIntegrationTests(unittest.TestCase):
     """Supplemental wiring guards; behavioral contracts live in C++ tests."""
 
+    def test_panel_handoff_acknowledgement_runs_without_remote_debug(self):
+        callback = function_body(MAIN_SOURCE, "void appDisplayFlushCompleted()")
+        self.assertLess(callback.index("mapView.noteMapPanelPresented()"),
+                        callback.index("#if DEVICE_REMOTE_DEBUG"))
+        handoff = function_body(MAP_RENDERER_SOURCE, "void Maps::noteMapPanelPresented()")
+        self.assertIn("isMapGuidanceScreenActive()", handoff)
+        self.assertIn("forwardHandoff_.presented(", handoff)
+
     def test_buttons_and_touch_share_one_screen_cycling_implementation(self):
         for direction in ("Next", "Previous"):
             signature = f"void show{direction}MainScreen() {{"

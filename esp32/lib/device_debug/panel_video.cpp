@@ -75,6 +75,7 @@ bool created = false;
 uint32_t startedAt = 0;
 uint32_t offered = 0;
 std::atomic<bool> active{false};
+std::atomic<bool> shuttingDown{false};
 std::atomic<bool> offering{false};
 enum class Mode { Full, Arrow, Follow };
 Mode captureMode = Mode::Full;
@@ -160,6 +161,8 @@ bool sendPacket(uint32_t sequence, size_t bytes, WireControl &control) {
     std::memcpy(wire.data() + sizeof(chunk), packet + offset, chunk.size);
     uint32_t lastAttempt = millis() - kUsbRetryMs;
     for (;;) {
+      if (shuttingDown.load())
+        return false;
       control.poll();
       if (control.sequence == sequence && control.offset == offset)
         break;
@@ -244,9 +247,13 @@ void encodeFrames(void *) {
 
 void recordFrames(void *) {
   char path[40]{};
-  const int descriptor = createRecording(path);
+  const int descriptor = shuttingDown.load() ? -1 : createRecording(path);
   active.store(descriptor >= 0);
-  const bool encoderStarted = descriptor >= 0 &&
+  // Shutdown can race the async open. Recheck after publishing active so a
+  // late open cannot restart capture after the main loop stopped it.
+  if (shuttingDown.load())
+    active.store(false);
+  const bool encoderStarted = active.load() &&
       xTaskCreatePinnedToCore(encodeFrames, "panel_video_encode", 4096,
                              nullptr, 1, nullptr, 0) == pdPASS;
   if (!encoderStarted) {
@@ -341,11 +348,12 @@ void recordFrames(void *) {
 }
 
 void exportFrames(void *) {
-  const int descriptor = storage.openDescriptor(savedPath, O_RDONLY);
+  const int descriptor = shuttingDown.load()
+      ? -1 : storage.openDescriptor(savedPath, O_RDONLY);
   bool healthy = descriptor >= 0;
   uint32_t sent = 0;
   WireControl control;
-  while (healthy) {
+  while (healthy && !shuttingDown.load()) {
     PacketHeader header;
     const auto result = storage.readDescriptor(
         descriptor, reinterpret_cast<uint8_t *>(&header), sizeof(header));
@@ -456,8 +464,24 @@ void start(uint32_t now, Mode mode) {
 }
 } // namespace
 
+void beginShutdown() {
+  shuttingDown.store(true);
+  active.store(false);
+}
+
+bool pollShutdownQuiescence() {
+  if (!created)
+    return true;
+  if (!finished.load())
+    return false;
+  releaseBuffers();
+  return true;
+}
+
 void poll(uint32_t now) {
   if constexpr (!board::display::navigationMapMotion)
+    return;
+  if (shuttingDown.load())
     return;
   if (created && finished.load())
     releaseBuffers();
@@ -497,7 +521,7 @@ void offer(const uint16_t *pixels, uint16_t width, uint16_t height,
            uint32_t shownAt, uint32_t writtenPixels, uint32_t transferUs) {
   if constexpr (!board::display::navigationMapMotion)
     return;
-  if (!active.load() || width != kWidth || height != kHeight)
+  if (shuttingDown.load() || !active.load() || width != kWidth || height != kHeight)
     return;
   offering.store(true);
   if (!active.load()) {

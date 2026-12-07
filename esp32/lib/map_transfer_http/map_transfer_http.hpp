@@ -56,6 +56,7 @@ public:
   bool setEnabled(bool enabled);
   void setLastError(const std::string &code, const std::string &message);
   void process();
+  void beginShutdown();
   bool shutdownQuiescent() const;
   uint32_t storageProgressSequence() const {
     return storageProgressSequence_.load(std::memory_order_relaxed);
@@ -140,6 +141,8 @@ private:
   uint32_t libraryRetryAfterMs_ = 0;
   uint8_t libraryRetryStreak_ = 0;
   void scheduleLibraryRetry(uint32_t baseMs);
+  void discardIdleLibraryRefreshLocked(const char *code);
+  bool libraryShuttingDown_ = false;
   bool libraryRetryPending();
   uint64_t libraryAutomaticBlock_ = 0;
   bool libraryAutomaticBlockKnown_ = false;

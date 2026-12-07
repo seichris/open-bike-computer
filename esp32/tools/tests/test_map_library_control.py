@@ -135,7 +135,9 @@ struct Activation {
   void finish(ActivationStatus,std::string,std::string,std::string){running=false;}
   void begin(const std::string&,int){running=true;if(throwBegin){throwBegin=false;throw std::bad_alloc();}}
 };
-struct Server {bool enabled=false;Server status(){return *this;}};
+struct Server {bool enabled=false;Server status(){return *this;}
+  bool setEnabled(bool next,const char*){enabled=next;return true;}
+};
 // Production dispatch runs the callback on the owner before returning ESP_OK.
 struct Owner {bool issued=false;int result=ESP_ERR_TIMEOUT;int dispatches=0;
   int runMapActivation(void (*callback)(void*,const char*,bool),void*context,const std::string&,bool,bool*out){
@@ -174,7 +176,7 @@ public:
   bool (*inventoryYield_)()=nullptr;
   std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
   std::string libraryScanPolicyError_;
-  bool libraryNeedsNextSlice_=false,queuedDeferrable_=false;
+  bool libraryNeedsNextSlice_=false,queuedDeferrable_=false,libraryShuttingDown_=false;
   std::function<bool()> streamStorageProbe_;
   void(*queuedWork_)(void*)=nullptr;void*queuedContext_=nullptr;
   std::string pendingMapRoot_,pendingMapSessionId_,pendingMapId_,pendingMapOperationID_,pendingMapLibraryCommandID_;
@@ -194,6 +196,10 @@ public:
     auto work=queuedWork_;queuedWork_=nullptr;work(queuedContext_);return true;
   }
   bool requestMapLibrary(const std::string&,const std::string&="",const std::string&="",const std::string&="");
+  bool setEnabled(bool);
+  void setLastError(const std::string&,const std::string&){}
+  void beginShutdown();
+  void discardIdleLibraryRefreshLocked(const char*);
   bool libraryRetryPending();
   void scheduleLibraryRetry(uint32_t);
   void considerAutomaticMap(int32_t,int32_t,bool);
@@ -221,6 +227,8 @@ public:
         fixture += between(core, 'uint64_t libraryPositionBlockKey(', 'bool MapTransferInstaller::mapRootHasBlock(')
         fixture += between(source, 'static std::string jsonEscape(', 'void MapTransferHttpServer::configure(').split('} // namespace')[0]
         fixture += between(source, 'std::string MapTransferHttpServer::mapLibraryJson(', 'void MapTransferHttpServer::considerAutomaticMap(')
+        fixture += between(source, 'bool MapTransferHttpServer::setEnabled(', 'void MapTransferHttpServer::setLastError(')
+        fixture += between(source, 'void MapTransferHttpServer::discardIdleLibraryRefreshLocked(', 'bool MapTransferHttpServer::shutdownQuiescent(')
         fixture += between(source, 'bool MapTransferHttpServer::requestMapLibrary(', 'bool MapTransferHttpServer::requestMapLibraryPage(')
         fixture += between(source, 'void MapTransferHttpServer::considerAutomaticMap(', 'void MapTransferHttpServer::libraryTask(')
         fixture += between(source, 'void MapTransferHttpServer::libraryTask(', 'void MapTransferHttpServer::executeLibraryTask()')
@@ -533,6 +541,34 @@ int main(){using namespace map_transfer;
     refresh.submitLibraryTask();assert(refresh.runQueued());
     assert(refresh.installer_.scans==2&&refresh.libraryAction_.empty()&&refresh.libraryRevision_==1);
     assert(refresh.libraryCommandID_==request&&refresh.libraryCommandError_.empty());
+  }
+
+  // Transfer entry and shutdown may retire a parked refresh while preserving the snapshot.
+  for (bool shutdown : {false,true}) {
+    reset();MapTransferHttpServer refresh;liveHome(refresh);
+    refresh.owner.result=ESP_OK;
+    refresh.inventoryYield_=[] {return true;};
+    const std::string request(32,'9');
+    assert(refresh.requestMapLibrary("refresh","","",request));
+    refresh.submitLibraryTask();assert(refresh.runQueued());
+    assert(refresh.librarySubmitted_&&refresh.libraryNeedsNextSlice_&&refresh.libraryScan_);
+    if (shutdown) refresh.beginShutdown();
+    else assert(refresh.setEnabled(true));
+    assert(!refresh.librarySubmitted_&&!refresh.libraryNeedsNextSlice_&&!refresh.libraryScan_);
+    assert(refresh.libraryCommandID_==request&&refresh.libraryMaps_.size()==2);
+    assert(refresh.libraryCommandError_==(shutdown?"library_shutdown":"library_busy"));
+    refresh.submitLibraryTask();assert(!refresh.runQueued());
+  }
+
+  // A callback already owned by the worker drains through its safe checkpoint.
+  {
+    reset();MapTransferHttpServer refresh;liveHome(refresh);
+    refresh.owner.result=ESP_OK;
+    assert(refresh.requestMapLibrary("refresh"));
+    refresh.submitLibraryTask();
+    assert(!refresh.setEnabled(true) && refresh.librarySubmitted_);
+    refresh.beginShutdown();assert(refresh.librarySubmitted_);
+    assert(refresh.runQueued() && !refresh.librarySubmitted_ && refresh.installer_.scans==0);
   }
 
   // A foreground removal can replace a parked refresh and release its cursor.

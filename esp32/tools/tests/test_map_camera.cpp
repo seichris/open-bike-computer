@@ -515,6 +515,17 @@ void testExpiredTurnRetryGuard() {
 int main() {
   using namespace map_camera;
   using map_projection::Mode;
+  using renderer_tuning::Profile;
+  constexpr bool moving = map_profile_protocol::movesMapWithRider(true, false, false, false);
+  constexpr bool saving = map_profile_protocol::movesMapWithRider(true, true, false, false);
+  constexpr bool unsupported = map_profile_protocol::movesMapWithRider(false, false, false, false);
+  static_assert(renderer_tuning::hasCameraLead(Profile::Current, moving) ==
+                !renderer_tuning::kDesignReplayEnabled);
+  static_assert(!renderer_tuning::hasCameraLead(Profile::Current, saving));
+  static_assert(!renderer_tuning::hasCameraLead(Profile::Current, unsupported));
+  static_assert(!renderer_tuning::hasCameraLead(Profile::DesignNightReference, false));
+  static_assert(renderer_tuning::hasCameraLead(Profile::DesignNightPredictive, false) ==
+                renderer_tuning::kDesignReplayEnabled);
   assert(predictiveLeadMeters(7, 100, 2000, 1) == 14);
   assert(predictiveLeadMeters(7, 100, 2800, 1) == 18);
   assert(predictiveLeadMeters(10, 100, 2800, 0.5) == 25);

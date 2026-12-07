@@ -35,10 +35,11 @@ constexpr bool isDesignReplay(Profile profile) {
           profile == Profile::DesignNightTurns);
 }
 
-constexpr bool hasCameraLead(Profile profile) {
-  return kDesignReplayEnabled &&
-         (profile == Profile::DesignNightPredictive ||
-          profile == Profile::DesignNightTurns);
+constexpr bool hasCameraLead(Profile profile, bool movingGuidance) {
+  if (!kDesignReplayEnabled)
+    return movingGuidance;
+  return profile == Profile::DesignNightPredictive ||
+         profile == Profile::DesignNightTurns;
 }
 
 struct BuildingQuotas {
