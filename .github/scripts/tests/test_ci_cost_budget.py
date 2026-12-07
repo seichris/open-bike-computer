@@ -51,10 +51,10 @@ class CiCostBudgetTests(unittest.TestCase):
             full = components.select_firmware_targets(board)
             self.assertEqual(scopes.firmware_targets(['.github/workflows/ci.yml', 'tools/dev_check.py'], full), full + EXPERIMENTAL)
         both_boards = scopes.board_firmware_targets(('175', '206'))
-        self.assertEqual(scopes.firmware_targets(['esp32/platformio.ini'], components.select_firmware_targets('175')), both_boards + EXPERIMENTAL)
+        self.assertEqual(scopes.firmware_targets(['esp32/platformio.ini'], components.select_firmware_targets('175')), both_boards + EXPERIMENTAL + scopes.PWR_WAKE_TEST_TARGETS)
         for other in ('.github/workflows/ci.yml', 'tools/dev_check.py', 'ios-app/BikeComputer/App.swift'):
             targets = scopes.firmware_targets(['esp32/platformio.ini', other], components.select_firmware_targets('175'))
-            self.assertEqual(targets, both_boards + EXPERIMENTAL)
+            self.assertEqual(targets, both_boards + EXPERIMENTAL + scopes.PWR_WAKE_TEST_TARGETS)
             targets = scopes.firmware_targets(['esp32/lib/panel/WAVESHARE_AMOLED_206.cpp', other], components.select_firmware_targets('175'))
             self.assertEqual(targets[-4:], EXPERIMENTAL)
             self.assertTrue(targets[:-4])
@@ -75,10 +75,10 @@ class CiCostBudgetTests(unittest.TestCase):
         for path in ('esp32/lib/ble_navigation/example.cpp', 'esp32/lib/position_source/gnss_receiver.cpp',
                      'esp32/platformio.ini', '.github/workflows/ci.yml'):
             targets = scopes.firmware_targets([path], full)
-            self.assertEqual(tuple(t for t in targets if 'GNSS' in t), GNSS_PAIR, path)
+            self.assertEqual(tuple(t for t in targets if 'GNSS' in t and not t.endswith('_PWR_WAKE_TEST')), GNSS_PAIR, path)
         # Its board file builds its whole matrix and no other image.
         self.assertEqual(scopes.firmware_targets(['esp32/lib/board/boards/waveshare_amoled_175_gnss.hpp'], full),
-                         components.select_firmware_targets('175_gnss'))
+                         components.select_firmware_targets('175_gnss') + ('WAVESHARE_AMOLED_175_GNSS_PWR_WAKE_TEST',))
         # 206-named sources alone add neither experimental pair.
         self.assertFalse(any('GNSS' in t or 'EPAPER' in t
                              for t in scopes.firmware_targets(['esp32/lib/panel/WAVESHARE_AMOLED_206.cpp'], full)))
@@ -95,6 +95,8 @@ class CiCostBudgetTests(unittest.TestCase):
             with self.subTest(boards=boards):
                 inputs = [paths[b] for b in boards] + ['docs/example.md']
                 expected = [t for b in boards for t in components.select_firmware_targets(b)]
+                if '175_gnss' in boards:
+                    expected.append('WAVESHARE_AMOLED_175_GNSS_PWR_WAKE_TEST')
                 self.assertCountEqual(scopes.firmware_targets(inputs, components.select_firmware_targets('175')), expected)
 
     def test_unmapped_input_stops_cli_without_product_selection_outputs(self):

@@ -4,6 +4,7 @@
 
 #include "../board_gnss.hpp"
 #include "../board_panel.hpp"
+#include "../board_power_key.hpp"
 
 // Waveshare ESP32-S3 3.97-inch e-paper: data only, no logic. Pin numbers are
 // GPIO numbers from the vendor schematic. The values used to live in
@@ -88,6 +89,10 @@ constexpr uint8_t boot = 0;
 constexpr uint8_t up = 4;
 constexpr uint8_t center = 5;
 constexpr uint8_t down = 6;
+// Not qualified on this board: only the EXT1 keys wake it.
+constexpr PowerKeyWake powerKeyWake = PowerKeyWake::None;
+constexpr uint8_t powerKeyLevel = noPin;
+constexpr bool powerKeyLevelActiveHigh = false;
 }  // namespace buttons
 
 namespace sd {
