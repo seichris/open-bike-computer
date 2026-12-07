@@ -2599,6 +2599,10 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
         isApplicationActive = isActive
+        if isConnecting, pendingPairingSession == nil,
+           let peripheral = connectedPeripheral, peripheral.state == .connecting {
+            updateConnectionTimeout(for: peripheral)
+        }
         if isActive {
             let isContinuingOpportunisticPairing =
                 NearbyBicinoPresentationPolicy
@@ -4179,6 +4183,11 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func connectDiscoveredPeripheral(identifier: UUID) {
+        if isApplicationActive, autoReconnect, pendingPairingSession == nil,
+           identifier == lastConnectedPeripheralIdentifier {
+            reconnectToLastDevice()
+            return
+        }
         if let peripheral = discoveredPeripherals[identifier] ??
             centralManager.retrievePeripherals(withIdentifiers: [identifier]).first {
             connectToPeripheral(peripheral)
@@ -7321,6 +7330,14 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
 
+        if isApplicationActive, autoReconnect {
+            // Reuse a fresh advertisement for the saved device while the app
+            // is open. A cached CoreBluetooth connect can remain pending even
+            // after the Bike Computer is back in range.
+            reconcileScanning(reason: "foreground trusted Bike Computer reconnect")
+            return
+        }
+
 #if HOST_TESTING
         reconcileScanning(reason: "test trusted Bike Computer reconnect")
         return
@@ -7357,15 +7374,17 @@ class BLEManager: NSObject, ObservableObject {
         guard adoptConnectionContext(peripheral) else { return }
         centralManager.connect(peripheral, options: nil)
         log("Connecting to: \(peripheral.name ?? "Unknown")")
-        startConnectionTimeoutIfBounded(for: peripheral)
+        updateConnectionTimeout(for: peripheral)
     }
 
-    /// Trusted-device connects stay pending in CoreBluetooth so iOS can finish
-    /// them when the accessory returns, including while suspended. Only
-    /// interactive pairing attempts are bounded.
-    private func startConnectionTimeoutIfBounded(for peripheral: CBPeripheral) {
+    private func updateConnectionTimeout(for peripheral: CBPeripheral) {
+        connectionTimeoutTimer?.invalidate()
+        connectionTimeoutTimer = nil
+        let isForegroundTrustedReconnect = isApplicationActive && autoReconnect &&
+            peripheral.identifier == lastConnectedPeripheralIdentifier
         guard BLEConnectionPersistence.shouldCancelTimedOutConnection(
-            isPairing: pendingPairingSession != nil
+            isPairing: pendingPairingSession != nil,
+            isForegroundTrustedReconnect: isForegroundTrustedReconnect
         ) else { return }
         startConnectionTimeout(for: peripheral)
     }
@@ -10354,7 +10373,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         case .connecting:
             // The pending OS attempt now belongs to the adopted generation and
             // keeps the same persistence policy as a fresh trusted connect.
-            startConnectionTimeoutIfBounded(for: restored)
+            updateConnectionTimeout(for: restored)
         case .disconnected:
             restoredSessionAwaitingAdvertisement = restored.identifier
             reconcileScanning(reason: "restored disconnected link needs fresh advertisement")
