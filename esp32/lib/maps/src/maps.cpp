@@ -5937,6 +5937,37 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
        !renderResultStillCurrent(visibleRenderResult))) {
     request.detail = RenderDetail::TryStreetPreview;
   }
+  if (request.context.bakeGuidanceRoute && MAP_RENDER_ROUND_VIEWPORT &&
+      request.detail == RenderDetail::Full && !request.cameraTurn &&
+      !recoveringExit && request.birdsEye &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
+      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured &&
+      map_camera::predictionFreshness(speedMetersPerSecond,
+                                      presentedPose.observationAgeMs) > 0 &&
+      publishedMapFound && hasVisibleProjection &&
+      visibleRenderResult.detail == RenderDetail::Full &&
+      !visibleRenderResult.cameraTurn &&
+      visibleRenderResult.projectionSignature == request.projectionSignature &&
+      renderResultStillCurrent(visibleRenderResult)) {
+    const auto target = map_camera::rigidFollowTarget(
+        visibleRenderResult.center, visibleRenderResult.rotationRad,
+        request.center, request.rotationRad,
+        map_transform::worldToScreenScale(request.zoom),
+        speedMetersPerSecond * pixelsPerMeter, expectedLatencyMs);
+    if (target.compact) {
+      // Keep the full projection and block bounds. Only paint the covered
+      // center plus 48 px for short-range motion between fresh rasters.
+      const uint16_t gutter = map_presentation::minimumRoundViewportOverscan(
+          request.viewportWidth, request.viewportHeight,
+          MAP_RENDER_SAFETY_PIXELS, 48);
+      if (request.overscanPixels > gutter) {
+        request.followRasterInset = request.overscanPixels - gutter;
+        request.center = target.center;
+        request.rotationRad = target.bearing;
+      }
+    }
+  }
   return true;
 }
 
@@ -6444,11 +6475,12 @@ void Maps::renderWorkerLoop() {
       result.viewport.bbox.max = Point32(
           static_cast<int32_t>(std::ceil(worldBounds.max.x)),
           static_cast<int32_t>(std::ceil(worldBounds.max.y)));
-      if (request.recoveryRasterInset != 0) {
+      const uint16_t inset = std::max(request.recoveryRasterInset, request.followRasterInset);
+      if (inset != 0) {
         // Keep the full camera's world bounds, near plane and selection
-        // budget. The recovered view only needs to paint the centered crop.
-        result.projection = result.projection.insetRaster(request.recoveryRasterInset);
-        result.overscanPixels -= request.recoveryRasterInset;
+        // budget. Only pixels in the centered crop need to be painted.
+        result.projection = result.projection.insetRaster(inset);
+        result.overscanPixels -= inset;
         result.renderWidth = result.projection.config().viewportWidth;
         result.renderHeight = result.projection.config().viewportHeight;
         result.renderStridePixels =
@@ -7076,9 +7108,11 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   visibleRenderResult = result;
 #if DEVICE_REMOTE_DEBUG
   if (result.bakedRoute) {
-    Serial.printf("FOLLOWBAKE frame=%lu t=%lu drawMs=%lu ink=%u\n",
+    Serial.printf("FOLLOWBAKE frame=%lu t=%lu drawMs=%lu ink=%u gutter=%u buildings=%u bearingTenths=%d\n",
                   (unsigned long)result.version.sequence, (unsigned long)nowMs,
-                  (unsigned long)result.drawMs, (unsigned)result.bakedRoute->underlay.size());
+                  (unsigned long)result.drawMs, (unsigned)result.bakedRoute->underlay.size(),
+                  (unsigned)result.overscanPixels, (unsigned)result.raster.extrudedBuildings,
+                  int(std::lround(result.rotationRad * 1800 / map_presentation::kPi)));
   }
 #endif
 #if FIRMWARE_DIAGNOSTICS

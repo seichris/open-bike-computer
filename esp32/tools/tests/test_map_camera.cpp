@@ -521,6 +521,17 @@ int main() {
   assert(predictiveLeadMeters(7, 1400, 2000, 1) == 7);
   assert(predictiveLeadMeters(7, 1700, 2000, 1) == 0);
   assert(predictiveLeadMeters(0, 100, 2000, 1) == 0);
+
+  constexpr double degree = map_presentation::kPi / 180.0;
+  const auto rigid = rigidFollowTarget({0, 0}, 0, {15, 0}, 7 * degree, 1, 5.5, 1450);
+  assert(rigid.compact && near(rigid.center, {9.075, 0}));
+  assert(std::abs(rigid.bearing - 4 * degree) < 1e-8);
+  const auto largeTurn =
+      rigidFollowTarget({0, 0}, 0, {15, 0}, 40 * degree, 1, 5.5, 1450);
+  assert(!largeTurn.compact && near(largeTurn.center, {15, 0}));
+  assert(largeTurn.bearing == 40 * degree);
+  const auto stopped = rigidFollowTarget({0, 0}, 0, {3, 0}, 0, 1, 0.4, 1450);
+  assert(!stopped.compact);
   assert(turnLookaheadMeters(7, 100, 1400) > 20);
   assert(turnLookaheadMeters(7, 1400, 1400) < 12);
   assert(turnLookaheadMeters(7, 1700, 1400) == 0);

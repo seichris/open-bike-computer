@@ -33,6 +33,48 @@ inline double predictiveLeadMeters(double speed, uint32_t fixAgeMs,
   return freshness * std::min({speed * horizon, 25.0, 18.0 / pixelsPerMeter});
 }
 
+struct RigidFollowTarget {
+  map_transform::WorldPoint center;
+  double bearing;
+  bool compact = false;
+};
+
+// Keep the distance between warm camera origins close to one render's worth
+// of travel. Larger corrections and real turns keep the regular camera path.
+inline RigidFollowTarget rigidFollowTarget(map_transform::WorldPoint previous,
+                                         double previousBearing,
+                                         map_transform::WorldPoint predicted,
+                                         double bearing,
+                                         double pixelsPerWorldUnit,
+                                         double pixelsPerSecond,
+                                         uint32_t recentDrawMs) {
+  RigidFollowTarget target{predicted, bearing};
+  const double bearingStep = map_presentation::signedHeadingDelta(
+      previousBearing * 180.0 / map_presentation::kPi,
+      bearing * 180.0 / map_presentation::kPi);
+  const double dx = predicted.x - previous.x;
+  const double dy = predicted.y - previous.y;
+  const double step = std::hypot(dx, dy) * pixelsPerWorldUnit;
+  if (!std::isfinite(step) || pixelsPerWorldUnit <= 0.0 ||
+      !std::isfinite(pixelsPerSecond) || pixelsPerSecond < 1.0 ||
+      pixelsPerSecond > 11.0 || recentDrawMs > 2200 ||
+      std::abs(bearingStep) > 12.0 || step > 24.0)
+    return target;
+
+  const double budget = std::clamp(
+      pixelsPerSecond * (recentDrawMs + 200U) / 1000.0, 4.0, 11.0);
+  if (step > budget)
+    target.center = {previous.x + dx * budget / step,
+                     previous.y + dy * budget / step};
+  // Apply a small change in two rendered bearings without transforming any
+  // cached pixels. The turn/exit planner continues to own confirmed turns.
+  if (std::abs(bearingStep) > 4.0)
+    target.bearing = previousBearing +
+        std::clamp(bearingStep, -4.0, 4.0) * map_presentation::kPi / 180.0;
+  target.compact = true;
+  return target;
+}
+
 constexpr uint32_t kTurnPlanningHorizonMs = 3200;
 
 // A turn can need a different map block from the last approach render.
