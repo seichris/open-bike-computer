@@ -346,7 +346,7 @@ void assertOrderingAndBudget() {
 
 map_building_block::Building buildingCrossingNearPlane(
     const map_projection::Projection &projection, int32_t blockX,
-    int32_t blockY) {
+    int32_t blockY, double lateralOffset = 0.0) {
   map_building_block::Building building;
   building.heightDm = 300;
   building.minimumHeightDm = 30;
@@ -357,7 +357,8 @@ map_building_block::Building buildingCrossingNearPlane(
         map_projection::GroundPoint{45.0, near - 105.0},
         map_projection::GroundPoint{45.0, near + 45.0},
         map_projection::GroundPoint{-45.0, near + 45.0}}) {
-    const auto world = projection.worldForGround(ground);
+    const auto world = projection.worldForGround(
+        {ground.lateral + lateralOffset, ground.forward});
     ring.points.push_back(
         {static_cast<int16_t>(
              map_transform::quantizePixel(world.x - blockX)),
@@ -439,6 +440,34 @@ void assertNearPlaneMatrix() {
           }
         }
       }
+    }
+  }
+}
+
+void assertClippedFacingWallSurvives() {
+  constexpr int32_t blockX = 100000;
+  constexpr int32_t blockY = 200000;
+  for (const auto &[width, height] :
+       {std::pair<uint16_t, uint16_t>{466, 366}, {410, 430}}) {
+    const auto projection = makeProjection(
+        width, height, map_projection::Mode::BirdsEye);
+    for (double lateralOffset : {-60.0, 60.0}) {
+      // Moving the footprint to either side exposes one wall that crosses
+      // the near plane. The opposite wall and rear face remain culled.
+      const auto building = buildingCrossingNearPlane(
+          projection, blockX, blockY, lateralOffset);
+      size_t wallCount = 0;
+      size_t roofCount = 0;
+      const bool completed = map_building_renderer::renderSurfaces(
+          building, blockX, blockY, 1.0, projection, true,
+          [&](Surface surface, const auto &) {
+            wallCount += isWall(surface);
+            roofCount += surface == Surface::Roof;
+            return true;
+          });
+      assert(completed);
+      assert(wallCount == 1);
+      assert(roofCount == 1);
     }
   }
 }
@@ -545,6 +574,7 @@ int main() {
   assertFlatFallbacks();
   assertOrderingAndBudget();
   assertNearPlaneMatrix();
+  assertClippedFacingWallSurvives();
   assertCourtyardRestoresRealUnderlay();
   assertInterruptionPropagates();
   assertAllocationFailureFailsClosed();
