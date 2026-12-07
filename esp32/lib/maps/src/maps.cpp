@@ -5834,13 +5834,33 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
   }
 
   request.version.routeRevision = routeOverlay.revision();
+  const bool warmRigidFollow =
+      request.context.bakeGuidanceRoute && MAP_RENDER_ROUND_VIEWPORT &&
+      !recoveringExit && request.birdsEye &&
+      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
+      followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
+      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured &&
+      map_camera::predictionFreshness(speedMetersPerSecond,
+                                      presentedPose.observationAgeMs) > 0 &&
+      publishedMapFound && hasVisibleProjection && visibleRenderResult.drawMs != 0 &&
+      (visibleRenderResult.detail == RenderDetail::Full ||
+       visibleRenderResult.detail == RenderDetail::UpgradeStreetPreview) &&
+      !visibleRenderResult.cameraTurn &&
+      visibleRenderResult.projectionSignature == request.projectionSignature &&
+      renderResultStillCurrent(visibleRenderResult);
+  // The first completed draw may include a block load. Predict the first
+  // moving frame from its paint time plus a UI handoff margin when following
+  // the same warm camera, so startup I/O cannot over-lead the rider.
+  const uint32_t warmFollowLatencyMs = warmRigidFollow
+      ? std::max<uint32_t>(250U, visibleRenderResult.drawMs + 150U)
+      : expectedLatencyMs;
   // Aim the full raster at the expected position at worker completion. In
   // stable-camera modes the entire raster, including its mask, swaps together.
   if (map_profile_protocol::STABLE_CAMERA_ENABLED &&
       renderer_tuning::hasCameraLead(request.context.tuning.profile) &&
       followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
       headingResolver.source() == map_presentation::HeadingResolver::Source::Measured) {
-    const double leadMeters = map_camera::predictiveLeadMeters(
+    double leadMeters = map_camera::predictiveLeadMeters(
         speedMetersPerSecond, presentedPose.observationAgeMs,
         expectedLatencyMs, pixelsPerMeter);
     request.cameraLeadMeters = leadMeters;
@@ -5900,6 +5920,12 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       }
     }
     if (!request.cameraTurn) {
+      if (warmRigidFollow) {
+        leadMeters = map_camera::predictiveLeadMeters(
+            speedMetersPerSecond, presentedPose.observationAgeMs,
+            warmFollowLatencyMs, pixelsPerMeter);
+        request.cameraLeadMeters = leadMeters;
+      }
       const double leadWorld = worldUnitsPerMeter * leadMeters;
       request.center.x += std::sin(course) * leadWorld;
       request.center.y += std::cos(course) * leadWorld;
@@ -5937,24 +5963,12 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
        !renderResultStillCurrent(visibleRenderResult))) {
     request.detail = RenderDetail::TryStreetPreview;
   }
-  if (request.context.bakeGuidanceRoute && MAP_RENDER_ROUND_VIEWPORT &&
-      request.detail == RenderDetail::Full && !request.cameraTurn &&
-      !recoveringExit && request.birdsEye &&
-      (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
-      followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
-      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured &&
-      map_camera::predictionFreshness(speedMetersPerSecond,
-                                      presentedPose.observationAgeMs) > 0 &&
-      publishedMapFound && hasVisibleProjection &&
-      visibleRenderResult.detail == RenderDetail::Full &&
-      !visibleRenderResult.cameraTurn &&
-      visibleRenderResult.projectionSignature == request.projectionSignature &&
-      renderResultStillCurrent(visibleRenderResult)) {
+  if (warmRigidFollow && request.detail == RenderDetail::Full && !request.cameraTurn) {
     const auto target = map_camera::rigidFollowTarget(
         visibleRenderResult.center, visibleRenderResult.rotationRad,
         request.center, request.rotationRad,
         map_transform::worldToScreenScale(request.zoom),
-        speedMetersPerSecond * pixelsPerMeter, expectedLatencyMs);
+        speedMetersPerSecond * pixelsPerMeter, warmFollowLatencyMs);
     if (target.compact) {
       // Keep the full projection and block bounds. Only paint the covered
       // center plus 48 px for short-range motion between fresh rasters.
