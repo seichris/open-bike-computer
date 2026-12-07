@@ -168,21 +168,7 @@ See more pictures and videos from our community in [our gallery](https://bicino.
   </tr>
 </table>
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-
-<details>
-<summary>Copernicus DEM terrain attribution</summary>
-
-Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence
-and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and
-ESA; all rights reserved.
-
-The organisations in charge of the Copernicus programme by law or by
-delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
-
-</details>
-
-## Apple Workout on your Bike Computer
+## Apple Workout and bike sensor data.
 
 <table width="100%">
   <tr>
@@ -249,3 +235,16 @@ Contributors retain copyright and contribute under the
 [Contributor License Agreement](CLA.md). The agreement keeps contributions
 available under the applicable public license while allowing the repository
 owner to offer separately licensed official builds, including App Store builds.
+
+<table>
+  <tr>
+    <td valign="top">Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</td>
+    <td valign="top">
+      <details>
+        <summary>Copernicus DEM terrain attribution</summary>
+        <p>Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
+        <p>The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.</p>
+      </details>
+    </td>
+  </tr>
+</table>
