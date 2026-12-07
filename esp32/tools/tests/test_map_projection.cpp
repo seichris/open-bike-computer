@@ -57,6 +57,46 @@ void assertFlatParity() {
   }
 }
 
+void assertParallelTranslation() {
+  const auto base = makeProjection(map_projection::Mode::Parallel, 562, 562,
+                                   1, 0.73);
+  auto request = base.config();
+  request.worldOrigin.x += 4.73;
+  request.worldOrigin.y -= 2.26;
+  const map_projection::Projection moved(request);
+  const auto center = base.projectWorld(base.config().worldOrigin);
+  const auto nextCenter = moved.projectWorld(base.config().worldOrigin);
+  const double dx = nextCenter.x - center.x;
+  const double dy = nextCenter.y - center.y;
+  assertNear(dx, std::round(dx));
+  assertNear(dy, std::round(dy));
+
+  for (const map_transform::WorldPoint point : {
+           map_transform::WorldPoint{99990.2, 200081.0},
+           map_transform::WorldPoint{100050.0, 200014.9}}) {
+    const auto before = base.projectWorld(point);
+    const auto after = moved.projectWorld(point);
+    assert(before.valid && after.valid);
+    assertNear(after.x - before.x, dx);
+    assertNear(after.y - before.y, dy);
+    assertNear(after.depthScale, 1.0);
+    const auto roundTrip = moved.worldForGround(
+        moved.groundForScreen(after.x, after.y));
+    assertNear(roundTrip.x, point.x);
+    assertNear(roundTrip.y, point.y);
+
+    const auto roofBefore = base.elevateProjectedPoint(before, 24.0, 1.0);
+    const auto roofAfter = moved.elevateProjectedPoint(after, 24.0, 1.0);
+    assertNear(roofAfter.y - roofBefore.y, dy);
+    assertNear(after.y - roofAfter.y,
+               24.0 * map_transform::worldToScreenScale(1) *
+                   map_projection::kParallelHeightScale);
+    const auto crop = moved.insetRaster(16).projectWorld(point);
+    assertNear(crop.x, after.x - 16.0);
+    assertNear(crop.y, after.y - 16.0);
+  }
+}
+
 void assertPerspectiveBehavior() {
   const auto projection = makeProjection(map_projection::Mode::BirdsEye);
   const auto center = projection.projectWorld({100000.0, 200000.0});
@@ -425,6 +465,7 @@ void assertHorizontalSceneLimit() {
 
 int main() {
   assertFlatParity();
+  assertParallelTranslation();
   assertPerspectiveBehavior();
   assertPhysicalHeightProjection();
   assertRecoveryCropKeepsFullDetailProjection();

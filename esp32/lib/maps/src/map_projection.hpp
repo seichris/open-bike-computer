@@ -14,7 +14,11 @@
 
 namespace map_projection {
 
-enum class Mode : uint8_t { Flat = 0, BirdsEye = 1, Horizontal = 2 };
+enum class Mode : uint8_t { Flat = 0, BirdsEye = 1, Horizontal = 2, Parallel = 3 };
+
+// Sine and cosine of the fixed downward viewing angle.
+constexpr double kParallelGroundScale = 0.8;
+constexpr double kParallelHeightScale = 0.6;
 
 constexpr double kHorizontalSceneRadius = 1728.0;
 // The terrain mesh draws only cells whose four corners lie in the scene
@@ -131,6 +135,24 @@ public:
             map_transform::screenToWorldScale(config.zoom)),
         rotationCosine_(std::cos(config.rotationRad)),
         rotationSine_(std::sin(config.rotationRad)) {
+    if (isParallel()) {
+      // A whole-pixel displacement at a fixed bearing keeps independently
+      // drawn rasters on the same pixel grid when the camera advances.
+      const auto origin = config_.worldOrigin;
+      const double x = (origin.x * rotationCosine_ + origin.y * rotationSine_) *
+                       worldToScreenScale_;
+      const double y = (origin.x * rotationSine_ - origin.y * rotationCosine_) *
+                       worldToScreenScale_ * kParallelGroundScale;
+      const double dx = std::floor(x + 0.5) - x;
+      const double dy = (std::floor(y + 0.5) - y) / kParallelGroundScale;
+      config_.worldOrigin.x += (dx * rotationCosine_ + dy * rotationSine_) *
+                               screenToWorldScale_;
+      config_.worldOrigin.y += (dx * rotationSine_ - dy * rotationCosine_) *
+                               screenToWorldScale_;
+      nearPlaneForward_ = inverseForward(config_.viewportHeight +
+                                         config_.nearPlaneMarginPixels);
+      return;
+    }
     const auto applyTopScale = [this](double topScale) {
       config_.topEdgeScale = topScale;
       focalDistance_ = config_.anchorY / (1.0 - topScale);
@@ -189,6 +211,7 @@ public:
   Mode mode() const { return config_.mode; }
   bool isBirdsEye() const { return config_.mode != Mode::Flat; }
   bool isHorizontal() const { return config_.mode == Mode::Horizontal; }
+  bool isParallel() const { return config_.mode == Mode::Parallel; }
   double anchorX() const { return config_.anchorX; }
   double anchorY() const { return config_.anchorY; }
   double nearPlaneForward() const { return nearPlaneForward_; }
@@ -228,6 +251,10 @@ public:
     if (ground.forward < nearPlaneForward_) {
       return {};
     }
+    if (isParallel()) {
+      return {config_.anchorX + ground.lateral,
+              config_.anchorY - ground.forward * kParallelGroundScale, 1.0, true};
+    }
     const double denominator = focalDistance_ + ground.forward;
     if (!(denominator > 0.0)) {
       return {};
@@ -253,7 +280,7 @@ public:
     const double correctedHeight =
         physicalHeightMeters * std::max(1.0, blockMercatorScale);
     projected.y -= correctedHeight * worldToScreenScale_ *
-                   projected.depthScale;
+                   (isParallel() ? kParallelHeightScale : projected.depthScale);
     return projected;
   }
 
@@ -266,6 +293,8 @@ public:
       return {screenX - config_.anchorX, config_.anchorY - screenY};
     }
     double screenForward = config_.anchorY - screenY;
+    if (isParallel())
+      return {screenX - config_.anchorX, screenForward / kParallelGroundScale};
     if (isHorizontal()) {
       const double far = kHorizontalSceneRadius * worldToScreenScale_;
       screenForward = std::min(
@@ -414,6 +443,8 @@ private:
 
   double inverseForward(double screenY) const {
     const double screenForward = config_.anchorY - screenY;
+    if (isParallel())
+      return screenForward / kParallelGroundScale;
     const double maximumDepthScale = effectiveMaximumDepthScale();
     const double cappedScreenForward =
         focalDistance_ * (1.0 - maximumDepthScale);
