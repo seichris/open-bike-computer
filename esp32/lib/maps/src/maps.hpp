@@ -631,6 +631,7 @@ private:
   void updatePresentedPose(uint32_t nowMs);
   void updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible);
   void updatePresentedFrameTransform();
+  void beginForwardHandoff(const RenderResult &next, uint32_t nowMs);
   void renderLiveForeground();
   void restoreBakedRoute();
   map_projection::ProjectedPoint projectVisibleRider(
@@ -755,6 +756,8 @@ private:
   uint64_t lastFramePresentationSignature = 0;
   uint64_t lastForegroundPresentationSignature = 0;
   map_presentation::ScreenPoint stableViewportShift{};
+  map_camera::ForwardHandoff forwardHandoff_{};
+  int shownForwardHandoffOffset_ = 0;
   RenderResult visibleRenderResult{};
   map_camera::Lag cameraLag;
   uint32_t lastCameraRequestMs = 0;

@@ -7135,6 +7135,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   xSemaphoreGive(renderStateMutex);
 
   const uint32_t swapStartedUs = micros();
+  beginForwardHandoff(result, nowMs);
   lv_canvas_set_buffer(canvasMap, bufMapScreen, result.renderWidth,
                        result.renderHeight, LV_COLOR_FORMAT_RGB565);
   lv_canvas_set_buffer(canvasMapTemp, bufMapTemp, result.renderWidth,
@@ -7255,8 +7256,59 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   return true;
 }
 
+void Maps::beginForwardHandoff(const RenderResult &next, uint32_t nowMs) {
+  forwardHandoff_ = {};
+  const auto &old = visibleRenderResult;
+  if (!panel_video::useFollowCamera() || !movesMapWithRider() ||
+      !isMapGuidanceScreenActive() || rotationMode != ROT_COURSE_UP ||
+      !hasVisibleProjection || !hasPresentedPose || !presentedPose.headingValid ||
+      presentedPose.predictionExhausted || !publishedMapFound || !next.mapFound ||
+      !old.followPosition || !next.followPosition || old.navigationTerrain ||
+      next.navigationTerrain || !old.projection.isBirdsEye() ||
+      !next.projection.isBirdsEye() || old.projection.isHorizontal() ||
+      next.projection.isHorizontal() || old.cameraTurn || next.cameraTurn ||
+      isExitPreviewPair(old.detail) || isExitPreviewPair(next.detail) ||
+      old.detail == RenderDetail::TryStreetPreview ||
+      next.detail == RenderDetail::TryStreetPreview ||
+      old.projectionSignature != next.projectionSignature ||
+      !map_render_job::Version::sameFrame(old.version, next.version) ||
+      map_camera::predictionFreshness(gps.gpsData.speed / 3.6,
+                                      presentedPose.observationAgeMs) == 0.0)
+    return;
+  const double degrees = 180.0 / map_presentation::kPi;
+  if (std::abs(map_presentation::signedHeadingDelta(
+          old.rotationRad * degrees, next.rotationRad * degrees)) > 1.0 ||
+      std::abs(map_presentation::signedHeadingDelta(
+          -next.rotationRad * degrees, presentedPose.headingDegrees)) > 12.0 ||
+      old.projection.groundForWorld(next.center).forward <= 0.0)
+    return;
+
+  const auto rider = next.projection.projectWorld(
+      {presentedPose.position.x, presentedPose.position.y});
+  if (!rider.valid)
+    return;
+  const int nominalY = map_transform::quantizePixel(next.projection.anchorY()) -
+                       map_transform::quantizePixel(rider.y);
+  const int requested = map_camera::forwardHandoffOffset(
+      old.projection, next.projection, old.overscanPixels, next.overscanPixels,
+      stableViewportShift.y, nominalY);
+  const auto covered = map_presentation::boundedViewportShift(
+      next.renderWidth, next.renderHeight, next.viewportWidth, next.viewportHeight,
+      {0.0, double(nominalY + requested)}, MAP_RENDER_SAFETY_PIXELS,
+      MAP_RENDER_ROUND_VIEWPORT);
+  const int offset = std::clamp(static_cast<int>(covered.y) - nominalY, 0, requested);
+  forwardHandoff_ = {offset, nominalY, nominalY};
+#if DEVICE_REMOTE_DEBUG
+  Serial.printf("FOLLOWOFFSET frame=%lu t=%lu y=%d\n",
+                (unsigned long)next.version.sequence, (unsigned long)nowMs, offset);
+#else
+  (void)nowMs;
+#endif
+}
+
 void Maps::updatePresentedFrameTransform() {
   stableViewportShift = {};
+  shownForwardHandoffOffset_ = 0;
   if (!publishedMapFrame || canvasMap == nullptr || !hasVisibleProjection)
     return;
   if (map_profile_protocol::STABLE_CAMERA_ENABLED) {
@@ -7269,15 +7321,34 @@ void Maps::updatePresentedFrameTransform() {
       const auto rider = projectVisibleRider(
           {presentedPose.position.x, presentedPose.position.y});
       if (rider.valid) {
+        const int nominalX = map_transform::quantizePixel(visibleProjection.anchorX()) -
+                             map_transform::quantizePixel(rider.x);
+        const int nominalY = map_transform::quantizePixel(visibleProjection.anchorY()) -
+                             map_transform::quantizePixel(rider.y);
         stableViewportShift = map_presentation::boundedViewportShift(
             visibleRenderResult.renderWidth, visibleRenderResult.renderHeight,
             visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight,
-            {double(map_transform::quantizePixel(visibleProjection.anchorX()) -
-                    map_transform::quantizePixel(rider.x)),
-             double(map_transform::quantizePixel(visibleProjection.anchorY()) -
-                    map_transform::quantizePixel(rider.y))},
+            {double(nominalX), double(nominalY)},
             MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
+        if (forwardHandoff_.offset != 0 && panel_video::useFollowCamera() &&
+            rotationMode == ROT_COURSE_UP && routeOverlay.hasRoute()) {
+          const int remaining = forwardHandoff_.remaining(nominalY);
+          const auto shifted = map_presentation::boundedViewportShift(
+              visibleRenderResult.renderWidth, visibleRenderResult.renderHeight,
+              visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight,
+              {stableViewportShift.x, stableViewportShift.y + remaining},
+              MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
+          shownForwardHandoffOffset_ =
+              static_cast<int>(shifted.y - stableViewportShift.y);
+          stableViewportShift = shifted;
+          if (remaining == 0)
+            forwardHandoff_ = {};
+        } else {
+          forwardHandoff_ = {};
+        }
       }
+    } else {
+      forwardHandoff_ = {};
     }
     const int32_t x = static_cast<int32_t>(stableViewportShift.x);
     const int32_t y = static_cast<int32_t>(stableViewportShift.y);
@@ -8022,7 +8093,7 @@ Maps::CameraState Maps::captureCameraState() const {
       const double x = projected.x - visibleRenderResult.overscanPixels +
                        stableViewportShift.x;
       const double y = projected.y - visibleRenderResult.overscanPixels +
-                       stableViewportShift.y;
+                       stableViewportShift.y - shownForwardHandoffOffset_;
       const double anchorX = visibleProjection.anchorX() -
                              visibleRenderResult.overscanPixels;
       const double anchorY = visibleProjection.anchorY() -
@@ -10831,7 +10902,7 @@ void Maps::updatePositionOverlay() {
       const double x = projected.x - visibleRenderResult.overscanPixels +
                        stableViewportShift.x;
       const double y = projected.y - visibleRenderResult.overscanPixels +
-                       stableViewportShift.y;
+                       stableViewportShift.y - shownForwardHandoffOffset_;
       if (!projected.valid || x < 0 || y < 0 ||
           x >= visibleRenderResult.viewportWidth || y >= visibleRenderResult.viewportHeight) {
         lv_obj_add_flag(canvasArrow, LV_OBJ_FLAG_HIDDEN);

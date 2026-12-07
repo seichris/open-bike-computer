@@ -39,6 +39,43 @@ struct RigidFollowTarget {
   bool compact = false;
 };
 
+constexpr int kMaximumForwardHandoffOffset = 4;
+
+// Compare upper ground landmarks in two anchored crops. A positive offset
+// absorbs a backward step with one translation of the whole incoming image.
+inline int forwardHandoffOffset(const map_projection::Projection &outgoing,
+                                const map_projection::Projection &incoming,
+                                int outgoingInset, int incomingInset,
+                                double outgoingShiftY, int incomingShiftY) {
+  double recoil = 0.0;
+  for (const int aboveRider : {150, 183}) {
+    const double y = incoming.anchorY() - aboveRider;
+    const auto world = incoming.worldForGround(
+        incoming.groundForScreen(incoming.anchorX(), y));
+    const auto old = outgoing.projectWorld(world);
+    if (!old.valid)
+      continue;
+    const double last = old.y - outgoingInset + outgoingShiftY;
+    const double next = y - incomingInset + incomingShiftY;
+    recoil = std::max(recoil, last - next);
+  }
+  return static_cast<int>(std::ceil(std::min(
+      recoil, static_cast<double>(kMaximumForwardHandoffOffset))));
+}
+
+struct ForwardHandoff {
+  int offset = 0;
+  int startingShift = 0;
+  int furthestShift = 0;
+
+  int remaining(int shift) {
+    furthestShift = std::max(furthestShift, shift);
+    // Spend one offset pixel for each two forward pixels. A stationary
+    // rider or a clock tick alone cannot move the map backward.
+    return std::max(0, offset - (furthestShift - startingShift) / 2);
+  }
+};
+
 // Keep the distance between warm camera origins close to one render's worth
 // of travel. Larger corrections and real turns keep the regular camera path.
 inline RigidFollowTarget rigidFollowTarget(map_transform::WorldPoint previous,
