@@ -6492,7 +6492,7 @@ void Maps::renderLiveForeground() {
   lv_obj_invalidate(canvasForeground);
   lastForegroundPresentationSignature = presentationSignature;
   if (canvasArrow != nullptr)
-    lv_obj_move_foreground(positionOverlay);
+    raiseMapLayer(positionOverlay);
 }
 
 bool Maps::presentationGestureOwnsTransforms() const {
@@ -7819,6 +7819,10 @@ void Maps::createMapScrSprites() {
   lv_obj_add_event_cb(Maps::canvasArrow, drawCurrentPositionMarker,
                       LV_EVENT_DRAW_MAIN, nullptr);
   updateCurrentPositionMarker(Maps::canvasArrow, 0.0, true);
+  raiseMapLayer(Maps::canvasMap);
+  raiseMapLayer(Maps::canvasMapTemp);
+  raiseMapLayer(Maps::canvasForeground);
+  raiseMapLayer(positionOverlay);
 
   if (!startRenderWorker()) {
     ESP_LOGE(TAG, "Map render worker unavailable");
@@ -8233,7 +8237,7 @@ bool Maps::renderRollingForeground() {
   lv_obj_clear_flag(Maps::canvasForeground, LV_OBJ_FLAG_HIDDEN);
   lv_obj_invalidate(Maps::canvasForeground);
   if (Maps::canvasArrow != nullptr)
-    lv_obj_move_foreground(positionOverlay);
+    raiseMapLayer(positionOverlay);
   return true;
 }
 
@@ -8758,9 +8762,9 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
                        mapAnchorYForHeight(height));
     lv_image_set_scale(Maps::canvasMapTemp, backdropLvScale);
     lv_obj_move_background(Maps::canvasMapTemp);
-    lv_obj_move_foreground(Maps::canvasMap);
+    raiseMapLayer(Maps::canvasMap);
     if (Maps::canvasArrow != nullptr)
-      lv_obj_move_foreground(positionOverlay);
+      raiseMapLayer(positionOverlay);
   }
   applyDragPreviewOffset(dragPreviewController.committedOffset());
   return true;
@@ -9066,9 +9070,9 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
                        pinchPresentation.backdropPivotLocalX,
                        pinchPresentation.backdropPivotLocalY);
     lv_obj_move_background(Maps::canvasMapTemp);
-    lv_obj_move_foreground(Maps::canvasMap);
+    raiseMapLayer(Maps::canvasMap);
     if (Maps::canvasArrow != nullptr)
-      lv_obj_move_foreground(positionOverlay);
+      raiseMapLayer(positionOverlay);
   }
 #ifdef WAVESHARE_TOUCH_DIAGNOSTICS
   recordPinchPreviewFrame(true);
@@ -9387,12 +9391,7 @@ void Maps::updateSocialOverlay() {
     ordered[candidates++]={i,relative.valid?relative.meters:INFINITY,relative};
   }
   std::sort(ordered,ordered+candidates,[](const Candidate &a,const Candidate &b) {return a.meters==b.meters?a.slot<b.slot:a.meters<b.meters;});
-  struct DrawnBadge {
-    social_riders::Position center;
-    size_t slot;
-    bool hasLabel;
-  };
-  DrawnBadge used[social_riders::CAPACITY];
+  social_riders::DrawnBadge used[social_riders::CAPACITY];
   size_t count = 0;
   for(size_t at=0;at<candidates;++at) {
     const size_t i=ordered[at].slot;const auto *r=&(*snapshots)[i];
@@ -9435,18 +9434,12 @@ void Maps::updateSocialOverlay() {
     }
     const bool hasLabel = !fits || r->ageMs(now) >= social_riders::STALE_MS;
     const social_riders::Position center{x, y};
-    // Nearest-first order retains the closest rider when visible badges overlap.
-    bool overlaps = false;
-    for (size_t j = 0; j < count; ++j) {
-      if (!social_riders::badgesOverlap(used[j].center, used[j].hasLabel,
-                                       center, hasLabel, badge))
-        continue;
-      social_riders::addClusterMember(used[j].slot);
-      overlaps = true;
-      break;
-    }
-    if (overlaps)
+    const size_t cluster = social_riders::nearestOverlappingBadge(
+        used, count, center, hasLabel, badge);
+    if (cluster < count) {
+      social_riders::addClusterMember(used[cluster].slot);
       continue;
+    }
     used[count++] = {center, i, hasLabel};
     social_riders::draw(i, positionOverlay, x, y, *r, !fits, meters, now, scale);
   }
@@ -9644,7 +9637,7 @@ void Maps::updatePositionOverlay() {
         lv_obj_clear_flag(Maps::canvasArrow, LV_OBJ_FLAG_HIDDEN);
       }
     }
-    lv_obj_move_foreground(positionOverlay);
+    raiseMapLayer(positionOverlay);
   }
   MAPIO_LOG("MAPIO: display invalidateMs=%lu hasCanvas=%d hasArrow=%d\n",
             (unsigned long)(MAPIO_TIME_MS() - displayStartMs),

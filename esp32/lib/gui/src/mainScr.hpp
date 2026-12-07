@@ -80,6 +80,7 @@ void showNextMainScreen();
 void showPreviousMainScreen();
 bool isMapScreenActive();
 bool isMapGuidanceScreenActive();
+void raiseMapLayer(lv_obj_t *layer);
 uint32_t currentScreenInstanceID();
 uint32_t currentMapRenderInstanceID();
 uint8_t currentMapRenderInstanceType();

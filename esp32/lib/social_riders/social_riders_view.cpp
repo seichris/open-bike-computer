@@ -29,7 +29,9 @@ static void drawLabelHalo(lv_event_t *event) {
   lv_draw_label_dsc_init(&descriptor);
   lv_obj_init_draw_label_dsc(label, LV_PART_MAIN, &descriptor);
   descriptor.text = text;
-  descriptor.color = lv_color_black();
+  descriptor.color = lv_color_eq(descriptor.color, lv_color_black())
+      ? lv_color_white()
+      : lv_color_black();
 
   lv_area_t bounds;
   lv_obj_get_content_coords(label, &bounds);
@@ -143,6 +145,7 @@ void draw(size_t slot,lv_obj_t *parent,double x,double y,const Rider &r,bool isE
     b.portrait=lv_canvas_create(b.frame);
     b.initials=lv_label_create(b.frame);lv_obj_set_style_text_color(b.initials,lv_color_white(),0);
     b.countLabel=createMapLabel(b.root);
+    b.count = 0;
     lv_label_set_text(b.countLabel,"");
     b.label=createMapLabel(b.root);
     lv_obj_set_style_text_align(b.label,LV_TEXT_ALIGN_CENTER,0);

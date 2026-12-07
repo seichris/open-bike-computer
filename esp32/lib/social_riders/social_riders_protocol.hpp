@@ -192,6 +192,11 @@ public:
   }
 };
 struct Position { double x, y; };
+struct DrawnBadge {
+  Position center;
+  size_t slot;
+  bool hasLabel;
+};
 // A fresh on-map rider has no text below its portrait. Empty space in
 // that badge should not cause a second portrait to be replaced by a count.
 inline bool badgesOverlap(Position a, bool aHasLabel, Position b, bool bHasLabel,
@@ -201,6 +206,27 @@ inline bool badgesOverlap(Position a, bool aHasLabel, Position b, bool bHasLabel
   return std::abs(a.x-b.x) < badge.width &&
          std::abs(a.y-b.y) < occupiedHeight;
 }
+// A label can reach more than one badge. Keep its grouped count with the
+// closest screen position, using drawing order to break an exact tie.
+inline size_t nearestOverlappingBadge(const DrawnBadge *drawn, size_t count,
+                                      Position center, bool hasLabel,
+                                      const BadgeGeometry &badge) {
+  size_t closest = count;
+  double bestDistanceSquared = INFINITY;
+  for (size_t i = 0; i < count; ++i) {
+    if (!badgesOverlap(drawn[i].center, drawn[i].hasLabel, center, hasLabel, badge))
+      continue;
+    const double dx = drawn[i].center.x - center.x;
+    const double dy = drawn[i].center.y - center.y;
+    const double distanceSquared = dx * dx + dy * dy;
+    if (distanceSquared < bestDistanceSquared) {
+      bestDistanceSquared = distanceSquared;
+      closest = i;
+    }
+  }
+  return closest;
+}
+
 // Whether a footprint centred at (x, y) lies inside the screen with a 4 px
 // margin; a round panel constrains every corner to the circle.
 inline bool fits(double x, double y, double width, double height, bool round,

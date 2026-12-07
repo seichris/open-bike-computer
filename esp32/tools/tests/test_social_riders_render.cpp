@@ -22,6 +22,49 @@ unsigned bicino_host_psram_pool_allocations = 0;
 
 static unsigned flushes = 0;
 
+static void verifyBadgeRecreationAndHalo(lv_display_t *display) {
+  auto *parent = lv_obj_create(lv_screen_active());
+  lv_obj_remove_style_all(parent);
+  lv_obj_set_size(parent, lv_pct(100), lv_pct(100));
+  social_riders::Rider rider{};
+  rider.present = true;
+  auto drawCluster = [parent, &rider] {
+    social_riders::beginFrame();
+    social_riders::draw(0, parent, 100, 100, rider, true, 200, 0);
+    social_riders::addClusterMember(0);
+    social_riders::endFrame();
+    return lv_obj_get_child(parent, 0);
+  };
+  auto *badge = drawCluster();
+  assert(std::strcmp(lv_label_get_text(lv_obj_get_child(badge, 1)), "+1") == 0);
+  lv_obj_clean(parent);
+  badge = drawCluster();
+  const bool restored =
+      std::strcmp(lv_label_get_text(lv_obj_get_child(badge, 1)), "+1") == 0;
+
+  auto *distance = lv_obj_get_child(badge, 2);
+  // E-paper's refresh styling sets text to black on an already-created label.
+  lv_obj_set_style_text_color(distance, lv_color_black(), LV_PART_MAIN);
+  lv_obj_add_flag(distance, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+  struct DrawPasses { unsigned black = 0, white = 0; } passes;
+  lv_obj_add_event_cb(distance, [](lv_event_t *event) {
+    auto *task = static_cast<lv_draw_task_t *>(lv_event_get_param(event));
+    auto *label = lv_draw_task_get_label_dsc(task);
+    if (!label)
+      return;
+    auto &draw = *static_cast<DrawPasses *>(lv_event_get_user_data(event));
+    if (lv_color_eq(label->color, lv_color_black()))
+      ++draw.black;
+    else if (lv_color_eq(label->color, lv_color_white()))
+      ++draw.white;
+  }, LV_EVENT_DRAW_TASK_ADDED, &passes);
+  lv_refr_now(display);
+  std::fprintf(stderr, "Recreated cluster count visible=%d, monochrome label passes black=%u white=%u\n",
+               restored, passes.black, passes.white);
+  assert(restored && passes.black == 1 && passes.white == 4);
+  lv_obj_delete(parent);
+}
+
 int main(int argc, char **argv) {
   // Panel width, height and shape: 466 466 round (1.75") or 410 502 rect (2.06").
   const int width = argc > 1 ? std::atoi(argv[1]) : 466;
@@ -57,6 +100,7 @@ int main(int argc, char **argv) {
     ++flushes;
     lv_display_flush_ready(d);
   });
+  verifyBadgeRecreationAndHalo(display);
   auto *map = lv_image_create(lv_screen_active());
   lv_image_dsc_t image{};
   image.header.magic = LV_IMAGE_HEADER_MAGIC;
