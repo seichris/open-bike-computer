@@ -3,7 +3,8 @@ import SwiftUI
 
 struct SocialProfileEditor: View {
     @ObservedObject var store: SocialCoordinator
-    let profile: SocialProfile?
+    @Environment(\.dismiss) private var dismiss
+    @State private var generation: UUID
     private enum Field { case name, username }
     @FocusState private var focusedField: Field?
     @State private var previousField: Field?
@@ -14,45 +15,62 @@ struct SocialProfileEditor: View {
     @State private var selected: PhotosPickerItem?
     @State private var savingPhoto = false
     @State private var pendingSaves = 0
+    @State private var latestSave: Task<Void, Never>?
     @State private var error: String?
     @State private var accountError: String?
     @State private var accountActionInProgress = false
     @State private var confirmsDeletion = false
+    @State private var setupProfile: SocialProfile?
 
-    init(store: SocialCoordinator, profile: SocialProfile?) {
+    init(store: SocialCoordinator) {
         self.store = store
-        self.profile = profile
+        _generation = State(initialValue: store.session.generation)
+        let profile = store.profile
         _name = State(initialValue: profile?.displayName ?? "")
         _username = State(initialValue: profile?.username ?? "")
         _submittedName = State(initialValue: profile?.displayName ?? "")
         _submittedUsername = State(initialValue: profile?.username ?? "")
     }
 
+    private var editableProfile: SocialProfile? {
+        guard store.session.generation == generation, let profile = store.profile,
+              !profile.needsProfileSetup else { return nil }
+        return profile
+    }
+
     var body: some View {
         Form {
-            if let profile, !profile.needsProfileSetup {
+            if editableProfile != nil {
                 profileDetails
             } else {
                 Section("Profile") {
-                    if let profile {
-                        NavigationLink("Complete your profile") {
-                            SocialProfileSetupView(store: store, profile: profile, generation: store.session.generation)
-                        }
+                    if let profile = store.profile, profile.needsProfileSetup {
+                        Button("Complete your profile") { setupProfile = profile }
                     }
                     SocialLoginEmails(entries: store.session.loginEmails)
                 }
             }
             Section {
-                Button("Sign Out") { performAccountAction { try await store.signOut() } }
+                Button("Sign Out") { performAccountAction(saveEdits: true) { try await store.signOut() } }
                 Button("Delete Bicino account", role: .destructive) { confirmsDeletion = true }
                     .disabled(store.profile == nil)
             } footer: {
                 Text("Account deletion applies to bicino.com and social riding. It removes shared content and photos. Your private Health workouts and local routes are not deleted.")
                 if let accountError { Text(accountError).foregroundStyle(.red) }
             }
-            .disabled(pendingSaves > 0 || savingPhoto)
+            .disabled(savingPhoto)
         }
         .navigationTitle("Your Profile")
+        .onChange(of: store.session.generation) { next in
+            if next != generation { dismiss() }
+        }
+        .onChange(of: editableProfile?.id) { _ in
+            guard let profile = editableProfile else { return }
+            name = profile.displayName
+            username = profile.username ?? ""
+            submittedName = name
+            submittedUsername = username
+        }
         .onChange(of: focusedField) { next in
             if let previousField { save(previousField) }
             previousField = next
@@ -65,8 +83,15 @@ struct SocialProfileEditor: View {
         .task(id: selected) { await saveSelectedPhoto() }
         .disabled(accountActionInProgress)
         .overlay { if accountActionInProgress { ProgressView() } }
+        .sheet(item: $setupProfile) { profile in
+            NavigationStack {
+                SocialProfileSetupView(store: store, profile: profile, generation: generation)
+            }
+        }
         .confirmationDialog("Delete your Bicino account and shared data?", isPresented: $confirmsDeletion) {
-            Button("Delete account", role: .destructive) { performAccountAction { try await store.deleteAccount() } }
+            Button("Delete account", role: .destructive) {
+                performAccountAction(saveEdits: false) { try await store.deleteAccount() }
+            }
         }
     }
 
@@ -109,17 +134,19 @@ struct SocialProfileEditor: View {
         }
     }
 
-    private func performAccountAction(_ work: @escaping @MainActor () async throws -> Void) {
-        guard !accountActionInProgress, pendingSaves == 0, !savingPhoto else { return }
-        let nameSave = save(.name)
-        let usernameSave = save(.username)
+    private func performAccountAction(saveEdits: Bool, _ work: @escaping @MainActor () async throws -> Void) {
+        guard !accountActionInProgress, !savingPhoto, store.session.generation == generation else { return }
+        if saveEdits {
+            save(.name)
+            save(.username)
+        }
+        let inFlightSave = latestSave
         accountActionInProgress = true
+        focusedField = nil
         accountError = nil
-        let generation = store.session.generation
         Task { @MainActor in
             defer { accountActionInProgress = false }
-            await nameSave?.value
-            await usernameSave?.value
+            await inFlightSave?.value
             guard store.session.generation == generation else { return }
             do { try await work() }
             catch {
@@ -129,27 +156,28 @@ struct SocialProfileEditor: View {
         }
     }
 
-    @discardableResult
-    private func save(_ field: Field) -> Task<Void, Never>? {
-        guard !accountActionInProgress, let profile, !profile.needsProfileSetup, store.profile?.id == profile.id else {
-            return nil
-        }
+    private func save(_ field: Field) {
+        guard !accountActionInProgress, let profile = editableProfile else { return }
         let value = field == .name
             ? name.trimmingCharacters(in: .whitespacesAndNewlines) : SocialUsername.normalized(username)
         let submitted = field == .name ? submittedName : submittedUsername
-        guard value != submitted else { return nil }
+        guard value != submitted else { return }
         guard (field == .name && !value.isEmpty && value.count <= 80)
             || (field == .username && value.range(of: "^[a-z][a-z0-9_]{2,29}$", options: .regularExpression) != nil) else {
             error = field == .name ? "Enter a name of 1–80 characters."
                 : "Usernames use 3–30 letters, numbers or underscores and start with a letter."
-            return nil
+            return
         }
         if field == .name { submittedName = value } else { submittedUsername = value }
-        let generation = store.session.generation
         pendingSaves += 1
         error = nil
-        return Task { @MainActor in
-            defer { pendingSaves -= 1 }
+        let previousSave = latestSave
+        latestSave = Task { @MainActor in
+            await previousSave?.value
+            defer {
+                pendingSaves -= 1
+                if pendingSaves == 0 { latestSave = nil }
+            }
             do {
                 guard store.session.generation == generation, store.profile?.id == profile.id else {
                     throw SocialFailure.accountChanged
@@ -167,10 +195,9 @@ struct SocialProfileEditor: View {
     }
 
     private func saveSelectedPhoto() async {
-        guard let selected, let profile, !accountActionInProgress else { return }
+        guard let selected, let profile = editableProfile, !accountActionInProgress else { return }
         savingPhoto = true
         error = nil
-        let generation = store.session.generation
         defer { savingPhoto = false }
         do {
             guard let data = try await selected.loadTransferable(type: Data.self) else { throw SocialFailure.invalidResponse }
@@ -182,10 +209,9 @@ struct SocialProfileEditor: View {
     }
 
     private func removePhoto() {
-        guard let profile, store.profile?.id == profile.id, !accountActionInProgress else { return }
+        guard let profile = editableProfile, !accountActionInProgress else { return }
         savingPhoto = true
         error = nil
-        let generation = store.session.generation
         Task { @MainActor in
             defer { savingPhoto = false }
             do {

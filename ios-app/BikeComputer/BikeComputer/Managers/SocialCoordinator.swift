@@ -211,6 +211,7 @@ final class SocialCoordinator: ObservableObject {
         photoStore.clear()
         capabilityController.reset()
         capabilities = SocialCapabilities()
+        error = nil
         profile = nil; friends = []; requests = []; invitations = []; sentInvitations = []
         routes = []; activities = []; rides = []; blocked = []
         live.reset()

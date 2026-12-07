@@ -60,8 +60,7 @@ private struct SocialHubContent: View {
             } else {
                 Section {
                     NavigationLink {
-                        SocialProfileEditor(store: store, profile: store.profile)
-                            .id(store.profile?.needsProfileSetup)
+                        SocialProfileEditor(store: store)
                     } label: {
                         HStack {
                             if let profile = store.profile {
