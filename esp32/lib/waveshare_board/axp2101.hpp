@@ -41,7 +41,17 @@ bool readPowerStatus(PowerStatus &status);
 bool readBatteryStatus(uint8_t &percentage, bool &charging);
 bool readBatteryPercentage(uint8_t &percentage);
 bool setPowerButtonOffLevel(PowerButtonOffLevel level);
+// Enables or disables the PWR-key events and acknowledges the latched ones.
 bool setPowerButtonEventMonitoring(bool enabled);
+// Enables the PWR-key events and keeps what is latched, for the boot after a
+// PWR-key wake: the caller then reads the press that woke the board. False on
+// a board without a PWR-key wake route.
+bool enablePowerButtonEventsKeepingLatched();
+// On the way into deep sleep: enables the PWR-key events, acknowledges the
+// latched ones and verifies the enable bits, so a later press stays latched
+// for the wake path. Writes only the two allowlisted PWR-key registers. False
+// on a board without a PWR-key wake route.
+bool armPowerButtonWakeEvents();
 bool readAndClearPowerButtonEvents(PowerButtonEvents &events);
 // Probe and report the PMIC state. The 1.75-inch target leaves every output
 // rail unchanged. The 2.06-inch target may set its established display-enable

@@ -770,6 +770,7 @@ private:
       tileHeight / 2;        // Vector map tile size
   uint16_t mapTileSize;      // Actual map tile size (render or vector map)
   uint16_t wptPosX, wptPosY; // Waypoint position on screen map
+  lv_obj_t *positionOverlay = nullptr; // Shared rider arrow and friend layer
   lv_obj_t *canvasArrow;     // Canvas for Navigation Arrow in map
   lv_obj_t *canvasForeground; // Viewport labels/route above rolling map cells
   lv_obj_t *canvasMapTemp;   // Full map canvas (not showed)

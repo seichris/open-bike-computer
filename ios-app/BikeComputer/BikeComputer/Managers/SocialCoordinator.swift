@@ -29,6 +29,7 @@ final class SocialCoordinator: ObservableObject {
     @Published private(set) var routes: [SocialContent] = []
     @Published private(set) var activities: [SocialContent] = []
     @Published private(set) var photos: [String: UIImage] = [:]
+    @Published private(set) var photoRefreshRevision = 0
     @Published var error: String?
     /// Informational outcome, such as an earlier deletion confirmed after relaunch.
     @Published var notice: String?
@@ -38,7 +39,50 @@ final class SocialCoordinator: ObservableObject {
     @Published private(set) var notificationStatus: SocialNotificationBinding.Status = .inactive
     let notifications: SocialNotificationBinding
     let deletion: SocialAccountDeletion
+    private static let maxPhotoCacheCount = 128
+    private static let maxInFlightPhotoLoads = 6
     private let profileEdits = SocialProfileMutationQueue()
+    private var directoryRefresh: Task<SocialCapabilities, Error>?
+    private var directoryRefreshedAt: Date?
+    private lazy var photoStore = SocialPhotoStore<UIImage>(
+        maxCacheCount: Self.maxPhotoCacheCount,
+        maxInFlightLoads: Self.maxInFlightPhotoLoads,
+        currentGeneration: { [weak self] in self?.session.generation ?? UUID() },
+        isMediaEnabled: { [weak self] in self?.capabilities.media ?? false },
+        protectedAvatarIDs: { [weak self] in self?.headerAvatarIDs ?? [] },
+        fetch: { [weak self] asset in
+            guard let self else { throw SocialFailure.cancelled }
+            return try await self.client.request("media/\(asset)/marker")
+        },
+        decode: { UIImage(data: $0) },
+        onPhotosChanged: { [weak self] updated in
+            self?.photos = updated
+        }
+    )
+    private lazy var capabilityController = SocialCapabilityController(
+        isSignedIn: { [weak self] in self?.session.state == .signedIn },
+        currentGeneration: { [weak self] in self?.session.generation ?? UUID() },
+        currentOwner: { [weak self] in self?.session.currentUID },
+        onCapabilitiesChanged: { [weak self] capabilities in
+            self?.capabilities = capabilities
+        },
+        clearPhotos: { [weak self] in
+            self?.photoStore.clear()
+        },
+        stopGroupSharing: { [weak self] in
+            await self?.live.stopSharing()
+        },
+        resetGroupRide: { [weak self] in
+            self?.live.reset()
+        },
+        startFriendLive: { [weak self] owner in
+            self?.friendLive.setApplicationActive(UIApplication.shared.applicationState == .active)
+            self?.friendLive.start(owner: owner)
+        },
+        stopFriendLive: { [weak self] in
+            await self?.friendLive.stopAll()
+        }
+    )
     @Published private(set) var alertsAuthorized = false
     @Published private(set) var alertsDenied = false
     private var pushToken: String?
@@ -116,11 +160,14 @@ final class SocialCoordinator: ObservableObject {
             Task { @MainActor [weak self] in await self?.loadPhotos((self?.live.ride?.members ?? []) + riders.map(\.profile)) }
         }
         live.onCapabilitiesChanged = { [weak self] capabilities in
-            self?.capabilities = capabilities
-            if !capabilities.media { self?.photos = [:] }
+            self?.capabilityController.applyLiveSnapshot(capabilities)
         }
-        session.$state.removeDuplicates().dropFirst().sink { [weak self] state in
-            Task { @MainActor [weak self] in await self?.sessionChanged(state) }
+        session.$state.removeDuplicates().combineLatest(session.$generation).dropFirst().sink { [weak self] update in
+            let (state, generation) = update
+            Task { @MainActor [weak self] in
+                guard let self, self.session.state == state, self.session.generation == generation else { return }
+                await self.sessionChanged(state)
+            }
         }.store(in: &observers)
         Task { [weak self] in
             // Finish work left by an offline sign-out or an interrupted deletion.
@@ -141,51 +188,108 @@ final class SocialCoordinator: ObservableObject {
                 friendLive.setApplicationActive(UIApplication.shared.applicationState == .active)
                 friendLive.start(owner: owner, restoringOnly: true)
             }
+            async let directory: Void = prepareSettings()
             await registerForAlertsIfAuthorized()
-            // Receiving friend positions must not depend on opening the Friends screen.
-            do {
-                let expected = session.generation
-                guard try await refreshCapabilities() != nil else { return }
-                let me = try JSONDecoder().decode(SocialProfile.self, from: await client.request("me"))
-                guard expected == session.generation else { return }
-                if profile?.id != me.id || (profile?.version ?? 0) <= (me.version ?? 0) { profile = me }
-                await loadPhotos([me])
-                await bindNotifications()
-            } catch { self.error = error.localizedDescription }
+            await bindNotifications()
+            await directory
         default:
             break
         }
     }
 
     func clear() {
+        directoryRefresh?.cancel()
+        directoryRefresh = nil
+        directoryRefreshedAt = nil
+        photoRefreshRevision = 0
+        photoStore.clear()
+        capabilityController.reset()
         capabilities = SocialCapabilities()
         profile = nil; friends = []; requests = []; invitations = []; sentInvitations = []
-        routes = []; activities = []; photos = [:]; rides = []; blocked = []
+        routes = []; activities = []; rides = []; blocked = []
         live.reset()
         friendLive.reset()
     }
 
-    private func refreshCapabilities() async throws -> SocialCapabilities? {
-        let expected = session.generation
+    private func refreshCapabilities(generation expected: UUID) async throws -> SocialCapabilities? {
+        guard expected == session.generation else { return nil }
+        try Task.checkCancellation()
         let capabilities = try JSONDecoder().decode(SocialCapabilities.self, from: await client.request("capabilities"))
         guard expected == session.generation else { return nil }
-        if self.capabilities != capabilities { self.capabilities = capabilities }
-        if !capabilities.groups { await live.stopSharing(); live.reset() }
-        guard expected == session.generation else { return nil }
-        if capabilities.friendSharing, let owner = session.currentUID {
-            friendLive.setApplicationActive(UIApplication.shared.applicationState == .active)
-            friendLive.start(owner: owner)
-        } else { await friendLive.stopAll() }
-        guard expected == session.generation else { return nil }
-        if !capabilities.media { photos = [:] }
-        return capabilities
+        try Task.checkCancellation()
+        return await capabilityController.applyHTTP(capabilities, generation: expected)
     }
 
-    func refresh() async throws {
+    func prepareSettings() async {
+        guard session.state == .signedIn else { return }
         let expected = session.generation
-        guard let capabilities = try await refreshCapabilities() else { return }
-        let me = try JSONDecoder().decode(SocialProfile.self, from: await client.request("me"))
-        let friends: [SocialProfile] = try await pages("friends")
+        _ = try? await refreshDirectory()
+        guard expected == session.generation, !Task.isCancelled else { return }
+        await loadHeaderPhotos()
+    }
+
+    private func refreshDirectory(reload: Bool = false) async throws -> SocialCapabilities {
+        let expected = session.generation
+        // A refresh after a mutation must read back from the server after that mutation.
+        if reload, let directoryRefresh { _ = try? await directoryRefresh.value }
+        guard expected == session.generation else { throw SocialFailure.accountChanged }
+        try Task.checkCancellation()
+        if let directoryRefresh { return try await directoryRefresh.value }
+        if !reload, let directoryRefreshedAt, Date().timeIntervalSince(directoryRefreshedAt) < 60 {
+            return capabilities
+        }
+
+        let task = Task {
+            defer { if expected == session.generation { directoryRefresh = nil } }
+            async let capabilities = refreshCapabilities(generation: expected)
+            async let meData = client.request("me")
+            async let friends = fetchFriends()
+
+            guard try await capabilities != nil else { throw SocialFailure.accountChanged }
+            guard expected == session.generation else { throw SocialFailure.accountChanged }
+            try Task.checkCancellation()
+
+            let me = try JSONDecoder().decode(SocialProfile.self, from: await meData)
+            guard expected == session.generation else { throw SocialFailure.accountChanged }
+            try Task.checkCancellation()
+            // A background refresh must not replace a newer autosave response.
+            if profile?.id != me.id || (profile?.version ?? 0) <= (me.version ?? 0) { profile = me }
+            if self.capabilities.media, let avatar = profile?.avatarID {
+                let epoch = photoStore.epoch
+                // The rider photo can finish even if a friends page fails.
+                Task { @MainActor [weak coordinator = self] in
+                    await coordinator?.photoStore.loadPhoto(avatar, generation: expected, epoch: epoch)
+                }
+            }
+
+            let newFriends = try await friends
+            guard expected == session.generation else { throw SocialFailure.accountChanged }
+            try Task.checkCancellation()
+            self.friends = newFriends
+            directoryRefreshedAt = Date()
+            return self.capabilities
+        }
+        directoryRefresh = task
+        return try await task.value
+    }
+
+    private var headerProfiles: [SocialProfile] {
+        [profile].compactMap { $0 } + Array(friends.prefix(5))
+    }
+
+    private var headerAvatarIDs: Set<String> {
+        Set(headerProfiles.compactMap(\.avatarID))
+    }
+
+    private func loadHeaderPhotos() async {
+        await loadPhotos(headerProfiles)
+    }
+
+    func refresh(reloadDirectory: Bool = true) async throws {
+        let expected = session.generation
+        _ = try await refreshDirectory(reload: reloadDirectory)
+        guard expected == session.generation else { return }
+        async let portraits: Void = loadHeaderPhotos()
         let requests: [SocialFriendRequest] = try await pages("friend-requests")
         let invites: [SocialInvite] = capabilities.groups ? try await pages("ride-invites") : []
         let sent: [SocialInvite] = capabilities.groups ? try await pages("ride-invites", query: [URLQueryItem(name: "sent", value: "true")]) : []
@@ -194,17 +298,22 @@ final class SocialCoordinator: ObservableObject {
         let routes = try await content(kind: "routes")
         let activities = try await content(kind: "activities")
         guard expected == session.generation else { return }
-        // A background refresh must not replace a newer autosave response.
-        if profile?.id != me.id || (profile?.version ?? 0) <= (me.version ?? 0) { profile = me }
-        self.friends = friends; self.requests = requests
+        self.requests = requests
         invitations = invites; sentInvitations = sent; rides = rooms; self.blocked = blocked; self.routes = routes; self.activities = activities
-        await loadPhotos(friends + [me])
+        await portraits
         await bindNotifications()
     }
 
+    private func fetchFriends() async throws -> [SocialProfile] {
+        try await pages("friends")
+    }
+
     private func pages<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> [T] {
+        let expected = session.generation
         var output: [T] = []; var cursor: String?; var seen = Set<String>()
         repeat {
+            guard expected == session.generation else { throw SocialFailure.accountChanged }
+            try Task.checkCancellation()
             var next = query
             if let cursor { next.append(URLQueryItem(name: "after", value: cursor)) }
             let page = try JSONDecoder().decode(SocialPage<T>.self, from: await client.request(path, query: next))
@@ -221,17 +330,26 @@ final class SocialCoordinator: ObservableObject {
         return try await pages(kind, query: query)
     }
 
+    func photoTaskID(for profile: SocialProfile) -> SocialPhotoTaskID? {
+        let hasCached = profile.avatarID.map { photos[$0] != nil } ?? false
+        return SocialPhotoTaskID.make(
+            for: profile,
+            media: capabilities.media,
+            hasCachedPhoto: hasCached,
+            refreshRevision: photoRefreshRevision
+        )
+    }
+
+    func retryMissingFriendPhotos() {
+        photoRefreshRevision &+= 1
+    }
+
     func loadPhotos(_ profiles: [SocialProfile]) async {
-        guard capabilities.media else { return }
-        let expected = session.generation
-        if photos.count > 128 { photos = [:] }
-        for profile in profiles {
-            guard let asset = profile.avatarID, photos[asset] == nil else { continue }
-            if let data = try? await client.request("media/\(asset)/marker"),
-               data.count <= 512000, let image = UIImage(data: data), expected == session.generation, capabilities.media {
-                photos[asset] = image
-            }
-        }
+        await photoStore.loadPhotos(profiles)
+    }
+
+    private func invalidatePhoto(_ asset: String?) {
+        photoStore.invalidate(asset)
     }
 
     func saveProfile(username: String, name: String, privacy: SocialPrivacy) async throws {
@@ -296,7 +414,7 @@ final class SocialCoordinator: ObservableObject {
             let data = try await self.client.request("me/avatar", method: "PUT", body: png, contentType: "image/png",
                 query: [URLQueryItem(name: "version", value: String(profile.version ?? 1))])
             let updated = try self.acceptProfileResponse(data, generation: expected)
-            self.photos = [:]
+            if profile.avatarID != updated.avatarID { self.invalidatePhoto(profile.avatarID) }
             await self.loadPhotos([updated])
         }
     }
@@ -304,10 +422,10 @@ final class SocialCoordinator: ObservableObject {
     func removePhoto() async throws {
         let expected = session.generation
         try await profileEdits.perform(generation: expected, currentGeneration: { self.session.generation }) {
+            let previousAvatar = self.profile?.avatarID
             let data = try await self.client.request("me/avatar", method: "DELETE")
             let updated = try self.acceptProfileResponse(data, generation: expected)
-            self.photos = [:]
-            await self.loadPhotos([updated])
+            if previousAvatar != updated.avatarID { self.invalidatePhoto(previousAvatar) }
         }
     }
 
@@ -333,9 +451,11 @@ final class SocialCoordinator: ObservableObject {
     }
 
     func removeFriend(_ id: String, block: Bool) async throws {
+        let expected = session.generation
         _ = try await client.json("\(block ? "blocks" : "friends")/\(id)", method: block ? "PUT" : "DELETE")
+        guard expected == session.generation else { throw SocialFailure.accountChanged }
         friendLive.forget(id)
-        photos = [:]
+        invalidatePhoto(friends.first { $0.id == id }?.avatarID)
         if block { await live.stopSharing(); live.reset() }
         try await refresh()
     }

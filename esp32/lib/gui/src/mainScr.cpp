@@ -624,6 +624,24 @@ static void serviceMapPinchZoomOutBackdrop() {
 
 bool isMapScreenActive() { return activeTile == MAP || activeTile == NEARBY; }
 
+void raiseMapLayer(lv_obj_t *layer) {
+#if MAP_POIS_RUNTIME_ENABLED
+  if (activeTile == NEARBY && nearby.overlay != nullptr &&
+      !lv_obj_has_flag(nearby.overlay, LV_OBJ_FLAG_HIDDEN)) {
+    // Keep map sprites immediately below the visible Nearby controls, even
+    // between marker refreshes or while the chooser is open.
+    const auto controlsIndex = lv_obj_get_index(nearby.overlay);
+    const auto layerIndex = lv_obj_get_index(layer);
+    lv_obj_move_to_index(layer, layerIndex < controlsIndex
+                                    ? controlsIndex - 1
+                                    : controlsIndex);
+    return;
+  }
+#endif
+  lv_obj_move_foreground(layer);
+}
+
+
 bool isMapGuidanceScreenActive() { return activeTile == MAP_GUIDANCE; }
 
 bool shouldInterruptMapRenderForScreenCycle() {

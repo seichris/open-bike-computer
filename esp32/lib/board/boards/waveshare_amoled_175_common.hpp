@@ -4,6 +4,7 @@
 
 #include "../board_gnss.hpp"
 #include "../board_panel.hpp"
+#include "../board_power_key.hpp"
 
 // Waveshare ESP32-S3-Touch-AMOLED-1.75, the data shared by the plain board
 // and its GNSS variant: no logic. Pin numbers are
@@ -84,6 +85,13 @@ constexpr uint8_t boot = 0;
 constexpr uint8_t up = noPin;
 constexpr uint8_t center = noPin;
 constexpr uint8_t down = noPin;
+// PWR goes to AXP2101 PWRON only. Its inverted level (SYS_OUT) reaches
+// expander pin EXIO4 and the PMU interrupt reaches EXIO5, but the expander's
+// own interrupt output is not routed to the ESP32-S3, so no GPIO sees the key
+// in deep sleep. The plain board and the GNSS variant share this wiring.
+constexpr PowerKeyWake powerKeyWake = PowerKeyWake::PmuEventPoll;
+constexpr uint8_t powerKeyLevel = noPin;
+constexpr bool powerKeyLevelActiveHigh = false;
 }  // namespace buttons
 
 namespace sd {

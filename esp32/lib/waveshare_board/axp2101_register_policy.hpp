@@ -14,6 +14,14 @@ namespace waveshare_board::axp2101::register_policy {
 constexpr uint8_t DEVICE_ADDRESS = 0x34;
 constexpr uint8_t INTERRUPT_ENABLE_1 = 0x41;
 constexpr uint8_t INTERRUPT_STATUS_1 = 0x49;
+// PWR-key bits, the same in the enable and the latched status register. The
+// status bits are write-one-to-clear and survive until acknowledged.
+constexpr uint8_t POWER_BUTTON_SHORT_PRESS_EVENT = 0x08;
+constexpr uint8_t POWER_BUTTON_PRESS_EDGE_EVENT = 0x02;    // falling PWRON
+constexpr uint8_t POWER_BUTTON_RELEASE_EDGE_EVENT = 0x01;  // rising PWRON
+constexpr uint8_t POWER_BUTTON_EVENT_MASK =
+    POWER_BUTTON_SHORT_PRESS_EVENT | POWER_BUTTON_PRESS_EDGE_EVENT |
+    POWER_BUTTON_RELEASE_EDGE_EVENT;
 constexpr uint8_t POWER_BUTTON_CONFIG_REGISTER = 0x27;
 constexpr uint8_t POWER_BUTTON_OFF_LEVEL_MASK = 0x0C;
 constexpr uint8_t POWER_BUTTON_OFF_LEVEL_SHIFT = 2;
