@@ -541,6 +541,10 @@ int main() {
   assert(largeTurn.bearing == 40 * degree);
   const auto stopped = rigidFollowTarget({0, 0}, 0, {3, 0}, 0, 1, 0.4, 1450);
   assert(!stopped.compact);
+  const auto smoothStraight = rigidFollowTarget({0, 0}, 0, {14, 0}, 0, 1, 5.5, 1450);
+  assert(smoothStraight.compact && near(smoothStraight.center, {7.0785, 0}));
+  const auto fitApron = rigidFollowTarget({0, 0}, 0, {24.5, 0}, 0, 1, 5.5, 1450);
+  assert(fitApron.compact && near(fitApron.center, {8.5, 0}));
 
   map_projection::Config beforeConfig{};
   beforeConfig.mode = map_projection::Mode::BirdsEye;

@@ -106,8 +106,17 @@ inline RigidFollowTarget rigidFollowTarget(map_transform::WorldPoint previous,
       std::abs(bearingStep) > 12.0)
     return target;
 
-  const double budget = std::clamp(
+  const double normalBudget = std::clamp(
       pixelsPerSecond * (recentDrawMs + 200U) / 1000.0, 4.0, 11.0);
+  double budget = normalBudget;
+  if (std::abs(bearingStep) <= 1.0 && pixelsPerSecond <= 7.0) {
+    // Smaller straight camera steps reduce the difference in motion between
+    // near and far geometry. Gradually restore the normal budget as the
+    // predicted rider uses the apron so the camera can't fall behind forever.
+    constexpr double kPreferredLagPixels = 16.0;
+    budget = std::max({4.0, normalBudget * 0.78,
+                       std::min(normalBudget, step - kPreferredLagPixels)});
+  }
   // Keep the cap on a catch-up frame if the full apron can still cover the
   // expected pose. Only a larger correction needs the unrestricted path.
   if (step > budget + 32.0)
@@ -122,7 +131,7 @@ inline RigidFollowTarget rigidFollowTarget(map_transform::WorldPoint previous,
     target.bearing = previousBearing +
         std::clamp(bearingStep, -kMinorBearingStep, kMinorBearingStep) *
             map_presentation::kPi / 180.0;
-  target.compact = step <= budget + 14.0;
+  target.compact = step <= budget + 16.0;
   return target;
 }
 
