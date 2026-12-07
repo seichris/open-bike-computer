@@ -40,13 +40,14 @@ constexpr uint8_t AXP2101_SYSTEM_ON_MASK = 0x10;
 constexpr uint8_t AXP2101_VINDPM_ACTIVE_MASK = 0x08;
 constexpr uint8_t AXP2101_CHARGING_STATUS_MASK = 0x07;
 constexpr uint8_t AXP2101_LDO_ENABLE_REG = 0x90;
-constexpr uint8_t AXP2101_POWER_BUTTON_SHORT_PRESS_MASK = 0x08;
-constexpr uint8_t AXP2101_POWER_BUTTON_NEGATIVE_EDGE_MASK = 0x02;
-constexpr uint8_t AXP2101_POWER_BUTTON_POSITIVE_EDGE_MASK = 0x01;
+constexpr uint8_t AXP2101_POWER_BUTTON_SHORT_PRESS_MASK =
+    register_policy::POWER_BUTTON_SHORT_PRESS_EVENT;
+constexpr uint8_t AXP2101_POWER_BUTTON_NEGATIVE_EDGE_MASK =
+    register_policy::POWER_BUTTON_PRESS_EDGE_EVENT;
+constexpr uint8_t AXP2101_POWER_BUTTON_POSITIVE_EDGE_MASK =
+    register_policy::POWER_BUTTON_RELEASE_EDGE_EVENT;
 constexpr uint8_t AXP2101_POWER_BUTTON_EVENT_MASK =
-    AXP2101_POWER_BUTTON_SHORT_PRESS_MASK |
-    AXP2101_POWER_BUTTON_NEGATIVE_EDGE_MASK |
-    AXP2101_POWER_BUTTON_POSITIVE_EDGE_MASK;
+    register_policy::POWER_BUTTON_EVENT_MASK;
 constexpr unsigned AXP2101_POWER_BUTTON_OFF_SECONDS = 4;
 
 bool writeRegister(uint8_t reg, uint8_t value) {
@@ -57,6 +58,22 @@ bool writeRegister(uint8_t reg, uint8_t value) {
     return false;
   }
   return i2c::writeRegister8(AXP2101_ADDR, reg, value, "AXP2101");
+}
+
+// Sets or clears the three PWR-key bits of the interrupt-enable register and
+// leaves every other bit and the latched status alone.
+bool writePowerButtonEventEnable(bool enabled) {
+  uint8_t interruptEnable = 0;
+  if (!readRegister(register_policy::INTERRUPT_ENABLE_1, interruptEnable)) {
+    return false;
+  }
+
+  const uint8_t updatedInterruptEnable =
+      enabled ? interruptEnable | AXP2101_POWER_BUTTON_EVENT_MASK
+              : interruptEnable & ~AXP2101_POWER_BUTTON_EVENT_MASK;
+  return updatedInterruptEnable == interruptEnable ||
+         writeRegister(register_policy::INTERRUPT_ENABLE_1,
+                       updatedInterruptEnable);
 }
 
 } // namespace
@@ -151,21 +168,7 @@ bool setPowerButtonEventMonitoring(bool enabled) {
 #ifdef WAVESHARE_EPAPER_397
   return false; // No PMIC writes before electrical qualification.
 #endif
-  if (!pmuAvailable) {
-    return false;
-  }
-
-  uint8_t interruptEnable = 0;
-  if (!readRegister(register_policy::INTERRUPT_ENABLE_1, interruptEnable)) {
-    return false;
-  }
-
-  const uint8_t updatedInterruptEnable =
-      enabled ? interruptEnable | AXP2101_POWER_BUTTON_EVENT_MASK
-              : interruptEnable & ~AXP2101_POWER_BUTTON_EVENT_MASK;
-  if (updatedInterruptEnable != interruptEnable &&
-      !writeRegister(register_policy::INTERRUPT_ENABLE_1,
-                     updatedInterruptEnable)) {
+  if (!pmuAvailable || !writePowerButtonEventEnable(enabled)) {
     return false;
   }
 
@@ -173,6 +176,31 @@ bool setPowerButtonEventMonitoring(bool enabled) {
   // enabling the feature cannot immediately trigger playback.
   return writeRegister(register_policy::INTERRUPT_STATUS_1,
                        AXP2101_POWER_BUTTON_EVENT_MASK);
+}
+
+bool enablePowerButtonEventsKeepingLatched() {
+  // Only a board with a qualified PWR-key wake route boots with events it
+  // must not discard; every other board keeps the acknowledging start above.
+  if (board::buttons::powerKeyWake == board::PowerKeyWake::None ||
+      !pmuAvailable) {
+    return false;
+  }
+  return writePowerButtonEventEnable(true);
+}
+
+bool armPowerButtonWakeEvents() {
+  // Enable the key events and acknowledge what is latched, so that only a
+  // press made from here on can be found latched during deep sleep. Both
+  // writes are the allowlisted PWR-key registers. Then confirm that the PMU
+  // kept the enable bits: without them no press would ever be latched.
+  if (board::buttons::powerKeyWake == board::PowerKeyWake::None ||
+      !setPowerButtonEventMonitoring(true)) {
+    return false;
+  }
+  uint8_t interruptEnable = 0;
+  return readRegister(register_policy::INTERRUPT_ENABLE_1, interruptEnable) &&
+         (interruptEnable & AXP2101_POWER_BUTTON_EVENT_MASK) ==
+             AXP2101_POWER_BUTTON_EVENT_MASK;
 }
 
 bool readAndClearPowerButtonEvents(PowerButtonEvents &events) {

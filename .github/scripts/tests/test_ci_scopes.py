@@ -49,7 +49,8 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(targets,tuple(t for t in full if t.endswith(('_PRODUCTION','_LIFECYCLE_QUALIFICATION')))+EPAPER_PAIR+GNSS_PAIR)
         self.assertIn('WAVESHARE_AMOLED_175_REMOTE_DEBUG',scope.firmware_targets(['esp32/lib/device_debug/device_debug_http.cpp'],full))
         for path in ('esp32/platformio.ini','esp32/tools/build_firmware.py','esp32/include/board.h','esp32/lib/panel/WAVESHARE_AMOLED_175.cpp'):
-            self.assertEqual(scope.firmware_targets([path],full),scope.board_firmware_targets(('175','206'))+EPAPER_PAIR+GNSS_PAIR,path)
+            wake_test = scope.PWR_WAKE_TEST_TARGETS if path == 'esp32/platformio.ini' else ()
+            self.assertEqual(scope.firmware_targets([path],full),scope.board_firmware_targets(('175','206'))+EPAPER_PAIR+GNSS_PAIR+wake_test,path)
         for path in ('esp32/waveshare_206_hello.cpp','esp32/lib/panel/WAVESHARE_AMOLED_206.cpp'):
             self.assertTrue(all('206' in t for t in scope.firmware_targets([path],full)))
         self.assertEqual(scope.firmware_targets(None,full),full)
@@ -58,6 +59,20 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(scope.board_firmware_targets(('175','206')),components.select_firmware_targets('all'))
         self.assertIn('WAVESHARE_AMOLED_175_POI_LIFECYCLE_QUALIFICATION',scope.firmware_targets(['esp32/platformio.ini'],full))
         self.assertIn('WAVESHARE_AMOLED_206_POI_LIFECYCLE_QUALIFICATION',scope.firmware_targets(['esp32/lib/panel/WAVESHARE_AMOLED_206.cpp'],full))
+
+    def test_power_key_wake_profiles_are_isolated_and_compiled_on_changes(self):
+        full = components.select_firmware_targets('all')
+        for path in ('esp32/lib/power/pmu_key_poll_program.hpp',
+                     'esp32/lib/board_startup/amoled.cpp',
+                     'esp32/platformio.ini'):
+            self.assertTrue(set(scope.PWR_WAKE_TEST_TARGETS) <=
+                            set(scope.firmware_targets([path], full)))
+        for board in ("175_GNSS", "206"):
+            path = f"esp32/lib/board/boards/waveshare_amoled_{board.lower()}.hpp"
+            selected = scope.firmware_targets([path], full)
+            self.assertEqual(tuple(t for t in selected if t in scope.PWR_WAKE_TEST_TARGETS),
+                             (f"WAVESHARE_AMOLED_{board}_PWR_WAKE_TEST",))
+        self.assertFalse(set(scope.PWR_WAKE_TEST_TARGETS) & set(full))
 
     def test_firmware_conditional_consumers_keep_the_profiles_that_compile_them(self):
         for board in ('175', '206', 'all'):
@@ -104,7 +119,8 @@ class ScopeTests(unittest.TestCase):
         for path in (ble, 'esp32/lib/storage/storage.cpp', 'esp32/lib/gui/src/mainScr.cpp',
                      'esp32/src/main.cpp', 'esp32/platformio.ini', 'esp32/lib/panel/panelSelect.hpp',
                      '.github/actions/firmware-build-cache/action.yml', 'tools/build_evidence.py'):
-            targets = scope.firmware_targets([path], full)
+            targets = [t for t in scope.firmware_targets([path], full)
+                       if t not in scope.PWR_WAKE_TEST_TARGETS]
             self.assertEqual([t for t in targets if 'EPAPER' in t], list(EPAPER_PAIR), path)
             self.assertEqual([t for t in targets if 'GNSS' in t], list(GNSS_PAIR), path)
             self.assertEqual([t for t in targets if 'EPAPER' not in t and 'GNSS' not in t], list(scope.amoled_firmware_targets([path], full)), path)

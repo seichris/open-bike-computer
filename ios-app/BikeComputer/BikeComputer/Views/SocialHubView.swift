@@ -80,6 +80,7 @@ private struct SocialHubContent: View {
                 }
                 Section {
                     ForEach(store.friends) { friend in
+                        let photoTaskID = store.photoTaskID(for: friend)
                         HStack {
                             NavigationLink {
                                 SocialFriendView(store: store, friend: friend, routeLibrary: routeLibrary)
@@ -104,6 +105,10 @@ private struct SocialHubContent: View {
                             .labelsHidden()
                             .disabled((!store.capabilities.friendSharing && !store.friendLive.sharingIDs.contains(friend.id))
                                       || store.friendLive.busyIDs.contains(friend.id))
+                        }
+                        .task(id: photoTaskID) {
+                            guard photoTaskID != nil else { return }
+                            await store.loadPhotos([friend])
                         }
                     }
                     if !store.friendLive.pendingIDs.isEmpty {
@@ -191,12 +196,12 @@ private struct SocialHubContent: View {
         .disabled(busy)
         .overlay { if busy { ProgressView() } }
         .task(id: store.session.generation) {
-            guard store.session.state == .signedIn else { return }
-            do { try await store.refresh() }
-            catch { store.error = error.localizedDescription }
+            await refreshHub(reloadDirectory: false)
         }
         .modifier(SocialProfileSetupPresentation(store: store, enabled: offersProfileSetup))
-        .refreshable { do { try await store.refresh() } catch { store.error = error.localizedDescription } }
+        .refreshable {
+            await refreshHub(reloadDirectory: true)
+        }
         .alert("Live sharing", isPresented: Binding(
             get: { sharingError != nil }, set: { if !$0 { sharingError = nil } }
         )) {
@@ -205,6 +210,24 @@ private struct SocialHubContent: View {
         .confirmationDialog("Delete your Bicino account and shared data?", isPresented: $deleting) {
             Button("Delete account", role: .destructive) { perform { try await store.deleteAccount() } }
         }
+    }
+
+    private func refreshHub(reloadDirectory: Bool) async {
+        guard store.session.state == .signedIn else { return }
+        let generation = store.session.generation
+        if reloadDirectory { store.retryMissingFriendPhotos() }
+        do { try await store.refresh(reloadDirectory: reloadDirectory) }
+        catch {
+            guard generation == store.session.generation,
+                  !Task.isCancelled,
+                  !isCancellationError(error) else { return }
+            store.error = error.localizedDescription
+        }
+    }
+
+    private func isCancellationError(_ error: Error) -> Bool {
+        error is CancellationError || (error as? SocialFailure) == .cancelled
+            || (error as? URLError)?.code == .cancelled
     }
 
     private func perform(_ work: @escaping @MainActor () async throws -> Void) {
@@ -266,6 +289,7 @@ private struct SocialFriendView: View {
     @State private var activities: [SocialContent] = []
     @Environment(\.dismiss) private var dismiss
     var body: some View {
+        let photoTaskID = store.photoTaskID(for: friend)
         List {
             Section {
                 SocialAvatar(profile: friend, image: friend.avatarID.flatMap { store.photos[$0] })
@@ -287,6 +311,10 @@ private struct SocialFriendView: View {
                 Button("Block rider", role: .destructive) { remove(block: true) }
             } footer: { Text("Removing a friend does not leave an accepted ride. Blocking stops mutual live visibility and may leave a shared ride.") }
         }.navigationTitle(friend.displayName)
+        .task(id: photoTaskID) {
+            guard photoTaskID != nil else { return }
+            await store.loadPhotos([friend])
+        }
         .task {
             do { routes = try await store.content(kind: "routes", owner: friend.id)
                 activities = try await store.content(kind: "activities", owner: friend.id)
