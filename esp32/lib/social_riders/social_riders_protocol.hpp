@@ -192,6 +192,15 @@ public:
   }
 };
 struct Position { double x, y; };
+// A fresh on-map rider has no text below its portrait. Empty space in
+// that badge should not cause a second portrait to be replaced by a count.
+inline bool badgesOverlap(Position a, bool aHasLabel, Position b, bool bHasLabel,
+                          const BadgeGeometry &badge) {
+  const bool upperHasLabel = a.y <= b.y ? aHasLabel : bHasLabel;
+  const int occupiedHeight = upperHasLabel ? badge.height : badge.frame;
+  return std::abs(a.x-b.x) < badge.width &&
+         std::abs(a.y-b.y) < occupiedHeight;
+}
 // Whether a footprint centred at (x, y) lies inside the screen with a 4 px
 // margin; a round panel constrains every corner to the circle.
 inline bool fits(double x, double y, double width, double height, bool round,
