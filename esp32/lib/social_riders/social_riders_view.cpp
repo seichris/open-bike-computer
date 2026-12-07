@@ -18,6 +18,42 @@ static const lv_font_t *font(int pixels) {
   default: return &lv_font_montserrat_12;
   }
 }
+// Match the night street labels with white lettering and a thin dark halo.
+static void drawLabelHalo(lv_event_t *event) {
+  auto *label = static_cast<lv_obj_t *>(lv_event_get_current_target(event));
+  const char *text = lv_label_get_text(label);
+  if (!text || !text[0])
+    return;
+
+  lv_draw_label_dsc_t descriptor;
+  lv_draw_label_dsc_init(&descriptor);
+  lv_obj_init_draw_label_dsc(label, LV_PART_MAIN, &descriptor);
+  descriptor.text = text;
+  descriptor.color = lv_color_black();
+
+  lv_area_t bounds;
+  lv_obj_get_content_coords(label, &bounds);
+  constexpr lv_point_t offsets[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+  for (const auto &offset : offsets) {
+    lv_area_t outline = bounds;
+    lv_area_move(&outline, offset.x, offset.y);
+    lv_draw_label(lv_event_get_layer(event), &descriptor, &outline);
+  }
+}
+
+static lv_obj_t *createMapLabel(lv_obj_t *parent) {
+  auto *label = lv_label_create(parent);
+  lv_obj_set_style_bg_opa(label, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_text_color(label, lv_color_white(), 0);
+  lv_obj_add_event_cb(label, drawLabelHalo, LV_EVENT_DRAW_MAIN_BEGIN, nullptr);
+  lv_obj_add_event_cb(label, [](lv_event_t *event) {
+    auto &extent = *static_cast<int32_t *>(lv_event_get_param(event));
+    extent = std::max(extent, int32_t{1});
+  }, LV_EVENT_REFR_EXT_DRAW_SIZE, nullptr);
+  lv_obj_refresh_ext_draw_size(label);
+  return label;
+}
+
 // Resizes every part together; the badge stays centred on its rider.
 static void applyScale(Badge &b,uint16_t scale) {
   const auto g=badgeGeometry(scale);
@@ -106,13 +142,10 @@ void draw(size_t slot,lv_obj_t *parent,double x,double y,const Rider &r,bool isE
     lv_obj_remove_flag(b.frame,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE));
     b.portrait=lv_canvas_create(b.frame);
     b.initials=lv_label_create(b.frame);lv_obj_set_style_text_color(b.initials,lv_color_white(),0);
-    b.countLabel=lv_label_create(b.root);
+    b.countLabel=createMapLabel(b.root);
     lv_label_set_text(b.countLabel,"");
-    lv_obj_set_style_bg_color(b.countLabel,lv_color_black(),0);lv_obj_set_style_bg_opa(b.countLabel,LV_OPA_COVER,0);
-    lv_obj_set_style_text_color(b.countLabel,lv_color_white(),0);
-    b.label=lv_label_create(b.root);
-    lv_obj_set_style_text_align(b.label,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(b.label,lv_color_white(),0);
-    lv_obj_set_style_bg_color(b.label,lv_color_black(),0);lv_obj_set_style_bg_opa(b.label,LV_OPA_80,0);
+    b.label=createMapLabel(b.root);
+    lv_obj_set_style_text_align(b.label,LV_TEXT_ALIGN_CENTER,0);
   }
   if(b.scale!=scale)applyScale(b,scale);
   if(r.imageReady && b.canvasReady) {
