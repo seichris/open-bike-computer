@@ -19,6 +19,7 @@
 #include "../gui/src/globalGuiDef.h"
 #include "lvgl.h"
 #include "../tft/tft.hpp"
+#include "pwr_key_wake.hpp"
 #include "sleep_audit.hpp"
 #include "sleep_audit_policy.hpp"
 #include "../ride_diagnostics/ride_diagnostics.hpp"
@@ -62,8 +63,13 @@ void Power::powerDeepSleep() {
 
   const int32_t wakeConfigResult = esp_sleep_enable_ext1_wakeup(
       1ull << BOARD_BOOT_PIN, ESP_EXT1_WAKEUP_ANY_LOW);
+  // BOOT is configured first and on its own: the PWR-key wake only adds to it
+  // and leaves it as the wake input whenever its own setup fails. The I2C bus
+  // was released in powerOffPeripherals(), so its pins are free to lend.
+  const uint64_t powerKeyWakeMask = pwr_key_wake::armAfterBusRelease();
   sleep_audit::entering(wifiStopResult, bluetoothStopResult, bluedroidStopResult,
-                         wakeConfigResult, 1ull << BOARD_BOOT_PIN,
+                         wakeConfigResult,
+                         (1ull << BOARD_BOOT_PIN) | powerKeyWakeMask,
                          static_cast<uint8_t>(digitalRead(BOARD_BOOT_PIN)));
   esp_deep_sleep_start();
 }
@@ -97,6 +103,9 @@ void Power::powerOffPeripherals() {
   const bool panelChangeApplied = displayPowerManager.applyPendingPanelChange();
   sleep_audit::panelRequested(panelChangeApplied);
   SPI.end();
+  // Last use of the PMIC before the bus goes away: only a PWR press from here
+  // on may wake the board.
+  pwr_key_wake::prepareBeforeBusRelease();
   Wire.end();
   sleep_audit::peripheralsReturned();
 }

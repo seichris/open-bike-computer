@@ -45,6 +45,7 @@
 #include "device_ownership.hpp"
 #include "gpxParser.hpp"
 #include "power.hpp"
+#include "pwr_key_wake.hpp"
 
 #include "maps.hpp"
 #include "device_transfer_http.hpp"
@@ -1477,7 +1478,9 @@ static void processDisconnectedShutdown() {
     Serial.printf("Power: app was disconnected for %lu seconds; entering deep "
                   "sleep\n",
                   (unsigned long)result.timeoutSeconds);
-    Serial.println("Power: press BOOT to wake the device");
+    Serial.println(pwr_key_wake::kBuildEnabled
+                       ? "Power: press BOOT or PWR to wake the device"
+                       : "Power: press BOOT to wake the device");
     Serial.flush();
   }
 
@@ -1501,6 +1504,9 @@ static void startUserInterface() {
  *
  */
 void setup() {
+  // Before anything configures a pin: a PWR-key wake path leaves BOOT, the
+  // key pin or the I2C pins in the RTC domain.
+  pwr_key_wake::reclaimPinsAtBoot();
   usb_recovery_status::begin();
   power.setShutdownDeferredCallback(showShutdownDeferredNotice);
   power.configureShutdown(
@@ -1614,6 +1620,7 @@ void setup() {
   if (!firmware_maintenance::active())
     displayPowerManager.begin();
   log_i("Starting Setup...");
+  pwr_key_wake::reportBoot();
 
   pinMode(BOARD_BOOT_PIN, INPUT_PULLUP);
   if (!firmware_maintenance::active()) {

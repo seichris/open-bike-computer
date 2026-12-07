@@ -82,6 +82,58 @@ int main() {
 '''
         self.run_fixture(fixture)
 
+    def test_redrawing_map_layers_keeps_nearby_controls_above_them(self):
+        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
+        fixture = r'''
+#include <algorithm>
+#include <cassert>
+#include <vector>
+struct lv_obj_t { bool hidden=false; };
+lv_obj_t map, backdrop, route, positions, controls;
+std::vector<lv_obj_t *> layers{&map, &backdrop, &route, &positions, &controls};
+struct { lv_obj_t *overlay=&controls; } nearby;
+constexpr int MAP=0, NEARBY=7, LV_OBJ_FLAG_HIDDEN=1;
+int activeTile=NEARBY;
+bool lv_obj_has_flag(lv_obj_t *object, int flag) {
+  assert(flag==LV_OBJ_FLAG_HIDDEN);
+  return object->hidden;
+}
+int lv_obj_get_index(lv_obj_t *object) {
+  const auto it=std::find(layers.begin(),layers.end(),object);
+  assert(it!=layers.end());
+  return int(it-layers.begin());
+}
+void lv_obj_move_to_index(lv_obj_t *object, int index) {
+  layers.erase(layers.begin()+lv_obj_get_index(object));
+  layers.insert(layers.begin()+index,object);
+}
+void lv_obj_move_foreground(lv_obj_t *object) {
+  lv_obj_move_to_index(object,int(layers.size())-1);
+}
+'''
+        fixture += fragment(source, "void raiseMapLayer(")
+        fixture += r'''
+int main() {
+  raiseMapLayer(&positions);
+  assert(layers.back()==&controls && layers[3]==&positions);
+  // Sprites can be recreated above the already existing Nearby controls.
+  layers={&controls, &map, &backdrop, &route, &positions};
+  for (auto *layer : {&map, &backdrop, &route, &positions}) raiseMapLayer(layer);
+  assert(layers.back()==&controls && layers[3]==&positions);
+  raiseMapLayer(&map);
+  raiseMapLayer(&positions);
+  assert(layers.back()==&controls && layers[3]==&positions);
+  controls.hidden=true;
+  raiseMapLayer(&positions);
+  assert(layers.back()==&positions);
+  controls.hidden=false;
+  activeTile=MAP;
+  raiseMapLayer(&route);
+  assert(layers.back()==&route);
+}
+'''
+        self.run_fixture(fixture)
+
     def test_icon_binding_retains_alpha_plane_on_creation_and_rebinding(self):
         source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
         fixture = r'''

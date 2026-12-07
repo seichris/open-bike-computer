@@ -4,6 +4,7 @@
 
 #include "../board_gnss.hpp"
 #include "../board_panel.hpp"
+#include "../board_power_key.hpp"
 
 // Waveshare ESP32-S3-Touch-AMOLED-2.06: data only, no logic. Pin numbers are
 // GPIO numbers from the vendor schematic; hardware/README.md is the source.
@@ -84,6 +85,13 @@ constexpr uint8_t boot = 0;
 constexpr uint8_t up = noPin;
 constexpr uint8_t center = noPin;
 constexpr uint8_t down = noPin;
+// SYS_OUT, the PWRON net inverted by a BSS138 with a 10 k pull-up to 3V3, is
+// wired to GPIO10: high while PWR is held. The vendor ButtonTest reads the key
+// there as active-high with the internal pulls off. No firmware function uses
+// GPIO10 on this board (it is the I2S data input on the 1.75 only).
+constexpr PowerKeyWake powerKeyWake = PowerKeyWake::LevelGpio;
+constexpr uint8_t powerKeyLevel = 10;
+constexpr bool powerKeyLevelActiveHigh = true;
 }  // namespace buttons
 
 namespace sd {
