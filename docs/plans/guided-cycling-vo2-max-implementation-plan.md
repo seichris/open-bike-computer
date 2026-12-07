@@ -1,7 +1,7 @@
 # Guided cycling VO2max estimate: implementation plan
 
-Status: proposal, 2026-12-05. Based on `main` at
-`1fa41bbc7a91a85f43efd91e16cd918537f7e074`. No experiment described here has
+Status: proposal, 2026-12-07. Based on `main` at
+`3962390250ada054efed93a4b94db297cf1fa65c`. No experiment described here has
 run. No protocol coefficient, threshold, or physiological claim in this
 document has been validated by Bicino. Numbers marked **provisional** are
 engineering placeholders that the named validation gates must confirm or
@@ -142,8 +142,8 @@ invalid:
 1. Explain what the test is, what it estimates, what it needs, and what the
    result can and cannot say. Plain fitness-estimate language.
 2. Hardware inventory: confirm trainer and sensors, check them against the
-   supported matrix. Confirm how the rider calibrates the equipment using the vendor's
-   procedure and how Bicino identifies the approved power-source profile.
+   supported matrix. Confirm trainer calibration per the vendor's
+   procedure and identify the approved power-source profile.
 3. Personal inputs, collecting only what the model needs: sex as used by the
    published model, age at the test date (manual entry or optional
    HealthKit read), and body mass. Persist age at test time instead of full
@@ -161,15 +161,19 @@ invalid:
 On the Watch, immediately before the timed stages. Check compatibility and
 personal inputs before reserving the recorder. Live readings require a
 Watch-owned indoor session with its builder running. If preflight does
-not pass, the rider can end the preparation session or save it as an
-ordinary indoor ride.
+not pass, the rider can end the preparation session or save it to Fitness
+as indoor cycling without a test result.
 
 - Live sensor check: power present and nonzero while pedaling, cadence
   present and steady near 60 rpm, heart rate present. Reuses the statistics
   path that the recorder already consumes and the freshness rules from
   [WatchCyclingSensorObservation.swift](../../ios-app/BikeComputer/WorkoutShared/WatchCyclingSensorObservation.swift).
-- Input check: body mass, age, and sex valid per section 3.2, protocol
-  applicability per section 5.5.
+- Before starting, the iPhone derives age from authorized HealthKit date
+  of birth for this test or asks the rider to confirm their current age.
+  Persist only the confirmed age in the test snapshot. Recheck body mass,
+  equation applicability (section 5.3), and the selected workload
+  (section 5.5). The Watch must have the current, acknowledged setup
+  snapshot before timing begins.
 - Readiness instructions from the test manual: the GIH manual prescribes
   pre-test conditions, including restrictions on recent vigorous activity.
   Write rider-facing guidance based on the
@@ -198,14 +202,17 @@ of being loosened. Indoor tests skip the route builder and GPS entirely.
 
 Stage sequence (details and exact numbers in section 5):
 
-1. Finish calibration and familiarization before timing the test.
+1. Finish calibration and familiarization, then have the rider rest before
+   starting the timed stages. The protocol reviewer sets and validates the
+   rest procedure for the approved trainer profile.
 2. Stage 1: four minutes at the standard low work rate, 60 rpm. The Watch
    shows target and measured power, cadence, HR, and time remaining. Score
    only the four scheduled HR observations in the final minute.
-3. Transition directly to the higher work rate, as specified by the manual.
-   Record the boundary and measured transition duration. An interrupted or
-   unusually long transition invalidates the test. Qualify the allowed
-   transition duration on the supported hardware before releasing it.
+3. Cue the higher work rate at Stage 1 `4:00`, which is also Stage 2
+   `0:00`. Keep the Stage 2 timer running during the resistance change.
+   Record the ramp and exclude only the profile's bounded ramp interval
+   from Stage 2 steady-power checks. Delayed settling or an interruption
+   invalidates the test.
 4. Stage 2: four minutes at the selected work rate, 60 rpm. Prompt for Borg
    perceived exertion (RPE) during the second minute and at the end. The
    first Bicino variant accepts a completed, stable stage only when it met
@@ -216,13 +223,18 @@ Stage sequence (details and exact numbers in section 5):
 5. Prompt for cool-down. Finish recording through the existing save path.
    Show "Analyzing on iPhone" once a completed test has been saved.
 
-Every stage transition gets a distinct haptic. The rider never needs to look
-at the iPhone during the timed test.
+Use the Watch's monotonic clock to time both stages. Persist their absolute
+HealthKit timestamps alongside the elapsed offsets, including Stage 2
+`4:00` as the test end. The earlier preparation and later cool-down remain
+outside all scoring windows. Reject a clock discontinuity that cannot be
+reconciled. Every stage transition gets a distinct haptic. The rider never
+needs to look at the iPhone during the timed test.
 
 ### 3.5 Failure states
 
 The Watch explains what happened and what the rider can change. An invalid
-test can still be saved or discarded as an ordinary indoor workout.
+attempt can still be saved as indoor cycling without a test result or
+discarded by the rider.
 
 | Condition | Detection | Behavior |
 | --- | --- | --- |
@@ -264,9 +276,11 @@ Persist a per-test stage ledger beside the existing
 the workout session identity, protocol and profile versions, stage
 boundaries, RPE and invalidation events, and the minimal inputs needed to
 reproduce the result. Reuse the journal's atomic writes and data protection.
-The ledger owns the test windows. Persisted workout-associated samples own
-the scoring data. Live builder statistics power the Watch cues and can
-invalidate an attempt.
+Freeze the acknowledged setup by value when Stage 1 starts. Later changes
+to weight, permissions, trainer settings, or age cannot alter the frozen
+inputs. The ledger owns the test windows. Persisted workout-associated
+samples own the scoring data. Live builder statistics power the Watch
+cues and can invalidate an attempt.
 
 On iPhone, match a completed ledger to a single saved indoor cycling
 workout from Bicino's Watch target using the established workout keys.
@@ -274,9 +288,10 @@ Query its associated heart rate, power and cadence using the workout
 predicate. Expand quantity series when necessary. Deduplicate by sample or
 series identity and normalize timestamps into the fixed test windows.
 Respect interval samples, avoid forward-filling gaps, and reject ambiguous
-or changing sources. Use the approved practice of matching the four HR
-observations at each stage and calculate the work-rate and cadence checks
-from the same workout. Freeze the canonical input snapshot for a qualified
+or changing sources. Match four distinct HR observations per stage using
+the approved timestamp tolerance and a deterministic tie-breaker. A
+reading after a stage boundary cannot fill the previous stage's `4:00`
+slot. Apply the work-rate and cadence checks to the same workout. Freeze the canonical input snapshot for a qualified
 result. Additional identical observations or late duplicate delivery must
 leave the result stable.
 
@@ -291,40 +306,59 @@ it. Otherwise keep the hardware combination unsupported.
 - One owner: the test is always Watch-owned. The guided test does not add a
   phone-owned variant, does not change
   [WorkoutRecordingOwnership.swift](../../ios-app/BikeComputer/WorkoutShared/WorkoutRecordingOwnership.swift)
-  semantics. Disable Continue on iPhone for the guided session. An iPhone
-  can present the Watch workout and its state through the mirror.
+  semantics. Keep the guided indoor session kind through save and
+  recovery, even when the attempt is invalid. The iPhone can mirror it,
+  with Continue on iPhone disabled. Suppress outdoor ride automation,
+  route handling and ESP32 relay for this session kind. Preserve the
+  existing outdoor controls and behavior.
 - Pauses map to the existing pause machinery and invalidate the running
   attempt (section 3.5). The ledger records the pause so recovery cannot
   resurrect it.
-- Interrupted saves and recovery reuse the existing paths unchanged. A
-  recovered session matches identity through the persisted recovery store,
-  stage state comes only from the ledger, and a ledger that does not match
-  the recovered session identity marks the test invalid.
+- Persist the session kind with the Watch recovery identity before
+  collection. Existing records without a kind decode as outdoor rides.
+  At recovery, check the persisted kind against the native cycling
+  configuration and validated session identity. An indoor session with
+  that identity can still follow ordinary save or discard when the stage
+  ledger is missing, corrupt, or mismatched. The attempt is ineligible
+  for scoring in those cases. Keep the existing reconciliation-only
+  rules for an uncertain HealthKit commit.
 - Discard behaves like today: discarding the workout also voids the test
   and its pending result. The ledger keeps the tombstone so a late mirror
   snapshot cannot recreate the result.
 
 ### 4.3 Transfer to iPhone, late sync, duplicates, out-of-order events
 
-- Live stage presentation rides the existing snapshot envelope as an
-  optional versioned addition (the schema minor-version pattern in
-  [WorkoutContract.swift](../../ios-app/BikeComputer/WorkoutShared/WorkoutContract.swift)).
-  Verify both old-peer combinations. Require a capable phone for guided
-  setup and preserve ordinary ride recording for mixed-version pairs.
+- Use a versioned setup message over the paired WatchConnectivity link.
+  The iPhone sends the current test setup (confirmed age, equation group,
+  body mass with date and source, trainer profile, workload and protocol
+  version). Require the Watch's acknowledgment of that exact revision
+  and a capability exchange before allowing the Watch to launch a test.
+  Scope the setup and acknowledgment to the current pairing and attempt.
+  Refuse stale, replayed, or incompatible setup and keep ordinary rides
+  available. After launch, loss of mirroring cannot change the setup.
+- Live stage presentation uses an optional addition to the existing
+  [snapshot envelope](../../ios-app/BikeComputer/WorkoutShared/WorkoutContract.swift).
+  Check the session kind at ownership, control and relay boundaries.
+  Test both unsupported-peer directions, including iPhone continuation
+  and direct Watch entry points.
 - The completed ledger transfers to iPhone durably (WatchConnectivity
   transfer with retry), keyed by the workout session UUID. The iPhone result
-  store (`WorkoutRecording/fitness-test-results-v1.json`, same protection
-  and backup exclusion as the owner record in
-  [WorkoutRecordingStore.swift](../../ios-app/BikeComputer/BikeComputer/Managers/WorkoutRecordingStore.swift))
-  is idempotent on that UUID: replays, duplicate deliveries, and
-  out-of-order arrivals of older tests cannot duplicate or overwrite a
-  result. Monotonic ledger revisions resolve conflicts, mirroring the
-  watermark approach in `CyclingSensorObservationReducer`.
+  store is idempotent on that UUID. Persist completed result history in
+  protected Application Support outside the backup-excluded recorder
+  directory. Include it in OS-managed backup and restore,
+  with a rider-facing history deletion action. Keep temporary ledgers,
+  pending input, delete tombstones and the Health export outbox outside
+  the history store. Restored results are read-only history for export
+  eligibility. Track monotonically increasing ledger revisions per attempt.
+  Replays and out-of-order arrivals cannot duplicate or overwrite a result. Test migration and restore with Health export off
+  and confirm that neither a restored result nor a replayed old ledger
+  starts a write.
 - Wait for the Watch's terminal saved outcome and the matching HealthKit
-  workout and associated samples. Reuse the identity and source filters in
-  `savedWorkoutInFitness`, adapting the lookup to return the workout object
-  and enforce the indoor Watch-only criteria. Use a durable pending status,
-  bounded retries on relevant HealthKit updates and app activation, and
+  workout and associated samples. Add an indoor lookup that returns the
+  workout object and requires the expected Watch source, indoor metadata
+  and session keys. Reuse the identity and source filters from
+  `savedWorkoutInFitness` and preserve its existing callers. Use a durable
+  pending status, bounded retries on relevant updates and app activation, and
   explicit retry after resolving permissions. An empty or partial query
   does not mark the test failed or trigger an export.
 - Add iPhone read authorization for the workout, workout-linked heart rate,
@@ -421,10 +455,14 @@ check is a pure function in the shared module with exhaustive tests.
   at all four scheduled observations, matched within a tolerance fixed in
   V1. Qualify the Watch optical sensor and each supported chest strap
   separately.
-- The Bicino 190 bpm fallback maximum heart rate, the rider's configured
-  zone ceiling, and any generic trainer power profile are **never** inputs
-  to the estimate. Only measured samples from identified sources enter the
-  ledger, and the ledger records which source produced them.
+- The estimate uses the actual approved profile and measured samples in
+  the saved workout. Live statistics provide signal availability and cues.
+  Check the rider-confirmed trainer profile against post-save sample
+  provenance that the pilot has verified, such as relevant device and
+  source fields. If the saved or explicitly captured data cannot establish
+  a required measurement point or source, withhold the estimate. The
+  ledger keeps identity, profile and boundary metadata. The Bicino 190 bpm
+  display default and configured zone ceiling play no role in scoring.
 
 All provisional numbers above are placeholders to make the engineering
 testable. Gate V1 and the pilot set the release values, and the distinction
@@ -434,12 +472,27 @@ adherence thresholds stays explicit in the implementation table.
 ### 5.5 Safety framing
 
 Explain that the test uses submaximal workloads and provide a clear stop
-control. The investigators use age-specific heart-rate target ranges to
-choose the higher work rate and RPE to adjust or terminate. Keep the target
-range distinct from termination. Under the manual's guidance, an RPE of
-17 or higher terminates the test. A test outside the approved home protocol
-produces no result. Have the protocol reviewer confirm rider instructions,
-termination criteria and intended population before inviting riders.
+control. On the iPhone, use the approved trainer profile and the manual's table to
+propose an initial higher workload from the selected equation's group and
+a rider-confirmed activity category. Show the target in measured watts for
+the approved measurement point. Transfer the rider-confirmed profile,
+workload, age and protocol version to the Watch for preflight. Use recent
+practice on that setup, when available, to choose among only the profile's
+supported workloads. Retain the selected target and completed RPE with the
+attempt. The activity category is setup input, with no reason to keep it
+in the result history.
+
+The investigators use age-specific heart-rate target ranges to choose the
+higher work rate and perceived effort to adjust or terminate. Keep the
+target range distinct from termination. For Bicino's fixed-stage
+adaptation, an effort outside the approved scoring range ends the test
+without a result. An RPE of 17 or higher terminates under the manual's
+rule. An easy effort can suggest a higher approved workload for a
+separate test. An excessive effort can suggest a lower one on another
+occasion. Omit the suggestion if there is no qualified workload in that
+direction. The exercise-testing lead must confirm this selection and retry
+rule. V1 qualifies the workload table on each setup, and V2 validates
+completion and usability as well as estimation error.
 
 ### 5.6 Research comparators, not product defaults
 
@@ -485,10 +538,11 @@ On the supported Watch, iPhone, trainer, and sensor combinations:
 
 - Transfer and observability: verify latency and freshness for Watch cues
   and replay saved HealthKit power, cadence and HR after sync. Confirm
-  sensor identity, time coverage, the four scheduled observations, and
-  interval or condensed data handling. Test locked and wrist-down devices,
-  delayed sync, missing reads, and both arrival orders for metadata and
-  samples.
+  sensor identity, time coverage, each stage boundary, the four scheduled
+  observations, recovery of interval or condensed data, and behavior when
+  another paired device supplies a competing measurement. Test locked and
+  wrist-down devices, delayed sync, missing reads, and both arrival
+  orders for metadata and samples.
 - Low-workload trainer behavior: measured power at the stage 1 target
   compared against a calibrated reference (for example pedal versus trainer
   cross-measurement), per trainer model and measurement point. Repeat at
@@ -559,7 +613,8 @@ published studies.
 ### 7.2 Sample correctness
 
 - Type [HKQuantityTypeIdentifier.vo2Max](https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/vo2max.md),
-  unit mL/(kg·min), sample start and end set to the test's actual end time.
+  unit mL/(kg·min). Set both sample dates to the ledger's Stage 2 `4:00`
+  instant, so workout cool-down and later sync cannot shift the entry.
 - Metadata `HKMetadataKeyVO2MaxTestType` set to
   [HKVO2MaxTestType.predictionSubMaxExercise](https://developer.apple.com/documentation/healthkit/hkvo2maxtesttype/predictionsubmaxexercise),
   and **only** for results genuinely produced by the submaximal guided
@@ -585,24 +640,24 @@ published studies.
   · [Apple Health data sources](https://support.apple.com/en-us/108779)
 - Only eligible tests completed after opt-in and while sharing is authorized
   enter the outbox. Persist an opt-in timestamp. Turning the toggle off
-  suspends queued writes and cancels unstarted entries. Recheck opt-in and
+  cancels unstarted entries. Re-enabling starts a fresh consent period. Recheck opt-in and
   share authorization immediately before submitting a save. Explain that a
   save already in flight can finish and existing samples remain in Health.
   Reinstall or replacement begins with fresh opt-in and excludes older
   tests, even if HealthKit or WatchConnectivity replays them.
-- Persist export intent before saving, track pending, in-flight,
-  outcome-unknown, and completed transitions, and scope all reconciliation
-  to the immutable result identifier and Bicino's source. A successful
-  authorization request does not guarantee sharing was granted. The app can
-  check share authorization, while denied read authorization is
-  indistinguishable from unavailable samples.
+- Persist export intent before saving. Bind it to the result identifier
+  and current opt-in period, and persist the in-flight transition before
+  calling HealthKit. Production reconciliation uses the local outbox.
+  Check share authorization before each attempt and never infer permission
+  or deletion from an empty query.
   [Authorizing access to health data](https://developer.apple.com/documentation/healthkit/authorizing-access-to-health-data)
-- Test the ambiguous-save path with a simulated crash after HealthKit
-  commits and before local acknowledgment. Retry only if the exact
-  identifier and version are proven idempotent on the supported OS and
-  the policy preserves rider deletion. If success versus deletion cannot
-  be distinguished, surface an unresolved write and wait for explicit
-  rider action. Never requeue a completed entry because a query is empty.
+- Automate retries only when no save was submitted or a documented
+  failure proves it could not commit. An interrupted in-flight save becomes
+  outcome-unknown. Preserve the identifier and surface the uncertainty.
+  Let the rider check Health and explicitly request another save or dismiss
+  the attempt. A completed entry is never requeued by reconciliation.
+  Exercise the crash after commit, a crash before submission, and a crash
+  followed by deletion in Health.
 - Keep result calculation and local history independent of authorization
   to write VO₂ max.
 
@@ -614,8 +669,9 @@ pilot riders' own data:
 - The sample appears in the Health app's Cardio Fitness chart with the
   correct date, value, unit, and source attribution, alongside Apple Watch
   samples when present.
-- Verify the test-type metadata by reading the sample on a consenting test
-  phone. Record which details the Health UI actually displays. Confirm
+- Verify the test-type metadata on a consenting test phone using test-only
+  read authorization when needed. Record which details the Health UI
+  actually displays. Confirm
   that deleting the sample in Health does not trigger reinsertion.
 - Privacy documents are updated in the same release:
   [ios-app/PRIVACY_POLICY.md](../../ios-app/PRIVACY_POLICY.md) describes
@@ -687,27 +743,51 @@ workout suites must stay green in every PR.
   absent cadence, every invalidation reason distinguishable.
 - Gate V0 closes with this PR plus the two-person source review.
 
-### PR 2: Watch guided session
+### PR 2: Paired setup and Health read permissions
 
-- `WatchWorkoutManager` gains an explicit session kind (outdoor ride or
-  guided indoor test). Indoor configuration is accepted only for the test
-  kind, the outdoor asserts stay for rides, route and GPS are skipped for
-  indoor.
-- Stage ledger persistence in the recovery store sidecar, recovery marks
-  in-flight tests invalid, discard tombstones the pending result.
+- Establish build-time availability on iPhone and Watch using the existing
+  [Development](../../ios-app/BikeComputer/Configuration/Development.xcconfig)
+  and [Production](../../ios-app/BikeComputer/Configuration/Production.xcconfig)
+  configurations. Permit consented pilot testing only in the Development
+  build. Production archives and public TestFlight builds keep the guided
+  entry and launch routes, capability advertisement, scoring UI, and
+  VO₂ max writes unavailable. Enforce this on both peers in release-asset
+  and mixed-build checks starting with PR 2. A later PR may enable the
+  validated guided feature after V2 for approved profiles. Export remains
+  separately gated by section 7.4 and rider opt-in.
+- Add iPhone onboarding, body mass read with staleness and manual entry,
+  per-test age confirmation, equation selection, and approved workload
+  setup. Request the workout and sample read permissions needed for scoring.
+  Implement the paired setup revision and acknowledgment in section 4.3
+  before making guided start reachable.
+- Test birthdays between attempts, stale inputs and messages, first-test
+  workload selection, an adjacent approved retry workload, and absence of
+  a retry target when the table is exhausted.
+
+### PR 3: Watch guided session
+
+- `WatchWorkoutManager` adds an explicit session kind (outdoor ride or
+  guided indoor test) to the recovery identity. Indoor sessions skip the
+  route and GPS. Attach
+  [`HKMetadataKeyIndoorWorkout`](https://developer.apple.com/documentation/healthkit/hkmetadatakeyindoorworkout)
+  when saving the workout. The stage ledger remains a sidecar and controls
+  estimation eligibility. Discard tombstones the pending result.
 - Preflight and guided stage UI on Watch
   (`BikeComputerWatch/Views/GuidedFitnessTestView.swift` plus entry from
   [WorkoutStartView.swift](../../ios-app/BikeComputer/BikeComputerWatch/Views/WorkoutStartView.swift)),
   haptic cues, failure states from section 3.5.
 - Tests extend
   [WatchWorkoutManagerTests.swift](../../ios-app/BikeComputer/BikeComputerWatchTests/WatchWorkoutManagerTests.swift):
-  session-kind routing, recovery invalidation, pause invalidation,
-  displacement, ledger durability, and no behavior change for outdoor
-  rides (regression matrix over the existing outdoor tests).
+  session-kind routing, recovery with a missing or mismatched ledger while
+  retaining ordinary indoor save, ambiguous-save reconciliation, pause
+  invalidation, displacement, ledger durability, and legacy outdoor
+  recovery. Test Release and mixed-build launch rejection independently
+  of the UI. Cover monotonic stage boundaries, ramps, and launch when
+  the phone has not confirmed setup.
 - Acceptance on hardware is deferred to gate V1, and the PR says so: SDK
   build plus portable tests are not device validation.
 
-### PR 3: iPhone presentation, result store, result screen
+### PR 4: iPhone presentation, result store, result screen
 
 - Optional guided-test fields in the snapshot envelope (schema minor bump
   in [WorkoutContract.swift](../../ios-app/BikeComputer/WorkoutShared/WorkoutContract.swift)
@@ -720,15 +800,10 @@ workout suites must stay green in every PR.
   workout-scoped sample loading, coverage validation and deterministic scoring.
 - Tests: transfer replay and duplicate-delivery matrix in the pattern of
   [WorkoutMirrorManagerTests.swift](../../ios-app/BikeComputerTests/WorkoutMirrorManagerTests.swift),
-  store idempotency, schema compatibility both directions.
-
-### PR 4: onboarding, personal inputs, applicability UI
-
-- iPhone onboarding flow, body mass read with staleness and manual entry,
-  age and sex handling, Health read authorization for the needed types
-  only, preflight surfacing on both devices.
-- Tests: input staleness matrix, refusal-to-start matrix, no collection of
-  inputs the model does not need (checked in review, not just tests).
+  store idempotency, backup and restore with export off, and schema
+  compatibility both directions. Exercise saved-workout lookup without
+  changing the outdoor result, attempts to Continue on iPhone, and the
+  outdoor-only automation and relay boundaries.
 
 ### PR 5: validation tooling and pilot support
 
@@ -756,7 +831,7 @@ Milestones and decision points:
 | M1 (after PR 1) | Coefficients verified against sources, gate V0 recorded | Maintainer plus second reviewer |
 | M2 (after PR 2–5) | Gate V1 hardware matrix recorded, provisional thresholds replaced | Maintainer |
 | M3 | Pilot preregistration locked before data collection | Maintainer plus analysis owner |
-| M4 | Gate V2 stop/go on predeclared tolerances | Maintainer (go/no-go), analysis owner (report) |
+| M4 | Gate V2 stop/go on predeclared tolerances. Production enablement requires a separate PR with the accepted profiles and both platform build checks. | Maintainer (go/no-go), analysis owner (report) |
 | M5 | Export release gate (section 7.4) and App Store review notes | Maintainer |
 | M6 | Phase 3 passive-estimate decision, separate plan | Maintainer |
 
