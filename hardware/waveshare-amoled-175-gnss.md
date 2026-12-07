@@ -225,6 +225,12 @@ to 14 satellites at the window, one per epoch, which closes gate 2.
 
 ## Open items
 
+- PWR-key wake from deep sleep: the key, PMU and I2C wiring are the plain
+  1.75's, so this variant uses the same coprocessor poll, compiled only into
+  `WAVESHARE_AMOLED_175_GNSS_PWR_WAKE_TEST`. It has its own bench acceptance,
+  not yet run, because the receiver stays powered in sleep on the two bus
+  lines the coprocessor drives
+  ([README.md](README.md#9-pwr-key-wake-from-deep-sleep)).
 - 1PPS and STANDBY are unconnected; power saving of the receiver is not used.
 - The IceNav satellite screens read the receiver's satellite table but are
   not wired into the configurable screens.

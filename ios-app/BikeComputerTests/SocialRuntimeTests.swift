@@ -282,6 +282,8 @@ struct SocialRuntimeTests {
         try await SocialSavedRouteSharingTests.run()
         try await AccountRouteLibrarySyncTests.run()
         try await profileMutationSerialization()
+        try await photoSubscriberCancellationAndRetry()
+        try await capabilitySnapshotReconciliation()
         let fixture=RideFixture();fixture.lostFirst=true
         let live=LiveRideService(client:fixture,uptime:{fixture.seconds},pollNanoseconds:10_000_000)
         live.prepareLocation={true}
@@ -737,5 +739,350 @@ struct SocialRuntimeTests {
         draft.name = "   "
         require(!draft.isValid, "a blank public name cannot be submitted")
 
+    }
+
+    private static func photoSubscriberCancellationAndRetry() async throws {
+        @MainActor
+        final class PhotoFetchFixture {
+            struct Transfer {
+                let id: UUID
+                let asset: String
+                var cancelled = false
+                let continuation: CheckedContinuation<Data, Error>
+            }
+            var generation = UUID()
+            var media = true
+            var protected: Set<String> = []
+            var startedCount = 0
+            var activeCount = 0
+            var maxActive = 0
+            var transfers: [Transfer] = []
+            var failAssets: Set<String> = []
+            var immediateResponses: [String: String] = [:]
+            var completed: Set<String> = []
+
+            func fetch(_ asset: String) async throws -> Data {
+                startedCount += 1
+                activeCount += 1
+                maxActive = max(maxActive, activeCount)
+                defer { activeCount -= 1 }
+                if failAssets.contains(asset) { throw SocialFailure.unavailable }
+                if let value = immediateResponses[asset] { return Data(value.utf8) }
+                let id = UUID()
+                return try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { continuation in
+                        transfers.append(Transfer(id: id, asset: asset, cancelled: Task.isCancelled, continuation: continuation))
+                    }
+                } onCancel: {
+                    Task { @MainActor [weak self] in
+                        guard let self, let index = self.transfers.firstIndex(where: { $0.id == id }) else { return }
+                        self.transfers[index].cancelled = true
+                    }
+                }
+            }
+
+            func finishFirst(asset: String, value: String) {
+                let index = transfers.firstIndex { $0.asset == asset }!
+                let transfer = transfers.remove(at: index)
+                transfer.continuation.resume(returning: Data(value.utf8))
+            }
+        }
+
+        let fixture = PhotoFetchFixture()
+        let store = SocialPhotoStore<String>(
+            maxCacheCount: 2,
+            maxInFlightLoads: 6,
+            currentGeneration: { fixture.generation },
+            isMediaEnabled: { fixture.media },
+            protectedAvatarIDs: { fixture.protected },
+            fetch: { try await fixture.fetch($0) },
+            decode: { String(decoding: $0, as: UTF8.self) }
+        )
+
+        func profile(_ id: String, avatar: String) -> SocialProfile {
+            SocialProfile(id: id, username: id, displayName: id, avatarID: avatar, version: 1, privacy: nil)
+        }
+
+        // PS-005: Shared lookup deduplicates; cancelling one subscriber completes promptly
+        // without cancelling the shared transfer; cancelling the last subscriber cancels
+        // the underlying transfer while holding its slot until it exits, and stale completion
+        // cannot overwrite or remove a replacement request.
+        let p1 = profile("p1", avatar: "a1")
+        let sub1 = Task {
+            await store.loadPhotos([p1])
+            fixture.completed.insert("first subscriber")
+        }
+        let sub2 = Task {
+            await store.loadPhotos([p1])
+            fixture.completed.insert("second subscriber")
+        }
+        try await wait { fixture.transfers.count == 1 && store.subscriberCount(for: "a1") == 2 }
+        require(fixture.startedCount == 1 && store.activeSlots == 1, "shared photo lookup deduplicates transfers")
+
+        sub1.cancel()
+        try await wait { fixture.completed.contains("first subscriber") }
+        require(!fixture.transfers[0].cancelled && store.activeSlots == 1 && store.subscriberCount(for: "a1") == 1,
+                "cancelling one subscriber completes promptly while keeping the shared transfer alive")
+
+        sub2.cancel()
+        try await wait { fixture.completed.contains("second subscriber") && fixture.transfers[0].cancelled }
+        require(store.activeSlots == 1, "slot stays held until the cancelled transfer actually exits")
+
+        let replacement = Task { await store.loadPhotos([p1]) }
+        try await wait { fixture.transfers.count == 2 }
+        fixture.finishFirst(asset: "a1", value: "stale")
+        try await wait { store.activeSlots == 1 }
+        require(store.photos["a1"] == nil && fixture.transfers.count == 1 && store.subscriberCount(for: "a1") == 1,
+                "stale transfer completion cannot write a photo or remove its replacement")
+        fixture.finishFirst(asset: "a1", value: "fresh")
+        await replacement.value
+        require(store.photos["a1"] == "fresh" && store.activeSlots == 0,
+                "replacement transfer writes its photo and releases its slot")
+
+        // PS-005: Structured refresh failure cancels its child photo wait promptly while
+        // preserving an independent rider portrait preload.
+        let rider = profile("rider", avatar: "rider-avatar")
+        let friend = profile("f1", avatar: "friend-avatar")
+        let preloadEpoch = store.epoch
+        let riderPreload = Task { @MainActor in
+            await store.loadPhoto("rider-avatar", generation: fixture.generation, epoch: preloadEpoch)
+        }
+        try await wait { fixture.transfers.contains { $0.asset == "rider-avatar" } }
+        func failAuxiliaryRead() async throws {
+            try await wait { fixture.transfers.contains { $0.asset == "friend-avatar" } }
+            throw SocialFailure.unavailable
+        }
+        let refresh = Task {
+            do {
+                async let header: Void = store.loadPhotos([rider, friend])
+                try await failAuxiliaryRead()
+                await header
+                preconditionFailure("Expected the auxiliary read to fail")
+            } catch SocialFailure.unavailable {
+                fixture.completed.insert("failed refresh")
+            } catch {
+                preconditionFailure("Unexpected refresh error: \(error)")
+            }
+        }
+        try await wait { fixture.completed.contains("failed refresh") }
+        await refresh.value
+        try await wait { fixture.transfers.first(where: { $0.asset == "friend-avatar" })?.cancelled == true }
+        require(fixture.transfers.first(where: { $0.asset == "rider-avatar" })?.cancelled == false,
+                "failed structured refresh cancels undemanded portraits promptly while keeping rider preload alive")
+        fixture.finishFirst(asset: "friend-avatar", value: "ignored")
+        fixture.finishFirst(asset: "rider-avatar", value: "rider-img")
+        await riderPreload.value
+        try await wait { store.activeSlots == 0 }
+        require(store.photos["rider-avatar"] == "rider-img" && store.photos["friend-avatar"] == nil,
+                "independent rider preload completes after structured refresh fails")
+
+        // PS-005: Media/account invalidation drains waiting subscribers promptly and preserves
+        // the six-slot cap across epochs.
+        store.clear()
+        fixture.maxActive = 0
+        for idx in 1...7 {
+            let p = profile("e1-\(idx)", avatar: "e1-\(idx)")
+            Task {
+                await store.loadPhotos([p])
+                fixture.completed.insert(p.id)
+            }
+        }
+        try await wait {
+            fixture.transfers.count == 6 && store.activeSlots == 6
+                && (1...7).allSatisfy { store.subscriberCount(for: "e1-\($0)") == 1 }
+        }
+        let oldAssets = fixture.transfers.map(\.asset)
+        store.clear()
+        try await wait { (1...7).allSatisfy { fixture.completed.contains("e1-\($0)") } }
+        let epoch2Task = Task { await store.loadPhotos([profile("e2", avatar: "e2")]) }
+        try await wait { store.subscriberCount(for: "e2") == 1 }
+        require(fixture.transfers.count == 6 && fixture.maxActive == 6,
+                "new-epoch transfer waits until an old-epoch transfer exits so max 6 active downloads holds across epochs")
+        for asset in oldAssets {
+            fixture.finishFirst(asset: asset, value: "old")
+        }
+        try await wait { fixture.transfers.contains { $0.asset == "e2" } }
+        fixture.finishFirst(asset: "e2", value: "new-e2")
+        await epoch2Task.value
+        try await wait { store.activeSlots == 0 }
+        require(store.photos["e2"] == "new-e2" && store.photos.count == 1 && fixture.maxActive == 6,
+                "invalidation drains subscribers, blocks stale epoch writes, and enforces max 6 slots across epochs")
+
+        // PS-006: Task ID tracks media, avatar, cached/missing state, and explicit refresh revision
+        // without retry loops on nil failures, and retries on explicit refresh or eviction.
+        store.clear()
+        fixture.protected = ["header-1"]
+        fixture.failAssets = ["f6"]
+        fixture.immediateResponses = ["header-1": "h1", "f7": "img7"]
+        let headerProfile = profile("h1", avatar: "header-1")
+        let friend6 = profile("f6", avatar: "f6")
+        let friend7 = profile("f7", avatar: "f7")
+        var revision = 0
+        func taskID(for p: SocialProfile) -> SocialPhotoTaskID? {
+            let cached = p.avatarID.map { store.photos[$0] != nil } ?? false
+            return SocialPhotoTaskID.make(for: p, media: fixture.media, hasCachedPhoto: cached, refreshRevision: revision)
+        }
+
+        let initialID = taskID(for: friend6)
+        require(initialID != nil, "missing visible portrait has an active task identity")
+        await store.loadPhotos([friend6])
+        require(store.photos["f6"] == nil && taskID(for: friend6) == initialID,
+                "PS-006: a failed portrait load does not change task identity or cause a retry loop")
+
+        fixture.failAssets.remove("f6")
+        fixture.immediateResponses["f6"] = "img6"
+        revision += 1
+        let refreshID = taskID(for: friend6)
+        require(refreshID != nil && refreshID != initialID,
+                "PS-006: explicit refresh revision changes task identity for missing portraits")
+        await store.loadPhotos([headerProfile, friend6])
+        require(store.photos["f6"] == "img6" && taskID(for: friend6) == nil,
+                "PS-006: cached portrait clears task identity")
+        revision += 1
+        require(taskID(for: friend6) == nil,
+                "PS-006: explicit refresh keeps cached portraits cached without reloading")
+
+        // Evict friend6 (maxCacheCount == 2, header-1 protected) by loading friend7.
+        await store.loadPhotos([friend7])
+        require(store.photos["header-1"] == "h1" && store.photos["f6"] == nil && store.photos["f7"] == "img7",
+                "eviction protects header avatars and evicts oldest non-header avatar")
+        let evictedID = taskID(for: friend6)
+        require(evictedID != nil, "PS-006: evicting a mounted portrait transitions task identity to retry")
+        await store.loadPhotos([friend6])
+        require(store.photos["f6"] == "img6" && store.photos["f7"] == nil && taskID(for: friend6) == nil,
+                "PS-006: reloaded portrait returns to cached state")
+    }
+
+    private static func capabilitySnapshotReconciliation() async throws {
+        @MainActor
+        final class FriendNetworkFixture: SocialRideNetworking {
+            var pollCount = 0
+            var deleteCount = 0
+            func request(_ path: String, method: String, body: Data?, contentType: String, query: [URLQueryItem]) async throws -> Data {
+                if path == "friend-sharing" && method == "GET" {
+                    pollCount += 1
+                    return Data("{\"outgoing\":[],\"riders\":[],\"serverTime\":1000.0}".utf8)
+                }
+                if path == "friend-sharing" && method == "DELETE" {
+                    deleteCount += 1
+                    return Data("{\"ok\":true}".utf8)
+                }
+                return Data("{}".utf8)
+            }
+            func socket(rideID: String) async throws -> any SocialSocket { throw SocialFailure.unavailable }
+        }
+
+        let network = FriendNetworkFixture()
+        let friendLive = FriendLiveService(
+            client: network,
+            pollNanoseconds: 10_000_000,
+            idlePollNanoseconds: 10_000_000
+        )
+        @MainActor
+        final class CapabilityStateFixture {
+            var generation = UUID()
+            var signedIn = true
+            var owner: String? = "rider-1"
+            var latestCapabilities = SocialCapabilities()
+            var clearedPhotosCount = 0
+            var groupResetCount = 0
+            var stopGroupHeld: CheckedContinuation<Void, Never>?
+            var holdStopGroup = false
+        }
+
+        let state = CapabilityStateFixture()
+        let controller = SocialCapabilityController(
+            isSignedIn: { state.signedIn },
+            currentGeneration: { state.generation },
+            currentOwner: { state.owner },
+            onCapabilitiesChanged: { state.latestCapabilities = $0 },
+            clearPhotos: { state.clearedPhotosCount += 1 },
+            stopGroupSharing: {
+                if state.holdStopGroup {
+                    state.holdStopGroup = false
+                    await withCheckedContinuation { state.stopGroupHeld = $0 }
+                }
+            },
+            resetGroupRide: { state.groupResetCount += 1 },
+            startFriendLive: { uid in
+                friendLive.setApplicationActive(true)
+                friendLive.start(owner: uid)
+            },
+            stopFriendLive: {
+                await friendLive.stopAll()
+            }
+        )
+
+        var baseline = SocialCapabilities()
+        baseline.groups = true
+        baseline.media = true
+        baseline.friendSharing = false
+        let applied = await controller.applyHTTP(baseline, generation: state.generation)
+        require(applied == baseline && state.latestCapabilities == baseline && network.pollCount == 0,
+                "PS-007: HTTP capabilities apply before returning and keep FriendLiveService stopped when disabled")
+
+        // Rollout via group socket snapshot enables friendSharing while directory cache is fresh.
+        var enabled = baseline
+        enabled.friendSharing = true
+        controller.applyLiveSnapshot(enabled)
+        try await wait { network.pollCount >= 1 }
+        require(state.latestCapabilities.friendSharing,
+                "PS-007: changed live snapshot starts FriendLiveService immediately without waiting for directory expiry")
+
+        // Rollback via group socket snapshot disables media and friendSharing.
+        var disabled = enabled
+        disabled.media = false
+        disabled.friendSharing = false
+        controller.applyLiveSnapshot(disabled)
+        require(state.clearedPhotosCount == 1 && !state.latestCapabilities.media,
+                "PS-007: changed live snapshot clears photos when media becomes false")
+        for _ in 0..<10 { await Task.yield() }
+        let pollsAfterStop = network.pollCount
+        try await Task.sleep(nanoseconds: 35_000_000)
+        require(network.pollCount == pollsAfterStop,
+                "PS-007: changed live snapshot stops FriendLiveService when friendSharing becomes false")
+
+        // Rapid flip false -> true fences out the late stop task.
+        controller.applyLiveSnapshot(enabled)
+        try await wait { network.pollCount > pollsAfterStop }
+        controller.applyLiveSnapshot(disabled)
+        controller.applyLiveSnapshot(enabled)
+        let pollsAfterReenable = network.pollCount
+        try await wait { network.pollCount > pollsAfterReenable }
+
+        // Same-account live snapshot superseding an in-flight HTTP apply fences stale side effects.
+        state.holdStopGroup = true
+        var noGroups = SocialCapabilities()
+        noGroups.groups = false
+        noGroups.friendSharing = true
+        let sameGen = state.generation
+        let supersededHTTP = Task { await controller.applyHTTP(noGroups, generation: sameGen) }
+        try await wait { state.stopGroupHeld != nil }
+        controller.applyLiveSnapshot(disabled)
+        for _ in 0..<10 { await Task.yield() }
+        let pollsAfterSupersedeStop = network.pollCount
+        state.stopGroupHeld?.resume(); state.stopGroupHeld = nil
+        let supersededResult = await supersededHTTP.value
+        try await Task.sleep(nanoseconds: 35_000_000)
+        require(supersededResult == disabled && state.groupResetCount == 0 && network.pollCount == pollsAfterSupersedeStop,
+                "PS-007: late HTTP reconciliation superseded by a newer snapshot cannot start stale sharing")
+
+        // Account change while HTTP apply is awaiting fences out stale side effects.
+        state.holdStopGroup = true
+        let oldGen = state.generation
+        let staleHTTP = Task { await controller.applyHTTP(noGroups, generation: oldGen) }
+        try await wait { state.stopGroupHeld != nil }
+        state.generation = UUID()
+        state.owner = "rider-2"
+        controller.reset()
+        friendLive.reset()
+        let pollsBeforeStaleResume = network.pollCount
+        state.stopGroupHeld?.resume(); state.stopGroupHeld = nil
+        let staleResult = await staleHTTP.value
+        try await Task.sleep(nanoseconds: 35_000_000)
+        require(staleResult == nil && state.groupResetCount == 0 && network.pollCount == pollsBeforeStaleResume,
+                "PS-007: stale capability reconciliation cannot reset groups or start sharing across an account change")
+        state.signedIn = false
+        friendLive.reset()
     }
 }
