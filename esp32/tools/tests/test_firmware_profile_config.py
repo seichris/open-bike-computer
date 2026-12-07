@@ -849,19 +849,18 @@ for section in config.sections():
 assert isolated_poi.removeprefix("env:") not in release_candidate_workflow
 assert isolated_poi.removeprefix("env:") not in firmware_routing
 
-# PWR-key wake from deep sleep is hardware-gated per target. Until a board
-# passes the bench acceptance in hardware/README.md ("PWR key wake from deep
-# sleep"), only its developer remote-debug profile compiles the feature, so no
-# ordinary, production, qualification or release image can carry an
-# unvalidated wake path. Taking a target out of this set is the visible step
-# that follows its physical validation.
+# PWR wake is opt-in until each target passes physical qualification.
+# The ordinary and remote-debug profiles must keep the existing sleep path.
 pwr_key_wake_flag = "-DPWR_KEY_DEEP_SLEEP_WAKE=1"
 pwr_key_wake_profiles = {
-    "env:WAVESHARE_AMOLED_175_REMOTE_DEBUG",
-    "env:WAVESHARE_AMOLED_175_GNSS_REMOTE_DEBUG",
-    "env:WAVESHARE_AMOLED_206_REMOTE_DEBUG",
+    f"env:WAVESHARE_AMOLED_{board}_PWR_WAKE_TEST": f"env:WAVESHARE_AMOLED_{board}"
+    for board in ("175", "175_GNSS", "206")
 }
-assert pwr_key_wake_profiles <= set(remote_debug_profiles)
+for profile, base in pwr_key_wake_profiles.items():
+    assert config.get(profile, "extends") == base, profile
+    assert config.get(profile, "build_flags").split() == [
+        "${" + base + ".build_flags}", pwr_key_wake_flag,
+    ], profile
 for section in config.sections():
     own_values = "\n".join(value for _, value in config.items(section))
     if section in pwr_key_wake_profiles:

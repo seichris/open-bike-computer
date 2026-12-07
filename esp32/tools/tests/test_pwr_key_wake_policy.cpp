@@ -101,13 +101,13 @@ void testOrdinaryBootNeverDropsAKeyEvent() {
                (latched & 1) != 0, 1000);
     assert(gate.state() == State::Idle);
     for (uint32_t t = 1000; t < 12000; t += 37) {
-      assert(!gate.swallow(false, t));
-      assert(!gate.swallow(true, t));
+      assert(!gate.swallow(false, false, t));
+      assert(!gate.swallow(false, true, t));
     }
   }
   // A gate that begin() was never called on is also open.
   WakePressGate untouched;
-  assert(!untouched.swallow(true, 0));
+  assert(!untouched.swallow(false, true, 0));
 }
 
 void testKeyStillHeldAsBootStarts() {
@@ -116,18 +116,18 @@ void testKeyStillHeldAsBootStarts() {
   gate.begin(true, true, true, false, 900);
   assert(gate.state() == State::AwaitingRelease);
   // Held for another 1.5 s: every batch is dropped, also the empty ones.
-  for (uint32_t t = 900; t < 2400; t += 10) assert(gate.swallow(false, t));
+  for (uint32_t t = 900; t < 2400; t += 10) assert(gate.swallow(false, false, t));
   // The release arrives. The PMU reports the short press with it or just
   // after, and both belong to the wake press.
-  assert(gate.swallow(true, 2400));
+  assert(gate.swallow(false, true, 2400));
   assert(gate.state() == State::Settling);
-  assert(gate.swallow(false, 2410));
-  assert(gate.swallow(true, 2400 + WakePressGate::kSettleMs - 1));
+  assert(gate.swallow(false, false, 2410));
+  assert(gate.swallow(false, true, 2400 + WakePressGate::kSettleMs - 1));
   // Then the gate is out of the way: the next press is the rider's.
-  assert(!gate.swallow(false, 2400 + WakePressGate::kSettleMs));
+  assert(!gate.swallow(false, false, 2400 + WakePressGate::kSettleMs));
   assert(gate.state() == State::Idle);
-  assert(!gate.swallow(true, 2400 + WakePressGate::kSettleMs + 1));
-  assert(!gate.swallow(true, 60000));
+  assert(!gate.swallow(false, true, 2400 + WakePressGate::kSettleMs + 1));
+  assert(!gate.swallow(false, true, 60000));
 }
 
 void testKeyReleasedBeforeEventReadingStarts() {
@@ -136,17 +136,31 @@ void testKeyReleasedBeforeEventReadingStarts() {
   // reads them, and reading cleared them.
   gate.begin(true, true, true, true, 700);
   assert(gate.state() == State::Settling);
-  assert(gate.swallow(false, 700));
-  assert(gate.swallow(false, 700 + WakePressGate::kSettleMs - 1));
-  assert(!gate.swallow(false, 700 + WakePressGate::kSettleMs));
+  assert(gate.swallow(false, false, 700));
+  assert(gate.swallow(false, false, 700 + WakePressGate::kSettleMs - 1));
+  assert(!gate.swallow(false, false, 700 + WakePressGate::kSettleMs));
   // A deliberate press a moment later is delivered whole.
-  assert(!gate.swallow(false, 1200));
-  assert(!gate.swallow(true, 1400));
+  assert(!gate.swallow(true, false, 1200));
+  assert(!gate.swallow(false, true, 1400));
 
   // A release without a visible press edge is the same case.
   WakePressGate releaseOnly;
   releaseOnly.begin(true, true, false, true, 700);
   assert(releaseOnly.state() == State::Settling);
+}
+
+void testNextPressDuringSettleIsDelivered() {
+  for (bool wakeReleasedBeforeBoot : {false, true}) {
+    WakePressGate gate;
+    gate.begin(true, true, true, wakeReleasedBeforeBoot, 700);
+    if (!wakeReleasedBeforeBoot) {
+      assert(gate.swallow(false, true, 710));
+    }
+    assert(gate.state() == State::Settling);
+    assert(!gate.swallow(true, false, 750));
+    assert(gate.state() == State::Idle);
+    assert(!gate.swallow(false, true, 850));
+  }
 }
 
 void testKeyWakeWithNothingLatched() {
@@ -155,20 +169,20 @@ void testKeyWakeWithNothingLatched() {
   WakePressGate gate;
   gate.begin(true, true, false, false, 500);
   assert(gate.state() == State::Idle);
-  assert(!gate.swallow(false, 500));
-  assert(!gate.swallow(true, 501));
+  assert(!gate.swallow(false, false, 500));
+  assert(!gate.swallow(false, true, 501));
 }
 
 void testUnreadableEventsAreBounded() {
   WakePressGate gate;
   gate.begin(true, false, false, false, 100);
   assert(gate.state() == State::AwaitingRelease);
-  assert(gate.swallow(false, 100));
-  assert(gate.swallow(false, 100 + WakePressGate::kMaxHoldMs - 1));
+  assert(gate.swallow(false, false, 100));
+  assert(gate.swallow(false, false, 100 + WakePressGate::kMaxHoldMs - 1));
   // A release edge that never shows up cannot close the gate for good.
-  assert(!gate.swallow(false, 100 + WakePressGate::kMaxHoldMs));
+  assert(!gate.swallow(false, false, 100 + WakePressGate::kMaxHoldMs));
   assert(gate.state() == State::Idle);
-  assert(!gate.swallow(true, 100 + WakePressGate::kMaxHoldMs + 1));
+  assert(!gate.swallow(false, true, 100 + WakePressGate::kMaxHoldMs + 1));
 }
 
 void testGateOutlastsAnyPossibleHold() {
@@ -183,8 +197,8 @@ void testGateOutlastsAnyPossibleHold() {
   WakePressGate gate;
   gate.begin(true, true, true, false, 0);
   // Released just before the PMU would cut power.
-  assert(gate.swallow(false, policy::kHardOffHoldMs - 100));
-  assert(gate.swallow(true, policy::kHardOffHoldMs - 50));
+  assert(gate.swallow(false, false, policy::kHardOffHoldMs - 100));
+  assert(gate.swallow(false, true, policy::kHardOffHoldMs - 50));
   assert(gate.state() == State::Settling);
 }
 
@@ -192,17 +206,17 @@ void testMillisecondCounterWrap() {
   const uint32_t start = UINT32_MAX - 100;
   WakePressGate gate;
   gate.begin(true, true, true, false, start);
-  assert(gate.swallow(false, start + 50));
-  assert(gate.swallow(false, start + 150));  // wrapped to 49
-  assert(gate.swallow(true, start + 300));
+  assert(gate.swallow(false, false, start + 50));
+  assert(gate.swallow(false, false, start + 150));  // wrapped to 49
+  assert(gate.swallow(false, true, start + 300));
   assert(gate.state() == State::Settling);
-  assert(gate.swallow(false, start + 300 + WakePressGate::kSettleMs - 1));
-  assert(!gate.swallow(false, start + 300 + WakePressGate::kSettleMs));
+  assert(gate.swallow(false, false, start + 300 + WakePressGate::kSettleMs - 1));
+  assert(!gate.swallow(false, false, start + 300 + WakePressGate::kSettleMs));
 
   WakePressGate bounded;
   bounded.begin(true, false, false, false, start);
-  assert(bounded.swallow(false, start + WakePressGate::kMaxHoldMs - 1));
-  assert(!bounded.swallow(false, start + WakePressGate::kMaxHoldMs));
+  assert(bounded.swallow(false, false, start + WakePressGate::kMaxHoldMs - 1));
+  assert(!bounded.swallow(false, false, start + WakePressGate::kMaxHoldMs));
 }
 
 void testSecondBeginReplacesTheFirst() {
@@ -211,7 +225,7 @@ void testSecondBeginReplacesTheFirst() {
   assert(gate.state() == State::AwaitingRelease);
   gate.begin(false, true, true, false, 10);
   assert(gate.state() == State::Idle);
-  assert(!gate.swallow(false, 20));
+  assert(!gate.swallow(false, false, 20));
 }
 
 void testArmResultNamesAreDistinct() {
@@ -327,6 +341,7 @@ int main() {
   testOrdinaryBootNeverDropsAKeyEvent();
   testKeyStillHeldAsBootStarts();
   testKeyReleasedBeforeEventReadingStarts();
+  testNextPressDuringSettleIsDelivered();
   testKeyWakeWithNothingLatched();
   testUnreadableEventsAreBounded();
   testGateOutlastsAnyPossibleHold();

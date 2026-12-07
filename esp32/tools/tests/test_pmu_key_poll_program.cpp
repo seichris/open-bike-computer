@@ -290,6 +290,7 @@ struct Machine {
   bool sclReleased = true;
   bool sdaHeldLow = false;  // a misbehaving device
   bool sclHeldLow = false;
+  unsigned holdClockAfterPulses = 0;
   // The firmware lends both pads to the RTC domain before it starts the
   // program; MUX_SEL = 0 hands a pad back to the digital GPIO.
   bool sdaRoutedToRtc = true;
@@ -364,6 +365,10 @@ struct Machine {
     }
     for (RegisterDevice *device : devices)
       device->onChange(previousScl, previousSda, nowScl, nowSda);
+    if (!isSda && !released && holdClockAfterPulses != 0 &&
+        clockPulses == holdClockAfterPulses) {
+      sclHeldLow = true;
+    }
   }
 
   void writeRegister(uint32_t peripheral, uint32_t address, uint32_t low,
@@ -831,6 +836,21 @@ void testHeldLineIsNeverClocked() {
   }
 }
 
+void testClockGoingLowMidReadCannotWake() {
+  Machine machine(kProgram, kBoard175);
+  RegisterDevice pmu;
+  pmu.registers[0x49] = 0x80; // First data bit high, PWR event clear.
+  machine.devices.push_back(&pmu);
+  machine.holdClockAfterPulses = 28; // Address and register, repeated START, read address.
+  machine.run();
+  assert(machine.sclHeldLow && machine.clockPulses == 28);
+  assert(machine.lastStatus() == pmu_key_poll::kStatusNeverRead);
+  assert(machine.lastReason() == pmu_key_poll::kReasonClockHeldLow);
+  assert(machine.strikes() == 1 && machine.busFaults() == 1);
+  assert(machine.wakeRequests == 0);
+  expectBusIdle(machine);
+}
+
 void testMissingDeviceEndsWithStopAndGivesUp() {
   Machine machine(kProgram, kBoard175);
   RegisterDevice pmu;
@@ -959,6 +979,7 @@ int main() {
   testOnlyThePressBitWakes();
   testAwakeMainProcessorIsLeftAlone();
   testHeldLineIsNeverClocked();
+  testClockGoingLowMidReadCannotWake();
   testMissingDeviceEndsWithStopAndGivesUp();
   testStrikesAreConsecutive();
   testBusFaultCountSaturates();

@@ -383,7 +383,7 @@ card, and factory firmware.
 | IMU | Partially verified | QMI8658 found at `0x6B` and reports motion; axis/sign tests still need validation on 2.06 |
 | Audio | Verified / implemented | ES8311 speaker plays generated and embedded 16 kHz PCM; app selects the sound and `0...100%` playback volume, defaulting to 70% |
 | Power / Battery | Partially verified | AXP2101 status readable; runtime and sleep paths never switch PMIC outputs. At boot, one compatibility operation may set only register `0x90` bit `0x80` to recover the established display supply after older firmware left it off; all other bits and voltage registers remain unchanged |
-| PWR key wake from deep sleep | Implemented / validation pending | EXT0 on `SYS_OUT` (GPIO10), compiled only into `WAVESHARE_AMOLED_206_REMOTE_DEBUG` until the [bench acceptance](#9-pwr-key-wake-from-deep-sleep) passes on a 2.06 |
+| PWR key wake from deep sleep | Implemented / validation pending | EXT0 on `SYS_OUT` (GPIO10), compiled only into `WAVESHARE_AMOLED_206_PWR_WAKE_TEST` until the [bench acceptance](#9-pwr-key-wake-from-deep-sleep) passes on a 2.06 |
 
 ## 2.06 Bring-up Rules
 
@@ -956,12 +956,13 @@ developer profiles set it:
 
 | Target | Profile that carries the feature | Route |
 |---|---|---|
-| 1.75 | `WAVESHARE_AMOLED_175_REMOTE_DEBUG` | Coprocessor polls the PMU |
-| 1.75 with GNSS | `WAVESHARE_AMOLED_175_GNSS_REMOTE_DEBUG` | Coprocessor polls the PMU |
-| 2.06 | `WAVESHARE_AMOLED_206_REMOTE_DEBUG` | `SYS_OUT` level on GPIO10 |
+| 1.75 | `WAVESHARE_AMOLED_175_PWR_WAKE_TEST` | Coprocessor polls the PMU |
+| 1.75 with GNSS | `WAVESHARE_AMOLED_175_GNSS_PWR_WAKE_TEST` | Coprocessor polls the PMU |
+| 2.06 | `WAVESHARE_AMOLED_206_PWR_WAKE_TEST` | `SYS_OUT` level on GPIO10 |
 
-Ordinary, production, qualification and release images compile none of it and
-wake on BOOT alone, as before. `tools/tests/test_firmware_profile_config.py`
+Ordinary, remote-debug, production, qualification and release images retain
+BOOT-only deep-sleep wake. Pull-request CI builds the opt-in profiles when
+the wake code or its board integration changes. `tools/tests/test_firmware_profile_config.py`
 fails if the flag appears anywhere else. Each target is its own gate: after
 its bench acceptance below passes and is recorded here, a separate change moves
 the flag into that target's ordinary and production profiles. The 3.97-inch
@@ -982,8 +983,9 @@ e-paper board has no examined route and is not part of this.
   press made after that is latched.
 - The press that woke the board is silent. At boot the firmware reads the
   latched press and release edges instead of discarding them and drops every
-  key event until that press has been released plus 250 ms (the PMU reports
-  the short press at release). A release edge that never arrives ends the
+  key event until that press has been released. It filters trailing events
+  for up to 250 ms after release, and a distinct press edge opens the gate
+  immediately. A release edge that never arrives ends the
   hold after six seconds, longer than any press the PMU allows. After that the
   next press is an ordinary one: back to the previous navigation screen, or
   the pairing confirmation. A boot that was not woken by PWR drops nothing.
@@ -1026,16 +1028,17 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
 - It touches the bus only when the RTC controller reports the main processor
   asleep and ready to be woken, and only when both lines are high. It sends
   the device address and the register number, reads one byte, and ends with a
-  STOP. It does not write a register, does not acknowledge the event, does not
+  STOP. It checks that SCL rose before sampling on each clock-high phase.
+  It does not write a register, does not acknowledge the event, does not
   address another device, does not retry within a poll and has no unbounded
   loop.
 - A poll without a clean read is a strike (`last_reason` 1 main processor
-  awake, 2 a line was low, 3 no acknowledge). After 32 strikes in a row, about
+  awake, 2 the bus was busy, 3 no acknowledge, 4 SCL stayed low during a clock-high phase). After 32 strikes in a row, about
   three seconds, the program retires: it returns GPIO15 and GPIO14 to the
   digital domain and stops its own timer. A clean read resets the count.
   Strikes of the first kind are normal: the coprocessor keeps its 100 ms
   rhythm while the board enters sleep and while it boots after a wake, and
-  leaves the bus alone. Strikes of the other two kinds are also counted in
+  leaves the bus alone. Strikes of the bus-fault kinds are also counted in
   `bus_faults`, which is never reset during a sleep.
 - The pins are lent to the RTC domain only after `Wire.end()`, released, and
   checked to be high first. `setup()` begins by stopping the coprocessor
@@ -1047,7 +1050,7 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
   never read). A healthy sleep reads `bus_faults=0`, a `last_status` other
   than `0xFFFF`, and a few strikes with `last_reason=1` from the boot itself.
   `coprocessor_timer=0` with `strikes=32 last_reason=1` only means the boot
-  took more than three seconds to reach `setup()`; with `last_reason` 2 or 3
+  took more than three seconds to reach `setup()`; with `last_reason` 2, 3 or 4
   the program retired on a bus it could not read.
 - The GNSS variant has the same PWR, PMU and bus wiring; its receiver is one
   more device on the bus that the program never addresses. It is still its own
@@ -1056,7 +1059,7 @@ open-drain RTC pads at about 50 kHz, and wakes the main processor when bit `1`
 #### Bench acceptance (per target; none has been run)
 
 Use a board enrolled for the target, on battery and on USB, with the matching
-`*_REMOTE_DEBUG` image built and uploaded by `tools/build_firmware.py`, and
+`*_PWR_WAKE_TEST` image built and uploaded by `tools/build_firmware.py`, and
 `tools/capture_boot.py` armed across each sleep and wake so that opening the
 port does not reset the board. Record the exact commit, the captures and the
 results in this section before changing any profile.
@@ -1073,6 +1076,7 @@ results in this section before changing any profile.
    `wake_cause=2` on the 2.06, `wake_cause=6` on the 1.75, `woken_by_key=1`.
    The tap causes no screen change or pairing confirmation.
 4. After that boot, a second short press performs its ordinary action once.
+   Repeat with a held wake press and a second press within 250 ms of release.
 5. Sleep again, press PWR and keep it down for about two seconds while the
    board boots, then release. Still no action from that press; the next press
    acts normally.
@@ -1081,7 +1085,7 @@ results in this section before changing any profile.
 7. Leave the board asleep for at least an hour, then wake it once with PWR and
    once with BOOT. On the 1.75 the line must show `bus_faults=0` and a
    `last_status` other than `0xFFFF`; a fault count, `last_status=0xFFFF` or
-   `last_reason` 2 or 3 means polls failed and is a finding.
+   `last_reason` 2, 3 or 4 indicates a failed poll.
 8. Repeat sleep and PWR wake at least 20 times, some of them with the phone
    reconnecting right after the wake. Touch, the I/O expander, RTC, IMU, SD
    and (on the GNSS variant) the receiver must start normally every time:
@@ -1153,7 +1157,7 @@ When scanning the I2C bus, you should find:
 | IMU | ✅ Diagnostic | QMI8658 @ 0x6B primary / 0x6A fallback; low-rate diagnostic accel/gyro sampling only |
 | I/O Expander | ✅ Working | TCA9554 @ 0x20 controls touch reset; can be missed early but recovered by shared I2C retry/recovery |
 | Audio | ⚠️ Working / calibration pending | ES8311 + NS4150B playback and BLE-triggered honk verified; the external `F3` speaker's rating and final volume calibration remain unknown |
-| PWR key wake from deep sleep | ⚠️ Implemented / validation pending | Coprocessor poll of the AXP2101 key event, compiled only into `WAVESHARE_AMOLED_175_REMOTE_DEBUG` (and the GNSS variant's remote-debug profile) until the [bench acceptance](#9-pwr-key-wake-from-deep-sleep) passes per target |
+| PWR key wake from deep sleep | ⚠️ Implemented / validation pending | Coprocessor poll of the AXP2101 key event, compiled only into `WAVESHARE_AMOLED_175_PWR_WAKE_TEST` (and the GNSS variant's PWR wake test profile) until the [bench acceptance](#9-pwr-key-wake-from-deep-sleep) passes per target |
 | GNSS | ❌ Not populated on the plain model | The LC76G footprint is unpopulated and the header UART pads are UART0; the assembled variant is target `WAVESHARE_AMOLED_175_GNSS` with its own gates ([waveshare-amoled-175-gnss.md](waveshare-amoled-175-gnss.md)) |
 
 ## Known Issue: I2C Bus Instability

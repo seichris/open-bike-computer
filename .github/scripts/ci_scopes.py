@@ -142,6 +142,36 @@ def is_gnss_variant_path(path):
     return path.startswith('esp32/') and '175_gnss' in path.lower()
 
 
+# Compile the isolated hardware experiment when its implementation or board
+# integration changes. Manual and release matrices do not pick up these images.
+PWR_WAKE_TEST_BOARDS = ("175", "175_GNSS", "206")
+PWR_WAKE_TEST_TARGETS = tuple(
+    f"WAVESHARE_AMOLED_{board}_PWR_WAKE_TEST" for board in PWR_WAKE_TEST_BOARDS
+)
+PWR_WAKE_SHARED_INPUTS = {"esp32/platformio.ini", "esp32/src/main.cpp"}
+PWR_WAKE_INPUT_PREFIXES = (
+    "esp32/lib/board/", "esp32/lib/board_startup/amoled.cpp",
+    "esp32/lib/power/", "esp32/lib/waveshare_board/",
+)
+
+
+def pwr_wake_test_targets(inputs):
+    boards = set()
+    for path in inputs:
+        if is_epaper_path(path):
+            continue
+        if path not in PWR_WAKE_SHARED_INPUTS and not path.startswith(PWR_WAKE_INPUT_PREFIXES):
+            continue
+        if is_gnss_variant_path(path):
+            boards.add("175_GNSS")
+        elif "206" in path:
+            boards.add("206")
+        else:
+            boards.update(PWR_WAKE_TEST_BOARDS)
+    return tuple(target for board, target in zip(PWR_WAKE_TEST_BOARDS, PWR_WAKE_TEST_TARGETS)
+                 if board in boards)
+
+
 def firmware_targets(paths, full_targets):
     """Automatic pull-request and merge-group firmware selection.
 
@@ -169,6 +199,7 @@ def firmware_targets(paths, full_targets):
         added += gnss_firmware_targets()
     elif shared:
         added += gnss_firmware_targets(GNSS_SHARED_SUFFIXES)
+    added += pwr_wake_test_targets(inputs)
     return amoled + tuple(t for t in added if t not in amoled)
 
 

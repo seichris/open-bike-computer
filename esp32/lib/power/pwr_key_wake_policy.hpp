@@ -62,9 +62,8 @@ constexpr uint32_t kHardOffHoldMs = 4000;
 // The PMU reports a short press when the key is released, which can be long
 // after the firmware has booted and started reading key events. The gate
 // drops every key event from a PWR-key wake until that press has been
-// released, plus a short settling time for the release's own events, and
-// then gets out of the way: the next press is an ordinary one. Without a
-// PWR-key wake it never drops anything.
+// released. A short settling time absorbs any delayed release report unless
+// a new press edge arrives first. The gate stays open on other boots.
 class WakePressGate {
  public:
   enum class State : uint8_t { Idle, AwaitingRelease, Settling };
@@ -99,7 +98,7 @@ class WakePressGate {
 
   // For every batch of key events read afterwards, including empty ones.
   // True when the batch belongs to the wake press and must be dropped.
-  constexpr bool swallow(bool releaseEdge, uint32_t nowMs) {
+  constexpr bool swallow(bool pressEdge, bool releaseEdge, uint32_t nowMs) {
     const uint32_t elapsedMs = nowMs - sinceMs_;
     switch (state_) {
       case State::Idle:
@@ -115,7 +114,7 @@ class WakePressGate {
         }
         return true;
       case State::Settling:
-        if (elapsedMs >= kSettleMs) {
+        if (pressEdge || elapsedMs >= kSettleMs) {
           state_ = State::Idle;
           return false;
         }

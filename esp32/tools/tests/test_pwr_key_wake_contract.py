@@ -136,9 +136,13 @@ class PwrKeyWakeContract(unittest.TestCase):
     def test_every_key_event_reader_passes_the_wake_press_gate(self):
         startup = source("lib/board_startup/amoled.cpp")
         gate = body(startup, "bool readPowerButtonEvents(")
-        self.assertIn("readAndClearPowerButtonEvents(events)", gate)
-        self.assertIn("wakePressGate.swallow(events.positiveEdge, millis())",
-                      gate)
+        self.assertLess(gate.index("!initializeWakePressGate()"),
+                        gate.index("readAndClearPowerButtonEvents(events)"))
+        self.assertRegex(
+            gate,
+            r"wakePressGate\.swallow\(events\.negativeEdge, events\.positiveEdge,"
+            r"\s*millis\(\)\)",
+        )
         for reader in ("bool takePowerButtonEvents(",
                        "bool discardStalePairingInput()"):
             reader_body = body(startup, reader)
@@ -147,34 +151,40 @@ class PwrKeyWakeContract(unittest.TestCase):
         # The gate's reader, and the one read that starts the gate on a
         # PWR-key wake boot. Nothing else takes events past it.
         self.assertEqual(startup.count("readAndClearPowerButtonEvents("), 2)
-        wake_boot = body(startup, "bool startKeyEventsAfterPowerKeyWake()")
+        wake_boot = body(startup, "bool initializeWakePressGate()")
         self.assertRegex(
             wake_boot,
-            r"^\s*if \(!pwr_key_wake::bootWokenByPowerKey\(\)\) {\s*"
-            r"return false;",
+            r"^\s*if \(wakePressGateInitialized \|\| "
+            r"!pwr_key_wake::bootWokenByPowerKey\(\)\) {\s*return true;",
         )
-        self.assertIn("enablePowerButtonEventsKeepingLatched()", wake_boot)
-        self.assertIn("readAndClearPowerButtonEvents(latched)", wake_boot)
+        self.assertLess(wake_boot.index("enablePowerButtonEventsKeepingLatched()"),
+                        wake_boot.index("readAndClearPowerButtonEvents(latched)"))
         self.assertRegex(
             wake_boot,
             r"wakePressGate\.begin\(true, read, latched\.negativeEdge,\s*"
-            r"latched\.positiveEdge,\s*millis\(\)\)",
+            r"latched\.positiveEdge,\s*millis\(\)\);\s*"
+            r"wakePressGateInitialized = true;",
         )
-        # A wake-press boot must not discard the latched edges...
         self.assertNotIn("setPowerButtonEventMonitoring", wake_boot)
-        # ...and reads them before anything else in the audio start could.
-        audio = statements(body(startup, "void beginAudio()"))
-        self.assertEqual(
-            audio[0],
-            "const bool keptWakePressEvents = startKeyEventsAfterPowerKeyWake()",
-        )
-        self.assertEqual(audio[1], "waveshare_board::speaker::begin()")
-        # Every other boot starts key events exactly as before.
+        audio = body(startup, "void beginAudio()")
+        self.assertLess(audio.index("initializeWakePressGate()"),
+                        audio.index("waveshare_board::speaker::begin()"))
         self.assertRegex(
-            audio[2],
-            r"^if \(!keptWakePressEvents &&\s*"
-            r"!waveshare_board::axp2101::setPowerButtonEventMonitoring\(true\)\)",
+            audio,
+            r"!wokenByPowerKey &&\s*"
+            r"!waveshare_board::axp2101::setPowerButtonEventMonitoring\(true\)",
         )
+
+    def test_both_key_routes_require_an_armed_pmu_latch(self):
+        arm = body(source("lib/power/pwr_key_wake.cpp"), "uint64_t armAfterBusRelease()")
+        rejection = re.search(
+            r"if \(!pmuEventsArmed\) {\s*"
+            r"remember\(policy::ArmResult::PmuEventsUnavailable\);\s*return 0;",
+            arm,
+        )
+        self.assertIsNotNone(rejection)
+        for route in ("armLevelGpio()", "armPmuEventPoll()"):
+            self.assertLess(rejection.end(), arm.index(route))
 
     def test_feature_has_no_pmic_or_sleep_access_of_its_own(self):
         wake = source("lib/power/pwr_key_wake.cpp")

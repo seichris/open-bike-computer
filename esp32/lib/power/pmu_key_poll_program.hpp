@@ -92,6 +92,7 @@ constexpr uint16_t kReasonNone = 0;
 constexpr uint16_t kReasonMainAwake = 1;
 constexpr uint16_t kReasonBusNotIdle = 2;
 constexpr uint16_t kReasonNoAcknowledge = 3;
+constexpr uint16_t kReasonClockHeldLow = 4;
 
 // lastStatus until the first clean read.
 constexpr uint16_t kStatusNeverRead = 0xFFFF;
@@ -136,6 +137,7 @@ enum Label : uint8_t {
   kAfterAddressRead,
   kReceiveBit,
   kStop,
+  kClockHeldLow,
   kDone,
   kStrike,
   kCountStrike,
@@ -230,6 +232,14 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
     a.emit(fsm::jump(a.address(kTransmit)));
     a.bind(returnTo);
   };
+  // Releasing an open-drain clock does not mean the wire went high. Treat
+  // stretching beyond this phase or a line fault as a failed poll.
+  const auto releaseAndCheckClock = [&a, scl] {
+    a.emit(release(scl));
+    a.emit(halfBit);
+    a.emit(sample(scl));
+    a.emit(fsm::jumpIfR0Less(a.offsetTo(kClockHeldLow), 1));
+  };
 
   // Leave the bus alone unless the main processor sleeps.
   a.emit(fsm::readRegister(rtc_register::lowPowerState,
@@ -253,8 +263,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
 
   // Repeated START, device address for reading.
   a.emit(halfBit);
-  a.emit(release(scl));
-  a.emit(halfBit);
+  releaseAndCheckClock();
   a.emit(pullLow(sda));
   a.emit(halfBit);
   a.emit(pullLow(scl));
@@ -266,8 +275,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(fsm::stageReset());
   a.bind(kReceiveBit);
   a.emit(halfBit);
-  a.emit(release(scl));
-  a.emit(halfBit);
+  releaseAndCheckClock();
   a.emit(sample(sda));
   a.emit(pullLow(scl));
   a.emit(fsm::shiftLeftImmediate(r1, r1, 1));
@@ -276,8 +284,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(fsm::jumpIfStageLess(a.offsetTo(kReceiveBit), 8));
   // No acknowledge from the master: this was the only byte.
   a.emit(halfBit);
-  a.emit(release(scl));
-  a.emit(halfBit);
+  releaseAndCheckClock();
   a.emit(pullLow(scl));
   a.emit(fsm::moveImmediate(r2, kReasonNone));
 
@@ -285,8 +292,7 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.bind(kStop);
   a.emit(pullLow(sda));
   a.emit(halfBit);
-  a.emit(release(scl));
-  a.emit(halfBit);
+  releaseAndCheckClock();
   a.emit(release(sda));
   a.emit(fsm::moveRegister(r0, r2));
   a.emit(fsm::jumpIfR0Greater(a.offsetTo(kStrike), kReasonNone));
@@ -303,6 +309,12 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(fsm::wake());
   a.bind(kDone);
   a.emit(fsm::halt());
+
+  a.bind(kClockHeldLow);
+  // SCL is already released. Leave both wires released and do not use the
+  // partial byte as a wake event or try to clock a held line free.
+  a.emit(release(sda));
+  a.emit(fsm::moveImmediate(r2, kReasonClockHeldLow));
 
   // A period without a clean read; the reason is in r2.
   a.bind(kStrike);
@@ -347,16 +359,14 @@ constexpr Assembly assemble(const Config &config, const Labels &resolved) {
   a.emit(pullLow(sda));
   a.bind(kTransmitClock);
   a.emit(halfBit);
-  a.emit(release(scl));
-  a.emit(halfBit);
+  releaseAndCheckClock();
   a.emit(pullLow(scl));
   a.emit(fsm::shiftLeftImmediate(r2, r2, 1));
   a.emit(fsm::stageIncrement(1));
   a.emit(fsm::jumpIfStageLess(a.offsetTo(kTransmitBit), 8));
   a.emit(release(sda));
   a.emit(halfBit);
-  a.emit(release(scl));
-  a.emit(halfBit);
+  releaseAndCheckClock();
   a.emit(sample(sda));
   a.emit(pullLow(scl));
   a.emit(fsm::jumpIfR0Less(a.offsetTo(kTransmitAcknowledged), 1));

@@ -86,6 +86,22 @@ static_assert(pmu_key_poll::rtc_register::kLastRtcIo ==
 // the instruction and register numbers so that the host can run the program.
 // These hold the copies to the SDK this image is built with.
 static_assert(sizeof(ulp_insn_t) == sizeof(uint32_t));
+
+// Compare complete words against the SDK initializers. Bit-cast the active
+// 32-bit field struct rather than the enclosing union or an inactive member.
+constexpr ulp_insn_t kSdkStageBranch = I_BSL(-11, 8);
+constexpr ulp_insn_t kSdkStore = I_ST(R2, R3, 7);
+constexpr ulp_insn_t kSdkLoad = I_LD(R1, R3, 7);
+constexpr ulp_insn_t kSdkOr = I_ORR(R1, R2, R3);
+static_assert(__builtin_bit_cast(uint32_t, kSdkStageBranch.b) ==
+              ulp_fsm::jumpIfStageLess(-11, 8));
+static_assert(__builtin_bit_cast(uint32_t, kSdkStore.st) ==
+              ulp_fsm::store(ulp_fsm::r2, ulp_fsm::r3, 7));
+static_assert(__builtin_bit_cast(uint32_t, kSdkLoad.ld) ==
+              ulp_fsm::load(ulp_fsm::r1, ulp_fsm::r3, 7));
+static_assert(__builtin_bit_cast(uint32_t, kSdkOr.alu_reg) ==
+              ulp_fsm::orRegisters(ulp_fsm::r1, ulp_fsm::r2, ulp_fsm::r3));
+
 static_assert(OPCODE_WR_REG == ulp_fsm::opcode::writeRegister &&
               OPCODE_RD_REG == ulp_fsm::opcode::readRegister &&
               OPCODE_DELAY == ulp_fsm::opcode::delay &&
@@ -274,10 +290,6 @@ bool lendBusPin(gpio_num_t pin) {
 }
 
 void armPmuEventPoll() {
-  if (!pmuEventsArmed) {
-    remember(policy::ArmResult::PmuEventsUnavailable);
-    return;
-  }
   if (!lendBusPin(kSdaPin) || !lendBusPin(kSclPin)) {
     releaseBusPins();
     remember(policy::ArmResult::ProgramRejected);
@@ -395,9 +407,15 @@ void prepareBeforeBusRelease() {
 }
 
 uint64_t armAfterBusRelease() {
+  // GPIO10 can wake the 2.06 without the PMU, but without a fresh event
+  // latch the next boot cannot tell whether that same press is still held.
+  if constexpr (kSource != PowerKeyWake::None) {
+    if (!pmuEventsArmed) {
+      remember(policy::ArmResult::PmuEventsUnavailable);
+      return 0;
+    }
+  }
   if constexpr (kSource == PowerKeyWake::LevelGpio) {
-    // The level wakes the board whether or not the PMU events were armed;
-    // they only tell the next boot when the wake press ended.
     return armLevelGpio();
   }
   if constexpr (kSource == PowerKeyWake::PmuEventPoll) {
