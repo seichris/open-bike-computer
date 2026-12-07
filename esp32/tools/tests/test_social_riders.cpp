@@ -156,6 +156,10 @@ int main() {
   // One combined friend-marker size: normal keeps the shipped 64x62 badge.
   assert(clampMarkerScale(-5)==100&&clampMarkerScale(0)==100&&clampMarkerScale(301)==300&&clampMarkerScale(250)==250);
   const auto normal=badgeGeometry(100);
+  assert(!badgesOverlap({200,330}, false, {180,382}, true, normal));
+  assert(!badgesOverlap({180,382}, true, {200,330}, false, normal));
+  assert(badgesOverlap({200,330}, true, {180,382}, false, normal));
+  assert(badgesOverlap({200,330}, false, {180,371}, false, normal));
   assert(normal.width==64&&normal.height==62&&normal.frame==44&&normal.frameX==10&&normal.portrait==40&&
          normal.inset==2&&normal.countX==38&&normal.labelY==44&&normal.initialsFont==14&&normal.countFont==14&&normal.labelFont==12);
   assert(badgeGeometry(50).width==64&&badgeGeometry(900).portrait==MAX_PORTRAIT_SIZE);

@@ -9387,7 +9387,13 @@ void Maps::updateSocialOverlay() {
     ordered[candidates++]={i,relative.valid?relative.meters:INFINITY,relative};
   }
   std::sort(ordered,ordered+candidates,[](const Candidate &a,const Candidate &b) {return a.meters==b.meters?a.slot<b.slot:a.meters<b.meters;});
-  social_riders::Position used[social_riders::CAPACITY];size_t usedSlots[social_riders::CAPACITY];size_t count=0;
+  struct DrawnBadge {
+    social_riders::Position center;
+    size_t slot;
+    bool hasLabel;
+  };
+  DrawnBadge used[social_riders::CAPACITY];
+  size_t count = 0;
   for(size_t at=0;at<candidates;++at) {
     const size_t i=ordered[at].slot;const auto *r=&(*snapshots)[i];
     double x=w/2,y=h/2;
@@ -9427,10 +9433,22 @@ void Maps::updateSocialOverlay() {
       }
       auto edge=social_riders::edge(dx,dy,w,h,round,badge.halfWidth(),badge.halfHeight());x=edge.x;y=edge.y;
     }
-    // Nearest-first order retains the closest rider when footprints overlap.
-    bool overlaps=false;for(size_t j=0;j<count;++j)if(std::abs(used[j].x-x)<badge.width&&std::abs(used[j].y-y)<badge.height){social_riders::addClusterMember(usedSlots[j]);overlaps=true;break;}
-    if(overlaps)continue;
-    usedSlots[count]=i;used[count++]={x,y};social_riders::draw(i,positionOverlay,x,y,*r,!fits,meters,now,scale);
+    const bool hasLabel = !fits || r->ageMs(now) >= social_riders::STALE_MS;
+    const social_riders::Position center{x, y};
+    // Nearest-first order retains the closest rider when visible badges overlap.
+    bool overlaps = false;
+    for (size_t j = 0; j < count; ++j) {
+      if (!social_riders::badgesOverlap(used[j].center, used[j].hasLabel,
+                                       center, hasLabel, badge))
+        continue;
+      social_riders::addClusterMember(used[j].slot);
+      overlaps = true;
+      break;
+    }
+    if (overlaps)
+      continue;
+    used[count++] = {center, i, hasLabel};
+    social_riders::draw(i, positionOverlay, x, y, *r, !fits, meters, now, scale);
   }
   if(!mapAvailable && count) social_riders::showFallbackOrientation(positionOverlay,courseUp);
   social_riders::endFrame();
