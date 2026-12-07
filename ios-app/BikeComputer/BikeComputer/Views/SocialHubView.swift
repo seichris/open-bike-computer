@@ -192,8 +192,12 @@ private struct SocialHubContent: View {
         .overlay { if busy { ProgressView() } }
         .task(id: store.session.generation) {
             guard store.session.state == .signedIn else { return }
-            do { try await store.refresh() }
-            catch { store.error = error.localizedDescription }
+            let generation = store.session.generation
+            do { try await store.refresh(reloadDirectory: false) }
+            catch {
+                guard generation == store.session.generation, !Task.isCancelled else { return }
+                store.error = error.localizedDescription
+            }
         }
         .modifier(SocialProfileSetupPresentation(store: store, enabled: offersProfileSetup))
         .refreshable { do { try await store.refresh() } catch { store.error = error.localizedDescription } }
