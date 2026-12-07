@@ -61,7 +61,7 @@ int main() {
   assert(streetWidthForClass(2, 1) == 1);
   assert(streetWidthForClass(12, 24) == 24);
   assert(MAP_DEFAULT_DETAIL_LEVEL == 2);
-  assert(MAP_DEFAULT_ROUTE_LINE_WIDTH == 4);
+  assert(MAP_DEFAULT_ROUTE_LINE_WIDTH == 15);
   assert(MAP_DEFAULT_ZOOM_LEVEL == 3);
   assert(MAP_NAVIGATION_DEFAULT_DETAIL_LEVEL == 0);
   assert(MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH == 15);

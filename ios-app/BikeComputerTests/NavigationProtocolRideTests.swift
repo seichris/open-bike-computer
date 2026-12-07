@@ -8306,7 +8306,7 @@ extension NavigationProtocolTests {
         assertEqual(freshManager.defaultDeviceScreen, .mapPlusNavigation, "fresh installs default to Map + Navigation")
         assertEqual(freshManager.detailLevel, 2, "fresh Map profiles default to high detail")
         assertEqual(freshManager.zoomLevel, 3, "fresh Map profiles default to zoom level 3")
-        assertEqual(freshManager.routeLineWidth, 10, "fresh Map profiles default to a 10 px route")
+        assertEqual(freshManager.routeLineWidth, 15, "fresh Map profiles default to a 15 px route")
         assertEqual(freshManager.streetLineWidth, 4, "fresh Map profiles default to 4 px streets")
         assert(freshManager.mapLabelsEnabled,
                "fresh Map profiles show street labels")
@@ -8322,8 +8322,8 @@ extension NavigationProtocolTests {
                     "fresh Map + Navigation profiles default to low detail")
         assertEqual(freshManager.mapPlusNavigationZoomLevel, 2,
                     "fresh Map + Navigation profiles default to zoom level 2")
-        assertEqual(freshManager.mapPlusNavigationRouteLineWidth, 10,
-                    "fresh Map + Navigation profiles default to a 10 px route")
+        assertEqual(freshManager.mapPlusNavigationRouteLineWidth, 15,
+                    "fresh Map + Navigation profiles default to a 15 px route")
         assertEqual(freshManager.mapPlusNavigationStreetLineWidth, 4,
                     "fresh Map + Navigation profiles default to 4 px streets")
         assertEqual(freshManager.mapPlusNavigationPositionMarkerScale, 2,
@@ -8430,8 +8430,8 @@ extension NavigationProtocolTests {
                     "older firmware receives major roads, local roads, and water without buildings")
         assertEqual(readInt32LE(freshDetailPacket!, offset: 5), 0,
                     "fresh Map + Navigation sends low detail")
-        assertEqual(readInt32LE(freshRoutePacket!, offset: 5), 10,
-                    "fresh Map + Navigation sends a 10 px route")
+        assertEqual(readInt32LE(freshRoutePacket!, offset: 5), 15,
+                    "fresh Map + Navigation sends a 15 px route")
         assertEqual(readInt32LE(freshStreetPacket!, offset: 5), 0,
                     "fresh Map + Navigation encodes its 4 px street width compatibly")
         assertEqual(readInt32LE(freshZoomPacket!, offset: 5), 2,
