@@ -565,14 +565,6 @@ static bool movesMapWithRider() {
       panel_video::useFollowCamera(), panel_video::useArrowWindows());
 }
 
-static bool usesGuidanceReleaseTiming() {
-#if defined(MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL) && MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL
-  return movesMapWithRider();
-#else
-  return panel_video::useFollowCamera();
-#endif
-}
-
 static inline bool isCurrentPositionVisible(const MapRenderSettings &settings) {
 #if FIRMWARE_DIAGNOSTICS
   if (!isMapGuidanceScreenActive() &&
@@ -5244,7 +5236,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
                                : context.measuredGpsWorld;
   context.guidanceScreenActive = guidanceScreenActive;
   context.followViewportShift = guidanceScreenActive && movesMapWithRider();
-  context.bakeGuidanceRoute = guidanceScreenActive && usesGuidanceReleaseTiming() &&
+  context.bakeGuidanceRoute = guidanceScreenActive && movesMapWithRider() &&
       isRouteOverlayVisible(mapRenderSettings) &&
       (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
       (context.style.visibilityMask & map_terrain::MASK) == 0 &&
@@ -5398,12 +5390,8 @@ Maps::navigationSignatureForScreen(bool guidanceScreenActive) const {
   hash = fnvMix64(hash, guidanceSession ? 1U : 0U);
   hash = fnvMix64(hash, guidanceScreenActive ? 1U : 0U);
   hash = fnvMix64(hash, static_cast<uint8_t>(rotationMode));
-  if (guidanceScreenActive) {
-    // Motion and route baking affect the mask and what the worker may publish.
+  if (guidanceScreenActive)
     hash = fnvMix64(hash, movesMapWithRider());
-    if (guidanceSession)
-      hash = fnvMix64(hash, usesGuidanceReleaseTiming());
-  }
   return hash;
 }
 
@@ -5688,19 +5676,15 @@ Maps::makeRequestProjection(const RenderRequest &request) const {
                         ? map_projection::birdsEyeAnchorY(
                               request.viewportHeight)
                         : gui_layout::mapAnchorY(request.viewportHeight));
-  config.mode = request.birdsEye ? map_projection::Mode::BirdsEye
-                                 : map_projection::Mode::Flat;
   const uint8_t perspective = request.context.birdsEyePerspective;
-  if (request.birdsEye &&
-      perspective == static_cast<uint8_t>(map_projection::BirdsEyePerspective::Horizontal)) {
-    config.mode = map_projection::Mode::Horizontal;
+  config.mode = map_projection::modeForScreen(
+      request.birdsEye,
+      board::display::navigationMapMotion && request.context.guidanceScreenActive,
+      perspective);
+  if (config.mode == map_projection::Mode::Horizontal) {
     config.horizontalHorizonY =
         request.overscanPixels + request.viewportHeight * .16;
   } else {
-#if defined(MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL) && MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL
-    if (request.birdsEye && request.context.guidanceScreenActive)
-      config.mode = map_projection::Mode::Parallel;
-#endif
     config.topEdgeScale = map_projection::birdsEyeTopEdgeScale(
         map_projection::birdsEyePerspectiveForValue(perspective));
   }
@@ -7133,7 +7117,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   }
   std::swap(bufMapScreen, bufMapTemp);
   std::swap(bufMapScreenSize, bufMapTempSize);
-  if (isMapGuidanceScreenActive() && usesGuidanceReleaseTiming() &&
+  if (isMapGuidanceScreenActive() && movesMapWithRider() &&
       result.mapFound && result.followPosition &&
       !result.cameraTurn && (result.detail == RenderDetail::Full ||
                             result.detail == RenderDetail::UpgradeStreetPreview)) {
@@ -7271,7 +7255,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 void Maps::beginForwardHandoff(const RenderResult &next, uint32_t nowMs) {
   forwardHandoff_ = {};
   const auto &old = visibleRenderResult;
-  if (!usesGuidanceReleaseTiming() || !movesMapWithRider() ||
+  if (!movesMapWithRider() ||
       !isMapGuidanceScreenActive() || rotationMode != ROT_COURSE_UP ||
       !hasVisibleProjection || !hasPresentedPose || !presentedPose.headingValid ||
       presentedPose.predictionExhausted || !publishedMapFound || !next.mapFound ||
@@ -7347,7 +7331,7 @@ void Maps::updatePresentedFrameTransform() {
             visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight,
             {double(nominalX), double(nominalY)},
             MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
-        if (forwardHandoff_.offset != 0 && usesGuidanceReleaseTiming() &&
+        if (forwardHandoff_.offset != 0 &&
             rotationMode == ROT_COURSE_UP && routeOverlay.hasRoute()) {
           const int remaining =
               forwardHandoff_.remaining(static_cast<int>(stableViewportShift.y));
@@ -7615,7 +7599,7 @@ void Maps::renderLiveForeground() {
   };
   const RouteSnapshot route = routeOverlay.snapshot();
   if (visibleRenderResult.bakedRoute) {
-    if (isMapGuidanceScreenActive() && usesGuidanceReleaseTiming() &&
+    if (isMapGuidanceScreenActive() && movesMapWithRider() &&
         route.hasRoute() &&
         route.revision == visibleRenderResult.version.routeRevision &&
         visibleRenderResult.bakedRoute->width ==

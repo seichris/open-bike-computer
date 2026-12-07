@@ -60,6 +60,18 @@ constexpr uint8_t perspectiveForScreen(bool terrainHeight,
                        : savedPerspective;
 }
 
+constexpr Mode modeForScreen(bool birdsEye, bool fixedAngleGuidance,
+                             uint8_t perspective) {
+  if (!birdsEye)
+    return Mode::Flat;
+  if (perspective == static_cast<uint8_t>(BirdsEyePerspective::Horizontal))
+    return Mode::Horizontal;
+  if (fixedAngleGuidance &&
+      birdsEyePerspectiveForValue(perspective) == BirdsEyePerspective::Standard)
+    return Mode::Parallel;
+  return Mode::BirdsEye;
+}
+
 inline double birdsEyeTopEdgeScale(BirdsEyePerspective perspective) {
   switch (perspective) {
   case BirdsEyePerspective::Gentle:

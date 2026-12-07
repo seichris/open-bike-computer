@@ -57,6 +57,20 @@ void assertFlatParity() {
   }
 }
 
+void assertProjectionModeForScreen() {
+  using map_projection::BirdsEyePerspective;
+  using map_projection::Mode;
+  using map_projection::modeForScreen;
+  constexpr auto standard = static_cast<uint8_t>(BirdsEyePerspective::Standard);
+  constexpr auto strong = static_cast<uint8_t>(BirdsEyePerspective::Strong);
+  constexpr auto horizontal = static_cast<uint8_t>(BirdsEyePerspective::Horizontal);
+  assert(modeForScreen(true, true, standard) == Mode::Parallel);
+  assert(modeForScreen(true, false, standard) == Mode::BirdsEye);
+  assert(modeForScreen(true, true, strong) == Mode::BirdsEye);
+  assert(modeForScreen(true, true, horizontal) == Mode::Horizontal);
+  assert(modeForScreen(false, true, horizontal) == Mode::Flat);
+}
+
 void assertParallelTranslation() {
   const auto base = makeProjection(map_projection::Mode::Parallel, 562, 562,
                                    1, 0.73);
@@ -465,6 +479,7 @@ void assertHorizontalSceneLimit() {
 
 int main() {
   assertFlatParity();
+  assertProjectionModeForScreen();
   assertParallelTranslation();
   assertPerspectiveBehavior();
   assertPhysicalHeightProjection();
