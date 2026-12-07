@@ -59,6 +59,9 @@ final class SocialPhotoStore<Image> {
         self.onPhotosChanged = onPhotosChanged
     }
 
+    // Swift 6.3 crashes while optimizing the synthesized generic deinitializer (swiftlang/swift#88173).
+    nonisolated deinit {}
+
     func loadPhotos(_ profiles: [SocialProfile]) async {
         guard isMediaEnabled(), !Task.isCancelled else { return }
         let generation = currentGeneration()
