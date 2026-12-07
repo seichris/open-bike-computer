@@ -23,22 +23,35 @@ unsigned bicino_host_psram_pool_allocations = 0;
 static unsigned flushes = 0;
 
 static void verifyBadgeRecreationAndHalo(lv_display_t *display) {
-  auto *parent = lv_obj_create(lv_screen_active());
-  lv_obj_remove_style_all(parent);
-  lv_obj_set_size(parent, lv_pct(100), lv_pct(100));
+  const auto createOverlay = [] {
+    auto *overlay = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(overlay);
+    lv_obj_set_size(overlay, lv_pct(100), lv_pct(100));
+    return overlay;
+  };
   social_riders::Rider rider{};
   rider.present = true;
-  auto drawCluster = [parent, &rider] {
+  const auto drawCluster = [&rider](lv_obj_t *overlay) {
     social_riders::beginFrame();
-    social_riders::draw(0, parent, 100, 100, rider, true, 200, 0);
+    social_riders::draw(0, overlay, 100, 100, rider, true, 200, 0);
     social_riders::addClusterMember(0);
+    social_riders::showFallbackOrientation(overlay, true);
     social_riders::endFrame();
-    return lv_obj_get_child(parent, 0);
+    auto *orientation = lv_obj_get_child(overlay, 1);
+    assert(orientation);
+    assert(std::strcmp(lv_label_get_text(orientation), "Friends: course up") == 0);
+    return lv_obj_get_child(overlay, 0);
   };
-  auto *badge = drawCluster();
+  auto *parent = createOverlay();
+  auto *badge = drawCluster(parent);
   assert(std::strcmp(lv_label_get_text(lv_obj_get_child(badge, 1)), "+1") == 0);
-  lv_obj_clean(parent);
-  badge = drawCluster();
+  lv_refr_now(display);
+  // Match map sprite teardown, including the refresh gap with no overlay.
+  lv_obj_delete(parent);
+  social_riders::hideView();
+  lv_refr_now(display);
+  parent = createOverlay();
+  badge = drawCluster(parent);
   const bool restored =
       std::strcmp(lv_label_get_text(lv_obj_get_child(badge, 1)), "+1") == 0;
 
