@@ -92,6 +92,111 @@ A sleek, Garmin-mounted bike computer. Get yours at [Bicino.com](https://bicino.
   </tr>
 </table>
 
+See more pictures and videos from our community in [our gallery](https://bicino.com/gallery).
+
+<details>
+<summary>See more bike computer screenshots</summary>
+
+## Global 3D maps and navigation
+
+<table width="100%">
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/new-york-central-park-south-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/new-york-central-park-south-zoom-2.webp" width="190" alt="Bicino 3D map of Central Park South, New York"></a>
+      <br>
+      <sub><b>New York</b><br>Central Park South</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/singapore-marina-bay-sands-zoom-3.webp"><img src="docs/images/bicino-demos/landmarks/singapore-marina-bay-sands-zoom-3.webp" width="190" alt="Bicino 3D map of Marina Bay Sands, Singapore"></a>
+      <br>
+      <sub><b>Singapore</b><br>Marina Bay Sands</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/chicago-marina-city-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/chicago-marina-city-zoom-2.webp" width="190" alt="Bicino 3D map of Marina City, Chicago"></a>
+      <br>
+      <sub><b>Chicago</b><br>Marina City</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/barcelona-sagrada-familia-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/barcelona-sagrada-familia-zoom-2.webp" width="190" alt="Bicino 3D map of Sagrada Família, Barcelona"></a>
+      <br>
+      <sub><b>Barcelona</b><br>Sagrada Família</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/rome-colosseum-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/rome-colosseum-zoom-2.webp" width="190" alt="Bicino 3D map of Colosseum, Rome"></a>
+      <br>
+      <sub><b>Rome</b><br>Colosseum</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/shanghai-lujiazui-zoom-3.webp"><img src="docs/images/bicino-demos/landmarks/shanghai-lujiazui-zoom-3.webp" width="190" alt="Bicino 3D map of Lujiazui, Shanghai"></a>
+      <br>
+      <sub><b>Shanghai</b><br>Lujiazui</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/tokyo-shibuya-scramble-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/tokyo-shibuya-scramble-zoom-2.webp" width="190" alt="Bicino 3D map of Shubuya Crossing, Tokyo"></a>
+      <br>
+      <sub><b>Tokyo</b><br>Shubuya Crossing</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/london-borough-market-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/london-borough-market-zoom-2.webp" width="190" alt="Bicino 3D map of Borough Market, London"></a>
+      <br>
+      <sub><b>London</b><br>Borough Market</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/singapore-navigation.webp"><img src="docs/images/bicino-demos/ride-screens/singapore-navigation.webp" width="190" alt="Bicino following a route on Orchard Road, Singapore"></a>
+      <br>
+      <sub><b>Singapore Navigation</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/dubai-navigation.webp"><img src="docs/images/bicino-demos/ride-screens/dubai-navigation.webp" width="190" alt="Bicino showing a right turn near Burj Khalifa, Dubai"></a>
+      <br>
+      <sub><b>Dubai Navigation</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/shanghai-navigation.webp"><img src="docs/images/bicino-demos/ride-screens/shanghai-navigation.webp" width="190" alt="Bicino following the Bund waterfront in Shanghai"></a>
+      <br>
+      <sub><b>Shanghai Navigation</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/3d-terrain.webp"><img src="docs/images/bicino-demos/ride-screens/3d-terrain.webp" width="190" alt="Bicino 3D terrain map showing the Alpe d’Huez climb"></a>
+      <br>
+      <sub><b>3D Terrain</b></sub>
+    </td>
+  </tr>
+</table>
+
+## Apple Workout and bike sensor data
+
+<table width="100%">
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/workout-stats.webp"><img src="docs/images/bicino-demos/ride-screens/workout-stats.webp" width="190" alt="Bicino showing heart rate, heart rate zone, ride distance and workout time"></a>
+      <br>
+      <sub><b>Live Workout Stats</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/power-and-cadence.webp"><img src="docs/images/bicino-demos/ride-screens/power-and-cadence.webp" width="190" alt="Bicino showing power in watts and cadence in revolutions per minute"></a>
+      <br>
+      <sub><b>Watt &amp; Cadence Sensors</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/speed.webp"><img src="docs/images/bicino-demos/ride-screens/speed.webp" width="190" alt="Bicino showing current and average cycling speed"></a>
+      <br>
+      <sub><b>Speed</b></sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/ride-screens/elevation.webp"><img src="docs/images/bicino-demos/ride-screens/elevation.webp" width="190" alt="Bicino showing route elevation, grade, total ascent and the climb ahead"></a>
+      <br>
+      <sub><b>Elevation Data</b></sub>
+    </td>
+  </tr>
+</table>
+
+</details>
+
 ## Get started
 
 1. **Buy your bike computer including Garmin mount at [bicino.com](https://bicino.com)** or get a generic [Waveshare 1.75"](https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm?sku=31262), or a [Waveshare 2.06"](https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm).
@@ -130,3 +235,16 @@ Contributors retain copyright and contribute under the
 [Contributor License Agreement](CLA.md). The agreement keeps contributions
 available under the applicable public license while allowing the repository
 owner to offer separately licensed official builds, including App Store builds.
+
+<table>
+  <tr>
+    <td valign="top">Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</td>
+    <td valign="top">
+      <details>
+        <summary>Copernicus DEM terrain attribution</summary>
+        <p>Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
+        <p>The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.</p>
+      </details>
+    </td>
+  </tr>
+</table>
