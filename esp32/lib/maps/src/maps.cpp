@@ -565,6 +565,14 @@ static bool movesMapWithRider() {
       panel_video::useFollowCamera(), panel_video::useArrowWindows());
 }
 
+static bool usesGuidanceReleaseTiming() {
+#if defined(MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL) && MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL
+  return movesMapWithRider();
+#else
+  return panel_video::useFollowCamera();
+#endif
+}
+
 static inline bool isCurrentPositionVisible(const MapRenderSettings &settings) {
 #if FIRMWARE_DIAGNOSTICS
   if (!isMapGuidanceScreenActive() &&
@@ -5236,7 +5244,7 @@ Maps::RenderContext Maps::captureRenderContextForScreen(
                                : context.measuredGpsWorld;
   context.guidanceScreenActive = guidanceScreenActive;
   context.followViewportShift = guidanceScreenActive && movesMapWithRider();
-  context.bakeGuidanceRoute = guidanceScreenActive && panel_video::useFollowCamera() &&
+  context.bakeGuidanceRoute = guidanceScreenActive && usesGuidanceReleaseTiming() &&
       isRouteOverlayVisible(mapRenderSettings) &&
       (!RouteReferenceTrack::ENABLED || !routeReferenceTrack.hasTrack()) &&
       (context.style.visibilityMask & map_terrain::MASK) == 0 &&
@@ -5391,11 +5399,10 @@ Maps::navigationSignatureForScreen(bool guidanceScreenActive) const {
   hash = fnvMix64(hash, guidanceScreenActive ? 1U : 0U);
   hash = fnvMix64(hash, static_cast<uint8_t>(rotationMode));
   if (guidanceScreenActive) {
-    // Mode changes affect the mask gutter. Capture also changes what the
-    // worker may bake, even if the staged rider is still at the anchor.
+    // Motion and route baking affect the mask and what the worker may publish.
     hash = fnvMix64(hash, movesMapWithRider());
     if (guidanceSession)
-      hash = fnvMix64(hash, panel_video::useFollowCamera());
+      hash = fnvMix64(hash, usesGuidanceReleaseTiming());
   }
   return hash;
 }
@@ -7122,7 +7129,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   }
   std::swap(bufMapScreen, bufMapTemp);
   std::swap(bufMapScreenSize, bufMapTempSize);
-  if (panel_video::useFollowCamera() && result.mapFound && result.followPosition &&
+  if (isMapGuidanceScreenActive() && usesGuidanceReleaseTiming() &&
+      result.mapFound && result.followPosition &&
       !result.cameraTurn && (result.detail == RenderDetail::Full ||
                             result.detail == RenderDetail::UpgradeStreetPreview)) {
     rigidFollowReference_ = RigidFollowReference{
@@ -7259,7 +7267,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
 void Maps::beginForwardHandoff(const RenderResult &next, uint32_t nowMs) {
   forwardHandoff_ = {};
   const auto &old = visibleRenderResult;
-  if (!panel_video::useFollowCamera() || !movesMapWithRider() ||
+  if (!usesGuidanceReleaseTiming() || !movesMapWithRider() ||
       !isMapGuidanceScreenActive() || rotationMode != ROT_COURSE_UP ||
       !hasVisibleProjection || !hasPresentedPose || !presentedPose.headingValid ||
       presentedPose.predictionExhausted || !publishedMapFound || !next.mapFound ||
@@ -7330,7 +7338,7 @@ void Maps::updatePresentedFrameTransform() {
             visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight,
             {double(nominalX), double(nominalY)},
             MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
-        if (forwardHandoff_.offset != 0 && panel_video::useFollowCamera() &&
+        if (forwardHandoff_.offset != 0 && usesGuidanceReleaseTiming() &&
             rotationMode == ROT_COURSE_UP && routeOverlay.hasRoute()) {
           const int remaining =
               forwardHandoff_.remaining(static_cast<int>(stableViewportShift.y));
@@ -7598,7 +7606,8 @@ void Maps::renderLiveForeground() {
   };
   const RouteSnapshot route = routeOverlay.snapshot();
   if (visibleRenderResult.bakedRoute) {
-    if (panel_video::useFollowCamera() && route.hasRoute() &&
+    if (isMapGuidanceScreenActive() && usesGuidanceReleaseTiming() &&
+        route.hasRoute() &&
         route.revision == visibleRenderResult.version.routeRevision &&
         visibleRenderResult.bakedRoute->width ==
             currentMapStyleSettings().routeLineWidth &&
