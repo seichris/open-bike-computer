@@ -5838,10 +5838,7 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       request.context.bakeGuidanceRoute && MAP_RENDER_ROUND_VIEWPORT &&
       !recoveringExit && request.birdsEye &&
       (request.context.style.visibilityMask & map_terrain::MASK) == 0 &&
-      followPosition && hasPresentedPose && !presentedPose.predictionExhausted &&
-      headingResolver.source() == map_presentation::HeadingResolver::Source::Measured &&
-      map_camera::predictionFreshness(speedMetersPerSecond,
-                                      presentedPose.observationAgeMs) > 0 &&
+      followPosition && hasPresentedPose &&
       publishedMapFound && hasVisibleProjection && visibleRenderResult.drawMs != 0 &&
       (visibleRenderResult.detail == RenderDetail::Full ||
        visibleRenderResult.detail == RenderDetail::UpgradeStreetPreview) &&
@@ -5963,25 +5960,8 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
        !renderResultStillCurrent(visibleRenderResult))) {
     request.detail = RenderDetail::TryStreetPreview;
   }
-  if (warmRigidFollow && request.detail == RenderDetail::Full && !request.cameraTurn) {
-    const auto target = map_camera::rigidFollowTarget(
-        visibleRenderResult.center, visibleRenderResult.rotationRad,
-        request.center, request.rotationRad,
-        map_transform::worldToScreenScale(request.zoom),
-        speedMetersPerSecond * pixelsPerMeter, warmFollowLatencyMs);
-    if (target.compact) {
-      // Keep the full projection and block bounds. Only paint the covered
-      // center plus 48 px for short-range motion between fresh rasters.
-      const uint16_t gutter = map_presentation::minimumRoundViewportOverscan(
-          request.viewportWidth, request.viewportHeight,
-          MAP_RENDER_SAFETY_PIXELS, 48);
-      if (request.overscanPixels > gutter) {
-        request.followRasterInset = request.overscanPixels - gutter;
-        request.center = target.center;
-        request.rotationRad = target.bearing;
-      }
-    }
-  }
+  if (warmRigidFollow && request.detail == RenderDetail::Full && !request.cameraTurn)
+    request.rigidFollowPixelsPerSecond = speedMetersPerSecond * pixelsPerMeter;
   return true;
 }
 
@@ -6123,6 +6103,7 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
           gMapRenderLatestSequence.load(std::memory_order_acquire) &&
       latestRenderRequest.version.sequence > lastTakenRenderSequence &&
       renderJobs.beginLatest();
+  std::optional<RigidFollowReference> followReference;
   if (available) {
     request = latestRenderRequest;
     available = request.version == renderJobs.active();
@@ -6131,6 +6112,10 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
           gMapRenderCancellationGeneration.load(std::memory_order_acquire);
       lastTakenRenderSequence = request.version.sequence;
       activeCameraTurn_ = request.cameraTurn;
+      if (request.rigidFollowPixelsPerSecond > 0.0 && rigidFollowReference_ &&
+          map_render_job::Version::sameFrame(rigidFollowReference_->version, request.version) &&
+          rigidFollowReference_->projectionSignature == request.projectionSignature)
+        followReference = rigidFollowReference_;
 #if FIRMWARE_DIAGNOSTICS
       renderer_diagnostics::noteJobForWindow(
           request.version.diagnosticsWindowId,
@@ -6146,6 +6131,41 @@ bool Maps::takeWorkerRequest(RenderRequest &request) {
     }
   }
   xSemaphoreGive(renderStateMutex);
+  if (followReference) {
+    const auto rawCenter = request.center;
+    const double rawBearing = request.rotationRad;
+    const auto target = map_camera::rigidFollowTarget(
+        followReference->center, followReference->bearing, rawCenter, rawBearing,
+        map_transform::worldToScreenScale(request.zoom),
+        request.rigidFollowPixelsPerSecond, followReference->drawMs + 150U);
+    request.center = target.center;
+    request.rotationRad = target.bearing;
+    if (target.compact) {
+      // Keep the full projection and block bounds when painting the crop.
+      const uint16_t gutter = map_presentation::minimumRoundViewportOverscan(
+          request.viewportWidth, request.viewportHeight,
+          MAP_RENDER_SAFETY_PIXELS, 48);
+      if (request.overscanPixels > gutter)
+        request.followRasterInset = request.overscanPixels - gutter;
+    }
+#if DEVICE_REMOTE_DEBUG
+    const auto step = [&](map_transform::WorldPoint center) {
+      return std::lround(10.0 * map_transform::worldToScreenScale(request.zoom) *
+          std::hypot(center.x - followReference->center.x,
+                     center.y - followReference->center.y));
+    };
+    const auto angle = [&](double bearing) {
+      return std::lround(10.0 * map_presentation::signedHeadingDelta(
+          followReference->bearing * 180.0 / map_presentation::kPi,
+          bearing * 180.0 / map_presentation::kPi));
+    };
+    Serial.printf("RIGIDJOB frame=%lu base=%lu t=%lu rawPx10=%ld stepPx10=%ld rawDeg10=%ld stepDeg10=%ld inset=%u\n",
+                  (unsigned long)request.version.sequence,
+                  (unsigned long)followReference->version.sequence, (unsigned long)millis(),
+                  step(rawCenter), step(request.center), angle(rawBearing),
+                  angle(request.rotationRad), (unsigned)request.followRasterInset);
+#endif
+  }
   return available;
 }
 
@@ -7102,6 +7122,15 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   }
   std::swap(bufMapScreen, bufMapTemp);
   std::swap(bufMapScreenSize, bufMapTempSize);
+  if (panel_video::useFollowCamera() && result.mapFound && result.followPosition &&
+      !result.cameraTurn && (result.detail == RenderDetail::Full ||
+                            result.detail == RenderDetail::UpgradeStreetPreview)) {
+    rigidFollowReference_ = RigidFollowReference{
+        result.version, result.projectionSignature, result.drawMs,
+        result.center, result.rotationRad};
+  } else {
+    rigidFollowReference_.reset();
+  }
   const map_render_job::Diagnostics jobDiagnostics = renderJobs.diagnostics();
   xSemaphoreGive(renderStateMutex);
 

@@ -58,20 +58,26 @@ inline RigidFollowTarget rigidFollowTarget(map_transform::WorldPoint previous,
   if (!std::isfinite(step) || pixelsPerWorldUnit <= 0.0 ||
       !std::isfinite(pixelsPerSecond) || pixelsPerSecond < 1.0 ||
       pixelsPerSecond > 11.0 || recentDrawMs > 2200 ||
-      std::abs(bearingStep) > 12.0 || step > 24.0)
+      std::abs(bearingStep) > 12.0)
     return target;
 
   const double budget = std::clamp(
       pixelsPerSecond * (recentDrawMs + 200U) / 1000.0, 4.0, 11.0);
+  // Keep the cap on a catch-up frame if the full apron can still cover the
+  // expected pose. Only a larger correction needs the unrestricted path.
+  if (step > budget + 32.0)
+    return target;
   if (step > budget)
     target.center = {previous.x + dx * budget / step,
                      previous.y + dy * budget / step};
   // Apply a small change in two rendered bearings without transforming any
   // cached pixels. The turn/exit planner continues to own confirmed turns.
-  if (std::abs(bearingStep) > 4.0)
+  constexpr double kMinorBearingStep = 3.5;
+  if (std::abs(bearingStep) > kMinorBearingStep)
     target.bearing = previousBearing +
-        std::clamp(bearingStep, -4.0, 4.0) * map_presentation::kPi / 180.0;
-  target.compact = true;
+        std::clamp(bearingStep, -kMinorBearingStep, kMinorBearingStep) *
+            map_presentation::kPi / 180.0;
+  target.compact = step <= budget + 14.0;
   return target;
 }
 

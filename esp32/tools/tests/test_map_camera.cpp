@@ -525,7 +525,16 @@ int main() {
   constexpr double degree = map_presentation::kPi / 180.0;
   const auto rigid = rigidFollowTarget({0, 0}, 0, {15, 0}, 7 * degree, 1, 5.5, 1450);
   assert(rigid.compact && near(rigid.center, {9.075, 0}));
-  assert(std::abs(rigid.bearing - 4 * degree) < 1e-8);
+  assert(std::abs(rigid.bearing - 3.5 * degree) < 1e-8);
+  const auto catchUp = rigidFollowTarget({0, 0}, 0, {29, 0}, 7 * degree, 1, 5.5, 1450);
+  assert(!catchUp.compact && near(catchUp.center, rigid.center));
+  assert(catchUp.bearing == rigid.bearing);
+  const auto next = rigidFollowTarget(catchUp.center, catchUp.bearing,
+                                     {29, 0}, 7 * degree, 1, 5.5, 1450);
+  assert(near(next.center, {18.15, 0}));
+  assert(std::abs(next.bearing - 7 * degree) < 1e-8);
+  const auto relocation = rigidFollowTarget({0, 0}, 0, {48, 0}, 0, 1, 5.5, 1450);
+  assert(!relocation.compact && near(relocation.center, {48, 0}));
   const auto largeTurn =
       rigidFollowTarget({0, 0}, 0, {15, 0}, 40 * degree, 1, 5.5, 1450);
   assert(!largeTurn.compact && near(largeTurn.center, {15, 0}));
