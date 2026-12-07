@@ -3356,13 +3356,15 @@ extension NavigationProtocolTests {
                 !savedMapsSectionSource.contains(".sheet("),
             "share-map presentation is item-driven from the stable Settings root"
         )
-        assert(
-            source.contains("Spacer()\n                    .contentShape(Rectangle())\n                    .onTapGesture {\n                        focusedPackFilename = nil\n                    }"),
-            "tapping outside the saved-map name clears focus without covering form controls"
-        )
         let normalizedSource = source.split(separator: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .joined(separator: "\n")
+        assert(
+            normalizedSource.contains(
+                "Spacer()\n.contentShape(Rectangle())\n.onTapGesture { focusedPackFilename = nil }"
+            ),
+            "tapping outside the saved-map name clears focus without covering form controls"
+        )
         assert(
             normalizedSource.contains(
                 "manager.beginMapAreaSelection()\n}\nif manager.isMapAreaSelectionActive {\ndismiss()"
@@ -3972,85 +3974,29 @@ extension NavigationProtocolTests {
         let deviceSection = String(source[deviceSectionStart..<overlaySectionStart])
         let overlaySection = String(source[overlaySectionStart..<mapStyleStart])
 
+        let compactDeviceSection = deviceSection.filter { !$0.isWhitespace }
         assert(
-            deviceSection.contains("HStack(spacing: 4)") &&
-                deviceSection.contains("Image(systemName: \"gearshape\")") &&
-                deviceSection.contains(
-                    "width: 44,\n" +
-                        "                                    height: 44,\n" +
-                        "                                    alignment: .leading"
-                ) &&
-                deviceSection.contains(".contentShape(Rectangle())") &&
-                deviceSection.contains(".buttonStyle(.borderless)") &&
-                deviceSection.contains(".labelsHidden()"),
-            "map-screen rows keep a close-leading accessible gear and trailing toggle"
+            compactDeviceSection.contains(
+                "HStack(spacing:4){Text(screen.title)mapStyleLink(for:screen)Spacer()screenToggle(screen)}"
+            ),
+            "list rows place the map gear beside the name and the switch at the trailing edge"
         )
-        guard let rowText = deviceSection.range(
-            of: "Text(screen.title)"
-        ),
-        let gearCondition = deviceSection.range(
-            of: "if let styleScreen = mapStyleScreen(for: screen)",
-            range: rowText.upperBound..<deviceSection.endIndex
-        ),
-        let gearDestination = deviceSection.range(
-            of: "MapStyleSettingsView(",
-            range: gearCondition.upperBound..<deviceSection.endIndex
-        ),
-        let destinationBinding = deviceSection.range(
-            of: "screen: styleScreen",
-            range: gearDestination.upperBound..<deviceSection.endIndex
-        ),
-        let gearImage = deviceSection.range(
-            of: "Image(systemName: \"gearshape\")",
-            range: destinationBinding.upperBound..<deviceSection.endIndex
-        ),
-        let trailingSpacer = deviceSection.range(
-            of: "Spacer()",
-            range: gearImage.upperBound..<deviceSection.endIndex
-        ),
-        let screenToggle = deviceSection.range(
-            of: "Toggle(",
-            range: trailingSpacer.upperBound..<deviceSection.endIndex
-        ),
-        let screenGetter = deviceSection.range(
-            of: "bleManager.isDeviceScreenEnabled(screen)",
-            range: screenToggle.upperBound..<deviceSection.endIndex
-        ),
-        let screenSetter = deviceSection.range(
-            of: "bleManager.setDeviceScreen(",
-            range: screenGetter.upperBound..<deviceSection.endIndex
-        ),
-        let setterScreen = deviceSection.range(
-            of: "screen,",
-            range: screenSetter.upperBound..<deviceSection.endIndex
-        ),
-        let setterValue = deviceSection.range(
-            of: "enabled: $0",
-            range: setterScreen.upperBound..<deviceSection.endIndex
-        ),
-        let lastScreenGuard = deviceSection.range(
-            of: ".disabled(bleManager.isOnlyEnabledDeviceScreen(screen))",
-            range: setterValue.upperBound..<deviceSection.endIndex
-        ) else {
-            assert(
-                false,
-                "each row should keep its routed gear, screen-specific toggle, and last-screen guard"
-            )
-            return
-        }
         assert(
-            rowText.lowerBound < gearCondition.lowerBound &&
-                gearCondition.lowerBound < gearDestination.lowerBound &&
-                gearDestination.lowerBound < destinationBinding.lowerBound &&
-                destinationBinding.lowerBound < gearImage.lowerBound &&
-                gearImage.lowerBound < trailingSpacer.lowerBound &&
-                trailingSpacer.lowerBound < screenToggle.lowerBound &&
-                screenToggle.lowerBound < screenGetter.lowerBound &&
-                screenGetter.lowerBound < screenSetter.lowerBound &&
-                screenSetter.lowerBound < setterScreen.lowerBound &&
-                setterScreen.lowerBound < setterValue.lowerBound &&
-                setterValue.lowerBound < lastScreenGuard.lowerBound,
-            "each map gear sits beside its label before the trailing screen toggle"
+            compactDeviceSection.contains(
+                "ifletstyleScreen=mapStyleScreen(for:screen){NavigationLink{MapStyleSettingsView(screen:styleScreen,"
+            ) &&
+                compactDeviceSection.contains(
+                    "Image(systemName:\"gearshape\").frame(width:44,height:44,alignment:.leading).contentShape(Rectangle())"
+                ) &&
+                compactDeviceSection.contains(".buttonStyle(.borderless).accessibilityLabel(mapStyleAccessibilityLabel(for:screen))"),
+            "map gears open the matching style and provide a labeled 44-point control"
+        )
+        assert(
+            compactDeviceSection.contains(
+                "Toggle(screen.title,isOn:Binding(get:{bleManager.isDeviceScreenEnabled(screen)},set:{bleManager.setDeviceScreen(screen,enabled:$0)})).labelsHidden()"
+            ) &&
+                compactDeviceSection.contains(".disabled(bleManager.isOnlyEnabledDeviceScreen(screen))"),
+            "the switch updates its own screen and keeps the last enabled screen visible"
         )
         assert(
             deviceSection.contains("case .map:\n            return .map") &&
@@ -11122,7 +11068,7 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.detailedRideDiagnosticsCapabilityMask, 1 << 21, "CAP2 bit 21 advertises detailed ride diagnostics")
         assertEqual(DeviceBLEProtocol.rideDeliveryAcknowledgementCapabilityMask, 1 << 22, "CAP2 bit 22 advertises reliable ride delivery")
         assertEqual(DeviceBLEProtocol.screenConfigurationCapabilityMask, 1 << 26, "CAP2 bit 26 advertises configurable screen instances")
-        assertEqual(DeviceBLEProtocol.worldRadioCapabilityMask, 1 << 27, "CAP2 bit 27 advertises World Radio without colliding with renderer or Watch capabilities")
+        assertEqual(DeviceBLEProtocol.worldRadioCapabilityMask, 1 << 27, "CAP2 bit 27 stays reserved for World Radio firmware without colliding with renderer or Watch capabilities")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
@@ -11262,11 +11208,16 @@ extension NavigationProtocolTests {
         assertEqual(DeviceScreen.elevation.title, "Elevation", "Elevation has a user-facing label")
         assertEqual(DeviceScreen.mapPlusNavigation.title, "Map + Navigation", "combined map/navigation screen keeps user-facing label")
         assertEqual(DeviceScreen.batteryStatus.title, "Battery Status", "battery screen has a user-facing label")
-        assertEqual(DeviceScreen.worldRadio.title, "World Radio", "World Radio has a user-facing label")
         assertEqual(DeviceScreen.displayOrder,
-                    [.mapPlusNavigation, .rideStats, .elevation, .map, .navigation, .worldRadio, .batteryStatus],
-                    "Elevation follows Ride Stats and World Radio precedes Battery Status, matching the firmware cycle")
-        assertEqual(DeviceScreen.allScreensMask, 0x7F, "all supported device screens use the low seven mask bits")
+                    [.mapPlusNavigation, .rideStats, .elevation, .map, .navigation, .batteryStatus],
+                    "Elevation follows Ride Stats and the app no longer lists World Radio")
+        assertEqual(DeviceScreen.allScreensMask, 0x7F, "all wire screen values use the low seven mask bits")
+        assertEqual(DeviceScreen.appScreensMask, 0x5F, "the app offers every wire screen except World Radio")
+        assertEqual(DeviceScreen.normalizedMask(0x7F), 0x5F, "a stored World Radio bit is dropped and other screens kept")
+        assertEqual(DeviceScreen.normalizedMask(DeviceScreen.worldRadio.bit), 0x5F,
+                    "a radio-only stored mask leaves every app screen enabled")
+        assertEqual(DeviceScreen.fallbackDefault(for: DeviceScreen.worldRadio.rawValue, mask: 0x7F),
+                    .mapPlusNavigation, "a stored World Radio default falls back to a remaining screen")
         assertEqual(DeviceScreen.defaultScreensMask, 0x1F, "World Radio and Elevation are off by default")
         assertEqual(DeviceScreen.legacyScreensMask, 0x0F, "legacy firmware receives only the original four screen bits")
         assertEqual(DisconnectedSleepTimeout.oneMinute.settingValue, 60, "one-minute sleep timeout sends seconds")
@@ -11278,8 +11229,10 @@ extension NavigationProtocolTests {
     }
 
     static func testDeviceScreenValidation() {
-        assertEqual(DeviceScreen.normalizedMask(0), DeviceScreen.allScreensMask, "zero screen mask falls back to all screens")
-        assertEqual(DeviceScreen.normalizedMask(0xFF), DeviceScreen.allScreensMask, "unknown screen mask bits are ignored")
+        assertEqual(DeviceScreen.normalizedMask(0), DeviceScreen.appScreensMask,
+                    "zero screen mask falls back to all app screens")
+        assertEqual(DeviceScreen.normalizedMask(0xFF), DeviceScreen.appScreensMask,
+                    "unknown and retired screen mask bits are ignored")
         assertEqual(DeviceScreen.normalizedMask(DeviceScreen.batteryStatus.bit,
                                                 supportedMask: DeviceScreen.legacyScreensMask),
                     DeviceScreen.legacyScreensMask,

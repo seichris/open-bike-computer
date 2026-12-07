@@ -4,18 +4,21 @@ private enum SavedRouteImportSheet: Identifiable {
     case strava
     case komoot
     case gpx(OfflineRouteSaveDraft)
+    case photo(SavedRoutePhotoPresentation)
 
     var id: String {
         switch self {
         case .komoot: "komoot"
         case .strava: "strava"
         case .gpx(let draft): "gpx:\(draft.id.uuidString)"
+        case .photo(let presentation): presentation.id
         }
     }
 }
 
 /// A shortcut to the same library used by Settings, not a second save flow.
 struct SavedRoutesLibraryView: View {
+    @AppStorage(SettingsCollectionLayout.preferenceKey) private var collectionLayout: SettingsCollectionLayout = .list
     @ObservedObject var library: PhoneRouteLibrary
     @ObservedObject var stravaCoordinator: StravaIntegrationCoordinator
     @ObservedObject var destinationStore: SavedDestinationStore
@@ -24,6 +27,7 @@ struct SavedRoutesLibraryView: View {
     let onCreateRoute: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.komootService) private var komootService
+    @Environment(\.savedRouteMapAction) private var mapAction
     @State private var presentedImport: SavedRouteImportSheet?
     @State private var importFeedback: String?
 
@@ -34,6 +38,7 @@ struct SavedRoutesLibraryView: View {
                     routeLibrary: library,
                     stravaCoordinator: stravaCoordinator,
                     destinationStore: destinationStore,
+                    layout: collectionLayout,
                     onSaveOnlineRoute: onSaveOnlineRoute,
                     onCreateRoute: onCreateRoute,
                     onImportFromKomoot: { presentedImport = .komoot },
@@ -42,6 +47,7 @@ struct SavedRoutesLibraryView: View {
                         importFeedback = nil
                         presentedImport = .gpx(draft)
                     },
+                    onShowRoutePhoto: { presentedImport = .photo($0) },
                     importFeedback: importFeedback
                 )
             }
@@ -67,6 +73,14 @@ struct SavedRoutesLibraryView: View {
                         importFeedback = result.message
                         presentedImport = nil
                     }
+                case .photo(let presentation):
+                    SavedRoutePhotoSheet(
+                        library: library,
+                        store: SavedRoutePhotos.store,
+                        presentation: presentation
+                    )
+                    .environment(\.savedRouteMapAction, mapAction)
+                    .presentationDetents([.large])
                 }
             }
         }

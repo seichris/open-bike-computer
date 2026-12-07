@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConfigurableDeviceScreensSettingsSection: View {
     @ObservedObject var controller: DeviceScreenConfigurationController
+    @Binding var layout: SettingsCollectionLayout
     let onAddScreen: () -> Void
     @State private var saveWasInProgress = false
     @State private var showSavedConfirmation = false
@@ -10,54 +11,34 @@ struct ConfigurableDeviceScreensSettingsSection: View {
     var body: some View {
         Section {
             if let document = controller.draft {
-                ForEach(document.instances) { instance in
-                    HStack {
-                        NavigationLink {
-                            DeviceScreenInstanceEditorView(
-                                controller: controller,
-                                instance: instance
-                            )
-                        } label: {
-                            HStack {
-                                Image(systemName: icon(for: instance.type))
-                                    .foregroundStyle(instance.enabled ? .primary : .secondary)
-                                VStack(alignment: .leading) {
-                                    Text(instance.name)
-                                    Text(instance.type.title)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if document.defaultInstanceID == instance.id {
-                                    Image(systemName: "star.fill")
-                                        .foregroundStyle(.yellow)
-                                        .accessibilityLabel("Default screen")
+                if layout == .grid {
+                    SettingsCollectionGrid(document.instances) { instance in
+                        SettingsCollectionTile {
+                            screenEditorLink(for: instance) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    SettingsDeviceScreenArtwork(type: instance.type)
+                                    screenLabel(for: instance, in: document)
                                 }
                             }
+                            .buttonStyle(.plain)
+                            screenToggle(for: instance)
                         }
-                        Toggle(
-                            "Show \(instance.name)",
-                            isOn: enabledBinding(for: instance)
-                        )
-                        .labelsHidden()
-                        .disabled(instance.enabled && enabledInstanceCount == 1)
+                        .accessibilityIdentifier("device-screen-row-\(instance.id)")
+                        .contextMenu { screenActions(for: instance, in: document) }
                     }
-                    .accessibilityIdentifier("device-screen-row-\(instance.id)")
-                    .contextMenu {
-                        Button("Duplicate", systemImage: "plus.square.on.square") {
-                            try? controller.duplicate(instanceID: instance.id)
+                } else {
+                    ForEach(document.instances) { instance in
+                        HStack {
+                            screenEditorLink(for: instance) {
+                                screenLabel(for: instance, in: document)
+                            }
+                            screenToggle(for: instance)
                         }
-                        .disabled(!canAdd(to: document))
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            controller.remove(instanceID: instance.id)
-                        }
-                        .disabled(
-                            document.instances.count <= 1 ||
-                                (instance.enabled && enabledInstanceCount == 1)
-                        )
+                        .accessibilityIdentifier("device-screen-row-\(instance.id)")
+                        .contextMenu { screenActions(for: instance, in: document) }
                     }
+                    .onMove(perform: controller.move)
                 }
-                .onMove(perform: controller.move)
 
                 Button {
                     onAddScreen()
@@ -72,9 +53,17 @@ struct ConfigurableDeviceScreensSettingsSection: View {
                 statusContent
             }
         } header: {
-            Text("Bicino Screens")
+            HStack {
+                Text("Bicino Screens")
+                Spacer()
+                SettingsCollectionLayoutPicker(layout: $layout)
+            }
         } footer: {
-            Text("Drag screens to reorder, add new screens or hide screens.")
+            if layout == .list {
+                Text("Drag screens to reorder, add new screens or hide screens.")
+            } else {
+                Text("Switch to List View to reorder screens.")
+            }
         }
         .onChange(of: controller.state) { state in
             updateSaveConfirmation(for: state)
@@ -82,6 +71,60 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         .onDisappear {
             savedConfirmationTask?.cancel()
         }
+    }
+
+    private func screenEditorLink<Label: View>(
+        for instance: DeviceScreenInstance,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        NavigationLink {
+            DeviceScreenInstanceEditorView(controller: controller, instance: instance)
+        } label: {
+            label()
+        }
+    }
+
+    private func screenLabel(
+        for instance: DeviceScreenInstance,
+        in document: DeviceScreenConfigurationDocument
+    ) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon(for: instance.type))
+                .foregroundStyle(instance.enabled ? .primary : .secondary)
+            VStack(alignment: .leading) {
+                Text(instance.name)
+                Text(instance.type.title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if document.defaultInstanceID == instance.id {
+                Image(systemName: "star.fill")
+                    .foregroundStyle(.yellow)
+                    .accessibilityLabel("Default screen")
+            }
+        }
+    }
+
+    private func screenToggle(for instance: DeviceScreenInstance) -> some View {
+        Toggle("Show \(instance.name)", isOn: enabledBinding(for: instance))
+            .labelsHidden()
+            .disabled(instance.enabled && enabledInstanceCount == 1)
+    }
+
+    @ViewBuilder
+    private func screenActions(
+        for instance: DeviceScreenInstance,
+        in document: DeviceScreenConfigurationDocument
+    ) -> some View {
+        Button("Duplicate", systemImage: "plus.square.on.square") {
+            try? controller.duplicate(instanceID: instance.id)
+        }
+        .disabled(!canAdd(to: document))
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            controller.remove(instanceID: instance.id)
+        }
+        .disabled(document.instances.count <= 1 || (instance.enabled && enabledInstanceCount == 1))
     }
 
     @ViewBuilder
@@ -257,8 +300,7 @@ struct AddDeviceScreenSheet: View {
     }
 
     private var supportedScreenTypes: [ConfiguredDeviceScreenType] {
-        guard let capabilities = controller.capabilities else { return [] }
-        return ConfiguredDeviceScreenType.allCases.filter(capabilities.supports)
+        controller.capabilities?.addableScreenTypes ?? []
     }
 }
 

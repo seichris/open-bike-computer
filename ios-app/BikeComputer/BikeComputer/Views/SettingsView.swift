@@ -18,6 +18,7 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
     case komootRouteImport
     case gpxRouteImport(OfflineRouteSaveDraft)
     case savedMapShare(URL)
+    case savedRoutePhoto(SavedRoutePhotoPresentation)
 
     var id: String {
         switch self {
@@ -30,6 +31,8 @@ private enum SettingsSheetDestination: Identifiable, Equatable {
             return "gpx-route-import:\(draft.id.uuidString)"
         case .savedMapShare(let url):
             return "saved-map-share:\(url.absoluteString)"
+        case .savedRoutePhoto(let presentation):
+            return presentation.id
         }
     }
 }
@@ -57,6 +60,7 @@ private func copernicusTopographyNotice(
 }
 
 struct SettingsView: View {
+    @AppStorage(SettingsCollectionLayout.preferenceKey) private var collectionLayout: SettingsCollectionLayout = .list
     @EnvironmentObject private var social: SocialCoordinator
     @EnvironmentObject var bleManager: BLEManager
     @Environment(\.dismiss) private var dismiss
@@ -79,6 +83,7 @@ struct SettingsView: View {
     @ObservedObject private var destinationStore: SavedDestinationStore
     @FocusState private var focusedSavedMapFilename: String?
     @Environment(\.komootService) private var komootService
+    @Environment(\.savedRouteMapAction) private var savedRouteMapAction
     @State private var presentedSheet: SettingsSheetDestination?
     @State private var routeImportFeedback: String?
     @State private var showsAccount = false
@@ -209,27 +214,28 @@ struct SettingsView: View {
                 }
 
                 MainFirmwareUpdateSection(manager: firmwareUpdateManager)
-                if BikeComputerSettingsPresentationPolicy
-                    .shouldShowDeviceScreens(
-                        knownDeviceCount: bleManager.knownDevices.count
-                    ) {
+                if showsDeviceScreens {
                     if bleManager.supportsScreenConfiguration {
                         ConfigurableDeviceScreensSettingsSection(
                             controller: bleManager
                                 .deviceScreenConfigurationController,
+                            layout: $collectionLayout,
                             onAddScreen: {
                                 presentedSheet = .addDeviceScreen
                             }
                         )
                     } else {
                         DeviceScreensSettingsSection(
-                            offlineMapManager: offlineMapManager
+                            offlineMapManager: offlineMapManager,
+                            layout: $collectionLayout
                         )
                     }
                 }
                 SavedMapsSettingsSection(
                     manager: offlineMapManager,
-                    focusedPackFilename: $focusedSavedMapFilename
+                    focusedPackFilename: $focusedSavedMapFilename,
+                    layout: $collectionLayout,
+                    showsLayoutPicker: !showsDeviceScreens
                 )
                 .id("saved-maps")
 
@@ -237,6 +243,7 @@ struct SettingsView: View {
                     routeLibrary: routeLibrary,
                     stravaCoordinator: stravaIntegrationCoordinator,
                     destinationStore: destinationStore,
+                    layout: collectionLayout,
                     onSaveOnlineRoute: onSaveOnlineRoute,
                     onCreateRoute: onCreateRoute,
                     onImportFromKomoot: { presentedSheet = .komootRouteImport },
@@ -246,6 +253,9 @@ struct SettingsView: View {
                     onConfirmGPX: { draft in
                         routeImportFeedback = nil
                         presentedSheet = .gpxRouteImport(draft)
+                    },
+                    onShowRoutePhoto: { presentation in
+                        presentedSheet = .savedRoutePhoto(presentation)
                     },
                     importFeedback: routeImportFeedback
                 )
@@ -441,6 +451,14 @@ struct SettingsView: View {
         case .savedMapShare(let url):
             SavedMapShareSheet(url: url)
                 .presentationDetents([.medium])
+        case .savedRoutePhoto(let presentation):
+            SavedRoutePhotoSheet(
+                library: routeLibrary,
+                store: SavedRoutePhotos.store,
+                presentation: presentation
+            )
+            .environment(\.savedRouteMapAction, savedRouteMapAction)
+            .presentationDetents([.large])
         }
     }
 
@@ -457,6 +475,10 @@ struct SettingsView: View {
         BikeComputerSettingsPresentationPolicy.shouldPromoteSettingsLink(
             knownDeviceCount: bleManager.knownDevices.count
         )
+    }
+
+    private var showsDeviceScreens: Bool {
+        BikeComputerSettingsPresentationPolicy.shouldShowDeviceScreens(knownDeviceCount: bleManager.knownDevices.count)
     }
 
     private var bikeComputerSettingsLink: some View {
@@ -1159,6 +1181,8 @@ private struct SavedMapsSettingsSection: View {
     @ObservedObject var manager: OfflineMapManager
     @FocusState.Binding var focusedPackFilename: String?
     var scope: SavedMapListScope = .savedMaps
+    var layout: Binding<SettingsCollectionLayout> = .constant(.list)
+    var showsLayoutPicker = false
     @State private var renameInteraction = SavedMapRenameInteraction()
     @State private var isShowingPendingMapChoice = false
     @State private var mapToRemove: DeviceInstalledMap?
@@ -1181,7 +1205,7 @@ private struct SavedMapsSettingsSection: View {
                 errorMessage: manager.errorMessage
             ) &&
             !manager.hasLocallySavedPendingMap
-        Section(header: Text(scope == .developerMaps ? "Development Maps" : "Saved Maps")) {
+        Section {
             if savedMaps.isEmpty && !hasPendingMapRow {
                 Group {
                     if scope == .developerMaps {
@@ -1191,27 +1215,17 @@ private struct SavedMapsSettingsSection: View {
                     }
                 }
                 .foregroundColor(.secondary)
+            } else if layout.wrappedValue == .grid, !savedMaps.isEmpty {
+                SettingsCollectionGrid(savedMaps) { item in
+                    SettingsCollectionTile {
+                        mapRow(item)
+                    }
+                    .contextMenu { deviceRemoval(for: item) }
+                }
             } else {
                 ForEach(savedMaps) { item in
-                    SavedMapRow(
-                        manager: manager,
-                        item: item,
-                        focusedPackFilename: $focusedPackFilename,
-                        renameInteraction: $renameInteraction,
-                        onCommitRename: commitRename
-                    )
-                        .environmentObject(bleManager)
-                        .swipeActions {
-                            if let map = item.installedDeviceMap,
-                               bleManager.deviceMapLibrary?.selectedSessionID != map.sessionID {
-                                Button("Remove from Bicino", role: .destructive) {
-                                    mapToRemove = map
-                                    removalDeviceID = bleManager.activeDeviceID
-                                    removalEpoch = bleManager.transferConnectionEpoch
-                                }
-                                .disabled(bleManager.deviceMapLibrary?.isComplete != true || !bleManager.isNavigationReady)
-                            }
-                        }
+                    mapRow(item)
+                        .swipeActions { deviceRemoval(for: item) }
                 }
             }
 
@@ -1232,6 +1246,14 @@ private struct SavedMapsSettingsSection: View {
                     Label("Download a new Map", systemImage: "rectangle.dashed")
                 }
                 SavedMapsDeviceControls()
+            }
+        } header: {
+            HStack {
+                Text(scope == .developerMaps ? "Development Maps" : "Saved Maps")
+                if showsLayoutPicker {
+                    Spacer()
+                    SettingsCollectionLayoutPicker(layout: layout)
+                }
             }
         }
         .confirmationDialog("Remove Map from SD Card?", isPresented: Binding(
@@ -1318,6 +1340,30 @@ private struct SavedMapsSettingsSection: View {
         }
         .onChange(of: bleManager.hasFreshMapTransferStatus) { _ in
             manager.reconcileLastTransfer(bleManager: bleManager)
+        }
+    }
+
+    private func mapRow(_ item: SavedMapListItem) -> some View {
+        SavedMapRow(
+            manager: manager,
+            item: item,
+            layout: layout.wrappedValue,
+            focusedPackFilename: $focusedPackFilename,
+            renameInteraction: $renameInteraction,
+            onCommitRename: commitRename
+        )
+        .environmentObject(bleManager)
+    }
+
+    @ViewBuilder
+    private func deviceRemoval(for item: SavedMapListItem) -> some View {
+        if let map = item.installedDeviceMap, bleManager.deviceMapLibrary?.selectedSessionID != map.sessionID {
+            Button("Remove from Bicino", role: .destructive) {
+                mapToRemove = map
+                removalDeviceID = bleManager.activeDeviceID
+                removalEpoch = bleManager.transferConnectionEpoch
+            }
+            .disabled(bleManager.deviceMapLibrary?.isComplete != true || !bleManager.isNavigationReady)
         }
     }
 
@@ -1567,6 +1613,7 @@ private struct SavedMapRow: View {
     @EnvironmentObject private var bleManager: BLEManager
     @ObservedObject var manager: OfflineMapManager
     let item: SavedMapListItem
+    let layout: SettingsCollectionLayout
     @FocusState.Binding var focusedPackFilename: String?
     @Binding var renameInteraction: SavedMapRenameInteraction
     let onCommitRename: (SavedMapRenameCommit) -> Void
@@ -1581,6 +1628,7 @@ private struct SavedMapRow: View {
     var body: some View {
         let displayName = item.displayName
         let packURL = item.packURL
+        let hasContours = packURL.flatMap { SavedMapArtifactMetadataStore.load(for: $0)?.topography } != nil
         let isPausedUpload = packURL.map(manager.isPausedMapUpload) ?? false
         let needsInstallationRetry = packURL.map(manager.needsMapInstallationRetry) ?? false
         let installedDeviceMap = item.installedDeviceMap ?? packURL.flatMap {
@@ -1600,8 +1648,12 @@ private struct SavedMapRow: View {
             ? manager.activationProgress
             : nil
 
+        let rowLayout = layout == .grid
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
+            rowLayout {
                 Button {
                     finishRenaming()
                     focusedPackFilename = nil
@@ -1610,7 +1662,7 @@ private struct SavedMapRow: View {
                         displayName: displayName
                     )
                 } label: {
-                    SavedMapThumbnail(image: previewImage)
+                    SavedMapThumbnail(image: previewImage, layout: layout)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Show preview for \(displayName)")
@@ -1619,205 +1671,215 @@ private struct SavedMapRow: View {
                     manager.loadPreviewIfNeeded(for: item)
                 }
 
-                if let packURL,
-                   renameInteraction.editingFilename == packURL.lastPathComponent {
-                    TextField(
-                        "Map name",
-                        text: Binding(
-                            get: { renameInteraction.draftName },
-                            set: { renameInteraction.updateDraft($0) }
+                HStack(spacing: 6) {
+                    if hasContours {
+                        Image(systemName: "mountain.2")
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Elevation contours included")
+                    }
+
+                    if let packURL,
+                       renameInteraction.editingFilename == packURL.lastPathComponent {
+                        TextField(
+                            "Map name",
+                            text: Binding(
+                                get: { renameInteraction.draftName },
+                                set: { renameInteraction.updateDraft($0) }
+                            )
                         )
-                    )
-                        .focused($focusedPackFilename, equals: packURL.lastPathComponent)
-                        .submitLabel(.done)
-                        .onSubmit {
-                            focusedPackFilename = nil
-                        }
-                        .simultaneousGesture(TapGesture().onEnded {
+                            .focused($focusedPackFilename, equals: packURL.lastPathComponent)
+                            .submitLabel(.done)
+                            .onSubmit {
+                                focusedPackFilename = nil
+                            }
+                            .simultaneousGesture(TapGesture().onEnded {
+                                DispatchQueue.main.async {
+                                    focusedPackFilename = packURL.lastPathComponent
+                                }
+                            })
+                            .accessibilityLabel("Map name")
+                            .layoutPriority(1)
+                    } else if let packURL {
+                        Button {
+                            if let commit = renameInteraction.begin(
+                                filename: packURL.lastPathComponent,
+                                currentName: displayName
+                            ) {
+                                onCommitRename(commit)
+                            }
                             DispatchQueue.main.async {
                                 focusedPackFilename = packURL.lastPathComponent
                             }
-                        })
-                        .accessibilityLabel("Map name")
-                        .layoutPriority(1)
-                } else if let packURL {
-                    Button {
-                        if let commit = renameInteraction.begin(
-                            filename: packURL.lastPathComponent,
-                            currentName: displayName
-                        ) {
-                            onCommitRename(commit)
+                        } label: {
+                            Text(displayName)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
-                        DispatchQueue.main.async {
-                            focusedPackFilename = packURL.lastPathComponent
-                        }
-                    } label: {
-                        Text(displayName)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Rename \(displayName)")
-                    .accessibilityHint("Edits this saved map name")
-                    .layoutPriority(1)
-                } else if item.catalogMap != nil {
-                    Button {
-                        catalogRenameDraft = displayName
-                        isShowingCatalogRename = true
-                    } label: {
-                        Text(displayName)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Rename \(displayName)")
-                    .layoutPriority(1)
-                } else {
-                    Text(displayName)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Rename \(displayName)")
+                        .accessibilityHint("Edits this saved map name")
                         .layoutPriority(1)
+                    } else if item.catalogMap != nil {
+                        Button {
+                            catalogRenameDraft = displayName
+                            isShowingCatalogRename = true
+                        } label: {
+                            Text(displayName)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Rename \(displayName)")
+                        .layoutPriority(1)
+                    } else {
+                        Text(displayName)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .layoutPriority(1)
+                    }
                 }
 
-                Spacer()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        focusedPackFilename = nil
-                    }
+                if layout == .list {
+                    Spacer()
+                        .contentShape(Rectangle())
+                        .onTapGesture { focusedPackFilename = nil }
+                }
 
-                if item.isActiveOnDevice {
-                    Button {
-                        finishRenaming()
-                        focusedPackFilename = nil
-                        isShowingInstalledConfirmation = true
-                    } label: {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundColor(.green)
+                HStack(spacing: 12) {
+                    if item.isActiveOnDevice {
+                        Button {
+                            finishRenaming()
+                            focusedPackFilename = nil
+                            isShowingInstalledConfirmation = true
+                        } label: {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundColor(.green)
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("\(displayName) is active on the Bike Computer")
+                        .accessibilityHint(
+                            item.isOnIPhone
+                                ? "Shows the installed map status"
+                                : "This map is not saved on this iPhone"
+                        )
+                    } else if isAwaitingActivation {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundColor(.secondary)
                             .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("\(displayName) is active on the Bike Computer")
-                    .accessibilityHint(
-                        item.isOnIPhone
-                            ? "Shows the installed map status"
-                            : "This map is not saved on this iPhone"
-                    )
-                } else if isAwaitingActivation {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .foregroundColor(.secondary)
-                        .frame(width: 32, height: 32)
+                            .accessibilityLabel(
+                                "Waiting for the Bike Computer to confirm \(displayName)"
+                            )
+                    } else if catalogArtifactNeedsRefresh,
+                              let catalogMap = item.catalogMap {
+                        Button {
+                            finishRenaming()
+                            focusedPackFilename = nil
+                            manager.downloadCatalogMap(
+                                catalogMap,
+                                deviceStreamTrust: bleManager.mapTransferStreamTrust
+                            )
+                        } label: {
+                            Image(systemName: "arrow.down.circle")
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(
+                            manager.isBusy ||
+                                manager.isDeviceTransferBusy ||
+                                manager.hasActiveBackgroundUpload ||
+                                isPausedUpload ||
+                                catalogAvailability?.canDownload != true
+                        )
+                        .accessibilityLabel("Update \(displayName) on this iPhone")
+                        .accessibilityHint("Downloads the current compatible map artifact")
+                    } else if let packURL {
+                        Button {
+                            finishRenaming()
+                            focusedPackFilename = nil
+                            manager.transferCachedPack(at: packURL, bleManager: bleManager)
+                        } label: {
+                            Image(
+                                systemName: isPausedUpload || needsInstallationRetry
+                                    ? "arrow.clockwise.circle"
+                                    : "arrow.up.circle"
+                            )
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(
+                            !SavedMapDeviceTransferPolicy.canStart(
+                                isDeviceTransferBusy: manager.isDeviceTransferBusy,
+                                hasActiveBackgroundUpload: manager.hasActiveBackgroundUpload,
+                                isPausedUpload: isPausedUpload,
+                                isNavigationReady: bleManager.isNavigationReady
+                            ) || installedDeviceMap?.isAvailable == false ||
+                                (bleManager.deviceMapLibrary != nil && bleManager.deviceMapLibrary?.isComplete != true)
+                        )
                         .accessibilityLabel(
-                            "Waiting for the Bike Computer to confirm \(displayName)"
+                            isPausedUpload
+                                ? "Resume transferring \(displayName) to device"
+                                : (needsInstallationRetry
+                                    ? "Retry installing \(displayName) on the Bike Computer"
+                                    : (installedDeviceMap == nil ? "Install \(displayName) on the Bike Computer"
+                                        : "Use \(displayName) already installed on the SD card"))
                         )
-                } else if catalogArtifactNeedsRefresh,
-                          let catalogMap = item.catalogMap {
-                    Button {
-                        finishRenaming()
-                        focusedPackFilename = nil
-                        manager.downloadCatalogMap(
-                            catalogMap,
-                            deviceStreamTrust: bleManager.mapTransferStreamTrust
+                    } else if let installedDeviceMap {
+                        Button {
+                            finishRenaming()
+                            focusedPackFilename = nil
+                            manager.selectInstalledMap(installedDeviceMap, bleManager: bleManager)
+                        } label: {
+                            Image(systemName: "arrow.up.circle")
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!installedDeviceMap.isAvailable || bleManager.deviceMapLibrary?.isComplete != true ||
+                            !bleManager.isNavigationReady || manager.isDeviceTransferBusy || manager.hasActiveBackgroundUpload)
+                        .accessibilityLabel("Use \(displayName) already installed on the SD card")
+                    } else if let catalogMap = item.catalogMap {
+                        Button {
+                            finishRenaming()
+                            focusedPackFilename = nil
+                            manager.downloadCatalogMap(
+                                catalogMap,
+                                deviceStreamTrust: bleManager.mapTransferStreamTrust
+                            )
+                        } label: {
+                            Image(
+                                systemName: catalogAvailability?.canDownload == true
+                                    ? "arrow.down.circle"
+                                    : "clock.badge.exclamationmark"
+                            )
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(
+                            manager.isBusy || catalogAvailability?.canDownload != true
                         )
-                    } label: {
-                        Image(systemName: "arrow.down.circle")
-                            .frame(width: 32, height: 32)
+                        .accessibilityLabel("Download \(displayName) to this iPhone")
+                        .accessibilityHint(
+                            catalogAvailability?.statusText ?? "Downloads this saved map"
+                        )
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(
-                        manager.isBusy ||
-                            manager.isDeviceTransferBusy ||
-                            manager.hasActiveBackgroundUpload ||
-                            isPausedUpload ||
-                            catalogAvailability?.canDownload != true
-                    )
-                    .accessibilityLabel("Update \(displayName) on this iPhone")
-                    .accessibilityHint("Downloads the current compatible map artifact")
-                } else if let packURL {
-                    Button {
-                        finishRenaming()
-                        focusedPackFilename = nil
-                        manager.transferCachedPack(at: packURL, bleManager: bleManager)
-                    } label: {
-                        Image(
-                            systemName: isPausedUpload || needsInstallationRetry
-                                ? "arrow.clockwise.circle"
-                                : "arrow.up.circle"
-                        )
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(
-                        !SavedMapDeviceTransferPolicy.canStart(
-                            isDeviceTransferBusy: manager.isDeviceTransferBusy,
-                            hasActiveBackgroundUpload: manager.hasActiveBackgroundUpload,
-                            isPausedUpload: isPausedUpload,
-                            isNavigationReady: bleManager.isNavigationReady
-                        ) || installedDeviceMap?.isAvailable == false ||
-                            (bleManager.deviceMapLibrary != nil && bleManager.deviceMapLibrary?.isComplete != true)
-                    )
-                    .accessibilityLabel(
-                        isPausedUpload
-                            ? "Resume transferring \(displayName) to device"
-                            : (needsInstallationRetry
-                                ? "Retry installing \(displayName) on the Bike Computer"
-                                : (installedDeviceMap == nil ? "Install \(displayName) on the Bike Computer"
-                                    : "Use \(displayName) already installed on the SD card"))
-                    )
-                } else if let installedDeviceMap {
-                    Button {
-                        finishRenaming()
-                        focusedPackFilename = nil
-                        manager.selectInstalledMap(installedDeviceMap, bleManager: bleManager)
-                    } label: {
-                        Image(systemName: "arrow.up.circle")
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(!installedDeviceMap.isAvailable || bleManager.deviceMapLibrary?.isComplete != true ||
-                        !bleManager.isNavigationReady || manager.isDeviceTransferBusy || manager.hasActiveBackgroundUpload)
-                    .accessibilityLabel("Use \(displayName) already installed on the SD card")
-                } else if let catalogMap = item.catalogMap {
-                    Button {
-                        finishRenaming()
-                        focusedPackFilename = nil
-                        manager.downloadCatalogMap(
-                            catalogMap,
-                            deviceStreamTrust: bleManager.mapTransferStreamTrust
-                        )
-                    } label: {
-                        Image(
-                            systemName: catalogAvailability?.canDownload == true
-                                ? "arrow.down.circle"
-                                : "clock.badge.exclamationmark"
-                        )
-                            .frame(width: 32, height: 32)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(
-                        manager.isBusy || catalogAvailability?.canDownload != true
-                    )
-                    .accessibilityLabel("Download \(displayName) to this iPhone")
-                    .accessibilityHint(
-                        catalogAvailability?.statusText ?? "Downloads this saved map"
-                    )
-                }
 
-                if packURL != nil {
-                    Button(role: .destructive) {
-                        finishRenaming()
-                        focusedPackFilename = nil
-                        isShowingDeleteConfirmation = true
-                    } label: {
-                        Image(systemName: "trash")
+                    if packURL != nil {
+                        Button(role: .destructive) {
+                            finishRenaming()
+                            focusedPackFilename = nil
+                            isShowingDeleteConfirmation = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(manager.isBusy || manager.hasActiveBackgroundUpload)
+                        .accessibilityLabel("Delete \(displayName)")
+                    } else {
+                        Color.clear
                             .frame(width: 32, height: 32)
+                            .accessibilityHidden(true)
                     }
-                    .buttonStyle(.borderless)
-                    .disabled(manager.isBusy || manager.hasActiveBackgroundUpload)
-                    .accessibilityLabel("Delete \(displayName)")
-                } else {
-                    Color.clear
-                        .frame(width: 32, height: 32)
-                        .accessibilityHidden(true)
                 }
             }
 
@@ -1863,31 +1925,6 @@ private struct SavedMapRow: View {
             if installedDeviceMap?.isAvailable == false {
                 Label("Files need repair. Swipe left to remove this copy from Bicino, then upload it again.", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundColor(.secondary)
-            }
-
-            if let packURL, manager.savedMapLacksDurableContract(packURL) {
-                Label(
-                    "Not a durable map, so an update may stop it working. Download this area again with current firmware to replace it.",
-                    systemImage: "clock.arrow.circlepath"
-                )
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .accessibilityLabel("\(displayName): not a durable map")
-            }
-
-            if let packURL,
-               let topography = SavedMapArtifactMetadataStore.load(
-                   for: packURL
-               )?.topography {
-                Label(
-                    topography.qualityLabel,
-                    systemImage: "mountain.2"
-                )
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .accessibilityLabel(
-                    "\(displayName): \(topography.qualityLabel)"
-                )
             }
 
             if let mapEntryID = item.catalogMap?.mapEntryId,
@@ -2050,10 +2087,16 @@ private struct SavedMapPreviewSheet: View {
                         .foregroundColor(.secondary)
                     }
 
+                    if let packURL = preview.item.packURL, manager.savedMapLacksDurableContract(packURL) {
+                        Label(
+                            "Not a durable map, so an update may stop it working. Download this area again with current firmware to replace it.",
+                            systemImage: "clock.arrow.circlepath"
+                        )
+                        .foregroundStyle(.secondary)
+                    }
+
                     if let topography {
                         VStack(alignment: .leading, spacing: 4) {
-                            Label(topography.qualityLabel, systemImage: "mountain.2")
-                                .font(.headline)
                             Text(
                                 "\(topography.minorIntervalM) m contours · " +
                                     "\(topography.indexIntervalM) m index lines"
@@ -2143,8 +2186,27 @@ private struct SavedMapPreviewSheet: View {
 
 private struct SavedMapThumbnail: View {
     let image: UIImage?
+    var layout: SettingsCollectionLayout = .list
 
     var body: some View {
+        Group {
+            if layout == .grid {
+                thumbnail
+                    .aspectRatio(5.0 / 3.0, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+            } else {
+                thumbnail.frame(width: 52, height: 36)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(Color.secondary.opacity(0.16), lineWidth: 0.5)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var thumbnail: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(Color(uiColor: .secondarySystemFill))
@@ -2160,13 +2222,6 @@ private struct SavedMapThumbnail: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(width: 52, height: 36)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .stroke(Color.secondary.opacity(0.16), lineWidth: 0.5)
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -2325,76 +2380,84 @@ private struct FirmwareUpdateSettingsSection: View {
 private struct DeviceScreensSettingsSection: View {
     @EnvironmentObject private var bleManager: BLEManager
     let offlineMapManager: OfflineMapManager
+    @Binding var layout: SettingsCollectionLayout
 
     var body: some View {
         Section {
-            ForEach(bleManager.availableDeviceScreens) { screen in
-                HStack(spacing: 4) {
-                    Text(screen.title)
-
-                    if let styleScreen = mapStyleScreen(for: screen) {
-                        NavigationLink {
-                            MapStyleSettingsView(
-                                screen: styleScreen,
-                                offlineMapManager: offlineMapManager
-                            )
-                        } label: {
-                            Image(systemName: "gearshape")
-                                .frame(
-                                    width: 44,
-                                    height: 44,
-                                    alignment: .leading
-                                )
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(
-                            mapStyleAccessibilityLabel(for: screen)
-                        )
-                    }
-
-                    Spacer()
-
-                    Toggle(
-                        screen.title,
-                        isOn: Binding(
-                            get: {
-                                bleManager.isDeviceScreenEnabled(screen)
-                            },
-                            set: {
-                                bleManager.setDeviceScreen(
-                                    screen,
-                                    enabled: $0
-                                )
+            Group {
+                if layout == .grid {
+                    SettingsCollectionGrid(bleManager.availableDeviceScreens) { screen in
+                        SettingsCollectionTile {
+                            SettingsDeviceScreenArtwork(type: screen.wireType)
+                            Text(screen.title)
+                                .font(.subheadline.weight(.semibold))
+                            HStack(spacing: 4) {
+                                mapStyleLink(for: screen)
+                                Spacer(minLength: 0)
+                                screenToggle(screen)
                             }
-                        )
-                    )
-                    .labelsHidden()
-                    .accessibilityLabel("\(screen.title) screen")
-                    .disabled(bleManager.isOnlyEnabledDeviceScreen(screen))
+                        }
+                    }
+                } else {
+                    ForEach(bleManager.availableDeviceScreens) { screen in
+                        HStack(spacing: 4) {
+                            Text(screen.title)
+                            mapStyleLink(for: screen)
+                            Spacer()
+                            screenToggle(screen)
+                        }
+                    }
                 }
-            }
 
-            Picker("Default Screen", selection: Binding(
-                get: { bleManager.effectiveDefaultDeviceScreen },
-                set: {
-                    bleManager.defaultDeviceScreen = $0
-                    bleManager.sendDefaultDeviceScreen()
-                }
-            )) {
-                ForEach(bleManager.enabledDeviceScreens) { screen in
-                    Text(screen.title).tag(screen)
+                Picker("Default Screen", selection: Binding(
+                    get: { bleManager.effectiveDefaultDeviceScreen },
+                    set: {
+                        bleManager.defaultDeviceScreen = $0
+                        bleManager.sendDefaultDeviceScreen()
+                    }
+                )) {
+                    ForEach(bleManager.enabledDeviceScreens) { screen in
+                        Text(screen.title).tag(screen)
+                    }
                 }
             }
+            .disabled(!bleManager.supportsDeviceSettings || !bleManager.hasReceivedDeviceCapabilities)
         } header: {
-            Text("Bicino Screens")
+            HStack {
+                Text("Bicino Screens")
+                Spacer()
+                SettingsCollectionLayoutPicker(layout: $layout)
+            }
         } footer: {
             if bleManager.hasReceivedDeviceCapabilities {
                 Text(mapStyleFooter)
             }
         }
-        .disabled(!bleManager.supportsDeviceSettings ||
-                  !bleManager.hasReceivedDeviceCapabilities)
+    }
+
+    @ViewBuilder
+    private func mapStyleLink(for screen: DeviceScreen) -> some View {
+        if let styleScreen = mapStyleScreen(for: screen) {
+            NavigationLink {
+                MapStyleSettingsView(screen: styleScreen, offlineMapManager: offlineMapManager)
+            } label: {
+                Image(systemName: "gearshape")
+                    .frame(width: 44, height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(mapStyleAccessibilityLabel(for: screen))
+        }
+    }
+
+    private func screenToggle(_ screen: DeviceScreen) -> some View {
+        Toggle(screen.title, isOn: Binding(
+            get: { bleManager.isDeviceScreenEnabled(screen) },
+            set: { bleManager.setDeviceScreen(screen, enabled: $0) }
+        ))
+        .labelsHidden()
+        .accessibilityLabel("\(screen.title) screen")
+        .disabled(bleManager.isOnlyEnabledDeviceScreen(screen))
     }
 
     private var mapStyleFooter: String {

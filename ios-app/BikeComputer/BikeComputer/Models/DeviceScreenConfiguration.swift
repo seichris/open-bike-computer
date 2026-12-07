@@ -21,6 +21,10 @@ extension RideBLEScreenTypeV1: Identifiable {
         case .nearby: return "Nearby"
         }
     }
+
+    /// World Radio keeps its wire value so installed firmware and stored
+    /// documents still decode, but the app no longer shows, adds or plays it.
+    var isRetiredFromApp: Bool { self == .worldRadio }
 }
 
 typealias RideStatsWidget = RideBLERideStatsWidgetV1
@@ -80,6 +84,11 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
 
     func supports(_ type: ConfiguredDeviceScreenType) -> Bool {
         supportedScreenTypes & type.bit != 0
+    }
+
+    /// Types the app offers in Add Screen: supported and not retired.
+    var addableScreenTypes: [ConfiguredDeviceScreenType] {
+        ConfiguredDeviceScreenType.allCases.filter { supports($0) && !$0.isRetiredFromApp }
     }
 
     func supports(_ widget: RideStatsWidget) -> Bool {
@@ -368,6 +377,44 @@ struct DeviceScreenConfigurationDocument: Equatable, Codable, Sendable {
            encodedByteCount > Int(capabilities.maximumDocumentBytes) {
             throw DeviceScreenConfigurationValidationError.documentTooLarge
         }
+    }
+
+    /// The document the app edits: retired screens removed, every other
+    /// screen kept with its settings, order and enabled state. A default on
+    /// a removed screen moves to the first enabled screen. If nothing enabled
+    /// remains, the first remaining screen is turned on, or, when the device
+    /// held only retired screens, the supported legacy screens are restored.
+    func retiringAppRemovedScreens(
+        capabilities: DeviceScreenConfigurationCapabilities = .v1
+    ) -> DeviceScreenConfigurationDocument {
+        guard instances.contains(where: { $0.type.isRetiredFromApp }) else { return self }
+        var document = self
+        document.instances.removeAll { $0.type.isRetiredFromApp }
+        if document.instances.isEmpty {
+            document.defaultInstanceID = Self.legacyDefault.defaultInstanceID
+            let legacy = Self.legacyDefault.instances.filter { capabilities.supports($0.type) }
+            let alternatives = capabilities.addableScreenTypes
+                .filter { type in !legacy.contains { $0.type == type } }
+                .map { DeviceScreenInstance.defaults(id: UInt32($0.rawValue) + 1, type: $0) }
+            for var instance in legacy + alternatives {
+                if !document.instances.isEmpty, !legacy.contains(where: { $0.type == instance.type }) {
+                    break
+                }
+                instance.name = String(instance.name.prefix(Int(capabilities.maximumNameBytes)))
+                instance.mapProfile = instance.mapProfile?.supported(by: capabilities)
+                var candidate = document
+                candidate.instances.append(instance)
+                candidate.normalizeDefault()
+                if (try? DeviceScreenConfigurationCodec.encode(candidate, capabilities: capabilities)) != nil {
+                    document = candidate
+                }
+            }
+        }
+        if !document.instances.contains(where: \.enabled), !document.instances.isEmpty {
+            document.instances[0].enabled = true
+        }
+        document.normalizeDefault()
+        return document
     }
 
     mutating func normalizeDefault() {

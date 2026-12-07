@@ -362,10 +362,10 @@ enum DeviceBLEProtocol {
     static let destinationRequestPrefix =
         RideBLEGeneratedProtocolV1.destinationRequestMagic
     static let destinationStatusPrefix = "DNST"
+    /// Development firmware can still send World Radio requests. The app no
+    /// longer offers radio, so these frames are consumed and ignored.
     static let worldRadioRequestPrefix =
         RideBLEGeneratedProtocolV1.worldRadioRequestMagic
-    static let worldRadioStatusPrefix =
-        RideBLEGeneratedProtocolV1.worldRadioStatusMagic
     static let workoutStartRequestPrefix =
         RideBLEGeneratedProtocolV1.workoutStartRequestMagic
     static let rideDeliveryCommandPrefix =
@@ -461,7 +461,6 @@ enum DeviceBLEProtocol {
         "automatic-display-off-setting"
     static let displayInactivityTimeoutsSettingCoalescingKey =
         "display-inactivity-timeouts-setting"
-    static let worldRadioStatusCoalescingKey = "world-radio-status"
     static let routeElevationProgressCoalescingKey = "route-elevation-progress"
     static let routeElevationAcknowledgementBytes = 16
     // Large enough for the worst schema-v1 three-favorite catalog at the
@@ -739,37 +738,45 @@ extension RideBLELegacyScreenV1: Identifiable {
 
     var title: String { wireType.title }
 
+    /// Every screen the shared wire contract defines, including World Radio.
     static var allScreensMask: Int {
         allCases.reduce(0) { $0 | $1.bit }
     }
 
+    /// Screens the app can show, enable or make default. World Radio keeps its
+    /// wire value for installed firmware, but the app no longer offers it.
+    static var appScreensMask: Int {
+        allScreensMask & ~worldRadio.bit
+    }
+
     /// Extension screens are opt-in so existing riders keep their cycle.
     static var defaultScreensMask: Int {
-        allScreensMask & ~(worldRadio.bit | elevation.bit)
+        appScreensMask & ~elevation.bit
     }
 
     static var legacyScreensMask: Int {
-        allScreensMask & ~(batteryStatus.bit | worldRadio.bit | elevation.bit)
+        appScreensMask & ~(batteryStatus.bit | elevation.bit)
     }
 
     /// Matches the firmware cycle: Elevation follows Ride Stats.
     static var displayOrder: [DeviceScreen] {
         [.mapPlusNavigation, .rideStats, .elevation, .map, .navigation,
-         .worldRadio, .batteryStatus]
+         .batteryStatus]
     }
 
+    /// A stored World Radio bit is dropped; the other stored screens are kept.
     static func normalizedMask(_ rawMask: Int) -> Int {
-        normalizedMask(rawMask, supportedMask: allScreensMask)
+        normalizedMask(rawMask, supportedMask: appScreensMask)
     }
 
     static func normalizedMask(_ rawMask: Int, supportedMask: Int) -> Int {
-        let availableMask = supportedMask & allScreensMask
+        let availableMask = supportedMask & appScreensMask
         let mask = rawMask & availableMask
         return mask == 0 ? availableMask : mask
     }
 
     static func fallbackDefault(for rawDefault: Int, mask rawMask: Int) -> DeviceScreen {
-        fallbackDefault(for: rawDefault, mask: rawMask, supportedMask: allScreensMask)
+        fallbackDefault(for: rawDefault, mask: rawMask, supportedMask: appScreensMask)
     }
 
     static func fallbackDefault(for rawDefault: Int,
@@ -1145,7 +1152,10 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var supportsRideDiagnostics: Bool = false
     @Published private(set) var supportsDetailedRideDiagnostics: Bool = false
     @Published private(set) var supportsRideDeliveryAcknowledgement: Bool = false
-    @Published private(set) var supportsWorldRadio: Bool = false
+    /// Development firmware may still advertise World Radio. The app never
+    /// offers the screen; this only keeps the screen mask in the current
+    /// protocol so the firmware drops a previously enabled radio screen.
+    private(set) var firmwareAdvertisesWorldRadio = false
     @Published private(set) var supportsScreenConfiguration: Bool = false
     @Published private(set) var supportsWatchGPSMotionEvidenceV1: Bool = false
     @Published private(set) var supportsWorkoutZonesV1: Bool = false
@@ -1714,7 +1724,6 @@ class BLEManager: NSObject, ObservableObject {
     var hasActiveTransportSession: Bool { hasActiveBLESession }
 
     var onDestinationRequest: ((DeviceDestinationRequest) -> Void)?
-    var onWorldRadioRequest: ((WorldRadioRequest) -> Void)?
     var onWorkoutStartRequest: (() -> Void)?
     var onRideAutomationFrame: ((RideAutomationFrame) -> Void)?
     var onDestinationCatalogWriteFailure: (() -> Void)?
@@ -5990,7 +5999,7 @@ class BLEManager: NSObject, ObservableObject {
         diagnosticsCaptureStatus = nil
         diagnosticsLiveTail = nil
         supportsRideDeliveryAcknowledgement = false
-        supportsWorldRadio = false
+        firmwareAdvertisesWorldRadio = false
         supportsScreenConfiguration = false
         deviceScreenConfigurationController.markLegacyUnsupported()
         supportsWatchGPSMotionEvidenceV1 = false
@@ -6118,9 +6127,6 @@ class BLEManager: NSObject, ObservableObject {
         if !supportsBatteryStatusScreen {
             mask |= enabledDeviceScreensMask & DeviceScreen.batteryStatus.bit
         }
-        if !supportsWorldRadio {
-            mask |= enabledDeviceScreensMask & DeviceScreen.worldRadio.bit
-        }
         if !supportsRouteElevation {
             mask |= enabledDeviceScreensMask & DeviceScreen.elevation.bit
         }
@@ -6167,7 +6173,9 @@ class BLEManager: NSObject, ObservableObject {
             mask: enabledDeviceScreensMask
         )
         var outgoingMask = Int32(effectiveEnabledDeviceScreensMask)
-        if supportsBatteryStatusScreen || supportsWorldRadio || supportsRouteElevation {
+        // The marker makes radio firmware apply the omitted World Radio bit,
+        // turning off a radio screen enabled by an earlier app.
+        if supportsBatteryStatusScreen || firmwareAdvertisesWorldRadio || supportsRouteElevation {
             outgoingMask |= DeviceBLEProtocol.currentScreenMaskMarker
         }
         sendSetting(id: DeviceBLEProtocol.enabledScreensSettingID,
@@ -6184,13 +6192,10 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private var supportedDeviceScreensMask: Int {
-        guard hasReceivedDeviceCapabilities else { return DeviceScreen.allScreensMask }
+        guard hasReceivedDeviceCapabilities else { return DeviceScreen.appScreensMask }
         var mask = DeviceScreen.legacyScreensMask
         if supportsBatteryStatusScreen {
             mask |= DeviceScreen.batteryStatus.bit
-        }
-        if supportsWorldRadio {
-            mask |= DeviceScreen.worldRadio.bit
         }
         if supportsRouteElevation {
             mask |= DeviceScreen.elevation.bit
@@ -7673,7 +7678,7 @@ class BLEManager: NSObject, ObservableObject {
         diagnosticsCaptureStatus = nil
         diagnosticsLiveTail = nil
         supportsRideDeliveryAcknowledgement = false
-        supportsWorldRadio = false
+        firmwareAdvertisesWorldRadio = false
         supportsScreenConfiguration = false
         supportsWatchGPSMotionEvidenceV1 = false
         supportsWorkoutZonesV1 = false
@@ -11244,7 +11249,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         diagnosticsCaptureStatus = nil
         diagnosticsLiveTail = nil
         supportsRideDeliveryAcknowledgement = false
-        supportsWorldRadio = false
+        firmwareAdvertisesWorldRadio = false
         supportsScreenConfiguration = false
         deviceScreenConfigurationController.markLegacyUnsupported()
         supportsWatchGPSMotionEvidenceV1 = false
@@ -11556,7 +11561,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         }
         if hasReceivedDeviceCapabilities &&
             (supportsBatteryStatusScreen != hasBatteryStatusScreen ||
-             supportsWorldRadio != hasWorldRadio) {
+             firmwareAdvertisesWorldRadio != hasWorldRadio) {
             hasSentScreenSettingsForConnection = false
         }
         if hasReceivedDeviceCapabilities &&
@@ -11602,7 +11607,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             flags & DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask != 0
         supportsRideDiagnostics = hasRideDiagnostics
         supportsDetailedRideDiagnostics = hasDetailedRideDiagnostics
-        supportsWorldRadio = hasWorldRadio
+        firmwareAdvertisesWorldRadio = hasWorldRadio
         if supportsRideDeliveryAcknowledgement &&
             !hasRideDeliveryAcknowledgement {
             cancelPendingRideApplicationDeliveries(notifyFailure: true)
@@ -11781,22 +11786,6 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
     }
 
     @discardableResult
-    func sendWorldRadioStatus(_ status: WorldRadioStatus) -> Bool {
-        guard supportsWorldRadio, isNavigationReady,
-              let payload = status.encoded() else {
-            return false
-        }
-        return sendFallbackMapPacket(
-            payload,
-            label: "world radio status",
-            writeClass: .settingsControl,
-            coalescingKey: DeviceBLEProtocol.worldRadioStatusCoalescingKey,
-            prioritized: true,
-            atomically: true
-        )
-    }
-
-    @discardableResult
     func handleNavigationCharacteristicNotification(_ data: Data) -> Bool {
         if data.starts(with: Data("GACK".utf8)) {
             if isNavigationReady && supportsGroupRiders && data.count == 17 { onSocialAcknowledgement?(data) }
@@ -11834,17 +11823,9 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             onRideAutomationFrame?(frame)
             return true
         }
-        if let request = WorldRadioRequest(data) {
-            guard isConnected, isNavigationReady, supportsWorldRadio else {
-                log("Ignored World Radio request before capability negotiation")
-                return true
-            }
-            log("Received World Radio request command=\(request.command.rawValue) id=\(request.requestID)")
-            onWorldRadioRequest?(request)
-            return true
-        }
         if data.starts(with: Data(DeviceBLEProtocol.worldRadioRequestPrefix.utf8)) {
-            log("Rejected malformed World Radio request")
+            // Consume, so no later parser sees it. The app does not stream radio.
+            log("Ignored World Radio request; the app no longer offers World Radio")
             return true
         }
         if DeviceWorkoutStartRequest.matches(data) {

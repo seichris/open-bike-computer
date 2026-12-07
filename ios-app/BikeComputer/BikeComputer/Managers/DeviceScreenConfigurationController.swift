@@ -249,7 +249,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
         acknowledgedRevision = 0
         acknowledgedDocument = cached
         if !preserveDraftOnSnapshot {
-            draft = acknowledgedDocument
+            draft = editableDraft(from: acknowledgedDocument)
             draftDeviceID = deviceID
         }
         download.reset()
@@ -308,7 +308,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
                     return
                 }
                 if !preserveDraftOnSnapshot {
-                    draft = document
+                    draft = editableDraft(from: document)
                     draftDeviceID = deviceID
                 }
                 preserveDraftOnSnapshot = false
@@ -413,7 +413,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
         guard canDiscardChanges, let acknowledgedDocument else { return }
         cancelAutosave()
         preserveDraftOnSnapshot = false
-        draft = acknowledgedDocument
+        draft = editableDraft(from: acknowledgedDocument)
         draftDeviceID = connectedDeviceID
         state = .ready
     }
@@ -433,7 +433,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
 
     func add(type: ConfiguredDeviceScreenType, after instanceID: UInt32?) throws {
         guard var draft, let capabilities else { return }
-        guard capabilities.supports(type) else {
+        guard capabilities.supports(type), !type.isRetiredFromApp else {
             throw DeviceScreenConfigurationValidationError.unsupportedType
         }
         guard draft.instances.count < Int(capabilities.maximumInstances) else {
@@ -674,6 +674,16 @@ final class DeviceScreenConfigurationController: ObservableObject {
             draft = nil
             draftDeviceID = nil
         }
+    }
+
+    /// The device's document stays acknowledged as received. The editable
+    /// draft drops retired screens such as World Radio; because it then
+    /// differs, the normal autosave removes them from the device too.
+    private func editableDraft(
+        from document: DeviceScreenConfigurationDocument?
+    ) -> DeviceScreenConfigurationDocument? {
+        guard let document else { return nil }
+        return document.retiringAppRemovedScreens(capabilities: capabilities ?? .v1)
     }
 
     private func nextName(

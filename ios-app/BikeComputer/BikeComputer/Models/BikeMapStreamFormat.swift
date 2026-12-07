@@ -134,14 +134,6 @@ nonisolated struct VerifiedBikeMapTopography: Codable, Equatable, Sendable {
     let intermediateSHA256: String
     let attributionSHA256: String
     let sources: [VerifiedBikeMapTopographySource]
-
-    var qualityLabel: String {
-        switch qualityMode {
-        case "standard-20m-v1": return "Standard 20 m contours"
-        case "coarse-50m-v1": return "Coarse 50 m contours"
-        default: return qualityMode
-        }
-    }
 }
 
 nonisolated struct VerifiedBikeMapArtifact: Equatable {

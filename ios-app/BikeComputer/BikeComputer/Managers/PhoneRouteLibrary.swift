@@ -823,6 +823,21 @@ final class PhoneRouteLibrary: ObservableObject {
         }
     }
 
+    /// A still map photo of the selected immutable identity. Admission is
+    /// checked here without reading the archive; the request reads only that
+    /// revision's file off the main actor and never falls back to another.
+    /// Like `mapSelection(for:)` it has no write or Watch-transfer effects.
+    func photoGeometryRequest(
+        for summary: PlannedRouteSummaryV1
+    ) -> SavedRoutePhotoGeometryRequest? {
+        guard isAvailableOffline(summary) else { return nil }
+        return SavedRoutePhotoGeometryRequest(
+            identity: identity(for: summary),
+            rootDirectory: store.rootDirectory,
+            now: now()
+        )
+    }
+
     @discardableResult
     func rename(
         _ summary: PlannedRouteSummaryV1,
