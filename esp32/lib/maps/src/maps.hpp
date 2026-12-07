@@ -322,6 +322,7 @@ private:
     uint16_t overscanPixels = 0;
     uint16_t recoveryRasterInset = 0;
     uint16_t followRasterInset = 0;
+    double rigidFollowPixelsPerSecond = 0.0;
     size_t renderStridePixels = 0;
     double rotationRad = 0.0;
     uint32_t cancellationGeneration = 0;
@@ -715,6 +716,15 @@ private:
   bool mapAvailabilityTransitionPending = false;
   MapAvailabilityTransition mapAvailabilityTransition{};
   uint32_t lastCompletedRenderDurationMs = 1000;
+  // Published with the front-buffer swap, read when the worker claims a job.
+  struct RigidFollowReference {
+    map_render_job::Version version;
+    uint64_t projectionSignature;
+    uint32_t drawMs;
+    map_transform::WorldPoint center;
+    double bearing;
+  };
+  std::optional<RigidFollowReference> rigidFollowReference_;
 #if FIRMWARE_DIAGNOSTICS
   uint32_t lastMovingCameraSampleMs_ = 0;
 #endif
