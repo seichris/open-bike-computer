@@ -92,20 +92,7 @@ A sleek, Garmin-mounted bike computer. Get yours at [Bicino.com](https://bicino.
   </tr>
 </table>
 
-See more pictures and videos of the device in [our gallery](https://bicino.com/gallery).
-
-## Get started
-
-1. **Buy your bike computer including Garmin mount at [bicino.com](https://bicino.com)** or get a generic [Waveshare 1.75"](https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm?sku=31262), or a [Waveshare 2.06"](https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm).
-2. **Download** [**the Bicino iPhone and Apple Watch app**](https://apps.apple.com/us/app/bicino/id6788977349) and pair your bike computer.
-3. **Ride.** Track your workout and check your live ride statistics on your bike computer.
-4. **Analyze.** Check your ride stats and GPS track in Apple Fitness and Strava.
-
-## Contributing
-
-Explore proposed and in-progress features on our [open roadmap](https://github.com/seichris/open-bike-computer/issues?q=is%3Aissue%20state%3Aopen%20label%3Afeature). Before starting code contributions, check our [CONTRIBUTING.md](CONTRIBUTING.md) for the best setup, custom device debugging and logging tools, and the [hardware docs](hardware/).
-
-Ideas and feature requests are welcome, too! [Open an issue here](https://github.com/seichris/open-bike-computer/issues/new).
+See more pictures and videos from our community in [our gallery](https://bicino.com/gallery).
 
 <details>
 <summary>See more bike computer screenshots</summary>
@@ -223,6 +210,19 @@ delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
 </table>
 
 </details>
+
+## Get started
+
+1. **Buy your bike computer including Garmin mount at [bicino.com](https://bicino.com)** or get a generic [Waveshare 1.75"](https://www.waveshare.com/esp32-s3-touch-amoled-1.75.htm?sku=31262), or a [Waveshare 2.06"](https://www.waveshare.com/esp32-s3-touch-amoled-2.06.htm).
+2. **Download** [**the Bicino iPhone and Apple Watch app**](https://apps.apple.com/us/app/bicino/id6788977349) and pair your bike computer.
+3. **Ride.** Track your workout and check your live ride statistics on your bike computer.
+4. **Analyze.** Check your ride stats and GPS track in Apple Fitness and Strava.
+
+## Contributing
+
+Explore proposed and in-progress features on our [open roadmap](https://github.com/seichris/open-bike-computer/issues?q=is%3Aissue%20state%3Aopen%20label%3Afeature). Before starting code contributions, check our [CONTRIBUTING.md](CONTRIBUTING.md) for the best setup, custom device debugging and logging tools, and the [hardware docs](hardware/).
+
+Ideas and feature requests are welcome, too! [Open an issue here](https://github.com/seichris/open-bike-computer/issues/new).
 
 ## License
 

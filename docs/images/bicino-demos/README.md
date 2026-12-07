@@ -18,4 +18,4 @@ Final ride previews recorded on Bicino 1.75 and shown at 2× on the [Global Navi
 
 [![Play the Shanghai Bund waterfront ride](previews/shanghai.png)](firmware-175/shanghai-navigation-2x.mp4)
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The [replay tools and route fixtures](https://github.com/seichris/open-bike-computer/tree/experiment/bicino-landmark-replay-app/tools/bicino-demo) reproduce the landmark captures.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The [replay tools and route fixtures](https://github.com/seichris/open-bike-computer/tree/c9b8bcfe6a0ee1406039a91eb8585f2e13621aea/tools/bicino-demo) document the physical ride capture workflow.
