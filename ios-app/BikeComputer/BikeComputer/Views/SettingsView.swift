@@ -359,9 +359,7 @@ struct SettingsView: View {
                 SocialHubView(store: social, routeLibrary: routeLibrary)
             }
             .task(id: social.session.generation) {
-                guard social.session.state == .signedIn else { return }
-                do { try await social.refresh() }
-                catch { social.error = error.localizedDescription }
+                await social.prepareSettings()
             }
             }
         }
