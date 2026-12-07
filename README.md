@@ -107,6 +107,9 @@ Explore proposed and in-progress features on our [open roadmap](https://github.c
 
 Ideas and feature requests are welcome, too! [Open an issue here](https://github.com/seichris/open-bike-computer/issues/new).
 
+<details>
+<summary>See more bike computer screenshots</summary>
+
 ## Global 3D Maps and Navigation
 
 <table width="100%">
@@ -218,6 +221,8 @@ delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
     </td>
   </tr>
 </table>
+
+</details>
 
 ## License
 
