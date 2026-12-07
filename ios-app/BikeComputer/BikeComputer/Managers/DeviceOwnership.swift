@@ -776,11 +776,13 @@ enum BLEReconnectBackoff {
 }
 
 enum BLEConnectionPersistence {
-    // Trusted-device connects intentionally remain pending in CoreBluetooth so
-    // iOS can complete them when the accessory reappears, including while the
-    // app is suspended. Interactive pairing attempts remain bounded.
-    static func shouldCancelTimedOutConnection(isPairing: Bool) -> Bool {
-        isPairing
+    // Keep background reconnects pending for CoreBluetooth state restoration.
+    // Foreground reconnects can recover by scanning for the saved peripheral.
+    static func shouldCancelTimedOutConnection(
+        isPairing: Bool,
+        isForegroundTrustedReconnect: Bool
+    ) -> Bool {
+        isPairing || isForegroundTrustedReconnect
     }
 }
 

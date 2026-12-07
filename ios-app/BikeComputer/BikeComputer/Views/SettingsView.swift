@@ -3263,6 +3263,8 @@ private struct DiagnosticsTransferNetworkSettingsSection: View {
 #if DEBUG
 private struct RemoteDeviceDebugWebView: UIViewRepresentable {
     let session: DeviceTransferSession
+    let frameSaveRequest: UUID?
+    let reportFrameSave: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(session: session)
@@ -3277,7 +3279,10 @@ private struct RemoteDeviceDebugWebView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        guard let frameSaveRequest else { return }
+        context.coordinator.saveFrame(frameSaveRequest, from: webView, completion: reportFrameSave)
+    }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.stopLoading()
@@ -3289,6 +3294,7 @@ private struct RemoteDeviceDebugWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let session: DeviceTransferSession
         private let pageURL: URL
+        private var lastFrameSaveRequest: UUID?
 
         init(session: DeviceTransferSession) {
             self.session = session
@@ -3302,6 +3308,45 @@ private struct RemoteDeviceDebugWebView: UIViewRepresentable {
             request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
             request.timeoutInterval = 15
             webView.load(request)
+        }
+
+        func saveFrame(_ request: UUID, from webView: WKWebView, completion: @escaping (String) -> Void) {
+            guard lastFrameSaveRequest != request else { return }
+            lastFrameSaveRequest = request
+            guard matchesPage(webView.url) else {
+                DispatchQueue.main.async { completion("Wait for the secure console to load.") }
+                return
+            }
+            let script = """
+                (() => {
+                    const canvas = document.getElementById('screen');
+                    const save = document.getElementById('png');
+                    return canvas instanceof HTMLCanvasElement && save?.disabled === false
+                        ? canvas.toDataURL('image/png').split(',', 2)[1] : null;
+                })()
+                """
+            webView.evaluateJavaScript(script) { [weak self, weak webView] result, error in
+                guard let self, let webView, self.matchesPage(webView.url) else { return }
+                guard error == nil, let encoded = result as? String, encoded.utf8.count < 2_000_000,
+                      let data = Data(base64Encoded: encoded),
+                      data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+                      let image = UIImage(data: data)?.cgImage,
+                      (image.width == 466 && image.height == 466) ||
+                          (image.width == 410 && image.height == 502),
+                      let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                    completion("Wait for a live device frame and try again.")
+                    return
+                }
+                do {
+                    let directory = documents.appendingPathComponent("BicinoDemoCaptures", isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let filename = "Bicino-\(request.uuidString.prefix(8)).png"
+                    try data.write(to: directory.appendingPathComponent(filename), options: .atomic)
+                    completion("Saved \(filename)")
+                } catch {
+                    completion("Could not save the device frame.")
+                }
+            }
         }
 
         func webView(
@@ -3372,11 +3417,39 @@ private struct RemoteDeviceDebugConsoleView: View {
     @EnvironmentObject private var bleManager: BLEManager
     @Environment(\.dismiss) private var dismiss
     let session: DeviceTransferSession
+    @State private var frameSaveRequest: UUID?
+    @State private var consoleMessage: String?
 
     var body: some View {
-        RemoteDeviceDebugWebView(session: session)
+        RemoteDeviceDebugWebView(session: session, frameSaveRequest: frameSaveRequest) { message in
+            consoleMessage = message
+        }
             .navigationTitle("Device Debug Console")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("3D Capture") {
+                        Button("High Building Density") { measureBuildings(applyHighDensity: true) }
+                        Button("Read Building Count") { measureBuildings(applyHighDensity: false) }
+                        Button("Show Map + Navigation") {
+                            Task {
+                                let outcome = await bleManager.activateDeviceScreen(.show([.mapPlusNavigation]))
+                                consoleMessage = DeviceScreenActivationReplyText.text(for: outcome, requested: "Map + Navigation")
+                            }
+                        }
+                    }
+                    .disabled(!sessionIsAuthorized)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Save Frame") { frameSaveRequest = UUID() }
+                        .disabled(!sessionIsAuthorized)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let consoleMessage {
+                    Text(consoleMessage).font(.footnote).padding(8)
+                }
+            }
             .onAppear(perform: dismissIfAuthorizationChanged)
             .onChange(of: sessionIsAuthorized) { authorized in
                 if !authorized { dismiss() }
@@ -3390,6 +3463,24 @@ private struct RemoteDeviceDebugConsoleView: View {
             ),
             as: session
         )
+    }
+
+    private func measureBuildings(applyHighDensity: Bool) {
+        let map = RendererBenchmarkMapFixtureIdentity(
+            id: bleManager.mapTransferActiveMapId,
+            sha256: bleManager.activeMapManifestReceipt
+        )
+        Task {
+            do {
+                let result = try await SecureRendererBenchmarkController.singaporeBuildingCount(
+                    session: session,
+                    activateHighDensityFor: applyHighDensity ? map : nil
+                )
+                consoleMessage = "\(result.render.buildings.extruded) extruded · \(result.render.buildings.rendered) drawn · \(result.tuning.profile)"
+            } catch {
+                consoleMessage = error.localizedDescription
+            }
+        }
     }
 
     private func dismissIfAuthorizationChanged() {
@@ -4049,6 +4140,19 @@ private struct DeveloperSettingsView: View {
 
 #if DEBUG
             RemoteDeviceDebugSettingsSection()
+            if let riverValleyPack = offlineMapManager.cachedPackURLs.first(where: {
+                SavedMapArtifactMetadataStore.load(for: $0)?.mapID ==
+                    "singapore-orchard-and-river-valley-b519d0c500"
+            }) {
+                Section {
+                    Button("Install River Valley POI Map") {
+                        offlineMapManager.transferCachedPack(at: riverValleyPack, bleManager: bleManager)
+                    }
+                    .disabled(!bleManager.isNavigationReady || !bleManager.deviceTransferMode.isEmpty ||
+                        bleManager.mapTransferModeEnabled || offlineMapManager.isDeviceTransferBusy ||
+                        offlineMapManager.hasActiveBackgroundUpload)
+                }
+            }
             RendererBenchmarkReplaySettingsSection(
                 isNavigationActive: isNavigationActive
             )

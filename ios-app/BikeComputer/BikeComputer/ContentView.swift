@@ -550,7 +550,54 @@ struct ContentView: View {
         }
         .task {
 #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--orchard-bench-listen") {
+                while !Task.isCancelled {
+                    if coordinator.bleManager.isNavigationReady && !coordinator.isNavigating {
+                        await runWiderSingaporeDemoIfRequested()
+                    }
+                    try? await Task.sleep(for: .milliseconds(750))
+                }
+                return
+            }
+
+            let captureElevatedMap = ProcessInfo.processInfo.arguments.contains("--capture-dubai-elevated-map")
+            let restoreDemoZoom = ProcessInfo.processInfo.arguments.contains("--restore-dubai-map-zoom")
+            if captureElevatedMap || restoreDemoZoom || ProcessInfo.processInfo.arguments.contains("--capture-dubai-standalone-map") {
+                await captureDubaiStandaloneMap(elevated: captureElevatedMap || restoreDemoZoom, restoreZoomOnly: restoreDemoZoom)
+                return
+            }
+
+            if let landmark = ProcessInfo.processInfo.arguments.first(where: {
+                $0.hasPrefix("--record-landmark-ride=")
+            }) {
+                await runLandmarkRide(String(landmark.dropFirst("--record-landmark-ride=".count)))
+                return
+            }
+            if ProcessInfo.processInfo.arguments.contains("--timed-dubai-road-replay") {
+                await runTimedRoadReplay()
+                return
+            }
+
+            if let selection = ProcessInfo.processInfo.arguments.first(where: {
+                $0.hasPrefix("--orchard-installed-map=")
+            }) {
+                await selectInstalledOrchardVideoMap(String(selection.dropFirst("--orchard-installed-map=".count)))
+                return
+            }
             await runSavedRouteDetourAcceptanceIfRequested()
+            await runWiderSingaporeDemoIfRequested()
+
+            let demoRequest = URL.documentsDirectory.appendingPathComponent("capture-singapore-175.request")
+            if FileManager.default.fileExists(atPath: demoRequest.path),
+               (try? FileManager.default.removeItem(at: demoRequest)) != nil {
+                await SecureRendererBenchmarkController.captureSingaporeDemo(coordinator: coordinator)
+            }
+
+            let benchmark = URL.documentsDirectory.appendingPathComponent("benchmark-singapore-175.request")
+            if FileManager.default.fileExists(atPath: benchmark.path),
+               (try? FileManager.default.removeItem(at: benchmark)) != nil {
+                await SecureRendererBenchmarkController.benchmarkSingaporeBuildings(coordinator: coordinator)
+            }
 #endif
         }
         .onAppear {
@@ -833,6 +880,865 @@ struct ContentView: View {
     /// DEBUG only: `--saved-route-acceptance-gpx=<file in Documents>` imports
     /// that GPX and starts it as a saved route, for scripted on-device detour
     /// acceptance with simulated location. Release builds never compile it.
+    private func runWiderSingaporeDemoIfRequested() async {
+        let documents = URL.documentsDirectory
+        let request = documents.appendingPathComponent("wide-singapore-175.request")
+        guard let requestText = try? String(contentsOf: request, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              (try? FileManager.default.removeItem(at: request)) != nil else { return }
+        let requestFields = requestText.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        let suppliedAction = requestFields[0]
+        let isDubai = suppliedAction.hasPrefix("dubai-")
+        let action = isDubai ? String(suppliedAction.dropFirst("dubai-".count)) : suppliedAction
+        let progressURL = documents.appendingPathComponent(
+            isDubai ? "downtown-dubai-map-progress.txt" : "wide-singapore-map-progress.txt"
+        )
+        func note(_ text: String) {
+            try? Data(text.utf8).write(to: progressURL, options: .atomic)
+        }
+
+        let ble = coordinator.bleManager
+        let map = offlineMapManager
+        let bounds = isDubai
+            ? OfflineMapBounds(minLon: 55.244, minLat: 25.169, maxLon: 55.308, maxLat: 25.233)
+            : OfflineMapBounds(minLon: 103.815, minLat: 1.2948, maxLon: 103.852, maxLat: 1.3138)
+        func cachedWiderMap() -> (URL, String)? {
+            for url in map.cachedPackURLs where url.pathExtension == "bmap" {
+                guard let manifest = OfflineMapPackPreviewReader.manifest(for: url),
+                      let id = manifest.mapId,
+                      let area = manifest.previewBounds,
+                      abs(area.minLongitude - bounds.minLon) < 0.0001,
+                      abs(area.maxLongitude - bounds.maxLon) < 0.0001,
+                      abs(area.minLatitude - bounds.minLat) < 0.0001,
+                      abs(area.maxLatitude - bounds.maxLat) < 0.0001,
+                      (manifest.target?.formatVersion ?? 0) >= 3 else { continue }
+                return (url, id)
+            }
+            return nil
+        }
+
+        note("Waiting for Bicino One")
+        for tick in 0..<45 {
+            if ble.isNavigationReady, ble.hasReceivedDeviceCapabilities, !map.isBusy { break }
+            if tick == 8, (isDubai || action == "capture-forward-map-design"), !ble.isNavigationReady,
+               ble.knownDevices.contains(where: {
+                   $0.deviceID == ble.activeDeviceID && BicinoReplayTarget.matches($0.shortIdentifier)
+               }) {
+                ble.reconnectToLastDevice()
+            }
+            if ble.isNavigationReady, tick % 3 == 0 {
+                _ = ble.requestDeviceCapabilities()
+                _ = ble.requestMapTransferStatus()
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        guard ble.isNavigationReady,
+              ble.knownDevices.contains(where: {
+                  $0.deviceID == ble.activeDeviceID && BicinoReplayTarget.matches($0.shortIdentifier)
+              }),
+              !coordinator.isNavigating else {
+            let expectedActive = ble.knownDevices.contains {
+                $0.deviceID == ble.activeDeviceID && BicinoReplayTarget.matches($0.shortIdentifier)
+            }
+            note("Failed: Bicino One must be connected with navigation idle. BLE connected=\(ble.isConnected), navigation ready=\(ble.isNavigationReady), Bicino One selected=\(expectedActive), navigating=\(coordinator.isNavigating)")
+            return
+        }
+
+        switch action {
+        case "select" where isDubai:
+            var inventory: DeviceMapLibrary?
+            for tick in 0..<50 {
+                if let library = ble.deviceMapLibrary, library.isComplete {
+                    inventory = library
+                    break
+                }
+                if tick % 10 == 0 { _ = ble.requestDeviceMapLibrary() }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard let inventory else {
+                note("Failed: Bicino One did not return its complete map inventory.")
+                return
+            }
+            guard let installed = inventory.maps.first(where: {
+                $0.mapID == "gcc-states-b5153b10f1" && $0.isAvailable
+                    && $0.boundsE7 == [552165260, 251232583, 553233506, 252199386]
+            }) else {
+                note("Failed: The signed Downtown Dubai pack is missing from this device inventory.")
+                return
+            }
+            do {
+                if inventory.selectedSessionID != installed.sessionID {
+                    _ = await ble.activateDeviceScreen(.show([.rideStats]))
+                    do {
+                        try await ble.performDeviceMapLibraryCommand(
+                            "select", map: installed, timeoutSeconds: 140
+                        )
+                    } catch {
+                        _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation]))
+                        throw error
+                    }
+                }
+                _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation]))
+                for tick in 0..<24 {
+                    if ble.mapTransferActiveMapId == installed.mapID,
+                       ble.deviceMapLibrary?.selectedSessionID == installed.sessionID {
+                        note("Active \(installed.mapID)")
+                        return
+                    }
+                    if tick % 6 == 0 { _ = ble.requestMapTransferStatus() }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                note("Failed: The device did not confirm the Downtown Dubai pack as active.")
+            } catch {
+                note("Failed: \(error.localizedDescription)")
+            }
+        case "generate", "production":
+            let previousServer = map.serverURLString
+            defer { map.serverURLString = previousServer }
+            if action == "production" {
+                for _ in 0..<10 where map.hasPendingMapJob && map.currentJob == nil {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                if map.hasPendingMapJob {
+                    guard let failed = map.currentJob, failed.status == "failed",
+                          failed.errorCode == "source_cache_unavailable",
+                          let geometry = failed.geometry?.bounds,
+                          geometry.count == bounds.apiArray.count,
+                          zip(geometry, bounds.apiArray).allSatisfy({
+                              abs($0.0 - $0.1) < 0.0001
+                          }) else {
+                        note("A separate map job is pending. Its state was preserved.")
+                        return
+                    }
+                    map.forgetPendingMapJob()
+                }
+                map.serverURLString = OfflineMapServiceConfig.productionServerURLString
+            }
+            if let (url, id) = cachedWiderMap() {
+                note("Ready \(id) \(url.lastPathComponent)")
+                return
+            }
+            map.beginMapAreaSelection()
+            map.updateMapAreaSelection(bounds: bounds)
+            map.createJobFromSelectedMapArea(bleManager: ble)
+            for _ in 0..<180 {
+                if let (url, id) = cachedWiderMap() {
+                    note("Ready \(id) \(url.lastPathComponent)")
+                    return
+                }
+                if let error = map.errorMessage, !map.isBusy {
+                    note("Failed to create the wider map: \(error) [\(map.currentJob?.errorCode ?? "unknown")]")
+                    return
+                }
+                note("Generation: \(map.statusMessage); job: \(map.currentJob?.status ?? "none"); download: \(Int(map.downloadProgress * 100))%")
+                try? await Task.sleep(for: .seconds(2))
+            }
+            note("The device app is still waiting for the wider map. \(map.statusMessage)")
+        case "status":
+            for _ in 0..<3 {
+                _ = ble.requestMapTransferStatus()
+                try? await Task.sleep(for: .seconds(1))
+            }
+            note("Active: \(ble.mapTransferActiveMapId); activation: \(ble.mapTransferActivationStatus); first: \(ble.mapTransferActivationOwnerRecoveryCode ?? "-"); terminal: \(ble.mapTransferActivationTerminalCode ?? "-"); detail: \(ble.mapTransferActivationError ?? "-")")
+        case "install":
+            guard ble.hasReceivedDeviceCapabilities else {
+                note("Bicino One did not answer repeated map capability requests.")
+                return
+            }
+            guard let (url, id) = cachedWiderMap() else {
+                note("Failed: the signed wider map is missing from the iPhone.")
+                return
+            }
+            if ble.mapTransferActiveMapId == id {
+                note("Active \(id)")
+                return
+            }
+            defer {
+                Task { _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation])) }
+            }
+            _ = await ble.activateDeviceScreen(.show([.rideStats]))
+            map.transferCachedPack(at: url, bleManager: ble)
+            func activationDetail() -> String {
+                "activation: \(ble.mapTransferActivationStatus); first: \(ble.mapTransferActivationOwnerRecoveryCode ?? "-"); terminal: \(ble.mapTransferActivationTerminalCode ?? "-"); detail: \(ble.mapTransferActivationError ?? "-")"
+            }
+            for _ in 0..<180 {
+                if ble.mapTransferActiveMapId == id, !map.isDeviceTransferBusy {
+                    note("Active \(id)")
+                    return
+                }
+                if let error = map.errorMessage, !map.isDeviceTransferBusy {
+                    _ = ble.requestMapTransferStatus()
+                    try? await Task.sleep(for: .seconds(1))
+                    note("Failed to install the wider map: \(error); \(activationDetail())")
+                    return
+                }
+                note("Install: \(map.statusMessage); progress: \(Int(map.transferProgress * 100))%; \(activationDetail())")
+                try? await Task.sleep(for: .seconds(2))
+            }
+            note("The device app is still waiting for map activation. \(map.statusMessage)")
+        case "friends", "friends-phone":
+            guard let (_, id) = cachedWiderMap() else {
+                note("The wider map is missing from the iPhone.")
+                return
+            }
+            for tick in 0..<25 where ble.mapTransferActiveMapId != id {
+                if tick % 4 == 0 { _ = ble.requestMapTransferStatus() }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            guard ble.mapTransferActiveMapId == id else {
+                note("Bicino One has not reported the wider map as active.")
+                return
+            }
+            await runSingaporeFriendsCapture(
+                documents: documents, includeHardware: action == "friends", note: note)
+        case "capture", "capture-zoom", "capture-forward", "capture-forward-2", "capture-forward-fixture",
+             "capture-forward-ride", "capture-forward-resume13", "capture-forward-tail",
+             "capture-forward-map-design":
+            let environment = ProcessInfo.processInfo.environment
+            let designProfiles = ["current", "design-night", "design-day", "design-night-predictive", "design-night-turns"]
+            let replayRequest = requestFields.count == 5 ? requestFields : nil
+            let requestedDesignProfile = replayRequest?[1] ?? environment["BICINO_MAP_REPLAY_PROFILE"] ?? "design-night"
+            let designProfile = action == "capture-forward-map-design" && designProfiles.contains(requestedDesignProfile)
+                ? requestedDesignProfile : nil
+            let designZoom = UInt8(replayRequest?[2] ?? environment["BICINO_MAP_REPLAY_ZOOM"] ?? "2") ?? 2
+            guard let (_, id) = cachedWiderMap() else {
+                note("Failed: the new map receipt is unavailable.")
+                return
+            }
+            note("Capturing on \(id)")
+            await SecureRendererBenchmarkController.captureSingaporeDemo(
+                coordinator: coordinator,
+                expectedMapID: id,
+                widerCapture: true,
+                closeZoom: action != "capture",
+                forwardOrchard: action.hasPrefix("capture-forward"),
+                zoomLevel: designProfile != nil ? min(4, max(1, designZoom))
+                    : (["capture-forward-2", "capture-forward-fixture"].contains(action) ? 2 : 1),
+                exportOrchardFixture: action == "capture-forward-fixture",
+                recordRide: designProfile != nil ||
+                    ["capture-forward-ride", "capture-forward-resume13", "capture-forward-tail"].contains(action),
+                rideStartMeters: action == "capture-forward-tail" ? 207.6
+                    : (action == "capture-forward-resume13" ? 130.6 : nil),
+                rideTail: action == "capture-forward-tail",
+                mapDesignProfile: designProfile,
+                mapDesignRestoreZoom: designProfile == nil ? nil : UInt8(replayRequest?[3] ?? environment["BICINO_MAP_REPLAY_RESTORE_ZOOM"] ?? ""),
+                mapDesignTransport: replayRequest?[4] ?? environment["BICINO_MAP_REPLAY_TRANSPORT"]
+            )
+        default:
+            note("Failed: unknown Singapore demo step.")
+        }
+    }
+
+    private func runSingaporeFriendsCapture(
+        documents: URL,
+        includeHardware: Bool,
+        note: (String) -> Void
+    ) async {
+        let center = CLLocation(latitude: SocialCoordinator.singaporeDemoLatitude,
+                                longitude: SocialCoordinator.singaporeDemoLongitude)
+        let ble = coordinator.bleManager
+        for _ in 0..<25 {
+            if let fix = coordinator.currentLocation, fix.distance(from: center) < 60 { break }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        guard let fix = coordinator.currentLocation,
+              fix.distance(from: center) < 60, let map = mapViewControlState.mapView,
+              ble.supportsGroupRiders, ble.supportsRemoteDeviceDebug else {
+            note("Friends capture requires the Orchard location and hardware rider support.")
+            return
+        }
+        let wasIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer {
+            social.clearSingaporeDemoFriends()
+            UIApplication.shared.isIdleTimerDisabled = wasIdleTimerDisabled
+        }
+        func setDistance(_ distance: CLLocationDistance) {
+            let camera = MKMapCamera(lookingAtCenter: center.coordinate, fromDistance: distance,
+                                     pitch: 0, heading: 0)
+            map.setCamera(camera, animated: false)
+        }
+        map.setUserTrackingMode(.none, animated: false)
+        setDistance(680)
+        social.stageSingaporeDemoFriends()
+        let refreshRiders = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled else { return }
+                social.stageSingaporeDemoFriends()
+            }
+        }
+        defer { refreshRiders.cancel() }
+        note("Six demo friends staged at public Orchard locations")
+        if includeHardware {
+            _ = await ble.activateDeviceScreen(.show([.map]))
+            try? await Task.sleep(for: .seconds(8))
+            await SecureRendererBenchmarkController.captureSingaporeFriends(coordinator: coordinator)
+        }
+        // The operator starts the physical iPhone recorder before requesting
+        // the MapKit zoom. The request lives only in the app-local directory.
+        let action = documents.appendingPathComponent("singapore-friends-camera.request")
+        let expiry = Date().addingTimeInterval(330)
+        while Date() < expiry, !Task.isCancelled {
+            if let command = try? String(contentsOf: action, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               (try? FileManager.default.removeItem(at: action)) != nil {
+                if command == "stop" { break }
+                if command == "close" {
+                    setDistance(680)
+                    note("Friends close view ready")
+                }
+                if command == "zoom-out" {
+                    let start = map.camera.centerCoordinateDistance
+                    for step in 1...60 {
+                        let t = Double(step) / 60
+                        let fraction = t * t * (3 - 2 * t)
+                        setDistance(start * pow(8800 / start, fraction))
+                        try? await Task.sleep(for: .milliseconds(45))
+                    }
+                    note("Friends wide view ready")
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation]))
+        note("Friends demo ended")
+    }
+
+    private func selectInstalledOrchardVideoMap(_ name: String) async {
+        let progress = URL.documentsDirectory.appendingPathComponent("orchard-installed-map-progress.txt")
+        func report(_ text: String) {
+            try? Data(text.utf8).write(to: progress, options: .atomic)
+        }
+        let orchard = (
+            "malaysia-singapore-and-brunei-aa84750713",
+            "805bf4b40698c9ecaa7c8cc2586b84de2d110da7dcde3d9f2bc611e06852c0e3",
+            "e0e8a8ed6c441d56394d81208a2f9d565a46850490449242544def8ccad2420c"
+        )
+        let dubai = (
+            "gcc-states-b5153b10f1",
+            "a5162f6cd4ce38fe6404a73f1cf394e64351dd03f4405541169e26c765258fc1",
+            "8c5a2de1189111accf93fda20327f863c62cd3f01762c381f36d2ebfc4129102"
+        )
+        let shanghai = (
+            "shanghai-b170d1bfa9",
+            "2f09e509efd42fa09785b6d61f98e97c009b70f7a1a7642a191915f6980970ff",
+            "21be41f15b5fd64a74d96520b5a67b9c69bbf446c2db839970d4dde6c0af29d5"
+        )
+        guard ["singapore", "dubai", "shanghai"].contains(name) else { return }
+        let target = name == "singapore" ? orchard : (name == "shanghai" ? shanghai : dubai)
+        let previous = name == "singapore" ? dubai : (name == "shanghai" ? dubai : shanghai)
+        let previousVersions = name == "dubai" ? [previous, orchard] : [previous]
+        let ble = coordinator.bleManager
+        let wasIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = wasIdleTimerDisabled }
+
+        report("Waiting for the current map on Bicino One")
+        for tick in 0..<40 {
+            if ble.isNavigationReady && ble.hasFreshMapTransferStatus &&
+                (previousVersions.contains(where: { $0.0 == ble.mapTransferActiveMapId }) || ble.mapTransferActiveMapId == target.0) {
+                break
+            }
+            if tick % 5 == 0 && ble.isNavigationReady {
+                _ = ble.requestMapTransferStatus()
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        guard ble.isNavigationReady, ble.hasFreshMapTransferStatus,
+              !coordinator.isNavigating, !offlineMapManager.isDeviceTransferBusy,
+              ble.knownDevices.contains(where: {
+                  $0.deviceID == ble.activeDeviceID && BicinoReplayTarget.matches($0.shortIdentifier)
+              }) else {
+            report("Failed: Bicino One must be connected with navigation and transfers idle.")
+            return
+        }
+        func active(_ version: (String, String, String)) -> Bool {
+            ble.mapTransferActiveMapId == version.0 &&
+                ble.mapTransferActiveSessionId == version.1 &&
+                ble.activeMapManifestReceipt == version.2
+        }
+        if active(target) {
+            report("Active \(target.0)")
+            return
+        }
+        guard previousVersions.contains(where: active) else {
+            report("Failed: The active map identity differs from the expected version.")
+            return
+        }
+        _ = await ble.activateDeviceScreen(.show([.rideStats]))
+        defer {
+            Task { _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation])) }
+        }
+        report("Reading the installed map inventory")
+        _ = ble.requestDeviceMapLibrary()
+        for tick in 0..<32 {
+            if ble.deviceMapLibrary?.isComplete == true { break }
+            if tick == 12 { _ = ble.requestDeviceMapLibrary() }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        guard let library = ble.deviceMapLibrary, library.isComplete,
+              let installed = library.installed(mapID: target.0, manifestReceipt: target.2,
+                                                signedManifestReceipt: target.1),
+              installed.sessionID == target.1 else {
+            report("Failed: The exact installed map was unavailable in the inventory.")
+            return
+        }
+        do {
+            report("Selecting the verified installed map on Bicino One")
+            try await ble.performDeviceMapLibraryCommand("select", map: installed, timeoutSeconds: 135)
+            for tick in 0..<20 {
+                if active(target) {
+                    report("Active \(target.0)")
+                    return
+                }
+                if tick % 4 == 0 { _ = ble.requestMapTransferStatus() }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            report("Failed: The renderer did not confirm the selected map.")
+        } catch {
+            report("Failed: \(error.localizedDescription) [\(ble.deviceMapLibrary?.commandError ?? ble.mapTransferLastError ?? "unknown")]")
+        }
+    }
+
+    private func captureDubaiStandaloneMap(elevated: Bool, restoreZoomOnly: Bool) async {
+        let screenType: ConfiguredDeviceScreenType = elevated ? .mapPlusNavigation : .map
+        let documents = URL.documentsDirectory
+        let progress = documents.appendingPathComponent("dubai-standalone-map.txt")
+        let finish = documents.appendingPathComponent("dubai-standalone-map-finish.request")
+        try? FileManager.default.removeItem(at: finish)
+        let ble = coordinator.bleManager
+        let settings = ble.deviceScreenConfigurationController
+        let savedIdle = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = savedIdle }
+        func report(_ text: String) {
+            try? Data(text.utf8).write(to: progress, options: .atomic)
+        }
+        report("Waiting for Bicino One")
+        for tick in 0..<110 {
+            if ble.isNavigationReady, ble.mapTransferActiveMapId == "gcc-states-b5153b10f1",
+               settings.state == .ready { break }
+            if tick % 9 == 0, ble.isNavigationReady {
+                if case .failed = settings.state { settings.requestSnapshot() }
+                _ = ble.requestMapTransferStatus()
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let diagnostics = ble.debugLogText.split(separator: "\n").filter {
+            $0.contains("trusted") || BicinoReplayTarget.observed(in: $0) ||
+                $0.contains("Connected to:") || $0.contains("connection timed out")
+        }
+        try? Data(diagnostics.joined(separator: "\n").utf8).write(
+            to: documents.appendingPathComponent("dubai-standalone-ble.txt"), options: .atomic
+        )
+        guard ble.isNavigationReady, !coordinator.isNavigating,
+              ble.mapTransferActiveMapId == "gcc-states-b5153b10f1",
+              ble.activeMapManifestReceipt == "8c5a2de1189111accf93fda20327f863c62cd3f01762c381f36d2ebfc4129102",
+              ble.knownDevices.contains(where: { BicinoReplayTarget.matches($0.shortIdentifier) && $0.deviceID == ble.activeDeviceID }),
+              settings.state == .ready, settings.draft == settings.acknowledgedDocument,
+              var screen = settings.acknowledgedDocument?.instances.first(where: { $0.type == screenType }),
+              let savedProfile = screen.mapProfile else {
+            report("Failed: the saved Bicino One map screen is unavailable")
+            return
+        }
+        func set(_ profile: DeviceScreenMapProfile) async -> Bool {
+            if screen.mapProfile != profile {
+                screen.mapProfile = profile
+                settings.update(instance: screen)
+                settings.save()
+            }
+            for _ in 0..<36 {
+                if settings.acknowledgedDocument?.instances.first(where: { $0.id == screen.id })?.mapProfile == profile {
+                    return true
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            return false
+        }
+        var profile = savedProfile
+        if restoreZoomOnly {
+            profile.zoomLevel = 1
+            report(await set(profile) ? "Original guidance zoom restored" : "Failed: guidance zoom could not be restored")
+            return
+        }
+        profile.zoomLevel = elevated ? 3 : 2
+        if elevated {
+            profile.birdsEyeEnabled = true
+            profile.birdsEyePerspective = 1
+            profile.buildings3DEnabled = true
+            profile.rotationMode = 1
+        }
+        guard await set(profile) else {
+            _ = await set(savedProfile)
+            report("Failed: normal map zoom was not confirmed")
+            return
+        }
+        _ = await ble.activateDeviceScreen(.show([screenType]))
+        for tick in 0..<80 {
+            _ = ble.sendGPSPosition(lat: 25.199442393950683, lon: 55.272602188042306,
+                                    heading: 110, speedMetersPerSecond: 0,
+                                    horizontalAccuracyMeters: 5, locationTimestamp: Date())
+            if tick == 7 { report("Standalone Map ready") }
+            if FileManager.default.fileExists(atPath: finish.path) { break }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        let restored = await set(savedProfile)
+        _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation]))
+        report(restored ? "Standalone Map capture complete and settings restored" : "Failed: original Map zoom could not be confirmed")
+    }
+
+    private struct LandmarkRideFixture: Decodable {
+        let name: String
+        let street: String
+        let mapID: String
+        let mapReceipt: String
+        let points: [RouteCoordinateV1]
+        let zoom: UInt8
+        let restoreZoom: UInt8?
+        let speed: Double
+        let seconds: Int
+        let way: String
+        let rightTurnCueEndIndex: Int?
+
+        func route(distances: [Double]) throws -> NavigationRouteV1 {
+            guard let first = points.first, let last = points.last,
+                  let bounds = RouteBoundsV1.enclosing(points), let length = distances.last,
+                  seconds == 30, speed.isFinite, (1...8).contains(speed),
+                  (1...5).contains(zoom), length > speed * Double(seconds) + 15 else {
+                throw NavigationRouteValidationError.invalidDistance
+            }
+            let steps: [NavigationRouteStepV1]
+            if let turnEnd = rightTurnCueEndIndex {
+                guard turnEnd > 0, turnEnd < points.count - 1,
+                      distances.indices.contains(turnEnd) else {
+                    throw NavigationRouteValidationError.invalidStepRange(index: 0)
+                }
+                steps = [
+                    .init(id: 1, geometryStartIndex: 0, geometryEndIndex: turnEnd,
+                          instruction: "Turn right", maneuver: .right, distanceMeters: distances[turnEnd]),
+                    .init(id: 2, geometryStartIndex: turnEnd, geometryEndIndex: points.count - 1,
+                          instruction: street, maneuver: .straight, distanceMeters: length - distances[turnEnd]),
+                ]
+            } else {
+                steps = [.init(id: 1, geometryStartIndex: 0, geometryEndIndex: points.count - 1,
+                               instruction: street, maneuver: .straight, distanceMeters: length)]
+            }
+            let route = NavigationRouteV1(
+                id: UUID(), revision: 1,
+                provider: RouteProviderMetadataV1(providerID: "debug.landmark-osm",
+                                                 attribution: "OpenStreetMap contributors",
+                                                 storageScope: .activeOnly),
+                localeIdentifier: "en", transportType: .cycling,
+                source: RouteEndpointV1(coordinate: first, label: street),
+                destination: RouteEndpointV1(coordinate: last, label: name),
+                bounds: bounds, distanceMeters: length, expectedTravelTimeSeconds: nil,
+                name: name, points: points,
+                steps: steps,
+                normalizationVersion: 1
+            )
+            try route.validate()
+            return route
+        }
+
+        func location(at distance: Double, distances: [Double], moving: Bool) -> CLLocation? {
+            guard let i = distances.firstIndex(where: { $0 > distance }), i > 0 else { return nil }
+            let start = points[i - 1]
+            let end = points[i]
+            let fraction = (distance - distances[i - 1]) / (distances[i] - distances[i - 1])
+            let north = end.latitude - start.latitude
+            let east = (end.longitude - start.longitude) * cos(start.latitude * .pi / 180)
+            let course = (atan2(east, north) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+            return CLLocation(coordinate: .init(latitude: start.latitude + fraction * north,
+                                                longitude: start.longitude + fraction * (end.longitude - start.longitude)),
+                              altitude: 0, horizontalAccuracy: 5, verticalAccuracy: -1,
+                              course: course, speed: moving ? speed : 0, timestamp: Date())
+        }
+    }
+
+    private func runLandmarkRide(_ city: String) async {
+        guard city == "bund" || city == "burj" else { return }
+        let documents = URL.documentsDirectory
+        let progress = documents.appendingPathComponent("landmark-\(city)-progress.txt")
+        let signal = documents.appendingPathComponent("landmark-\(city)-start.request")
+        var notes = ""
+        func note(_ message: String) {
+            notes += message + "\n"
+            try? Data(notes.utf8).write(to: progress, options: .atomic)
+        }
+        let ble = coordinator.bleManager
+        let settings = ble.deviceScreenConfigurationController
+        let savedIdle = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = savedIdle }
+        var started = false
+        var restoreProfile: (UInt32, DeviceScreenMapProfile)?
+        do {
+            let fixture = try JSONDecoder().decode(
+                LandmarkRideFixture.self,
+                from: Data(contentsOf: documents.appendingPathComponent("landmark-\(city).json"))
+            )
+            let distances = NavigationGeometryV1.cumulativeDistances(for: fixture.points)
+            let route = try fixture.route(distances: distances)
+            note("Waiting for Bicino One and \(fixture.name)")
+            let savedPeripheral = ble.knownDevices.first(where: { BicinoReplayTarget.matches($0.shortIdentifier) })?.peripheralIdentifier
+            var reportedDiscovery = false
+            let diagnosticStatus = documents.appendingPathComponent("landmark-\(city)-reconnect.txt")
+            for tick in 0..<165 {
+                if !reportedDiscovery, let savedPeripheral,
+                   let found = ble.discoveredDevices.first(where: { BicinoReplayTarget.matches($0.shortIdentifier) }) {
+                    note("Rediscovered Bicino One matches saved peripheral: \(found.peripheralIdentifier == savedPeripheral)")
+                    reportedDiscovery = true
+                }
+                let reconnectEvents = ble.debugLogText.split(separator: "\n").filter { line in
+                    ["Attempting to reconnect to last device", "Last device not found", "Cannot reconnect",
+                     "Connecting to:", "Failed to connect", "didConnect", "Connection attempt cancelled",
+                     "explicit discovery", "Connection error:"].contains { line.contains($0) } || BicinoReplayTarget.observed(in: line)
+                }
+                try? Data(reconnectEvents.joined(separator: "\n").utf8).write(to: diagnosticStatus, options: .atomic)
+                if tick % 9 == 0, !ble.isConnecting, !ble.isConnected,
+                   !ble.isExplicitDiscoveryPending, !ble.isDiscoveringDevices,
+                   let target = ble.knownDevices.first(where: { BicinoReplayTarget.matches($0.shortIdentifier) }) {
+                    ble.connect(to: target)
+                }
+                if ble.isNavigationReady, ble.mapTransferActiveMapId == fixture.mapID,
+                   ble.activeMapManifestReceipt == fixture.mapReceipt { break }
+                if tick % 5 == 0, ble.isNavigationReady { _ = ble.requestMapTransferStatus() }
+                try await Task.sleep(for: .seconds(1))
+            }
+            guard ble.isNavigationReady, !coordinator.isNavigating,
+                  ble.mapTransferActiveMapId == fixture.mapID,
+                  ble.activeMapManifestReceipt == fixture.mapReceipt,
+                  ble.knownDevices.contains(where: {
+                    $0.deviceID == ble.activeDeviceID && BicinoReplayTarget.matches($0.shortIdentifier)
+                  }) else {
+                note("Failed: the intended landmark map is not active on Bicino One")
+                return
+            }
+            var retriedSnapshot = false
+            for _ in 0..<70 {
+                if settings.state == .ready, settings.acknowledgedDocument != nil { break }
+                if case .failed = settings.state, !retriedSnapshot {
+                    settings.requestSnapshot()
+                    retriedSnapshot = true
+                }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            guard settings.state == .ready, settings.draft == settings.acknowledgedDocument,
+                  var screen = settings.acknowledgedDocument?.instances.first(where: { $0.type == .mapPlusNavigation }),
+                  var profile = screen.mapProfile else {
+                note("Failed: Map + Navigation settings unavailable")
+                return
+            }
+            var savedProfile = profile
+            if let zoom = fixture.restoreZoom {
+                savedProfile.zoomLevel = zoom
+            }
+            restoreProfile = (screen.id, savedProfile)
+            profile.zoomLevel = fixture.zoom
+            profile.routeLineWidth = 14
+            profile.rotationMode = 1
+            profile.labelDensity = 3
+            screen.mapProfile = profile
+            if settings.acknowledgedDocument?.instances.first(where: { $0.id == screen.id })?.mapProfile != profile {
+                settings.update(instance: screen)
+                settings.save()
+                for _ in 0..<40 where settings.acknowledgedDocument?.instances.first(where: {
+                    $0.id == screen.id
+                })?.mapProfile != profile {
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            guard settings.acknowledgedDocument?.instances.first(where: { $0.id == screen.id })?.mapProfile == profile,
+                  let first = fixture.location(at: 0, distances: distances, moving: false) else {
+                throw NavigationRouteValidationError.insufficientGeometry
+            }
+            note("Map: \(fixture.mapID), zoom \(fixture.zoom), Course Up, route 14 px")
+            note("Route: \(fixture.street) (OpenStreetMap way \(fixture.way))")
+            _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation]))
+            if FileManager.default.fileExists(atPath: signal.path) {
+                try FileManager.default.removeItem(at: signal)
+            }
+            try coordinator.startTimedRoadReplay(route)
+            started = true
+            guard coordinator.applyTimedRoadReplayFix(first, replacement: nil) else {
+                throw NavigationRouteValidationError.insufficientGeometry
+            }
+            note("Panel video ready")
+            var signaled = false
+            for tick in 0..<220 {
+                if FileManager.default.fileExists(atPath: signal.path) {
+                    try FileManager.default.removeItem(at: signal)
+                    signaled = true
+                    break
+                }
+                if tick % 4 == 0 {
+                    if let hold = fixture.location(at: 0, distances: distances, moving: false) {
+                        _ = coordinator.applyTimedRoadReplayFix(hold, replacement: nil)
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            guard signaled else { throw CancellationError() }
+            let clock = ContinuousClock()
+            let start = clock.now
+            note("Panel video ride started ms=\(Int64(Date().timeIntervalSince1970 * 1000))")
+            for second in 0...fixture.seconds {
+                try await clock.sleep(until: start.advanced(by: .seconds(second)))
+                guard ble.isNavigationReady,
+                      let location = fixture.location(at: Double(second) * fixture.speed,
+                                                      distances: distances, moving: true),
+                      coordinator.applyTimedRoadReplayFix(location, replacement: nil) else {
+                    throw CancellationError()
+                }
+            }
+            note("Panel video ride ended ms=\(Int64(Date().timeIntervalSince1970 * 1000))")
+        } catch {
+            note("Failed: Landmark replay error: \(error.localizedDescription)")
+        }
+
+        if started { coordinator.stopNavigation() }
+        if let (id, profile) = restoreProfile,
+           var screen = settings.acknowledgedDocument?.instances.first(where: { $0.id == id }),
+           screen.mapProfile != profile {
+            screen.mapProfile = profile
+            settings.update(instance: screen)
+            settings.save()
+            for _ in 0..<35 where settings.acknowledgedDocument?.instances.first(where: {
+                $0.id == id
+            })?.mapProfile != profile {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            if settings.acknowledgedDocument?.instances.first(where: { $0.id == id })?.mapProfile == profile {
+                note("Map settings restored")
+            } else {
+                note("Map settings restoration could not be confirmed")
+            }
+        }
+        note("Replay cleanup complete")
+    }
+
+    private struct TimedRoadReplayFixture: Decodable {
+        struct Fix: Decodable {
+            let position: RouteCoordinateV1
+            let course: Double
+            let speed: Double
+        }
+
+        let name: String
+        let mapID: String
+        let initial: [RouteCoordinateV1]
+        let initialSteps: [NavigationRouteStepV1]
+        let replacement: [RouteCoordinateV1]
+        let replacementSteps: [NavigationRouteStepV1]
+        let replacementSecond: Int
+        let samples: [Fix]
+
+        func route(
+            points: [RouteCoordinateV1], steps: [NavigationRouteStepV1]
+        ) throws -> NavigationRouteV1 {
+            guard let first = points.first, let last = points.last,
+                  let bounds = RouteBoundsV1.enclosing(points) else {
+                throw NavigationRouteValidationError.insufficientGeometry
+            }
+            let route = NavigationRouteV1(
+                id: UUID(), revision: 1, provider: RouteProviderPolicyV1.importedGPX,
+                localeIdentifier: "en_AE", transportType: .cycling,
+                source: RouteEndpointV1(coordinate: first, label: "Downtown Dubai"),
+                destination: RouteEndpointV1(coordinate: last, label: "Dubai Tour"),
+                bounds: bounds, distanceMeters: NavigationGeometryV1.cumulativeDistances(for: points).last ?? 0,
+                expectedTravelTimeSeconds: nil, name: name, points: points, steps: steps,
+                normalizationVersion: 1
+            )
+            try route.validate()
+            return route
+        }
+    }
+
+    private func runTimedRoadReplay() async {
+        let documents = URL.documentsDirectory
+        let progress = documents.appendingPathComponent("timed-dubai-road-progress.txt")
+        func report(_ text: String) {
+            try? Data(text.utf8).write(to: progress, options: .atomic)
+        }
+        let ble = coordinator.bleManager
+        let previousIdleTimer = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        var started = false
+        defer {
+            if started { coordinator.stopNavigation() }
+            UIApplication.shared.isIdleTimerDisabled = previousIdleTimer
+        }
+
+        do {
+            let url = documents.appendingPathComponent("downtown-road-replay.json")
+            let fixture = try JSONDecoder().decode(TimedRoadReplayFixture.self, from: Data(contentsOf: url))
+            guard fixture.samples.count == 601,
+                  fixture.samples.indices.contains(fixture.replacementSecond) else {
+                report("Failed: unexpected replay timing")
+                return
+            }
+            let route = try fixture.route(points: fixture.initial, steps: fixture.initialSteps)
+            let replacement = try fixture.route(points: fixture.replacement, steps: fixture.replacementSteps)
+            report("Waiting for Bicino One and the Downtown Dubai map")
+            for tick in 0..<55 {
+                if ble.isNavigationReady, ble.mapTransferActiveMapId == fixture.mapID { break }
+                if tick % 6 == 0, ble.isNavigationReady { _ = ble.requestMapTransferStatus() }
+                try await Task.sleep(for: .seconds(1))
+            }
+            guard ble.isNavigationReady, !coordinator.isNavigating,
+                  ble.mapTransferActiveMapId == fixture.mapID,
+                  ble.knownDevices.contains(where: {
+                      $0.deviceID == ble.activeDeviceID && BicinoReplayTarget.matches($0.shortIdentifier)
+                  }) else {
+                report("Failed: Bicino One must be connected with the Dubai map active and navigation idle")
+                return
+            }
+            _ = await ble.activateDeviceScreen(.show([.mapPlusNavigation]))
+            try coordinator.startTimedRoadReplay(route)
+            started = true
+            let clock = ContinuousClock()
+            let start = clock.now
+            var maxDelayMs = 0.0
+            var routeUpdated = false
+            for (second, fix) in fixture.samples.enumerated() {
+                let deadline = start.advanced(by: .seconds(second))
+                try await clock.sleep(until: deadline)
+                let delay = deadline.duration(to: clock.now).components
+                maxDelayMs = max(maxDelayMs, Double(delay.seconds) * 1000 + Double(delay.attoseconds) / 1e15)
+                guard ble.isNavigationReady else {
+                    report("Failed: Bluetooth disconnected at second \(second)")
+                    return
+                }
+                let location = CLLocation(
+                    coordinate: .init(latitude: fix.position.latitude, longitude: fix.position.longitude),
+                    altitude: 0, horizontalAccuracy: 5, verticalAccuracy: -1,
+                    course: fix.course, speed: fix.speed, timestamp: Date()
+                )
+                let update = second == fixture.replacementSecond ? replacement : nil
+                guard coordinator.applyTimedRoadReplayFix(location, replacement: update) else {
+                    report("Failed: navigation rejected the replay at second \(second)")
+                    return
+                }
+                if update != nil {
+                    routeUpdated = true
+                    report("Destination changed at second \(second)")
+                } else if second == 225 {
+                    report("Stopped at second 225")
+                } else if second == 236 {
+                    report("Resumed at second 236")
+                } else if second.isMultiple(of: 15) {
+                    report("Replaying second \(second) of 600")
+                }
+            }
+            coordinator.stopNavigation()
+            started = false
+            report("Complete: 601 GPS fixes, 600 seconds, destination update \(routeUpdated), max scheduler lag \(Int(maxDelayMs)) ms")
+        } catch {
+            report("Failed: \(error.localizedDescription)")
+        }
+    }
+
     private func runSavedRouteDetourAcceptanceIfRequested() async {
         let prefix = "--saved-route-acceptance-gpx="
         guard let argument = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) }) else { return }
@@ -2531,6 +3437,9 @@ struct ContentView: View {
     }
 
     private var shouldShowOfflineMapStatusChip: Bool {
+#if DEBUG
+        if social.singaporeDemoRiders != nil { return false }
+#endif
         guard !isOnlyCheckingForServerMaps else {
             return false
         }

@@ -11,6 +11,78 @@ import Combine
 import MapKit
 import CoreLocation
 
+#if DEBUG
+enum OrchardCameraTrial: String, Codable {
+    case normal = "moving-ab"
+    case braking = "moving-brake"
+    case missed = "moving-miss"
+    case sharp = "moving-sharp"
+    case reroute = "moving-reroute"
+    case noisyWrongExit = "moving-noisy-wrong-exit"
+}
+
+struct OrchardCameraFixture {
+    let trial: OrchardCameraTrial
+    let startMeters: Double
+    let cornerMeters: Double
+    let entryHeading: Double
+    let exitHeading: Double
+    let originalExitHeading: Double?
+
+    private let cruiseSpeed = 25.0 / 3.6
+    private let brakeDuration = 2.0
+    private let stopDuration = 4.0
+    private var usesBraking: Bool { trial == .braking || trial == .noisyWrongExit }
+    private var brakeStart: Double { cornerMeters - 12.0 }
+    private var brakeStartTime: Double { (brakeStart - startMeters) / cruiseSpeed }
+    private var acceleration: Double { cruiseSpeed / brakeDuration }
+    private var stopMeters: Double { brakeStart + cruiseSpeed * brakeDuration / 2 }
+
+    var cornerTime: Double {
+        guard usesBraking else { return (cornerMeters - startMeters) / cruiseSpeed }
+        return brakeStartTime + brakeDuration + stopDuration
+            + sqrt(2 * (cornerMeters - stopMeters) / acceleration)
+    }
+
+    func motion(_ elapsed: Double) -> (metres: Double, speed: Double) {
+        guard usesBraking, elapsed >= brakeStartTime else {
+            return (startMeters + cruiseSpeed * elapsed, cruiseSpeed)
+        }
+        let sinceBraking = elapsed - brakeStartTime
+        if sinceBraking < brakeDuration {
+            return (brakeStart + cruiseSpeed * sinceBraking - acceleration * sinceBraking * sinceBraking / 2,
+                    cruiseSpeed - acceleration * sinceBraking)
+        }
+        let sinceStopped = sinceBraking - brakeDuration
+        if sinceStopped < stopDuration { return (stopMeters, 0) }
+        let sinceRestart = sinceStopped - stopDuration
+        if sinceRestart < brakeDuration {
+            return (stopMeters + acceleration * sinceRestart * sinceRestart / 2,
+                    acceleration * sinceRestart)
+        }
+        return (stopMeters + cruiseSpeed * (sinceRestart - brakeDuration / 2), cruiseSpeed)
+    }
+
+    var wrongExitHeading: Double {
+        (exitHeading - 28.0 + 360).truncatingRemainder(dividingBy: 360)
+    }
+
+    // One deterministic perturbation per second after the fork, with positive
+    // cross-track offset pointing toward the planned exit.
+    static let wrongExitHeadingNoise: [Double] = [9, 5, -8, 10, -6, 4, -10, 2]
+    static let wrongExitCrossTrackNoise: [Double] = [0.8, 1.7, -1.4, 1.2, -0.9, 1.4, -1.6, 0.4]
+}
+
+private struct OrchardCameraReplay {
+    let fixture: OrchardCameraFixture
+    let corner: CLLocationCoordinate2D
+    let startedAt: TimeInterval
+    let replacement: NavigationRouteV1?
+    let rerouteAtMeters: Double?
+    let onReroute: ((Double) -> Void)?
+}
+#endif
+
 /// Active route geometry for elevation consumers. Saved routes carry their
 /// archive content hash; MapKit routes and reroutes do not.
 struct NavigationElevationRouteV1: Equatable {
@@ -112,6 +184,12 @@ class NavigationEngine: NSObject, ObservableObject {
     private var simulationProgress: Double = 0.0 // 0.0 to 1.0 along route
     private var simulationSpeed: Double = 10.0 // meters per second (~36 km/h)
     private var lastSimulationUpdate: Date?
+#if DEBUG
+    private var singaporeDemoHeading: CLLocationDirection?
+    private var singaporeRideSpeed: CLLocationSpeed?
+    private var orchardCameraReplay: OrchardCameraReplay?
+    private var singaporePrerollEndMeters: Double?
+#endif
     
     // BLE Manager reference
     private var bleManager: BLEManager?
@@ -407,18 +485,23 @@ class NavigationEngine: NSObject, ObservableObject {
             return
         }
 
+        guard replaceActiveRoute(sharedRoute, at: normalizedCurrentLocation), isNavigating else { return }
+        resendCurrentDeviceGpsPosition()
+    }
+
+    private func replaceActiveRoute(_ sharedRoute: NavigationRouteV1, at location: CLLocation) -> Bool {
         let replacementSnapshot: NavigationSnapshotV1
         do {
             replacementSnapshot = try navigationRuntime.replaceRoute(
                 sharedRoute,
                 mode: .online,
                 currentLocation: NavigationLocationSampleV1(
-                    location: normalizedCurrentLocation
+                    location: location
                 )
             )
         } catch {
             print("Navigation runtime failed to replace route: \(error)")
-            return
+            return false
         }
         currentRoute = sharedRoute
         // A reroute is a different geometry: its profile is resolved anew.
@@ -444,12 +527,10 @@ class NavigationEngine: NSObject, ObservableObject {
         applyRuntimeSnapshot(
             replacementSnapshot,
             route: sharedRoute,
-            currentLocation: normalizedCurrentLocation
+            currentLocation: location
         )
-        guard isNavigating else { return }
-        resendCurrentDeviceGpsPosition()
-
         print("Navigation route replaced with \(sharedRoute.steps.count) steps")
+        return true
     }
 
     func distanceToCurrentStep(from location: CLLocation) -> CLLocationDistance? {
@@ -543,6 +624,12 @@ class NavigationEngine: NSObject, ObservableObject {
     }
     
     internal func stopSimulation() {
+#if DEBUG
+        singaporeDemoHeading = nil
+        singaporeRideSpeed = nil
+        orchardCameraReplay = nil
+        singaporePrerollEndMeters = nil
+#endif
         simulationTimer?.invalidate()
         simulationTimer = nil
         isSimulationMode = false
@@ -571,19 +658,40 @@ class NavigationEngine: NSObject, ObservableObject {
     
     private func updateSimulation() {
         guard let route = currentRoute, let lastUpdate = lastSimulationUpdate else { return }
+#if DEBUG
+        if let replay = orchardCameraReplay {
+            updateOrchardCameraReplay(replay)
+            return
+        }
+#endif
         
         let now = Date()
         let timeDelta = now.timeIntervalSince(lastUpdate)
         lastSimulationUpdate = now
         
         // Calculate distance covered in this time step
-        let distanceCovered = simulationSpeed * timeDelta
+#if DEBUG
+        let speed = singaporeRideSpeed ?? (singaporeDemoHeading == nil ? simulationSpeed : 0)
+        let distanceCovered = speed * timeDelta
+        let measuredCourse = singaporeDemoHeading ?? -1
+#else
+        let speed = simulationSpeed
+        let distanceCovered = speed * timeDelta
+        let measuredCourse: CLLocationDirection = -1
+#endif
         let totalDistance = route.distanceMeters
         
         // Update progress
         let progressDelta = distanceCovered / totalDistance
         simulationProgress += progressDelta
-        
+#if DEBUG
+        if let end = singaporePrerollEndMeters, simulationProgress * totalDistance >= end {
+            simulationProgress = end / totalDistance
+            singaporeRideSpeed = 0
+            singaporePrerollEndMeters = nil
+        }
+#endif
+
         if simulationProgress >= 1.0 {
             simulationProgress = 1.0
             print("Simulation complete")
@@ -606,8 +714,8 @@ class NavigationEngine: NSObject, ObservableObject {
                 altitude: 0,
                 horizontalAccuracy: 5,
                 verticalAccuracy: -1,
-                course: -1,
-                speed: simulationSpeed,
+                course: measuredCourse,
+                speed: speed,
                 timestamp: now
             )
 
@@ -619,18 +727,229 @@ class NavigationEngine: NSObject, ObservableObject {
         }
     }
     
+#if DEBUG
+    func startLocalMapDesignReplay(_ route: NavigationRouteV1) throws {
+        try beginNavigation(route: route, mode: .online, contentHash: nil,
+                            deleteAfter: nil, isTestMode: true,
+                            normalizedInitialLocation: nil)
+    }
+
+    func startTimedRoadReplay(_ route: NavigationRouteV1) throws {
+        try startLocalMapDesignReplay(route)
+        simulationTimer?.invalidate()
+        simulationTimer = nil
+    }
+
+    func applyTimedRoadReplayFix(_ location: CLLocation, replacement: NavigationRouteV1?) -> Bool {
+        guard isNavigating, isSimulationMode else { return false }
+        simulatedPosition = CoordinateConverter.wgs84ToGCJ02(coordinate: location.coordinate)
+        if let replacement {
+            guard replaceActiveRoute(replacement, at: location) else { return false }
+        } else {
+            processLocation(location)
+        }
+        guard isNavigating, isSimulationMode else { return false }
+        updateRideTelemetry(gpsLocation: location, routeLocation: location)
+        sendDeviceGpsPosition(location, convertFromMapKitRoute: false)
+        return true
+    }
+
+    func holdForwardOrchardDemoPose(atDistanceMeters distance: Double? = nil)
+        -> (offset: Int, heading: Int, coordinate: CLLocationCoordinate2D)? {
+        guard isSimulationMode, let route = currentRoute, route.distanceMeters > 65 else { return nil }
+        func bearing(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+            let east = (b.longitude - a.longitude) * cos(a.latitude * .pi / 180)
+            return (atan2(east, b.latitude - a.latitude) * 180 / .pi + 360)
+                .truncatingRemainder(dividingBy: 360)
+        }
+        func difference(_ a: Double, _ b: Double) -> Double {
+            min(abs(a-b), 360-abs(a-b))
+        }
+        if let distance {
+            guard (0...(route.distanceMeters - 50)).contains(distance),
+                  let coordinate = interpolatePositionAlongRoute(progress: distance / route.distanceMeters),
+                  let ahead = interpolatePositionAlongRoute(progress: (distance + 18) / route.distanceMeters),
+                  (103.8245...103.8337).contains(coordinate.longitude),
+                  (1.3005...1.3104).contains(coordinate.latitude) else { return nil }
+            let heading = bearing(coordinate, ahead)
+            if orchardCameraReplay != nil {
+                orchardCameraReplay = nil
+                singaporeRideSpeed = nil
+                lastSimulationUpdate = Date()
+            }
+            singaporeDemoHeading = heading
+            simulationProgress = distance / route.distanceMeters
+            updateSimulation()
+            return (Int(distance.rounded()), Int(heading.rounded()) % 360, coordinate)
+        }
+        guard route.distanceMeters > 1300 else { return nil }
+        let orchard = CLLocation(latitude: 1.30484, longitude: 103.83093)
+        var best: (score: Double, offset: Double, heading: Double)?
+        let offsets = stride(from: 80.0, through: min(1200, route.distanceMeters - 100), by: 10.0)
+        for offset in offsets {
+            let points = [0.0, 24.0, 50.0, 92.0].compactMap { ahead in
+                interpolatePositionAlongRoute(progress: (offset + ahead) / route.distanceMeters)
+            }
+            guard points.count == 4 else { continue }
+            let start = points[0]
+            guard (103.8245...103.8337).contains(start.longitude),
+                  (1.3005...1.3104).contains(start.latitude) else { continue }
+            let target = bearing(start, points[3])
+            let changes = [bearing(start, points[1]), bearing(points[1], points[2]), bearing(points[2], points[3])]
+                .map { difference($0, target) }
+            guard let worst = changes.max(), worst <= 18 else { continue }
+            let centerDistance = CLLocation(latitude: start.latitude, longitude: start.longitude)
+                .distance(from: orchard)
+            let score = centerDistance + 6 * worst
+            if best == nil || score < best!.score {
+                best = (score, offset, target)
+            }
+        }
+        guard let best else { return nil }
+        singaporeDemoHeading = best.heading
+        simulationProgress = best.offset / route.distanceMeters
+        updateSimulation()
+        guard let coordinate = interpolatePositionAlongRoute(progress: simulationProgress) else { return nil }
+        return (Int(best.offset.rounded()), Int(best.heading.rounded()) % 360, coordinate)
+    }
+    func prepareForwardOrchardResume(to end: Double) -> Bool {
+        guard holdForwardOrchardDemoPose(atDistanceMeters: 80) != nil, end > 80 else { return false }
+        singaporeDemoHeading = nil
+        singaporeRideSpeed = 3.8
+        singaporePrerollEndMeters = end
+        lastSimulationUpdate = Date()
+        return true
+    }
+
+    var isForwardOrchardResumeReady: Bool { singaporePrerollEndMeters == nil && singaporeRideSpeed == 0 }
+
+    func startForwardOrchardDemoRide(speed: CLLocationSpeed = 0.89) {
+        guard isSimulationMode, singaporeDemoHeading != nil || isForwardOrchardResumeReady else { return }
+        singaporeRideSpeed = speed
+        singaporeDemoHeading = nil
+        lastSimulationUpdate = Date()
+    }
+
+    func startOrchardCameraBenchmark(
+        _ trial: OrchardCameraTrial, replacement: NavigationRouteV1? = nil,
+        onReroute: ((Double) -> Void)? = nil
+    ) -> OrchardCameraFixture? {
+        guard isSimulationMode, singaporeDemoHeading != nil, let route = currentRoute,
+              routeCoordinatesCache.count >= 3 else { return nil }
+        let first = routeCoordinatesCache[0]
+        let initialCorner = routeCoordinatesCache[1]
+        let entryHeading = Self.orchardBearing(first, initialCorner)
+        let originalCornerMeters = NavigationGeometryV1.cumulativeDistances(for: route.points)[1]
+        var corner = initialCorner
+        var cornerMeters = originalCornerMeters
+        var exitHeading = Self.orchardBearing(initialCorner, routeCoordinatesCache[2])
+        var originalExitHeading: Double?
+        if trial == .sharp {
+            guard routeCoordinatesCache.count > 4 else { return nil }
+            corner = routeCoordinatesCache[2]
+            cornerMeters = NavigationGeometryV1.cumulativeDistances(for: route.points)[2]
+            exitHeading = Self.orchardBearing(routeCoordinatesCache[3], routeCoordinatesCache[4])
+        } else if trial == .reroute {
+            guard let replacement, replacement.points.count > 3 else { return nil }
+            originalExitHeading = exitHeading
+            let newCorner = replacement.points[2]
+            let newExit = replacement.points[3]
+            corner = CLLocationCoordinate2D(latitude: newCorner.latitude, longitude: newCorner.longitude)
+            cornerMeters = NavigationGeometryV1.cumulativeDistances(for: replacement.points)[2]
+            exitHeading = Self.orchardBearing(corner,
+                CLLocationCoordinate2D(latitude: newExit.latitude, longitude: newExit.longitude))
+        }
+        let turnDegrees = abs((exitHeading - entryHeading + 540)
+            .truncatingRemainder(dividingBy: 360) - 180)
+        let startMeters = simulationProgress * route.distanceMeters
+        guard (45.0...135.0).contains(turnDegrees), cornerMeters - startMeters >= 25 else { return nil }
+        let fixture = OrchardCameraFixture(
+            trial: trial, startMeters: startMeters, cornerMeters: cornerMeters,
+            entryHeading: entryHeading, exitHeading: exitHeading, originalExitHeading: originalExitHeading)
+        let replay = OrchardCameraReplay(
+            fixture: fixture, corner: corner, startedAt: ProcessInfo.processInfo.systemUptime,
+            replacement: replacement, rerouteAtMeters: replacement == nil ? nil : originalCornerMeters - 4,
+            onReroute: onReroute)
+        orchardCameraReplay = replay
+        updateOrchardCameraReplay(replay)
+        return fixture
+    }
+
+    private static func orchardBearing(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        let east = (b.longitude - a.longitude) * cos(a.latitude * .pi / 180)
+        return (atan2(east, b.latitude - a.latitude) * 180 / .pi + 360)
+            .truncatingRemainder(dividingBy: 360)
+    }
+
+    private func updateOrchardCameraReplay(_ replay: OrchardCameraReplay) {
+        guard let route = currentRoute else { return }
+        let fixture = replay.fixture
+        let elapsed = ProcessInfo.processInfo.systemUptime - replay.startedAt
+        let motion = fixture.motion(elapsed)
+        let missedTurn = fixture.trial == .missed && motion.metres > fixture.cornerMeters
+        let wrongExit = fixture.trial == .noisyWrongExit && motion.metres > fixture.cornerMeters
+        let pendingReplacement = replay.replacement.flatMap { replacement in
+            route.id != replacement.id && motion.metres >= (replay.rerouteAtMeters ?? .infinity)
+                ? replacement : nil
+        }
+        let drivePoints = pendingReplacement?.points.map {
+            CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+        } ?? routeCoordinatesCache
+        let position: CLLocationCoordinate2D
+        let heading: Double
+        if missedTurn || wrongExit {
+            let branchHeading = wrongExit ? fixture.wrongExitHeading : fixture.entryHeading
+            let radians = branchHeading * .pi / 180
+            let distance = motion.metres - fixture.cornerMeters
+            let noiseIndex = Int(max(0, elapsed - fixture.cornerTime))
+            let lateralNoise = wrongExit && noiseIndex < OrchardCameraFixture.wrongExitCrossTrackNoise.count
+                ? OrchardCameraFixture.wrongExitCrossTrackNoise[noiseIndex] : 0
+            let headingNoise = wrongExit && noiseIndex < OrchardCameraFixture.wrongExitHeadingNoise.count
+                ? OrchardCameraFixture.wrongExitHeadingNoise[noiseIndex] : 0
+            let north = distance * cos(radians) - lateralNoise * sin(radians)
+            let east = distance * sin(radians) + lateralNoise * cos(radians)
+            position = CLLocationCoordinate2D(
+                latitude: replay.corner.latitude + north / 111_195,
+                longitude: replay.corner.longitude + east / (111_195 * cos(replay.corner.latitude * .pi / 180)))
+            heading = (branchHeading + headingNoise + 360).truncatingRemainder(dividingBy: 360)
+        } else {
+            guard let current = interpolatePositionAlongRoute(distance: motion.metres, points: drivePoints),
+                  let ahead = interpolatePositionAlongRoute(distance: motion.metres + 1, points: drivePoints) else { return }
+            position = current
+            // Hold the incoming bearing when the rider will miss the turn,
+            // even if the one-metre lookahead extends around the junction.
+            heading = fixture.trial == .missed ? fixture.entryHeading : Self.orchardBearing(current, ahead)
+        }
+        simulatedPosition = CoordinateConverter.wgs84ToGCJ02(coordinate: position)
+        let location = CLLocation(
+            coordinate: position, altitude: 0, horizontalAccuracy: 5, verticalAccuracy: -1,
+            course: heading, speed: motion.speed, timestamp: Date())
+        if let replacement = pendingReplacement {
+            guard replaceActiveRoute(replacement, at: location) else { return }
+            replay.onReroute?(elapsed)
+        } else if !missedTurn && !wrongExit {
+            processLocation(location)
+        }
+        sendDeviceGpsPosition(location, convertFromMapKitRoute: false)
+    }
+#endif
+
     private func interpolatePositionAlongRoute(progress: Double) -> CLLocationCoordinate2D? {
         guard let route = currentRoute else { return nil }
+        return interpolatePositionAlongRoute(distance: progress * route.distanceMeters, points: routeCoordinatesCache)
+    }
 
+    private func interpolatePositionAlongRoute(
+        distance: Double, points: [CLLocationCoordinate2D]
+    ) -> CLLocationCoordinate2D? {
         // Route coordinates are immutable for a navigation epoch and already
         // cached for live GPS matching and MAPR transmission. Reuse the same
         // geometry for simulation so test navigation cannot introduce a
         // separate extraction/coordinate path.
-        let points = routeCoordinatesCache
         let pointCount = points.count
         guard pointCount > 1 else { return nil }
 
-        let targetDistance = progress * route.distanceMeters
+        let targetDistance = distance
         var currentDist = 0.0
         
         for i in 0..<(pointCount - 1) {

@@ -404,7 +404,7 @@ enum DeviceTransferHandshakePolicy {
     // finish network startup and for CoreBluetooth to reconnect.
     static let firmwareAttemptCount = 120
     static let firmwareRetryIntervalNanoseconds: UInt64 = 500_000_000
-    static let remoteDebugAttemptCount = 64
+    static let remoteDebugAttemptCount = 240
     static let retryIntervalNanoseconds: UInt64 = 250_000_000
     static let remoteDebugExitAttemptCount = 32
 

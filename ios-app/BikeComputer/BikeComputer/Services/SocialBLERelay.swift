@@ -61,19 +61,32 @@ final class SocialBLERelay: SocialRelayLink {
     }
 
     private func tick() async {
-        guard let social, social.capabilities.hardware, social.session.state == .signedIn else {
+        guard let social else {
+            await engine.clearAll()
+            return
+        }
+#if DEBUG
+        if let demo = social.singaporeDemoRiders {
+            await engine.update(riders: demo.map { relayRider($0, includePortrait: false) },
+                                own: (SocialCoordinator.singaporeDemoLatitude, SocialCoordinator.singaporeDemoLongitude))
+            return
+        }
+#endif
+        guard social.capabilities.hardware, social.session.state == .signedIn else {
             await engine.clearAll()
             return
         }
         let me = social.profile?.id
-        let riders = social.visibleRiders.filter { $0.id != me }.map { rider in
-            SocialRelayRider(id: rider.id, latitude: rider.latitude, longitude: rider.longitude,
-                             ageSeconds: rider.age(at: Date()), accuracy: rider.horizontalAccuracy,
-                             course: rider.course, initials: rider.profile.initials,
-                             pixels: portrait(for: rider.profile))
-        }
+        let riders = social.visibleRiders.filter { $0.id != me }.map { relayRider($0) }
         let own = social.live.latestLocation.map { (latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude) }
         await engine.update(riders: riders, own: own)
+    }
+
+    private func relayRider(_ rider: SocialRider, includePortrait: Bool = true) -> SocialRelayRider {
+        SocialRelayRider(id: rider.id, latitude: rider.latitude, longitude: rider.longitude,
+                         ageSeconds: rider.age(at: Date()), accuracy: rider.horizontalAccuracy,
+                         course: rider.course, initials: rider.profile.initials,
+                         pixels: includePortrait ? portrait(for: rider.profile) : nil)
     }
 
     private func portrait(for profile: SocialProfile) -> Data? {

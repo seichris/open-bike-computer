@@ -679,10 +679,20 @@ nonisolated struct RendererBenchmarkMetricsSnapshot: Codable,
         let invariantFailed: UInt32
     }
 
+    nonisolated struct DrawStages: Codable, Equatable, Sendable {
+        let groundMs: UInt32
+        let roadsMs: UInt32
+        let canopySetupMs: UInt32
+        let buildingsAndCanopiesMs: UInt32
+        let annotationsMs: UInt32
+    }
+
     nonisolated struct Render: Codable, Equatable, Sendable {
         let timings: Timings
         let buildings: Buildings
         let jobs: Jobs
+        var visibleRouteMaskBytes: UInt32? = nil
+        var drawStages: DrawStages? = nil
     }
 
     nonisolated struct UIState: Codable, Equatable, Sendable {

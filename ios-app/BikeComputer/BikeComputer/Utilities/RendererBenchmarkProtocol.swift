@@ -257,17 +257,19 @@ enum RendererBenchmarkWindowPacket {
         repeatNumber: UInt16,
         runNonce: UInt64,
         fixtureSHA256: Data,
-        fixtureID: String
+        fixtureID: String,
+        replayProfile: UInt8? = nil
     ) -> Data? {
         let fixtureIDData = Data(fixtureID.utf8)
-        guard repeatNumber > 0,
+        guard replayProfile.map({ [4, 5, 7, 8].contains($0) }) ?? true,
+              repeatNumber > 0,
               runNonce > 0,
               fixtureSHA256.count == 32,
               !fixtureIDData.isEmpty,
               fixtureIDData.count <= 48 else { return nil }
         var data = Data(DeviceBLEProtocol.rendererBenchmarkWindowPrefix.utf8)
         data.append(1)
-        data.append(profile.rawValue)
+        data.append(replayProfile ?? profile.rawValue)
         data.appendUInt16LE(repeatNumber)
         data.appendUInt64LE(runNonce)
         data.append(fixtureSHA256)

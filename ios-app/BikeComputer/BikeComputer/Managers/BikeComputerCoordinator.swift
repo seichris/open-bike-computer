@@ -1012,6 +1012,44 @@ class BikeComputerCoordinator: ObservableObject {
         return (active.route.points, distanceAlong)
     }
 
+#if DEBUG
+    func startLocalMapDesignReplay(_ route: NavigationRouteV1) throws {
+        navigationDestination = nil
+        try navEngine.startLocalMapDesignReplay(route)
+    }
+
+    func startTimedRoadReplay(_ route: NavigationRouteV1) throws {
+        navigationDestination = nil
+        try navEngine.startTimedRoadReplay(route)
+    }
+
+    func applyTimedRoadReplayFix(_ location: CLLocation, replacement: NavigationRouteV1?) -> Bool {
+        navEngine.applyTimedRoadReplayFix(location, replacement: replacement)
+    }
+
+    func holdForwardOrchardDemoPose(atDistanceMeters distance: Double? = nil)
+        -> (offset: Int, heading: Int, coordinate: CLLocationCoordinate2D)? {
+        navEngine.holdForwardOrchardDemoPose(atDistanceMeters: distance)
+    }
+
+    func prepareForwardOrchardResume(to end: Double) -> Bool {
+        navEngine.prepareForwardOrchardResume(to: end)
+    }
+
+    var isForwardOrchardResumeReady: Bool { navEngine.isForwardOrchardResumeReady }
+
+    func startForwardOrchardDemoRide(speed: CLLocationSpeed = 0.89) {
+        navEngine.startForwardOrchardDemoRide(speed: speed)
+    }
+
+    func startOrchardCameraBenchmark(
+        _ trial: OrchardCameraTrial, replacement: NavigationRouteV1? = nil,
+        onReroute: ((Double) -> Void)? = nil
+    ) -> OrchardCameraFixture? {
+        navEngine.startOrchardCameraBenchmark(trial, replacement: replacement, onReroute: onReroute)
+    }
+#endif
+
     func startNavigation(
         from source: RouteEndpoint,
         to destination: RouteEndpoint,

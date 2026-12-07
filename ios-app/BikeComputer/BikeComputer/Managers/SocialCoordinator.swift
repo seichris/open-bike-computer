@@ -10,7 +10,58 @@ final class SocialCoordinator: ObservableObject {
     let client: BicinoSocialClient
     let live: LiveRideService
     let friendLive: FriendLiveService
+#if DEBUG
+    @Published private(set) var singaporeDemoRiders: [SocialRider]?
+    static let singaporeDemoLatitude = 1.30563
+    static let singaporeDemoLongitude = 103.83272
+
+    func stageSingaporeDemoFriends() {
+        let placements: [(String, String, Double, Double, UIColor, String)] = [
+            ("ava", "Ava Tan", 1.30552, 103.83243, .systemOrange, "🚴‍♀️"),
+            ("ben", "Ben Lim", 1.30529, 103.83196, .systemBlue, "🚴"),
+            ("cleo", "Cleo Ng", 1.30704, 103.83397, .systemTeal, "🚴‍♀️"),
+            ("dev", "Dev Patel", 1.30475, 103.83393, .systemPurple, "🚴"),
+            ("emi", "Emi Lee", 1.31047, 103.83941, .systemPink, "🚴‍♀️"),
+            ("finn", "Finn Koh", 1.30019, 103.82534, .systemGreen, "🚴"),
+        ]
+        let now = Date().timeIntervalSince1970
+        var snapshots: [[String: Any]] = []
+        for (index, placement) in placements.enumerated() {
+            let (slug, name, latitude, longitude, color, emoji) = placement
+            let id = "singapore-demo-\(slug)"
+            if photos[id] == nil {
+                let size = CGSize(width: 80, height: 80)
+                photos[id] = UIGraphicsImageRenderer(size: size).image { context in
+                    context.cgContext.setFillColor(color.cgColor)
+                    context.cgContext.fill(CGRect(origin: .zero, size: size))
+                    let text = emoji as NSString
+                    let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 45)]
+                    let measured = text.size(withAttributes: attributes)
+                    text.draw(at: CGPoint(x: (size.width-measured.width)/2, y: (size.height-measured.height)/2),
+                              withAttributes: attributes)
+                }
+            }
+            snapshots.append([
+                "profile": ["id": id, "displayName": name, "avatarID": id],
+                "latitude": latitude, "longitude": longitude,
+                "capturedAt": now, "receivedAt": now, "horizontalAccuracy": 4.0,
+                "age": 0.0, "sequence": index + 1, "course": 70.0, "speed": 5.0,
+            ])
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: snapshots) {
+            singaporeDemoRiders = try? JSONDecoder().decode([SocialRider].self, from: data)
+        }
+    }
+
+    func clearSingaporeDemoFriends() {
+        singaporeDemoRiders = nil
+        photos = photos.filter { !$0.key.hasPrefix("singapore-demo-") }
+    }
+#endif
     var visibleRiders: [SocialRider] {
+#if DEBUG
+        if let singaporeDemoRiders { return singaporeDemoRiders }
+#endif
         var seen = Set<String>()
         return (live.riders + friendLive.riders)
             .filter { $0.age(at: Date()) < 60 }
