@@ -555,13 +555,20 @@ int main() {
   assert(forwardHandoffOffset(before, before, 64, 64, 0.0, 0) == 0);
   const int offset = forwardHandoffOffset(before, after, 64, 48, 10.0, 0);
   assert(offset > 0 && offset <= kMaximumForwardHandoffOffset);
-  ForwardHandoff release{4, -3, -3};
-  assert(release.remaining(-3) == 4);
-  assert(release.remaining(-2) == 4);
-  assert(release.remaining(-1) == 3);
-  assert(release.remaining(-2) == 3);
-  assert(release.remaining(5) == 0);
-  assert(release.remaining(2) == 0);
+  ForwardHandoff release{3, -3};
+  assert(release.remaining(-1) == 3); // Show the initial offset before spending it.
+  release.presented(-3, 3);
+  assert(release.remaining(-3) == 3);
+  assert(release.remaining(-2) == 3); // Keep a one-pixel step.
+  assert(release.remaining(-1) == 2);
+  assert(release.remaining(-1) == 2); // Repeated UI ticks do not spend twice.
+  release.presented(-1, 2);
+  assert(release.remaining(-2) == 2);
+  assert(release.remaining(0) == 2);
+  assert(release.remaining(2) == 1);
+  release.presented(2, 1);
+  assert(release.remaining(3) == 1);
+  assert(release.remaining(4) == 0);
   assert(turnLookaheadMeters(7, 100, 1400) > 20);
   assert(turnLookaheadMeters(7, 1400, 1400) < 12);
   assert(turnLookaheadMeters(7, 1700, 1400) == 0);
