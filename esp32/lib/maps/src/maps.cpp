@@ -7297,7 +7297,7 @@ void Maps::beginForwardHandoff(const RenderResult &next, uint32_t nowMs) {
       {0.0, double(nominalY + requested)}, MAP_RENDER_SAFETY_PIXELS,
       MAP_RENDER_ROUND_VIEWPORT);
   const int offset = std::clamp(static_cast<int>(covered.y) - nominalY, 0, requested);
-  forwardHandoff_ = {offset, nominalY, nominalY};
+  forwardHandoff_ = {offset, nominalY};
 #if DEVICE_REMOTE_DEBUG
   Serial.printf("FOLLOWOFFSET frame=%lu t=%lu y=%d\n",
                 (unsigned long)next.version.sequence, (unsigned long)nowMs, offset);
@@ -7332,7 +7332,8 @@ void Maps::updatePresentedFrameTransform() {
             MAP_RENDER_SAFETY_PIXELS, MAP_RENDER_ROUND_VIEWPORT);
         if (forwardHandoff_.offset != 0 && panel_video::useFollowCamera() &&
             rotationMode == ROT_COURSE_UP && routeOverlay.hasRoute()) {
-          const int remaining = forwardHandoff_.remaining(nominalY);
+          const int remaining =
+              forwardHandoff_.remaining(static_cast<int>(stableViewportShift.y));
           const auto shifted = map_presentation::boundedViewportShift(
               visibleRenderResult.renderWidth, visibleRenderResult.renderHeight,
               visibleRenderResult.viewportWidth, visibleRenderResult.viewportHeight,
@@ -7341,8 +7342,6 @@ void Maps::updatePresentedFrameTransform() {
           shownForwardHandoffOffset_ =
               static_cast<int>(shifted.y - stableViewportShift.y);
           stableViewportShift = shifted;
-          if (remaining == 0)
-            forwardHandoff_ = {};
         } else {
           forwardHandoff_ = {};
         }
@@ -7947,6 +7946,11 @@ renderer_diagnostics::CameraSample Maps::captureCameraMetadata() const {
 
 #if DEVICE_REMOTE_DEBUG
 void Maps::noteColdMapPanelFlush(uint32_t nowMs) {
+  if (forwardHandoff_.offset > 0 && isMainScreen && isMapGuidanceScreenActive()) {
+    forwardHandoff_.presented(
+        static_cast<int>(stableViewportShift.y) - shownForwardHandoffOffset_,
+        shownForwardHandoffOffset_);
+  }
   const auto &frame = visibleRenderResult;
   if (!publishedMapFrame || !isMainScreen ||
       (!isMapScreenActive() && !isMapGuidanceScreenActive()) ||

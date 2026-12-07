@@ -39,7 +39,7 @@ struct RigidFollowTarget {
   bool compact = false;
 };
 
-constexpr int kMaximumForwardHandoffOffset = 4;
+constexpr int kMaximumForwardHandoffOffset = 3;
 
 // Compare upper ground landmarks in two anchored crops. A positive offset
 // absorbs a backward step with one translation of the whole incoming image.
@@ -59,20 +59,28 @@ inline int forwardHandoffOffset(const map_projection::Projection &outgoing,
     const double next = y - incomingInset + incomingShiftY;
     recoil = std::max(recoil, last - next);
   }
-  return static_cast<int>(std::ceil(std::min(
+  return static_cast<int>(std::lround(std::min(
       recoil, static_cast<double>(kMaximumForwardHandoffOffset))));
 }
 
 struct ForwardHandoff {
   int offset = 0;
-  int startingShift = 0;
-  int furthestShift = 0;
+  int displayedBaseShift = 0;
+  bool displayed = false;
 
-  int remaining(int shift) {
-    furthestShift = std::max(furthestShift, shift);
-    // Spend one offset pixel for each two forward pixels. A stationary
-    // rider or a clock tick alone cannot move the map backward.
-    return std::max(0, offset - (furthestShift - startingShift) / 2);
+  int remaining(int baseShift) const {
+    if (!displayed)
+      return offset;
+    // Keep one visible pixel of forward movement. Only surplus motion since
+    // the last displayed frame can release the offset.
+    const bool canRelease = baseShift - displayedBaseShift >= 2;
+    return std::max(0, offset - static_cast<int>(canRelease));
+  }
+
+  void presented(int baseShift, int appliedOffset) {
+    displayedBaseShift = baseShift;
+    offset = appliedOffset;
+    displayed = true;
   }
 };
 
