@@ -26,6 +26,7 @@
 #include <type_traits>
 #include <unistd.h>
 #include <vector>
+#include "../../lib/device_debug/panel_video.hpp"
 #include "../../lib/maps/src/mapProbeDiagnostics.hpp"
 #include "../../lib/maps/src/mapTerrain.hpp"
 
