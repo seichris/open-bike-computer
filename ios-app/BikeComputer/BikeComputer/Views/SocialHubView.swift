@@ -80,6 +80,7 @@ private struct SocialHubContent: View {
                 }
                 Section {
                     ForEach(store.friends) { friend in
+                        let photoTaskID = store.photoTaskID(for: friend)
                         HStack {
                             NavigationLink {
                                 SocialFriendView(store: store, friend: friend, routeLibrary: routeLibrary)
@@ -105,7 +106,8 @@ private struct SocialHubContent: View {
                             .disabled((!store.capabilities.friendSharing && !store.friendLive.sharingIDs.contains(friend.id))
                                       || store.friendLive.busyIDs.contains(friend.id))
                         }
-                        .task(id: friend.avatarID.map { "\(store.capabilities.media):\($0)" }) {
+                        .task(id: photoTaskID) {
+                            guard photoTaskID != nil else { return }
                             await store.loadPhotos([friend])
                         }
                     }
@@ -213,6 +215,7 @@ private struct SocialHubContent: View {
     private func refreshHub(reloadDirectory: Bool) async {
         guard store.session.state == .signedIn else { return }
         let generation = store.session.generation
+        if reloadDirectory { store.retryMissingFriendPhotos() }
         do { try await store.refresh(reloadDirectory: reloadDirectory) }
         catch {
             guard generation == store.session.generation,
@@ -286,6 +289,7 @@ private struct SocialFriendView: View {
     @State private var activities: [SocialContent] = []
     @Environment(\.dismiss) private var dismiss
     var body: some View {
+        let photoTaskID = store.photoTaskID(for: friend)
         List {
             Section {
                 SocialAvatar(profile: friend, image: friend.avatarID.flatMap { store.photos[$0] })
@@ -307,7 +311,8 @@ private struct SocialFriendView: View {
                 Button("Block rider", role: .destructive) { remove(block: true) }
             } footer: { Text("Removing a friend does not leave an accepted ride. Blocking stops mutual live visibility and may leave a shared ride.") }
         }.navigationTitle(friend.displayName)
-        .task(id: friend.avatarID.map { "\(store.capabilities.media):\($0)" }) {
+        .task(id: photoTaskID) {
+            guard photoTaskID != nil else { return }
             await store.loadPhotos([friend])
         }
         .task {

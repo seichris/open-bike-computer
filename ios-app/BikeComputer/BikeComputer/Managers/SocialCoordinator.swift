@@ -29,6 +29,7 @@ final class SocialCoordinator: ObservableObject {
     @Published private(set) var routes: [SocialContent] = []
     @Published private(set) var activities: [SocialContent] = []
     @Published private(set) var photos: [String: UIImage] = [:]
+    @Published private(set) var photoRefreshRevision = 0
     @Published var error: String?
     /// Informational outcome, such as an earlier deletion confirmed after relaunch.
     @Published var notice: String?
@@ -43,11 +44,45 @@ final class SocialCoordinator: ObservableObject {
     private let profileEdits = SocialProfileMutationQueue()
     private var directoryRefresh: Task<SocialCapabilities, Error>?
     private var directoryRefreshedAt: Date?
-    private var photoEpoch = UUID()
-    private var photoLoads: [String: Task<Void, Never>] = [:]
-    private var photoOrder: [String] = []
-    private var activePhotoSlots = 0
-    private var photoSlotWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Never>)] = []
+    private lazy var photoStore = SocialPhotoStore<UIImage>(
+        maxCacheCount: Self.maxPhotoCacheCount,
+        maxInFlightLoads: Self.maxInFlightPhotoLoads,
+        currentGeneration: { [weak self] in self?.session.generation ?? UUID() },
+        isMediaEnabled: { [weak self] in self?.capabilities.media ?? false },
+        protectedAvatarIDs: { [weak self] in self?.headerAvatarIDs ?? [] },
+        fetch: { [weak self] asset in
+            guard let self else { throw SocialFailure.cancelled }
+            return try await self.client.request("media/\(asset)/marker")
+        },
+        decode: { UIImage(data: $0) },
+        onPhotosChanged: { [weak self] updated in
+            self?.photos = updated
+        }
+    )
+    private lazy var capabilityController = SocialCapabilityController(
+        isSignedIn: { [weak self] in self?.session.state == .signedIn },
+        currentGeneration: { [weak self] in self?.session.generation ?? UUID() },
+        currentOwner: { [weak self] in self?.session.currentUID },
+        onCapabilitiesChanged: { [weak self] capabilities in
+            self?.capabilities = capabilities
+        },
+        clearPhotos: { [weak self] in
+            self?.photoStore.clear()
+        },
+        stopGroupSharing: { [weak self] in
+            await self?.live.stopSharing()
+        },
+        resetGroupRide: { [weak self] in
+            self?.live.reset()
+        },
+        startFriendLive: { [weak self] owner in
+            self?.friendLive.setApplicationActive(UIApplication.shared.applicationState == .active)
+            self?.friendLive.start(owner: owner)
+        },
+        stopFriendLive: { [weak self] in
+            await self?.friendLive.stopAll()
+        }
+    )
     @Published private(set) var alertsAuthorized = false
     @Published private(set) var alertsDenied = false
     private var pushToken: String?
@@ -125,8 +160,7 @@ final class SocialCoordinator: ObservableObject {
             Task { @MainActor [weak self] in await self?.loadPhotos((self?.live.ride?.members ?? []) + riders.map(\.profile)) }
         }
         live.onCapabilitiesChanged = { [weak self] capabilities in
-            self?.capabilities = capabilities
-            if !capabilities.media { self?.clearPhotos() }
+            self?.capabilityController.applyLiveSnapshot(capabilities)
         }
         session.$state.removeDuplicates().combineLatest(session.$generation).dropFirst().sink { [weak self] update in
             let (state, generation) = update
@@ -167,23 +201,14 @@ final class SocialCoordinator: ObservableObject {
         directoryRefresh?.cancel()
         directoryRefresh = nil
         directoryRefreshedAt = nil
-        clearPhotos()
+        photoRefreshRevision = 0
+        photoStore.clear()
+        capabilityController.reset()
         capabilities = SocialCapabilities()
         profile = nil; friends = []; requests = []; invitations = []; sentInvitations = []
         routes = []; activities = []; rides = []; blocked = []
         live.reset()
         friendLive.reset()
-    }
-
-    private func clearPhotos() {
-        photoEpoch = UUID()
-        for task in photoLoads.values { task.cancel() }
-        photoLoads.removeAll()
-        photoOrder.removeAll()
-        let waiters = photoSlotWaiters
-        photoSlotWaiters.removeAll()
-        for waiter in waiters { waiter.continuation.resume() }
-        if !photos.isEmpty { photos = [:] }
     }
 
     private func refreshCapabilities(generation expected: UUID) async throws -> SocialCapabilities? {
@@ -192,19 +217,7 @@ final class SocialCoordinator: ObservableObject {
         let capabilities = try JSONDecoder().decode(SocialCapabilities.self, from: await client.request("capabilities"))
         guard expected == session.generation else { return nil }
         try Task.checkCancellation()
-        if self.capabilities != capabilities { self.capabilities = capabilities }
-        if !capabilities.media { clearPhotos() }
-        if !capabilities.groups {
-            await live.stopSharing()
-            guard expected == session.generation else { return nil }
-            live.reset()
-        }
-        if capabilities.friendSharing, let owner = session.currentUID {
-            friendLive.setApplicationActive(UIApplication.shared.applicationState == .active)
-            friendLive.start(owner: owner)
-        } else { await friendLive.stopAll() }
-        guard expected == session.generation else { return nil }
-        return capabilities
+        return await capabilityController.applyHTTP(capabilities, generation: expected)
     }
 
     func prepareSettings() async {
@@ -232,7 +245,7 @@ final class SocialCoordinator: ObservableObject {
             async let meData = client.request("me")
             async let friends = fetchFriends()
 
-            guard let features = try await capabilities else { throw SocialFailure.accountChanged }
+            guard try await capabilities != nil else { throw SocialFailure.accountChanged }
             guard expected == session.generation else { throw SocialFailure.accountChanged }
             try Task.checkCancellation()
 
@@ -241,11 +254,11 @@ final class SocialCoordinator: ObservableObject {
             try Task.checkCancellation()
             // A background refresh must not replace a newer autosave response.
             if profile?.id != me.id || (profile?.version ?? 0) <= (me.version ?? 0) { profile = me }
-            if features.media, let avatar = profile?.avatarID {
-                let epoch = photoEpoch
+            if self.capabilities.media, let avatar = profile?.avatarID {
+                let epoch = photoStore.epoch
                 // The rider photo can finish even if a friends page fails.
                 Task { @MainActor [weak coordinator = self] in
-                    await coordinator?.loadPhoto(avatar, generation: expected, epoch: epoch)
+                    await coordinator?.photoStore.loadPhoto(avatar, generation: expected, epoch: epoch)
                 }
             }
 
@@ -254,7 +267,7 @@ final class SocialCoordinator: ObservableObject {
             try Task.checkCancellation()
             self.friends = newFriends
             directoryRefreshedAt = Date()
-            return features
+            return self.capabilities
         }
         directoryRefresh = task
         return try await task.value
@@ -274,7 +287,7 @@ final class SocialCoordinator: ObservableObject {
 
     func refresh(reloadDirectory: Bool = true) async throws {
         let expected = session.generation
-        let capabilities = try await refreshDirectory(reload: reloadDirectory)
+        _ = try await refreshDirectory(reload: reloadDirectory)
         guard expected == session.generation else { return }
         async let portraits: Void = loadHeaderPhotos()
         let requests: [SocialFriendRequest] = try await pages("friend-requests")
@@ -317,152 +330,26 @@ final class SocialCoordinator: ObservableObject {
         return try await pages(kind, query: query)
     }
 
+    func photoTaskID(for profile: SocialProfile) -> SocialPhotoTaskID? {
+        let hasCached = profile.avatarID.map { photos[$0] != nil } ?? false
+        return SocialPhotoTaskID.make(
+            for: profile,
+            media: capabilities.media,
+            hasCachedPhoto: hasCached,
+            refreshRevision: photoRefreshRevision
+        )
+    }
+
+    func retryMissingFriendPhotos() {
+        photoRefreshRevision &+= 1
+    }
+
     func loadPhotos(_ profiles: [SocialProfile]) async {
-        guard capabilities.media, !Task.isCancelled else { return }
-        let generation = session.generation
-        let epoch = photoEpoch
-        var seen = Set<String>()
-        let assets = profiles.compactMap(\.avatarID).filter { seen.insert($0).inserted }
-        var missing: [String] = []
-        for asset in assets {
-            if photos[asset] != nil {
-                touchPhotoOrder(asset)
-            } else {
-                missing.append(asset)
-            }
-        }
-        guard !missing.isEmpty else { return }
-        if missing.count == 1 {
-            await loadPhoto(missing[0], generation: generation, epoch: epoch)
-            return
-        }
-        for start in stride(from: 0, to: missing.count, by: Self.maxInFlightPhotoLoads) {
-            guard generation == session.generation, epoch == photoEpoch,
-                  capabilities.media, !Task.isCancelled else { return }
-            let end = min(start + Self.maxInFlightPhotoLoads, missing.count)
-            await withTaskGroup(of: Void.self) { group in
-                for asset in missing[start..<end] {
-                    group.addTask { await self.loadPhoto(asset, generation: generation, epoch: epoch) }
-                }
-            }
-        }
-    }
-
-    private func loadPhoto(_ asset: String, generation: UUID, epoch: UUID) async {
-        guard generation == session.generation, epoch == photoEpoch,
-              capabilities.media, !Task.isCancelled else { return }
-        if photos[asset] != nil {
-            touchPhotoOrder(asset)
-            return
-        }
-        if let task = photoLoads[asset] {
-            await task.value
-            return
-        }
-        guard await acquirePhotoSlot(generation: generation, epoch: epoch) else { return }
-        guard generation == session.generation, epoch == photoEpoch,
-              capabilities.media, !Task.isCancelled else {
-            releasePhotoSlot()
-            return
-        }
-        if photos[asset] != nil {
-            touchPhotoOrder(asset)
-            releasePhotoSlot()
-            return
-        }
-        if let task = photoLoads[asset] {
-            releasePhotoSlot()
-            await task.value
-            return
-        }
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if epoch == self.photoEpoch { self.photoLoads[asset] = nil }
-                self.releasePhotoSlot()
-            }
-            guard generation == self.session.generation, epoch == self.photoEpoch,
-                  self.capabilities.media, !Task.isCancelled else { return }
-            guard let data = try? await self.client.request("media/\(asset)/marker") else { return }
-            guard generation == self.session.generation, epoch == self.photoEpoch,
-                  self.capabilities.media, !Task.isCancelled else { return }
-            guard data.count <= 512000, let image = UIImage(data: data) else { return }
-            self.storePhoto(image, for: asset)
-        }
-        photoLoads[asset] = task
-        await task.value
-    }
-
-    private func acquirePhotoSlot(generation: UUID, epoch: UUID) async -> Bool {
-        while true {
-            guard generation == session.generation, epoch == photoEpoch,
-                  capabilities.media, !Task.isCancelled else {
-                wakePhotoSlotWaiterIfAvailable()
-                return false
-            }
-            if activePhotoSlots < Self.maxInFlightPhotoLoads {
-                activePhotoSlots += 1
-                return true
-            }
-            let waiterID = UUID()
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in
-                    if Task.isCancelled || generation != session.generation || epoch != photoEpoch
-                        || !capabilities.media || activePhotoSlots < Self.maxInFlightPhotoLoads {
-                        continuation.resume()
-                        return
-                    }
-                    photoSlotWaiters.append((id: waiterID, continuation: continuation))
-                }
-            } onCancel: {
-                Task { @MainActor [weak self] in
-                    self?.cancelPhotoSlotWaiter(id: waiterID)
-                }
-            }
-        }
-    }
-
-    private func cancelPhotoSlotWaiter(id: UUID) {
-        guard let index = photoSlotWaiters.firstIndex(where: { $0.id == id }) else { return }
-        let waiter = photoSlotWaiters.remove(at: index)
-        waiter.continuation.resume()
-    }
-
-    private func releasePhotoSlot() {
-        activePhotoSlots -= 1
-        wakePhotoSlotWaiterIfAvailable()
-    }
-
-    private func wakePhotoSlotWaiterIfAvailable() {
-        guard activePhotoSlots < Self.maxInFlightPhotoLoads, !photoSlotWaiters.isEmpty else { return }
-        let waiter = photoSlotWaiters.removeFirst()
-        waiter.continuation.resume()
-    }
-
-    private func storePhoto(_ image: UIImage, for asset: String) {
-        var updated = photos
-        if updated[asset] == nil, updated.count >= Self.maxPhotoCacheCount {
-            let protected = headerAvatarIDs
-            guard let oldest = photoOrder.firstIndex(where: { !protected.contains($0) }) else { return }
-            updated.removeValue(forKey: photoOrder.remove(at: oldest))
-        }
-        updated[asset] = image
-        photos = updated
-        touchPhotoOrder(asset)
+        await photoStore.loadPhotos(profiles)
     }
 
     private func invalidatePhoto(_ asset: String?) {
-        guard let asset else { return }
-        photoLoads[asset]?.cancel()
-        photoOrder.removeAll { $0 == asset }
-        if photos[asset] != nil { photos[asset] = nil }
-    }
-
-    private func touchPhotoOrder(_ asset: String) {
-        if let index = photoOrder.firstIndex(of: asset) {
-            photoOrder.remove(at: index)
-        }
-        photoOrder.append(asset)
+        photoStore.invalidate(asset)
     }
 
     func saveProfile(username: String, name: String, privacy: SocialPrivacy) async throws {
