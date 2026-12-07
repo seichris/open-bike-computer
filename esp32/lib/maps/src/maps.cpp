@@ -5697,6 +5697,10 @@ Maps::makeRequestProjection(const RenderRequest &request) const {
     config.horizontalHorizonY =
         request.overscanPixels + request.viewportHeight * .16;
   } else {
+#if defined(MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL) && MAP_NAVIGATION_RELEASE_TIMING_FIELD_TRIAL
+    if (request.birdsEye && request.context.guidanceScreenActive)
+      config.mode = map_projection::Mode::Parallel;
+#endif
     config.topEdgeScale = map_projection::birdsEyeTopEdgeScale(
         map_projection::birdsEyePerspectiveForValue(perspective));
   }
@@ -7284,6 +7288,11 @@ void Maps::beginForwardHandoff(const RenderResult &next, uint32_t nowMs) {
                                       presentedPose.observationAgeMs) == 0.0)
     return;
   const double degrees = 180.0 / map_presentation::kPi;
+  // A parallel projection at the same bearing is already registered by the
+  // rider translation. Leave the perspective correction for changes of angle.
+  if (old.projection.isParallel() && next.projection.isParallel() &&
+      old.rotationRad == next.rotationRad)
+    return;
   if (std::abs(map_presentation::signedHeadingDelta(
           old.rotationRad * degrees, next.rotationRad * degrees)) > 1.0 ||
       std::abs(map_presentation::signedHeadingDelta(
