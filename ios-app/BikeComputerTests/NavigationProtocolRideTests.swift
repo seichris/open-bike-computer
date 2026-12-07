@@ -2270,10 +2270,15 @@ extension NavigationProtocolTests {
         )
         assertEqual(BLEReconnectBackoff.delay(attempt: 0), 1, "reconnect starts promptly")
         assertEqual(BLEReconnectBackoff.delay(attempt: 100), 60, "reconnect continues indefinitely at the cap")
-        assert(BLEConnectionPersistence.shouldCancelTimedOutConnection(isPairing: true),
-               "interactive pairing connections remain time-bounded")
-        assert(!BLEConnectionPersistence.shouldCancelTimedOutConnection(isPairing: false),
-               "trusted reconnects remain pending for CoreBluetooth background wake")
+        assert(BLEConnectionPersistence.shouldCancelTimedOutConnection(
+            isPairing: true, isForegroundTrustedReconnect: false
+        ), "interactive pairing connections remain time-bounded")
+        assert(BLEConnectionPersistence.shouldCancelTimedOutConnection(
+            isPairing: false, isForegroundTrustedReconnect: true
+        ), "a stalled foreground reconnect returns to the trusted scan")
+        assert(!BLEConnectionPersistence.shouldCancelTimedOutConnection(
+            isPairing: false, isForegroundTrustedReconnect: false
+        ), "trusted reconnects remain pending for CoreBluetooth background wake")
         var pendingHandoff: UUID? = peripheralID
         assertEqual(
             BLEPendingHandoffPolicy.consume(&pendingHandoff),
