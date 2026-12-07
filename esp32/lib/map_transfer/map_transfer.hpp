@@ -5,7 +5,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <dirent.h>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -298,10 +300,9 @@ public:
   // their partial snapshot. Selection always uses the complete validation.
   using InventoryYield = bool (*)();
   struct LibraryScan {
-    // No directory descriptor or mutable map-root reference survives a slice.
-    bool enumerated = false;
-    std::vector<std::string> sessions;
-    size_t nextSession = 0;
+    // One read-only directory cursor, closed before a map root can change.
+    std::unique_ptr<DIR, int (*)(DIR *)> directory{nullptr, ::closedir};
+    bool opened = false;
     std::vector<InstalledMap> maps;
     std::optional<InstalledMap> candidate;
     MapManifest manifest;

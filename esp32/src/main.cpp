@@ -1983,7 +1983,7 @@ void setup() {
         return mapView.requestStorageControl(work, context, deferrable);
       });
   mapTransferHttp.setInventoryYield(
-      [] { return mapView.firstMapRenderPending(); },
+      [] { return mapView.shouldDeferLibraryRefresh(); },
       [] { return mapView.shouldYieldLibraryScan(); });
   firmwareUpdateHttp.configure(&deviceTransferHttp);
   mapTransferHttp.setOperationOwner(firmwareUpdateHttp.operationOwner());

@@ -10194,10 +10194,20 @@ extension NavigationProtocolTests {
         assert(manager.positionSourceMetadata == nil,
                "an unknown receiver module invalidates the record")
 
-        // Older firmware without the record still negotiates.
+        let batterySaving = Data([RideBLEGeneratedProtocolV1.navigationBatterySavingTLVType,
+                                  RideBLEGeneratedProtocolV1.navigationBatterySavingPayloadBytes, 1])
+        assert(manager.handleDeviceCapabilitiesNotification(header + extended + receiverRecord + batterySaving),
+               "Battery Saving can follow position-source metadata")
+        assertEqual(manager.navigationBatterySaving, true, "the firmware Battery Saving state is restored")
+        assertEqual(manager.positionSourceMetadata?.hasGNSSReceiver, true,
+                    "the previous TLV still decodes with Battery Saving appended")
+
+        // Older firmware without these records still negotiates.
         assert(manager.handleDeviceCapabilitiesNotification(header),
                "a response without the record is handled")
         assert(manager.hasReceivedDeviceCapabilities && manager.positionSourceMetadata == nil,
                "firmware without the record keeps its capabilities and no record")
+        assert(manager.navigationBatterySaving == nil,
+               "firmware without Battery Saving clears the optional setting")
     }
 }

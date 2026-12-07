@@ -91,9 +91,15 @@ void Maps::serviceStableCamera(uint32_t nowMs) {
         (unsigned long)presentedPose.observationAgeMs);
   }
 #endif
-  if (exitRecoveryPending_ ||
-      (required && viewPresenter.retryDue(nowMs) &&
-       uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs)) {
+  // Start exit recovery immediately, then limit retries if the worker queue
+  // is busy. A submitted exit request clears the pending flag.
+  const bool requestDue = exitRecoveryPending_
+      ? uint32_t(nowMs - lastExitRecoveryAttemptMs_) >= map_camera::kRefreshIntervalMs
+      : required && viewPresenter.retryDue(nowMs) &&
+            uint32_t(nowMs - lastCameraRequestMs) >= map_camera::kRefreshIntervalMs;
+  if (requestDue) {
+    if (exitRecoveryPending_)
+      lastExitRecoveryAttemptMs_ = nowMs;
     RenderRequest request;
     if (buildRenderRequest(zoom, nowMs, request) && submitRenderRequest(request))
       lastCameraRequestMs = nowMs;

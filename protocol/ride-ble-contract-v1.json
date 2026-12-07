@@ -44,6 +44,11 @@
     "source_flags": {"phone": 1, "gnss": 2},
     "receiver_modules": {"none": 0, "quectel_lc76g": 1}
   },
+  "navigation_battery_saving": {
+    "tlv_type": 6,
+    "payload_bytes": 1,
+    "setting_id": 40
+  },
   "route_reference_track": {
     "magic": "RTK1",
     "version": 1,

@@ -748,6 +748,7 @@ private:
   std::optional<uint32_t> lastStoppedCameraFixMs_;
   map_camera::ExpiredTurnRetryGuard expiredTurnRetry_;
   bool exitRecoveryPending_ = false;
+  uint32_t lastExitRecoveryAttemptMs_ = 0;
   map_presentation::HeadingResolver headingResolver;
   map_presentation::PresentedPose presentedPose{};
   bool hasPresentedPose = false;
@@ -950,7 +951,7 @@ public:
   // Runs between jobs on the sole map storage owner, never on the UI task.
   bool requestStorageControl(void (*work)(void *), void *context,
                              bool deferrable = false);
-  bool firstMapRenderPending() const;
+  bool shouldDeferLibraryRefresh() const;
   bool shouldYieldLibraryScan() const;
   uint32_t requestNearbySearch(map_nearby_query::Position rider,
                                uint32_t selectedMask, double radiusM);

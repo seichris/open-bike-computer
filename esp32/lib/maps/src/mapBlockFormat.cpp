@@ -433,6 +433,7 @@ size_t StreamValidator::feedV3Section(const uint8_t *data, size_t available) {
   const size_t count = std::min(available,
       static_cast<size_t>(section.length - v3SectionBytesSeen_));
   v3SectionCrc_ = extendSectionCrc(v3SectionCrc_, data, count);
+  // Record parsing has its own counters. Section offsets advance once per chunk.
   for (size_t index = 0; index < count; ++index) {
     if (!feedV3SectionRecord(data[index]))
       return 0;

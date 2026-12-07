@@ -3997,30 +3997,31 @@ InstallStatus MapTransferInstaller::readMapLibrary(
 
 InstallStatus MapTransferInstaller::resumeMapLibrary(
     LibraryScan &scan, InventoryYield shouldYield) const {
-  if (!scan.enumerated) {
+  if (!scan.opened) {
     const auto root = joinPath(storageRoot_, "/VECTMAP/.maps");
-    const std::unique_ptr<DIR, DirectoryCloser> dir(::opendir(root.c_str()));
-    if (!dir && errno != ENOENT)
+    scan.directory.reset(::opendir(root.c_str()));
+    if (!scan.directory && errno != ENOENT)
       return fail("library_read", "could not read map library");
-    if (dir) {
-      while (const auto *entry = ::readdir(dir.get())) {
-        if (safeId(entry->d_name))
-          scan.sessions.emplace_back(entry->d_name);
-      }
-    }
-    scan.enumerated = true;
+    scan.opened = true;
   }
-  while (scan.nextSession < scan.sessions.size() &&
-         scan.maps.size() < kMaximumLibraryMaps) {
+  while (scan.directory && scan.maps.size() < kMaximumLibraryMaps) {
     if (shouldYield && shouldYield())
       return fail("library_deferred", "");
     if (!scan.candidate) {
+      errno = 0;
+      const auto *entry = ::readdir(scan.directory.get());
+      if (entry == nullptr) {
+        if (errno != 0)
+          return fail("library_read", "could not read map library");
+        break;
+      }
+      if (!safeId(entry->d_name))
+        continue;
       scan.candidate.emplace();
       const auto metadata = readInstalledMapMetadata(
-          scan.sessions[scan.nextSession], *scan.candidate, scan.manifest);
+          entry->d_name, *scan.candidate, scan.manifest);
       if (!metadata.ok) {
         scan.candidate.reset();
-        ++scan.nextSession;
         continue;
       }
     }
@@ -4031,9 +4032,9 @@ InstallStatus MapTransferInstaller::resumeMapLibrary(
     scan.candidate.reset();
     scan.manifest = {};
     scan.nextFile = 0;
-    ++scan.nextSession;
     if (storageProgressCallback_) storageProgressCallback_(storageProgressContext_);
   }
+  scan.directory.reset();
   std::sort(scan.maps.begin(), scan.maps.end(), [](const InstalledMap &a, const InstalledMap &b) {
     return a.sessionId < b.sessionId;
   });

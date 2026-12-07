@@ -304,7 +304,10 @@ bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
       (session.empty() || session.size() > 80 || receipt.size() != 64)) return false;
   const bool transferEnabled = transferServer_->status().enabled;
   StateGuard guard(*this);
-  if (transferEnabled || librarySubmitted_ || (!libraryAction_.empty() && libraryAction_ != "refresh") ||
+  const bool replacingPausedRefresh = action != "refresh" &&
+      libraryAction_ == "refresh" && libraryNeedsNextSlice_;
+  if (transferEnabled || (librarySubmitted_ && !replacingPausedRefresh) ||
+      (!libraryAction_.empty() && libraryAction_ != "refresh") ||
       pendingCommitGrant_ != 0 || !activationState_.acceptsUploads() ||
       pendingRendererAcknowledgement_ || rollbackKind_ != RollbackKind::None) {
     if (!requestID.empty()) {
@@ -312,6 +315,16 @@ bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
       ++libraryRevision_; libraryPageOffset_ = 0; operationStatusNotification_ = true;
     }
     return false;
+  }
+  if (replacingPausedRefresh) {
+    libraryScan_.reset();
+    libraryNeedsNextSlice_ = librarySubmitted_ = false;
+  }
+  if (libraryAction_ == "refresh" && !libraryRequestID_.empty() &&
+      libraryRequestID_ != requestID) {
+    libraryCommandID_ = std::move(libraryRequestID_);
+    libraryCommandError_ = "library_busy";
+    ++libraryRevision_; libraryPageOffset_ = 0; operationStatusNotification_ = true;
   }
   librarySelectionStarted_ = false;
   libraryAction_ = action; librarySession_ = session; libraryReceipt_ = receipt; libraryRequestID_ = requestID;

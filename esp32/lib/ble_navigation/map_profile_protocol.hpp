@@ -2,9 +2,9 @@
 
 #include <stdint.h>
 #include "firmware_diagnostics_config.hpp"
+#include "ride_ble_protocol.generated.hpp"
 #include "../renderer_tuning/renderer_tuning.hpp"
 
-// Development qualification only. Production profiles deliberately omit this.
 #ifndef MAP_STABLE_CAMERA
 #define MAP_STABLE_CAMERA 0
 #endif
@@ -40,7 +40,8 @@ constexpr uint8_t MAP_NAVIGATION_LABEL_TEXT_SIZE_SETTING_ID = 33;
 constexpr uint8_t MAP_NAVIGATION_LABEL_ORIENTATION_SETTING_ID = 34;
 constexpr uint8_t MAP_NAVIGATION_3D_BUILDINGS_SETTING_ID = 35;
 constexpr uint8_t MAP_NAVIGATION_ROTATION_SETTING_ID = 37;
-constexpr uint8_t MAP_NAVIGATION_BATTERY_SAVING_SETTING_ID = 40;
+constexpr uint8_t MAP_NAVIGATION_BATTERY_SAVING_SETTING_ID =
+    ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_SETTING_ID;
 constexpr bool STABLE_CAMERA_ENABLED = MAP_STABLE_CAMERA != 0;
 
 constexpr bool movesMapWithRider(bool boardSupportsMotion, bool batterySaving,

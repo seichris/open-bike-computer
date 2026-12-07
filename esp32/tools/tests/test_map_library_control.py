@@ -535,6 +535,22 @@ int main(){using namespace map_transfer;
     assert(refresh.libraryCommandID_==request&&refresh.libraryCommandError_.empty());
   }
 
+  // A foreground removal can replace a parked refresh and release its cursor.
+  {
+    reset();MapTransferHttpServer refresh;liveHome(refresh);
+    refresh.owner.result=ESP_OK;
+    refresh.inventoryYield_=[] {return true;};
+    const std::string listRequest(32,'9'), removeRequest(32,'a');
+    assert(refresh.requestMapLibrary("refresh","","",listRequest));
+    refresh.submitLibraryTask();assert(refresh.runQueued());
+    assert(refresh.libraryNeedsNextSlice_&&refresh.libraryScan_);
+    assert(refresh.requestMapLibrary("remove","city",std::string(64,'b'),removeRequest));
+    assert(!refresh.libraryNeedsNextSlice_&&!refresh.libraryScan_);
+    assert(refresh.libraryCommandID_==listRequest&&refresh.libraryCommandError_=="library_busy");
+    refresh.submitLibraryTask();assert(!refresh.queuedDeferrable_&&refresh.runQueued());
+    assert(refresh.installer_.removed==1&&refresh.libraryCommandID_==removeRequest);
+  }
+
   // N5 and N6: failed manual/automatic switches keep the live renderer map as In
   // use, let the never-loaded version be removed, and keep the automatic policy.
   for(bool manual:{true,false}){

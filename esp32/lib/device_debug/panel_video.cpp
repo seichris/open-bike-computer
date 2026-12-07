@@ -178,7 +178,7 @@ bool sendPacket(uint32_t sequence, size_t bytes, WireControl &control) {
 }
 
 int createRecording(char (&path)[40]) {
-  if (!storage.mapStorageAvailable())
+  if (!storage.mapStorageAvailable() || !storage.getSdLoaded())
     return -1;
   const uint32_t seed = millis();
   for (uint32_t attempt = 0; attempt < 32; ++attempt) {
@@ -381,14 +381,18 @@ bool isRecordingName(const char *name) {
 }
 
 void startExport(const char *name = nullptr) {
+  if (!storage.mapStorageAvailable() || !storage.getSdLoaded()) {
+    Serial.println("BCVIDEO ERROR no-saved-recording");
+    return;
+  }
   if (name) {
     if (!isRecordingName(name)) {
       Serial.println("BCVIDEO ERROR invalid-recording-name");
       return;
     }
-    std::snprintf(savedPath, sizeof(savedPath), "/sdcard/%s", name);
+    std::snprintf(savedPath, sizeof(savedPath), "%s/%s", storage.mapStorageRoot(), name);
   }
-  if (!storage.mapStorageAvailable() || savedPath[0] == '\0') {
+  if (savedPath[0] == '\0') {
     Serial.println("BCVIDEO ERROR no-saved-recording");
     return;
   }

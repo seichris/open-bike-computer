@@ -508,8 +508,6 @@ enum DeviceBLEProtocol {
     static let displayInactivityTimeoutsSettingID: UInt8 = 38
     /// One friend-marker size (percent, 100–300) for every device map screen.
     static let friendMarkerScaleSettingID: UInt8 = 39
-    static let navigationBatterySavingSettingID: UInt8 = 40
-    static let navigationBatterySavingTLVType: UInt8 = 6
     static let friendMarkerScaleSettingCoalescingKey = "friend-marker-scale-setting"
     static let currentScreenMaskMarker: Int32 = 1 << 30
     static let defaultMapStreetLabelsEnabled = true
@@ -5821,7 +5819,7 @@ class BLEManager: NSObject, ObservableObject {
 
     func setNavigationBatterySaving(_ enabled: Bool) {
         guard navigationBatterySaving != nil else { return }
-        if sendSetting(id: DeviceBLEProtocol.navigationBatterySavingSettingID,
+        if sendSetting(id: RideBLEGeneratedProtocolV1.navigationBatterySavingSettingID,
                        value: enabled ? 1 : 0) {
             navigationBatterySaving = enabled
         }
@@ -11392,8 +11390,9 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                         break
                     }
                     parsedPositionSource = metadata
-                } else if type == DeviceBLEProtocol.navigationBatterySavingTLVType {
-                    guard length == 1, data[offset] <= 1 else {
+                } else if type == RideBLEGeneratedProtocolV1.navigationBatterySavingTLVType {
+                    guard length == Int(RideBLEGeneratedProtocolV1.navigationBatterySavingPayloadBytes),
+                          data[offset] <= 1 else {
                         valid = false
                         break
                     }

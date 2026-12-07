@@ -6963,6 +6963,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
         latestRenderRequestValid = false;
         posePresenter.settleHeading(*recoveryHeading);
         exitRecoveryPending_ = true;
+        lastExitRecoveryAttemptMs_ = nowMs - map_camera::kRefreshIntervalMs;
       } else if (latestRenderRequestValid && latestRenderRequest.cameraTurn) {
         const bool hasReplacement = decision == map_camera::TurnPublication::RouteChanged &&
             latestRenderRequest.version.sequence > version.sequence &&
@@ -8615,7 +8616,9 @@ bool Maps::firstMapRenderPendingLocked() const {
        renderJobs.state() != map_render_job::State::Idle);
 }
 
-bool Maps::firstMapRenderPending() const {
+bool Maps::shouldDeferLibraryRefresh() const {
+  if (panel_video::useFollowCamera())
+    return true;
   if (renderStateMutex == nullptr)
     return false;
   if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
@@ -8651,7 +8654,7 @@ bool Maps::requestStorageControl(void (*work)(void *), void *context,
   if (xSemaphoreTake(renderStateMutex, 0) != pdTRUE)
     return false;
   if (pendingStorageControl_ != nullptr ||
-      (deferrable && firstMapRenderPendingLocked())) {
+      (deferrable && (firstMapRenderPendingLocked() || panel_video::useFollowCamera()))) {
     xSemaphoreGive(renderStateMutex);
     return false;
   }
@@ -8833,11 +8836,6 @@ void Maps::pauseNearbySearchOnStorageOwner() {
 bool Maps::processPendingStorageControl() {
   if (xSemaphoreTake(renderStateMutex, portMAX_DELAY) != pdTRUE)
     return false;
-  if (pendingStorageControlDeferrable_ &&
-      (firstMapRenderPendingLocked() || panel_video::useFollowCamera())) {
-    xSemaphoreGive(renderStateMutex);
-    return false;
-  }
   auto work = pendingStorageControl_;
   void *context = pendingStorageControlContext_;
   const bool deferrable = pendingStorageControlDeferrable_;

@@ -362,6 +362,15 @@ int main() {
   changed.back() = 0x8f; // non-canonical wall-mask padding
   refreshSectionCrc(changed, buildingEntry);
   assert(!map_block_format::validate(changed.data(), changed.size()));
+  for (size_t chunkSize : {1U, 17U, 257U}) {
+    map_block_format::StreamValidator binaryStream("tile.fmb");
+    bool accepted = true;
+    for (size_t offset = 0; accepted && offset < changed.size(); offset += chunkSize) {
+      accepted = binaryStream.feed(changed.data() + offset,
+                                   std::min(chunkSize, changed.size() - offset));
+    }
+    assert(!accepted || !binaryStream.finish());
+  }
   assert(!map_building_block::decode(changed.data(), changed.size(),
                                      buildingBlock, &buildingError));
 

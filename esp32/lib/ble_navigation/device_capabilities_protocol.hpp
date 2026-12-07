@@ -209,8 +209,8 @@ constexpr uint8_t POWER_BUTTON_CONFIG_TLV = 1;
 constexpr size_t POWER_BUTTON_CONFIG_BYTES = 3;
 constexpr size_t CAP2_BASE_BYTES = 9;
 constexpr size_t SCREEN_CONFIGURATION_TLV_BYTES = 16;
-constexpr uint8_t NAVIGATION_BATTERY_SAVING_TLV = 6;
-constexpr size_t NAVIGATION_BATTERY_SAVING_TLV_BYTES = 3;
+constexpr size_t NAVIGATION_BATTERY_SAVING_TLV_BYTES =
+    2 + ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_PAYLOAD_BYTES;
 constexpr size_t EXTENDED_FEATURE_TLV_BYTES = 6;
 constexpr size_t BOARD_DISPLAY_TLV_BYTES =
     2 + ride_ble_protocol_generated::BOARD_DISPLAY_PAYLOAD_BYTES;
@@ -223,8 +223,8 @@ constexpr size_t CAP2_MAX_BYTES =
 constexpr size_t CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING =
     CAP2_MAX_BYTES + NAVIGATION_BATTERY_SAVING_TLV_BYTES;
 
-// The board display record and, after it, the position-source record are the
-// last TLVs, so responses without them keep the established byte layout.
+// Append display, position source, and Battery Saving in that order. Older
+// responses retain their byte layout when optional records are absent.
 inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
                          bool includePowerConfig, uint8_t *output,
                          size_t capacity, const uint8_t *additionalTLV = nullptr,
@@ -303,8 +303,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
   }
   if (navigationBatterySaving != nullptr) {
     const size_t offset = required - navigationBytes;
-    output[offset] = NAVIGATION_BATTERY_SAVING_TLV;
-    output[offset + 1] = 1;
+    output[offset] = ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_TLV_TYPE;
+    output[offset + 1] = ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_PAYLOAD_BYTES;
     output[offset + 2] = *navigationBatterySaving ? 1 : 0;
   }
   return required;

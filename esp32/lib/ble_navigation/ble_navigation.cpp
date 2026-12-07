@@ -146,6 +146,8 @@ extern bool isMapGuidanceScreenActive();
 // Map rendering settings moved to header for external access
 // Global map render settings (accessible from maps.cpp)
 MapRenderSettings mapRenderSettings;
+static constexpr bool supportsNavigationMotion =
+    board::display::navigationMapMotion && map_profile_protocol::STABLE_CAMERA_ENABLED;
 static std::atomic<bool> navigationBatterySaving{false};
 
 bool mapNavigationBatterySavingEnabled() {
@@ -5301,8 +5303,6 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
   const bool speakerAvailable = waveshare_board::speaker::isAvailable();
   const bool powerButtonHonkAvailable =
       waveshare_board::speaker::isPowerButtonHonkAvailable();
-  constexpr bool supportsNavigationMotion =
-      board::display::navigationMapMotion && map_profile_protocol::STABLE_CAMERA_ENABLED;
   constexpr size_t capacity = supportsNavigationMotion
       ? device_capabilities_protocol::CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING
       : device_capabilities_protocol::CAP2_MAX_BYTES;
@@ -6908,9 +6908,7 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
     settingsPrefs.end();
     break;
   case map_profile_protocol::MAP_NAVIGATION_BATTERY_SAVING_SETTING_ID: {
-    if (!board::display::navigationMapMotion ||
-        !map_profile_protocol::STABLE_CAMERA_ENABLED ||
-        settingValue < 0 || settingValue > 1)
+    if (!supportsNavigationMotion || settingValue < 0 || settingValue > 1)
       return;
     const bool enabled = settingValue == 1;
     if (mapNavigationBatterySavingEnabled() == enabled)
@@ -8409,7 +8407,7 @@ static void loadSettingsFromNVS() {
   mapRenderSettings.mapNavigationRotationMode =
       map_profile_persistence::loadNavigationRotation(prefs);
   navigationBatterySaving.store(
-      board::display::navigationMapMotion && prefs.getBool("navBattery", false));
+      supportsNavigationMotion && prefs.getBool("navBattery", false));
   mapRenderSettings.tapToSwitchScreens = prefs.getUChar("tapSwitch", 0);
   mapRenderSettings.friendMarkerScalePercent = social_riders::clampMarkerScale(
       prefs.getUShort("friendScale", social_riders::MIN_MARKER_SCALE));

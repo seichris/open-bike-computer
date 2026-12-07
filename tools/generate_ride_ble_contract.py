@@ -88,6 +88,17 @@ def load_contract() -> dict:
         raise SystemExit("position source metadata v1 requires a four-byte payload")
     if "position_source_metadata" not in caps["extended_features"]:
         raise SystemExit("position source metadata needs its extended capability bit")
+    battery_saving = contract["navigation_battery_saving"]
+    if not 1 <= battery_saving["tlv_type"] <= 255 or battery_saving["tlv_type"] in (
+        1,
+        contract["screen_configuration"]["capability_tlv_type"],
+        caps["extended_feature_tlv_type"],
+        board_display["tlv_type"],
+        position_source["tlv_type"],
+    ):
+        raise SystemExit("navigation battery saving must have a distinct CAP2 TLV type")
+    if battery_saving["payload_bytes"] != 1 or not 1 <= battery_saving["setting_id"] <= 255:
+        raise SystemExit("navigation battery saving requires a byte setting ID and payload")
     requests = contract["device_requests"]
     for key, value in requests.items():
         if len(value.encode("ascii")) != 4:
@@ -229,6 +240,14 @@ def render_swift(contract: dict) -> str:
             f"    static let boardDisplayTLVType: UInt8 = {board_display['tlv_type']}",
             f"    static let boardDisplayVersion: UInt8 = {board_display['version']}",
             f"    static let boardDisplayPayloadBytes: UInt8 = {board_display['payload_bytes']}",
+        ]
+    )
+    battery_saving = contract["navigation_battery_saving"]
+    lines.extend(
+        [
+            f"    static let navigationBatterySavingTLVType: UInt8 = {battery_saving['tlv_type']}",
+            f"    static let navigationBatterySavingPayloadBytes: UInt8 = {battery_saving['payload_bytes']}",
+            f"    static let navigationBatterySavingSettingID: UInt8 = {battery_saving['setting_id']}",
         ]
     )
     position_source = contract["position_source_metadata"]
@@ -390,6 +409,8 @@ def render_cpp(contract: dict) -> str:
         lines.append(f"inline constexpr uint8_t BOARD_DISPLAY_{upper(name)} = {contract['board_display_metadata'][name]};")
     for name in ("tlv_type", "version", "payload_bytes"):
         lines.append(f"inline constexpr uint8_t POSITION_SOURCE_{upper(name)} = {contract['position_source_metadata'][name]};")
+    for name in ("tlv_type", "payload_bytes", "setting_id"):
+        lines.append(f"inline constexpr uint8_t NAVIGATION_BATTERY_SAVING_{upper(name)} = {contract['navigation_battery_saving'][name]};")
     for name, entry in caps["features"].items():
         lines.append(
             f"inline constexpr uint32_t {upper(name)}_FEATURE = 1UL << {entry['bit']};"
