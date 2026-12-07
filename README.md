@@ -105,6 +105,59 @@ Explore proposed and in-progress features on our [open roadmap](https://github.c
 
 Ideas and feature requests are welcome, too! [Open an issue here](https://github.com/seichris/open-bike-computer/issues/new).
 
+## Global 3D Maps and Navigation
+
+<table width="100%">
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/new-york-central-park-south-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/new-york-central-park-south-zoom-2.webp" width="190" alt="Bicino 3D map of Central Park South, New York"></a>
+      <br>
+      <sub><b>New York</b><br>Central Park South</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/singapore-marina-bay-sands-zoom-3.webp"><img src="docs/images/bicino-demos/landmarks/singapore-marina-bay-sands-zoom-3.webp" width="190" alt="Bicino 3D map of Marina Bay Sands, Singapore"></a>
+      <br>
+      <sub><b>Singapore</b><br>Marina Bay Sands</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/chicago-marina-city-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/chicago-marina-city-zoom-2.webp" width="190" alt="Bicino 3D map of Marina City, Chicago"></a>
+      <br>
+      <sub><b>Chicago</b><br>Marina City</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/barcelona-sagrada-familia-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/barcelona-sagrada-familia-zoom-2.webp" width="190" alt="Bicino 3D map of Sagrada Família, Barcelona"></a>
+      <br>
+      <sub><b>Barcelona</b><br>Sagrada Família</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/rome-colosseum-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/rome-colosseum-zoom-2.webp" width="190" alt="Bicino 3D map of Colosseum, Rome"></a>
+      <br>
+      <sub><b>Rome</b><br>Colosseum</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/shanghai-lujiazui-zoom-3.webp"><img src="docs/images/bicino-demos/landmarks/shanghai-lujiazui-zoom-3.webp" width="190" alt="Bicino 3D map of Lujiazui, Shanghai"></a>
+      <br>
+      <sub><b>Shanghai</b><br>Lujiazui</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/tokyo-shibuya-scramble-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/tokyo-shibuya-scramble-zoom-2.webp" width="190" alt="Bicino 3D map of Shubuya Crossing, Tokyo"></a>
+      <br>
+      <sub><b>Tokyo</b><br>Shubuya Crossing</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <a href="docs/images/bicino-demos/landmarks/london-borough-market-zoom-2.webp"><img src="docs/images/bicino-demos/landmarks/london-borough-market-zoom-2.webp" width="190" alt="Bicino 3D map of Borough Market, London"></a>
+      <br>
+      <sub><b>London</b><br>Borough Market</sub>
+    </td>
+  </tr>
+</table>
+
+[Explore the Bicino gallery](https://bicino.com/gallery).
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
 ## License
 
 Open Bike Computer is a multi-license open source repository. Unless a more
