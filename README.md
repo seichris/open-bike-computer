@@ -97,7 +97,7 @@ See more pictures and videos from our community in [our gallery](https://bicino.
 <details>
 <summary>See more bike computer screenshots</summary>
 
-## Global 3D Maps and Navigation
+## Global 3D maps and navigation
 
 <table width="100%">
   <tr>
@@ -168,7 +168,7 @@ See more pictures and videos from our community in [our gallery](https://bicino.
   </tr>
 </table>
 
-## Apple Workout and bike sensor data.
+## Apple Workout and bike sensor data
 
 <table width="100%">
   <tr>
