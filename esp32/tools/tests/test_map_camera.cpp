@@ -541,6 +541,27 @@ int main() {
   assert(largeTurn.bearing == 40 * degree);
   const auto stopped = rigidFollowTarget({0, 0}, 0, {3, 0}, 0, 1, 0.4, 1450);
   assert(!stopped.compact);
+
+  map_projection::Config beforeConfig{};
+  beforeConfig.mode = map_projection::Mode::BirdsEye;
+  beforeConfig.zoom = 2;
+  beforeConfig.viewportWidth = beforeConfig.viewportHeight = 594;
+  beforeConfig.anchorX = 297;
+  beforeConfig.anchorY = 324;
+  const map_projection::Projection before(beforeConfig);
+  auto afterConfig = beforeConfig;
+  afterConfig.worldOrigin = before.worldForGround({0, 11});
+  const auto after = map_projection::Projection(afterConfig).insetRaster(16);
+  assert(forwardHandoffOffset(before, before, 64, 64, 0.0, 0) == 0);
+  const int offset = forwardHandoffOffset(before, after, 64, 48, 10.0, 0);
+  assert(offset > 0 && offset <= kMaximumForwardHandoffOffset);
+  ForwardHandoff release{4, -3, -3};
+  assert(release.remaining(-3) == 4);
+  assert(release.remaining(-2) == 4);
+  assert(release.remaining(-1) == 3);
+  assert(release.remaining(-2) == 3);
+  assert(release.remaining(5) == 0);
+  assert(release.remaining(2) == 0);
   assert(turnLookaheadMeters(7, 100, 1400) > 20);
   assert(turnLookaheadMeters(7, 1400, 1400) < 12);
   assert(turnLookaheadMeters(7, 1700, 1400) == 0);
