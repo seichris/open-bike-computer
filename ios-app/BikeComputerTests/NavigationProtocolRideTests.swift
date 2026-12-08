@@ -2379,7 +2379,7 @@ extension NavigationProtocolTests {
                 reconnectsAutomatically: true,
                 recentReconnects: BLEServiceChangePolicy.reconnectsPerWindow
             ),
-            .rediscover,
+            .keepConnection,
             "changes that keep coming cannot loop reconnects"
         )
         assertEqual(
@@ -2387,8 +2387,16 @@ extension NavigationProtocolTests {
                 reconnectsAutomatically: false,
                 recentReconnects: 0
             ),
-            .rediscover,
-            "adding a Bicino has no reconnect to fall back on"
+            .reconnectByHandoff,
+            "adding a Bicino connects again itself: nothing else would"
+        )
+        assertEqual(
+            BLEServiceChangePolicy.action(
+                reconnectsAutomatically: false,
+                recentReconnects: BLEServiceChangePolicy.reconnectsPerWindow
+            ),
+            .keepConnection,
+            "the loop limit also holds while a Bicino is being added"
         )
         assertEqual(
             BLEServiceChangePolicy.recentReconnects(

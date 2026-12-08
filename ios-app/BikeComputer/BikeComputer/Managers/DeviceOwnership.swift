@@ -833,8 +833,13 @@ enum BLELocalForgetPolicy {
 }
 
 enum BLEServiceChangeAction: Equatable {
+    /// End the connection; the ordinary reconnect follows.
     case reconnect
-    case rediscover
+    /// End the connection and connect to the same Bicino again, for a session
+    /// that has no reconnect of its own.
+    case reconnectByHandoff
+    /// Leave the connection to the session's own timeouts.
+    case keepConnection
 }
 
 /// A bonded iPhone keeps the Bicino's attribute table between connections and
@@ -851,11 +856,12 @@ enum BLEServiceChangePolicy {
         reconnectsAutomatically: Bool,
         recentReconnects: Int
     ) -> BLEServiceChangeAction {
-        // A reconnect gives a clean session on the new table. Without one to
-        // follow (adding a Bicino), or when changes keep coming, discover
-        // again on the connection there is.
-        reconnectsAutomatically && recentReconnects < reconnectsPerWindow
-            ? .reconnect : .rediscover
+        // Only a new connection gives a session whose state was all built on
+        // the new table. Changes that keep coming must not become a loop.
+        guard recentReconnects < reconnectsPerWindow else {
+            return .keepConnection
+        }
+        return reconnectsAutomatically ? .reconnect : .reconnectByHandoff
     }
 
     /// The reconnects still inside the window, oldest first.

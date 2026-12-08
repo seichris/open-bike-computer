@@ -24,15 +24,23 @@ namespace {
 
 constexpr char kPreferences[] = "gattTable";
 constexpr char kFingerprintKey[] = "print";
+constexpr char kOwedKey[] = "owed";
 constexpr uint16_t kGattServiceUuid = 0x1801;
 constexpr uint16_t kServiceChangedUuid = 0x2a05;
+// The CCCD bit a phone sets to receive indications.
+constexpr uint16_t kIndicate = 0x0002;
 // Above any store size; only bounds the loops over stored records.
 constexpr int kStoredRecordLimit = 64;
 // One Service Changed subscription for each bond the store can hold, and
 // room to spare.
 constexpr size_t kPhoneLimit = 8;
+static_assert(sizeof(ble_addr_t) == 7, "stored as raw bytes");
 
-// Written before advertising starts, then used on the host task only.
+// The bonded phones still owed an indication, as stored under kOwedKey. This
+// list, not the stack's record flag, decides who is indicated: it is saved
+// before any record is touched, so a write that fails or is cut off by a
+// power loss is repeated on the next boot. Written before advertising
+// starts, then used on the host task only.
 std::atomic<uint16_t> serviceChangedHandle{0};
 ble_addr_t waitingPhones[kPhoneLimit];
 std::atomic<size_t> waitingPhoneCount{0};
@@ -95,6 +103,38 @@ void addService(const ble_gatt_svc_def *service, uint16_t handle,
   }
 }
 
+bool contains(const ble_addr_t *phones, size_t count, const ble_addr_t &phone) {
+  for (size_t i = 0; i < count; ++i)
+    if (ble_addr_cmp(&phones[i], &phone) == 0)
+      return true;
+  return false;
+}
+
+bool isBonded(const ble_addr_t &phone) {
+  ble_store_key_sec key{};
+  key.peer_addr = phone;
+  ble_store_value_sec value{};
+  return ble_store_read_peer_sec(&key, &value) == 0;
+}
+
+size_t loadOwed(Preferences &preferences, ble_addr_t out[kPhoneLimit]) {
+  const size_t bytes = preferences.getBytesLength(kOwedKey);
+  if (bytes == 0 || bytes % sizeof(ble_addr_t) != 0 ||
+      bytes > kPhoneLimit * sizeof(ble_addr_t))
+    return 0;
+  if (preferences.getBytes(kOwedKey, out, bytes) != bytes)
+    return 0;
+  return bytes / sizeof(ble_addr_t);
+}
+
+bool saveOwed(Preferences &preferences, const ble_addr_t *phones,
+              size_t count) {
+  if (count == 0)
+    return !preferences.isKey(kOwedKey) || preferences.remove(kOwedKey);
+  const size_t bytes = count * sizeof(ble_addr_t);
+  return preferences.putBytes(kOwedKey, phones, bytes) == bytes;
+}
+
 // The stored Service Changed subscriptions, one for each bonded phone.
 size_t readSubscriptions(uint16_t serviceChanged,
                          ble_store_value_cccd out[kPhoneLimit]) {
@@ -119,9 +159,13 @@ size_t readSubscriptions(uint16_t serviceChanged,
 bool rewrite(const ble_store_value_cccd &record) {
   ble_store_key_cccd key{};
   ble_store_key_from_value_cccd(&key, &record);
-  if (ble_store_delete_cccd(&key) != 0)
-    return false;
-  return ble_store_write_cccd(&record) == 0;
+  const bool erased = ble_store_delete_cccd(&key) == 0;
+  // Written back even after a failed erase: by then the store has taken the
+  // record out of RAM, and without it the phone is never indicated again.
+  bool written = ble_store_write_cccd(&record) == 0;
+  if (!written)
+    written = ble_store_write_cccd(&record) == 0;
+  return erased && written;
 }
 
 // Removes every stored subscription except the ones to Service Changed, whose
@@ -175,63 +219,93 @@ void announceGattTableChange() {
   const bool hasStored = opened && preferences.isKey(kFingerprintKey);
   const uint64_t stored =
       hasStored ? preferences.getULong64(kFingerprintKey, 0) : 0;
+  ble_addr_t owed[kPhoneLimit] = {};
+  size_t owedCount = opened ? loadOwed(preferences, owed) : 0;
 
   ble_store_value_cccd phones[kPhoneLimit] = {};
   const size_t phoneCount = readSubscriptions(serviceChanged, phones);
-  bool indicationPending = false;
-  for (size_t i = 0; i < phoneCount; ++i)
-    indicationPending = indicationPending || phones[i].value_changed;
 
   const GattTableChangePlan plan = planGattTableChange(
-      hasStored, stored, fingerprint.value(), indicationPending);
+      hasStored, stored, fingerprint.value(), owedCount > 0);
   int dropped = 0;
-  if (plan.dropStoredSubscriptions)
+  if (plan.dropStoredSubscriptions) {
     dropped = dropStoredSubscriptions(serviceChanged);
-
-  size_t waiting = 0;
-  bool flagged = true;
-  if (plan.indicate) {
-    // A changed table concerns every bonded phone; otherwise only the phones
-    // an earlier boot flagged and that have not been back since.
-    bool wanted[kPhoneLimit] = {};
-    for (size_t i = 0; i < phoneCount; ++i) {
-      wanted[i] = plan.dropStoredSubscriptions || phones[i].value_changed;
-      if (wanted[i] && !phones[i].value_changed) {
-        phones[i].value_changed = 1;
-        flagged = rewrite(phones[i]) && flagged;
-      }
-    }
-    // Sets the handle range of the indication, which the stack keeps in RAM,
-    // and flags every phone's subscription there. The stack sends the
-    // indication once a flagged phone's link is encrypted.
-    ble_svc_gatt_changed(0x0001, 0xffff);
-    for (size_t i = 0; i < phoneCount; ++i) {
-      if (wanted[i]) {
-        waitingPhones[waiting++] = phones[i].peer_addr;
-      } else {
-        phones[i].value_changed = 0; // as stored: this phone has the table
-        ble_store_write_cccd(&phones[i]);
-      }
-    }
+    // A changed table concerns every bonded phone.
+    for (size_t i = 0; i < phoneCount; ++i)
+      if (!contains(owed, owedCount, phones[i].peer_addr) &&
+          owedCount < kPhoneLimit)
+        owed[owedCount++] = phones[i].peer_addr;
   }
-  waitingPhoneCount.store(waiting);
-  serviceChangedHandle.store(serviceChanged);
+  // A phone with neither a record nor a bond has been removed; it discovers
+  // the table afresh if it ever pairs again.
+  size_t known = 0;
+  for (size_t i = 0; i < owedCount; ++i) {
+    bool hasRecord = false;
+    for (size_t j = 0; j < phoneCount; ++j)
+      hasRecord =
+          hasRecord || ble_addr_cmp(&phones[j].peer_addr, &owed[i]) == 0;
+    if (hasRecord || isBonded(owed[i]))
+      owed[known++] = owed[i];
+  }
+  owedCount = known;
 
-  bool saved = !plan.store;
-  if (plan.store && opened)
+  bool saved = opened && saveOwed(preferences, owed, owedCount);
+  if (plan.store && saved)
     saved = preferences.putULong64(kFingerprintKey, fingerprint.value()) ==
             sizeof(uint64_t);
   if (opened)
     preferences.end();
 
-  if (plan.indicate || !saved)
+  // Make the stored records say what the list says, each while every other
+  // record matches its stored copy.
+  bool recorded = true;
+  for (size_t i = 0; i < phoneCount; ++i) {
+    const bool wanted = contains(owed, owedCount, phones[i].peer_addr);
+    if ((phones[i].value_changed != 0) == wanted)
+      continue;
+    phones[i].value_changed = wanted ? 1 : 0;
+    recorded = rewrite(phones[i]) && recorded;
+  }
+  // An owed, still bonded phone without a record lost it to an earlier
+  // rewrite that failed or was cut off.
+  for (size_t i = 0; i < owedCount; ++i) {
+    bool found = false;
+    for (size_t j = 0; j < phoneCount; ++j)
+      found = found || ble_addr_cmp(&phones[j].peer_addr, &owed[i]) == 0;
+    if (found)
+      continue;
+    ble_store_value_cccd record{};
+    record.peer_addr = owed[i];
+    record.chr_val_handle = serviceChanged;
+    record.flags = kIndicate;
+    record.value_changed = 1;
+    recorded = ble_store_write_cccd(&record) == 0 && recorded;
+  }
+  if (owedCount > 0) {
+    // Sets the handle range of the indication, which the stack keeps in RAM,
+    // and flags every phone's subscription there. The stack sends the
+    // indication once a flagged phone's link is encrypted.
+    ble_svc_gatt_changed(0x0001, 0xffff);
+    for (size_t i = 0; i < phoneCount; ++i) {
+      if (contains(owed, owedCount, phones[i].peer_addr))
+        continue;
+      phones[i].value_changed = 0; // as stored: this phone has the table
+      ble_store_write_cccd(&phones[i]);
+    }
+  }
+  for (size_t i = 0; i < owedCount; ++i)
+    waitingPhones[i] = owed[i];
+  waitingPhoneCount.store(owedCount);
+  serviceChangedHandle.store(serviceChanged);
+
+  if (owedCount > 0 || plan.store || !saved || !recorded)
     Serial.printf("BLE: GATT table %s; Service Changed waits for %u of %u "
-                  "bonded phones (flagged=%d), dropped %d stored "
-                  "subscriptions, fingerprint saved=%d\n",
+                  "bonded phones (records=%d, saved=%d), dropped %d stored "
+                  "subscriptions\n",
                   plan.store ? "changed" : "unchanged",
-                  static_cast<unsigned>(waiting),
-                  static_cast<unsigned>(phoneCount), flagged ? 1 : 0, dropped,
-                  saved ? 1 : 0);
+                  static_cast<unsigned>(owedCount),
+                  static_cast<unsigned>(phoneCount), recorded ? 1 : 0,
+                  saved ? 1 : 0, dropped);
 }
 
 void onGattTableGapEvent(const ble_gap_event *event) {
@@ -244,9 +318,10 @@ void onGattTableGapEvent(const ble_gap_event *event) {
     return;
 
   // The stack has just cleared the flag of the phone that acknowledged, in
-  // RAM only. Store that too, or the next boot would indicate again.
+  // RAM only. Store that, and take the phone off the list.
   const size_t count = waitingPhoneCount.load();
   size_t kept = 0;
+  bool recorded = true;
   for (size_t i = 0; i < count; ++i) {
     ble_store_key_cccd key{};
     key.peer_addr = waitingPhones[i];
@@ -259,10 +334,22 @@ void onGattTableGapEvent(const ble_gap_event *event) {
     }
     // Acknowledged, or the bond and its records are gone.
     if (found == 0)
-      Serial.printf("BLE: Service Changed acknowledged, stored=%d\n",
-                    rewrite(record) ? 1 : 0);
+      recorded = rewrite(record) && recorded;
   }
+  if (kept == count)
+    return;
   waitingPhoneCount.store(kept);
+  // If this is not saved the next boot indicates once more: a reconnect,
+  // not a stale table.
+  Preferences preferences;
+  bool saved = false;
+  if (preferences.begin(kPreferences, false)) {
+    saved = saveOwed(preferences, waitingPhones, kept);
+    preferences.end();
+  }
+  Serial.printf("BLE: Service Changed acknowledged; %u phones still waiting "
+                "(records=%d, saved=%d)\n",
+                static_cast<unsigned>(kept), recorded ? 1 : 0, saved ? 1 : 0);
 }
 
 } // namespace apple_media

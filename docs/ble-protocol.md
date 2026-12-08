@@ -1309,19 +1309,24 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   than those to Service Changed, because they name handles of the previous
   table, and flags the Service Changed subscription of every bonded phone for
   an indication over the whole handle range. The stack sends it once that
-  phone's link is encrypted. The flag is kept in flash until the phone
-  acknowledges the indication, so a phone that stays away over several boots
-  still gets it, and a boot with an unchanged table indicates only to the
-  phones still flagged. (The stack's own store keeps this flag in RAM only;
-  the firmware rewrites the record to store it and again to clear it.) A
-  phone without a bond discovers the table on every connection and gets no
-  indication.
+  phone's link is encrypted. The phones still owed an indication are listed
+  in NVS (`gattTable/owed`) until each acknowledges it, so a phone that stays
+  away over several boots still gets it, and a boot with an unchanged table
+  indicates only to the phones on the list. The list is saved before any
+  stored record is changed; every boot makes the records agree with it and
+  writes a missing one again, so a flash write that fails or is cut off by a
+  power loss is repaired on the next boot. (The stack's own store keeps the
+  record's flag in RAM only; the firmware rewrites the record to store it and
+  again to clear it.) A phone without a bond discovers the table on every
+  connection and gets no indication.
 - App. On `peripheral(_:didModifyServices:)` the app ends the connection, and
   the ordinary reconnect discovers the new table and subscribes again. It
   does so whichever services iOS lists as invalidated, because the device
-  only ever indicates its whole table. While a Bicino is being added, or
-  after two such reconnects within 30 seconds, it discovers again on the same
-  connection instead, so a repeated indication cannot loop reconnects. Each
+  only ever indicates its whole table. While a Bicino is being added there is
+  no ordinary reconnect, so the app connects to the same Bicino again itself
+  and the pairing continues on the new connection. After two such reconnects
+  within 30 seconds it leaves the connection alone, so a repeated indication
+  cannot loop reconnects. Each
   change of boot mode (a firmware update or map install and the return from
   it) therefore costs a bonded phone one extra reconnect. For a bonded phone
   the stack also restores stored subscriptions when the link is encrypted,

@@ -11019,9 +11019,16 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             log("Bicino's services changed (\(invalidatedServices.count) invalidated); reconnecting to discover them again")
             serviceChangeReconnectUptimes.append(now)
             centralManager.cancelPeripheralConnection(peripheral)
-        case .rediscover:
-            log("Bicino's services changed (\(invalidatedServices.count) invalidated); discovering them on this connection")
-            peripheral.discoverServices([serviceUUID, deviceInformationServiceUUID])
+        case .reconnectByHandoff:
+            // Adding a Bicino has no reconnect of its own. The disconnect
+            // path connects to the pending identifier before it would report
+            // the pairing as interrupted.
+            log("Bicino's services changed (\(invalidatedServices.count) invalidated); connecting again to discover them")
+            serviceChangeReconnectUptimes.append(now)
+            pendingConnectionAfterDisconnect = peripheral.identifier
+            centralManager.cancelPeripheralConnection(peripheral)
+        case .keepConnection:
+            log("Bicino's services keep changing (\(invalidatedServices.count) invalidated); not reconnecting again")
         }
     }
 
