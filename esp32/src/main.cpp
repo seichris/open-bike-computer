@@ -1971,7 +1971,8 @@ void setup() {
   boot_diagnostics::completeStage(boot_diagnostics::Stage::MapRecovery);
   boot_diagnostics::enterStage(
       boot_diagnostics::Stage::ApplicationServices);
-  deviceTransferHttp.configure(8080, "BikeComputer-Transfer");
+  deviceTransferHttp.configure(8080,
+                               device_transfer::kTransferAccessPointSsid);
   mapTransferHttp.configure(8080, &deviceTransferHttp);
   mapTransferHttp.setStreamStorageProbe(
       [] { return storage.getSdLoaded(); });

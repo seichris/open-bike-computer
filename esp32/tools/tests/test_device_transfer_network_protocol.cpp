@@ -23,6 +23,11 @@ static std::vector<uint8_t> command(const std::string &ssid,
 }
 
 int main() {
+  // The transfer network carries the device's name and fits an SSID.
+  assert(std::string(device_transfer::kTransferAccessPointSsid) ==
+         "Bicino-Transfer");
+  assert(sizeof(device_transfer::kTransferAccessPointSsid) - 1 <=
+         device_transfer::kMaxLanSsidBytes);
   const device_transfer::NetworkMemorySnapshot observedFailure{
       42811, 14836, 35179, 14836};
   assert(!device_transfer::wifiStartupMemoryAboveObservedFailure(
