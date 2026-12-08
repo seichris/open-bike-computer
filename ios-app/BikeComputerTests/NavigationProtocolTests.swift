@@ -10887,6 +10887,71 @@ struct NavigationProtocolTests {
                 OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 9),
             "one failed attempt leaves the map server in reach; two in a row do not"
         )
+        // A map file transfer waits for the connection instead of failing.
+        // A rider who lost coverage halfway through one got no switch prompt.
+        func transferAfter(
+            _ steps: (inout OfflineMapFileTransferStall) -> Void
+        ) -> OfflineMapFileTransferStall {
+            var transfer = OfflineMapFileTransferStall()
+            steps(&transfer)
+            return transfer
+        }
+        func bytes(_ completed: Int64, of total: Int64 = 100) -> OfflineMapByteProgress {
+            OfflineMapByteProgress(completedBytes: completed, totalBytes: total)
+        }
+        assert(
+            !transferAfter { _ in }.isStalled &&
+                !transferAfter { $0.check(); $0.check() }.isStalled &&
+                transferAfter { $0.check(); $0.check(); $0.check() }.isStalled,
+            "a map file that has not moved for three looks in a row is stalled, not sooner"
+        )
+        assert(
+            !transferAfter {
+                $0.check(); $0.check(); $0.note(bytes(10)); $0.check(); $0.check(); $0.check()
+            }.isStalled &&
+                transferAfter {
+                    $0.note(bytes(10)); $0.check(); $0.check(); $0.check(); $0.check()
+                }.isStalled,
+            "a new byte starts the count again; the look that sees it does not count"
+        )
+        assert(
+            !transferAfter {
+                $0.check(); $0.check(); $0.check(); $0.note(fraction: 0.2); $0.check()
+            }.isStalled &&
+                transferAfter {
+                    $0.note(bytes(10)); $0.check(); $0.note(bytes(10)); $0.check()
+                    $0.note(bytes(10)); $0.check(); $0.note(bytes(10)); $0.check()
+                }.isStalled,
+            "a stalled file that moves again is no longer stalled; the same figure again is not movement"
+        )
+        assert(
+            !transferAfter {
+                $0.note(bytes(100)); $0.check(); $0.check(); $0.check(); $0.check()
+            }.isStalled &&
+                !transferAfter {
+                    $0.note(fraction: 1); $0.check(); $0.check(); $0.check(); $0.check()
+                }.isStalled,
+            "a file that has arrived in full is being checked and stored, not stalled"
+        )
+        let movingTransfer = transferAfter { $0.note(bytes(10)); $0.check() }
+        let stalledTransfer = transferAfter { $0.check(); $0.check(); $0.check() }
+        func onlyWaiting(
+            outOfReach: Bool = false, _ transfers: [OfflineMapFileTransferStall] = []
+        ) -> Bool {
+            OfflineMapFileTransferStall.onlyWaiting(
+                serverOutOfReach: outOfReach, transfers: transfers
+            )
+        }
+        assert(
+            !onlyWaiting() && onlyWaiting(outOfReach: true) && onlyWaiting([stalledTransfer]) &&
+                onlyWaiting([stalledTransfer, stalledTransfer]),
+            "a download only waits when the server is out of reach or its map files do not move"
+        )
+        assert(
+            !onlyWaiting([movingTransfer]) && !onlyWaiting([stalledTransfer, movingTransfer]) &&
+                !onlyWaiting(outOfReach: true, [movingTransfer]),
+            "a map file that moves means a map is coming, whatever else is stuck"
+        )
         // In Saved Maps the dialog for a recorded download offered "Retry
         // Existing Map", which does nothing once the download has ended.
         func newSelectionStep(
