@@ -1751,7 +1751,7 @@ struct ContentView: View {
     private var deviceMapAssistance: DeviceMapAssistance {
         guard deviceMapCoverageGap, coordinator.bleManager.hasFreshMapTransferStatus,
               let location = coordinator.currentLocation,
-              DeviceDestinationLocationPolicy.isUsable(location) else { return .none }
+              OfflineMapOnboardingPolicy.locationCanBackDevicePrompt(location) else { return .none }
         guard let library = coordinator.bleManager.deviceMapLibrary else {
             // Unknown/malformed modern inventory is not evidence that a map
             // needs downloading. Old firmware keeps its existing flow.

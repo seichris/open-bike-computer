@@ -173,12 +173,21 @@ enum DeviceDestinationCatalogSyncPolicy {
     }
 }
 
-enum DeviceDestinationLocationPolicy {
+nonisolated enum DeviceDestinationLocationPolicy {
     static let maximumAge: TimeInterval = 5
     static let maximumHorizontalAccuracy: CLLocationAccuracy = 100
     static let maximumFutureSkew: TimeInterval = 5
 
-    static func isUsable(_ location: CLLocation, now: Date = Date()) -> Bool {
+    /// A route that starts at this position needs one from the last 5 s,
+    /// good to 100 m. A prompt about the Bicino's map allows an older and
+    /// coarser one; see `OfflineMapOnboardingPolicy.locationCanBackDevicePrompt`.
+    static func isUsable(
+        _ location: CLLocation,
+        now: Date = Date(),
+        maximumAge: TimeInterval = DeviceDestinationLocationPolicy.maximumAge,
+        maximumHorizontalAccuracy: CLLocationAccuracy =
+            DeviceDestinationLocationPolicy.maximumHorizontalAccuracy
+    ) -> Bool {
         guard location.horizontalAccuracy >= 0,
               location.horizontalAccuracy <= maximumHorizontalAccuracy else {
             return false
