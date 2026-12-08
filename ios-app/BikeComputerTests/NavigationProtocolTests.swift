@@ -1013,6 +1013,7 @@ struct NavigationProtocolTests {
         testDeviceScreenValidation()
         testDeviceScreenConfigurationCodecAndValidation()
         testDeviceScreenConfigurationController()
+        testScreenOrderSetsStartupScreen()
         testScreenCleanReconnect()
         testScreenEditsDuringReload()
         testScreenEditsDuringSave()

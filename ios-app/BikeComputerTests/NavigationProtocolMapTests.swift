@@ -3469,8 +3469,9 @@ extension NavigationProtocolTests {
             "remote-only maps expose a clearly named confirmed library removal action"
         )
         assert(
-            source.contains("catalogAvailability?.statusText") &&
-                source.contains("catalogAvailability?.canDownload != true") &&
+            source.contains("let catalogStatusText = row.catalogStatusText") &&
+                source.contains("if let status = catalogStatusText") &&
+                source.contains("!catalogCanDownload") &&
                 source.contains("clock.badge.exclamationmark"),
             "catalog rows explain and disable downloads that are pending or incompatible"
         )
@@ -3482,9 +3483,8 @@ extension NavigationProtocolTests {
             "Developer Settings owns development-only rows without a new-map action"
         )
         assert(
-            source.contains(
-                "let catalogArtifactNeedsRefresh = manager.catalogArtifactNeedsRefresh("
-            ) &&
+            savedMapsSectionSource.contains("manager.savedMapSectionSnapshot(") &&
+                source.contains("let catalogArtifactNeedsRefresh = row.catalogArtifactNeedsRefresh") &&
                 source.contains("Label(\"Updated map available\"") &&
                 source.contains(".accessibilityLabel(\"Update \\(displayName) on this iPhone\")") &&
                 source.contains("manager.isDeviceTransferBusy ||") &&
@@ -3532,7 +3532,8 @@ extension NavigationProtocolTests {
         )
         assert(
             source.contains("SavedMapThumbnail(") &&
-                source.contains("let previewImage = manager.previewImage(for: item)") &&
+                source.contains("let previewImage = row.previewCacheKey.flatMap") &&
+                source.contains("manager.previewImage(forCacheKey: $0)") &&
                 source.contains("manager.loadPreviewIfNeeded(for: item)") &&
                 source.contains(".frame(width: 52, height: 36)"),
             "each saved map shows a fixed-size preview before its editable name"
@@ -6088,12 +6089,16 @@ extension NavigationProtocolTests {
         var library = DeviceMapLibrary(schemaVersion: 1, known: true,
             automatic: true, busy: false, revision: 1, error: "",
             selectedSessionID: "", maps: [installedStream, sdOnlyMap])
+        let sidecarURL = SavedMapArtifactMetadataStore.metadataURL(for: streamURL)
+        let sidecar = try! Data(contentsOf: sidecarURL)
+        try! FileManager.default.removeItem(at: sidecarURL)
         var retainedItems = streamManager.savedMapListItems(
             activeDeviceMap: nil, deviceMapLibrary: library)
+        try! sidecar.write(to: sidecarURL, options: .atomic)
         assertEqual(retainedItems.count, 2,
                     "Saved Maps merges the exact installed version and includes SD-only maps")
         assert(retainedItems.contains { $0.isOnIPhone && $0.installedDeviceMap == installedStream },
-               "a retained map is marked as saved on Bicino without claiming it is active")
+               "a retained map matches the cached receipt without rereading its sidecar")
         assert(retainedItems.contains {
             !$0.isOnIPhone && !$0.isActiveOnDevice && $0.installedDeviceMap == sdOnlyMap &&
                 $0.previewDeviceMap?.bounds != nil

@@ -220,6 +220,7 @@ struct SettingsView: View {
                             controller: bleManager
                                 .deviceScreenConfigurationController,
                             layout: $collectionLayout,
+                            deviceID: bleManager.activeDeviceID,
                             onAddScreen: {
                                 presentedSheet = .addDeviceScreen
                             }
@@ -1190,11 +1191,12 @@ private struct SavedMapsSettingsSection: View {
     @State private var removalEpoch: UInt64?
 
     var body: some View {
-        let savedMaps = manager.savedMapListItems(
+        let savedMapRows = manager.savedMapSectionSnapshot(
             activeDeviceMap: bleManager.activeDeviceMap,
             deviceMapLibrary: bleManager.deviceMapLibrary,
+            deviceStreamTrust: bleManager.mapTransferStreamTrust,
             scope: scope
-        )
+        ).rows
         let hasPendingMapRow = scope == .savedMaps &&
             manager.hasPendingMapJob &&
             !OfflineMapDownloadingSectionPresentation.isRecoveryOnly(
@@ -1206,7 +1208,7 @@ private struct SavedMapsSettingsSection: View {
             ) &&
             !manager.hasLocallySavedPendingMap
         Section {
-            if savedMaps.isEmpty && !hasPendingMapRow {
+            if savedMapRows.isEmpty && !hasPendingMapRow {
                 Group {
                     if scope == .developerMaps {
                         Text("No development-only maps")
@@ -1215,17 +1217,17 @@ private struct SavedMapsSettingsSection: View {
                     }
                 }
                 .foregroundColor(.secondary)
-            } else if layout.wrappedValue == .grid, !savedMaps.isEmpty {
-                SettingsCollectionGrid(savedMaps) { item in
+            } else if layout.wrappedValue == .grid, !savedMapRows.isEmpty {
+                SettingsCollectionGrid(savedMapRows) { row in
                     SettingsCollectionTile {
-                        mapRow(item)
+                        mapRow(row)
                     }
-                    .contextMenu { deviceRemoval(for: item) }
+                    .contextMenu { deviceRemoval(for: row.item) }
                 }
             } else {
-                ForEach(savedMaps) { item in
-                    mapRow(item)
-                        .swipeActions { deviceRemoval(for: item) }
+                ForEach(savedMapRows) { row in
+                    mapRow(row)
+                        .swipeActions { deviceRemoval(for: row.item) }
                 }
             }
 
@@ -1343,10 +1345,10 @@ private struct SavedMapsSettingsSection: View {
         }
     }
 
-    private func mapRow(_ item: SavedMapListItem) -> some View {
+    private func mapRow(_ row: SavedMapRowSnapshot) -> some View {
         SavedMapRow(
             manager: manager,
-            item: item,
+            row: row,
             layout: layout.wrappedValue,
             focusedPackFilename: $focusedPackFilename,
             renameInteraction: $renameInteraction,
@@ -1612,7 +1614,7 @@ private struct SavedMapShareSheet: View {
 private struct SavedMapRow: View {
     @EnvironmentObject private var bleManager: BLEManager
     @ObservedObject var manager: OfflineMapManager
-    let item: SavedMapListItem
+    let row: SavedMapRowSnapshot
     let layout: SettingsCollectionLayout
     @FocusState.Binding var focusedPackFilename: String?
     @Binding var renameInteraction: SavedMapRenameInteraction
@@ -1626,24 +1628,25 @@ private struct SavedMapRow: View {
     @State private var catalogRenameDraft = ""
 
     var body: some View {
+        let item = row.item
         let displayName = item.displayName
         let packURL = item.packURL
-        let hasContours = packURL.flatMap { SavedMapArtifactMetadataStore.load(for: $0)?.topography } != nil
+        let hasContours = row.hasContours
         let isPausedUpload = packURL.map(manager.isPausedMapUpload) ?? false
         let needsInstallationRetry = packURL.map(manager.needsMapInstallationRetry) ?? false
-        let installedDeviceMap = item.installedDeviceMap ?? packURL.flatMap {
-            manager.installedDeviceMap(for: $0, library: bleManager.deviceMapLibrary)
-        }
+        let installedDeviceMap = row.installedDeviceMap
         let isAwaitingActivation = packURL.map(
             manager.isAwaitingMapActivationConfirmation
         ) ?? false
-        let previewImage = manager.previewImage(for: item)
-        let catalogAvailability = item.catalogMap.map(manager.catalogAvailability(for:))
-        let catalogArtifactNeedsRefresh = manager.catalogArtifactNeedsRefresh(
-            for: item,
-            deviceStreamTrust: bleManager.mapTransferStreamTrust
-        )
-        let uploadProgress = packURL.flatMap(manager.mapUploadProgress(for:))
+        let previewImage = row.previewCacheKey.flatMap {
+            manager.previewImage(forCacheKey: $0)
+        }
+        let catalogCanDownload = row.catalogCanDownload
+        let catalogStatusText = row.catalogStatusText
+        let catalogArtifactNeedsRefresh = row.catalogArtifactNeedsRefresh
+        let uploadProgress = packURL.flatMap {
+            manager.mapUploadProgress(for: $0, savedMapID: item.localRecord?.mapID)
+        }
         let activationProgress = item.localRecord?.mapID == manager.lastTransferMapId
             ? manager.activationProgress
             : nil
@@ -1789,7 +1792,7 @@ private struct SavedMapRow: View {
                                 manager.isDeviceTransferBusy ||
                                 manager.hasActiveBackgroundUpload ||
                                 isPausedUpload ||
-                                catalogAvailability?.canDownload != true
+                                !catalogCanDownload
                         )
                         .accessibilityLabel("Update \(displayName) on this iPhone")
                         .accessibilityHint("Downloads the current compatible map artifact")
@@ -1847,7 +1850,7 @@ private struct SavedMapRow: View {
                             )
                         } label: {
                             Image(
-                                systemName: catalogAvailability?.canDownload == true
+                                systemName: catalogCanDownload
                                     ? "arrow.down.circle"
                                     : "clock.badge.exclamationmark"
                             )
@@ -1855,11 +1858,11 @@ private struct SavedMapRow: View {
                         }
                         .buttonStyle(.borderless)
                         .disabled(
-                            manager.isBusy || catalogAvailability?.canDownload != true
+                            manager.isBusy || !catalogCanDownload
                         )
                         .accessibilityLabel("Download \(displayName) to this iPhone")
                         .accessibilityHint(
-                            catalogAvailability?.statusText ?? "Downloads this saved map"
+                            catalogStatusText ?? "Downloads this saved map"
                         )
                     }
 
@@ -1908,7 +1911,7 @@ private struct SavedMapRow: View {
                     .foregroundColor(.secondary)
             }
 
-            if let status = catalogAvailability?.statusText {
+            if let status = catalogStatusText {
                 Label(status, systemImage: "info.circle")
                     .font(.caption)
                     .foregroundColor(.secondary)
@@ -2409,19 +2412,12 @@ private struct DeviceScreensSettingsSection: View {
                     }
                 }
 
-                Picker("Default Screen", selection: Binding(
-                    get: { bleManager.effectiveDefaultDeviceScreen },
-                    set: {
-                        bleManager.defaultDeviceScreen = $0
-                        bleManager.sendDefaultDeviceScreen()
-                    }
-                )) {
-                    ForEach(bleManager.enabledDeviceScreens) { screen in
-                        Text(screen.title).tag(screen)
-                    }
-                }
             }
             .disabled(!bleManager.supportsDeviceSettings || !bleManager.hasReceivedDeviceCapabilities)
+
+            Label("Add Screen", systemImage: "plus")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("device-screen-add")
         } header: {
             HStack {
                 Text("Bicino Screens")
@@ -2430,7 +2426,9 @@ private struct DeviceScreensSettingsSection: View {
             }
         } footer: {
             if bleManager.hasReceivedDeviceCapabilities {
-                Text(mapStyleFooter)
+                Text("Update Bicino firmware to add and reorder screens. \(mapStyleFooter)")
+            } else {
+                Text("Connect Bicino to add or reorder screens.")
             }
         }
     }

@@ -90,11 +90,22 @@ struct SettingsDeviceScreenArtwork: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let asset {
-                    Image(asset)
-                        .resizable()
-                        .scaledToFit()
-                        // The battery photo has a white margin around the display.
-                        .scaleEffect(type == .batteryStatus ? 1.42 : 1)
+                    if type == .batteryStatus {
+                        // Keep the bezel from the Ride Stats template and
+                        // replace only its display with the battery photo.
+                        Image("BicinoScreenRideStats")
+                            .resizable()
+                            .scaledToFit()
+                        Image(asset)
+                            .resizable()
+                            .scaledToFit()
+                            .scaleEffect(1.42)
+                            .mask { Circle().scaleEffect(0.88) }
+                    } else {
+                        Image(asset)
+                            .resizable()
+                            .scaledToFit()
+                    }
                 }
             }
             .clipShape(Circle())

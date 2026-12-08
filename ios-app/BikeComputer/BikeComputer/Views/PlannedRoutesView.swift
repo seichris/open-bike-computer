@@ -27,11 +27,25 @@ struct SavedRoutesSettingsSection: View {
     @Environment(\.komootService) private var komootService
     @State private var isImportingGPX = false
 
+    private enum GridItem: Identifiable {
+        case route(PlannedRouteSummaryV1)
+        case expiredStrava(StravaRouteReloadBookmarkV1)
+
+        var id: UUID {
+            switch self {
+            case let .route(route): route.id
+            case let .expiredStrava(bookmark): bookmark.routeID
+            }
+        }
+    }
+
     var body: some View {
+        let routes = routeLibrary.routes
+        let expiredBookmarks = routeLibrary.expiredStravaBookmarks
         Section {
-            if routeLibrary.routes.isEmpty &&
+            if routes.isEmpty &&
                 destinationStore.favoriteDestinations.isEmpty &&
-                routeLibrary.expiredStravaBookmarks.isEmpty {
+                expiredBookmarks.isEmpty {
                 Label(
                     "No Saved Routes",
                     systemImage:
@@ -39,22 +53,29 @@ struct SavedRoutesSettingsSection: View {
                 )
                 .foregroundStyle(.secondary)
             } else {
-                if layout == .grid, !routeLibrary.routes.isEmpty {
-                    SettingsCollectionGrid(routeLibrary.routes) { route in
+                if layout == .grid {
+                    let entries = routes.map(GridItem.route) + expiredBookmarks.map(GridItem.expiredStrava)
+                    SettingsCollectionGrid(entries) { entry in
                         SettingsCollectionTile {
-                            routeRow(route)
+                            switch entry {
+                            case let .route(route): routeRow(route)
+                            case let .expiredStrava(bookmark): expiredStravaRow(bookmark)
+                            }
                         }
                     }
+                    ForEach(unlinkedFavorites) { favorite in
+                        unlinkedFavoriteRow(favorite)
+                    }
                 } else {
-                    ForEach(routeLibrary.routes) { route in
+                    ForEach(routes) { route in
                         routeRow(route)
                     }
-                }
-                ForEach(unlinkedFavorites) { favorite in
-                    unlinkedFavoriteRow(favorite)
-                }
-                ForEach(routeLibrary.expiredStravaBookmarks) { bookmark in
-                    expiredStravaRow(bookmark)
+                    ForEach(unlinkedFavorites) { favorite in
+                        unlinkedFavoriteRow(favorite)
+                    }
+                    ForEach(expiredBookmarks) { bookmark in
+                        expiredStravaRow(bookmark)
+                    }
                 }
             }
 
@@ -83,7 +104,7 @@ struct SavedRoutesSettingsSection: View {
                     focusedRouteID = nil
                     onImportFromKomoot()
                 } label: {
-                    Label("Import from Komoot", systemImage: "link")
+                    routeImportLabel("Import from Komoot", logo: "KomootImportLogo")
                 }
             }
 
@@ -94,10 +115,7 @@ struct SavedRoutesSettingsSection: View {
                     stravaCoordinator.clearError()
                     onImportFromStrava()
                 } label: {
-                    Label(
-                        "Import from Strava",
-                        systemImage: "point.topleft.down.to.point.bottomright.curvepath"
-                    )
+                    routeImportLabel("Import from Strava", logo: "StravaImportLogo")
                 }
             }
 
@@ -147,6 +165,18 @@ struct SavedRoutesSettingsSection: View {
             allowsMultipleSelection: false
         ) { result in
             importGPX(result)
+        }
+    }
+
+    private func routeImportLabel(_ title: LocalizedStringKey, logo: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(logo)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+                .accessibilityHidden(true)
         }
     }
 
@@ -415,38 +445,38 @@ struct SavedRoutesSettingsSection: View {
     ) -> some View {
         let displayName = bookmark.localAlias ?? "Strava route"
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
+            if layout == .grid {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemFill))
+                    .aspectRatio(SavedRoutePhotoRenderer.detailAspectRatio, contentMode: .fit)
+                    .overlay {
+                        Image("StravaImportLogo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 32, height: 32)
+                    }
+                    .accessibilityHidden(true)
                 Text(displayName)
                     .font(.headline)
                     .lineLimit(2)
-
-                Spacer()
-
-                Image(systemName: "clock.badge.exclamationmark")
+                Label("Expired", systemImage: "clock.badge.exclamationmark")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .accessibilityLabel("Expired")
-
-                stravaReloadButton(
-                    routeID: bookmark.routeID,
-                    displayName: displayName
-                ) {
-                    stravaCoordinator.reload(bookmark)
+                HStack(spacing: 3) {
+                    expiredStravaActions(bookmark, displayName: displayName)
                 }
-
-                Button(role: .destructive) {
-                    do {
-                        try routeLibrary.deleteExpiredStravaBookmark(bookmark)
-                    } catch {
-                        errorMessage =
-                            "The expired route reference could not be deleted safely."
-                    }
-                } label: {
-                    Image(systemName: "trash")
+            } else {
+                HStack(spacing: 12) {
+                    Text(displayName)
+                        .font(.headline)
+                        .lineLimit(2)
+                    Spacer()
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
+                        .accessibilityLabel("Expired")
+                    expiredStravaActions(bookmark, displayName: displayName)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Delete \(displayName)")
             }
 
             HStack(spacing: 10) {
@@ -458,6 +488,28 @@ struct SavedRoutesSettingsSection: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func expiredStravaActions(
+        _ bookmark: StravaRouteReloadBookmarkV1,
+        displayName: String
+    ) -> some View {
+        stravaReloadButton(routeID: bookmark.routeID, displayName: displayName) {
+            stravaCoordinator.reload(bookmark)
+        }
+        Button(role: .destructive) {
+            do {
+                try routeLibrary.deleteExpiredStravaBookmark(bookmark)
+            } catch {
+                errorMessage = "The expired route reference could not be deleted safely."
+            }
+        } label: {
+            Image(systemName: "trash")
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Delete \(displayName)")
     }
 
     @ViewBuilder

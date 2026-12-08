@@ -444,6 +444,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
             draft.instances[index].mapProfile =
                 draft.instances[index].mapProfile?.supported(by: capabilities)
         }
+        draft.useFirstEnabledAsDefault()
         self.draft = draft
     }
 
@@ -465,6 +466,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
         profile.shows3DTerrain = true
         profile.labelDensity = 0
         draft.instances[index].mapProfile = profile.supported(by: capabilities)
+        draft.useFirstEnabledAsDefault()
         self.draft = draft
     }
 
@@ -486,23 +488,38 @@ final class DeviceScreenConfigurationController: ObservableObject {
         copy.name = nextName(for: source.type, in: draft.instances)
         copy.enabled = true
         draft.instances.insert(copy, at: sourceIndex + 1)
+        draft.useFirstEnabledAsDefault()
         self.draft = draft
     }
 
     func remove(instanceID: UInt32) {
         guard var draft else { return }
-        if draft.remove(instanceID: instanceID) { self.draft = draft }
+        guard draft.remove(instanceID: instanceID) else { return }
+        draft.useFirstEnabledAsDefault()
+        self.draft = draft
     }
 
     func setEnabled(_ enabled: Bool, instanceID: UInt32) {
         guard var draft else { return }
-        if draft.setEnabled(enabled, instanceID: instanceID) { self.draft = draft }
+        guard draft.setEnabled(enabled, instanceID: instanceID) else { return }
+        draft.useFirstEnabledAsDefault()
+        self.draft = draft
     }
 
     func move(fromOffsets: IndexSet, toOffset: Int) {
         guard var draft else { return }
         draft.move(fromOffsets: fromOffsets, toOffset: toOffset)
+        draft.useFirstEnabledAsDefault()
         self.draft = draft
+    }
+
+    func move(instanceID: UInt32, toPositionOf targetID: UInt32, deviceID: String) {
+        guard draftDeviceID == deviceID,
+              instanceID != targetID,
+              let instances = draft?.instances,
+              let source = instances.firstIndex(where: { $0.id == instanceID }),
+              let target = instances.firstIndex(where: { $0.id == targetID }) else { return }
+        move(fromOffsets: IndexSet(integer: source), toOffset: target > source ? target + 1 : target)
     }
 
     func update(instance: DeviceScreenInstance) {
@@ -511,16 +528,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
             return
         }
         draft.instances[index] = instance
-        draft.normalizeDefault()
-        self.draft = draft
-    }
-
-    func setDefault(instanceID: UInt32) {
-        guard var draft,
-              draft.instances.contains(where: { $0.id == instanceID && $0.enabled }) else {
-            return
-        }
-        draft.defaultInstanceID = instanceID
+        draft.useFirstEnabledAsDefault()
         self.draft = draft
     }
 
@@ -677,13 +685,15 @@ final class DeviceScreenConfigurationController: ObservableObject {
     }
 
     /// The device's document stays acknowledged as received. The editable
-    /// draft drops retired screens such as World Radio; because it then
-    /// differs, the normal autosave removes them from the device too.
+    /// draft drops retired screens and starts at the previously chosen
+    /// default. Autosave persists those adjustments to the device.
     private func editableDraft(
         from document: DeviceScreenConfigurationDocument?
     ) -> DeviceScreenConfigurationDocument? {
         guard let document else { return nil }
-        return document.retiringAppRemovedScreens(capabilities: capabilities ?? .v1)
+        var draft = document.retiringAppRemovedScreens(capabilities: capabilities ?? .v1)
+        draft.rotateToStoredDefault()
+        return draft
     }
 
     private func nextName(

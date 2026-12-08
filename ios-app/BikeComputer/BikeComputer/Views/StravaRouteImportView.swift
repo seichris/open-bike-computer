@@ -101,6 +101,11 @@ struct StravaRouteImportView: View {
                         coordinator.activity == .authorizing {
                         ProgressView().controlSize(.small)
                     }
+                    Image("StravaImportLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
                     Text("Connect with Strava")
                 }
             }

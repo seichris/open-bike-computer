@@ -150,7 +150,7 @@ nonisolated struct OfflineMapCatalogCredential: Codable, Equatable {
     let credential: String
 }
 
-nonisolated enum SavedMapListScope: Equatable, Sendable {
+nonisolated enum SavedMapListScope: Hashable, Sendable {
     case savedMaps
     case developerMaps
 

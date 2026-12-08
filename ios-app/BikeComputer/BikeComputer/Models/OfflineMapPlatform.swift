@@ -417,7 +417,7 @@ struct OfflineMapBuildingProgress: Decodable, Equatable {
     }
 }
 
-nonisolated struct OfflineMapArtifact: Codable, Equatable {
+nonisolated struct OfflineMapArtifact: Codable, Equatable, Sendable {
     static let bikeMapStreamFormat = "bike-map-stream-v1"
     static let storedZipFormat = "zip-stored-v1"
     static let topographyCompanionFormat = "topography-ios-v1"

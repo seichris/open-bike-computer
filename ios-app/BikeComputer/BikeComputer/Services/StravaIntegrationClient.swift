@@ -63,7 +63,7 @@ nonisolated enum StravaIntegrationClientError: Error, Equatable,
     var errorDescription: String? {
         switch self {
         case .invalidResponse:
-            "Bicino received an invalid response while contacting Strava."
+            "Strava connection error. Please log into Strava again."
         case .responseTooLarge:
             "This Strava route is too large to import."
         case .unavailable:

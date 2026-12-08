@@ -3,10 +3,13 @@ import SwiftUI
 struct ConfigurableDeviceScreensSettingsSection: View {
     @ObservedObject var controller: DeviceScreenConfigurationController
     @Binding var layout: SettingsCollectionLayout
+    let deviceID: String?
     let onAddScreen: () -> Void
     @State private var saveWasInProgress = false
     @State private var showSavedConfirmation = false
     @State private var savedConfirmationTask: Task<Void, Never>?
+    @State private var gridPositions = DeviceScreenGridPositions()
+    @GestureState private var gridDropTarget: UInt32?
 
     var body: some View {
         Section {
@@ -21,10 +24,30 @@ struct ConfigurableDeviceScreensSettingsSection: View {
                                 }
                             }
                             .buttonStyle(.plain)
-                            screenToggle(for: instance)
+                            HStack {
+                                screenToggle(for: instance)
+                                Spacer(minLength: 0)
+                                if let deviceID, document.instances.count > 1 {
+                                    dragHandle(for: instance, deviceID: deviceID)
+                                }
+                            }
                         }
                         .accessibilityIdentifier("device-screen-row-\(instance.id)")
-                        .contextMenu { screenActions(for: instance, in: document) }
+                        .overlay {
+                            if gridDropTarget == instance.id {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { frame in
+                            gridPositions.frames[instance.id] = frame
+                        }
+                        .onDisappear {
+                            gridPositions.frames.removeValue(forKey: instance.id)
+                        }
                     }
                 } else {
                     ForEach(document.instances) { instance in
@@ -33,25 +56,28 @@ struct ConfigurableDeviceScreensSettingsSection: View {
                                 screenLabel(for: instance, in: document)
                             }
                             screenToggle(for: instance)
+                            if document.instances.count > 1 {
+                                Image(systemName: "line.3.horizontal")
+                                    .foregroundStyle(.secondary)
+                                    .frame(minWidth: 32, minHeight: 44)
+                                    .accessibilityHidden(true)
+                            }
                         }
                         .accessibilityIdentifier("device-screen-row-\(instance.id)")
-                        .contextMenu { screenActions(for: instance, in: document) }
                     }
                     .onMove(perform: controller.move)
                 }
-
-                Button {
-                    onAddScreen()
-                } label: {
-                    Label("Add Screen", systemImage: "plus")
-                }
-                .disabled(!canAdd(to: document))
-                .accessibilityIdentifier("device-screen-add")
-
-                statusContent
-            } else {
-                statusContent
             }
+
+            Button {
+                onAddScreen()
+            } label: {
+                Label("Add Screen", systemImage: "plus")
+            }
+            .disabled(controller.draft.map { !canAdd(to: $0) } ?? true)
+            .accessibilityIdentifier("device-screen-add")
+
+            statusContent
         } header: {
             HStack {
                 Text("Bicino Screens")
@@ -59,11 +85,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
                 SettingsCollectionLayoutPicker(layout: $layout)
             }
         } footer: {
-            if layout == .list {
-                Text("Drag screens to reorder, add new screens or hide screens.")
-            } else {
-                Text("Switch to List View to reorder screens.")
-            }
+            Text("Touch and hold a drag handle to reorder. Bicino starts on the first enabled screen.")
         }
         .onChange(of: controller.state) { state in
             updateSaveConfirmation(for: state)
@@ -71,6 +93,42 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         .onDisappear {
             savedConfirmationTask?.cancel()
         }
+    }
+
+    private func dragHandle(for instance: DeviceScreenInstance, deviceID: String) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel("Reorder \(instance.name)")
+            .accessibilityAdjustableAction { direction in
+                guard let instances = controller.draft?.instances,
+                      let index = instances.firstIndex(where: { $0.id == instance.id }) else { return }
+                let target: Int
+                switch direction {
+                case .increment: target = index + 1
+                case .decrement: target = index - 1
+                @unknown default: return
+                }
+                guard instances.indices.contains(target) else { return }
+                controller.move(instanceID: instance.id, toPositionOf: instances[target].id, deviceID: deviceID)
+            }
+            .highPriorityGesture(
+                LongPressGesture(minimumDuration: 0.35)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                    .updating($gridDropTarget) { value, target, _ in
+                        if case let .second(true, drag?) = value {
+                            target = gridPositions.screen(at: drag.location)
+                        }
+                    }
+                    .onEnded { value in
+                        guard case let .second(true, drag?) = value,
+                              let target = gridPositions.screen(at: drag.location) else { return }
+                        withAnimation {
+                            controller.move(instanceID: instance.id, toPositionOf: target, deviceID: deviceID)
+                        }
+                    }
+            )
     }
 
     private func screenEditorLink<Label: View>(
@@ -101,7 +159,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
             if document.defaultInstanceID == instance.id {
                 Image(systemName: "star.fill")
                     .foregroundStyle(.yellow)
-                    .accessibilityLabel("Default screen")
+                    .accessibilityLabel("Startup screen")
             }
         }
     }
@@ -110,21 +168,6 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         Toggle("Show \(instance.name)", isOn: enabledBinding(for: instance))
             .labelsHidden()
             .disabled(instance.enabled && enabledInstanceCount == 1)
-    }
-
-    @ViewBuilder
-    private func screenActions(
-        for instance: DeviceScreenInstance,
-        in document: DeviceScreenConfigurationDocument
-    ) -> some View {
-        Button("Duplicate", systemImage: "plus.square.on.square") {
-            try? controller.duplicate(instanceID: instance.id)
-        }
-        .disabled(!canAdd(to: document))
-        Button("Delete", systemImage: "trash", role: .destructive) {
-            controller.remove(instanceID: instance.id)
-        }
-        .disabled(document.instances.count <= 1 || (instance.enabled && enabledInstanceCount == 1))
     }
 
     @ViewBuilder
@@ -240,6 +283,16 @@ struct ConfigurableDeviceScreensSettingsSection: View {
     }
 }
 
+// Form owns the system drop interaction. Track the grid's visible tiles for
+// its own long-press gesture without invalidating the view during a scroll.
+private final class DeviceScreenGridPositions {
+    var frames: [UInt32: CGRect] = [:]
+
+    func screen(at point: CGPoint) -> UInt32? {
+        frames.first(where: { $0.value.contains(point) })?.key
+    }
+}
+
 // The stable Settings root owns presentation; the sheet dismisses only itself.
 struct AddDeviceScreenSheet: View {
     @EnvironmentObject private var bleManager: BLEManager
@@ -339,10 +392,6 @@ private struct DeviceScreenInstanceEditorView: View {
                     )
                 Toggle("Show while cycling", isOn: instanceBinding.enabled)
                     .disabled(isOnlyEnabledScreen)
-                Button("Make Default") {
-                    controller.setDefault(instanceID: instance.id)
-                }
-                .disabled(!instance.enabled || isDefault)
             }
 
             if instance.type == .map || instance.type == .mapPlusNavigation ||
@@ -396,10 +445,6 @@ private struct DeviceScreenInstanceEditorView: View {
         }
         .navigationTitle(instance.name)
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var isDefault: Bool {
-        controller.draft?.defaultInstanceID == instance.id
     }
 
     private var isOnlyEnabledScreen: Bool {

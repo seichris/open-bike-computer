@@ -425,6 +425,20 @@ struct DeviceScreenConfigurationDocument: Equatable, Codable, Sendable {
         }
     }
 
+    // Older editors stored a separate startup screen. Rotate their cycle so
+    // it starts there while preserving which screen follows each other screen.
+    mutating func rotateToStoredDefault() {
+        guard instances.first(where: \.enabled)?.id != defaultInstanceID,
+              let start = instances.firstIndex(where: { $0.id == defaultInstanceID }) else { return }
+        instances = Array(instances[start...] + instances[..<start])
+    }
+
+    mutating func useFirstEnabledAsDefault() {
+        if let first = instances.first(where: \.enabled) {
+            defaultInstanceID = first.id
+        }
+    }
+
     mutating func setEnabled(_ enabled: Bool, instanceID: UInt32) -> Bool {
         guard let index = instances.firstIndex(where: { $0.id == instanceID }) else {
             return false
