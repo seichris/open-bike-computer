@@ -167,6 +167,12 @@ int main() {
   windowBytes[48] = 0;
   assert(!protocol::decodeWindowRequest(windowBytes, windowLength,
                                         decodedWindow));
+  windowBytes[48] = static_cast<uint8_t>(windowLength - protocol::WINDOW_REQUEST_FIXED_BYTES);
+  windowBytes[5] = static_cast<uint8_t>(renderer_tuning::Profile::DesignNightTurns);
+  assert(protocol::decodeWindowRequest(windowBytes, windowLength, decodedWindow) ==
+         renderer_tuning::kDesignReplayEnabled);
+  windowBytes[5] = protocol::MAXIMUM_PROFILE + 1;
+  assert(!protocol::decodeWindowRequest(windowBytes, windowLength, decodedWindow));
 
   std::cout << "renderer diagnostics BLE protocol tests passed\n";
   return 0;

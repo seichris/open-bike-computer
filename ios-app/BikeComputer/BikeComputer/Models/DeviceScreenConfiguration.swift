@@ -136,6 +136,7 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
 }
 
 struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
+    static let defaultRouteLineWidth: UInt8 = 15
     static let defaultVisibilityMask: UInt32 = 0x0fff
     static let roadVisibilityMask: UInt32 = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 10) | (1 << 11)
     static let contoursVisibilityMask: UInt32 = 1 << 13
@@ -163,7 +164,7 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
 
     static var mapDefault: DeviceScreenMapProfile {
         var profile = DeviceScreenMapProfile()
-        profile.routeLineWidth = 10
+        profile.routeLineWidth = defaultRouteLineWidth
         profile.visibilityMask |= poiVisibilityMask
         return profile
     }
@@ -181,7 +182,7 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     static var mapPlusNavigationDefault: DeviceScreenMapProfile {
         var profile = DeviceScreenMapProfile()
         profile.detailLevel = 0
-        profile.routeLineWidth = 10
+        profile.routeLineWidth = defaultRouteLineWidth
         profile.zoomLevel = 2
         profile.visibilityMask = 0x0339
         profile.labelDensity = 0

@@ -49,6 +49,70 @@ struct Stats {
   std::array<uint32_t, 5> provenance = {};
 };
 
+// Read-only views borrow the validated FMB payload owned by the map cache.
+struct PackedPoints {
+  const uint8_t *bytes = nullptr;
+  uint16_t count = 0;
+  size_t size() const { return count; }
+  Point operator[](size_t index) const;
+};
+
+struct PackedWalls {
+  const uint8_t *bytes = nullptr;
+  uint16_t count = 0;
+  size_t size() const { return count; }
+  bool operator[](size_t index) const {
+    return (bytes[index / 8U] >> (index % 8U)) & 1U;
+  }
+};
+
+struct PackedRing {
+  bool hole;
+  PackedPoints points;
+  PackedWalls walls;
+};
+
+struct PackedRings {
+  struct Iterator {
+    const uint8_t *bytes;
+    uint16_t remaining;
+    PackedRing operator*() const;
+    Iterator &operator++();
+    bool operator!=(const Iterator &other) const {
+      return remaining != other.remaining;
+    }
+  };
+  const uint8_t *bytes = nullptr;
+  uint16_t count = 0;
+  size_t size() const { return count; }
+  Iterator begin() const { return {bytes, count}; }
+  Iterator end() const { return {nullptr, 0}; }
+};
+
+struct PackedBuilding {
+  uint8_t flags;
+  uint16_t heightDm;
+  uint16_t minimumHeightDm;
+  int16_t minX;
+  int16_t minY;
+  int16_t maxX;
+  int16_t maxY;
+  PackedRings rings;
+};
+
+class PackedBlock {
+public:
+  bool index(const map_block_format::ValidatedBlock &block,
+             bool (*cancelled)());
+  size_t size() const { return offsets_.size(); }
+  PackedBuilding operator[](size_t index) const;
+  Stats stats;
+
+private:
+  const uint8_t *bytes_ = nullptr;
+  MapBuildingVector<uint32_t> offsets_;
+};
+
 struct Block {
   MapBuildingVector<Building> buildings;
   Stats stats;

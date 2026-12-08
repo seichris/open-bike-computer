@@ -367,6 +367,9 @@ private struct DeviceScreenInstanceEditorView: View {
                         bleManager.activeMapPoiIndexHealthy
                 )
                 FriendMarkerSizeSection(bleManager: bleManager)
+                if instance.type == .mapPlusNavigation {
+                    NavigationBatterySavingSection(bleManager: bleManager)
+                }
             }
 
             if instance.type == .rideStats,
@@ -442,6 +445,25 @@ private struct DeviceScreenInstanceEditorView: View {
                 controller.update(instance: updated)
             }
         )
+    }
+}
+
+struct NavigationBatterySavingSection: View {
+    @ObservedObject var bleManager: BLEManager
+
+    var body: some View {
+        if let enabled = bleManager.navigationBatterySaving {
+            Section {
+                Toggle("Battery Saving", isOn: Binding(
+                    get: { bleManager.navigationBatterySaving ?? enabled },
+                    set: { bleManager.setNavigationBatterySaving($0) }
+                ))
+            } footer: {
+                Text("Keeps the map still between redraws while the rider arrow moves. Applies to all Map + Navigation screens on this Bicino.")
+            }
+            .disabled(!bleManager.supportsDeviceSettings ||
+                      !bleManager.hasReceivedDeviceCapabilities)
+        }
     }
 }
 

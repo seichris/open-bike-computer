@@ -988,7 +988,7 @@ enum MapNavigationBirdsEyePerspective: Int, CaseIterable, Identifiable {
 private enum MapPlusNavigationDefaults {
     static let minPolygonSize: Double = 0
     static let detailLevel = 0
-    static let routeLineWidth: Double = 10
+    static let routeLineWidth = Double(DeviceScreenMapProfile.defaultRouteLineWidth)
     static let streetLineWidth: Double = 4
     static let positionMarkerScale: Double = 2
     static let zoomLevel = 2
@@ -1121,6 +1121,7 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var supports3DBuildings: Bool = false
     @Published private(set) var supportsMapPois: Bool = false
     @Published private(set) var supportsMapNavigationOrientation = false
+    @Published private(set) var navigationBatterySaving: Bool?
     @Published private(set) var supportsGroupRiders = false
     @Published private(set) var supportsFriendMarkerScale = false
     /// Route elevation profiles (ELV1) and the optional Elevation screen.
@@ -1360,7 +1361,7 @@ class BLEManager: NSObject, ObservableObject {
     // MARK: - Map Settings (persisted for UI display)
     @Published var minPolygonSize: Double = 0
     @Published var detailLevel: Int = 2
-    @Published var routeLineWidth: Double = 10
+    @Published var routeLineWidth = Double(DeviceScreenMapProfile.defaultRouteLineWidth)
     @Published var streetLineWidth: Double = 4
     @Published var positionMarkerScale: Double = 2
     @Published var mapRotationMode: Int = 0 // 0=North Up, 1=Course Up
@@ -1924,7 +1925,8 @@ class BLEManager: NSObject, ObservableObject {
         let defaults = UserDefaults.standard
         minPolygonSize = defaults.double(forKey: SettingsKeys.minPolygonSize)
         detailLevel = defaults.object(forKey: SettingsKeys.detailLevel) as? Int ?? 2
-        routeLineWidth = defaults.object(forKey: SettingsKeys.routeLineWidth) as? Double ?? 10.0
+        routeLineWidth = defaults.object(forKey: SettingsKeys.routeLineWidth) as? Double
+            ?? Double(DeviceScreenMapProfile.defaultRouteLineWidth)
         if let storedWidth = defaults.object(forKey: SettingsKeys.streetLineWidth) as? Double {
             streetLineWidth = DeviceBLEProtocol.normalizedStreetWidth(storedWidth)
         } else {
@@ -2275,7 +2277,7 @@ class BLEManager: NSObject, ObservableObject {
                mapPlusNavigationShowWater,
                !mapPlusNavigationShowRailways,
                !mapPlusNavigationShowOtherAreas {
-                mapPlusNavigationRouteLineWidth = 15
+                mapPlusNavigationRouteLineWidth = MapPlusNavigationDefaults.routeLineWidth
                 mapPlusNavigationZoomLevel = 3
                 mapPlusNavigationShowGreenSpace = false
             }
@@ -2608,6 +2610,10 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
         isApplicationActive = isActive
+        if isConnecting, pendingPairingSession == nil,
+           let peripheral = connectedPeripheral, peripheral.state == .connecting {
+            updateConnectionTimeout(for: peripheral)
+        }
         if isActive {
             let isContinuingOpportunisticPairing =
                 NearbyBicinoPresentationPolicy
@@ -4188,6 +4194,11 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func connectDiscoveredPeripheral(identifier: UUID) {
+        if isApplicationActive, autoReconnect, pendingPairingSession == nil,
+           identifier == lastConnectedPeripheralIdentifier {
+            reconnectToLastDevice()
+            return
+        }
         if let peripheral = discoveredPeripherals[identifier] ??
             centralManager.retrievePeripherals(withIdentifiers: [identifier]).first {
             connectToPeripheral(peripheral)
@@ -5815,6 +5826,14 @@ class BLEManager: NSObject, ObservableObject {
     private func sendPhoneBatteryStatus(force: Bool = false) {}
 #endif
 
+    func setNavigationBatterySaving(_ enabled: Bool) {
+        guard navigationBatterySaving != nil else { return }
+        if sendSetting(id: RideBLEGeneratedProtocolV1.navigationBatterySavingSettingID,
+                       value: enabled ? 1 : 0) {
+            navigationBatterySaving = enabled
+        }
+    }
+
     private static func isLegacyMapProfileSetting(_ id: UInt8) -> Bool {
         id == 1 || id == 2 || id == 3 || id == 7 || id == 8 || id == 9 || id == 10
     }
@@ -5975,6 +5994,7 @@ class BLEManager: NSObject, ObservableObject {
         supports3DBuildings = false
         supportsMapPois = false
         supportsMapNavigationOrientation = false
+        navigationBatterySaving = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -7326,6 +7346,14 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
 
+        if isApplicationActive, autoReconnect {
+            // Reuse a fresh advertisement for the saved device while the app
+            // is open. A cached CoreBluetooth connect can remain pending even
+            // after the Bike Computer is back in range.
+            reconcileScanning(reason: "foreground trusted Bike Computer reconnect")
+            return
+        }
+
 #if HOST_TESTING
         reconcileScanning(reason: "test trusted Bike Computer reconnect")
         return
@@ -7362,15 +7390,17 @@ class BLEManager: NSObject, ObservableObject {
         guard adoptConnectionContext(peripheral) else { return }
         centralManager.connect(peripheral, options: nil)
         log("Connecting to: \(peripheral.name ?? "Unknown")")
-        startConnectionTimeoutIfBounded(for: peripheral)
+        updateConnectionTimeout(for: peripheral)
     }
 
-    /// Trusted-device connects stay pending in CoreBluetooth so iOS can finish
-    /// them when the accessory returns, including while suspended. Only
-    /// interactive pairing attempts are bounded.
-    private func startConnectionTimeoutIfBounded(for peripheral: CBPeripheral) {
+    private func updateConnectionTimeout(for peripheral: CBPeripheral) {
+        connectionTimeoutTimer?.invalidate()
+        connectionTimeoutTimer = nil
+        let isForegroundTrustedReconnect = isApplicationActive && autoReconnect &&
+            peripheral.identifier == lastConnectedPeripheralIdentifier
         guard BLEConnectionPersistence.shouldCancelTimedOutConnection(
-            isPairing: pendingPairingSession != nil
+            isPairing: pendingPairingSession != nil,
+            isForegroundTrustedReconnect: isForegroundTrustedReconnect
         ) else { return }
         startConnectionTimeout(for: peripheral)
     }
@@ -7652,6 +7682,7 @@ class BLEManager: NSObject, ObservableObject {
         supports3DBuildings = false
         supportsMapPois = false
         supportsMapNavigationOrientation = false
+        navigationBatterySaving = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -10359,7 +10390,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         case .connecting:
             // The pending OS attempt now belongs to the adopted generation and
             // keeps the same persistence policy as a fresh trusted connect.
-            startConnectionTimeoutIfBounded(for: restored)
+            updateConnectionTimeout(for: restored)
         case .disconnected:
             restoredSessionAwaitingAdvertisement = restored.identifier
             reconcileScanning(reason: "restored disconnected link needs fresh advertisement")
@@ -11225,6 +11256,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supports3DBuildings = false
         supportsMapPois = false
         supportsMapNavigationOrientation = false
+        navigationBatterySaving = nil
         supportsTerrainExperiments = false
         supportsNavigation3DTerrain = false
         supportsFineHillshade = false
@@ -11291,6 +11323,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         let powerButtonConfig: Data?
         var parsedDisplay: DeviceDisplayMetadata?
         var parsedPositionSource: DevicePositionSourceMetadata?
+        var parsedNavigationBatterySaving: Bool?
         var screenConfigurationCapabilities:
             DeviceScreenConfigurationCapabilities? = nil
         var extendedFeatureFlags: UInt32 = 0
@@ -11362,6 +11395,13 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                         break
                     }
                     parsedPositionSource = metadata
+                } else if type == RideBLEGeneratedProtocolV1.navigationBatterySavingTLVType {
+                    guard length == Int(RideBLEGeneratedProtocolV1.navigationBatterySavingPayloadBytes),
+                          data[offset] <= 1 else {
+                        valid = false
+                        break
+                    }
+                    parsedNavigationBatterySaving = data[offset] == 1
                 } else if type == RideBLEGeneratedProtocolV1
                     .screenConfigurationCapabilityTLVType {
                     guard let parsed = DeviceScreenConfigurationCapabilities(
@@ -11396,6 +11436,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             return true
         }
         positionSourceMetadata = parsedPositionSource
+        navigationBatterySaving = parsedNavigationBatterySaving
         if parsedDisplay?.isEPaper == true { hardwareLabel = "Waveshare ePaper 3.97" }
         let legacyFlags = UInt8(truncatingIfNeeded: flags)
         let hasDeviceSounds = legacyFlags & DeviceBLEProtocol.deviceSoundsCapabilityMask != 0

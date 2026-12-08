@@ -14,6 +14,10 @@ constexpr bool amoled = true;
 constexpr bool epaper = false;
 }  // namespace identity
 
+namespace display {
+constexpr bool navigationMapMotion = true;
+}  // namespace display
+
 namespace gnss {
 // No receiver is populated on this model. The RXD/TXD pads of the H2 header
 // are the ESP32-S3 UART0 pins (GPIO43/44), not a receiver footprint; the

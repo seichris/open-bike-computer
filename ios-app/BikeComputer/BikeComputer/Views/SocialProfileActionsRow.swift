@@ -5,18 +5,56 @@ struct SocialProfileActionsRow: View {
     let showQRCode: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            ShareLink("Share my profile", item: profileURL)
-                .labelStyle(.titleOnly)
-            Button(action: showQRCode) {
-                Image(systemName: "qrcode")
-                    .frame(minWidth: 44, minHeight: 44)
+        Group {
+            ShareLink(item: profileURL) {
+                Label("Share my profile", systemImage: "square.and.arrow.up")
+                    .labelStyle(.titleAndIcon)
             }
-            .accessibilityLabel("Show my QR code")
+            Button(action: showQRCode) {
+                Label("Show my QR code", systemImage: "qrcode")
+                    .labelStyle(.titleAndIcon)
+            }
         }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.blue)
         .tint(.blue)
+    }
+}
+
+struct SocialLoginProviderIcon: View {
+    let provider: BicinoUserSession.LoginProvider
+    var size: CGFloat = 18
+
+    var body: some View {
+        Group {
+            switch provider {
+            case .apple:
+                Image(systemName: "apple.logo")
+                    .font(.system(size: size))
+                    .foregroundStyle(Color.primary)
+            case .google:
+                Image(decorative: "GoogleLogo")
+                    .resizable()
+                    .scaledToFit()
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct SocialLoginEmails: View {
+    let entries: [BicinoUserSession.LoginEmail]
+
+    var body: some View {
+        ForEach(entries) { entry in
+            HStack(spacing: 6) {
+                SocialLoginProviderIcon(provider: entry.provider, size: 14)
+                Text(entry.address)
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(entry.provider == .apple ? Text("Apple email") : Text("Google email"))
+            .accessibilityValue(Text(entry.address))
+        }
     }
 }
 

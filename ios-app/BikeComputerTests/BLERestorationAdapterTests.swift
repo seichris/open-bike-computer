@@ -47,6 +47,28 @@ extension NavigationProtocolTests {
             manager.centralManager(central, didDiscover: peripheral,
                                    advertisementData: [:], rssi: -50)
         }
+        do {
+            let (manager, driver, central, trusted, extra) = fixture(.connecting)
+            restore(manager, central, [trusted])
+            powerOn(manager, driver, central)
+            assert(central.cancellations.isEmpty,
+                   "a pending background reconnect stays with CoreBluetooth")
+            manager.setApplicationActive(true)
+            assert(waitForMainLoop(timeout: 10) {
+                central.cancellations == [trusted.identifier]
+            }, "foregrounding cancels a stalled trusted connect after its deadline")
+            assert(central.connections.isEmpty && !central.isScanning,
+                   "recovery waits for CoreBluetooth to finish cancelling the old attempt")
+            trusted.state = .disconnected
+            manager.centralManager(central, didFailToConnect: trusted, error: nil)
+            advertise(manager, central, extra)
+            assert(central.connections.isEmpty,
+                   "recovery does not connect to another advertised Bike Computer")
+            advertise(manager, central, trusted)
+            assertEqual(central.connections, [trusted.identifier],
+                        "the saved Bike Computer reconnects from a fresh advertisement")
+            manager.clearConnectionStateForTesting()
+        }
         for (yieldingToWatch, error, reason) in [
             (false, nil, "connection_ended"),
             (true, nil, "watch_direct_handoff"),

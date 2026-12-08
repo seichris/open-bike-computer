@@ -218,7 +218,7 @@ private:
   bool feedBinary(uint8_t byte);
   bool beginV3Extensions();
   bool feedV3Directory(uint8_t byte);
-  bool feedV3Sections(uint8_t byte, size_t byteOffset);
+  size_t feedV3Section(const uint8_t *data, size_t available);
   bool beginV3Section(uint8_t sectionIndex);
   bool feedV3SectionRecord(uint8_t byte);
   bool finishV3Section();

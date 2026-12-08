@@ -119,7 +119,8 @@ int main() {
                   device_capabilities_protocol::WATCH_GPS_MOTION_EVIDENCE_V1_FEATURE)) == 0);
   static_assert((device_capabilities_protocol::MAP_NAVIGATION_ORIENTATION_FEATURE &
                  device_capabilities_protocol::WATCH_GPS_MOTION_EVIDENCE_V1_FEATURE) == 0);
-  uint8_t output[device_capabilities_protocol::CAP2_MAX_BYTES]{};
+  uint8_t output[
+      device_capabilities_protocol::CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING]{};
   static_assert(ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE == (1UL << 31));
   static_assert(ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_FEATURE == 1);
   static_assert(ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_MINIMUM_CLIENT_VERSION == 30);
@@ -129,11 +130,12 @@ int main() {
       ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE,
       extendedPower, true, output, sizeof(output), screens, sizeof(screens),
       ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_FEATURE);
-  // The optional display and position-source records are the only TLVs
-  // after the extended word.
+  // The optional display, position-source, and battery-setting records
+  // follow the extended word.
   assert(extendedSize == 36 &&
          extendedSize + device_capabilities_protocol::BOARD_DISPLAY_TLV_BYTES +
-                 device_capabilities_protocol::POSITION_SOURCE_TLV_BYTES ==
+                 device_capabilities_protocol::POSITION_SOURCE_TLV_BYTES +
+                 device_capabilities_protocol::NAVIGATION_BATTERY_SAVING_TLV_BYTES ==
              sizeof(output));
   assert(output[8] == 0x80); // Terrain keeps its shipped first-word allocation.
   assert(output[9] == 1 && output[14] == 2); // Power and screen TLVs survive.
@@ -387,6 +389,16 @@ int main() {
   assert(output[11] == 0x30 && output[15] == 4 && output[16] == 8 &&
          output[25] == 5 && output[26] == 4 && output[27] == 1 &&
          output[28] == 3 && output[29] == 1 && output[30] == 0);
+  for (const bool enabled : {false, true}) {
+    const size_t withBatteryMode = device_capabilities_protocol::encodeCap2(
+        0, nullptr, false, output, sizeof(output), nullptr, 0,
+        ride_ble_protocol_generated::EXTENDED_BOARD_DISPLAY_METADATA_FEATURE |
+            ride_ble_protocol_generated::EXTENDED_POSITION_SOURCE_METADATA_FEATURE,
+        display, positionSource, &enabled);
+    assert(withBatteryMode == bothSize + 3);
+    assert(output[15] == 4 && output[25] == 5 && output[bothSize] == 6 &&
+           output[bothSize + 1] == 1 && output[bothSize + 2] == enabled);
+  }
   // A phone-only board reports flags 1 and module 0.
   const uint8_t phoneOnly[] = {1, 1, 0, 0};
   assert(device_capabilities_protocol::encodeCap2(
