@@ -1155,6 +1155,27 @@ nonisolated enum OfflineMapOnboardingPolicy {
         return confirmedDeviceMapMissing ? .step(.download) : .hidden
     }
 
+    /// How old the phone's position may be for a prompt about the map on
+    /// the Bicino. Ten minutes covers getting ready for a ride.
+    static let devicePromptMaximumLocationAge: TimeInterval = 10 * 60
+    /// How coarse that position may be: half the 4 km block it is compared
+    /// with. Indoors a phone often knows its place only to 1.4 km.
+    static let devicePromptMaximumLocationAccuracy: CLLocationAccuracy = 2_000
+
+    /// Whether the phone's position can back "Switch Bicino map?" or the
+    /// download offer. The Bicino judges coverage from its own GPS fix; the
+    /// phone's position only confirms that the phone is still in the 4 km
+    /// block the Bicino reported (`DeviceMapCoverage.matches`). A phone lying
+    /// still indoors gets a position every minute or so, often a coarse
+    /// one, so the rule for starting a route (5 s, 100 m) kept both prompts
+    /// away until the rider was outside.
+    static func locationCanBackDevicePrompt(_ location: CLLocation, now: Date = Date()) -> Bool {
+        DeviceDestinationLocationPolicy.isUsable(
+            location, now: now,
+            maximumAge: devicePromptMaximumLocationAge,
+            maximumHorizontalAccuracy: devicePromptMaximumLocationAccuracy)
+    }
+
     /// The prompts about the map on the Bicino ("Switch Bicino map?" and
     /// the download offer) cover the main map. They wait while the rider is
     /// busy with a route there: creating one, looking at a saved route's
