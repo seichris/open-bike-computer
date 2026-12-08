@@ -53,7 +53,7 @@ struct SocialProfileEditor: View {
             Section {
                 Button("Sign Out") { performAccountAction(saveEdits: true) { try await store.signOut() } }
                 Button("Delete Bicino account", role: .destructive) { confirmsDeletion = true }
-                    .disabled(store.profile == nil)
+                    .disabled(store.session.state != .signedIn)
             } footer: {
                 Text("Account deletion applies to bicino.com and social riding. It removes shared content and photos. Your private Health workouts and local routes are not deleted.")
                 if let accountError { Text(accountError).foregroundStyle(.red) }

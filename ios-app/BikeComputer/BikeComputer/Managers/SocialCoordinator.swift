@@ -585,10 +585,29 @@ final class SocialCoordinator: ObservableObject {
     }
 
     func deleteAccount() async throws {
-        guard let profile else { throw SocialFailure.signedOut }
         let session = session
-        let completed = try await deletion.delete(profileID: profile.id, accountUID: session.currentUID,
+        guard session.state == .signedIn, let accountUID = session.currentUID else {
+            throw SocialFailure.signedOut
+        }
+        let generation = session.generation
+        let deletionProfile: SocialProfile
+        if let profile {
+            deletionProfile = profile
+        } else {
+            // Only the authenticated profile is needed. A failed friends or
+            // capabilities refresh must not block starting account deletion.
+            let data = try await client.request("me")
+            deletionProfile = try JSONDecoder().decode(SocialProfile.self, from: data)
+        }
+        guard session.generation == generation, session.currentUID == accountUID else {
+            throw SocialFailure.accountChanged
+        }
+        try Task.checkCancellation()
+        let completed = try await deletion.delete(profileID: deletionProfile.id, accountUID: accountUID,
             reauthenticate: {
+                guard session.generation == generation, session.currentUID == accountUID else {
+                    throw SocialFailure.accountChanged
+                }
                 if session.usesApple { return try await session.signInWithApple(reauthenticate: true) }
                 try await session.signInWithGoogle(reauthenticate: true)
                 return nil
