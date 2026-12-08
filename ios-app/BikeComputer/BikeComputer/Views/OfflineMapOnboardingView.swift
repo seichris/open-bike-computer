@@ -266,11 +266,11 @@ private extension OfflineMapOnboardingStep {
         case .download:
             switch locationAuthorizationAction {
             case .requestInApp:
-                return "Bicino uses your current location to prepare the right offline map for your Bike Computer."
+                return "Your current location is used to prepare the right offline map for your Bicino."
             case .openSettings:
                 return "Location access is needed to prepare a map for your current area. You can grant access in iPhone Settings."
             case .none:
-                return "Choose an area to download to your Bike Computer."
+                return "Choose an area to download to your Bicino."
             }
         }
     }
