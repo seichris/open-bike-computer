@@ -2499,8 +2499,233 @@ extension NavigationProtocolTests {
         )
         assert(relaunchedFailedManager.hasPendingMapJob, "failed map survives app relaunch")
         assert(relaunchedFailedManager.hasTerminalMapJobFailure, "relaunch restores terminal state")
+
+        // The ended state is kept on the phone, so a relaunch shows it without
+        // the server and asks the server only in the background.
+        func endedJobRequestCount(_ jobId: String) -> Int {
+            OfflineMapTestURLProtocol.requests().filter {
+                $0.url?.path == "/v1/map-jobs/\(jobId)"
+            }.count
+        }
+        func waitForEndedJobRequest(_ jobId: String, moreThan count: Int) async -> Bool {
+            for _ in 0..<300 {
+                if endedJobRequestCount(jobId) > count { return true }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return false
+        }
+        func holdsDevicePrompt(_ manager: OfflineMapManager) -> Bool {
+            OfflineMapOnboardingPolicy.mapWorkHoldsDevicePrompt(
+                isBusy: manager.isBusy,
+                hasPendingMapJob: manager.hasPendingMapJob,
+                hasCurrentJob: manager.currentJob != nil,
+                hasDownloadedPack: manager.downloadedPackURL != nil,
+                hasError: manager.errorMessage != nil,
+                jobEndedForGood: manager.hasTerminalMapJobFailure
+            )
+        }
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) != nil,
+            "a download the server ended is recorded for the next launch"
+        )
+        let agreedRecheck = await waitForEndedJobRequest("job-persisted-failure", moreThan: 1)
+        assert(agreedRecheck, "a relaunch still asks the server about the ended download")
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        assert(
+            relaunchedFailedManager.hasTerminalMapJobFailure && !relaunchedFailedManager.isBusy,
+            "the ended download stays ended while the server agrees"
+        )
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) != nil,
+            "the record stays while the server agrees"
+        )
+
+        OfflineMapTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+        let offlineRelaunchManager = OfflineMapManager(
+            defaults: failedDefaults,
+            mapPlatformSession: session
+        )
+        offlineRelaunchManager.resumePendingMapJobIfNeeded()
+        assert(
+            offlineRelaunchManager.hasTerminalMapJobFailure,
+            "an offline relaunch shows the ended download at once"
+        )
+        assert(
+            !offlineRelaunchManager.isBusy && !offlineRelaunchManager.isMapJobProcessing,
+            "an ended download is not shown as running after an offline relaunch"
+        )
+        assert(offlineRelaunchManager.hasPendingMapJob, "the ended download stays in Saved Maps offline")
+        assertEqual(
+            offlineRelaunchManager.currentJob?.sourceRegion?.name,
+            "Sichuan",
+            "the ended download keeps its name offline"
+        )
+        assert(
+            offlineRelaunchManager.errorMessage?.contains("Some buildings") == true,
+            "the ended download keeps the server's reason offline"
+        )
+        assert(
+            !holdsDevicePrompt(offlineRelaunchManager),
+            "an ended download does not hold the Bicino map prompts after an offline relaunch"
+        )
+        // Offline the check already stops at the installation request.
+        func offlineRecheckAttempts() -> Int {
+            OfflineMapTestURLProtocol.requests().filter {
+                $0.url?.path == "/v1/installations" ||
+                    $0.url?.path == "/v1/map-jobs/job-persisted-failure"
+            }.count
+        }
+        var offlineRecheck = false
+        for _ in 0..<300 where !offlineRecheck {
+            offlineRecheck = offlineRecheckAttempts() > 0
+            if !offlineRecheck { try? await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        assert(offlineRecheck, "the offline relaunch tries the server in the background")
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        assert(
+            !offlineRelaunchManager.isBusy && offlineRelaunchManager.hasTerminalMapJobFailure,
+            "an unreachable server leaves the ended download as it is"
+        )
+        assert(!holdsDevicePrompt(offlineRelaunchManager), "the prompts stay free while offline")
+        assertEqual(offlineRecheckAttempts(), 1, "the background check is not retried in a loop")
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) != nil,
+            "an unreachable server leaves the record"
+        )
+
         relaunchedFailedManager.forgetPendingMapJob()
         assert(!relaunchedFailedManager.hasPendingMapJob, "failed map can be explicitly discarded")
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) == nil,
+            "discarding the ended download drops its record"
+        )
+
+        func endedJobResponse(_ jobId: String, status: String) -> Data {
+            var job: [String: Any] = [
+                "jobId": jobId,
+                "status": status,
+                "sourceRegion": [
+                    "id": "geofabrik-asia-china",
+                    "name": "Sichuan",
+                    "provider": "geofabrik",
+                ],
+            ]
+            if status == "failed" {
+                job["errorCode"] = "source_cache_unavailable"
+                job["error"] = "source cache unavailable"
+                job["attempts"] = 1
+                job["maxAttempts"] = 1
+            }
+            return try! JSONSerialization.data(withJSONObject: job)
+        }
+        func seedEndedDownload(_ jobId: String) async {
+            OfflineMapJobPersistence.save(
+                jobId: jobId,
+                serverURLString: failedServer,
+                defaults: failedDefaults
+            )
+            let response = endedJobResponse(jobId, status: "failed")
+            OfflineMapTestURLProtocol.configure { request in
+                request.url?.path == "/v1/map-jobs/\(jobId)" ? (200, response) : (404, Data())
+            }
+            let manager = OfflineMapManager(defaults: failedDefaults, mapPlatformSession: session)
+            manager.resumePendingMapJobIfNeeded()
+            let stopped = await waitForMapTaskCompletion(manager)
+            assert(
+                stopped && OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) != nil,
+                "\(jobId) ends on the server and is recorded"
+            )
+        }
+
+        // The server can put a failed download back in its queue. The record
+        // must not hide that.
+        await seedEndedDownload("job-revived")
+        let revivedResponse = endedJobResponse("job-revived", status: "converting_features")
+        OfflineMapTestURLProtocol.configure { request in
+            request.url?.path == "/v1/map-jobs/job-revived" ? (200, revivedResponse) : (404, Data())
+        }
+        let revivedManager = OfflineMapManager(defaults: failedDefaults, mapPlatformSession: session)
+        revivedManager.resumePendingMapJobIfNeeded()
+        assert(revivedManager.hasTerminalMapJobFailure, "the last known state shows first")
+        var revived = false
+        for _ in 0..<300 where !revived {
+            revived = !revivedManager.hasTerminalMapJobFailure
+            if !revived { try? await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        assert(revived, "a download the server runs again leaves the ended state")
+        assertEqual(
+            revivedManager.currentJob?.status,
+            "converting_features",
+            "a revived download shows the server's state"
+        )
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) == nil,
+            "a revived download drops the ended record"
+        )
+        let revivedRecovering = await waitForMapBusyState(revivedManager, expected: true)
+        assert(
+            revivedRecovering && revivedManager.isMapJobProcessing,
+            "the usual recovery takes over a revived download"
+        )
+        assert(revivedManager.errorMessage == nil, "a revived download drops the old failure reason")
+        revivedManager.forgetPendingMapJob()
+        assert(!revivedManager.hasPendingMapJob, "the revived download can be discarded")
+
+        // A download the server no longer has goes through the usual recovery
+        // as well, which forgets it.
+        await seedEndedDownload("job-dropped")
+        OfflineMapTestURLProtocol.configure { _ in (404, Data("missing".utf8)) }
+        let droppedManager = OfflineMapManager(defaults: failedDefaults, mapPlatformSession: session)
+        droppedManager.resumePendingMapJobIfNeeded()
+        assert(droppedManager.hasTerminalMapJobFailure, "the last known state shows first")
+        var dropped = false
+        for _ in 0..<300 where !dropped {
+            dropped = !droppedManager.hasPendingMapJob
+            if !dropped { try? await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        assert(dropped, "a download the server no longer has is forgotten")
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) == nil,
+            "a forgotten download leaves no ended record"
+        )
+
+        let endedRecordSuite = "offline-map-ended-record-\(UUID().uuidString)"
+        let endedRecordDefaults = UserDefaults(suiteName: endedRecordSuite)!
+        defer { endedRecordDefaults.removePersistentDomain(forName: endedRecordSuite) }
+        OfflineMapJobPersistence.save(jobId: "job-a", defaults: endedRecordDefaults)
+        OfflineMapJobPersistence.saveEndedJobData(
+            endedJobResponse("job-a", status: "failed"),
+            defaults: endedRecordDefaults
+        )
+        OfflineMapJobPersistence.save(
+            jobId: "job-a",
+            installOnDevice: true,
+            defaults: endedRecordDefaults
+        )
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: endedRecordDefaults) != nil,
+            "saving the same download again keeps its ended record"
+        )
+        OfflineMapJobPersistence.save(jobId: "job-b", defaults: endedRecordDefaults)
+        assert(
+            OfflineMapJobPersistence.endedJobData(defaults: endedRecordDefaults) == nil,
+            "another download never inherits an ended record"
+        )
+        OfflineMapJobPersistence.saveEndedJobData(
+            endedJobResponse("job-a", status: "failed"),
+            defaults: endedRecordDefaults
+        )
+        let strangerManager = OfflineMapManager(
+            defaults: endedRecordDefaults,
+            mapPlatformSession: session
+        )
+        OfflineMapTestURLProtocol.configure { _ in (404, Data("missing".utf8)) }
+        strangerManager.resumePendingMapJobIfNeeded()
+        assert(
+            !strangerManager.hasTerminalMapJobFailure,
+            "a record of another download is never shown for the active one"
+        )
+        _ = await waitForMapTaskCompletion(strangerManager)
     }
 
     @MainActor
