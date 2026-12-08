@@ -1751,7 +1751,7 @@ struct ContentView: View {
     private var deviceMapAssistance: DeviceMapAssistance {
         guard deviceMapCoverageGap, coordinator.bleManager.hasFreshMapTransferStatus,
               let location = coordinator.currentLocation,
-              DeviceDestinationLocationPolicy.isUsable(location) else { return .none }
+              OfflineMapOnboardingPolicy.locationCanBackDevicePrompt(location) else { return .none }
         guard let library = coordinator.bleManager.deviceMapLibrary else {
             // Unknown/malformed modern inventory is not evidence that a map
             // needs downloading. Old firmware keeps its existing flow.
@@ -1808,10 +1808,20 @@ struct ContentView: View {
             hasCompletedFirstRunWelcome && isOfflineMapOnboardingStatePrepared &&
             scenePhase == .active && presentedSheet == nil && !isSheetDismissalInFlight &&
             !coordinator.isNavigating && !workoutStore.shouldMaintainWorkoutServices &&
-            !offlineMapManager.isMapAreaSelectionActive && !offlineMapManager.isBusy &&
+            !offlineMapManager.isMapAreaSelectionActive &&
             !offlineMapManager.isDeviceTransferBusy && !offlineMapManager.hasActiveBackgroundUpload &&
-            !offlineMapManager.hasPendingMapJob && offlineMapManager.currentJob == nil &&
-            offlineMapManager.downloadedPackURL == nil && offlineMapManager.errorMessage == nil
+            !mapWorkHoldsDevicePrompt
+    }
+
+    private var mapWorkHoldsDevicePrompt: Bool {
+        OfflineMapOnboardingPolicy.mapWorkHoldsDevicePrompt(
+            isBusy: offlineMapManager.isBusy,
+            hasPendingMapJob: offlineMapManager.hasPendingMapJob,
+            hasCurrentJob: offlineMapManager.currentJob != nil,
+            hasDownloadedPack: offlineMapManager.downloadedPackURL != nil,
+            hasError: offlineMapManager.errorMessage != nil,
+            jobEndedForGood: offlineMapManager.hasTerminalMapJobFailure
+        )
     }
 
     private var offlineMapOnboardingPresentation: OfflineMapOnboardingPresentation {
@@ -1837,12 +1847,7 @@ struct ContentView: View {
             isDismissed: dismissedOfflineMapOnboarding,
             isMapAreaSelectionActive:
                 offlineMapManager.isMapAreaSelectionActive,
-            isOfflineMapOperationBlocking:
-                offlineMapManager.isBusy ||
-                offlineMapManager.hasPendingMapJob ||
-                offlineMapManager.currentJob != nil ||
-                offlineMapManager.downloadedPackURL != nil ||
-                offlineMapManager.errorMessage != nil,
+            isOfflineMapOperationBlocking: mapWorkHoldsDevicePrompt,
             isMapFreeForDevicePrompt: isMapFree
         )
     }
@@ -1850,7 +1855,13 @@ struct ContentView: View {
     private func beginOnboardingMapSelection() {
         hasCompletedFirstRunWelcome = true
         hasCompletedFirstRunLocationStep = true
-        offlineMapManager.beginMapAreaSelection()
+        if offlineMapManager.hasTerminalMapJobFailure {
+            // The offer shows beside a download that ended for good. A new
+            // area replaces it, as "Choose Another Map" does in Saved Maps.
+            offlineMapManager.discardPendingMapAndBeginSelection()
+        } else {
+            offlineMapManager.beginMapAreaSelection()
+        }
     }
 
     private func beginFirstRunBicinoSetup() {

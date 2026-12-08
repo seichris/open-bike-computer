@@ -10775,6 +10775,84 @@ struct NavigationProtocolTests {
                 !mapIsFree(false, false, true),
             "creating a route, a saved route's card and a destination search each hold the prompt"
         )
+        // A phone lying still indoors got no new position for 81 s on a
+        // real phone, and the next day one every 50 s that was good to
+        // 1414 m only. Such a position cannot start a route, but it still
+        // says where the phone is for a prompt about the Bicino's map.
+        let promptNow = Date()
+        func mapPromptPosition(age: TimeInterval, accuracy: CLLocationAccuracy = 42) -> CLLocation {
+            CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 1.304, longitude: 103.832),
+                altitude: 0,
+                horizontalAccuracy: accuracy,
+                verticalAccuracy: 25,
+                course: -1,
+                speed: -1,
+                timestamp: promptNow.addingTimeInterval(-age)
+            )
+        }
+        func backsMapPrompt(_ location: CLLocation) -> Bool {
+            OfflineMapOnboardingPolicy.locationCanBackDevicePrompt(location, now: promptNow)
+        }
+        let promptMaximumAge = OfflineMapOnboardingPolicy.devicePromptMaximumLocationAge
+        let promptMaximumAccuracy = OfflineMapOnboardingPolicy.devicePromptMaximumLocationAccuracy
+        assert(
+            !DeviceDestinationLocationPolicy.isUsable(mapPromptPosition(age: 81), now: promptNow) &&
+                backsMapPrompt(mapPromptPosition(age: 81)),
+            "a still phone's last position backs a map prompt though it cannot start a route"
+        )
+        assert(
+            !DeviceDestinationLocationPolicy.isUsable(
+                mapPromptPosition(age: 1, accuracy: 1414), now: promptNow) &&
+                backsMapPrompt(mapPromptPosition(age: 50, accuracy: 1414)),
+            "a coarse indoor position backs a map prompt though it cannot start a route"
+        )
+        assert(
+            backsMapPrompt(mapPromptPosition(age: promptMaximumAge)) &&
+                !backsMapPrompt(mapPromptPosition(age: promptMaximumAge + 1)),
+            "a position from before the rider got ready does not back a map prompt"
+        )
+        assert(
+            backsMapPrompt(mapPromptPosition(age: 1, accuracy: promptMaximumAccuracy)) &&
+                !backsMapPrompt(mapPromptPosition(age: 1, accuracy: promptMaximumAccuracy + 1)) &&
+                !backsMapPrompt(mapPromptPosition(age: 1, accuracy: -1)),
+            "a position coarser than half the Bicino's block, or an invalid one, backs no map prompt"
+        )
+        assert(
+            !backsMapPrompt(mapPromptPosition(
+                age: -(DeviceDestinationLocationPolicy.maximumFutureSkew + 1))),
+            "a position from the future backs no map prompt"
+        )
+        // On a real phone an ended download sat in Saved Maps on two days and
+        // kept both prompts away until it was discarded.
+        func mapWorkHolds(
+            busy: Bool = false, pending: Bool = false, job: Bool = false,
+            pack: Bool = false, error: Bool = false, endedForGood: Bool = false
+        ) -> Bool {
+            OfflineMapOnboardingPolicy.mapWorkHoldsDevicePrompt(
+                isBusy: busy, hasPendingMapJob: pending, hasCurrentJob: job,
+                hasDownloadedPack: pack, hasError: error, jobEndedForGood: endedForGood
+            )
+        }
+        assert(
+            !mapWorkHolds(),
+            "no map work holds no prompt about the Bicino's map"
+        )
+        assert(
+            mapWorkHolds(busy: true) && mapWorkHolds(pending: true) && mapWorkHolds(job: true) &&
+                mapWorkHolds(pack: true) && mapWorkHolds(error: true) &&
+                mapWorkHolds(pending: true, job: true, error: true),
+            "a download that runs, waits, is ready to install or can be retried holds the prompts"
+        )
+        assert(
+            !mapWorkHolds(pending: true, job: true, error: true, endedForGood: true),
+            "a download that has ended for good does not hold the prompts"
+        )
+        assert(
+            mapWorkHolds(busy: true, pending: true, job: true, error: true, endedForGood: true) &&
+                mapWorkHolds(pending: true, job: true, pack: true, endedForGood: true),
+            "an ended download still holds the prompts while the app is checking it or holds a map to install"
+        )
         // A Bicino connects while a saved route's card is up, and the rider
         // taps Start: the held prompt comes before the ride, never after it.
         func downloadOffer(showsSavedRoute: Bool) -> Bool {
