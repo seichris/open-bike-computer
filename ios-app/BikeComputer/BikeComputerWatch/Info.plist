@@ -31,7 +31,7 @@
 		<string>location</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Bicino connects directly from Apple Watch to show your live route, position, and workout metrics on your bike computer.</string>
+	<string>Bicino connects directly from Apple Watch to show your live route, position, and workout metrics on your Bicino bike computer.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Bicino reads live cycling metrics from Apple Watch and connected cycling sensors during your workout.</string>
 	<key>NSHealthUpdateUsageDescription</key>
