@@ -762,7 +762,7 @@ struct WorkoutDashboardView: View {
                     )
                 }
                 if snapshot.nativeZones != nil {
-                    Text("Compatible bike firmware shows these HealthKit zones. Older firmware continues to use Bicino’s five-zone fallback.")
+                    Text("Compatible Bicino firmware shows these HealthKit zones. Older firmware continues to use the app’s five-zone fallback.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
