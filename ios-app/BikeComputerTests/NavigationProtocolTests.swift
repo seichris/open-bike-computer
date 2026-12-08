@@ -10823,6 +10823,36 @@ struct NavigationProtocolTests {
                 age: -(DeviceDestinationLocationPolicy.maximumFutureSkew + 1))),
             "a position from the future backs no map prompt"
         )
+        // On a real phone an ended download sat in Saved Maps on two days and
+        // kept both prompts away until it was discarded.
+        func mapWorkHolds(
+            busy: Bool = false, pending: Bool = false, job: Bool = false,
+            pack: Bool = false, error: Bool = false, endedForGood: Bool = false
+        ) -> Bool {
+            OfflineMapOnboardingPolicy.mapWorkHoldsDevicePrompt(
+                isBusy: busy, hasPendingMapJob: pending, hasCurrentJob: job,
+                hasDownloadedPack: pack, hasError: error, jobEndedForGood: endedForGood
+            )
+        }
+        assert(
+            !mapWorkHolds(),
+            "no map work holds no prompt about the Bicino's map"
+        )
+        assert(
+            mapWorkHolds(busy: true) && mapWorkHolds(pending: true) && mapWorkHolds(job: true) &&
+                mapWorkHolds(pack: true) && mapWorkHolds(error: true) &&
+                mapWorkHolds(pending: true, job: true, error: true),
+            "a download that runs, waits, is ready to install or can be retried holds the prompts"
+        )
+        assert(
+            !mapWorkHolds(pending: true, job: true, error: true, endedForGood: true),
+            "a download that has ended for good does not hold the prompts"
+        )
+        assert(
+            mapWorkHolds(busy: true, pending: true, job: true, error: true, endedForGood: true) &&
+                mapWorkHolds(pending: true, job: true, pack: true, endedForGood: true),
+            "an ended download still holds the prompts while the app is checking it or holds a map to install"
+        )
         // A Bicino connects while a saved route's card is up, and the rider
         // taps Start: the held prompt comes before the ride, never after it.
         func downloadOffer(showsSavedRoute: Bool) -> Bool {

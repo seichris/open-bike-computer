@@ -1176,6 +1176,25 @@ nonisolated enum OfflineMapOnboardingPolicy {
             maximumHorizontalAccuracy: devicePromptMaximumLocationAccuracy)
     }
 
+    /// Whether work on an offline map holds the prompts about the map on
+    /// the Bicino. A download that is running, waiting or can be retried
+    /// does: the rider is already getting a map. One that has ended for good
+    /// (failed, expired or cancelled, with only "Choose Another Map" left)
+    /// does not. Nothing is coming from it, and its card in Saved Maps kept
+    /// both prompts away until someone found and discarded it.
+    static func mapWorkHoldsDevicePrompt(
+        isBusy: Bool,
+        hasPendingMapJob: Bool,
+        hasCurrentJob: Bool,
+        hasDownloadedPack: Bool,
+        hasError: Bool,
+        jobEndedForGood: Bool
+    ) -> Bool {
+        if isBusy || hasDownloadedPack { return true }
+        if jobEndedForGood { return false }
+        return hasPendingMapJob || hasCurrentJob || hasError
+    }
+
     /// The prompts about the map on the Bicino ("Switch Bicino map?" and
     /// the download offer) cover the main map. They wait while the rider is
     /// busy with a route there: creating one, looking at a saved route's
