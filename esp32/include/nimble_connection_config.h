@@ -39,6 +39,16 @@
 #define MYNEWT_VAL_BLE_GATT_DISC_ALL_CHRS (1)
 #define MYNEWT_VAL_BLE_GATT_DISC_ALL_DSCS (1)
 #define MYNEWT_VAL_BLE_GATT_WRITE (1)
+// These profiles keep bonds, and the stack stores one record for every
+// characteristic a bonded phone subscribes to: up to six here (five of the
+// navigation service and Service Changed). The generated limit of eight is
+// used up by the second phone, and the stack then deletes the oldest bond to
+// make room. Eight records for each of the three bonds keeps the bond limit
+// the only one a rider can reach.
+#ifdef CONFIG_BT_NIMBLE_MAX_CCCDS
+#undef CONFIG_BT_NIMBLE_MAX_CCCDS
+#endif
+#define CONFIG_BT_NIMBLE_MAX_CCCDS 24
 #else
 #define APPLE_MEDIA_CLIENT_ENABLED 0
 #endif

@@ -832,6 +832,41 @@ enum BLELocalForgetPolicy {
     }
 }
 
+enum BLEServiceChangeAction: Equatable {
+    case reconnect
+    case rediscover
+}
+
+/// A bonded iPhone keeps the Bicino's attribute table between connections and
+/// reads it again when the Bicino indicates Service Changed. The Bicino sends
+/// that only for its whole table, so every report means the characteristics
+/// this session was built on may be gone, whichever services iOS lists.
+enum BLEServiceChangePolicy {
+    static let repeatWindow: TimeInterval = 30
+    /// A Bicino that restarts into maintenance and straight back changes its
+    /// table twice in a row.
+    static let reconnectsPerWindow = 2
+
+    static func action(
+        reconnectsAutomatically: Bool,
+        recentReconnects: Int
+    ) -> BLEServiceChangeAction {
+        // A reconnect gives a clean session on the new table. Without one to
+        // follow (adding a Bicino), or when changes keep coming, discover
+        // again on the connection there is.
+        reconnectsAutomatically && recentReconnects < reconnectsPerWindow
+            ? .reconnect : .rediscover
+    }
+
+    /// The reconnects still inside the window, oldest first.
+    static func recentReconnects(
+        _ uptimes: [TimeInterval],
+        now: TimeInterval
+    ) -> [TimeInterval] {
+        uptimes.filter { now - $0 < repeatWindow }
+    }
+}
+
 enum BLENavigationNotificationPolicy {
     static func accepts(
         isAuthenticated: Bool,

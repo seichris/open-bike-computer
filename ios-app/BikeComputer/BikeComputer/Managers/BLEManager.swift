@@ -1656,6 +1656,7 @@ class BLEManager: NSObject, ObservableObject {
     /// System uptime of the last transport disconnect and connect, for the
     /// transfer manager's link-loss window (which mirrors the firmware's).
     private(set) var transportLinkLostUptime: TimeInterval?
+    private var serviceChangeReconnectUptimes: [TimeInterval] = []
     private(set) var transportLinkConnectedUptime: TimeInterval?
 
     private var rideDeliveryConnectionGeneration: UInt64 = 0
@@ -10994,8 +10995,38 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         }
     }
     
-    func peripheral(_ peripheral: CBPeripheral, 
-                   didDiscoverCharacteristicsFor service: CBService, 
+    func peripheral(_ peripheral: CBPeripheral,
+                   didModifyServices invalidatedServices: [CBService]) {
+        guard BLELocalForgetPolicy.acceptsCallback(
+            peripheralIdentifier: peripheral.identifier,
+            currentIdentifier: connectedPeripheral?.identifier,
+            forgottenIdentifiers: locallyForgottenPeripheralIdentifiers
+        ) else {
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        serviceChangeReconnectUptimes = BLEServiceChangePolicy.recentReconnects(
+            serviceChangeReconnectUptimes,
+            now: now
+        )
+        switch BLEServiceChangePolicy.action(
+            reconnectsAutomatically: autoReconnect && pendingPairingSession == nil,
+            recentReconnects: serviceChangeReconnectUptimes.count
+        ) {
+        case .reconnect:
+            // The characteristics of this session may be gone. The ordinary
+            // disconnect path clears them and connects again.
+            log("Bicino's services changed (\(invalidatedServices.count) invalidated); reconnecting to discover them again")
+            serviceChangeReconnectUptimes.append(now)
+            centralManager.cancelPeripheralConnection(peripheral)
+        case .rediscover:
+            log("Bicino's services changed (\(invalidatedServices.count) invalidated); discovering them on this connection")
+            peripheral.discoverServices([serviceUUID, deviceInformationServiceUUID])
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                   didDiscoverCharacteristicsFor service: CBService,
                    error: Error?) {
         guard BLELocalForgetPolicy.acceptsCallback(
             peripheralIdentifier: peripheral.identifier,

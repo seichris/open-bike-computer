@@ -2358,6 +2358,46 @@ extension NavigationProtocolTests {
             hadPendingTransport: true,
             hasSuccessor: true
         ), "forgetting with a successor keeps reconnection available")
+        assertEqual(
+            BLEServiceChangePolicy.action(
+                reconnectsAutomatically: true,
+                recentReconnects: 0
+            ),
+            .reconnect,
+            "changed services end the session built on the cached table"
+        )
+        assertEqual(
+            BLEServiceChangePolicy.action(
+                reconnectsAutomatically: true,
+                recentReconnects: BLEServiceChangePolicy.reconnectsPerWindow - 1
+            ),
+            .reconnect,
+            "a restart into maintenance and back reconnects both times"
+        )
+        assertEqual(
+            BLEServiceChangePolicy.action(
+                reconnectsAutomatically: true,
+                recentReconnects: BLEServiceChangePolicy.reconnectsPerWindow
+            ),
+            .rediscover,
+            "changes that keep coming cannot loop reconnects"
+        )
+        assertEqual(
+            BLEServiceChangePolicy.action(
+                reconnectsAutomatically: false,
+                recentReconnects: 0
+            ),
+            .rediscover,
+            "adding a Bicino has no reconnect to fall back on"
+        )
+        assertEqual(
+            BLEServiceChangePolicy.recentReconnects(
+                [100, 125, 131],
+                now: 100 + BLEServiceChangePolicy.repeatWindow
+            ),
+            [125, 131],
+            "reconnects leave the window after thirty seconds"
+        )
         assert(!BLENavigationNotificationPolicy.accepts(
             isAuthenticated: false,
             isLegacyDevice: false,

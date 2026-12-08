@@ -1,6 +1,7 @@
 #include "../social_riders/social_riders.hpp"
 #include "../local_time/local_time.hpp"
 #include "../apple_media/apple_media_client.hpp"
+#include "../apple_media/gatt_table_change.hpp"
 #include "../firmware_update/firmware_metadata_compatibility.hpp"
 #include "board_traits.hpp"
 #ifdef WAVESHARE_EPAPER_397
@@ -283,6 +284,7 @@ static int bleGapEventListener(ble_gap_event *event, void *) {
     apple_media::onDisconnected();
   }
   apple_media::onGapEvent(event);
+  apple_media::onGattTableGapEvent(event);
   return 0;
 }
 
@@ -8725,6 +8727,13 @@ void BLENavigationServer::init(const char *deviceName) {
   applyCharacterizationAdvertisingMode(
       ble_radio_policy::AdvertisingMode::Fast, false);
 #endif
+  if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+    // A phone bonded for Music keeps this table between connections. Register
+    // it now, ahead of the advertising start that would otherwise do so, and
+    // queue Service Changed if it is not the table of the previous boot.
+    pServer->start();
+    apple_media::announceGattTableChange();
+  }
   pAdvertising->start();
 
   initialized = true;

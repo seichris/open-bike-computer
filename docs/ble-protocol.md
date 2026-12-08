@@ -1294,14 +1294,45 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   with such a profile, that iPhone must forget the Bicino in Settings >
   Bluetooth before it can connect. Erasing the device's settings storage
   removes the bonds together with the advertised identity, so the phone then
-  sees a new accessory. The store holds three bonds and eight subscription
-  records; a further phone replaces the oldest bond.
-- Open hardware question: iOS caches the attribute table of a bonded accessory
-  until it receives a Service Changed indication, and this firmware sends none
-  when its table differs between boots (normal and maintenance boots, firmware
-  updates). Until that is handled and checked on a board, treat a phone paired
-  for Music as experimental; forgetting the Bicino on the iPhone clears the
-  cache.
+  sees a new accessory. The store holds three bonds and 24 subscription
+  records in all (one phone uses up to six); a fourth phone replaces the
+  oldest bond.
+- Changed attribute table. iOS keeps the attribute table of a bonded accessory
+  between connections and reads it again only after a Service Changed
+  indication (`2A05` in the Generic Attribute service, which the stack
+  registers ahead of the navigation service). After its GATT server starts
+  and before it advertises, Music firmware fingerprints the registered table
+  (every service's handle range and the order, properties and descriptors of
+  its characteristics) and compares it with the value stored in NVS
+  (`gattTable/print`). When they differ (another boot mode, a firmware update,
+  the first boot of this firmware) it deletes the stored subscriptions other
+  than those to Service Changed, because they name handles of the previous
+  table, and flags the Service Changed subscription of every bonded phone for
+  an indication over the whole handle range. The stack sends it once that
+  phone's link is encrypted. The flag is kept in flash until the phone
+  acknowledges the indication, so a phone that stays away over several boots
+  still gets it, and a boot with an unchanged table indicates only to the
+  phones still flagged. (The stack's own store keeps this flag in RAM only;
+  the firmware rewrites the record to store it and again to clear it.) A
+  phone without a bond discovers the table on every connection and gets no
+  indication.
+- App. On `peripheral(_:didModifyServices:)` the app ends the connection, and
+  the ordinary reconnect discovers the new table and subscribes again. It
+  does so whichever services iOS lists as invalidated, because the device
+  only ever indicates its whole table. While a Bicino is being added, or
+  after two such reconnects within 30 seconds, it discovers again on the same
+  connection instead, so a repeated indication cannot loop reconnects. Each
+  change of boot mode (a firmware update or map install and the return from
+  it) therefore costs a bonded phone one extra reconnect. For a bonded phone
+  the stack also restores stored subscriptions when the link is encrypted,
+  before the app writes them again.
+- Not yet checked on a board: that iOS subscribes to Service Changed before
+  the bond is made and so has a stored record, that it writes subscriptions
+  again after the reconnect, what the app can still write to cached handles
+  in the moment before the indication arrives (the device rejects frames that
+  fail its checks), how a map install or firmware update takes the extra
+  reconnect, and the pairing flow itself. Until then treat a phone paired for
+  Music as experimental; forgetting the Bicino on the iPhone clears its cache.
 
 Nearby is advertised in `SupportedScreenTypes` only by the
 POI-enabled development firmware; production keeps it hidden pending hardware
