@@ -3783,6 +3783,20 @@ extension NavigationProtocolTests {
                 ),
             "the retry dialog offers no Retry Existing Map for a download that has ended for good, and says that it ended"
         )
+        let pendingChoiceWatch =
+            ".onChange(of: [manager.hasPendingMapJob, manager.hasTerminalMapJobFailure]) { _ in\n"
+        let pendingChoiceWatchBody = normalizedSource
+            .components(separatedBy: pendingChoiceWatch)
+            .dropFirst()
+            .first?
+            .components(separatedBy: "\n}\n")
+            .first ?? ""
+        assert(
+            normalizedSource.components(separatedBy: pendingChoiceWatch).count == 2 &&
+                pendingChoiceWatchBody.hasSuffix("isShowingPendingMapChoice = false") &&
+                !pendingChoiceWatchBody.contains("isShowingPendingMapChoice = true"),
+            "the retry dialog closes when its download ends, comes back or goes away while it is open"
+        )
         assert(
             savedMapsSectionSource.contains("let hasPendingMapRow") &&
                 savedMapsSectionSource.contains(
