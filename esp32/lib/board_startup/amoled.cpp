@@ -89,7 +89,7 @@ void setupFirmwareMaintenanceMode() {
   // Preserve boot diagnostics before NimBLE allocates its tasks and buffers,
   // matching the normal startup ordering contract.
   (void)std::fflush(stdout);
-  bleNavServer.init("BikeComputer");
+  bleNavServer.init("Bicino");
   power_management::completeStartup();
   Serial.printf(
       "FIRMWARE_MAINTENANCE: ready correlation=%lu internal_free=%u "

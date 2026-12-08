@@ -2065,7 +2065,7 @@ void setup() {
 
   // Initialize BLE early so device is discoverable while showing waiting screen
   boot_diagnostics::enterStage(boot_diagnostics::Stage::Ble);
-  bleNavServer.init("BikeComputer");
+  bleNavServer.init("Bicino");
   boot_diagnostics::completeStage(boot_diagnostics::Stage::Ble);
   boot_diagnostics::enterStage(boot_diagnostics::Stage::Finalization);
 

@@ -1912,6 +1912,61 @@ extension NavigationProtocolTests {
         assertEqual(discovered.shortIdentifier, "158D", "the UI presents the same short device identifier as firmware")
         assertEqual(discovered.isClaimed, true, "advertising exposes ownership state")
         assertEqual(discovered.advertisedName, "Chris’ bike", "advertising exposes the user-assigned name")
+        let unclaimedAdvertisement = Data(
+            ownershipHex: ownershipFixture["advertisementUnclaimed"]!
+        )!
+        func discoveredName(
+            _ localName: String?,
+            advertisement: Data?
+        ) -> String {
+            DiscoveredBikeComputerDevice.parse(
+                peripheralIdentifier: peripheralID,
+                localName: localName,
+                manufacturerData: advertisement,
+                rssi: -55
+            ).advertisedName
+        }
+        assertEqual(
+            discoveredName("Bicino 158D", advertisement: unclaimedAdvertisement),
+            "Bicino 158D",
+            "a Bicino without an owner is listed under the name it advertises"
+        )
+        assertEqual(
+            discoveredName(nil, advertisement: unclaimedAdvertisement),
+            "Bicino 158D",
+            "a Bicino whose name has not arrived yet is listed as Bicino and its four ID digits"
+        )
+        assertEqual(
+            discoveredName("", advertisement: nil),
+            "Bicino \(peripheralID.uuidString.prefix(4).uppercased())",
+            "without any advertisement payload the list still says Bicino"
+        )
+        assertEqual(
+            discoveredName("BikeComputer 158D", advertisement: unclaimedAdvertisement),
+            "Bicino 158D",
+            "earlier firmware's name for a Bicino without an owner is shown as today's"
+        )
+        assertEqual(
+            discoveredName("BikeComputer", advertisement: nil),
+            "Bicino",
+            "the bare earlier name is shown as Bicino"
+        )
+        assertEqual(
+            discoveredName("BikeComputer 158D", advertisement: advertisement),
+            "BikeComputer 158D",
+            "a registered Bicino keeps the exact name its owner gave it"
+        )
+        for unrelatedName in [
+            "BikeComputer 158d", "BikeComputer 158D2", "BikeComputer  158D",
+            "BikeComputer 15ZD", "BikeComputers", "My BikeComputer 158D",
+            "Road bike",
+        ] {
+            assertEqual(
+                DeviceOwnershipProtocol.unregisteredDeviceDisplayName(unrelatedName),
+                unrelatedName,
+                "only the firmware's own earlier default name is rewritten"
+            )
+        }
         assertEqual(
             BLEDiscoveryFreshnessPolicy.retained(
                 [discovered],
