@@ -1358,11 +1358,8 @@ enum OfflineMapJobPoller {
             if job.status == "ready", job.mapId != nil {
                 return job
             }
-            if job.status == "cancelled" {
-                throw OfflineMapPlatformError.mapJobCancelled
-            }
-            if job.status == "expired" {
-                throw OfflineMapPlatformError.mapJobExpired
+            if let endedForGood = job.endedForGoodError {
+                throw endedForGood
             }
             if job.isTerminal {
                 throw OfflineMapPlatformError.mapJobFailed(
@@ -1469,6 +1466,22 @@ nonisolated enum OfflineMapJobPersistence {
     private static let serverURLKey = "offlineMap.activeJobServerURL"
     private static let downloadedJobIdKey = "offlineMap.activeJobDownloadedJobId"
     private static let downloadedMapIdKey = "offlineMap.activeJobDownloadedMapId"
+    private static let endedJobKey = "offlineMap.activeJobEnded"
+
+    /// The active job's last state once the server reported it as ended for
+    /// good, as JSON that `OfflineMapJob` decodes. The next launch shows it
+    /// from here at once instead of waiting for the server.
+    static func endedJobData(defaults: UserDefaults) -> Data? {
+        defaults.data(forKey: endedJobKey)
+    }
+
+    static func saveEndedJobData(_ data: Data, defaults: UserDefaults) {
+        defaults.set(data, forKey: endedJobKey)
+    }
+
+    static func clearEndedJobData(defaults: UserDefaults) {
+        defaults.removeObject(forKey: endedJobKey)
+    }
 
     static func activeJobId(defaults: UserDefaults) -> String? {
         guard let value = defaults.string(forKey: activeJobIdKey), !value.isEmpty else {
@@ -1508,6 +1521,9 @@ nonisolated enum OfflineMapJobPersistence {
         serverURLString: String? = nil,
         defaults: UserDefaults
     ) {
+        if activeJobId(defaults: defaults) != jobId {
+            defaults.removeObject(forKey: endedJobKey)
+        }
         defaults.set(jobId, forKey: activeJobIdKey)
         defaults.set(installOnDevice, forKey: installOnDeviceKey)
         if downloadedJobId(defaults: defaults) != jobId {
@@ -1535,6 +1551,7 @@ nonisolated enum OfflineMapJobPersistence {
         defaults.removeObject(forKey: serverURLKey)
         defaults.removeObject(forKey: downloadedJobIdKey)
         defaults.removeObject(forKey: downloadedMapIdKey)
+        defaults.removeObject(forKey: endedJobKey)
     }
 }
 
@@ -2569,6 +2586,7 @@ final class OfflineMapManager: ObservableObject {
     private var nonDurableSavedMaps: [String: (revision: String, nonDurable: Bool)] = [:]
     private var mapJobTask: Task<Void, Never>?
     private var mapJobTaskID: UUID?
+    private var endedJobRecheckTask: Task<Void, Never>?
     private var inventorySyncTask: Task<Void, Never>?
     private var catalogSyncTask: Task<Void, Never>?
     private var pendingShareToken: String?
@@ -2916,12 +2934,127 @@ final class OfflineMapManager: ObservableObject {
         guard mapJobTask == nil, !isBusy else {
             return
         }
+        if restoreEndedJobIfRecorded() {
+            recheckEndedJob(bleManager: bleManager)
+            return
+        }
         if OfflineMapJobPersistence.activeJobId(defaults: defaults) == nil {
             isServerRecoveryCheckPending = true
         }
         startMapJobTask { manager in
             try await manager.recoverPendingMapJob(bleManager: bleManager)
         }
+    }
+
+    /// Shows the active download's ended state again without waiting for the
+    /// map server.
+    ///
+    /// Recovery asks the server for the download's state and retries without
+    /// end while the server cannot be reached. For a download that had already
+    /// ended, that made it look like a running one after a relaunch without
+    /// network, and it held the prompts about the Bicino's map for the whole
+    /// ride. The state the server last reported is shown at once instead, and
+    /// `recheckEndedJob` asks the server in the background.
+    private func restoreEndedJobIfRecorded() -> Bool {
+        guard let jobId = OfflineMapJobPersistence.activeJobId(defaults: defaults),
+              OfflineMapJobPersistence.downloadedJobId(defaults: defaults) != jobId,
+              let data = OfflineMapJobPersistence.endedJobData(defaults: defaults),
+              let job = try? JSONDecoder().decode(OfflineMapJob.self, from: data),
+              job.jobId == jobId,
+              let endedForGood = job.endedForGoodError else {
+            return false
+        }
+        currentJob = job
+        statusMessage = job.status
+        errorMessage = diagnosticMessage(for: endedForGood)
+        return true
+    }
+
+    /// Asks the map server once, without marking the app busy, whether the
+    /// download shown as ended still is.
+    ///
+    /// The server can put a failed download back in its queue (a worker that
+    /// was down, a retry it still owes), and it can drop the download. In both
+    /// cases the record is dropped and the usual recovery takes over. While
+    /// the server cannot be reached or agrees, the ended state stays.
+    private func recheckEndedJob(bleManager: BLEManager?) {
+        guard endedJobRecheckTask == nil,
+              let jobId = OfflineMapJobPersistence.activeJobId(defaults: defaults) else {
+            return
+        }
+        let serverURL = recoveryServerURL(
+            persistedServerURL: OfflineMapJobPersistence.serverURLString(defaults: defaults)
+        )
+        endedJobRecheckTask = Task { [weak self, weak bleManager] in
+            guard let self else { return }
+            var serverJob: OfflineMapJob?
+            var serverForgotJob = false
+            do {
+                let client = try await self.ensureRegisteredInstallation(
+                    client: try await self.makeClient(serverURLString: serverURL)
+                )
+                serverJob = try await client.job(id: jobId)
+            } catch {
+                serverForgotJob = self.shouldForgetPersistedJob(after: error)
+            }
+            self.endedJobRecheckTask = nil
+            guard OfflineMapJobPersistence.activeJobId(defaults: self.defaults) == jobId,
+                  OfflineMapJobPersistence.endedJobData(defaults: self.defaults) != nil,
+                  self.mapJobTask == nil else {
+                return
+            }
+            if let serverJob {
+                guard serverJob.endedForGoodError == nil else { return }
+                self.currentJob = serverJob
+                self.statusMessage = serverJob.status
+            } else if !serverForgotJob {
+                return
+            }
+            OfflineMapJobPersistence.clearEndedJobData(defaults: self.defaults)
+            self.resumePendingMapJobIfNeeded(bleManager: bleManager)
+        }
+    }
+
+    /// Keeps what Saved Maps shows of the active download once the server
+    /// reported it as ended for good, for `restoreEndedJobIfRecorded`.
+    private func recordEndedJob(after error: Error) {
+        guard let platformError = error as? OfflineMapPlatformError else { return }
+        switch platformError {
+        case .mapJobCancelled, .mapJobExpired, .mapJobFailed:
+            break
+        default:
+            return
+        }
+        guard let job = currentJob,
+              job.endedForGoodError != nil,
+              OfflineMapJobPersistence.activeJobId(defaults: defaults) == job.jobId else {
+            return
+        }
+        var record: [String: Any] = ["jobId": job.jobId, "status": job.status]
+        record["error"] = job.error
+        record["errorCode"] = job.errorCode
+        record["userLabel"] = job.userLabel
+        if let region = job.sourceRegion {
+            record["sourceRegion"] = [
+                "id": region.id, "name": region.name, "provider": region.provider,
+            ]
+        }
+        if let geometry = job.geometry {
+            record["geometry"] = [
+                "mode": geometry.mode,
+                "bounds": geometry.bounds,
+                "areaKm2": geometry.areaKm2,
+                "vertexCount": geometry.vertexCount,
+                "routePointCount": geometry.routePointCount,
+            ] as [String: Any]
+        }
+        // `data(withJSONObject:)` raises instead of throwing for a value JSON
+        // cannot hold, such as a number that is not finite.
+        guard JSONSerialization.isValidJSONObject(record),
+              let data = try? JSONSerialization.data(withJSONObject: record) else {
+            return
+        }
+        OfflineMapJobPersistence.saveEndedJobData(data, defaults: defaults)
     }
 
     func retryPendingMapJob(bleManager: BLEManager? = nil) {
@@ -6020,6 +6153,8 @@ final class OfflineMapManager: ObservableObject {
             // the pending map silently disappear from Saved Maps.
             if shouldForgetPersistedJob(after: error) {
                 clearPersistedJob()
+            } else {
+                recordEndedJob(after: error)
             }
             throw error
         }

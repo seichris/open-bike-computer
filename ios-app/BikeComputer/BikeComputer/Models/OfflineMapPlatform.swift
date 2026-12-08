@@ -363,6 +363,25 @@ struct OfflineMapJob: Decodable, Equatable {
         guard status == "failed", let attempts, let maxAttempts else { return false }
         return attempts >= 0 && maxAttempts > 0 && attempts < maxAttempts
     }
+
+    /// The error a download that has ended for good is reported with: it
+    /// failed, expired or was cancelled. Nil while the download is under way
+    /// or ready.
+    var endedForGoodError: OfflineMapPlatformError? {
+        switch status {
+        case "cancelled":
+            return .mapJobCancelled
+        case "expired":
+            return .mapJobExpired
+        case "failed":
+            return .mapJobFailed(
+                code: errorCode,
+                message: error ?? "Map job ended with status \(status)"
+            )
+        default:
+            return nil
+        }
+    }
 }
 
 nonisolated struct OfflineMapCatalogAttachment: Decodable, Equatable {
