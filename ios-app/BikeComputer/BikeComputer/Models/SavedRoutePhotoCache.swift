@@ -159,6 +159,14 @@ final class SavedRouteSnapshotRequest<Value: Sendable> {
     private var continuation: CheckedContinuation<Value, Error>?
     private var timeoutTask: Task<Void, Never>?
 
+    // Swift 6.3.3 (Xcode 26.6) can crash in its performance inliner on the
+    // deinit the compiler makes for this class, in Release builds only and
+    // depending on unrelated code elsewhere in the app. A deinit that is
+    // left unoptimized keeps that pass away from it. Remove this once the
+    // app is built with a newer compiler.
+    @_optimize(none)
+    deinit {}
+
     static func load(
         timeout: Duration,
         start: (@escaping @MainActor @Sendable (Result<Value, Error>) -> Void) -> Void,
