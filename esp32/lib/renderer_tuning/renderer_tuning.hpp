@@ -12,7 +12,35 @@ enum class Profile : uint8_t {
   Current = 1,
   Medium = 2,
   High = 3,
+  DesignNight = 4,
+  DesignDay = 5,
+  DesignNightReference = 6,
+  DesignNightPredictive = 7,
+  DesignNightTurns = 8,
 };
+
+#if defined(MAP_NAVIGATION_DESIGN_REPLAY) && MAP_NAVIGATION_DESIGN_REPLAY
+constexpr bool kDesignReplayEnabled = true;
+#else
+constexpr bool kDesignReplayEnabled = false;
+#endif
+constexpr Profile kDefaultProfile =
+    kDesignReplayEnabled ? Profile::DesignNightTurns : Profile::Current;
+
+constexpr bool isDesignReplay(Profile profile) {
+  return kDesignReplayEnabled &&
+         (profile == Profile::DesignNight || profile == Profile::DesignDay ||
+          profile == Profile::DesignNightReference ||
+          profile == Profile::DesignNightPredictive ||
+          profile == Profile::DesignNightTurns);
+}
+
+constexpr bool hasCameraLead(Profile profile, bool movingGuidance) {
+  if (!kDesignReplayEnabled)
+    return movingGuidance;
+  return profile == Profile::DesignNightPredictive ||
+         profile == Profile::DesignNightTurns;
+}
 
 struct BuildingQuotas {
   size_t maximumRecords = 96;
@@ -58,6 +86,26 @@ constexpr Definition kHigh{
     6,
 };
 
+constexpr Definition kDesignNight{
+    Profile::DesignNight, "design-night", {384, 20000, 650000, 192, 12000, 360000}, 6,
+};
+
+constexpr Definition kDesignDay{
+    Profile::DesignDay, "design-day", kDesignNight.buildings, 6,
+};
+
+constexpr Definition kDesignNightReference{
+    Profile::DesignNightReference, "design-night-reference", kDesignNight.buildings, 6,
+};
+
+constexpr Definition kDesignNightPredictive{
+    Profile::DesignNightPredictive, "design-night-predictive", kDesignNight.buildings, 6,
+};
+
+constexpr Definition kDesignNightTurns{
+    Profile::DesignNightTurns, "design-night-turns", kDesignNight.buildings, 6,
+};
+
 inline const Definition &definition(Profile profile) {
   switch (profile) {
   case Profile::Flat:
@@ -66,6 +114,16 @@ inline const Definition &definition(Profile profile) {
     return kMedium;
   case Profile::High:
     return kHigh;
+  case Profile::DesignNight:
+    return kDesignNight;
+  case Profile::DesignDay:
+    return kDesignDay;
+  case Profile::DesignNightReference:
+    return kDesignNightReference;
+  case Profile::DesignNightPredictive:
+    return kDesignNightPredictive;
+  case Profile::DesignNightTurns:
+    return kDesignNightTurns;
   case Profile::Current:
   default:
     return kCurrent;
@@ -77,7 +135,11 @@ inline const char *name(Profile profile) { return definition(profile).name; }
 inline bool parse(const char *value, Profile &profile) {
   if (value == nullptr)
     return false;
-  for (const Definition *candidate : {&kFlat, &kCurrent, &kMedium, &kHigh}) {
+  for (const Definition *candidate :
+       {&kFlat, &kCurrent, &kMedium, &kHigh, &kDesignNight, &kDesignDay,
+        &kDesignNightReference, &kDesignNightPredictive, &kDesignNightTurns}) {
+    if ((!kDesignReplayEnabled && candidate->profile > Profile::High))
+      continue;
     if (std::strcmp(value, candidate->name) == 0) {
       profile = candidate->profile;
       return true;

@@ -148,6 +148,14 @@ int main() {
                 map_line_style::kWhiteRgb565);
   static_assert(map_line_style::displayColor(0, 0xA6DE, 2, true) ==
                 0xA6DE);
+  static_assert(map_line_style::displayColor(52, 0xFA45, 1, false) ==
+                map_line_style::kWhiteRgb565);
+  static_assert(map_line_style::displayColor(53, 0xFA45, 1, true, 0x52EC) ==
+                0x52EC);
+  static_assert(map_line_style::displayColor(0, 0xFA45, 1, true, 0x52EC) ==
+                0x52EC);
+  static_assert(map_line_style::displayColor(210, 0xFA45, 1, false) ==
+                0xFA45);
   static_assert(ride_telemetry_layout::isValid(rideLayout));
   assert(rideLayout.metrics.size() == 6);
   assert(rideLayout.heroUnit.bottom() == rideLayout.metrics[0].y);

@@ -31,6 +31,24 @@ int main() {
   assert(windowJobs.takeReady(windowPublished));
   assert(windowPublished == windowTwo);
 
+  // The renderer can abandon a speculative old turn on a verified reroute
+  // even when the ordinary base-frame epochs are identical.
+  LatestWins rerouteJobs;
+  const Version oldTurn{1, 10, 20, 30, 40, 50};
+  const Version replacementTurn{2, 11, 20, 30, 40, 50};
+  rerouteJobs.submit(oldTurn);
+  assert(rerouteJobs.beginLatest());
+  assert(Version::sameFrame(oldTurn, replacementTurn));
+  rerouteJobs.requestCancellation();
+  rerouteJobs.submit(replacementTurn);
+  assert(rerouteJobs.checkpoint() == StopReason::Superseded);
+  assert(!rerouteJobs.completeActive());
+  assert(rerouteJobs.beginLatest());
+  assert(rerouteJobs.completeActive());
+  Version reroutePublished;
+  assert(rerouteJobs.takeReady(reroutePublished));
+  assert(reroutePublished == replacementTurn);
+
   LatestWins jobs;
   Version first{1, 10, 20, 30, 40, 50};
   assert(jobs.submit(first) == first);

@@ -36,6 +36,7 @@ namespace display {
 constexpr uint16_t width = 480;
 constexpr uint16_t height = 800;
 constexpr bool round = false;
+constexpr bool navigationMapMotion = false;
 constexpr bool touch = false;
 constexpr bool brightness = false;
 // The panel, which selects its lib/panel header (BOARD_PANEL below).

@@ -17,7 +17,7 @@
 
 static bool failNextAllocation=false, failFilename=false;
 static bool failBuffer=false, failBinary=false, failValidation=false, cancelled=false;
-static bool failAfterDestruction=false;
+static bool failReplacementOnCancel=false, failPoiReplacement=false;
 static bool rejectPoi=false, throwPoi=false, gridSucceeds=false;
 static unsigned poiCalls=0;
 static unsigned liveBlocks=0, liveBuffers=0;
@@ -66,12 +66,15 @@ std::optional<ValidatedBlock> ValidatedBlock::parse(const uint8_t *data, size_t,
 }
 namespace map_label_block { bool decode(const map_block_format::ValidatedBlock &,uint16_t,int &,std::string *) { return true; } }
 namespace map_contour_block { bool decode(const map_block_format::ValidatedBlock &,int &,bool (*)()) { return true; } }
-namespace map_building_block { bool decode(const map_block_format::ValidatedBlock &,int &,std::string *) { return true; } }
+
 namespace map_poi_block {
 bool decode(const map_block_format::ValidatedBlock &,Block &output,std::string *) {
   ++poiCalls;
   if (throwPoi) throw std::bad_alloc();
-  if (rejectPoi) return false;
+  if (rejectPoi) {
+    if (failPoiReplacement) failNextAllocation=true;
+    return false;
+  }
   output.records.push_back({});
   return true;
 }
@@ -83,17 +86,29 @@ void notePhase(Role,Phase,unsigned) {}
 std::atomic<unsigned> gMapRenderActiveSequence{0};
 bool mapFilesAvailable() { return true; }
 bool onMapRenderWorkerTask() { return true; }
-bool shouldCancelMapRenderWork() { return cancelled; }
+bool shouldCancelMapRenderWork() {
+  if (cancelled && failReplacementOnCancel) {
+    failReplacementOnCancel=false;
+    failNextAllocation=true;
+  }
+  return cancelled;
+}
 bool validateMapBlockCooperatively(const std::string &,const uint8_t *,size_t,bool &) {
   if (failValidation) throw std::bad_alloc();
   return true;
 }
 class Maps {
 public:
+  using MapFile = std::unique_ptr<char, decltype(&free)>;
   struct MapBlock {
     bool inView=false;
     uint8_t formatVersion=1;
-    int labelData=0, contourData=0, buildingData=0;
+    int labelData=0, contourData=0;
+    struct BuildingData {
+      bool index(const map_block_format::ValidatedBlock &, bool (*)()) { return true; }
+    } buildingData;
+    MapFile binaryFile{nullptr, &free};
+    std::vector<uint32_t> polygonOffsets, polylineOffsets;
     map_poi_block::Block poiData;
     std::vector<Polygon> polygons;
     std::vector<Polyline> polylines;
@@ -101,16 +116,15 @@ public:
     ~MapBlock() {
       if (liveBlocks==0) { std::fputs("map block deleted twice after replacement allocation failed\n",stderr); std::exit(42); }
       --liveBlocks;
-      if (failAfterDestruction) { failAfterDestruction=false; failNextAllocation=true; }
     }
   };
   bool isMapFound=false;
   unsigned idx=0;
   MapBlock *readMapBlock(String);
 #ifdef REAL_BINARY_READER
-  MapBlock *readMapBlockBinary(const char *,size_t);
+  MapBlock *readMapBlockBinary(MapFile,size_t);
 #else
-  MapBlock *readMapBlockBinary(const char *,size_t) {
+  MapBlock *readMapBlockBinary(MapFile,size_t) {
     if (failBinary) throw std::bad_alloc();
     return new MapBlock();
   }
@@ -130,7 +144,7 @@ int main(int argc,char **argv) {
   char bytes[8]={'F','M','B',1,0,0,0,0};
   if (fault=="replacement") {
     cancelled=true;
-    failAfterDestruction=true;
+    failReplacementOnCancel=true;
   } else {
     // Validation and companion decoders are controlled boundaries here;
     // these bytes are not a complete valid FMB6 format fixture.
@@ -138,15 +152,20 @@ int main(int argc,char **argv) {
     gridSucceeds=true;
     rejectPoi=fault=="poi-reject" || fault=="poi-replacement";
     throwPoi=fault=="poi-allocation";
-    failAfterDestruction=fault=="poi-replacement";
+    failPoiReplacement=fault=="poi-replacement";
     assert(rejectPoi || throwPoi || fault=="poi-success");
   }
-  Maps::MapBlock *block=maps.readMapBlockBinary(bytes,sizeof(bytes));
+  auto *owned = static_cast<char *>(heap_caps_malloc(sizeof(bytes), MALLOC_CAP_SPIRAM));
+  assert(owned);
+  std::memcpy(owned, bytes, sizeof(bytes));
+  Maps::MapBlock *block=maps.readMapBlockBinary(Maps::MapFile(owned, &trackedFree), sizeof(bytes));
   assert(binaryValidations == 1);
   const bool success=fault=="poi-success";
   assert(maps.isMapFound==success);
   assert(block->formatVersion==(success ? 6:1));
   assert(block->poiData.records.size()==(success ? 1U:0U));
+  assert(bool(block->binaryFile)==success);
+  assert(liveBuffers==(success ? 1U:0U));
   assert(poiCalls==(fault=="replacement" ? 0U:1U));
   delete block;
 #else

@@ -13,6 +13,136 @@ constexpr uint32_t kMaximumLagMs = 500;
 constexpr double kPositionTolerancePixels = 1.0;
 constexpr double kBearingToleranceDegrees = 0.5;
 
+inline double predictionFreshness(double speed, uint32_t fixAgeMs) {
+  constexpr uint32_t kFreshMs = 1100;
+  constexpr uint32_t kStaleMs = 1700;
+  if (!std::isfinite(speed) || speed < 1.0 || fixAgeMs >= kStaleMs)
+    return 0.0;
+  return fixAgeMs <= kFreshMs ? 1.0 :
+      static_cast<double>(kStaleMs - fixAgeMs) / (kStaleMs - kFreshMs);
+}
+
+// Lead the render origin along the measured course. The live pose and bearing
+// still own presentation, including at intersections.
+inline double predictiveLeadMeters(double speed, uint32_t fixAgeMs,
+                                   uint32_t drawMs, double pixelsPerMeter) {
+  const double freshness = predictionFreshness(speed, fixAgeMs);
+  if (freshness == 0.0 || !std::isfinite(pixelsPerMeter) || pixelsPerMeter <= 0)
+    return 0.0;
+  const double horizon = std::min<uint32_t>(drawMs, 3200U) / 1000.0;
+  return freshness * std::min({speed * horizon, 25.0, 18.0 / pixelsPerMeter});
+}
+
+struct RigidFollowTarget {
+  map_transform::WorldPoint center;
+  double bearing;
+  bool compact = false;
+};
+
+constexpr int kMaximumForwardHandoffOffset = 3;
+
+// Compare upper ground landmarks in two anchored crops. A positive offset
+// absorbs a backward step with one translation of the whole incoming image.
+inline int forwardHandoffOffset(const map_projection::Projection &outgoing,
+                                const map_projection::Projection &incoming,
+                                int outgoingInset, int incomingInset,
+                                double outgoingShiftY, int incomingShiftY) {
+  double recoil = 0.0;
+  for (const int aboveRider : {150, 183}) {
+    const double y = incoming.anchorY() - aboveRider;
+    const auto world = incoming.worldForGround(
+        incoming.groundForScreen(incoming.anchorX(), y));
+    const auto old = outgoing.projectWorld(world);
+    if (!old.valid)
+      continue;
+    const double last = old.y - outgoingInset + outgoingShiftY;
+    const double next = y - incomingInset + incomingShiftY;
+    recoil = std::max(recoil, last - next);
+  }
+  return static_cast<int>(std::lround(std::min(
+      recoil, static_cast<double>(kMaximumForwardHandoffOffset))));
+}
+
+struct ForwardHandoff {
+  int offset = 0;
+  int displayedBaseShift = 0;
+  bool displayed = false;
+
+  int remaining(int baseShift) const {
+    if (!displayed)
+      return offset;
+    // Keep one visible pixel of forward movement. Only surplus motion since
+    // the last displayed frame can release the offset.
+    const bool canRelease = baseShift - displayedBaseShift >= 2;
+    return std::max(0, offset - static_cast<int>(canRelease));
+  }
+
+  void presented(int baseShift, int appliedOffset) {
+    displayedBaseShift = baseShift;
+    offset = appliedOffset;
+    displayed = true;
+  }
+};
+
+// Keep the distance between warm camera origins close to one render's worth
+// of travel. Larger corrections and real turns keep the regular camera path.
+inline RigidFollowTarget rigidFollowTarget(map_transform::WorldPoint previous,
+                                         double previousBearing,
+                                         map_transform::WorldPoint predicted,
+                                         double bearing,
+                                         double pixelsPerWorldUnit,
+                                         double pixelsPerSecond,
+                                         uint32_t recentDrawMs) {
+  RigidFollowTarget target{predicted, bearing};
+  const double bearingStep = map_presentation::signedHeadingDelta(
+      previousBearing * 180.0 / map_presentation::kPi,
+      bearing * 180.0 / map_presentation::kPi);
+  const double dx = predicted.x - previous.x;
+  const double dy = predicted.y - previous.y;
+  const double step = std::hypot(dx, dy) * pixelsPerWorldUnit;
+  if (!std::isfinite(step) || pixelsPerWorldUnit <= 0.0 ||
+      !std::isfinite(pixelsPerSecond) || pixelsPerSecond < 1.0 ||
+      pixelsPerSecond > 11.0 || recentDrawMs > 2200 ||
+      std::abs(bearingStep) > 12.0)
+    return target;
+
+  const double budget = std::clamp(
+      pixelsPerSecond * (recentDrawMs + 200U) / 1000.0, 4.0, 11.0);
+  // Keep the cap on a catch-up frame if the full apron can still cover the
+  // expected pose. Only a larger correction needs the unrestricted path.
+  if (step > budget + 32.0)
+    return target;
+  if (step > budget)
+    target.center = {previous.x + dx * budget / step,
+                     previous.y + dy * budget / step};
+  // Apply a small change in two rendered bearings without transforming any
+  // cached pixels. The turn/exit planner continues to own confirmed turns.
+  constexpr double kMinorBearingStep = 3.5;
+  if (std::abs(bearingStep) > kMinorBearingStep)
+    target.bearing = previousBearing +
+        std::clamp(bearingStep, -kMinorBearingStep, kMinorBearingStep) *
+            map_presentation::kPi / 180.0;
+  target.compact = step <= budget + 14.0;
+  return target;
+}
+
+constexpr uint32_t kTurnPlanningHorizonMs = 3200;
+
+// A turn can need a different map block from the last approach render.
+// Reserve time for GPS cadence and worker handoff without advancing the raster
+// origin by the same amount. The heading and position still gate publication.
+inline double turnLookaheadMeters(double speed, uint32_t fixAgeMs,
+                                  uint32_t expectedRenderMs) {
+  constexpr uint32_t kSchedulingMarginMs = 1700;
+  const double freshness = predictionFreshness(speed, fixAgeMs);
+  if (freshness == 0.0)
+    return 0.0;
+  const uint32_t horizonMs =
+      std::min(expectedRenderMs, kTurnPlanningHorizonMs - kSchedulingMarginMs) +
+      kSchedulingMarginMs;
+  return freshness * std::min(25.0, speed * (horizonMs / 1000.0));
+}
+
 inline uint64_t projectionSignature(const map_projection::Projection &p) {
   uint64_t hash = 1469598103934665603ULL;
   const auto &c = p.config();

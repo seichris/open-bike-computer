@@ -3053,6 +3053,9 @@ private struct MapStyleSettingsView: View {
             }
 
             FriendMarkerSizeSection(bleManager: bleManager)
+            if screen == .mapPlusNavigation {
+                NavigationBatterySavingSection(bleManager: bleManager)
+            }
         }
         .disabled(!bleManager.supportsDeviceSettings ||
                   !bleManager.hasReceivedDeviceCapabilities ||

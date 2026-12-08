@@ -79,11 +79,16 @@ bool captureRegion(map_surface::Rgb565Surface surface, Region region,
   return true;
 }
 
+struct IgnoreRestoredSpan {
+  void operator()(int32_t, int32_t, int32_t) const {}
+};
+
 template <typename Points, typename PixelVector, typename NodeVector,
-          typename ShouldStop>
+          typename ShouldStop, typename RestoreSpan = IgnoreRestoredSpan>
 bool restorePolygon(const Points &points, map_surface::Rgb565Surface surface,
                     Region region, const PixelVector &underlay,
-                    NodeVector &nodes, ShouldStop shouldStop) {
+                    NodeVector &nodes, ShouldStop shouldStop,
+                    RestoreSpan restoreSpan = {}) {
   if (points.size() < 3)
     return true;
   if (!surface.valid() || !region.valid() ||
@@ -124,6 +129,7 @@ bool restorePolygon(const Points &points, map_surface::Rgb565Surface surface,
         continue;
       std::memcpy(destination + startX, source + (startX - region.x),
                   static_cast<size_t>(endX - startX) * sizeof(uint16_t));
+      restoreSpan(y, startX, endX);
     }
   }
   return true;
