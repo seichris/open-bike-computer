@@ -2113,6 +2113,13 @@ extension NavigationProtocolTests {
             }
             return (404, Data())
         }
+        // A map file that stops arriving does not fail: the transfer waits
+        // for the connection. The looks at it are what notice.
+        final class StalledTransferProbe {
+            weak var manager: OfflineMapManager?
+            var waitingAtEachLook: [Bool] = []
+        }
+        let stalledProbe = StalledTransferProbe()
         let stalledManager = OfflineMapManager(
             defaults: stalledDefaults,
             mapPlatformSession: session,
@@ -2142,8 +2149,15 @@ extension NavigationProtocolTests {
                     .appendingPathExtension("zip")
                 try packData(mapId: "map-stalled-retry").write(to: url)
                 return url
+            },
+            mapServerRetrySleep: { _ in
+                if let manager = stalledProbe.manager {
+                    stalledProbe.waitingAtEachLook.append(manager.isWaitingForMapServer)
+                }
+                try await Task.sleep(nanoseconds: 5_000_000)
             }
         )
+        stalledProbe.manager = stalledManager
         stalledManager.resumePendingMapJobIfNeeded()
         let stalledDeadline = Date().addingTimeInterval(3)
         while stalledManager.downloadByteProgress?.percentage != 49,
@@ -2154,6 +2168,39 @@ extension NavigationProtocolTests {
             stalledManager.downloadByteProgress?.percentage,
             49,
             "the fixture reaches the same visible stalled state as production"
+        )
+        for _ in 0..<300 where !stalledManager.isWaitingForMapServer {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        assert(
+            stalledManager.isWaitingForMapServer && stalledManager.isBusy,
+            "a map file that stops arriving counts as waiting while its download stays busy"
+        )
+        assert(
+            stalledProbe.waitingAtEachLook
+                .prefix(OfflineMapFileTransferStall.stalledChecks)
+                .allSatisfy { !$0 },
+            "a map file is not called stalled before three looks have seen no new byte"
+        )
+        let stalledHoldsDevicePrompt = OfflineMapOnboardingPolicy.mapWorkHoldsDevicePrompt(
+            isBusy: stalledManager.isBusy,
+            hasPendingMapJob: stalledManager.hasPendingMapJob,
+            hasCurrentJob: stalledManager.currentJob != nil,
+            hasDownloadedPack: stalledManager.downloadedPackURL != nil,
+            hasError: stalledManager.errorMessage != nil,
+            jobEndedForGood: stalledManager.hasTerminalMapJobFailure
+        )
+        assert(
+            stalledHoldsDevicePrompt,
+            "a stalled map file still holds the download offer"
+        )
+        assert(
+            !OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+                holdsDevicePrompt: stalledHoldsDevicePrompt,
+                isWaitingForMapServer: stalledManager.isWaitingForMapServer,
+                hasDownloadedPack: stalledManager.downloadedPackURL != nil
+            ),
+            "a stalled map file lets Switch Bicino map? through"
         )
         stalledManager.retryPendingMapJob()
         let stalledRetryCompleted = await waitForMapTaskCompletion(
@@ -2179,6 +2226,10 @@ extension NavigationProtocolTests {
             stalledManager.downloadProgress,
             1,
             "replacement progress reaches completion instead of retaining 49 percent"
+        )
+        assert(
+            !stalledManager.isWaitingForMapServer,
+            "a map file that has arrived no longer counts as waiting"
         )
         if let url = stalledManager.downloadedPackURL {
             stalledManager.deleteCachedPack(at: url)
@@ -4129,6 +4180,12 @@ extension NavigationProtocolTests {
                     options: .regularExpression
                 ) != nil,
             "device map installation is signed-stream-only and pins background TLS"
+        )
+        assert(
+            managerSource.components(separatedBy: " packDownload(").count == 2 &&
+                managerSource.contains("        return try await packDownload(\n") &&
+                managerSource.components(separatedBy: "try await watchedPackDownload(").count == 4,
+            "every map file is fetched through the watch that notices one that stops arriving"
         )
         let platformSourceURL = URL(fileURLWithPath:
             "ios-app/BikeComputer/BikeComputer/Models/OfflineMapPlatform.swift"
