@@ -73,6 +73,7 @@ nonisolated enum DeviceScreenActivationReplyText {
         case .elevation: return "Elevation"
         case .speed: return "Speed"
         case .powerCadence: return "Power & Cadence"
+        case .clock: return "the Clock"
         case .nearby: return "Nearby"
         }
     }

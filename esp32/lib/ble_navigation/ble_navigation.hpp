@@ -192,6 +192,9 @@ bool hasCurrentNavigationData();
 bool phoneRideTotalsFresh(uint32_t nowMs);
 int16_t getPhoneBatteryLevelPercent();
 bool isPhoneBatteryCharging();
+// Map setting 41 (local_time.hpp), or local_time::UNKNOWN before a phone has
+// supplied the UTC offset. Safe from any task.
+int32_t getLocalTimeSetting();
 
 enum class DestinationKind : uint8_t {
   Favorite = 1,

@@ -1124,6 +1124,8 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var navigationBatterySaving: Bool?
     @Published private(set) var supportsGroupRiders = false
     @Published private(set) var supportsFriendMarkerScale = false
+    /// The connected firmware draws the Clock screen, so it wants local time.
+    @Published private(set) var supportsClockScreen = false
     /// Route elevation profiles (ELV1) and the optional Elevation screen.
     @Published private(set) var supportsRouteElevation = false
     /// The two-line detour display: the saved route (RTK1) drawn under the
@@ -1713,6 +1715,10 @@ class BLEManager: NSObject, ObservableObject {
     private var hasSentAutomaticDisplayOffForConnection = false
     private var hasSentDisplayInactivityTimeoutsForConnection = false
     private var hasSentFriendMarkerScaleForConnection = false
+    /// Last local-time value (setting 41) delivered on this connection.
+    private var lastSentLocalTimeSetting: Int32?
+    /// Replaceable so host tests can move the phone between zones.
+    var localTimeSettingProvider: () -> Int32? = { DeviceLocalTime.settingValue() }
     private var isSendingNegotiatedMapProfiles = false
     private var lastSentPhoneBatteryPercent: Int32?
     private var lastSentPhoneBatteryCharging: Bool?
@@ -1847,7 +1853,26 @@ class BLEManager: NSObject, ObservableObject {
     // MARK: - Initialization
     override init() {
         super.init()
+        // Travel, a daylight-saving change or a new 12/24-hour style must
+        // reach a connected Clock screen without waiting for a reconnect.
+        for name in [
+            Notification.Name.NSSystemTimeZoneDidChange,
+            NSLocale.currentLocaleDidChangeNotification,
+        ] {
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(phoneLocalTimeDidChange(_:)),
+                name: name,
+                object: nil
+            )
+        }
 #if canImport(UIKit) && !HOST_TESTING
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(phoneLocalTimeDidChange(_:)),
+            name: UIApplication.significantTimeChangeNotification,
+            object: nil
+        )
         UIDevice.current.isBatteryMonitoringEnabled = true
         NotificationCenter.default.addObserver(
             self,
@@ -1901,7 +1926,16 @@ class BLEManager: NSObject, ObservableObject {
 #if DEBUG
         navigationQueueMetricsTimer?.invalidate()
 #endif
+        NotificationCenter.default.removeObserver(
+            self, name: .NSSystemTimeZoneDidChange, object: nil
+        )
+        NotificationCenter.default.removeObserver(
+            self, name: NSLocale.currentLocaleDidChangeNotification, object: nil
+        )
 #if canImport(UIKit) && !HOST_TESTING
+        NotificationCenter.default.removeObserver(
+            self, name: UIApplication.significantTimeChangeNotification, object: nil
+        )
         NotificationCenter.default.removeObserver(
             self,
             name: UIDevice.batteryLevelDidChangeNotification,
@@ -5711,6 +5745,12 @@ class BLEManager: NSObject, ObservableObject {
                 self.hasSentFriendMarkerScaleForConnection = false
                 self.log("Friend marker size was dropped before transmission")
             }
+        } else if id == DeviceLocalTime.settingID {
+            onDrop = { [weak self] in
+                guard let self else { return }
+                self.lastSentLocalTimeSetting = nil
+                self.log("Local time was dropped before transmission")
+            }
         } else {
             onDrop = nil
         }
@@ -6001,6 +6041,7 @@ class BLEManager: NSObject, ObservableObject {
         supportsTopographicContours = false
         supportsGroupRiders = false
         supportsFriendMarkerScale = false
+        supportsClockScreen = false
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
@@ -6234,6 +6275,7 @@ class BLEManager: NSObject, ObservableObject {
         sendAutomaticDisplayOffSettingAfterCapabilityNegotiation()
         sendDisplayInactivityTimeoutsAfterCapabilityNegotiation()
         sendFriendMarkerScaleAfterCapabilityNegotiation()
+        sendLocalTimeSettingIfNeeded()
         guard supportsDeviceSettings,
               hasReceivedDeviceCapabilities,
               !hasSentScreenSettingsForConnection else {
@@ -6250,6 +6292,30 @@ class BLEManager: NSObject, ObservableObject {
         if supportsBatteryStatusScreen {
             sendPhoneBatteryStatus(force: true)
         }
+    }
+
+    /// Sends the phone's UTC offset and 12/24-hour style (setting 41) to
+    /// firmware that draws the Clock screen: once per connection, and again
+    /// whenever the value changes (travel, daylight saving, clock style).
+    func sendLocalTimeSettingIfNeeded() {
+        guard supportsDeviceSettings,
+              hasReceivedDeviceCapabilities,
+              supportsClockScreen,
+              let value = localTimeSettingProvider(),
+              value != lastSentLocalTimeSetting else {
+            return
+        }
+        if sendSettingPacket(
+            id: DeviceLocalTime.settingID,
+            value: value,
+            label: "local time"
+        ) {
+            lastSentLocalTimeSetting = value
+        }
+    }
+
+    @objc private func phoneLocalTimeDidChange(_ notification: Notification) {
+        sendLocalTimeSettingIfNeeded()
     }
 
     /// The device keeps the size in NVS; re-sending once per connection applies
@@ -7689,6 +7755,7 @@ class BLEManager: NSObject, ObservableObject {
         supportsTopographicContours = false
         supportsGroupRiders = false
         supportsFriendMarkerScale = false
+        supportsClockScreen = false
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
@@ -7732,6 +7799,7 @@ class BLEManager: NSObject, ObservableObject {
         hasSentAutomaticDisplayOffForConnection = false
         hasSentDisplayInactivityTimeoutsForConnection = false
         hasSentFriendMarkerScaleForConnection = false
+        lastSentLocalTimeSetting = nil
         isSendingNegotiatedMapProfiles = false
         clearPendingPowerButtonHonkConfiguration()
     }
@@ -9538,11 +9606,13 @@ class BLEManager: NSObject, ObservableObject {
             supportsDisplayInactivityTimeouts &&
                 !hasSentDisplayInactivityTimeoutsForConnection ||
             supportsFriendMarkerScale &&
-                !hasSentFriendMarkerScaleForConnection) {
+                !hasSentFriendMarkerScaleForConnection ||
+            supportsClockScreen && lastSentLocalTimeSetting == nil) {
             DispatchQueue.main.async { [weak self] in
                 self?.sendAutomaticDisplayOffSettingAfterCapabilityNegotiation()
                 self?.sendDisplayInactivityTimeoutsAfterCapabilityNegotiation()
                 self?.sendFriendMarkerScaleAfterCapabilityNegotiation()
+                self?.sendLocalTimeSettingIfNeeded()
             }
         }
     }
@@ -11263,6 +11333,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsTopographicContours = false
         supportsGroupRiders = false
         supportsFriendMarkerScale = false
+        supportsClockScreen = false
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
@@ -11299,6 +11370,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         hasSentAutomaticDisplayOffForConnection = false
         hasSentDisplayInactivityTimeoutsForConnection = false
         hasSentFriendMarkerScaleForConnection = false
+        lastSentLocalTimeSetting = nil
         hasSentMapProfileForConnection = false
         hasSentMapNavigationProfileForConnection = false
         clearPendingPowerButtonHonkConfiguration()
@@ -11664,6 +11736,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsScreenActivation = advertisesScreenConfiguration &&
             extendedFeatureFlags &
                 RideBLEGeneratedProtocolV1.extendedScreenActivationV1Feature != 0
+        supportsClockScreen = advertisesScreenConfiguration &&
+            screenConfigurationCapabilities?.supports(.clock) == true
         if advertisesScreenConfiguration,
            let capabilities = screenConfigurationCapabilities,
            let peripheral = connectedPeripheral,

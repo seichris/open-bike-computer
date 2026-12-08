@@ -1139,6 +1139,8 @@ Current setting IDs:
 | `37` | Map + Navigation rotation | `0` North Up, `1` Course Up; defaults to Course Up and is persisted as `navRotation`. |
 | `38` | Display inactivity timeouts | Atomic `Int32LE` pair: low 16 bits are seconds before dimming and high 16 bits are seconds before panel off. Defaults are `15` and `45`. Firmware accepts dim `5...600`, off `10...3600`, and requires off to be at least five seconds later than dim. The pair is persisted as one NVS value. |
 | `39` | Friend marker size | Percent of the normal friend marker, clamped to `100...300`; defaults to `100` and is persisted as `friendScale`. One global value for every map screen (Map, Map + Navigation and terrain/topographic Map instances); portraits, initials, distances and grouped counts scale together around the rider. The iPhone offers `100`, `125`, `150`, `200`, `250` and `300`, uses the same value for its own map, and sends it only after extended capability bit `1`. |
+| `40` | Map + Navigation battery saving | See the CAP2 TLV type `6` description below: `0` keeps the rider arrow fixed over a moving map, `1` moves the arrow over a map held between redraws. |
+| `41` | Local time | The phone's local wall-clock rule for the Clock screen, as one `Int32LE`: bits 0-15 are the signed UTC offset in minutes (`-720...840`, daylight saving included) and bit 16 selects a 12-hour face; any other bit set, or an offset outside the range, is rejected. Persisted as `localTime` so the face is right before the phone reconnects; the RTC and system clock stay UTC. iOS sends it after capability negotiation to firmware that advertises screen type `10`, and again when the phone's time zone, daylight-saving offset or 12/24-hour style changes. Firmware without the Clock screen ignores it and stores nothing. A device that stays disconnected across a daylight-saving change is one hour off until the next connection. |
 
 iOS resends a state setting whose acknowledged write fails at the ATT layer:
 at most three attempts in total, one second apart, with the same value and
@@ -1229,7 +1231,7 @@ MaximumDocumentBytes: UInt16LE (=4096)
 
 Screen types are `0=Map`, `1=Navigation`, `2=Ride Stats`, `3=Map +
 Navigation`, `4=Battery Status`, optional `5=World Radio`, `6=Elevation`,
-`7=Nearby`, `8=Speed`, and `9=Power & Cadence`. Development firmware advertises the two
+`7=Nearby`, `8=Speed`, `9=Power & Cadence`, and `10=Clock`. Development firmware advertises the two
 gauge screens as opt-in instances with version-only payloads. Production
 firmware excludes both pending per-board display and sensor qualification. Legacy settings 13 and 14
 cannot select them. Speed displays the current and average speed in km/h. Power &
@@ -1238,6 +1240,18 @@ cadence readings received by the device while running (one per workout second
 with data, including zero). Gauge ranges are 50 km/h, 600 W, and 140 rpm.
 Above those ranges the ring stays full while the number continues to update.
 Missing live metrics show a dash and an empty ring.
+
+Clock (`10`) is an opt-in configurable instance with a version-only payload,
+advertised by the same development profiles as the gauges; production firmware
+excludes it until each panel is checked, and legacy settings 13 and 14 cannot
+select it. The face shows the local time, the weekday and date, and today's
+sunrise and sunset. Local time is the UTC system clock plus the offset from map
+setting `41`; until a phone has sent one the face shows UTC and labels it. An
+RTC that was never set shows `--:--` and "Waiting for time". Sunrise and sunset
+are computed on the device (NOAA solar equations, within about a minute) for
+the local date at the last position received from the phone or the receiver
+since boot. They show `--:--` before any position or UTC offset is known and
+during polar day and night. The position is not stored across a restart.
 
 Nearby is advertised in `SupportedScreenTypes` only by the
 POI-enabled development firmware; production keeps it hidden pending hardware

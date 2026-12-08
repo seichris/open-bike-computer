@@ -278,6 +278,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         case .elevation: return "mountain.2"
         case .speed: return "speedometer"
         case .powerCadence: return "bolt.circle"
+        case .clock: return "clock"
         case .nearby: return "mappin.and.ellipse"
         }
     }

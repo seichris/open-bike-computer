@@ -17,4 +17,5 @@ enum tileName {
   NEARBY = 9,
   SPEED = 10,
   POWER_CADENCE = 11,
+  CLOCK = 12,
 };
