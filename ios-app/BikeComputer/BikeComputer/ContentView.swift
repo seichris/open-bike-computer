@@ -547,7 +547,7 @@ struct ContentView: View {
             for route in routeLibrary.offlineNavigationRoutes {
                 guard !Task.isCancelled else { return }
                 if let request = routeLibrary.photoGeometryRequest(for: route) {
-                    await SavedRoutePhotos.store.load(request, kind: kind)
+                    await SavedRoutePhotos.store.prepareThumbnail(request, kind: kind)
                 }
             }
         }

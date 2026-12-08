@@ -217,13 +217,31 @@ extension OfflineRouteSaveTests {
         let original = SavedRoutePhotoCache(diskCache: disk) { _, _ in
             SavedRoutePhoto(image: image, scale: 3)
         }
+        let requests = [request] + (1..<NavigationRouteFileStoreLimitsV1.phone.maximumArchiveCount).map { _ in
+            SavedRoutePhotoGeometryRequest(
+                identity: WatchRouteIdentityV1(routeID: UUID(), revision: 1, contentHash: request.identity.contentHash),
+                rootDirectory: directory, now: request.now
+            )
+        }
         var finished = false
         let test = Task { @MainActor in
-            await original.load(request, kind: .grid)
+            for request in requests {
+                await original.prepareThumbnail(request, kind: .grid)
+            }
+            check(requests.allSatisfy { original.phase($0.identity, .grid) == nil },
+                  "Preparing a full route library retains no decoded thumbnails")
+            check((try? FileManager.default.contentsOfDirectory(atPath: directory.path).count) == requests.count,
+                  "Every prepared thumbnail is saved to disk")
+
             let reopenedDisk = SavedRoutePhotoDiskCache(directory: directory)
             let reopened = SavedRoutePhotoCache(diskCache: reopenedDisk) { _, _ in
                 throw SavedRoutePhotoProbeError()
             }
+            for request in requests {
+                await reopened.prepareThumbnail(request, kind: .grid)
+            }
+            check(reopened.renderCount == 0 && requests.allSatisfy { reopened.phase($0.identity, .grid) == nil },
+                  "Relaunch preparation schedules no render or decode jobs for existing files")
             await reopened.load(request, kind: .grid)
             check(reopened.photo(request.identity, .grid)?.scale == 3,
                   "A new cache reads the saved thumbnail at its actual scale without rendering again")

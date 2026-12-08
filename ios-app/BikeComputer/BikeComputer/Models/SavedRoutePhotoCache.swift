@@ -217,6 +217,19 @@ actor SavedRoutePhotoDiskCache {
     }
 
     func photo(for key: SavedRoutePhotoKey, deleteAfter: Date?) -> SavedRoutePhoto? {
+        guard let source = imageSource(for: key, deleteAfter: deleteAfter),
+              let image = CGImageSourceCreateImageAtIndex(
+                source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+              ) else { return nil }
+        // MapKit can use the device scale even when the requested scale differs.
+        return SavedRoutePhoto(image: image, scale: CGFloat(image.width) / key.kind.size.width)
+    }
+
+    func containsPhoto(for key: SavedRoutePhotoKey, deleteAfter: Date?) -> Bool {
+        imageSource(for: key, deleteAfter: deleteAfter) != nil
+    }
+
+    private func imageSource(for key: SavedRoutePhotoKey, deleteAfter: Date?) -> CGImageSource? {
         guard canUse(key, deleteAfter: deleteAfter),
               let url = imageURL(for: key),
               let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
@@ -225,12 +238,9 @@ actor SavedRoutePhotoDiskCache {
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...1_024).contains(width),
-              let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...1_024).contains(height),
-              let image = CGImageSourceCreateImageAtIndex(
-                source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-              ) else { return nil }
-        // MapKit can use the device scale even when the requested scale differs.
-        return SavedRoutePhoto(image: image, scale: CGFloat(width) / key.kind.size.width)
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...1_024).contains(height)
+        else { return nil }
+        return source
     }
 
     func save(_ photo: SavedRoutePhoto, for key: SavedRoutePhotoKey, deleteAfter: Date?) {
@@ -297,10 +307,15 @@ final class SavedRoutePhotoCache {
         SavedRoutePhotoKind
     ) async throws -> SavedRoutePhoto
 
+    private struct Waiter {
+        let continuation: CheckedContinuation<Void, Never>
+        let keepInMemory: Bool
+    }
+
     private struct Job {
         let generation = UUID()
         let request: SavedRoutePhotoGeometryRequest
-        var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var waiters: [UUID: Waiter] = [:]
         var task: Task<Void, Never>?
     }
 
@@ -345,8 +360,25 @@ final class SavedRoutePhotoCache {
         return nil
     }
 
+    /// Persist missing thumbnails at launch. Existing files need only a
+    /// metadata check, and decoded images stay in memory only for UI callers.
+    func prepareThumbnail(_ request: SavedRoutePhotoGeometryRequest, kind: SavedRoutePhotoKind) async {
+        guard kind.thumbnailSuffix != nil, let diskCache else { return }
+        let key = SavedRoutePhotoKey(identity: request.identity, kind: kind)
+        guard !Task.isCancelled,
+              !(await diskCache.containsPhoto(for: key, deleteAfter: request.deleteAfter)),
+              retainedIdentities?.contains(request.identity) ?? true else { return }
+        await load(request, kind: kind, keepInMemory: false)
+    }
+
     /// Returns when the photo is ready, unavailable, or the caller leaves.
     func load(_ request: SavedRoutePhotoGeometryRequest, kind: SavedRoutePhotoKind) async {
+        await load(request, kind: kind, keepInMemory: true)
+    }
+
+    private func load(
+        _ request: SavedRoutePhotoGeometryRequest, kind: SavedRoutePhotoKind, keepInMemory: Bool
+    ) async {
         let key = SavedRoutePhotoKey(identity: request.identity, kind: kind)
         switch phases[key] {
         case .ready?:
@@ -376,7 +408,7 @@ final class SavedRoutePhotoCache {
                         queue.append(key)
                     }
                 }
-                jobs[key]?.waiters[waiter] = continuation
+                jobs[key]?.waiters[waiter] = Waiter(continuation: continuation, keepInMemory: keepInMemory)
                 startNext()
             }
         } onCancel: {
@@ -452,10 +484,12 @@ final class SavedRoutePhotoCache {
         guard let job = jobs[key], job.generation == generation else { return }
         jobs[key] = nil
         switch result {
-        case .success(let photo):
+        case .success(let photo) where job.waiters.values.contains(where: \.keepInMemory):
             phases[key] = .ready(photo)
             markRecent(key)
             evict(key.kind)
+        case .success:
+            phases[key] = nil
         case .failure:
             // Thumbnails retry on a later appearance. Keep a short cooldown
             // so repeatedly scrolling past the same row cannot flood MapKit.
@@ -463,13 +497,13 @@ final class SavedRoutePhotoCache {
             phases[key] = .unavailable(retryAt: retryAt)
         }
         for waiter in job.waiters.values {
-            waiter.resume()
+            waiter.continuation.resume()
         }
     }
 
     private func cancelWaiter(_ waiter: UUID, for key: SavedRoutePhotoKey) {
-        guard let continuation = jobs[key]?.waiters.removeValue(forKey: waiter) else { return }
-        continuation.resume()
+        guard let waiter = jobs[key]?.waiters.removeValue(forKey: waiter) else { return }
+        waiter.continuation.resume()
         if jobs[key]?.waiters.isEmpty == true {
             discardJob(for: key)
         }
@@ -481,7 +515,7 @@ final class SavedRoutePhotoCache {
         guard let job = jobs.removeValue(forKey: key) else { return }
         job.task?.cancel()
         for waiter in job.waiters.values {
-            waiter.resume()
+            waiter.continuation.resume()
         }
     }
 
