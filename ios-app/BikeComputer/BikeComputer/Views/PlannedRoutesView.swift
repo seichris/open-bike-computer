@@ -1,11 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import CoreLocation
+import MapKit
 
 struct SavedRoutesSettingsSection: View {
     @ObservedObject var routeLibrary: PhoneRouteLibrary
     @ObservedObject var stravaCoordinator: StravaIntegrationCoordinator
     @ObservedObject var destinationStore: SavedDestinationStore
+    var layout: SettingsCollectionLayout = .list
     @Environment(\.savedRouteMapAction) private var mapAction
     /// Plans a route to a favorite on the main map (the single-destination flow).
     let onSaveOnlineRoute: (SavedDestination?) -> Void
@@ -14,6 +16,8 @@ struct SavedRoutesSettingsSection: View {
     let onImportFromKomoot: () -> Void
     let onImportFromStrava: () -> Void
     let onConfirmGPX: (OfflineRouteSaveDraft) -> Void
+    /// The stable parent presents the larger map photo, as it does imports.
+    let onShowRoutePhoto: (SavedRoutePhotoPresentation) -> Void
     let importFeedback: String?
     @FocusState private var focusedRouteID: UUID?
     @State private var renameInteraction = SavedRouteRenameInteraction()
@@ -23,11 +27,25 @@ struct SavedRoutesSettingsSection: View {
     @Environment(\.komootService) private var komootService
     @State private var isImportingGPX = false
 
+    private enum GridItem: Identifiable {
+        case route(PlannedRouteSummaryV1)
+        case expiredStrava(StravaRouteReloadBookmarkV1)
+
+        var id: UUID {
+            switch self {
+            case let .route(route): route.id
+            case let .expiredStrava(bookmark): bookmark.routeID
+            }
+        }
+    }
+
     var body: some View {
+        let routes = routeLibrary.routes
+        let expiredBookmarks = routeLibrary.expiredStravaBookmarks
         Section {
-            if routeLibrary.routes.isEmpty &&
+            if routes.isEmpty &&
                 destinationStore.favoriteDestinations.isEmpty &&
-                routeLibrary.expiredStravaBookmarks.isEmpty {
+                expiredBookmarks.isEmpty {
                 Label(
                     "No Saved Routes",
                     systemImage:
@@ -35,14 +53,29 @@ struct SavedRoutesSettingsSection: View {
                 )
                 .foregroundStyle(.secondary)
             } else {
-                ForEach(routeLibrary.routes) { route in
-                    routeRow(route)
-                }
-                ForEach(unlinkedFavorites) { favorite in
-                    unlinkedFavoriteRow(favorite)
-                }
-                ForEach(routeLibrary.expiredStravaBookmarks) { bookmark in
-                    expiredStravaRow(bookmark)
+                if layout == .grid {
+                    let entries = routes.map(GridItem.route) + expiredBookmarks.map(GridItem.expiredStrava)
+                    SettingsCollectionGrid(entries) { entry in
+                        SettingsCollectionTile {
+                            switch entry {
+                            case let .route(route): routeRow(route)
+                            case let .expiredStrava(bookmark): expiredStravaRow(bookmark)
+                            }
+                        }
+                    }
+                    ForEach(unlinkedFavorites) { favorite in
+                        unlinkedFavoriteRow(favorite)
+                    }
+                } else {
+                    ForEach(routes) { route in
+                        routeRow(route)
+                    }
+                    ForEach(unlinkedFavorites) { favorite in
+                        unlinkedFavoriteRow(favorite)
+                    }
+                    ForEach(expiredBookmarks) { bookmark in
+                        expiredStravaRow(bookmark)
+                    }
                 }
             }
 
@@ -71,7 +104,7 @@ struct SavedRoutesSettingsSection: View {
                     focusedRouteID = nil
                     onImportFromKomoot()
                 } label: {
-                    Label("Import from Komoot", systemImage: "link")
+                    routeImportLabel("Import from Komoot", logo: "KomootImportLogo")
                 }
             }
 
@@ -82,10 +115,7 @@ struct SavedRoutesSettingsSection: View {
                     stravaCoordinator.clearError()
                     onImportFromStrava()
                 } label: {
-                    Label(
-                        "Import from Strava",
-                        systemImage: "point.topleft.down.to.point.bottomright.curvepath"
-                    )
+                    routeImportLabel("Import from Strava", logo: "StravaImportLogo")
                 }
             }
 
@@ -116,7 +146,13 @@ struct SavedRoutesSettingsSection: View {
         } message: {
             Text(errorMessage ?? "Unknown error")
         }
-        .onAppear { routeLibrary.reload() }
+        .onAppear {
+            routeLibrary.reload()
+            retainPhotos(for: routeLibrary.routes)
+        }
+        .onChange(of: routeLibrary.routes) { routes in
+            retainPhotos(for: routes)
+        }
         .onChange(of: focusedRouteID) { newValue in
             scheduleRenameCommitIfNeeded(focusedRouteID: newValue)
         }
@@ -129,6 +165,18 @@ struct SavedRoutesSettingsSection: View {
             allowsMultipleSelection: false
         ) { result in
             importGPX(result)
+        }
+    }
+
+    private func routeImportLabel(_ title: LocalizedStringKey, logo: String) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(logo)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 20, height: 20)
+                .accessibilityHidden(true)
         }
     }
 
@@ -176,73 +224,36 @@ struct SavedRoutesSettingsSection: View {
         let status = routeLibrary.watchSyncState[identity] ?? .localOnly
         let displayName = routeLibrary.displayName(for: route)
 
+        let summary = VStack(alignment: .leading, spacing: 2) {
+            routeName(route, displayName: displayName)
+            Text(MKDistanceFormatter().string(fromDistance: route.distanceMeters))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("savedRouteDistance-\(route.id.uuidString)")
+        }
+        .layoutPriority(1)
+        let photo = photoButton(route: route, displayName: displayName)
+
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                favoriteButton(for: route, displayName: displayName)
-                routeName(route, displayName: displayName)
-
-                Spacer()
-                    .contentShape(Rectangle())
-                    .onTapGesture { focusedRouteID = nil }
-
-                mapPreviewButton(
-                    route: route,
-                    displayName: displayName
-                )
-
-                if route.providerID != RouteProviderPolicyV1.mapKit.providerID {
-                    watchStatusControl(
-                        status,
-                        route: route,
-                        displayName: displayName
-                    )
+            if layout == .grid {
+                photo
+                summary
+                HStack(spacing: 3) {
+                    favoriteButton(for: route, displayName: displayName)
+                    Spacer(minLength: 0)
+                    routeActions(route, displayName: displayName, status: status)
                 }
+            } else {
+                HStack(spacing: 12) {
+                    favoriteButton(for: route, displayName: displayName)
+                    photo
+                    summary
 
-                if route.providerID ==
-                    RouteProviderPolicyV1.strava.providerID {
-                    stravaReloadButton(
-                        routeID: route.id,
-                        displayName: displayName
-                    ) {
-                        stravaCoordinator.reload(route)
-                    }
-                }
+                    Spacer()
+                        .contentShape(Rectangle())
+                        .onTapGesture { focusedRouteID = nil }
 
-                Button(role: .destructive) {
-                    finishRenaming()
-                    focusedRouteID = nil
-                    routePendingDeletion = route.id
-                } label: {
-                    Image(systemName: "trash")
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.borderless)
-                .disabled(isBusy(status))
-                .accessibilityLabel("Delete \(displayName)")
-                // The question closes when the route gets busy under it.
-                .onChange(of: status) { status in
-                    if isBusy(status), routePendingDeletion == route.id {
-                        routePendingDeletion = nil
-                    }
-                }
-                // On the button, so the question opens beside the route
-                // it is about.
-                .confirmationDialog(
-                    "Delete “\(displayName)”?",
-                    isPresented: Binding(
-                        get: { routePendingDeletion == route.id },
-                        set: { isPresented in
-                            if !isPresented, routePendingDeletion == route.id {
-                                routePendingDeletion = nil
-                            }
-                        }
-                    ),
-                    titleVisibility: .visible
-                ) {
-                    Button("Delete Route", role: .destructive) { delete(route) }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This can’t be undone.")
+                    routeActions(route, displayName: displayName, status: status)
                 }
             }
 
@@ -260,6 +271,68 @@ struct SavedRoutesSettingsSection: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func routeActions(
+        _ route: PlannedRouteSummaryV1,
+        displayName: String,
+        status: PhoneRouteWatchSyncStateV1
+    ) -> some View {
+        if route.providerID != RouteProviderPolicyV1.mapKit.providerID {
+            watchStatusControl(
+                status,
+                route: route,
+                displayName: displayName
+            )
+        }
+
+        if route.providerID ==
+            RouteProviderPolicyV1.strava.providerID {
+            stravaReloadButton(
+                routeID: route.id,
+                displayName: displayName
+            ) {
+                stravaCoordinator.reload(route)
+            }
+        }
+
+        Button(role: .destructive) {
+            finishRenaming()
+            focusedRouteID = nil
+            routePendingDeletion = route.id
+        } label: {
+            Image(systemName: "trash")
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.borderless)
+        .disabled(isBusy(status))
+        .accessibilityLabel("Delete \(displayName)")
+        // The question closes when the route gets busy under it.
+        .onChange(of: status) { status in
+            if isBusy(status), routePendingDeletion == route.id {
+                routePendingDeletion = nil
+            }
+        }
+        // On the button, so the question opens beside the route
+        // it is about.
+        .confirmationDialog(
+            "Delete “\(displayName)”?",
+            isPresented: Binding(
+                get: { routePendingDeletion == route.id },
+                set: { isPresented in
+                    if !isPresented, routePendingDeletion == route.id {
+                        routePendingDeletion = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Route", role: .destructive) { delete(route) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This can’t be undone.")
+        }
     }
 
     private var unlinkedFavorites: [SavedDestination] {
@@ -331,35 +404,40 @@ struct SavedRoutesSettingsSection: View {
         )
     }
 
-    private func mapPreviewButton(
+    /// The map photo of this exact revision. It is a local read, independent
+    /// of navigation and Watch transfer; its sheet keeps Show on Map.
+    private func photoButton(
         route: PlannedRouteSummaryV1,
         displayName: String
     ) -> some View {
-        // This is a local read, independent of Watch transfer state.
-        Button {
+        let identity = WatchRouteIdentityV1(
+            routeID: route.id,
+            revision: route.revision,
+            contentHash: route.contentHash
+        )
+        let request = routeLibrary.photoGeometryRequest(for: route)
+        let kind: SavedRoutePhotoKind = layout == .grid ? .grid : .thumbnail
+        return Button {
             finishRenaming()
             focusedRouteID = nil
-            guard let mapAction else { return }
-            do {
-                try mapAction.perform {
-                    try routeLibrary.mapSelection(for: route)
-                }
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+            onShowRoutePhoto(SavedRoutePhotoPresentation(route: route, displayName: displayName))
         } label: {
-            Image(systemName: "map")
-                .frame(width: 32, height: 32)
+            SavedRouteThumbnail(
+                store: SavedRoutePhotos.store, identity: identity, kind: kind, request: request
+            )
+            .id(SavedRoutePhotoKey(identity: identity, kind: kind))
         }
         .buttonStyle(.borderless)
-        .disabled(mapAction == nil || mapAction?.isNavigationActive == true || !routeLibrary.isAvailableOffline(route))
-        .accessibilityLabel("Show \(displayName) on map")
-        .accessibilityHint(
-            mapAction?.isNavigationActive == true
-                ? "Available after navigation stops"
-                : "Previews the saved route without starting navigation"
-        )
-        .accessibilityIdentifier("showSavedRouteOnMap-\(route.id.uuidString)")
+        .disabled(request == nil)
+        .accessibilityLabel("Show preview for \(displayName)")
+        .accessibilityHint("Opens a larger map image of the route")
+        .accessibilityIdentifier("savedRoutePhoto-\(route.id.uuidString)")
+    }
+
+    private func retainPhotos(for routes: [PlannedRouteSummaryV1]) {
+        SavedRoutePhotos.store.retain(only: Set(routes.map {
+            WatchRouteIdentityV1(routeID: $0.id, revision: $0.revision, contentHash: $0.contentHash)
+        }))
     }
 
     private func expiredStravaRow(
@@ -367,38 +445,38 @@ struct SavedRoutesSettingsSection: View {
     ) -> some View {
         let displayName = bookmark.localAlias ?? "Strava route"
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
+            if layout == .grid {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemFill))
+                    .aspectRatio(SavedRoutePhotoRenderer.detailAspectRatio, contentMode: .fit)
+                    .overlay {
+                        Image("StravaImportLogo")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 32, height: 32)
+                    }
+                    .accessibilityHidden(true)
                 Text(displayName)
                     .font(.headline)
                     .lineLimit(2)
-
-                Spacer()
-
-                Image(systemName: "clock.badge.exclamationmark")
+                Label("Expired", systemImage: "clock.badge.exclamationmark")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
-                    .accessibilityLabel("Expired")
-
-                stravaReloadButton(
-                    routeID: bookmark.routeID,
-                    displayName: displayName
-                ) {
-                    stravaCoordinator.reload(bookmark)
+                HStack(spacing: 3) {
+                    expiredStravaActions(bookmark, displayName: displayName)
                 }
-
-                Button(role: .destructive) {
-                    do {
-                        try routeLibrary.deleteExpiredStravaBookmark(bookmark)
-                    } catch {
-                        errorMessage =
-                            "The expired route reference could not be deleted safely."
-                    }
-                } label: {
-                    Image(systemName: "trash")
+            } else {
+                HStack(spacing: 12) {
+                    Text(displayName)
+                        .font(.headline)
+                        .lineLimit(2)
+                    Spacer()
+                    Image(systemName: "clock.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
+                        .accessibilityLabel("Expired")
+                    expiredStravaActions(bookmark, displayName: displayName)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Delete \(displayName)")
             }
 
             HStack(spacing: 10) {
@@ -410,6 +488,28 @@ struct SavedRoutesSettingsSection: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func expiredStravaActions(
+        _ bookmark: StravaRouteReloadBookmarkV1,
+        displayName: String
+    ) -> some View {
+        stravaReloadButton(routeID: bookmark.routeID, displayName: displayName) {
+            stravaCoordinator.reload(bookmark)
+        }
+        Button(role: .destructive) {
+            do {
+                try routeLibrary.deleteExpiredStravaBookmark(bookmark)
+            } catch {
+                errorMessage = "The expired route reference could not be deleted safely."
+            }
+        } label: {
+            Image(systemName: "trash")
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Delete \(displayName)")
     }
 
     @ViewBuilder

@@ -698,7 +698,9 @@ enabled, active, task, two generations, leases (epoch, deadline), remembered, pe
 → Enabled{PollingFast 3 s | PollingIdle 60 s | NotPolling} × per-friend Off / Busy /
 Sharing / Remembered. Two cancellation tokens for one loop.
 
-**G-5 World Radio playback bridge (phone half of RA-16)** — `BikeComputer/Services/WorldRadioService.swift:441-449`
+**G-5 World Radio playback bridge (phone half of RA-16)** — *Retired: the iPhone app no
+longer offers World Radio and `WorldRadioService.swift` was deleted; the entry is kept for
+history.* Formerly `BikeComputer/Services/WorldRadioService.swift:441-449`:
 request task, candidates, index, failed stations, request ID, search generation,
 `pausedByUser`, `hasPlayerItem`, status; player session (generation, intent). Idle /
 Searching [+PausedWhileSearching] / HasCandidatesStopped / Connecting / Buffering / Playing /

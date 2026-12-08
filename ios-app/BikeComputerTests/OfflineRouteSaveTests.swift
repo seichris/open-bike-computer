@@ -254,6 +254,7 @@ struct OfflineRouteSaveTests {
         try stravaRetention()
         try boundedArchiveReads()
         try savedRouteFavoriteCoordinates()
+        try savedRoutePhotos()
         try automaticWatchTransfer()
         try watchTransferExpiryRecovery()
         try pendingDeletionAdmission()

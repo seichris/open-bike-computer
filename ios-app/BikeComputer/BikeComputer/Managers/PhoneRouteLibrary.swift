@@ -823,6 +823,26 @@ final class PhoneRouteLibrary: ObservableObject {
         }
     }
 
+    /// The published, journal-checked library is the admission snapshot for
+    /// preview rows. The renderer reopens only this exact archive off the
+    /// main actor. Navigation still performs its own live deletion check.
+    func photoGeometryRequest(
+        for summary: PlannedRouteSummaryV1
+    ) -> SavedRoutePhotoGeometryRequest? {
+        let timestamp = now()
+        let selected = identity(for: summary)
+        guard summary.deleteAfter.map({ timestamp < $0 }) ?? true,
+              offlineNavigationRoutes.contains(where: { identity(for: $0) == selected }),
+              !pendingDeletionKeys.contains(Self.receiptKey(selected)),
+              !localDeletionTombstones.contains(selected),
+              !providerDeletionTombstones.contains(selected) else { return nil }
+        return SavedRoutePhotoGeometryRequest(
+            identity: selected,
+            rootDirectory: store.rootDirectory,
+            now: timestamp
+        )
+    }
+
     @discardableResult
     func rename(
         _ summary: PlannedRouteSummaryV1,

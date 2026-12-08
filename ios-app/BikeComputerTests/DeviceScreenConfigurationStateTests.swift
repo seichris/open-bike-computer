@@ -8,14 +8,17 @@ private final class ScreenStateFixture {
     var frames: [Data] = []
     var generation: UInt64 = 1
 
-    init(autosaveDelayNanoseconds: UInt64 = 60_000_000_000) {
+    init(
+        autosaveDelayNanoseconds: UInt64 = 60_000_000_000,
+        document: DeviceScreenConfigurationDocument = .legacyDefault
+    ) {
         defaults = UserDefaults(suiteName: suite)!
         controller = DeviceScreenConfigurationController(
             defaults: defaults,
             autosaveDelayNanoseconds: autosaveDelayNanoseconds
         )
         connect()
-        snapshot(.legacyDefault, revision: 1)
+        snapshot(document, revision: 1)
     }
 
     func close() {
@@ -68,6 +71,39 @@ private final class ScreenStateFixture {
         let document = Data(frames.flatMap { $0.dropFirst(14) })
         return try! DeviceScreenConfigurationCodec.decode(document)
     }
+}
+
+@MainActor
+func testScreenOrderSetsStartupScreen() {
+    var legacy = DeviceScreenConfigurationDocument.legacyDefault
+    legacy.defaultInstanceID = 1
+    let fixture = ScreenStateFixture(document: legacy)
+    defer { fixture.close() }
+    let controller = fixture.controller
+    precondition(controller.draft?.instances.map(\.id) == [1, 2, 5, 4, 3])
+    precondition(controller.draft?.defaultInstanceID == 1)
+
+    controller.move(fromOffsets: IndexSet(integer: 4), toOffset: 0)
+    precondition(controller.draft?.instances.map(\.id) == [3, 1, 2, 5, 4])
+    precondition(controller.draft?.defaultInstanceID == 3)
+
+    controller.setEnabled(false, instanceID: 3)
+    precondition(controller.draft?.defaultInstanceID == 1)
+    controller.move(instanceID: 5, toPositionOf: 3, deviceID: "other bike")
+    precondition(controller.draft?.instances.first?.id == 3)
+    controller.move(instanceID: 5, toPositionOf: 3, deviceID: "bike")
+    precondition(controller.draft?.instances.map(\.id) == [5, 3, 1, 2, 4])
+    precondition(controller.draft?.defaultInstanceID == 5)
+    controller.move(instanceID: 5, toPositionOf: 2, deviceID: "bike")
+    precondition(controller.draft?.instances.map(\.id) == [3, 1, 2, 5, 4])
+    precondition(controller.draft?.defaultInstanceID == 1)
+    controller.setEnabled(true, instanceID: 3)
+    precondition(controller.draft?.defaultInstanceID == 3)
+
+    controller.save()
+    let uploaded = fixture.uploadedDocument()
+    precondition(uploaded.instances == controller.draft?.instances)
+    precondition(uploaded.defaultInstanceID == 3)
 }
 
 @MainActor
