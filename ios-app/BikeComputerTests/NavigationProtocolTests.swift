@@ -10855,9 +10855,12 @@ struct NavigationProtocolTests {
         )
         // In Saved Maps the dialog for a recorded download offered "Retry
         // Existing Map", which does nothing once the download has ended.
-        func newSelectionStep(pending: Bool, endedForGood: Bool) -> OfflineMapNewSelectionPolicy.Step {
+        func newSelectionStep(
+            pending: Bool, endedForGood: Bool, busy: Bool = false, pack: Bool = false
+        ) -> OfflineMapNewSelectionPolicy.Step {
             OfflineMapNewSelectionPolicy.step(
-                hasPendingMapJob: pending, jobEndedForGood: endedForGood
+                hasPendingMapJob: pending, jobEndedForGood: endedForGood,
+                isBusy: busy, hasDownloadedPack: pack
             )
         }
         assert(
@@ -10865,7 +10868,9 @@ struct NavigationProtocolTests {
             "with no recorded download a new map goes straight to the area selection"
         )
         assert(
-            newSelectionStep(pending: true, endedForGood: false) == .askRetryOrDiscard,
+            newSelectionStep(pending: true, endedForGood: false) == .askRetryOrDiscard &&
+                newSelectionStep(pending: true, endedForGood: false, busy: true) == .askRetryOrDiscard &&
+                newSelectionStep(pending: true, endedForGood: false, pack: true) == .askRetryOrDiscard,
             "a recorded download that can still be retried asks before a new map replaces it"
         )
         assert(
@@ -10873,7 +10878,13 @@ struct NavigationProtocolTests {
             "a download that has ended for good is replaced without asking to retry it"
         )
         assert(
-            newSelectionStep(pending: false, endedForGood: true) == .select,
+            newSelectionStep(pending: true, endedForGood: true, busy: true) == .askRetryOrDiscard &&
+                newSelectionStep(pending: true, endedForGood: true, pack: true) == .askRetryOrDiscard,
+            "an ended download still asks while the app is checking it or holds a map of it to install"
+        )
+        assert(
+            newSelectionStep(pending: false, endedForGood: true) == .select &&
+                newSelectionStep(pending: false, endedForGood: true, busy: true, pack: true) == .select,
             "without a recorded download there is nothing to replace"
         )
         // A Bicino connects while a saved route's card is up, and the rider

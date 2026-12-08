@@ -3376,7 +3376,8 @@ extension NavigationProtocolTests {
                 !savedMapsSectionSource.contains("isShowingPendingMapChoice = true\n                    }") &&
                 normalizedSource.contains(
                     "switch OfflineMapNewSelectionPolicy.step(\nhasPendingMapJob: manager.hasPendingMapJob,\n" +
-                        "jobEndedForGood: manager.hasTerminalMapJobFailure\n) {"
+                        "jobEndedForGood: manager.hasTerminalMapJobFailure,\nisBusy: manager.isBusy,\n" +
+                        "hasDownloadedPack: manager.downloadedPackURL != nil\n) {"
                 ) &&
                 normalizedSource.contains(
                     "case .askRetryOrDiscard:\nisShowingPendingMapChoice = true\n" +

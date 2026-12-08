@@ -1143,18 +1143,27 @@ nonisolated enum OfflineMapNewSelectionPolicy {
     enum Step: Equatable {
         /// Nothing is recorded: open the area selection.
         case select
-        /// The recorded download can still be retried or is running: ask
-        /// whether to retry it or discard it.
+        /// Something can still come of the recorded download: ask before a
+        /// new area replaces it.
         case askRetryOrDiscard
         /// The recorded download has ended for good (failed, expired or
-        /// cancelled). It cannot be retried, so there is nothing to ask: the
-        /// new area replaces it.
+        /// cancelled) and nothing is left of it. It cannot be retried, so
+        /// there is nothing to ask: the new area replaces it.
         case replaceEnded
     }
 
-    static func step(hasPendingMapJob: Bool, jobEndedForGood: Bool) -> Step {
+    /// Draws the same line as `mapWorkHoldsDevicePrompt`: an ended download
+    /// is only done with when the app is not working on it and holds no map
+    /// of it that is still to be installed.
+    static func step(
+        hasPendingMapJob: Bool,
+        jobEndedForGood: Bool,
+        isBusy: Bool,
+        hasDownloadedPack: Bool
+    ) -> Step {
         guard hasPendingMapJob else { return .select }
-        return jobEndedForGood ? .replaceEnded : .askRetryOrDiscard
+        if jobEndedForGood, !isBusy, !hasDownloadedPack { return .replaceEnded }
+        return .askRetryOrDiscard
     }
 }
 

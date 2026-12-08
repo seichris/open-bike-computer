@@ -1353,7 +1353,9 @@ private struct SavedMapsSettingsSection: View {
     private func requestNewMapSelection() {
         switch OfflineMapNewSelectionPolicy.step(
             hasPendingMapJob: manager.hasPendingMapJob,
-            jobEndedForGood: manager.hasTerminalMapJobFailure
+            jobEndedForGood: manager.hasTerminalMapJobFailure,
+            isBusy: manager.isBusy,
+            hasDownloadedPack: manager.downloadedPackURL != nil
         ) {
         case .select:
             beginNewMapSelection(discardPendingMap: false)
