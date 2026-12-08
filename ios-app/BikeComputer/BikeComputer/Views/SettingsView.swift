@@ -1302,6 +1302,14 @@ private struct SavedMapsSettingsSection: View {
                         "its local pending state before choosing another area."
             )
         }
+        .onChange(of: [manager.hasPendingMapJob, manager.hasTerminalMapJobFailure]) { _ in
+            // The question was asked about the download as it was. An open
+            // dialog can keep the buttons it opened with, so when the
+            // download ends, comes back or goes away under it, close it
+            // rather than leave a retry button that does nothing. The next
+            // tap asks about the download as it is now.
+            isShowingPendingMapChoice = false
+        }
         .onChange(of: focusedPackFilename) { newValue in
             scheduleRenameCommitIfNeeded(focusedFilename: newValue)
         }
