@@ -3881,6 +3881,17 @@ extension NavigationProtocolTests {
             "the prompts about the Bicino's map wait while the rider is busy with a route on the main map"
         )
         assert(
+            source.contains("!offlineMapManager.hasActiveBackgroundUpload &&\n            !mapWorkHoldsDevicePrompt\n") &&
+                source.contains("isOfflineMapOperationBlocking: mapWorkHoldsDevicePrompt,") &&
+                source.contains("jobEndedForGood: offlineMapManager.hasTerminalMapJobFailure"),
+            "both prompts about the Bicino's map ask one rule whether map work holds them"
+        )
+        assert(
+            source.contains("        if offlineMapManager.hasTerminalMapJobFailure {\n") &&
+                source.contains("            offlineMapManager.discardPendingMapAndBeginSelection()\n        } else {\n            offlineMapManager.beginMapAreaSelection()\n"),
+            "Choose Area on the offer replaces a download that ended for good instead of refusing"
+        )
+        assert(
             source.contains("preview?.identity != devicePromptReleasedSavedRoute") &&
                 source.contains("if savedRouteHoldsDevicePrompt {") &&
                 source.contains("devicePromptReleasedSavedRoute = preview.identity") &&
