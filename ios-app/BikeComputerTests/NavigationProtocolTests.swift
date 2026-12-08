@@ -10853,6 +10853,29 @@ struct NavigationProtocolTests {
                 mapWorkHolds(pending: true, job: true, pack: true, endedForGood: true),
             "an ended download still holds the prompts while the app is checking it or holds a map to install"
         )
+        // In Saved Maps the dialog for a recorded download offered "Retry
+        // Existing Map", which does nothing once the download has ended.
+        func newSelectionStep(pending: Bool, endedForGood: Bool) -> OfflineMapNewSelectionPolicy.Step {
+            OfflineMapNewSelectionPolicy.step(
+                hasPendingMapJob: pending, jobEndedForGood: endedForGood
+            )
+        }
+        assert(
+            newSelectionStep(pending: false, endedForGood: false) == .select,
+            "with no recorded download a new map goes straight to the area selection"
+        )
+        assert(
+            newSelectionStep(pending: true, endedForGood: false) == .askRetryOrDiscard,
+            "a recorded download that can still be retried asks before a new map replaces it"
+        )
+        assert(
+            newSelectionStep(pending: true, endedForGood: true) == .replaceEnded,
+            "a download that has ended for good is replaced without asking to retry it"
+        )
+        assert(
+            newSelectionStep(pending: false, endedForGood: true) == .select,
+            "without a recorded download there is nothing to replace"
+        )
         // A Bicino connects while a saved route's card is up, and the rider
         // taps Start: the held prompt comes before the ride, never after it.
         func downloadOffer(showsSavedRoute: Bool) -> Bool {

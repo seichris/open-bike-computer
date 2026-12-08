@@ -3372,6 +3372,31 @@ extension NavigationProtocolTests {
             "Download a new Map resolves a pending map before selection and dismisses Settings"
         )
         assert(
+            savedMapsSectionSource.contains("onChooseAnotherMap: requestNewMapSelection\n") &&
+                !savedMapsSectionSource.contains("isShowingPendingMapChoice = true\n                    }") &&
+                normalizedSource.contains(
+                    "switch OfflineMapNewSelectionPolicy.step(\nhasPendingMapJob: manager.hasPendingMapJob,\n" +
+                        "jobEndedForGood: manager.hasTerminalMapJobFailure\n) {"
+                ) &&
+                normalizedSource.contains(
+                    "case .askRetryOrDiscard:\nisShowingPendingMapChoice = true\n" +
+                        "case .replaceEnded:\nbeginNewMapSelection(discardPendingMap: true)"
+                ),
+            "Download a new Map and Choose Another Map replace a download that ended for good without the retry dialog"
+        )
+        assert(
+            normalizedSource.contains(
+                "if !manager.hasTerminalMapJobFailure {\nButton(\"Retry Existing Map\") {"
+            ) &&
+                normalizedSource.contains(
+                    "manager.hasTerminalMapJobFailure\n? \"This Map Download Has Ended\"\n: \"A Map Download Is Pending\","
+                ) &&
+                normalizedSource.contains(
+                    "manager.hasTerminalMapJobFailure\n? \"This map download has ended and cannot be retried. \" +"
+                ),
+            "the retry dialog drops Retry Existing Map and says so when the download ends for good while it is open"
+        )
+        assert(
             savedMapsSectionSource.contains("let hasPendingMapRow") &&
                 savedMapsSectionSource.contains(
                     "OfflineMapDownloadingSectionPresentation.isRecoveryOnly("
