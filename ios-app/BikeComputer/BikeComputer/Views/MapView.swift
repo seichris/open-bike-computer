@@ -590,6 +590,7 @@ struct MapViewContainer: UIViewRepresentable {
         _ uiView: MKMapView,
         coordinator: Coordinator
     ) {
+        coordinator.socialLayer.clear()
         coordinator.removeSavedRouteOverlay(from: uiView)
         coordinator.routeCreationLayer.clear(from: uiView)
         coordinator.updateTopographyOverlay(nil, on: uiView)

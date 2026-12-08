@@ -271,6 +271,58 @@ struct SocialRuntimeTests {
         require(progress.distanceMeters == beforeGap, "a silent interval is never credited as ride distance")
     }
 
+    static func friendMarkerMotion() throws {
+        func point(_ longitude: Double) -> CLLocationCoordinate2D {
+            .init(latitude: 1.3, longitude: longitude)
+        }
+
+        func fix(_ longitude: Double, captured: Double, received: Double, age: Double = 0) throws -> SocialRider {
+            let state: [String: Any] = [
+                "profile": ["id": "friend", "displayName": "Friend"],
+                "latitude": 1.3, "longitude": longitude, "capturedAt": captured, "receivedAt": received,
+                "horizontalAccuracy": 5.0, "sequence": Int(captured), "age": age
+            ]
+            return try JSONDecoder().decode(SocialRider.self, from: JSONSerialization.data(withJSONObject: state))
+        }
+
+        var marker = SocialRiderMapMotion(at: point(103.8))
+        marker.move(to: point(103.8002), at: 20, duration: 2)
+        require(abs(marker.position(at: 21).longitude - 103.8001) < 0.0000001,
+                "the marker moves between reported locations")
+        marker.move(to: point(103.8002), at: 21, duration: 2)
+        require(marker.position(at: 22).longitude == 103.8002 && !marker.isMoving,
+                "a repeated target cannot restart the animation")
+        marker.move(to: point(103.8004), at: 22, duration: 2)
+        let interrupted = marker.position(at: 23)
+        marker.move(to: point(103.8006), at: 23, duration: 2)
+        require(marker.position(at: 23).longitude == interrupted.longitude,
+                "a fix that arrives during motion starts at the currently displayed position")
+        require(marker.position(at: 50).longitude == 103.8006 && !marker.isMoving,
+                "motion stops at the last fix without extrapolating")
+        marker.move(to: point(103.8008), at: 50, duration: 0)
+        require(marker.position(at: 50).longitude == 103.8008 && !marker.isMoving,
+                "an unanimated update immediately shows the new fix")
+
+        var crossing = SocialRiderMapMotion(at: point(179.9999))
+        crossing.move(to: point(-179.9999), at: 100, duration: 2)
+        require(abs(abs(crossing.position(at: 101).longitude) - 180) < 0.0000001,
+                "a marker crosses the antimeridian by the short path")
+
+        let now = Date()
+        let previous = try fix(103.8, captured: 1000, received: 1001, age: 3)
+        let normal = try fix(103.8002, captured: 1003, received: 1004)
+        let delayed = try fix(103.8002, captured: 1009, received: 1010)
+        let older = try fix(103.7998, captured: 999, received: 1000)
+        let stale = try fix(103.8002, captured: 1003, received: 1004, age: 15)
+        let jump = try fix(103.82, captured: 1003, received: 1004)
+        require(SocialRiderMapMotion.duration(from: previous, to: normal, now: now) == 2.5,
+                "ordinary fixes use a bounded glide between polls")
+        for fix in [delayed, older, stale, jump] {
+            require(SocialRiderMapMotion.duration(from: previous, to: fix, now: now) == 0,
+                    "late, older, stale, and discontinuous fixes do not animate")
+        }
+    }
+
     static func main() async throws {
         require(SocialFailure.isCancellation(SocialFailure.cancelled), "provider cancellation should stay quiet")
         require(SocialFailure.isCancellation(CancellationError()), "task cancellation should stay quiet")
@@ -282,6 +334,7 @@ struct SocialRuntimeTests {
         try await FriendLiveServiceTests.run()
         profileSetupPresentation()
         sharedRideProgressIgnoresStationaryJitter()
+        try friendMarkerMotion()
         try await automaticJoinSharing()
         try await SocialSavedRouteSharingTests.run()
         try await AccountRouteLibrarySyncTests.run()
