@@ -78,7 +78,8 @@ void queueDeviceTransferStatusNotification() {
 }
 
 void setupFirmwareMaintenanceMode() {
-  deviceTransferHttp.configure(8080, "BikeComputer-Transfer");
+  deviceTransferHttp.configure(8080,
+                               device_transfer::kTransferAccessPointSsid);
   firmwareUpdateHttp.configure(&deviceTransferHttp);
   deviceTransferHttp.noteStatusChanged("maintenance_boot_baseline");
   deviceTransferHttp.setStatusChangedCallback(

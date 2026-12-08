@@ -271,7 +271,8 @@ void FirmwareUpdateHttpServer::configure(
   operationOwner_.configure();
   transferServer_->setNetworkOperationOwner(&operationOwner_);
   if (sharedServer == nullptr)
-    transferServer_->configure(port, "BikeComputer-Transfer");
+    transferServer_->configure(port,
+                               device_transfer::kTransferAccessPointSsid);
   transferServer_->registerHandler("/firmware-update", this);
 }
 

@@ -29,12 +29,12 @@ CAP2 bit `16`, and reject debug-mode entry.
    the device hotspot.
 5. Tap **Start Remote Debugging**. The credentials are sent through the
    authenticated BLE session and retained only in device RAM. The device tries
-   the LAN for six seconds, then starts `BikeComputer-Transfer` automatically
+   the LAN for six seconds, then starts `Bicino-Transfer` automatically
    if association fails. The app requires a fresh BLE `DSTS` response and also
    forces hotspot fallback if the device joined the LAN but the authenticated
    HTTPS endpoint is unreachable from the iPhone.
 6. For **Device hotspot**, the app joins the displayed
-   `BikeComputer-Transfer` network using its per-session password. For
+   `Bicino-Transfer` network using its per-session password. For
    **Local Wi-Fi**, the iPhone remains on the configured LAN.
 7. Tap **Open Secure Debug Console**. The app validates the exact TLS leaf pin
    delivered over authenticated BLE, loads only the fixed device page in a

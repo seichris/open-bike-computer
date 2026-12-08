@@ -2353,8 +2353,10 @@ device-only Keychain; firmware consumes them for that session and does not
 persist, publish, or log the password.
 
 The firmware attempts station association for six seconds without blocking the
-UI task. Failure starts `BikeComputer-Transfer` with a fresh per-session WPA2
-password and reports a hotspot fallback.
+UI task. Failure starts `Bicino-Transfer` with a fresh per-session WPA2
+password and reports a hotspot fallback. Earlier firmware called this network
+`BikeComputer-Transfer`; a client joins whatever name `apSsid` reports and
+never assumes one.
 `DSTS` reports `networkTransport` (`starting`, `connecting`, `lan`, or
 `hotspot`), `networkSsid`, `hotspotFallback`, `hotspotFallbackReason`, and (only
 for an active hotspot) `apPassphrase`; `baseUrl` remains empty until the

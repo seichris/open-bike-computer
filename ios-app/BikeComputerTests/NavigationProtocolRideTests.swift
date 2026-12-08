@@ -1000,35 +1000,45 @@ extension NavigationProtocolTests {
         ), "System denied configuration [NEHotspotConfigurationErrorDomain 17]",
                     "join failures retain their actionable domain and code")
         let securedConfiguration = DeviceNetworkJoinPolicy.makeHotspotConfiguration(
-            ssid: "BikeComputer-Transfer",
+            ssid: "Bicino-Transfer",
             passphrase: "0123456789abcdef",
             open: { "open:\($0)" },
             secured: { "wpa2:\($0):\($1)" }
         )
         assertEqual(
             securedConfiguration,
-            "wpa2:BikeComputer-Transfer:0123456789abcdef",
+            "wpa2:Bicino-Transfer:0123456789abcdef",
             "a diagnostics passphrase selects the WPA2 configuration path"
         )
         let openConfiguration = DeviceNetworkJoinPolicy.makeHotspotConfiguration(
-            ssid: "BikeComputer-Transfer",
+            ssid: "Bicino-Transfer",
             passphrase: nil,
             open: { "open:\($0)" },
             secured: { "wpa2:\($0):\($1)" }
         )
         assertEqual(
             openConfiguration,
-            "open:BikeComputer-Transfer",
+            "open:Bicino-Transfer",
             "a missing passphrase preserves legacy open-network behavior"
         )
         let emptyConfiguration = DeviceNetworkJoinPolicy.makeHotspotConfiguration(
-            ssid: "BikeComputer-Transfer",
+            ssid: "Bicino-Transfer",
             passphrase: "",
             open: { "open:\($0)" },
             secured: { "wpa2:\($0):\($1)" }
         )
-        assertEqual(emptyConfiguration, "open:BikeComputer-Transfer",
+        assertEqual(emptyConfiguration, "open:Bicino-Transfer",
                     "an empty passphrase never constructs an invalid WPA2 join")
+        assertEqual(
+            DeviceNetworkJoinPolicy.makeHotspotConfiguration(
+                ssid: "BikeComputer-Transfer",
+                passphrase: "0123456789abcdef",
+                open: { "open:\($0)" },
+                secured: { "wpa2:\($0):\($1)" }
+            ),
+            "wpa2:BikeComputer-Transfer:0123456789abcdef",
+            "earlier firmware's network name is joined exactly as the device reports it"
+        )
     }
 
     static func testDeviceCapabilitiesProtocol() {
@@ -6301,8 +6311,8 @@ extension NavigationProtocolTests {
 
         assertEqual(
             DeviceTransferNetworkObservation.classify(
-                currentSSID: "BikeComputer-Transfer",
-                expectedSSID: "BikeComputer-Transfer"
+                currentSSID: "Bicino-Transfer",
+                expectedSSID: "Bicino-Transfer"
             ),
             .target,
             "an exact current SSID confirms accessory association"
@@ -6310,7 +6320,7 @@ extension NavigationProtocolTests {
         assertEqual(
             DeviceTransferNetworkObservation.classify(
                 currentSSID: "home-network",
-                expectedSSID: "BikeComputer-Transfer"
+                expectedSSID: "Bicino-Transfer"
             ),
             .other,
             "a different current SSID disproves accessory association"
@@ -6318,7 +6328,7 @@ extension NavigationProtocolTests {
         assertEqual(
             DeviceTransferNetworkObservation.classify(
                 currentSSID: nil,
-                expectedSSID: "BikeComputer-Transfer"
+                expectedSSID: "Bicino-Transfer"
             ),
             .unavailable,
             "missing Wi-Fi information remains unknown rather than mismatched"
@@ -7737,17 +7747,17 @@ extension NavigationProtocolTests {
     static func testBLEManagerParsesDeviceTransferStatus() {
         let manager = BLEManager()
         let json = """
-        {"configured":true,"enabled":true,"port":8080,"mode":"debug","statusRevision":23,"baseUrl":"http://192.168.4.1:8080","apSsid":"BikeComputer-Transfer","apPassphrase":"session-wpa-key","networkTransport":"hotspot","networkSsid":"BikeComputer-Transfer","hotspotFallback":true,"hotspotFallbackReason":"endpoint_unreachable","sessionToken":"abc123","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"ready","correlation":42},"resources":{"internalFree":65536,"internalLargest":32768,"dmaFree":49152,"dmaLargest":24576,"psramFree":4194304,"psramLargest":3145728,"minimumInternalFree":61440,"minimumInternalLargest":28672,"minimumDmaFree":45056,"minimumDmaLargest":20480,"minimumPsramFree":4000000,"minimumPsramLargest":3000000,"workerStackHighWaterBytes":7168,"internalOwnerStackHighWaterBytes":4096,"phase":"network_ready"},"bootCheckpoint":{"schemaVersion":1,"target":"WAVESHARE_AMOLED_206","profile":"WAVESHARE_AMOLED_206_PRODUCTION","gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"0.2.2","build":86,"bootSequence":9,"bootFingerprint":1234,"normalReady":false,"maintenance":true,"otaState":"valid"},"lastError":{"sequence":17,"code":"transfer_busy","message":"another transfer mode is active"},"storage":{"backend":"legacy_spi_migration","powerCycleRequired":true},"firmware":{"status":"receiving","target":"WAVESHARE_AMOLED_206","version":"0.2.2","build":86,"gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","updaterProtocol":1,"otaEligible":true,"eligibilityCode":"eligible","inactivePartition":"ota_1","runningPartition":"ota_0","profile":"WAVESHARE_AMOLED_206_PRODUCTION","otaState":"valid","maxImageBytes":3145728,"receivedBytes":1024,"totalBytes":2048,"flashOwnerStackHighWaterBytes":4096,"lastError":{"code":"previous","message":"previous update failed"}}}
+        {"configured":true,"enabled":true,"port":8080,"mode":"debug","statusRevision":23,"baseUrl":"http://192.168.4.1:8080","apSsid":"Bicino-Transfer","apPassphrase":"session-wpa-key","networkTransport":"hotspot","networkSsid":"Bicino-Transfer","hotspotFallback":true,"hotspotFallbackReason":"endpoint_unreachable","sessionToken":"abc123","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"ready","correlation":42},"resources":{"internalFree":65536,"internalLargest":32768,"dmaFree":49152,"dmaLargest":24576,"psramFree":4194304,"psramLargest":3145728,"minimumInternalFree":61440,"minimumInternalLargest":28672,"minimumDmaFree":45056,"minimumDmaLargest":20480,"minimumPsramFree":4000000,"minimumPsramLargest":3000000,"workerStackHighWaterBytes":7168,"internalOwnerStackHighWaterBytes":4096,"phase":"network_ready"},"bootCheckpoint":{"schemaVersion":1,"target":"WAVESHARE_AMOLED_206","profile":"WAVESHARE_AMOLED_206_PRODUCTION","gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"0.2.2","build":86,"bootSequence":9,"bootFingerprint":1234,"normalReady":false,"maintenance":true,"otaState":"valid"},"lastError":{"sequence":17,"code":"transfer_busy","message":"another transfer mode is active"},"storage":{"backend":"legacy_spi_migration","powerCycleRequired":true},"firmware":{"status":"receiving","target":"WAVESHARE_AMOLED_206","version":"0.2.2","build":86,"gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","updaterProtocol":1,"otaEligible":true,"eligibilityCode":"eligible","inactivePartition":"ota_1","runningPartition":"ota_0","profile":"WAVESHARE_AMOLED_206_PRODUCTION","otaState":"valid","maxImageBytes":3145728,"receivedBytes":1024,"totalBytes":2048,"flashOwnerStackHighWaterBytes":4096,"lastError":{"code":"previous","message":"previous update failed"}}}
         """
         let packet = Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(json.utf8)
 
         assert(manager.handleDeviceTransferStatusNotification(packet), "DSTS notification should be consumed")
         assertEqual(manager.deviceTransferMode, "debug", "status parser exposes transfer mode")
         assertEqual(manager.deviceTransferBaseURL?.absoluteString, "http://192.168.4.1:8080", "status parser exposes base URL")
-        assertEqual(manager.deviceTransferAccessPointSSID, "BikeComputer-Transfer", "status parser exposes SSID")
+        assertEqual(manager.deviceTransferAccessPointSSID, "Bicino-Transfer", "status parser exposes SSID")
         assertEqual(manager.deviceTransferAccessPointPassphrase, "session-wpa-key", "status parser exposes the authenticated debug hotspot password")
         assertEqual(manager.deviceTransferNetworkTransport, "hotspot", "status parser exposes network transport")
-        assertEqual(manager.deviceTransferNetworkSSID, "BikeComputer-Transfer", "status parser exposes network SSID")
+        assertEqual(manager.deviceTransferNetworkSSID, "Bicino-Transfer", "status parser exposes network SSID")
         assert(manager.deviceTransferUsedHotspotFallback, "status parser exposes LAN fallback state")
         assertEqual(manager.deviceTransferHotspotFallbackReason,
                     "endpoint_unreachable",
