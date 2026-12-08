@@ -6,31 +6,35 @@ import UIKit
 /// either does not render the same revisions again.
 @MainActor
 enum SavedRoutePhotos {
-    static let store = SavedRoutePhotoCache(render: SavedRoutePhotoRenderer.render)
+    static let store = SavedRoutePhotoCache(
+        diskCache: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first.map {
+            SavedRoutePhotoDiskCache(directory: $0.appendingPathComponent("SavedRoutePreviews-v1", isDirectory: true))
+        },
+        render: SavedRoutePhotoRenderer.render
+    )
 }
 
 /// Draws a saved route over a light, flat Apple Maps snapshot.
 nonisolated enum SavedRoutePhotoRenderer {
     private struct Style {
-        let size: CGSize
         let lineWidth: CGFloat
         let paddingFraction: Double
         let showsEndpoints: Bool
     }
 
     /// The row thumbnail matches the Saved Maps thumbnail frame.
-    static let thumbnailSize = CGSize(width: 52, height: 36)
+    static let thumbnailSize = SavedRoutePhotoKind.thumbnail.size
     static let detailAspectRatio: CGFloat = 5.0 / 3.0
-    private static let snapshotTimeoutNanoseconds: UInt64 = 20_000_000_000
+    private static let snapshotTimeout: Duration = .seconds(20)
 
     private static func style(for kind: SavedRoutePhotoKind) -> Style {
         switch kind {
         case .thumbnail:
-            return Style(size: thumbnailSize, lineWidth: 2, paddingFraction: 0.14, showsEndpoints: false)
+            return Style(lineWidth: 2, paddingFraction: 0.14, showsEndpoints: false)
         case .grid:
-            return Style(size: CGSize(width: 220, height: 132), lineWidth: 3, paddingFraction: 0.12, showsEndpoints: false)
+            return Style(lineWidth: 3, paddingFraction: 0.12, showsEndpoints: false)
         case .detail:
-            return Style(size: CGSize(width: 400, height: 240), lineWidth: 4, paddingFraction: 0.1, showsEndpoints: true)
+            return Style(lineWidth: 4, paddingFraction: 0.1, showsEndpoints: true)
         }
     }
 
@@ -41,17 +45,18 @@ nonisolated enum SavedRoutePhotoRenderer {
         let coordinates = try request.displayCoordinates()
         try Task.checkCancellation()
         let style = style(for: kind)
+        let size = kind.size
         guard let mapRect = SavedRoutePhotoFraming.mapRect(
             for: coordinates,
-            aspectRatio: Double(style.size.width / style.size.height),
+            aspectRatio: Double(size.width / size.height),
             paddingFraction: style.paddingFraction
         ) else {
             throw SavedRoutePhotoError.invalidGeometry
         }
         let options = MKMapSnapshotter.Options()
         options.mapRect = mapRect
-        options.size = style.size
-        options.scale = kind == .grid ? 2 : 3
+        options.size = size
+        options.scale = kind.requestedScale
         options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
         if #available(iOS 17.0, macCatalyst 17.0, *) {
             let configuration = MKStandardMapConfiguration(elevationStyle: .flat)
@@ -61,18 +66,7 @@ nonisolated enum SavedRoutePhotoRenderer {
             options.mapType = .standard
             options.pointOfInterestFilter = .excludingAll
         }
-        let snapshotter = MKMapSnapshotter(options: options)
-        // A snapshot that never answers ends as a failure, not a spinner.
-        let timeout = Task {
-            try? await Task.sleep(nanoseconds: snapshotTimeoutNanoseconds)
-            if !Task.isCancelled { snapshotter.cancel() }
-        }
-        defer { timeout.cancel() }
-        let snapshot = try await withTaskCancellationHandler {
-            try await snapshotter.start()
-        } onCancel: {
-            snapshotter.cancel()
-        }
+        let snapshot = try await loadSnapshot(options)
         try Task.checkCancellation()
         guard let base = snapshot.image.cgImage,
               OfflineMapSnapshotPreviewRenderer.hasMeaningfulVisualVariation(base) else {
@@ -81,6 +75,24 @@ nonisolated enum SavedRoutePhotoRenderer {
         let scale = snapshot.image.scale
         let image = try draw(coordinates, on: snapshot, base: base, scale: scale, style: style)
         return SavedRoutePhoto(image: image, scale: scale)
+    }
+
+    @MainActor
+    private static func loadSnapshot(_ options: MKMapSnapshotter.Options) async throws -> MKMapSnapshotter.Snapshot {
+        let snapshotter = MKMapSnapshotter(options: options)
+        return try await SavedRouteSnapshotRequest.load(
+            timeout: snapshotTimeout,
+            start: { complete in
+                snapshotter.start { snapshot, error in
+                    if let snapshot {
+                        complete(.success(snapshot))
+                    } else {
+                        complete(.failure(error ?? SavedRoutePhotoError.blankMap))
+                    }
+                }
+            },
+            cancel: { snapshotter.cancel() }
+        )
     }
 
     private static func draw(
@@ -294,7 +306,7 @@ struct SavedRoutePhotoSheet: View {
             await store.load(request, kind: .detail)
             guard !Task.isCancelled else { return }
             loadedPhoto = store.photo(request.identity, .detail)
-            if case .unavailable? = store.phase(request.identity, .detail) { loadFailed = true }
+            loadFailed = loadedPhoto == nil
         }
     }
 
