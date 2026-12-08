@@ -367,7 +367,7 @@ class RuntimeOwnershipContractTests(unittest.TestCase):
             "boot_diagnostics::completeStage(boot_diagnostics::Stage::MapRecovery);",
             "Network.begin()",
             "operationOwner()->prepareWiFi()",
-            'bleNavServer.init("BikeComputer")',
+            'bleNavServer.init("Bicino")',
             "!firmwareUpdateHttp.markRunningAppValid()",
             "boot_diagnostics::markReady()",
         )

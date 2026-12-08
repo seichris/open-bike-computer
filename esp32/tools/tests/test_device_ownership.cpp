@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cassert>
+#include <cctype>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -405,6 +406,16 @@ int main() {
          sharedFixtureValue("advertisementUnclaimed"));
   const std::string stableId = device.deviceIdHex();
   assert(stableId == sharedFixtureValue("deviceID"));
+  // Without an owner the device advertises "Bicino" and the last four digits
+  // of its ID, the same four the app shows as "Device 158D".
+  std::string unregisteredName = "Bicino ";
+  for (const char digit : stableId.substr(stableId.size() - 4)) {
+    unregisteredName += static_cast<char>(
+        std::toupper(static_cast<unsigned char>(digit)));
+  }
+  assert(unregisteredName == "Bicino 158D");
+  assert(device.advertisedName() == unregisteredName);
+  assert(device.deviceName() == unregisteredName);
 
   AppPairing firstApp(1);
   assert(device.handle("PAIR|bad|bad", 9).response ==
@@ -683,8 +694,11 @@ int main() {
   assert(!rebooted.isClaimed());
   assert(!rebooted.allowsLegacyAuthentication());
 
+  assert(rebooted.advertisedName() == unregisteredName);
+
   DeviceOwnership afterUnpair;
   assert(afterUnpair.begin());
+  assert(afterUnpair.advertisedName() == unregisteredName);
   const auto receiptInfo = split(afterUnpair.handle("INFO", 55).response);
   assert(receiptInfo.size() == 7 && receiptInfo[3] == "0" &&
          receiptInfo[4].empty());

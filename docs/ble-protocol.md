@@ -8,8 +8,10 @@ Ordinary and production profiles omit them; clients must accept their absence.
 
 The ESP32 advertises BLE service UUID
 `9D7B3F30-3F6A-4D1C-9F6D-1FBF0E8B1800` under its user-assigned device name.
-An unregistered device uses `BikeComputer XXYY`, where `XXYY` is derived from
-its stable hardware-derived device ID.
+An unregistered device uses `Bicino XXYY`, where `XXYY` is derived from
+its stable hardware-derived device ID. Earlier firmware used
+`BikeComputer XXYY`; the app shows that name as `Bicino XXYY` too. Devices are
+found by the service UUID, never by name.
 
 The advertisement carries an eight-byte manufacturer payload:
 

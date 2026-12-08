@@ -156,7 +156,7 @@ assert main_source.index("recoverInterruptedActivation()") < main_source.index(
     "ride_diagnostics::startWriter()"
 )
 assert main_source.index("std::fflush(stdout)") < main_source.index(
-    'bleNavServer.init("BikeComputer")'
+    'bleNavServer.init("Bicino")'
 )
 # One SYS heartbeat: the legacy-board variant went with the membership guards (M2).
 assert main_source.count("heap8=%lu/%lu dma=%lu/%lu") == 1

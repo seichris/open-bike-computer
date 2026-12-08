@@ -10737,7 +10737,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         isNavigationReady = false
         lastSentPhoneBatteryPercent = nil
         lastSentPhoneBatteryCharging = nil
-        peripheralName = peripheral.name ?? "BikeComputer"
+        peripheralName = peripheral.name ?? DeviceOwnershipProtocol.unregisteredDeviceName
         startMonitoringRSSI()
         startAuthenticationTimeout(for: peripheral)
         

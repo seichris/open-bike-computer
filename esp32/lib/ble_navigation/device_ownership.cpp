@@ -1798,8 +1798,7 @@ void DeviceOwnership::clearPairing() {
 
 std::string DeviceOwnership::defaultDeviceName() const {
   char name[24];
-  snprintf(name, sizeof(name), "BikeComputer %02X%02X", deviceId_[14],
-           deviceId_[15]);
+  snprintf(name, sizeof(name), "Bicino %02X%02X", deviceId_[14], deviceId_[15]);
   return name;
 }
 
