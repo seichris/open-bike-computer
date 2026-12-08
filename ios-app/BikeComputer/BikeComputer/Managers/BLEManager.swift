@@ -6314,8 +6314,18 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
-    @objc private func phoneLocalTimeDidChange(_ notification: Notification) {
-        sendLocalTimeSettingIfNeeded()
+    /// Foundation does not promise the time-zone and locale notifications on
+    /// the main thread, so anything posted elsewhere hops there first.
+    @objc nonisolated private func phoneLocalTimeDidChange(_ notification: Notification) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                sendLocalTimeSettingIfNeeded()
+            }
+        } else {
+            Task { @MainActor [weak self] in
+                self?.sendLocalTimeSettingIfNeeded()
+            }
+        }
     }
 
     /// The device keeps the size in NVS; re-sending once per connection applies
