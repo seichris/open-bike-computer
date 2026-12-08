@@ -148,10 +148,6 @@ struct SavedRoutesSettingsSection: View {
         }
         .onAppear {
             routeLibrary.reload()
-            retainPhotos(for: routeLibrary.routes)
-        }
-        .onChange(of: routeLibrary.routes) { routes in
-            retainPhotos(for: routes)
         }
         .onChange(of: focusedRouteID) { newValue in
             scheduleRenameCommitIfNeeded(focusedRouteID: newValue)
@@ -432,12 +428,6 @@ struct SavedRoutesSettingsSection: View {
         .accessibilityLabel("Show preview for \(displayName)")
         .accessibilityHint("Opens a larger map image of the route")
         .accessibilityIdentifier("savedRoutePhoto-\(route.id.uuidString)")
-    }
-
-    private func retainPhotos(for routes: [PlannedRouteSummaryV1]) {
-        SavedRoutePhotos.store.retain(only: Set(routes.map {
-            WatchRouteIdentityV1(routeID: $0.id, revision: $0.revision, contentHash: $0.contentHash)
-        }))
     }
 
     private func expiredStravaRow(
