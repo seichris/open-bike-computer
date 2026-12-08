@@ -2615,6 +2615,16 @@ extension NavigationProtocolTests {
                 job["error"] = "source cache unavailable"
                 job["attempts"] = 1
                 job["maxAttempts"] = 1
+                // A drawn area: the card in Saved Maps reads its size and
+                // label from these.
+                job["userLabel"] = "Weekend loop"
+                job["geometry"] = [
+                    "mode": "bbox",
+                    "bounds": [104.0, 30.5, 104.25, 30.75],
+                    "areaKm2": 46.5,
+                    "vertexCount": 4,
+                    "routePointCount": 0,
+                ] as [String: Any]
             }
             return try! JSONSerialization.data(withJSONObject: job)
         }
@@ -2647,6 +2657,27 @@ extension NavigationProtocolTests {
         let revivedManager = OfflineMapManager(defaults: failedDefaults, mapPlatformSession: session)
         revivedManager.resumePendingMapJobIfNeeded()
         assert(revivedManager.hasTerminalMapJobFailure, "the last known state shows first")
+        assertEqual(
+            revivedManager.currentJob?.geometry,
+            OfflineMapJobGeometry(
+                mode: "bbox",
+                bounds: [104.0, 30.5, 104.25, 30.75],
+                areaKm2: 46.5,
+                vertexCount: 4,
+                routePointCount: 0
+            ),
+            "the ended download keeps its drawn area"
+        )
+        assertEqual(
+            revivedManager.currentJob?.userLabel,
+            "Weekend loop",
+            "the ended download keeps its label"
+        )
+        assertEqual(
+            revivedManager.currentJob?.errorCode,
+            "source_cache_unavailable",
+            "the ended download keeps the server's error code"
+        )
         var revived = false
         for _ in 0..<300 where !revived {
             revived = !revivedManager.hasTerminalMapJobFailure

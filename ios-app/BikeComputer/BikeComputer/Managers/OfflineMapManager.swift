@@ -3048,7 +3048,12 @@ final class OfflineMapManager: ObservableObject {
                 "routePointCount": geometry.routePointCount,
             ] as [String: Any]
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: record) else { return }
+        // `data(withJSONObject:)` raises instead of throwing for a value JSON
+        // cannot hold, such as a number that is not finite.
+        guard JSONSerialization.isValidJSONObject(record),
+              let data = try? JSONSerialization.data(withJSONObject: record) else {
+            return
+        }
         OfflineMapJobPersistence.saveEndedJobData(data, defaults: defaults)
     }
 
