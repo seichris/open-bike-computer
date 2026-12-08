@@ -317,7 +317,7 @@ final class RendererBenchmarkReplayCoordinator: NSObject, ObservableObject {
         )
         if !queued {
             errorMessage =
-                "Current-profile cleanup could not be queued; disconnect the Bike Computer to restore it."
+                "Current-profile cleanup could not be queued; disconnect your Bicino to restore it."
             status = "Cleanup failed"
         }
     }

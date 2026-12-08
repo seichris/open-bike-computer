@@ -1197,6 +1197,7 @@ struct NavigationProtocolTests {
         testOfflineMapManagerRenamesCachedPack()
         testSavedMapRenameViewWiring()
         testMapPromptsNameTheBicino()
+        testMessagesNameTheBicino()
         testSettingsSheetPresentationWiring()
         testStravaRouteCatalogUIWiring()
         testLandingMapConnectionStatusPositioning()
@@ -9981,7 +9982,7 @@ struct NavigationProtocolTests {
         )
         assert(
             localCopy.contains("copy in your Map Library remains") &&
-                localCopy.contains("Bike Computer remains"),
+                localCopy.contains("your Bicino remains"),
             "local deletion explains that cloud and device copies remain"
         )
         let libraryCopy = SavedMapRemovalPolicy.libraryRemovalMessage(

@@ -2840,12 +2840,12 @@ class BLEManager: NSObject, ObservableObject {
         } else if watchDirectRidePreparedDeviceID != nil {
             pairingError = nil
             pairingStatusMessage =
-                "Waiting for Apple Watch to release this Bike Computer…"
+                "Waiting for Apple Watch to release this Bicino…"
         } else if !isScanDriverPoweredOn {
-            pairingError = "Turn on Bluetooth to add a Bike Computer."
+            pairingError = "Turn on Bluetooth to add a Bicino."
         } else {
             pairingError = nil
-            pairingStatusMessage = "Looking for nearby Bike Computers…"
+            pairingStatusMessage = "Looking for a Bicino nearby…"
         }
     }
 
@@ -3296,7 +3296,7 @@ class BLEManager: NSObject, ObservableObject {
                     self.watchDirectRideReconciliationTimeoutTimer = nil
                     self.pairingStatusMessage = nil
                     self.pairingError =
-                        "Apple Watch still owns this Bike Computer. End any active ride, or open Bicino on Apple Watch, then try again."
+                        "Apple Watch still owns this Bicino. End any active ride, or open the app on Apple Watch, then try again."
                     self.log(
                         "Explicit discovery is waiting for Apple Watch direct ride release"
                     )
@@ -3432,11 +3432,11 @@ class BLEManager: NSObject, ObservableObject {
         guard BLEDeviceOperationPolicy.canStartPairing(
             operationDeviceID: deviceOperationDeviceID
         ) else {
-            pairingError = "Wait for the current Bike Computer change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         guard isApplicationActive else {
-            pairingError = "Keep Bicino open to search for a Bike Computer."
+            pairingError = "Keep the app open to search for a Bicino."
             return
         }
         if isConnecting {
@@ -3444,7 +3444,7 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
         guard !hasActiveBLESession else {
-            pairingError = "Disconnect the current Bike Computer before searching for another."
+            pairingError = "Disconnect the current Bicino before searching for another."
             return
         }
         pairingError = nil
@@ -3500,7 +3500,7 @@ class BLEManager: NSObject, ObservableObject {
 
     func disconnectCurrentDeviceAndStartDiscovery() {
         guard isApplicationActive else {
-            pairingError = "Keep Bicino open to search for a Bike Computer."
+            pairingError = "Keep the app open to search for a Bicino."
             return
         }
         guard !isConnecting else {
@@ -3514,7 +3514,7 @@ class BLEManager: NSObject, ObservableObject {
         guard BLEDeviceOperationPolicy.canStartPairing(
             operationDeviceID: deviceOperationDeviceID
         ) else {
-            pairingError = "Wait for the current Bike Computer change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         pairingError = nil
@@ -3596,11 +3596,11 @@ class BLEManager: NSObject, ObservableObject {
         guard BLEDeviceOperationPolicy.canStartPairing(
             operationDeviceID: deviceOperationDeviceID
         ) else {
-            pairingError = "Wait for the current Bike Computer change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         guard centralManager.state == .poweredOn else {
-            pairingError = "Turn on Bluetooth to add a Bike Computer."
+            pairingError = "Turn on Bluetooth to add a Bicino."
             return
         }
         guard let ownerID = deviceRegistry.installationOwnerID() else {
@@ -3782,7 +3782,7 @@ class BLEManager: NSObject, ObservableObject {
                         BLEDiscoveryFreshnessPolicy.maximumAge
                 }
             self.pairingStatusMessage = retained.isEmpty
-                ? "Looking for nearby Bike Computers…"
+                ? "Looking for a Bicino nearby…"
                 : nil
         }
     }
@@ -3857,7 +3857,7 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Wait for the current Bike Computer change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         deviceRegistry.activeDeviceID = device.deviceID
@@ -3957,7 +3957,7 @@ class BLEManager: NSObject, ObservableObject {
                     manager.watchControllerOperationError = nil
                 case .failure(.rejected("credential_store")):
                     manager.watchControllerOperationError =
-                        "This Bike Computer is linked to a different or reset Apple Watch. Replacing a Watch requires resetting or deregistering this Bike Computer for now."
+                        "This Bicino is linked to a different or reset Apple Watch. Replacing a Watch requires resetting or deregistering this Bicino for now."
                 case .failure:
                     break
                 }
@@ -3975,12 +3975,12 @@ class BLEManager: NSObject, ObservableObject {
               connectedDeviceID == device.deviceID,
               authenticatedWriteSession != nil else {
             watchControllerOperationError =
-                "Connect securely to this Bike Computer first."
+                "Connect securely to this Bicino first."
             return
         }
         guard supportsScopedWatchController else {
             watchControllerOperationError =
-                "This Bike Computer firmware does not support Apple Watch control."
+                "This Bicino's firmware does not support Apple Watch control."
             return
         }
         guard let controllerID = Self.randomData(count: 16),
@@ -4015,7 +4015,7 @@ class BLEManager: NSObject, ObservableObject {
               let controllerID = Data(ownershipHex: controllerIDHex),
               controllerID.count == 16 else {
             watchControllerOperationError =
-                "Connect to the Bike Computer and refresh its Apple Watch status first."
+                "Connect your Bicino and refresh its Apple Watch status first."
             return
         }
         watchControllerOperationError = nil
@@ -4096,16 +4096,16 @@ class BLEManager: NSObject, ObservableObject {
 
     func rename(device: KnownBikeComputerDevice, to proposedName: String) {
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Another Bike Computer change is still in progress."
+            pairingError = "Another change to your Bicino is still in progress."
             return
         }
         guard connectedDeviceID == device.deviceID, isConnected else {
-            pairingError = "Connect to this Bike Computer before renaming it."
+            pairingError = "Connect to this Bicino before renaming it."
             return
         }
         let name = DeviceOwnershipProtocol.normalizedName(proposedName)
         pairingError = nil
-        pairingStatusMessage = "Saving Bike Computer name…"
+        pairingStatusMessage = "Saving your Bicino's name…"
         pendingRenameDeviceID = device.deviceID
         deviceOperationDeviceID = device.deviceID
         deviceFeedbackDeviceID = device.deviceID
@@ -4115,11 +4115,11 @@ class BLEManager: NSObject, ObservableObject {
 
     func deregister(device: KnownBikeComputerDevice) {
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Another Bike Computer change is still in progress."
+            pairingError = "Another change to your Bicino is still in progress."
             return
         }
         guard connectedDeviceID == device.deviceID, isConnected, !device.isLegacy else {
-            pairingError = "Connect to this Bike Computer before deregistering it."
+            pairingError = "Connect to this Bicino before deregistering it."
             return
         }
         pendingDeregistrationDeviceID = device.deviceID
@@ -4134,17 +4134,17 @@ class BLEManager: NSObject, ObservableObject {
 
     func forgetLocally(device: KnownBikeComputerDevice) {
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Another Bike Computer change is still in progress."
+            pairingError = "Another change to your Bicino is still in progress."
             return
         }
         guard !isConnected(to: device) || device.isLegacy else {
-            pairingError = "Deregister the connected Bike Computer to remove ownership from both devices."
+            pairingError = "Deregister the connected Bicino to remove ownership from both devices."
             return
         }
         let wasActive = deviceRegistry.activeDeviceID == device.deviceID
         let wasPendingPeripheral = connectedPeripheral?.identifier == device.peripheralIdentifier
         guard deviceRegistry.remove(deviceID: device.deviceID) else {
-            pairingError = "Could not remove this Bike Computer’s secure credential from the iPhone. Try again."
+            pairingError = "Could not remove this Bicino’s secure credential from the iPhone. Try again."
             return
         }
         queueRememberedWatchControllerDeletion(deviceID: device.deviceID)
@@ -4239,7 +4239,7 @@ class BLEManager: NSObject, ObservableObject {
         } else {
             pendingScannedConnectionIdentifier = identifier
             pairingError = nil
-            pairingStatusMessage = "Looking for the selected Bike Computer…"
+            pairingStatusMessage = "Looking for the selected Bicino…"
             startPendingScannedConnectionTimeout(for: identifier)
             reconcileScanning(reason: "selected Bike Computer not cached")
         }
@@ -4264,7 +4264,7 @@ class BLEManager: NSObject, ObservableObject {
             }
             self.isPairingMode = false
             self.pairingStatusMessage = nil
-            self.pairingError = "Could not find that Bike Computer. Move closer and try again."
+            self.pairingError = "Could not find that Bicino. Move closer and try again."
         }
     }
 
@@ -4278,7 +4278,7 @@ class BLEManager: NSObject, ObservableObject {
             self.deviceOperationDeviceID = nil
             self.deviceOperationTimeoutTimer = nil
             self.pairingStatusMessage = nil
-            self.pairingError = "The Bike Computer did not confirm the \(kind). Reconnect and try again."
+            self.pairingError = "Your Bicino did not confirm the \(kind). Reconnect and try again."
             self.autoReconnect = true
             self.scheduleReconnectWithBackoff()
         }
@@ -6595,7 +6595,7 @@ class BLEManager: NSObject, ObservableObject {
         try Task.checkCancellation()
         guard action == "select" || action == "remove",
               pendingMapLibraryCommandID == nil else {
-            throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("The Bike Computer is busy. Try again when the current map action finishes.")
+            throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("Your Bicino is busy. Try again when the current map action finishes.")
         }
         let deviceID = activeDeviceID
         let epoch = transferConnectionEpoch
@@ -6612,7 +6612,7 @@ class BLEManager: NSObject, ObservableObject {
             },
             onWriteFailure: { writeFailed = true },
             onWriteSuccess: { writeCompleted = true }) else {
-            throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("The Bike Computer is busy or disconnected. Reconnect and try again.")
+            throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("Your Bicino is busy or disconnected. Reconnect and try again.")
         }
         let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
         var nextStatusRequest = ProcessInfo.processInfo.systemUptime
@@ -6634,11 +6634,11 @@ class BLEManager: NSObject, ObservableObject {
                 }
             }
             guard !writeFailed else {
-                throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("The Bluetooth map command failed. Reconnect to the Bike Computer and check its active map before trying again.")
+                throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("The Bluetooth map command failed. Reconnect your Bicino and check its active map before trying again.")
             }
             let now = ProcessInfo.processInfo.systemUptime
             guard now < deadline else {
-                throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("The map action was not confirmed. Reconnect to the Bike Computer and check its active map.")
+                throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("The map action was not confirmed. Reconnect your Bicino and check its active map.")
             }
             if writeCompleted, now >= nextStatusRequest {
                 requestMapTransferStatus()
@@ -7555,7 +7555,7 @@ class BLEManager: NSObject, ObservableObject {
             self.armRideRecoveryCancellationDeadline()
             self.log("BLE connection timed out")
             if self.pendingPairingSession != nil {
-                self.pairingError = "Could not connect to that Bike Computer."
+                self.pairingError = "Could not connect to that Bicino."
                 self.suppressNextReconnect = true
             }
             self.centralManager.cancelPeripheralConnection(peripheral)
@@ -7626,7 +7626,7 @@ class BLEManager: NSObject, ObservableObject {
             pendingDeregistrationDeviceID = nil
             deviceOperationDeviceID = nil
             pairingStatusMessage = nil
-            pairingError = "The Bike Computer disconnected before confirming the change. Reconnect to verify and try again if needed."
+            pairingError = "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed."
             autoReconnect = true
         }
         clearTransferState()
@@ -8043,7 +8043,7 @@ class BLEManager: NSObject, ObservableObject {
                   !self.isNavigationReady else { return }
             self.log("BLE authentication timed out")
             if self.pendingPairingSession != nil {
-                self.pairingError = "Pairing timed out. Bring the Bike Computer closer and try again."
+                self.pairingError = "Pairing timed out. Bring the Bicino closer and try again."
             }
             self.centralManager.cancelPeripheralConnection(peripheral)
         }
@@ -8106,7 +8106,7 @@ class BLEManager: NSObject, ObservableObject {
                 self.beginLegacyAuthentication()
             } else {
                 self.failAuthentication(
-                    "The Bike Computer did not return its secure identity. Reconnect and try again.",
+                    "The Bicino did not return its secure identity. Reconnect and try again.",
                     peripheral: peripheral
                 )
             }
@@ -8166,7 +8166,7 @@ class BLEManager: NSObject, ObservableObject {
                 if let candidate = pendingPairingCandidate,
                    let advertisedIdentitySuffix = candidate.identitySuffix,
                    String(material.deviceID.suffix(8)).uppercased() != advertisedIdentitySuffix.uppercased() {
-                    failAuthentication("The Bike Computer identity did not match its nearby code.", peripheral: peripheral)
+                    failAuthentication("The Bicino's identity did not match its nearby code.", peripheral: peripheral)
                     return
                 }
                 // Commit the credential before the physical confirmation can
@@ -8201,7 +8201,7 @@ class BLEManager: NSObject, ObservableObject {
                 )
                 pairingStatusMessage = nil
             } catch {
-                failAuthentication("The Bike Computer returned an invalid secure-pairing response.", peripheral: peripheral)
+                failAuthentication("The Bicino returned an invalid secure-pairing response.", peripheral: peripheral)
             }
             return
         }
@@ -8294,7 +8294,7 @@ class BLEManager: NSObject, ObservableObject {
         if message.hasPrefix("OWNED|") || message.hasPrefix("DENIED|") {
             autoReconnect = false
             failAuthentication(
-                "This Bike Computer belongs to another iPhone. Hold BOOT for 8 seconds to reset ownership.",
+                "This Bicino belongs to another iPhone. Hold BOOT for 8 seconds to reset ownership.",
                 peripheral: peripheral
             )
             return
@@ -8303,7 +8303,7 @@ class BLEManager: NSObject, ObservableObject {
             let detail = message.split(separator: "|", maxSplits: 1).last.map(String.init) ?? "unknown error"
             if pendingWatchControllerOperation != nil {
                 failWatchControllerOperation(
-                    "Bike Computer rejected the Apple Watch change: \(detail.replacingOccurrences(of: "_", with: " "))."
+                    "Your Bicino rejected the Apple Watch change: \(detail.replacingOccurrences(of: "_", with: " "))."
                 )
                 return
             }
@@ -8313,7 +8313,7 @@ class BLEManager: NSObject, ObservableObject {
                 pendingRenameDeviceID = nil
                 deviceOperationDeviceID = nil
                 pairingStatusMessage = nil
-                pairingError = "Could not rename the Bike Computer: \(detail.replacingOccurrences(of: "_", with: " "))."
+                pairingError = "Could not rename your Bicino: \(detail.replacingOccurrences(of: "_", with: " "))."
                 return
             }
             if pendingDeregistrationDeviceID != nil {
@@ -8322,19 +8322,19 @@ class BLEManager: NSObject, ObservableObject {
                 pendingDeregistrationDeviceID = nil
                 deviceOperationDeviceID = nil
                 pairingStatusMessage = nil
-                pairingError = "Could not deregister the Bike Computer: \(detail.replacingOccurrences(of: "_", with: " "))."
+                pairingError = "Could not deregister your Bicino: \(detail.replacingOccurrences(of: "_", with: " "))."
                 autoReconnect = true
                 return
             }
             if detail == "pairing_attempt_already_used" {
                 failAuthentication(
-                    "Cancel and add this Bike Computer again to start a new secure pairing attempt.",
+                    "Cancel and add this Bicino again to start a new secure pairing attempt.",
                     peripheral: peripheral
                 )
                 return
             }
             failAuthentication(
-                "Bike Computer pairing failed: \(detail.replacingOccurrences(of: "_", with: " ")).",
+                "Bicino pairing failed: \(detail.replacingOccurrences(of: "_", with: " ")).",
                 peripheral: peripheral
             )
             return
@@ -8342,7 +8342,7 @@ class BLEManager: NSObject, ObservableObject {
         if message.hasPrefix("SERVER|") {
             guard case .legacy(let nonce) = authFlowState,
                   BLEPairingAuthenticator.isValidServerResponse(message, nonce: nonce) else {
-                failAuthentication("The Bike Computer failed authentication.", peripheral: peripheral)
+                failAuthentication("The Bicino failed authentication.", peripheral: peripheral)
                 return
             }
             let proof = BLEPairingAuthenticator.clientProof(nonce: nonce)
@@ -8369,7 +8369,7 @@ class BLEManager: NSObject, ObservableObject {
               challenge.count == 16,
               let watchConnectivityCoordinator else {
             failWatchControllerOperation(
-                "The Bike Computer returned an invalid Apple Watch enrollment challenge."
+                "Your Bicino returned an invalid Apple Watch enrollment challenge."
             )
             return
         }
@@ -8436,7 +8436,7 @@ class BLEManager: NSObject, ObservableObject {
             }
             pendingWatchControllerOperation = .committing(credential)
             watchControllerOperationStatus =
-                "Saving Apple Watch access on the Bike Computer…"
+                "Saving Apple Watch access on your Bicino…"
             enqueueAuthMessage(
                 "WCTRL_COMMIT|\(credential.controllerIDHex)|\(challenge.ownershipHex)|\(suppliedProof.ownershipHex)"
             )
@@ -8453,7 +8453,7 @@ class BLEManager: NSObject, ObservableObject {
                 pendingWatchControllerOperation,
               parts[1].lowercased() == credential.controllerIDHex else {
             failWatchControllerOperation(
-                "The Bike Computer committed a different Apple Watch credential."
+                "Your Bicino committed a different Apple Watch credential."
             )
             return
         }
@@ -8471,7 +8471,7 @@ class BLEManager: NSObject, ObservableObject {
             pendingWatchControllerOperation = nil
             watchControllerOperationStatus = nil
             watchControllerOperationError =
-                "Apple Watch access is saved on the Bike Computer. Open the Watch app while the iPhone is nearby to finish."
+                "Apple Watch access is saved on your Bicino. Open the Watch app while the iPhone is nearby to finish."
             return
         }
         watchControllerOperationStatus =
@@ -8491,7 +8491,7 @@ class BLEManager: NSObject, ObservableObject {
                     self.watchControllerOperationError = nil
                 case .failure:
                     self.watchControllerOperationError =
-                        "Apple Watch access is saved on the Bike Computer. Open the Watch app while the iPhone is nearby to finish."
+                        "Apple Watch access is saved on your Bicino. Open the Watch app while the iPhone is nearby to finish."
                 }
             }
         }
@@ -8507,7 +8507,7 @@ class BLEManager: NSObject, ObservableObject {
                 pendingWatchControllerOperation,
               parts[1].lowercased() == controllerID.ownershipHex else {
             failWatchControllerOperation(
-                "The Bike Computer revoked a different Apple Watch credential."
+                "Your Bicino revoked a different Apple Watch credential."
             )
             return
         }
@@ -8570,7 +8570,7 @@ class BLEManager: NSObject, ObservableObject {
               deviceID.count == DeviceOwnershipProtocol.deviceIDLength,
               let nameData = Data(ownershipHex: parts[4]),
               let reportedName = String(data: nameData, encoding: .utf8) else {
-            failAuthentication("The Bike Computer returned invalid identity information.", peripheral: peripheral)
+            failAuthentication("The Bicino returned invalid identity information.", peripheral: peripheral)
             return
         }
         let deviceIDHex = parts[2].lowercased()
@@ -8614,7 +8614,7 @@ class BLEManager: NSObject, ObservableObject {
             } else {
                 guard deviceRegistry.remove(deviceID: deviceIDHex) else {
                     failAuthentication(
-                        "The Bike Computer was deregistered, but its secure credential could not be removed from this iPhone. Try again.",
+                        "The Bicino was deregistered, but its secure credential could not be removed from this iPhone. Try again.",
                         peripheral: peripheral
                     )
                     return
@@ -8633,7 +8633,7 @@ class BLEManager: NSObject, ObservableObject {
 
         if let session = pendingPairingSession {
             guard session.matches(peripheralIdentifier: peripheral.identifier) else {
-                failAuthentication("The pairing response came from a different Bike Computer.", peripheral: peripheral)
+                failAuthentication("The pairing response came from a different Bicino.", peripheral: peripheral)
                 return
             }
             guard !isClaimed else {
@@ -8643,7 +8643,7 @@ class BLEManager: NSObject, ObservableObject {
                     beginOwnerAuthentication(deviceID: deviceIDHex, ownerID: ownerID, ownerKey: credential.key)
                 } else {
                     autoReconnect = false
-                    failAuthentication("This Bike Computer is already registered to another iPhone.", peripheral: peripheral)
+                    failAuthentication("This Bicino is already registered to another iPhone.", peripheral: peripheral)
                 }
                 return
             }
@@ -8663,15 +8663,15 @@ class BLEManager: NSObject, ObservableObject {
         } else if isClaimed {
             autoReconnect = false
             failAuthentication(
-                "This Bike Computer belongs to another iPhone. Hold BOOT for 8 seconds to reset ownership.",
+                "This Bicino belongs to another iPhone. Hold BOOT for 8 seconds to reset ownership.",
                 peripheral: peripheral
             )
         } else {
             autoReconnect = false
             let shortIdentifier = String(deviceIDHex.suffix(4)).uppercased()
             let message = conflictingDeviceIDs.isEmpty
-                ? "This Bike Computer is not registered yet. Add Device \(shortIdentifier) from Settings → Bike Computers."
-                : "Saved registration does not match this hardware. Tap Add Bike Computer and choose Device \(shortIdentifier)."
+                ? "This Bicino is not registered yet. Add Device \(shortIdentifier) in Settings."
+                : "Saved registration does not match this hardware. Tap “Connect a new Bicino” and choose Device \(shortIdentifier)."
             failAuthentication(message, peripheral: peripheral)
         }
     }
@@ -8738,7 +8738,7 @@ class BLEManager: NSObject, ObservableObject {
             pendingDeregistrationDeviceID = nil
             deviceOperationDeviceID = nil
             pairingStatusMessage = nil
-            pairingError = "The Bike Computer was deregistered, but its secure credential could not be removed from this iPhone. Try removing it again."
+            pairingError = "The Bicino was deregistered, but its secure credential could not be removed from this iPhone. Try removing it again."
             autoReconnect = false
             centralManager.cancelPeripheralConnection(peripheral)
             return
@@ -8756,7 +8756,7 @@ class BLEManager: NSObject, ObservableObject {
         clearUnknownDiscoveryState()
         refreshKnownDevices()
         pairingError = nil
-        pairingStatusMessage = "Bike Computer deregistered."
+        pairingStatusMessage = "Bicino deregistered."
         if let successor = deviceRegistry.devices.first(where: {
             $0.deviceID == deviceRegistry.activeDeviceID
         }) {
@@ -8797,7 +8797,7 @@ class BLEManager: NSObject, ObservableObject {
               parts[1] == deviceID,
               parts[2] == clientNonce,
               Data(ownershipHex: parts[3])?.count == 16 else {
-            failAuthentication("The Bike Computer owner challenge was invalid.", peripheral: peripheral)
+            failAuthentication("The Bicino's owner challenge was invalid.", peripheral: peripheral)
             return
         }
         let serverNonce = parts[3]
@@ -8811,7 +8811,7 @@ class BLEManager: NSObject, ObservableObject {
             )
         )
         guard DeviceOwnerAuthenticator.isValidProof(parts[4], expected: expected) else {
-            failAuthentication("The Bike Computer owner proof was invalid.", peripheral: peripheral)
+            failAuthentication("The Bicino's owner proof was invalid.", peripheral: peripheral)
             return
         }
         let clientProof = DeviceOwnerAuthenticator.proof(
@@ -10645,7 +10645,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
                 into: &discoveredDevices,
                 now: candidate.lastSeenAt
             )
-            pairingStatusMessage = discoveredDevices.isEmpty ? "Looking for nearby Bike Computers…" : nil
+            pairingStatusMessage = discoveredDevices.isEmpty ? "Looking for a Bicino nearby…" : nil
         case .opportunisticDiscovery:
             guard let activeDiscoveryGeneration else {
                 log("Ignoring opportunistic observation without an active generation")
@@ -10831,7 +10831,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             pendingDeregistrationDeviceID = nil
             deviceOperationDeviceID = nil
             pairingStatusMessage = nil
-            pairingError = "The Bike Computer disconnected before confirming the change. Reconnect to verify and try again if needed."
+            pairingError = "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed."
             autoReconnect = true
         }
 
@@ -10858,7 +10858,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         if pendingPairingSession != nil && pairingError == nil {
             pairingPrompt = nil
             pairingStatusMessage = nil
-            pairingError = "Pairing was interrupted. Cancel and add the Bike Computer again."
+            pairingError = "Pairing was interrupted. Cancel and add the Bicino again."
         }
 
         if suppressNextReconnect {
@@ -10949,7 +10949,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         }
         
         if pendingPairingSession != nil {
-            pairingError = "Could not connect to that Bike Computer."
+            pairingError = "Could not connect to that Bicino."
         } else if autoReconnect {
             scheduleReconnectWithBackoff()
         }

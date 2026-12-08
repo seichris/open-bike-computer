@@ -25,10 +25,10 @@ struct WatchSettingsView: View {
                         value: alertModeLabel
                     )
                 } else {
-                    Text("Connect to the bike computer to sync this policy.")
+                    Text("Connect to your Bicino to sync this policy.")
                         .foregroundStyle(.secondary)
                 }
-                Text("Change ride detection on iPhone or the bike computer.")
+                Text("Change ride detection on iPhone or your Bicino.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

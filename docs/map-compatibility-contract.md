@@ -124,7 +124,7 @@ reads the bike's `mapReader` report from the authenticated, pinned map transfer
 status (see [BLE protocol](ble-protocol.md)). Firmware without that report, or
 with a report schema the app does not know, falls back to its renderer
 capability bits. A durable POI map on stock firmware is refused before upload
-with "This Bike Computer's firmware can't read this map's features". That
+with "This Bicino's firmware can't read this map's features". That
 message never points to a firmware build.
 
 ## How each component applies the contract

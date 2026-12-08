@@ -655,7 +655,7 @@ func testDeviceScreenConfigurationController() {
     timeoutController.expirePendingRequestForTesting()
     assert(
         timeoutController.state == .failed(
-            "Timed out waiting for screen settings from the Bike Computer."
+            "Timed out waiting for screen settings from your Bicino."
         ),
         "a snapshot timeout becomes a recoverable failure"
     )

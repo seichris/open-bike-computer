@@ -81,7 +81,7 @@ enum DeviceTransferSecurityError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .secureTransferRequired:
-            return "This transfer requires newer Bike Computer firmware with BLE-pinned HTTPS. Update the device firmware and try again."
+            return "This transfer requires newer Bicino firmware with BLE-pinned HTTPS. Update the device firmware and try again."
         case .signedMapStreamRequired:
             return "Unsigned map archives are no longer supported. Update the device firmware and regenerate this map as a signed stream."
         }
@@ -213,21 +213,21 @@ enum DeviceDiagnosticsRejectionPolicy {
         let explanation: String
         switch code {
         case "diagnostics_mount_failed":
-            explanation = "The bike computer could not mount diagnostics storage."
+            explanation = "Your Bicino could not mount diagnostics storage."
         case "diagnostics_card_missing":
-            explanation = "The bike computer did not detect the removable card."
+            explanation = "Your Bicino did not detect the removable card."
         case "diagnostics_writable_probe_failed":
             explanation = "Diagnostics storage mounted, but its writable probe failed."
         case "diagnostics_flush_failed":
-            explanation = "The bike computer could not flush the active diagnostics checkpoint."
+            explanation = "Your Bicino could not flush the active diagnostics checkpoint."
         case "diagnostics_close_failed":
-            explanation = "The bike computer could not close the active diagnostics checkpoint."
+            explanation = "Your Bicino could not close the active diagnostics checkpoint."
         case "diagnostics_seal_timeout":
-            explanation = "The bike computer timed out while draining diagnostics records."
+            explanation = "Your Bicino timed out while draining diagnostics records."
         case "diagnostics_seal_failed":
-            explanation = "The bike computer could not seal a readable diagnostics checkpoint."
+            explanation = "Your Bicino could not seal a readable diagnostics checkpoint."
         case "diagnostics_index_unreadable":
-            explanation = "The bike computer found a non-empty diagnostics chunk that could not be read safely."
+            explanation = "Your Bicino found a non-empty diagnostics chunk that could not be read safely."
         default:
             explanation = fallback.flatMap { $0.isEmpty ? nil : $0 } ?? code
         }
@@ -246,7 +246,7 @@ enum RemoteDeviceDebugError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .deviceNotReady:
-            return "The Bike Computer is not authenticated and ready."
+            return "Your Bicino is not authenticated and ready."
         case .unsupportedFirmware:
             return "The connected firmware does not support remote device debugging."
         case .transferCommandNotSent:
@@ -1879,7 +1879,7 @@ final class DeviceTransferManager {
             default: step = "Wi-Fi"
             }
             return .deviceMapTransferRejected(
-                "\(step) could not start. The map is still on your iPhone. Restart your Bike Computer before retrying."
+                "\(step) could not start. The map is still on your iPhone. Restart your Bicino before retrying."
             )
         }
         return .deviceMapTransferRejected(failure.message)

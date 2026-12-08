@@ -185,7 +185,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
             }
         case .conflict:
             VStack(alignment: .leading, spacing: 8) {
-                Label("The configuration changed on the Bike Computer.", systemImage: "arrow.triangle.2.circlepath")
+                Label("The configuration changed on your Bicino.", systemImage: "arrow.triangle.2.circlepath")
                 HStack {
                     Button("Use Device Version") {
                         controller.reloadDeviceSettings()
