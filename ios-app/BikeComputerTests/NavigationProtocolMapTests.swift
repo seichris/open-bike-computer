@@ -3585,6 +3585,62 @@ extension NavigationProtocolTests {
         )
     }
 
+    /// Messages on iPhone and Apple Watch call the device a Bicino. Log lines
+    /// and scan reasons are not shown to riders. The texts listed here keep
+    /// the older wording on purpose: screen titles whose naming is undecided,
+    /// and the two descriptions that say what a Bicino is.
+    static func testMessagesNameTheBicino() {
+        let textsKeptOnPurpose: Set<String> = [
+            "Add Bike Computer",
+            "Bike Computer",
+            "Manage Bike Computers",
+            "Bicino bike computer",
+            "Shows a screen on the connected Bicino bike computer."
+        ]
+        let roots = [
+            "ios-app/BikeComputer/BikeComputer",
+            "ios-app/BikeComputer/BikeComputerWatch",
+            "ios-app/BikeComputer/RideShared"
+        ]
+        var scannedFileCount = 0
+        var oldWording: [String] = []
+        for root in roots {
+            let files = (FileManager.default.enumerator(
+                at: URL(fileURLWithPath: root),
+                includingPropertiesForKeys: nil
+            )?.allObjects as? [URL]) ?? []
+            for file in files where file.pathExtension == "swift" {
+                guard let source = try? String(contentsOf: file, encoding: .utf8) else {
+                    continue
+                }
+                scannedFileCount += 1
+                for line in source.split(separator: "\n") {
+                    let text = line.trimmingCharacters(in: .whitespaces)
+                    guard !text.hasPrefix("//"),
+                          !text.contains("log("),
+                          !text.contains("reason:"),
+                          let literal = text.range(
+                              of: "\"[^\"]*[Bb]ike [Cc]omputer[^\"]*\"",
+                              options: .regularExpression
+                          ) else { continue }
+                    let message = String(text[literal].dropFirst().dropLast())
+                    if !textsKeptOnPurpose.contains(message) {
+                        oldWording.append("\(file.lastPathComponent): \(message)")
+                    }
+                }
+            }
+        }
+        assert(
+            scannedFileCount > 150,
+            "the wording check reads the iPhone, Watch and shared sources"
+        )
+        assertEqual(
+            oldWording,
+            [],
+            "messages call the device a Bicino, not a Bike Computer"
+        )
+    }
+
     static func testSavedMapRenameViewWiring() {
         let sourceURL = URL(fileURLWithPath:
             "ios-app/BikeComputer/BikeComputer/Views/SettingsView.swift"
@@ -3745,8 +3801,8 @@ extension NavigationProtocolTests {
         )
         assert(
             source.contains("This map is not saved on this iPhone") &&
-                source.contains("is active on the Bike Computer") &&
-                source.contains("Install \\(displayName) on the Bike Computer") &&
+                source.contains("is active on your Bicino") &&
+                source.contains("Install \\(displayName) on your Bicino") &&
                 source.contains("already installed on the SD card"),
             "saved-map presence indicators expose accessible state labels"
         )
@@ -3762,7 +3818,7 @@ extension NavigationProtocolTests {
         assert(
             source.contains("manager.isAwaitingMapActivationConfirmation") &&
                 source.contains("clock.arrow.circlepath") &&
-                source.contains("Waiting for the Bike Computer to confirm") &&
+                source.contains("Waiting for your Bicino to confirm") &&
                 source.contains("bleManager.requestMapTransferStatus()"),
             "ambiguous activation waits for authenticated status instead of offering another upload"
         )
@@ -3837,9 +3893,9 @@ extension NavigationProtocolTests {
         )
         assert(
             source.contains("let uploadProgress = packURL.flatMap") &&
-                source.contains("title: \"Uploading to Bike Computer\"") &&
+                source.contains("title: \"Uploading to your Bicino\"") &&
                 source.contains("title: manager.lastTransferOutcome == \"uploading\"") &&
-                source.contains("\"Installing on Bike Computer\""),
+                source.contains("\"Installing on your Bicino\""),
             "the matching Saved Maps row shows upload and activation progress beneath its name"
         )
         assert(
@@ -5721,7 +5777,7 @@ extension NavigationProtocolTests {
             assertEqual(manager.lastTransferOutcome, ending,
                         "the retry's \(ending) result ends the upload taken over mid-way")
             assertEqual(manager.errorMessage, ending == "failed"
-                ? "The Bike Computer could not install this map after several tries. Upload it again." : nil,
+                ? "Your Bicino could not install this map after several tries. Upload it again." : nil,
                         "the final retry failure reads as the device's give-up")
         }
 
@@ -7409,7 +7465,7 @@ extension NavigationProtocolTests {
         let exhausted = await confirm()
         assert(exhausted.0 == nil, "the device's retry limit is not reported as installed or still running")
         assertEqual(exhausted.1?.localizedDescription,
-                    "The Bike Computer could not install this map after several tries. Upload it again.",
+                    "Your Bicino could not install this map after several tries. Upload it again.",
                     "the retry limit reads as a request to upload again")
 
         // Without Wi-Fi status the loop reads BLE, whose compact status carries codes without messages.
@@ -7449,12 +7505,12 @@ extension NavigationProtocolTests {
         let bleExhausted = await confirmOverBLE([firstAttempt, bleBetweenAttempts,
             #"{"status":"failed","sequence":9,"sessionId":"session-1","mapId":"map-1","error":{"code":"activation_retry_limit"},"terminalCode":"activation_retry_limit"}"#])
         assertEqual(bleExhausted.1?.localizedDescription,
-                    "The Bike Computer could not install this map after several tries. Upload it again.",
+                    "Your Bicino could not install this map after several tries. Upload it again.",
                     "BLE status reports the retry limit by its code alone")
 
         for failure in ["activation_retry_limit", "activation_retry_limit: map activation kept failing; upload the map again"] {
             assertEqual(OfflineMapPlatformError.mapActivationFailed(failure).localizedDescription,
-                        "The Bike Computer could not install this map after several tries. Upload it again.",
+                        "Your Bicino could not install this map after several tries. Upload it again.",
                         "BLE status reports the retry limit by code, with or without its message")
         }
         assertEqual(OfflineMapPlatformError.mapActivationFailed("file_sha256").localizedDescription,
@@ -12654,7 +12710,7 @@ extension NavigationProtocolTests {
         let readyPending = OfflineMapPlatformError.serverStatus(409,
             "{\"ok\":false,\"error\":{\"code\":\"stream_ready_pending\",\"message\":\"another verified stream is pending activation\"}}")
             .localizedDescription
-        assert(readyPending.contains("Restart the Bike Computer") && !readyPending.contains("{"),
+        assert(readyPending.contains("Restart your Bicino") && !readyPending.contains("{"),
                "a stranded verified upload names the restart remedy instead of raw JSON")
         for code in ["activation_busy", "operation_busy"] {
             let busy = OfflineMapPlatformError.serverStatus(409, "{\"ok\":false,\"error\":{\"code\":\"\(code)\"}}")
@@ -12673,7 +12729,7 @@ extension NavigationProtocolTests {
                "an unsettled previous map is retried by Resume, not an SD-library action")
         assert(DeviceMapLibrary.errorDescription("stream_settle_previous").contains("earlier map"),
                "a refused selection names the earlier map as the way out")
-        assert(DeviceMapLibrary.errorDescription("library_owner").contains("restart the Bike Computer"),
+        assert(DeviceMapLibrary.errorDescription("library_owner").contains("restart your Bicino"),
                "an owner refusal says the device retries and how to clear it")
         assert(DeviceMapLibrary.requiresLibraryAction(OfflineMapPlatformError.serverStatus(409,
             "{\"error\":{\"code\":\"stream_repair_requires_removal\"}}")), "repair refusals are not resumable")
@@ -12695,7 +12751,7 @@ extension NavigationProtocolTests {
         assert(noCardShown.library?.busy == false && noCardShown.library?.isComplete == false,
                "a list without map storage is neither busy nor reuse authority")
         let noCardText = DeviceMapLibrary.errorDescription("library_storage_unavailable")
-        assert(noCardText.contains("microSD card") && noCardText.contains("restart the Bike Computer"),
+        assert(noCardText.contains("microSD card") && noCardText.contains("restart your Bicino"),
                "a missing card is named with the way out")
         assert(noCardText != DeviceMapLibrary.errorDescription("unknown_code"),
                "a missing card is not the generic refresh advice")

@@ -2859,12 +2859,12 @@ struct ContentView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityHint(
-                        "Topographic maps add offline contours to the iPhone and both Bike Computer map screens."
+                        "Topographic maps add offline contours to the iPhone and both Bicino map screens."
                     )
                     if offlineMapManager.includeTopographyInNewMaps &&
                         coordinator.bleManager.hasReceivedDeviceCapabilities &&
                         !coordinator.bleManager.supportsTopographicContours {
-                        Text("Update the Bike Computer firmware to install topographic maps.")
+                        Text("Update your Bicino's firmware to install topographic maps.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }

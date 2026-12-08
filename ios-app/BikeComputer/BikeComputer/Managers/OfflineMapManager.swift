@@ -2349,12 +2349,12 @@ nonisolated enum SavedMapRemovalPolicy {
         if libraryCopyRemains {
             message += " The copy in your Map Library remains and can be removed separately."
         }
-        return message + " A copy already installed on the Bike Computer remains there."
+        return message + " A copy already installed on your Bicino remains there."
     }
 
     static func libraryRemovalMessage(displayName: String) -> String {
         "This removes \(displayName) from your Map Library. Copies already " +
-            "downloaded to an iPhone, installed on a Bike Computer, or added " +
+            "downloaded to an iPhone, installed on a Bicino, or added " +
             "by friends are unaffected."
     }
 }
@@ -2797,7 +2797,7 @@ final class OfflineMapManager: ObservableObject {
         guard !includeTopographyInNewMaps ||
                 !bleManager.hasReceivedDeviceCapabilities ||
                 bleManager.supportsTopographicContours else {
-            errorMessage = "Update the Bike Computer firmware before creating a topographic map."
+            errorMessage = "Update your Bicino's firmware before creating a topographic map."
             return
         }
         guard let selectedMapBounds else {
@@ -2850,8 +2850,8 @@ final class OfflineMapManager: ObservableObject {
         )
         guard poiRequirement == .opportunistic || bleManager.supportsMapPois else {
             errorMessage = bleManager.hasReceivedDeviceCapabilities
-                ? "Update the Bike Computer firmware to add points of interest."
-                : "Connect to the Bike Computer to check point-of-interest support."
+                ? "Update your Bicino's firmware to add points of interest."
+                : "Connect your Bicino to check point-of-interest support."
             return
         }
         installBoundsMap(
@@ -2881,8 +2881,8 @@ final class OfflineMapManager: ObservableObject {
         guard !includeContours ||
                 bleManager.supportsTopographicContours else {
             errorMessage = bleManager.hasReceivedDeviceCapabilities
-                ? "Update the Bike Computer firmware to install topographic maps."
-                : "Connect to the Bike Computer to check topographic map support."
+                ? "Update your Bicino's firmware to install topographic maps."
+                : "Connect your Bicino to check topographic map support."
             return
         }
 

@@ -258,7 +258,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         do {
             incoming = try WatchSelectedBikeComputerV1.decode(data)
         } catch {
-            failClosedSelection("Selected Bike Computer sync is invalid")
+            failClosedSelection("Selected Bicino sync is invalid")
             return
         }
         if let current = selectedBikeComputerEnvelope {
@@ -266,7 +266,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             if incoming.revision == current.revision {
                 guard incoming == current else {
                     failClosedSelection(
-                        "Selected Bike Computer sync conflicts"
+                        "Selected Bicino sync conflicts"
                     )
                     return
                 }
@@ -1259,7 +1259,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                     channel: .auth
                   ),
                   let message = String(data: payload, encoding: .utf8) else {
-                fail("Bike Computer sent invalid protected auth data")
+                fail("Bicino sent invalid protected auth data")
                 return
             }
             handleProtectedAuthMessage(message)
@@ -1271,7 +1271,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             encoding: .utf8
         ), let authentication else {
             failAuthentication(
-                "Bike Computer sent invalid authentication data"
+                "Bicino sent invalid authentication data"
             )
             return
         }
@@ -1296,7 +1296,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             }
         } catch {
             failAuthentication(
-                "Bike Computer authentication proof was invalid"
+                "Bicino authentication proof was invalid"
             )
         }
     }
@@ -1337,7 +1337,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             }
         case "ERROR|lease_not_held", "ERROR|lease_rejected":
             fail(
-                "Bike Computer ride lease was lost",
+                "Bicino ride lease was lost",
                 reason: .leaseLost
             )
         default:
@@ -1369,14 +1369,14 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 from: raw,
                 channel: .navigation
               ) else {
-            fail("Bike Computer sent invalid protected navigation data")
+            fail("Bicino sent invalid protected navigation data")
             return
         }
         if payload.starts(with: RideBLEApplicationAcknowledgementV1.prefix) {
             guard let acknowledgement =
                     RideBLEApplicationAcknowledgementV1.decode(payload) else {
                 fail(
-                    "Bike Computer sent malformed ride acknowledgement",
+                    "Bicino sent malformed ride acknowledgement",
                     reason: .applicationRejected
                 )
                 return
@@ -1391,7 +1391,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   let framePayload = WatchRideAutomationTransportV1
                     .decodeNavigationFallback(payload),
                   let frame = RideAutomationFrame(framePayload) else {
-                fail("Bike Computer sent invalid ride automation fallback")
+                fail("Bicino sent invalid ride automation fallback")
                 return
             }
             onRideAutomationFrame?(frame)
@@ -1402,19 +1402,19 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         case .ignoredDeviceRequest:
             return
         case .invalidCapabilities:
-            fail("Bike Computer sent invalid capability data")
+            fail("Bicino sent invalid capability data")
             return
         case .capabilities(let decoded):
             capabilities = decoded
         }
         guard capabilities.supportsScopedController else {
-            fail("Bike Computer firmware does not support Watch navigation")
+            fail("Bicino firmware does not support Watch navigation")
             return
         }
         if demand.requiresWorkoutChannel {
             guard capabilities.supportsWorkoutTelemetry,
                   workoutCharacteristic != nil else {
-                fail("Bike Computer firmware lacks Watch workout telemetry")
+                fail("Bicino firmware lacks Watch workout telemetry")
                 return
             }
         }
@@ -1448,7 +1448,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 channel: .rideAutomation
               ),
               let frame = RideAutomationFrame(payload) else {
-            fail("Bike Computer sent invalid ride automation data")
+            fail("Bicino sent invalid ride automation data")
             return
         }
         onRideAutomationFrame?(frame)
@@ -1752,7 +1752,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 continue
             }
             guard let characteristic = characteristic(for: write.target) else {
-                fail("Bike Computer characteristic disappeared")
+                fail("Bicino characteristic disappeared")
                 return
             }
             let writeType: CBCharacteristicWriteType
@@ -1772,7 +1772,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 withoutResponseWatchdogTask = nil
                 writeType = .withoutResponse
             } else {
-                fail("Bike Computer characteristic is not writable")
+                fail("Bicino characteristic is not writable")
                 return
             }
             var payload = write.gpsDispatch?.payload() ?? write.payload
@@ -1999,7 +1999,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             case .recoverTransport:
                 self.applicationAckStartedAtUptime = nil
                 self.fail(
-                    "Bike Computer did not acknowledge critical state",
+                    "Bicino did not acknowledge critical state",
                     reason: .applicationTimeout
                 )
             }
@@ -2043,7 +2043,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             return
         case .invalidLeaseGeneration:
             fail(
-                "Bike Computer returned an invalid lease acknowledgement",
+                "Bicino returned an invalid lease acknowledgement",
                 reason: .applicationRejected
             )
         case .completed:
@@ -2070,22 +2070,22 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             switch result {
             case .busy:
                 fail(
-                    "Bike Computer ride lease became busy",
+                    "Bicino ride lease became busy",
                     reason: .leaseBusy
                 )
             case .unauthorized:
                 fail(
-                    "Bike Computer rejected the Watch ride lease",
+                    "Bicino rejected the Watch ride lease",
                     reason: .leaseLost
                 )
             case .malformed:
                 fail(
-                    "Bike Computer rejected malformed critical state",
+                    "Bicino rejected malformed critical state",
                     reason: .applicationRejected
                 )
             case .resourceRejected:
                 fail(
-                    "Bike Computer lacked resources for critical state",
+                    "Bicino lacked resources for critical state",
                     reason: .applicationRejected
                 )
             case .success, .stale:
@@ -2303,7 +2303,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   self.connectionGeneration == generation,
                   !self.transportStateMachine.isReady else { return }
             self.operationTimeoutTask = nil
-            self.fail("Bike Computer connection timed out")
+            self.fail("Bicino connection timed out")
         }
     }
 
@@ -2417,7 +2417,7 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
         }
         guard matches.count == 1, let matched = matches.first else {
             if matches.count > 1 {
-                fail("Two enrolled Bike Computers share an ambiguous code")
+                fail("Two enrolled Bicino devices share an ambiguous code")
             }
             return
         }
@@ -2506,7 +2506,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
               let service = peripheral.services?.first(where: {
                   $0.uuid == serviceUUID
               }) else {
-            fail("Bike Computer navigation service is unavailable")
+            fail("Bicino navigation service is unavailable")
             return
         }
         peripheral.discoverCharacteristics(
@@ -2530,7 +2530,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
         guard self.peripheral?.identifier == peripheral.identifier,
               transportStateMachine.phase == .authenticating else { return }
         guard error == nil else {
-            fail("Bike Computer characteristics are unavailable")
+            fail("Bicino characteristics are unavailable")
             return
         }
         for characteristic in service.characteristics ?? [] {
@@ -2549,7 +2549,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
               let navigationCharacteristic,
               routeCharacteristic != nil,
               gpsCharacteristic != nil else {
-            fail("Bike Computer firmware is missing Watch ride channels")
+            fail("Bicino firmware is missing Watch ride channels")
             return
         }
         peripheral.setNotifyValue(true, for: authCharacteristic)
@@ -2567,7 +2567,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
         guard self.peripheral?.identifier == peripheral.identifier,
               transportStateMachine.phase == .authenticating else { return }
         guard error == nil, characteristic.isNotifying else {
-            fail("Bike Computer notifications could not be enabled")
+            fail("Bicino notifications could not be enabled")
             return
         }
         if authCharacteristic?.isNotifying == true,
@@ -2620,7 +2620,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
             ) * 1_000))
         )
         if error != nil {
-            fail("Bike Computer rejected a Watch BLE write")
+            fail("Bicino rejected a Watch BLE write")
             return
         }
         _ = reduceTransport(.writerChanged(

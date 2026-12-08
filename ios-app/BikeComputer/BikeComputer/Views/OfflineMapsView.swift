@@ -32,7 +32,7 @@ struct OfflineMapsView: View {
             }
 
             Section(header: Text("Download Map")) {
-                Text("Move the map to frame the area you want to download to your Bike Computer.")
+                Text("Move the map to frame the area you want to download to your Bicino.")
                     .foregroundColor(.secondary)
 
                 Button(action: manager.beginMapAreaSelection) {

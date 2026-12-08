@@ -48,7 +48,7 @@ nonisolated enum DeviceScreenActivationReplyText {
                 return "Bicino can't switch screens right now. " +
                     "Leave its settings or pairing screen and try again."
             case .malformed:
-                return "Bicino didn't understand the request. Update the app and the bike computer."
+                return "Bicino didn't understand the request. Update the app and your Bicino's firmware."
             case .busy:
                 return "Bicino is still switching screens. Try again."
             }

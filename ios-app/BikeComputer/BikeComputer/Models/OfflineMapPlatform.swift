@@ -857,7 +857,7 @@ nonisolated enum MapActivationFailureText {
         let code = failure.split(separator: ":", maxSplits: 1).first.map(String.init) ?? failure
         switch code {
         case "activation_retry_limit":
-            return "The Bike Computer could not install this map after several tries. Upload it again."
+            return "Your Bicino could not install this map after several tries. Upload it again."
         default:
             return nil
         }
@@ -1319,7 +1319,7 @@ enum OfflineMapPoiRequestPolicy {
         let baseFormat = base.target?.rendererFormatVersion
         let unavailable: String?
         if !deviceSupportsMapPois {
-            unavailable = "Update the Bike Computer firmware to add points of interest."
+            unavailable = "Update your Bicino's firmware to add points of interest."
         } else if baseFormat != 3 && baseFormat != 4 {
             unavailable = "Points of interest require a street-label and 3D-building map."
         } else if base.target?.terrainProfileVersion != nil {
@@ -1407,17 +1407,17 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
             case .readerRequirementsUnsupported:
                 return "This map uses a format this app does not support. Update Bicino and try again."
             case .deviceReaderUnsupported:
-                return "This Bike Computer's firmware can't read this map's features. Install firmware that supports them, or download the area without them."
+                return "This Bicino's firmware can't read this map's features. Install firmware that supports them, or download the area without them."
             case .deviceReaderUnknown:
-                return "Reconnect the Bike Computer so Bicino can check which maps it can read, then try again."
+                return "Reconnect your Bicino so the app can check which maps it can read, then try again."
             case .deviceProtocolUnsupported:
-                return "This map needs compatible Bike Computer firmware. Update the device firmware and try again."
+                return "This map needs compatible Bicino firmware. Update the device firmware and try again."
             case .firmwareIdentityIncomplete, .firmwareIdentityMismatch:
                 // Only maps outside the durable contract carry an exact
                 // firmware identity.
                 return "This isn't a durable map, so it only installs on the firmware it was approved for. Download the area again with current firmware to get a copy that keeps working after updates."
             case .signingKeyNotTrusted:
-                return "The Bike Computer does not trust this map's signing key. Update its firmware and try again."
+                return "Your Bicino does not trust this map's signing key. Update its firmware and try again."
             case .notSignedStream, .missingSignatureCapability:
                 return "This map could not be verified. Download it again and try again."
             }
@@ -1479,26 +1479,26 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
                 return "The SD card is busy or unavailable. Try again shortly."
             }
             if body.contains("\"stream_repair_requires_removal\"") {
-                return "This map's copy on the Bike Computer is damaged. Remove it in Settings → Saved Maps (swipe left on the map), then install it again."
+                return "This map's copy on your Bicino is damaged. Remove it in Settings → Saved Maps (swipe left on the map), then install it again."
             }
             if body.contains("\"stream_session_conflict\"") {
-                return "Another copy of this map is on the Bike Computer. Choose another map first if this copy is in use. Then swipe left on it in Settings → Saved Maps, remove it from Bicino, and try again."
+                return "Another copy of this map is on your Bicino. Choose another map first if this copy is in use. Then swipe left on it in Settings → Saved Maps, remove it from your Bicino, and try again."
             }
             if body.contains("\"library_busy\"") {
-                return "The Bike Computer is finishing a map switch. Try again shortly."
+                return "Your Bicino is finishing a map switch. Try again shortly."
             }
             // The Bike Computer keeps one verified upload until it is installed.
             // Firmware resumes that installation when it starts.
             if body.contains("\"stream_ready_pending\"") {
-                return "Another map is still waiting to finish installing on the Bike Computer. Restart the Bike Computer to finish it, then try again."
+                return "Another map is still waiting to finish installing on your Bicino. Restart your Bicino to finish it, then try again."
             }
             // The previous map's cleanup keeps failing; each later upload
             // retries it, and choosing that map again lets uploads resume.
             if body.contains("\"stream_settle_previous\"") {
-                return "The Bike Computer is still cleaning up the map it used before. Try again shortly. If this keeps happening, choose that earlier map again in Settings → Saved Maps, then retry."
+                return "Your Bicino is still cleaning up the map it used before. Try again shortly. If this keeps happening, choose that earlier map again in Settings → Saved Maps, then retry."
             }
             if body.contains("\"activation_busy\"") || body.contains("\"operation_busy\"") {
-                return "The Bike Computer is still installing another map. Wait for it to finish, then try again."
+                return "Your Bicino is still installing another map. Wait for it to finish, then try again."
             }
             if status == 429,
                let data = body.data(using: .utf8),
@@ -1859,15 +1859,15 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
         case "library_in_use":
             return "That map is in use or retained for recovery and cannot be removed yet."
         case "library_operation_pending":
-            return "A map installation on the Bike Computer is still pending. Resume it, or cancel the map installation, then try again."
+            return "A map installation on your Bicino is still pending. Resume it, or cancel the map installation, then try again."
         case "library_policy_write":
-            return "The Bike Computer could not save the map choice yet. It keeps the choice and retries; refresh to check."
+            return "Your Bicino could not save the map choice yet. It keeps the choice and retries; refresh to check."
         case "library_owner":
-            return "The Bike Computer is busy with another map task and updates its saved maps when it finishes. If this does not clear, restart the Bike Computer."
+            return "Your Bicino is busy with another map task and updates its saved maps when it finishes. If this does not clear, restart your Bicino."
         case "stream_settle_previous":
-            return "The Bike Computer is still cleaning up the map it used before. Try again shortly, or choose that earlier map again first."
+            return "Your Bicino is still cleaning up the map it used before. Try again shortly, or choose that earlier map again first."
         case "library_storage_unavailable":
-            return "The Bike Computer has no usable microSD card, so it cannot show or store maps. Insert or reseat the card, then restart the Bike Computer."
+            return "Your Bicino has no usable microSD card, so it cannot show or store maps. Insert or reseat the card, then restart your Bicino."
         default:
             return "Could not update the device maps. Refresh and try again."
         }

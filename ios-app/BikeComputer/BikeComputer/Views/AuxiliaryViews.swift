@@ -143,7 +143,7 @@ struct ReadyToNavigateView: View {
                     .font(.subheadline)
                     .foregroundColor(.secondary)
             } else {
-                Text("Connect to bike computer first")
+                Text("Connect your Bicino first")
                     .font(.subheadline)
                     .foregroundColor(.orange)
             }

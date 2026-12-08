@@ -41,7 +41,7 @@ enum FirmwareUpdateError: LocalizedError, Equatable {
         case .missingTransferSession:
             return "Device did not report a firmware transfer session"
         case .firmwareMaintenanceUnsupported:
-            return "Firmware update requires Bike Computer firmware with maintenance mode"
+            return "Firmware update requires Bicino firmware with maintenance mode"
         case .otaIneligible(let code):
             return "Device cannot install OTA firmware (\(code))"
         case .maintenanceReconnectFailed:
@@ -336,9 +336,9 @@ struct FirmwareStorageMigrationNotice: Codable, Equatable {
     static let statusMessage = "SD card upgrade needs one full power cycle"
     static let completionStatus = "SD card upgrade complete"
     static let instructions =
-        "Your maps are available in compatibility mode. Fully power the "
-        + "Bike Computer off, disconnect USB power, wait 10 seconds, then "
-        + "turn it on again. Bicino will clear this notice after the device "
+        "Your maps are available in compatibility mode. Fully power your "
+        + "Bicino off, disconnect USB power, wait 10 seconds, then "
+        + "turn it on again. The app will clear this notice after the device "
         + "confirms native SD card mode."
 }
 
