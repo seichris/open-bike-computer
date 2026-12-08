@@ -272,6 +272,10 @@ struct SocialRuntimeTests {
     }
 
     static func main() async throws {
+        require(SocialFailure.isCancellation(SocialFailure.cancelled), "provider cancellation should stay quiet")
+        require(SocialFailure.isCancellation(CancellationError()), "task cancellation should stay quiet")
+        require(SocialFailure.isCancellation(URLError(.cancelled)), "cancelled network requests should stay quiet")
+        require(!SocialFailure.isCancellation(URLError(.timedOut)), "network timeouts should still be shown")
         let privacyFailures = try await FriendLiveServiceTests.privacyRegressions() + roomPrivacyRegressions()
         require(privacyFailures.isEmpty, privacyFailures.joined(separator: "\n"))
         try await linkAccountIsolation()
