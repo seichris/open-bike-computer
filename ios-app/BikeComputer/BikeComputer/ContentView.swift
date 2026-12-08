@@ -1841,7 +1841,17 @@ struct ContentView: View {
             !coordinator.isNavigating && !workoutStore.shouldMaintainWorkoutServices &&
             !offlineMapManager.isMapAreaSelectionActive &&
             !offlineMapManager.isDeviceTransferBusy && !offlineMapManager.hasActiveBackgroundUpload &&
-            !mapWorkHoldsDevicePrompt
+            !mapWorkHoldsMapSwitchPrompt
+    }
+
+    /// A download that only waits for a map server it cannot reach lets
+    /// "Switch Bicino map?" through; see `mapWorkHoldsMapSwitchPrompt`.
+    private var mapWorkHoldsMapSwitchPrompt: Bool {
+        OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+            holdsDevicePrompt: mapWorkHoldsDevicePrompt,
+            isWaitingForMapServer: offlineMapManager.isWaitingForMapServer,
+            hasDownloadedPack: offlineMapManager.downloadedPackURL != nil
+        )
     }
 
     private var mapWorkHoldsDevicePrompt: Bool {

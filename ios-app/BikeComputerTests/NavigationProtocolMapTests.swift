@@ -2720,6 +2720,98 @@ extension NavigationProtocolTests {
             "a forgotten download leaves no ended record"
         )
 
+        // A download that is still under way cannot move while the map server
+        // is out of reach. It keeps the download offer away, but after two
+        // failed attempts in a row it lets "Switch Bicino map?" through: the
+        // other map is on the Bicino's card and needs no connection.
+        func holdsMapSwitchPrompt(_ manager: OfflineMapManager) -> Bool {
+            OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+                holdsDevicePrompt: holdsDevicePrompt(manager),
+                isWaitingForMapServer: manager.isWaitingForMapServer,
+                hasDownloadedPack: manager.downloadedPackURL != nil
+            )
+        }
+        func waitForMapServerWait(_ manager: OfflineMapManager, expected: Bool) async -> Bool {
+            for _ in 0..<300 where manager.isWaitingForMapServer != expected {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return manager.isWaitingForMapServer == expected
+        }
+        final class MapServerWaitProbe {
+            weak var manager: OfflineMapManager?
+            var waitingAtEachWait: [Bool] = []
+        }
+        OfflineMapJobPersistence.save(
+            jobId: "job-waiting",
+            serverURLString: failedServer,
+            defaults: failedDefaults
+        )
+        OfflineMapTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+        let waitProbe = MapServerWaitProbe()
+        let waitingManager = OfflineMapManager(
+            defaults: failedDefaults,
+            mapPlatformSession: session,
+            mapServerRetrySleep: { _ in
+                if let manager = waitProbe.manager {
+                    waitProbe.waitingAtEachWait.append(manager.isWaitingForMapServer)
+                }
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        )
+        waitProbe.manager = waitingManager
+        waitingManager.resumePendingMapJobIfNeeded()
+        let outOfReach = await waitForMapServerWait(waitingManager, expected: true)
+        assert(outOfReach, "a download whose attempts keep failing waits for the map server")
+        assertEqual(
+            Array(waitProbe.waitingAtEachWait.prefix(2)),
+            [false, true],
+            "one failed attempt does not count as out of reach; the second in a row does"
+        )
+        assert(
+            waitingManager.isBusy && !waitingManager.hasTerminalMapJobFailure &&
+                holdsDevicePrompt(waitingManager),
+            "a download that waits for the map server still holds the download offer"
+        )
+        assert(
+            !holdsMapSwitchPrompt(waitingManager),
+            "a download that only waits for the map server lets Switch Bicino map? through"
+        )
+
+        let preparingResponse = endedJobResponse("job-waiting", status: "converting_features")
+        OfflineMapTestURLProtocol.configure { request in
+            request.url?.path == "/v1/map-jobs/job-waiting" ? (200, preparingResponse) : (404, Data())
+        }
+        let reachedAgain = await waitForMapServerWait(waitingManager, expected: false)
+        var preparing = false
+        for _ in 0..<300 where !preparing {
+            preparing = waitingManager.currentJob?.status == "converting_features"
+            if !preparing { try? await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        assert(reachedAgain && preparing, "the download goes on when the map server answers again")
+        assert(
+            waitingManager.isBusy && holdsMapSwitchPrompt(waitingManager),
+            "a download the map server is preparing holds Switch Bicino map? again"
+        )
+
+        OfflineMapTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+        let outOfReachAgain = await waitForMapServerWait(waitingManager, expected: true)
+        assert(
+            outOfReachAgain && !holdsMapSwitchPrompt(waitingManager),
+            "losing the map server during preparation lets the switch prompt through again"
+        )
+        waitingManager.pausePendingMapJob()
+        let pausedWaiting = await waitForMapBusyState(waitingManager, expected: false)
+        assert(
+            pausedWaiting && !waitingManager.isWaitingForMapServer,
+            "a paused download no longer waits for the map server"
+        )
+        assert(
+            waitingManager.hasPendingMapJob && holdsMapSwitchPrompt(waitingManager),
+            "a paused download can be resumed and holds both prompts"
+        )
+        waitingManager.forgetPendingMapJob()
+        assert(!waitingManager.hasPendingMapJob, "the waiting download can be discarded")
+
         let endedRecordSuite = "offline-map-ended-record-\(UUID().uuidString)"
         let endedRecordDefaults = UserDefaults(suiteName: endedRecordSuite)!
         defer { endedRecordDefaults.removePersistentDomain(forName: endedRecordSuite) }
@@ -4308,10 +4400,20 @@ extension NavigationProtocolTests {
             "the prompts about the Bicino's map wait while the rider is busy with a route on the main map"
         )
         assert(
-            source.contains("!offlineMapManager.hasActiveBackgroundUpload &&\n            !mapWorkHoldsDevicePrompt\n") &&
+            source.contains("!offlineMapManager.hasActiveBackgroundUpload &&\n            !mapWorkHoldsMapSwitchPrompt\n") &&
                 source.contains("isOfflineMapOperationBlocking: mapWorkHoldsDevicePrompt,") &&
                 source.contains("jobEndedForGood: offlineMapManager.hasTerminalMapJobFailure"),
             "both prompts about the Bicino's map ask one rule whether map work holds them"
+        )
+        assert(
+            source.contains(
+                "OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(\n" +
+                    "            holdsDevicePrompt: mapWorkHoldsDevicePrompt,\n" +
+                    "            isWaitingForMapServer: offlineMapManager.isWaitingForMapServer,\n" +
+                    "            hasDownloadedPack: offlineMapManager.downloadedPackURL != nil\n"
+            ) &&
+                !source.contains("isOfflineMapOperationBlocking: mapWorkHoldsMapSwitchPrompt"),
+            "only Switch Bicino map? passes a download that waits for a map server out of reach"
         )
         assert(
             source.contains("        if offlineMapManager.hasTerminalMapJobFailure {\n") &&

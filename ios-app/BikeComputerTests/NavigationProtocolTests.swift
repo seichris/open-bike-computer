@@ -10856,6 +10856,37 @@ struct NavigationProtocolTests {
                 mapWorkHolds(pending: true, job: true, pack: true, endedForGood: true),
             "an ended download still holds the prompts while the app is checking it or holds a map to install"
         )
+        // A rider without coverage had a pending download that kept trying
+        // the map server. It held "Switch Bicino map?" although the other map
+        // was on the Bicino's card and needed no connection.
+        func mapWorkHoldsSwitch(
+            holds: Bool = true, waitingForServer: Bool = false, pack: Bool = false
+        ) -> Bool {
+            OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+                holdsDevicePrompt: holds, isWaitingForMapServer: waitingForServer,
+                hasDownloadedPack: pack
+            )
+        }
+        assert(
+            mapWorkHoldsSwitch() && mapWorkHoldsSwitch(pack: true) && !mapWorkHoldsSwitch(holds: false),
+            "map work that holds the download offer holds the switch prompt as well"
+        )
+        assert(
+            !mapWorkHoldsSwitch(waitingForServer: true) &&
+                !mapWorkHoldsSwitch(holds: false, waitingForServer: true),
+            "a download that only waits for a map server out of reach lets the switch prompt through"
+        )
+        assert(
+            mapWorkHoldsSwitch(waitingForServer: true, pack: true),
+            "a map that is still to be installed holds the switch prompt whatever the server does"
+        )
+        assert(
+            !OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 0) &&
+                !OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 1) &&
+                OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 2) &&
+                OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 9),
+            "one failed attempt leaves the map server in reach; two in a row do not"
+        )
         // In Saved Maps the dialog for a recorded download offered "Retry
         // Existing Map", which does nothing once the download has ended.
         func newSelectionStep(

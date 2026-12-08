@@ -1109,6 +1109,15 @@ nonisolated enum OfflineMapPollingRetryPolicy {
         let seconds = min(2 * (1 << exponent), 30)
         return UInt64(seconds) * 1_000_000_000
     }
+
+    /// Attempts in a row that have to fail before the map server counts as
+    /// out of reach. One failed attempt is retried two seconds later and is
+    /// too little to say so.
+    static let unreachableFailureStreak = 2
+
+    static func isOutOfReach(failureStreak: Int) -> Bool {
+        failureStreak >= unreachableFailureStreak
+    }
 }
 
 nonisolated enum OfflineMapOnboardingStep: Equatable {
@@ -1227,6 +1236,24 @@ nonisolated enum OfflineMapOnboardingPolicy {
         if isBusy || hasDownloadedPack { return true }
         if jobEndedForGood { return false }
         return hasPendingMapJob || hasCurrentJob || hasError
+    }
+
+    /// Whether work on an offline map holds "Switch Bicino map?". The work
+    /// that holds the download offer holds it too, with one exception: a
+    /// download that only waits for a map server it cannot reach. Nothing is
+    /// coming from that download for now, and the other map is already on the
+    /// Bicino's card, so switching to it needs no connection. A rider without
+    /// coverage is the one who needs it. The download offer stays held: it
+    /// could only start a second download, which needs the same server.
+    static func mapWorkHoldsMapSwitchPrompt(
+        holdsDevicePrompt: Bool,
+        isWaitingForMapServer: Bool,
+        hasDownloadedPack: Bool
+    ) -> Bool {
+        guard holdsDevicePrompt else { return false }
+        // A map that is already on the iPhone is still to be installed.
+        if hasDownloadedPack { return true }
+        return !isWaitingForMapServer
     }
 
     /// The prompts about the map on the Bicino ("Switch Bicino map?" and
@@ -2471,6 +2498,11 @@ final class OfflineMapManager: ObservableObject {
     @Published private(set) var transferProgress: Double = 0
     @Published private(set) var isBusy = false
     @Published private(set) var isMapJobProcessing = false
+    /// True while work on a pending download only waits for a map server it
+    /// cannot reach: its last attempts failed in a row and it keeps trying.
+    /// Nothing is coming from the download for now.
+    @Published private(set) var isWaitingForMapServer = false
+    private var mapServerFailureStreak = 0
     @Published private(set) var isDeviceTransferBusy = false
     @Published private(set) var hasActiveBackgroundUpload = false
     @Published private(set) var isServerRecoveryCheckPending = false
@@ -2563,6 +2595,9 @@ final class OfflineMapManager: ObservableObject {
     private let mapPlatformSession: URLSession
     private let bicinoServiceSession: BicinoServiceSession
     private let packDownload: PackDownloadOperation
+    /// The wait between two attempts to reach the map server, and between
+    /// two looks at a map that is being prepared. Tests shorten it.
+    private let mapServerRetrySleep: @MainActor (UInt64) async throws -> Void
     private let previewLoad: OfflineMapPreviewLoadOperation
     private let mapSnapshot: OfflineMapSnapshotOperation
     private let detailMapSnapshot: OfflineMapSnapshotOperation
@@ -2667,7 +2702,10 @@ final class OfflineMapManager: ObservableObject {
             try SavedMapArtifactMetadataStore.save(metadata, for: url)
         },
         diagnosticsRecorder: (any RideDiagnosticsEventSink)? = nil,
-        deviceTransferManager: DeviceTransferManager? = nil
+        deviceTransferManager: DeviceTransferManager? = nil,
+        mapServerRetrySleep: @escaping @MainActor (UInt64) async throws -> Void = { nanoseconds in
+            try await Task.sleep(nanoseconds: nanoseconds)
+        }
     ) {
         OfflineMapPackCompatibilityArchive.removeOrphans()
         self.defaults = defaults
@@ -2680,6 +2718,7 @@ final class OfflineMapManager: ObservableObject {
             )
         self.bicinoServiceSession = bicinoServiceSession
         self.packDownload = packDownload
+        self.mapServerRetrySleep = mapServerRetrySleep
         self.previewLoad = previewLoad
         self.mapSnapshot = mapSnapshot
         self.detailMapSnapshot = detailMapSnapshot
@@ -5561,13 +5600,15 @@ final class OfflineMapManager: ObservableObject {
         while !Task.isCancelled {
             do {
                 let currentClient = try await bicinoServiceSession.clientForCurrentNetwork(client)
-                return try await currentClient.jobs()
+                let jobs = try await currentClient.jobs()
+                noteMapServerReached()
+                return jobs
             } catch {
                 guard OfflineMapPollingRetryPolicy.shouldRetry(error) else { throw error }
                 failureCount += 1
-                statusMessage = "reconnecting to map server"
-                try await Task.sleep(
-                    nanoseconds: OfflineMapPollingRetryPolicy.delayNanoseconds(
+                noteMapServerRetry()
+                try await mapServerRetrySleep(
+                    OfflineMapPollingRetryPolicy.delayNanoseconds(
                         failureCount: failureCount
                     )
                 )
@@ -5584,15 +5625,17 @@ final class OfflineMapManager: ObservableObject {
             do {
                 // Origin selection may fail transiently before an installation request is sent.
                 let client = try await makeClient(serverURLString: serverURLString)
-                return try await ensureRegisteredInstallation(client: client)
+                let registered = try await ensureRegisteredInstallation(client: client)
+                noteMapServerReached()
+                return registered
             } catch {
                 guard OfflineMapPollingRetryPolicy.shouldRetry(error) else {
                     throw error
                 }
                 failureCount += 1
-                statusMessage = "reconnecting to map server"
-                try await Task.sleep(
-                    nanoseconds: OfflineMapPollingRetryPolicy.delayNanoseconds(
+                noteMapServerRetry()
+                try await mapServerRetrySleep(
+                    OfflineMapPollingRetryPolicy.delayNanoseconds(
                         failureCount: failureCount
                     )
                 )
@@ -6136,15 +6179,17 @@ final class OfflineMapManager: ObservableObject {
                 pollIntervalNanoseconds: OfflineMapDefaults.mapJobPollIntervalNanoseconds,
                 fetch: { id in
                     let currentClient = try await self.bicinoServiceSession.clientForCurrentNetwork(client)
-                    return try await currentClient.job(id: id)
+                    let job = try await currentClient.job(id: id)
+                    self.noteMapServerReached()
+                    return job
                 },
-                sleep: { nanoseconds in try await Task.sleep(nanoseconds: nanoseconds) },
+                sleep: { nanoseconds in try await self.mapServerRetrySleep(nanoseconds) },
                 onUpdate: { [weak self] job in
                     self?.currentJob = job
                     self?.statusMessage = job.status
                 },
                 onRetry: { [weak self] in
-                    self?.statusMessage = "reconnecting to map server"
+                    self?.noteMapServerRetry()
                 }
             )
         } catch {
@@ -8978,6 +9023,22 @@ final class OfflineMapManager: ObservableObject {
         )
     }
 
+    /// An attempt to reach the map server failed and will be made again.
+    private func noteMapServerRetry() {
+        mapServerFailureStreak += 1
+        statusMessage = "reconnecting to map server"
+        let isWaiting = OfflineMapPollingRetryPolicy.isOutOfReach(
+            failureStreak: mapServerFailureStreak
+        )
+        if isWaitingForMapServer != isWaiting { isWaitingForMapServer = isWaiting }
+    }
+
+    /// The map server answered, or nothing is trying to reach it any more.
+    private func noteMapServerReached() {
+        mapServerFailureStreak = 0
+        if isWaitingForMapServer { isWaitingForMapServer = false }
+    }
+
     private func runBusy(_ operation: @MainActor @escaping () async throws -> Void) async {
         activityCounter.begin()
         isBusy = activityCounter.isBusy
@@ -8985,6 +9046,7 @@ final class OfflineMapManager: ObservableObject {
         defer {
             activityCounter.end()
             isBusy = activityCounter.isBusy
+            if !isBusy { noteMapServerReached() }
         }
         do {
             try await operation()
