@@ -1195,6 +1195,7 @@ struct NavigationProtocolTests {
         testOfflineMapManagerRepairsGeneratedPackDefaults()
         testOfflineMapManagerRenamesCachedPack()
         testSavedMapRenameViewWiring()
+        testMapPromptsNameTheBicino()
         testSettingsSheetPresentationWiring()
         testStravaRouteCatalogUIWiring()
         testLandingMapConnectionStatusPositioning()

@@ -3555,6 +3555,36 @@ extension NavigationProtocolTests {
         )
     }
 
+    /// "Switch Bicino map?" and the download offer show in the same place
+    /// about the same device, so both call it the rider's Bicino.
+    static func testMapPromptsNameTheBicino() {
+        let sourceURL = URL(fileURLWithPath:
+            "ios-app/BikeComputer/BikeComputer/Views/OfflineMapOnboardingView.swift"
+        )
+        guard let source = try? String(contentsOf: sourceURL, encoding: .utf8) else {
+            assert(false, "map prompt view source should be available to the integration test")
+            return
+        }
+        assert(
+            source.contains("is already saved to your Bicino."),
+            "the switch prompt names the Bicino"
+        )
+        assert(
+            source.contains("\"Choose an area to download to your Bicino.\""),
+            "the download offer names the Bicino"
+        )
+        assert(
+            source.contains(
+                "\"Your current location is used to prepare the right offline map for your Bicino.\""
+            ),
+            "the download offer names the Bicino before location access is granted"
+        )
+        assert(
+            !source.contains("Bike Computer"),
+            "the map prompts do not call the Bicino a Bike Computer"
+        )
+    }
+
     static func testSavedMapRenameViewWiring() {
         let sourceURL = URL(fileURLWithPath:
             "ios-app/BikeComputer/BikeComputer/Views/SettingsView.swift"
