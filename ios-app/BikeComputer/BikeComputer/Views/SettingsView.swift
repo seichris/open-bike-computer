@@ -1234,9 +1234,7 @@ private struct SavedMapsSettingsSection: View {
             if hasPendingMapRow {
                 PendingSavedMapRow(
                     manager: manager,
-                    onChooseAnotherMap: {
-                        isShowingPendingMapChoice = true
-                    }
+                    onChooseAnotherMap: requestNewMapSelection
                 )
                 .environmentObject(bleManager)
             }
@@ -1277,12 +1275,19 @@ private struct SavedMapsSettingsSection: View {
         }
         .onChange(of: bleManager.transferConnectionEpoch) { _ in mapToRemove = nil }
         .confirmationDialog(
-            "A Map Download Is Pending",
+            manager.hasTerminalMapJobFailure
+                ? "This Map Download Has Ended"
+                : "A Map Download Is Pending",
             isPresented: $isShowingPendingMapChoice,
             titleVisibility: .visible
         ) {
-            Button("Retry Existing Map") {
-                manager.retryPendingMapJob(bleManager: bleManager)
+            // An ended download that the app is still checking, or that left
+            // a map to install, asks here too. Retrying does nothing for it,
+            // so it gets no retry button.
+            if !manager.hasTerminalMapJobFailure {
+                Button("Retry Existing Map") {
+                    manager.retryPendingMapJob(bleManager: bleManager)
+                }
             }
             Button("Discard and Choose New Map", role: .destructive) {
                 beginNewMapSelection(discardPendingMap: true)
@@ -1290,8 +1295,11 @@ private struct SavedMapsSettingsSection: View {
             Button("Cancel", role: .cancel) { }
         } message: {
             Text(
-                "Retry the existing map with a fresh download link, or discard " +
-                    "its local pending state before choosing another area."
+                manager.hasTerminalMapJobFailure
+                    ? "This map download has ended and cannot be retried. " +
+                        "Discard it before choosing another area."
+                    : "Retry the existing map with a fresh download link, or discard " +
+                        "its local pending state before choosing another area."
             )
         }
         .onChange(of: focusedPackFilename) { newValue in
@@ -1392,11 +1400,19 @@ private struct SavedMapsSettingsSection: View {
     }
 
     private func requestNewMapSelection() {
-        if manager.hasPendingMapJob {
+        switch OfflineMapNewSelectionPolicy.step(
+            hasPendingMapJob: manager.hasPendingMapJob,
+            jobEndedForGood: manager.hasTerminalMapJobFailure,
+            isBusy: manager.isBusy,
+            hasDownloadedPack: manager.downloadedPackURL != nil
+        ) {
+        case .select:
+            beginNewMapSelection(discardPendingMap: false)
+        case .askRetryOrDiscard:
             isShowingPendingMapChoice = true
-            return
+        case .replaceEnded:
+            beginNewMapSelection(discardPendingMap: true)
         }
-        beginNewMapSelection(discardPendingMap: false)
     }
 
     private func beginNewMapSelection(discardPendingMap: Bool) {
