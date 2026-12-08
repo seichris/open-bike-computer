@@ -1,4 +1,5 @@
 #include "../social_riders/social_riders.hpp"
+#include "../local_time/local_time.hpp"
 #include "../firmware_update/firmware_metadata_compatibility.hpp"
 #include "board_traits.hpp"
 #ifdef WAVESHARE_EPAPER_397
@@ -162,6 +163,9 @@ static runtime_ownership::Snapshot<NavigationData,
                                    runtime_ownership::CriticalSection> currentNavData;
 static std::atomic<int16_t> phoneBatteryLevelPercent{-1};
 static std::atomic<bool> phoneBatteryCharging{false};
+// Setting 41, written where map settings are applied and read by the LVGL
+// task.
+static std::atomic<int32_t> localTimeSetting{local_time::UNKNOWN};
 static std::atomic<bool> bleSessionAuthenticated{false};
 static bool bleSessionUsesIndependentMapProfiles = false;
 static bool bleSessionSupportsStreetLabels = false;
@@ -1164,6 +1168,7 @@ bool phoneRideTotalsFresh(uint32_t nowMs) {
 
 int16_t getPhoneBatteryLevelPercent() { return phoneBatteryLevelPercent; }
 bool isPhoneBatteryCharging() { return phoneBatteryCharging; }
+int32_t getLocalTimeSetting() { return localTimeSetting; }
 
 DestinationCatalogSnapshot getDestinationCatalogSnapshot() {
   portENTER_CRITICAL(&destinationPickerMux);
@@ -6624,6 +6629,29 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
     Serial.printf("BLE Settings: friendMarkerScale = %u%%\n", unsigned(scale));
     break;
   }
+  case local_time::SETTING_ID: {
+    // Firmware without the Clock screen has no use for it and stores nothing.
+    if constexpr (!screen_configuration_protocol::CLOCK_FACE_ENABLED)
+      return;
+    // The phone re-sends this on every connection and when its zone or clock
+    // style changes; only a change reaches flash. The RTC itself stays UTC.
+    if (!local_time::isValidSetting(settingValue)) {
+      Serial.printf("BLE Settings: rejected local time 0x%08lx from %s\n",
+                    static_cast<unsigned long>(settingValue),
+                    source == nullptr ? "unknown" : source);
+      return;
+    }
+    if (localTimeSetting.exchange(settingValue) != settingValue) {
+      settingsPrefs.begin("mapSettings", false);
+      settingsPrefs.putInt("localTime", settingValue);
+      settingsPrefs.end();
+    }
+    const local_time::Zone zone = local_time::decodeSetting(settingValue);
+    Serial.printf("BLE Settings: localTime = UTC%+d min, %s-hour\n",
+                  static_cast<int>(zone.utcOffsetMinutes),
+                  zone.twelveHour ? "12" : "24");
+    return;
+  }
   case 12:
     if (!displayPowerManager.requestUserBrightness(settingValue)) {
       Serial.printf("BLE Settings: brightness persistence failed from %s\n",
@@ -8411,6 +8439,12 @@ static void loadSettingsFromNVS() {
   mapRenderSettings.tapToSwitchScreens = prefs.getUChar("tapSwitch", 0);
   mapRenderSettings.friendMarkerScalePercent = social_riders::clampMarkerScale(
       prefs.getUShort("friendScale", social_riders::MIN_MARKER_SCALE));
+  {
+    const int32_t storedLocalTime = prefs.getInt("localTime", local_time::UNKNOWN);
+    localTimeSetting.store(local_time::isValidSetting(storedLocalTime)
+                               ? storedLocalTime
+                               : local_time::UNKNOWN);
+  }
   if (board_traits::epaper) {
     mapRenderSettings.mapNavigationBirdsEyeEnabled = 0;
     mapRenderSettings.mapNavigation3DBuildingsEnabled = 0;

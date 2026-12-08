@@ -1053,6 +1053,7 @@ struct NavigationProtocolTests {
         testBLEManagerGatesAutomaticDisplayOffForLegacyFirmware()
         testBLEManagerSendsAutomaticDisplayOffAfterCapabilityNegotiation()
         testBLEManagerSendsFriendMarkerScaleOnlyToSupportingFirmware()
+        testBLEManagerSendsLocalTimeOnlyToClockFirmware()
         testBLEManagerSendsAutomaticDisplayOffSetting()
         testBLEManagerRetriesAutomaticDisplayOffAfterQueuePressure()
         testBLEManagerSendsDisplayInactivityTimeouts()

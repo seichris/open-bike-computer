@@ -52,6 +52,8 @@ constexpr bool RIDE_GAUGES_ENABLED = true;
 #else
 constexpr bool RIDE_GAUGES_ENABLED = false;
 #endif
+// The clock face follows the same per-panel qualification.
+constexpr bool CLOCK_FACE_ENABLED = RIDE_GAUGES_ENABLED;
 
 constexpr uint32_t SUPPORTED_SCREEN_TYPES =
     screenTypeBit(ScreenType::Map) |
@@ -59,6 +61,7 @@ constexpr uint32_t SUPPORTED_SCREEN_TYPES =
     screenTypeBit(ScreenType::RideStats) |
     (RIDE_GAUGES_ENABLED ? (screenTypeBit(ScreenType::Speed) |
                             screenTypeBit(ScreenType::PowerCadence)) : 0) |
+    (CLOCK_FACE_ENABLED ? screenTypeBit(ScreenType::Clock) : 0) |
     screenTypeBit(ScreenType::MapNavigation) |
     screenTypeBit(ScreenType::BatteryStatus) |
     (world_radio_config::ENABLED ? screenTypeBit(ScreenType::WorldRadio) : 0) |
@@ -231,7 +234,7 @@ inline bool isValidUtf8Name(const char *value, std::size_t length) {
 
 inline bool isSupportedScreenType(ScreenType type) {
   const uint8_t raw = static_cast<uint8_t>(type);
-  return raw <= static_cast<uint8_t>(ScreenType::PowerCadence) &&
+  return raw <= static_cast<uint8_t>(ScreenType::Clock) &&
          (SUPPORTED_SCREEN_TYPES & (1UL << raw)) != 0;
 }
 
@@ -424,6 +427,7 @@ inline std::size_t payloadSize(ScreenType type) {
   case ScreenType::BatteryStatus:
   case ScreenType::PowerCadence:
   case ScreenType::Speed:
+  case ScreenType::Clock:
   case ScreenType::WorldRadio:
   case ScreenType::Elevation:
     return EMPTY_PAYLOAD_BYTES;
@@ -474,6 +478,7 @@ inline bool encodePayload(Writer &writer, const ScreenInstance &instance) {
   case ScreenType::BatteryStatus:
   case ScreenType::PowerCadence:
   case ScreenType::Speed:
+  case ScreenType::Clock:
   case ScreenType::WorldRadio:
   case ScreenType::Elevation:
     return writer.byte(PAYLOAD_VERSION);
@@ -631,7 +636,8 @@ inline DecodeResult decodeDocument(const uint8_t *input, std::size_t length,
     instance.type = static_cast<ScreenType>(rawType);
     if (!isSupportedScreenType(instance.type)) {
       const bool removable = instance.type == ScreenType::Nearby ||
-          instance.type == ScreenType::Speed || instance.type == ScreenType::PowerCadence;
+          instance.type == ScreenType::Speed || instance.type == ScreenType::PowerCadence ||
+          instance.type == ScreenType::Clock;
       if (!stored || !removable) return DecodeResult::Unsupported;
       unsupportedScreens |= 1UL << index;
     }
@@ -690,6 +696,7 @@ inline DecodeResult decodeDocument(const uint8_t *input, std::size_t length,
     case ScreenType::BatteryStatus:
     case ScreenType::PowerCadence:
     case ScreenType::Speed:
+    case ScreenType::Clock:
     case ScreenType::WorldRadio:
     case ScreenType::Elevation: {
       uint8_t version = 0;
@@ -913,7 +920,7 @@ inline ActivationDecode decodeActivationRequest(const uint8_t *data,
     return ActivationDecode::Malformed;
   for (uint8_t index = 0; index < typeCount; ++index) {
     const uint8_t rawType = data[ACTIVATION_HEADER_BYTES + index];
-    if (rawType > static_cast<uint8_t>(ScreenType::PowerCadence))
+    if (rawType > static_cast<uint8_t>(ScreenType::Clock))
       return ActivationDecode::Malformed;
     request.types[index] = static_cast<ScreenType>(rawType);
   }
