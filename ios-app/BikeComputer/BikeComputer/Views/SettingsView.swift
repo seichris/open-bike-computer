@@ -4249,7 +4249,7 @@ private struct DeveloperSettingsView: View {
                             cyclingSensorDetectionCoordinator
                     )
                 } label: {
-                    Label("Manage Bike Computers", systemImage: "bicycle")
+                    Label("Bicino & Bike Sensors", systemImage: "bicycle")
                 }
 
                 Button(action: {
@@ -4290,7 +4290,7 @@ private struct DeveloperSettingsView: View {
 
     private var connectionSummary: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("Bike Computer")
+            Text("Bicino")
                 .font(.body)
 
             Spacer()

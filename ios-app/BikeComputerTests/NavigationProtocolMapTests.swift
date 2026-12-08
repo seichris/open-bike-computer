@@ -3730,14 +3730,10 @@ extension NavigationProtocolTests {
 
     /// Messages on iPhone and Apple Watch call the device a Bicino. Comments,
     /// log lines and scan reasons are not shown to riders. A message split
-    /// over lines with `+` is read as one. The texts listed here keep the
-    /// older wording on purpose: screen titles whose naming is undecided, and
-    /// the two descriptions that say what a Bicino is.
+    /// over lines with `+` is read as one. The two texts listed here keep
+    /// "bike computer" on purpose: they say what a Bicino is.
     static func testMessagesNameTheBicino() {
         let textsKeptOnPurpose: Set<String> = [
-            "Add Bike Computer",
-            "Bike Computer",
-            "Manage Bike Computers",
             "Bicino bike computer",
             "Shows a screen on the connected Bicino bike computer."
         ]
