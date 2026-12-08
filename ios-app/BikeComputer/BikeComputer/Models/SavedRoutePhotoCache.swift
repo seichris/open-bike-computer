@@ -1,4 +1,3 @@
-import Combine
 import CoreGraphics
 import Foundation
 import MapKit
@@ -128,45 +127,54 @@ nonisolated enum SavedRoutePhotoFraming {
     }
 }
 
-/// Still map photos of saved routes, keyed by exact revision and size. One
-/// render runs per key however many rows or sheets ask for it; it is
-/// cancelled once every caller has gone away. Ready photos are bounded per
-/// kind, least recently requested first out. A failure is remembered until
-/// `retry` so a scrolling list does not hammer MapKit.
+nonisolated struct SavedRoutePhoto: Sendable {
+    let image: CGImage
+    let scale: CGFloat
+}
+
+/// Still photos keyed by exact route revision and size. Visible rows share
+/// work, and a job occupies a slot until its renderer actually returns.
 @MainActor
-final class SavedRoutePhotoCache<Photo>: ObservableObject {
+final class SavedRoutePhotoCache {
     enum Phase {
         case loading
-        case ready(Photo)
+        case ready(SavedRoutePhoto)
         case unavailable
     }
 
     typealias Render = @MainActor (
         SavedRoutePhotoGeometryRequest,
         SavedRoutePhotoKind
-    ) async throws -> Photo
+    ) async throws -> SavedRoutePhoto
 
-    @Published private(set) var phases: [SavedRoutePhotoKey: Phase] = [:]
-    /// Renders started, for tests.
-    private(set) var renderCount = 0
-
-    private struct Running {
-        let generation: UUID
-        let task: Task<Void, Never>
+    private struct Job {
+        let generation = UUID()
+        let request: SavedRoutePhotoGeometryRequest
+        var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+        var task: Task<Void, Never>?
     }
 
-    private var running: [SavedRoutePhotoKey: Running] = [:]
-    private var waiters: [SavedRoutePhotoKey: Set<UUID>] = [:]
-    private var abandoned: [SavedRoutePhotoKey: Set<UUID>] = [:]
+    private var phases: [SavedRoutePhotoKey: Phase] = [:]
+    private var jobs: [SavedRoutePhotoKey: Job] = [:]
+    private var queue: [SavedRoutePhotoKey] = []
+    private var activeRenderCount = 0
     private var recency: [SavedRoutePhotoKey] = []
+    private(set) var renderCount = 0
     private let capacity: [SavedRoutePhotoKind: Int]
+    private let concurrentRenders: Int
     private let render: Render
 
     init(
-        capacity: [SavedRoutePhotoKind: Int] = [.thumbnail: 64, .grid: 24, .detail: 3],
+        capacity: [SavedRoutePhotoKind: Int] = [
+            .thumbnail: NavigationRouteFileStoreLimitsV1.phone.maximumArchiveCount,
+            .grid: NavigationRouteFileStoreLimitsV1.phone.maximumArchiveCount,
+            .detail: 3,
+        ],
+        concurrentRenders: Int = 2,
         render: @escaping Render
     ) {
         self.capacity = capacity
+        self.concurrentRenders = max(1, concurrentRenders)
         self.render = render
     }
 
@@ -174,13 +182,12 @@ final class SavedRoutePhotoCache<Photo>: ObservableObject {
         phases[SavedRoutePhotoKey(identity: identity, kind: kind)]
     }
 
-    func photo(_ identity: WatchRouteIdentityV1, _ kind: SavedRoutePhotoKind) -> Photo? {
+    func photo(_ identity: WatchRouteIdentityV1, _ kind: SavedRoutePhotoKind) -> SavedRoutePhoto? {
         if case .ready(let photo)? = phase(identity, kind) { return photo }
         return nil
     }
 
-    /// Returns when the photo is ready, unavailable, or this caller was
-    /// cancelled. Joins a render already running for the same key.
+    /// Returns when the photo is ready, unavailable, or the caller leaves.
     func load(_ request: SavedRoutePhotoGeometryRequest, kind: SavedRoutePhotoKind) async {
         let key = SavedRoutePhotoKey(identity: request.identity, kind: kind)
         switch phases[key] {
@@ -192,24 +199,33 @@ final class SavedRoutePhotoCache<Photo>: ObservableObject {
         case .loading?, nil:
             break
         }
-        guard !Task.isCancelled else { return }
-        let task = running[key]?.task ?? start(key, request)
-        let token = UUID()
-        waiters[key, default: []].insert(token)
+
+        let waiter = UUID()
         await withTaskCancellationHandler {
-            await task.value
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                if jobs[key] == nil {
+                    jobs[key] = Job(request: request)
+                    phases[key] = .loading
+                    // An explicitly opened preview takes precedence over
+                    // thumbnails that have not started yet.
+                    if kind == .detail {
+                        queue.insert(key, at: 0)
+                    } else {
+                        queue.append(key)
+                    }
+                }
+                jobs[key]?.waiters[waiter] = continuation
+                startNext()
+            }
         } onCancel: {
-            Task { @MainActor [weak self] in self?.abandon(key, token: token) }
-        }
-        waiters[key]?.remove(token)
-        abandoned[key]?.remove(token)
-        if waiters[key]?.isEmpty == true {
-            waiters[key] = nil
-            abandoned[key] = nil
+            Task { @MainActor [weak self] in self?.cancelWaiter(waiter, for: key) }
         }
     }
 
-    /// Lets a failed photo be rendered again.
     func retry(_ identity: WatchRouteIdentityV1, _ kind: SavedRoutePhotoKind) {
         let key = SavedRoutePhotoKey(identity: identity, kind: kind)
         if case .unavailable? = phases[key] { phases[key] = nil }
@@ -217,67 +233,76 @@ final class SavedRoutePhotoCache<Photo>: ObservableObject {
 
     /// Drops photos and renders of revisions no longer in the library.
     func retain(only identities: Set<WatchRouteIdentityV1>) {
-        let stale = Set(phases.keys).union(running.keys)
-            .filter { !identities.contains($0.identity) }
-        guard !stale.isEmpty else { return }
+        let stale = Set(phases.keys).filter { !identities.contains($0.identity) }
         for key in stale {
-            running.removeValue(forKey: key)?.task.cancel()
-            phases[key] = nil
+            discardJob(for: key)
         }
         recency.removeAll { stale.contains($0) }
+        startNext()
     }
 
-    private func start(
-        _ key: SavedRoutePhotoKey,
-        _ request: SavedRoutePhotoGeometryRequest
-    ) -> Task<Void, Never> {
-        phases[key] = .loading
-        renderCount += 1
-        let generation = UUID()
-        let render = self.render
-        let task = Task { @MainActor [weak self] in
-            let result: Result<Photo, Error>
-            do {
-                result = .success(try await render(request, key.kind))
-            } catch {
-                result = .failure(error)
+    private func startNext() {
+        while activeRenderCount < concurrentRenders, !queue.isEmpty {
+            let key = queue.removeFirst()
+            guard let job = jobs[key] else { continue }
+            activeRenderCount += 1
+            renderCount += 1
+            let render = self.render
+            let generation = job.generation
+            let request = job.request
+            let priority: TaskPriority = key.kind == .detail ? .userInitiated : .utility
+            jobs[key]?.task = Task(priority: priority) { @MainActor [weak self] in
+                let result: Result<SavedRoutePhoto, Error>
+                do {
+                    try Task.checkCancellation()
+                    result = .success(try await render(request, key.kind))
+                } catch {
+                    result = .failure(error)
+                }
+                self?.finish(key, generation: generation, result: result)
             }
-            self?.finish(key, generation: generation, result: result, cancelled: Task.isCancelled)
         }
-        running[key] = Running(generation: generation, task: task)
-        return task
     }
 
     private func finish(
         _ key: SavedRoutePhotoKey,
         generation: UUID,
-        result: Result<Photo, Error>,
-        cancelled: Bool
+        result: Result<SavedRoutePhoto, Error>
     ) {
+        activeRenderCount -= 1
+        defer { startNext() }
+
         // A pruned or superseded render must not publish over a newer one.
-        guard running[key]?.generation == generation else { return }
-        running[key] = nil
-        if cancelled {
-            phases[key] = nil
-            return
-        }
+        guard let job = jobs[key], job.generation == generation else { return }
+        jobs[key] = nil
         switch result {
         case .success(let photo):
             phases[key] = .ready(photo)
             markRecent(key)
             evict(key.kind)
-        case .failure(let error):
-            phases[key] = error is CancellationError ? nil : .unavailable
+        case .failure:
+            phases[key] = .unavailable
+        }
+        for waiter in job.waiters.values {
+            waiter.resume()
         }
     }
 
-    private func abandon(_ key: SavedRoutePhotoKey, token: UUID) {
-        guard let waiting = waiters[key], waiting.contains(token) else { return }
-        abandoned[key, default: []].insert(token)
-        if abandoned[key] == waiting {
-            guard let canceled = running.removeValue(forKey: key) else { return }
-            phases[key] = nil
-            canceled.task.cancel()
+    private func cancelWaiter(_ waiter: UUID, for key: SavedRoutePhotoKey) {
+        guard let continuation = jobs[key]?.waiters.removeValue(forKey: waiter) else { return }
+        continuation.resume()
+        if jobs[key]?.waiters.isEmpty == true {
+            discardJob(for: key)
+        }
+    }
+
+    private func discardJob(for key: SavedRoutePhotoKey) {
+        phases[key] = nil
+        queue.removeAll { $0 == key }
+        guard let job = jobs.removeValue(forKey: key) else { return }
+        job.task?.cancel()
+        for waiter in job.waiters.values {
+            waiter.resume()
         }
     }
 

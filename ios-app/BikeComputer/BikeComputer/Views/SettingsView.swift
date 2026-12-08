@@ -60,7 +60,7 @@ private func copernicusTopographyNotice(
 }
 
 struct SettingsView: View {
-    @AppStorage(SettingsCollectionLayout.preferenceKey) private var collectionLayout: SettingsCollectionLayout = .list
+    @AppStorage(SettingsCollectionLayout.preferenceKey) private var collectionLayout: SettingsCollectionLayout = .grid
     @EnvironmentObject private var social: SocialCoordinator
     @EnvironmentObject var bleManager: BLEManager
     @Environment(\.dismiss) private var dismiss

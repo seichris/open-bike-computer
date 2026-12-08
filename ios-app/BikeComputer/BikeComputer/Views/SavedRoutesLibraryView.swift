@@ -18,7 +18,7 @@ private enum SavedRouteImportSheet: Identifiable {
 
 /// A shortcut to the same library used by Settings, not a second save flow.
 struct SavedRoutesLibraryView: View {
-    @AppStorage(SettingsCollectionLayout.preferenceKey) private var collectionLayout: SettingsCollectionLayout = .list
+    @AppStorage(SettingsCollectionLayout.preferenceKey) private var collectionLayout: SettingsCollectionLayout = .grid
     @ObservedObject var library: PhoneRouteLibrary
     @ObservedObject var stravaCoordinator: StravaIntegrationCoordinator
     @ObservedObject var destinationStore: SavedDestinationStore

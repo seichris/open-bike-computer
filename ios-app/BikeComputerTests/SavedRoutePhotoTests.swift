@@ -142,20 +142,25 @@ extension OfflineRouteSaveTests {
         check(condition(), message)
     }
 
-    private static func isLoading(_ phase: SavedRoutePhotoCache<String>.Phase?) -> Bool {
+    private static func isLoading(_ phase: SavedRoutePhotoCache.Phase?) -> Bool {
         if case .loading? = phase { return true }
         return false
     }
 
-    private static func isUnavailable(_ phase: SavedRoutePhotoCache<String>.Phase?) -> Bool {
+    private static func isUnavailable(_ phase: SavedRoutePhotoCache.Phase?) -> Bool {
         if case .unavailable? = phase { return true }
         return false
     }
 
     private static func savedRoutePhotoCache() {
         let probe = SavedRoutePhotoRenderProbe()
+        let image = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!.makeImage()!
         var finishCanceledRender: CheckedContinuation<Void, Never>?
-        let cache = SavedRoutePhotoCache<String>(capacity: [.thumbnail: 4, .detail: 1]) { request, kind in
+        let cache = SavedRoutePhotoCache(capacity: [.thumbnail: 4, .detail: 1]) { request, kind in
             probe.started += 1
             if request.identity.revision == 2, probe.started == 2 {
                 await withCheckedContinuation { finishCanceledRender = $0 }
@@ -165,7 +170,7 @@ extension OfflineRouteSaveTests {
                 try await Task.sleep(nanoseconds: 1_000_000)
             }
             if let error = probe.failure { throw error }
-            return "\(kind)-\(request.identity.revision)"
+            return SavedRoutePhoto(image: image, scale: CGFloat(request.identity.revision))
         }
         func request(_ revision: UInt32, routeID: UUID = UUID()) -> SavedRoutePhotoGeometryRequest {
             SavedRoutePhotoGeometryRequest(
@@ -187,7 +192,7 @@ extension OfflineRouteSaveTests {
         check(cache.renderCount == 1, "Concurrent requests for one revision are coalesced")
         probe.released = true
         spinPhotos(until: { finished == 2 }, "Both callers finish with the shared render")
-        check(cache.photo(first.identity, .thumbnail) == "thumbnail-1", "The finished photo is cached")
+        check(cache.photo(first.identity, .thumbnail)?.scale == 1, "The finished photo is cached")
         _ = (a, b)
         let ready = Task { @MainActor in await cache.load(first, kind: .thumbnail); finished += 1 }
         spinPhotos(until: { finished == 3 }, "A cached photo returns at once")
@@ -207,7 +212,7 @@ extension OfflineRouteSaveTests {
         finishCanceledRender?.resume()
         probe.released = true
         spinPhotos(until: { finished == 4 }, "The reappeared row gets its photo")
-        check(cache.photo(second.identity, .thumbnail) == "thumbnail-2", "The new render is cached")
+        check(cache.photo(second.identity, .thumbnail)?.scale == 2, "The new render is cached")
         _ = reappeared
 
         // One caller leaving does not cancel a render another still waits for.
@@ -221,7 +226,7 @@ extension OfflineRouteSaveTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         probe.released = true
         spinPhotos(until: { finished == 5 }, "The remaining caller still gets the photo")
-        check(cache.photo(shared.identity, .thumbnail) == "thumbnail-3" && cache.renderCount == 4,
+        check(cache.photo(shared.identity, .thumbnail)?.scale == 3 && cache.renderCount == 4,
               "A render with a remaining caller is not cancelled or repeated")
         _ = staying
 
@@ -238,7 +243,7 @@ extension OfflineRouteSaveTests {
         cache.retry(failing.identity, .detail)
         let retried = Task { @MainActor in await cache.load(failing, kind: .detail); finished += 1 }
         spinPhotos(until: { finished == 8 }, "Try Again renders once more")
-        check(cache.photo(failing.identity, .detail) == "detail-4" && cache.renderCount == 6,
+        check(cache.photo(failing.identity, .detail)?.scale == 4 && cache.renderCount == 6,
               "Try Again replaces the failure with the photo")
         _ = (failed, again, retried)
 
@@ -246,17 +251,53 @@ extension OfflineRouteSaveTests {
         let larger = request(5)
         let evicting = Task { @MainActor in await cache.load(larger, kind: .detail); finished += 1 }
         spinPhotos(until: { finished == 9 }, "The next large photo finishes")
-        check(cache.photo(larger.identity, .detail) == "detail-5" &&
+        check(cache.photo(larger.identity, .detail)?.scale == 5 &&
               cache.phase(failing.identity, .detail) == nil &&
-              cache.photo(first.identity, .thumbnail) == "thumbnail-1",
+              cache.photo(first.identity, .thumbnail)?.scale == 1,
               "Only the least recent large photo is evicted")
         _ = evicting
 
         // Deleted or replaced revisions are dropped.
         cache.retain(only: [first.identity])
-        check(cache.photo(first.identity, .thumbnail) == "thumbnail-1" &&
+        check(cache.photo(first.identity, .thumbnail)?.scale == 1 &&
               cache.phase(second.identity, .thumbnail) == nil &&
               cache.phase(larger.identity, .detail) == nil,
               "Photos of revisions no longer saved are released")
+
+        var order: [UInt32] = []
+        var releaseFirst: CheckedContinuation<Void, Never>?
+        let bounded = SavedRoutePhotoCache(concurrentRenders: 1) { request, _ in
+            order.append(request.identity.revision)
+            if request.identity.revision == 1 {
+                await withCheckedContinuation { releaseFirst = $0 }
+            }
+            try Task.checkCancellation()
+            return SavedRoutePhoto(image: image, scale: 1)
+        }
+        let queuedRoute = request(6)
+        let detailRoute = request(7)
+        let discardedRoute = request(8)
+        let occupyingSlot = Task { @MainActor in await bounded.load(first, kind: .grid) }
+        spinPhotos(until: { releaseFirst != nil }, "The first grid photo occupies the renderer")
+        let queued = Task { @MainActor in await bounded.load(queuedRoute, kind: .grid) }
+        let detail = Task { @MainActor in await bounded.load(detailRoute, kind: .detail) }
+        let discarded = Task { @MainActor in await bounded.load(discardedRoute, kind: .grid) }
+        spinPhotos(until: {
+            isLoading(bounded.phase(queuedRoute.identity, .grid)) &&
+            isLoading(bounded.phase(detailRoute.identity, .detail)) &&
+            isLoading(bounded.phase(discardedRoute.identity, .grid))
+        }, "Excess preview jobs queue while the renderer is full")
+        occupyingSlot.cancel()
+        discarded.cancel()
+        spinPhotos(until: {
+            bounded.phase(first.identity, .grid) == nil &&
+            bounded.phase(discardedRoute.identity, .grid) == nil
+        }, "Cancelled jobs release their callers")
+        check(order == [1], "A cancelling renderer continues to count against the concurrency limit")
+        releaseFirst?.resume()
+        spinPhotos(until: { bounded.photo(queuedRoute.identity, .grid) != nil },
+                   "Queued renders proceed once the first renderer finishes")
+        check(order == [1, 7, 6], "Detail loads first and a cancelled queued thumbnail never renders")
+        _ = (queued, detail, discarded)
     }
 }

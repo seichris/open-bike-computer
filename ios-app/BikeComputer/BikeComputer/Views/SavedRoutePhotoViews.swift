@@ -2,20 +2,15 @@ import MapKit
 import SwiftUI
 import UIKit
 
-typealias SavedRoutePhotoStore = SavedRoutePhotoCache<UIImage>
-
 /// One photo cache for Settings and the Saved Routes shortcut, so reopening
 /// either does not render the same revisions again.
 @MainActor
 enum SavedRoutePhotos {
-    static let store = SavedRoutePhotoStore(render: SavedRoutePhotoRenderer.render)
+    static let store = SavedRoutePhotoCache(render: SavedRoutePhotoRenderer.render)
 }
 
-/// Draws a saved route's exact geometry on an Apple Maps snapshot. The
-/// archive read happens off the main actor; the snapshot follows the Saved
-/// Maps preview look (light, flat) without points of interest.
-@MainActor
-enum SavedRoutePhotoRenderer {
+/// Draws a saved route over a light, flat Apple Maps snapshot.
+nonisolated enum SavedRoutePhotoRenderer {
     private struct Style {
         let size: CGSize
         let lineWidth: CGFloat
@@ -39,13 +34,11 @@ enum SavedRoutePhotoRenderer {
         }
     }
 
-    static func render(
+    @concurrent static func render(
         _ request: SavedRoutePhotoGeometryRequest,
         kind: SavedRoutePhotoKind
-    ) async throws -> UIImage {
-        let coordinates = try await Task.detached(priority: .utility) {
-            try request.displayCoordinates()
-        }.value
+    ) async throws -> SavedRoutePhoto {
+        let coordinates = try request.displayCoordinates()
         try Task.checkCancellation()
         let style = style(for: kind)
         guard let mapRect = SavedRoutePhotoFraming.mapRect(
@@ -70,7 +63,7 @@ enum SavedRoutePhotoRenderer {
         }
         let snapshotter = MKMapSnapshotter(options: options)
         // A snapshot that never answers ends as a failure, not a spinner.
-        let timeout = Task { @MainActor in
+        let timeout = Task {
             try? await Task.sleep(nanoseconds: snapshotTimeoutNanoseconds)
             if !Task.isCancelled { snapshotter.cancel() }
         }
@@ -81,53 +74,74 @@ enum SavedRoutePhotoRenderer {
             snapshotter.cancel()
         }
         try Task.checkCancellation()
-        guard OfflineMapSnapshotPreviewRenderer.hasMeaningfulVisualVariation(snapshot.image) else {
+        guard let base = snapshot.image.cgImage,
+              OfflineMapSnapshotPreviewRenderer.hasMeaningfulVisualVariation(base) else {
             throw SavedRoutePhotoError.blankMap
         }
-        return draw(coordinates, on: snapshot, style: style)
+        let scale = snapshot.image.scale
+        let image = try draw(coordinates, on: snapshot, base: base, scale: scale, style: style)
+        return SavedRoutePhoto(image: image, scale: scale)
     }
 
     private static func draw(
         _ coordinates: [RouteCoordinateV1],
         on snapshot: MKMapSnapshotter.Snapshot,
+        base: CGImage,
+        scale: CGFloat,
         style: Style
-    ) -> UIImage {
-        let projected = coordinates.map {
-            snapshot.point(for: CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude))
+    ) throws -> CGImage {
+        var projected: [CGPoint] = []
+        projected.reserveCapacity(coordinates.count)
+        for (index, coordinate) in coordinates.enumerated() {
+            if index.isMultiple(of: 1024) { try Task.checkCancellation() }
+            projected.append(snapshot.point(for: CLLocationCoordinate2D(
+                latitude: coordinate.latitude, longitude: coordinate.longitude
+            )))
         }
         let points = SavedRoutePhotoFraming.simplified(projected, minimumDistance: 0.5)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = snapshot.image.scale
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: snapshot.image.size, format: format).image { _ in
-            snapshot.image.draw(at: .zero)
-            guard let first = points.first, let last = points.last else { return }
-            let path = UIBezierPath()
-            path.move(to: first)
-            for point in points.dropFirst() { path.addLine(to: point) }
-            path.lineJoinStyle = .round
-            path.lineCapStyle = .round
-            // A light casing keeps the line readable over any map colour.
-            UIColor.white.withAlphaComponent(0.9).setStroke()
-            path.lineWidth = style.lineWidth + 2
-            path.stroke()
-            UIColor.systemBlue.setStroke()
-            path.lineWidth = style.lineWidth
-            path.stroke()
-            guard style.showsEndpoints else { return }
-            for (point, color) in [(first, UIColor.systemGreen), (last, UIColor.systemRed)] {
+        guard let first = points.first, let last = points.last,
+              let context = CGContext(
+                data: nil, width: base.width, height: base.height,
+                bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              ) else { throw SavedRoutePhotoError.blankMap }
+
+        context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        // MapKit provides top-left points while Core Graphics starts at the bottom.
+        context.translateBy(x: 0, y: CGFloat(base.height))
+        context.scaleBy(x: scale, y: -scale)
+        let path = CGMutablePath()
+        path.addLines(between: points)
+        context.setLineJoin(.round)
+        context.setLineCap(.round)
+        context.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
+        context.setLineWidth(style.lineWidth + 2)
+        context.addPath(path)
+        context.strokePath()
+        context.setStrokeColor(CGColor(red: 0, green: 0.48, blue: 1, alpha: 1))
+        context.setLineWidth(style.lineWidth)
+        context.addPath(path)
+        context.strokePath()
+
+        if style.showsEndpoints {
+            let startColor = CGColor(red: 0.20, green: 0.78, blue: 0.35, alpha: 1)
+            let endColor = CGColor(red: 1, green: 0.23, blue: 0.19, alpha: 1)
+            for (point, color) in [(first, startColor), (last, endColor)] {
                 let radius = style.lineWidth + 2
-                let dot = UIBezierPath(ovalIn: CGRect(
+                let rect = CGRect(
                     x: point.x - radius, y: point.y - radius,
                     width: radius * 2, height: radius * 2
-                ))
-                color.setFill()
-                dot.fill()
-                UIColor.white.setStroke()
-                dot.lineWidth = 2
-                dot.stroke()
+                )
+                context.setFillColor(color)
+                context.fillEllipse(in: rect)
+                context.setStrokeColor(CGColor(gray: 1, alpha: 1))
+                context.setLineWidth(2)
+                context.strokeEllipse(in: rect)
             }
         }
+        guard let result = context.makeImage() else { throw SavedRoutePhotoError.blankMap }
+        return result
     }
 }
 
@@ -153,11 +167,11 @@ struct SavedRoutePhotoPresentation: Identifiable, Equatable {
 /// The row image, sized and shaped like the Saved Maps thumbnail. The
 /// placeholder stays while loading or when no photo can be made.
 struct SavedRouteThumbnail: View {
-    let store: SavedRoutePhotoStore
+    let store: SavedRoutePhotoCache
     let identity: WatchRouteIdentityV1
     let kind: SavedRoutePhotoKind
-    let request: () -> SavedRoutePhotoGeometryRequest?
-    @State private var photo: UIImage?
+    let request: SavedRoutePhotoGeometryRequest?
+    @State private var photo: SavedRoutePhoto?
 
     private var isGrid: Bool { kind == .grid }
 
@@ -179,8 +193,11 @@ struct SavedRouteThumbnail: View {
         .overlay { shape.stroke(Color.secondary.opacity(0.16), lineWidth: 0.5) }
         .contentShape(shape)
         .accessibilityHidden(true)
-        .task {
-            guard let request = request() else { return }
+        .task(id: request != nil) {
+            guard let request else {
+                photo = nil
+                return
+            }
             await store.load(request, kind: kind)
             guard !Task.isCancelled else { return }
             photo = store.photo(identity, kind)
@@ -191,8 +208,8 @@ struct SavedRouteThumbnail: View {
         ZStack {
             shape.fill(Color(uiColor: .secondarySystemFill))
 
-            if let image = photo ?? store.photo(identity, kind) {
-                Image(uiImage: image)
+            if request != nil, let image = photo ?? store.photo(identity, kind) {
+                Image(decorative: image.image, scale: image.scale)
                     .resizable()
                     .scaledToFill()
             } else {
@@ -211,14 +228,17 @@ struct SavedRoutePhotoSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.savedRouteMapAction) private var mapAction
     @ObservedObject var library: PhoneRouteLibrary
-    @ObservedObject var store: SavedRoutePhotoStore
+    let store: SavedRoutePhotoCache
     let presentation: SavedRoutePhotoPresentation
     @State private var loadAttempt = 0
+    @State private var loadedPhoto: SavedRoutePhoto?
+    @State private var loadFailed = false
     @State private var errorMessage: String?
 
     var body: some View {
         let route = presentation.route
-        let isAvailable = library.isAvailableOffline(route)
+        let request = library.photoGeometryRequest(for: route)
+        let isAvailable = request != nil
 
         NavigationView {
             ScrollView {
@@ -267,16 +287,21 @@ struct SavedRoutePhotoSheet: View {
                 }
             }
         }
-        .task(id: "\(presentation.id)#\(loadAttempt)") {
-            guard let request = library.photoGeometryRequest(for: route) else { return }
+        .task(id: "\(presentation.id)#\(loadAttempt)#\(isAvailable)") {
+            loadedPhoto = nil
+            loadFailed = false
+            guard let request else { return }
             await store.load(request, kind: .detail)
+            guard !Task.isCancelled else { return }
+            loadedPhoto = store.photo(request.identity, .detail)
+            if case .unavailable? = store.phase(request.identity, .detail) { loadFailed = true }
         }
     }
 
     @ViewBuilder
     private func photo(isAvailable: Bool) -> some View {
-        if let image = store.photo(presentation.identity, .detail) {
-            Image(uiImage: image)
+        if isAvailable, let image = loadedPhoto ?? store.photo(presentation.identity, .detail) {
+            Image(decorative: image.image, scale: image.scale)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
@@ -292,7 +317,7 @@ struct SavedRoutePhotoSheet: View {
                     if !isAvailable {
                         Label("This route is no longer saved", systemImage: "map")
                             .foregroundStyle(.secondary)
-                    } else if case .unavailable? = store.phase(presentation.identity, .detail) {
+                    } else if loadFailed {
                         VStack(spacing: 8) {
                             Label("Map preview unavailable", systemImage: "map")
                                 .foregroundStyle(.secondary)

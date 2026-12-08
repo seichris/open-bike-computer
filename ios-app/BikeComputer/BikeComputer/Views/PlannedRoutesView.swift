@@ -385,19 +385,20 @@ struct SavedRoutesSettingsSection: View {
             revision: route.revision,
             contentHash: route.contentHash
         )
+        let request = routeLibrary.photoGeometryRequest(for: route)
         let kind: SavedRoutePhotoKind = layout == .grid ? .grid : .thumbnail
         return Button {
             finishRenaming()
             focusedRouteID = nil
             onShowRoutePhoto(SavedRoutePhotoPresentation(route: route, displayName: displayName))
         } label: {
-            SavedRouteThumbnail(store: SavedRoutePhotos.store, identity: identity, kind: kind) {
-                routeLibrary.photoGeometryRequest(for: route)
-            }
+            SavedRouteThumbnail(
+                store: SavedRoutePhotos.store, identity: identity, kind: kind, request: request
+            )
             .id(SavedRoutePhotoKey(identity: identity, kind: kind))
         }
         .buttonStyle(.borderless)
-        .disabled(!routeLibrary.isAvailableOffline(route))
+        .disabled(request == nil)
         .accessibilityLabel("Show preview for \(displayName)")
         .accessibilityHint("Opens a larger map image of the route")
         .accessibilityIdentifier("savedRoutePhoto-\(route.id.uuidString)")

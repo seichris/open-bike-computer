@@ -823,18 +823,23 @@ final class PhoneRouteLibrary: ObservableObject {
         }
     }
 
-    /// A still map photo of the selected immutable identity. Admission is
-    /// checked here without reading the archive; the request reads only that
-    /// revision's file off the main actor and never falls back to another.
-    /// Like `mapSelection(for:)` it has no write or Watch-transfer effects.
+    /// The published, journal-checked library is the admission snapshot for
+    /// preview rows. The renderer reopens only this exact archive off the
+    /// main actor. Navigation still performs its own live deletion check.
     func photoGeometryRequest(
         for summary: PlannedRouteSummaryV1
     ) -> SavedRoutePhotoGeometryRequest? {
-        guard isAvailableOffline(summary) else { return nil }
+        let timestamp = now()
+        let selected = identity(for: summary)
+        guard summary.deleteAfter.map({ timestamp < $0 }) ?? true,
+              offlineNavigationRoutes.contains(where: { identity(for: $0) == selected }),
+              !pendingDeletionKeys.contains(Self.receiptKey(selected)),
+              !localDeletionTombstones.contains(selected),
+              !providerDeletionTombstones.contains(selected) else { return nil }
         return SavedRoutePhotoGeometryRequest(
-            identity: identity(for: summary),
+            identity: selected,
             rootDirectory: store.rootDirectory,
-            now: now()
+            now: timestamp
         )
     }
 

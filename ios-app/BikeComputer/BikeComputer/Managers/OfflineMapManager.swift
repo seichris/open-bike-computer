@@ -259,6 +259,10 @@ enum OfflineMapSnapshotPreviewRenderer {
 
     static func hasMeaningfulVisualVariation(_ image: UIImage) -> Bool {
         guard let source = image.cgImage else { return false }
+        return hasMeaningfulVisualVariation(source)
+    }
+
+    nonisolated static func hasMeaningfulVisualVariation(_ source: CGImage) -> Bool {
         let width = min(source.width, 64)
         let height = min(source.height, 64)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)

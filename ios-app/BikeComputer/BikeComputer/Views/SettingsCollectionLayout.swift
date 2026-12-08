@@ -93,6 +93,8 @@ struct SettingsDeviceScreenArtwork: View {
                     Image(asset)
                         .resizable()
                         .scaledToFit()
+                        // The battery photo has a white margin around the display.
+                        .scaleEffect(type == .batteryStatus ? 1.42 : 1)
                 }
             }
             .clipShape(Circle())
