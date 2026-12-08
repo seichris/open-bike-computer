@@ -144,11 +144,11 @@ static void testScreenActivationFrames() {
   assert(decoded.requestID == 0x01020304);
   assert(decodeActivationRequest(malformed, 13, decoded) ==
          ActivationDecode::Malformed);
-  malformed[11] = static_cast<uint8_t>(ScreenType::Clock) + 1;
+  malformed[11] = static_cast<uint8_t>(ScreenType::Music) + 1;
   assert(decodeActivationRequest(malformed, 12, decoded) ==
          ActivationDecode::Malformed);
-  // The clock is the highest raw type a screen-activation request may name.
-  malformed[11] = static_cast<uint8_t>(ScreenType::Clock);
+  // Music is the highest raw type a screen-activation request may name.
+  malformed[11] = static_cast<uint8_t>(ScreenType::Music);
   assert(decodeActivationRequest(malformed, 12, decoded) ==
          ActivationDecode::Valid);
   malformed[11] = static_cast<uint8_t>(ScreenType::Nearby);
@@ -324,7 +324,7 @@ static void testStoredNearbyScreens() {
   assert(unknown[instanceOffset(unknown, 1) + 4] ==
          static_cast<uint8_t>(ScreenType::Nearby));
   unknown[instanceOffset(unknown, 1) + 4] =
-      static_cast<uint8_t>(ScreenType::Clock) + 1;
+      static_cast<uint8_t>(ScreenType::Music) + 1;
   resealDocument(unknown, size);
   assert(decodeDocument(unknown.data(), size, decoded, true, &normalized) ==
          DecodeResult::Unsupported);
@@ -418,9 +418,54 @@ static void testClockProfileGate() {
   assertPersistable(decoded);
 }
 
+// Music is a version-only configurable screen that only development
+// touch-panel profiles draw: it needs the bonded link and the GATT client.
+static void testMusicProfileGate() {
+  static_assert(static_cast<uint8_t>(ScreenType::Music) == 11);
+#if defined(BLE_DEV_RANDOM_IDENTITY)
+  static_assert(!MUSIC_SCREEN_ENABLED);
+#else
+  static_assert(MUSIC_SCREEN_ENABLED == RIDE_GAUGES_ENABLED);
+#endif
+  assert(isSupportedScreenType(ScreenType::Music) == MUSIC_SCREEN_ENABLED);
+  uint8_t tlv[2 + CAPABILITIES_TLV_VALUE_BYTES]{};
+  assert(encodeCapabilitiesTLV(tlv, sizeof(tlv)) == sizeof(tlv));
+  assert(bool(wire_bytes::readU32(tlv + 6) & screenTypeBit(ScreenType::Music)) ==
+         MUSIC_SCREEN_ENABLED);
+
+  // Identical stored bytes for both profiles: a music and a navigation screen.
+  Document source{};
+  source.instanceCount = 2;
+  source.defaultInstanceID = 20;
+  source.instances[0] = makeInstance(20, ScreenType::Navigation, "Music");
+  source.instances[1] = makeInstance(21, ScreenType::Navigation, "Nav");
+  std::array<uint8_t, MAX_DOCUMENT_BYTES> bytes{};
+  const auto size = encodeDocument(source, bytes.data(), bytes.size());
+  assert(size != 0);
+  bytes[instanceOffset(bytes, 0) + 4] = static_cast<uint8_t>(ScreenType::Music);
+  resealDocument(bytes, size);
+  Document decoded{};
+  if (MUSIC_SCREEN_ENABLED) {
+    assert(decodeDocument(bytes.data(), size, decoded) == DecodeResult::Complete);
+    assert(decoded.instances[0].type == ScreenType::Music && decoded.instances[0].enabled);
+    assert(payloadSize(ScreenType::Music) == EMPTY_PAYLOAD_BYTES);
+    assertPersistable(decoded);
+    return;
+  }
+  // A phone cannot upload a Music screen to firmware that does not draw it, and a
+  // stored one (after a downgrade) is dropped with the default moved on.
+  assert(decodeDocument(bytes.data(), size, decoded) == DecodeResult::Unsupported);
+  bool normalized = false;
+  assert(decodeDocument(bytes.data(), size, decoded, true, &normalized) == DecodeResult::Complete);
+  assert(normalized && decoded.instanceCount == 1 && decoded.defaultInstanceID == 21);
+  assert(decoded.instances[0].type == ScreenType::Navigation);
+  assertPersistable(decoded);
+}
+
 int main() {
   testGaugeProfileGate();
   testClockProfileGate();
+  testMusicProfileGate();
   testStoredNearbyScreens();
   assert(defaultMapProfile(ScreenType::Map).routeLineWidth == 15);
   assert(defaultMapProfile(ScreenType::MapNavigation).routeLineWidth == 15);

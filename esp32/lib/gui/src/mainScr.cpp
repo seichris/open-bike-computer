@@ -12,6 +12,8 @@
 #include "elevationScr.hpp"
 #include "rideGaugeScr.hpp"
 #include "clockFaceScr.hpp"
+#include "musicScr.hpp"
+#include "../../apple_media/apple_media_client.hpp"
 #include "../../ble_navigation/ble_navigation.hpp" // Access mapRenderSettings
 #include "../../ble_navigation/gps_input_freshness.hpp"
 #include "../../ble_navigation/screen_configuration.hpp"
@@ -77,6 +79,7 @@ lv_obj_t *rideStatsTile;
 static lv_obj_t *speedTile;
 static lv_obj_t *powerCadenceTile;
 static lv_obj_t *clockTile;
+static lv_obj_t *musicTile;
 lv_obj_t *batteryStatusTile;
 lv_obj_t *worldRadioTile;
 lv_obj_t *elevationTile;
@@ -1427,6 +1430,77 @@ static void updateClockPage(bool force) {
   clock_face::show(clockTile, model);
 }
 
+static music_screen::Link musicLink() {
+  if constexpr (!board::display::touch)
+    return music_screen::Link::NoTouch;
+  switch (apple_media::linkState()) {
+  case apple_media::LinkState::NoPhone: return music_screen::Link::NoPhone;
+  case apple_media::LinkState::NeedsPairing: return music_screen::Link::NeedsPairing;
+  case apple_media::LinkState::Pairing: return music_screen::Link::Pairing;
+  case apple_media::LinkState::Connecting: return music_screen::Link::Connecting;
+  case apple_media::LinkState::Ready: return music_screen::Link::Ready;
+  case apple_media::LinkState::Unavailable: return music_screen::Link::Unavailable;
+  }
+  return music_screen::Link::NoPhone;
+}
+
+// Runs on the LVGL task from a button tap. The phone answers a command with a
+// playback update, which the next poll draws.
+static void handleMusicAction(music_screen::Action action) {
+  using apple_media::Command;
+  switch (action) {
+  case music_screen::Action::Pair:
+    apple_media::requestPairing();
+    break;
+  case music_screen::Action::Previous:
+    (void)apple_media::sendCommand(Command::PreviousTrack);
+    break;
+  case music_screen::Action::Next:
+    (void)apple_media::sendCommand(Command::NextTrack);
+    break;
+  case music_screen::Action::Toggle:
+    (void)apple_media::sendCommand(
+        music_screen::toggleCommand(apple_media::nowPlaying()));
+    break;
+  }
+}
+
+// The presented model changes at most once a second while a track plays, so
+// the frequent poll that keeps taps feeling immediate rarely touches LVGL.
+static void updateMusicPage(bool force) {
+  static music_screen::Model shown{};
+  static bool everShown = false;
+  music_screen::Input input;
+  input.link = musicLink();
+  input.now = apple_media::nowPlaying();
+  input.nowMs = millis();
+  const music_screen::Model model = music_screen::present(input);
+  if (!force && everShown && model == shown)
+    return;
+  shown = model;
+  everShown = true;
+  music_screen::show(musicTile, model, handleMusicAction);
+}
+
+// The iPhone is asked for its media service only while a Music screen exists.
+static void serviceMusicLink(uint32_t nowMs) {
+  static uint32_t lastServiceMs = 0;
+  if (!ui_update_policy::cadenceDue(nowMs, lastServiceMs, 1000))
+    return;
+  bool configured = false;
+  if (screen_configuration::isReady()) {
+    const auto &document = screen_configuration::activeSnapshot().document;
+    for (uint8_t index = 0; index < document.instanceCount; ++index) {
+      const auto &instance = document.instances[index];
+      configured |= instance.enabled &&
+                    instance.type == screen_configuration::ScreenType::Music;
+    }
+  }
+  // Without a touch panel nobody could tap Pair, so the phone is never asked.
+  apple_media::setWanted(configured && board::display::touch);
+  apple_media::poll(nowMs);
+}
+
 static void updateRidePage(tileName tile, bool animate) {
   switch (tile) {
   case SPEED:
@@ -1463,6 +1537,9 @@ void updateMainScreen(lv_timer_t *t) {
 #if MAP_POIS_RUNTIME_ENABLED
   serviceNearbyScreen(nowMs);
 #endif
+  if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+    serviceMusicLink(nowMs);
+  }
   // Capture after publication/foreground servicing so the next complete frame
   // records the exact logical state it represents (the e-paper's provenance).
   map_scheduler::captureFrameProvenance();
@@ -1512,6 +1589,14 @@ void updateMainScreen(lv_timer_t *t) {
         static uint32_t lastClockPollMs = 0;
         if (ui_update_policy::cadenceDue(nowMs, lastClockPollMs, 1000))
           updateClockPage(false);
+      }
+      break;
+
+    case MUSIC:
+      if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+        static uint32_t lastMusicPollMs = 0;
+        if (ui_update_policy::cadenceDue(nowMs, lastMusicPollMs, 200))
+          updateMusicPage(false);
       }
       break;
 
@@ -2817,6 +2902,7 @@ static void showMainTile(tileName tile) {
   if (!screen_configuration_protocol::RIDE_GAUGES_ENABLED &&
       (tile == SPEED || tile == POWER_CADENCE)) return;
   if (!screen_configuration_protocol::CLOCK_FACE_ENABLED && tile == CLOCK) return;
+  if (!screen_configuration_protocol::MUSIC_SCREEN_ENABLED && tile == MUSIC) return;
   if (!mapTile || !navTile || !rideStatsTile || !batteryStatusTile ||
       (world_radio_config::ENABLED && !worldRadioTile) ||
       (route_elevation_config::ENABLED && !elevationTile) ||
@@ -2904,6 +2990,9 @@ static void showMainTile(tileName tile) {
     if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
       lv_obj_add_flag(clockTile, LV_OBJ_FLAG_HIDDEN);
     }
+    if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+      lv_obj_add_flag(musicTile, LV_OBJ_FLAG_HIDDEN);
+    }
     if (worldRadioTile != nullptr) {
       lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
     }
@@ -2956,6 +3045,13 @@ static void showMainTile(tileName tile) {
       lv_obj_clear_flag(clockTile, LV_OBJ_FLAG_HIDDEN);
       updateClockPage(true);
       log_i("UI: switched to clock screen");
+    }
+    break;
+  case MUSIC:
+    if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+      lv_obj_clear_flag(musicTile, LV_OBJ_FLAG_HIDDEN);
+      updateMusicPage(true);
+      log_i("UI: switched to music screen");
     }
     break;
   case BATTERY_STATUS:
@@ -3030,6 +3126,9 @@ static void revealPendingMapTileIfReady() {
   }
   if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
     lv_obj_add_flag(clockTile, LV_OBJ_FLAG_HIDDEN);
+  }
+  if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+    lv_obj_add_flag(musicTile, LV_OBJ_FLAG_HIDDEN);
   }
   if (worldRadioTile != nullptr) {
     lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
@@ -3319,6 +3418,9 @@ void createMainScr() {
   }
   if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
     createPlainPage(clockTile);
+  }
+  if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+    createPlainPage(musicTile);
   }
 
   rideStatsTile = lv_obj_create(mainScreen);

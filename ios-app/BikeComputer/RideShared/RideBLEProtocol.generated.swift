@@ -219,6 +219,7 @@ nonisolated enum RideBLEScreenTypeV1: UInt8, CaseIterable, Codable, Sendable {
     case speed = 8
     case powerCadence = 9
     case clock = 10
+    case music = 11
 }
 
 nonisolated enum RideBLELegacyScreenV1: Int, CaseIterable, Codable, Sendable {

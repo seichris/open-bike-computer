@@ -19,6 +19,7 @@ extension RideBLEScreenTypeV1: Identifiable {
         case .speed: return "Speed"
         case .powerCadence: return "Power & Cadence"
         case .clock: return "Clock"
+        case .music: return "Music"
         case .nearby: return "Nearby"
         }
     }
@@ -359,7 +360,7 @@ struct DeviceScreenConfigurationDocument: Equatable, Codable, Sendable {
                 guard layout.slots.contains(where: { $0 != .empty }) else {
                     throw DeviceScreenConfigurationValidationError.emptyRideStatsLayout
                 }
-            case .navigation, .batteryStatus, .worldRadio, .elevation, .speed, .powerCadence, .clock:
+            case .navigation, .batteryStatus, .worldRadio, .elevation, .speed, .powerCadence, .clock, .music:
                 guard instance.mapProfile == nil,
                       instance.rideStatsLayout == nil else {
                     throw DeviceScreenConfigurationValidationError.invalidPayload
@@ -643,7 +644,7 @@ enum DeviceScreenConfigurationCodec {
             payload.append(1)
             payload.append(UInt8(layout.slots.count))
             payload.append(contentsOf: layout.slots.map(\.rawValue))
-        case .navigation, .batteryStatus, .worldRadio, .elevation, .speed, .powerCadence, .clock:
+        case .navigation, .batteryStatus, .worldRadio, .elevation, .speed, .powerCadence, .clock, .music:
             break
         }
         return payload
@@ -715,7 +716,7 @@ enum DeviceScreenConfigurationCodec {
                 slots.append(widget)
             }
             rideStatsLayout = RideStatsLayout(slots: slots)
-        case .navigation, .batteryStatus, .worldRadio, .elevation, .speed, .powerCadence, .clock:
+        case .navigation, .batteryStatus, .worldRadio, .elevation, .speed, .powerCadence, .clock, .music:
             guard payload.count == 1 else {
                 throw DeviceScreenConfigurationValidationError.invalidPayload
             }

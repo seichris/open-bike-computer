@@ -26,3 +26,19 @@
 #undef CONFIG_BT_NIMBLE_ROLE_OBSERVER
 #undef CONFIG_NIMBLE_ROLE_OBSERVER
 #define CONFIG_BT_NIMBLE_ROLE_OBSERVER_DISABLED 1
+
+// The Music screen reads the iPhone's Apple Media Service over the existing
+// link, so the profiles that draw it (the same condition as
+// screen_configuration_protocol::MUSIC_SCREEN_ENABLED) compile the four GATT
+// client procedures that needs. The central and observer roles stay out:
+// the device still never scans or initiates a connection.
+#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS && \
+    !defined(BLE_DEV_RANDOM_IDENTITY)
+#define APPLE_MEDIA_CLIENT_ENABLED 1
+#define MYNEWT_VAL_BLE_GATT_DISC_SVC_UUID (1)
+#define MYNEWT_VAL_BLE_GATT_DISC_ALL_CHRS (1)
+#define MYNEWT_VAL_BLE_GATT_DISC_ALL_DSCS (1)
+#define MYNEWT_VAL_BLE_GATT_WRITE (1)
+#else
+#define APPLE_MEDIA_CLIENT_ENABLED 0
+#endif

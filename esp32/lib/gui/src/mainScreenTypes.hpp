@@ -18,4 +18,5 @@ enum tileName {
   SPEED = 10,
   POWER_CADENCE = 11,
   CLOCK = 12,
+  MUSIC = 13,
 };

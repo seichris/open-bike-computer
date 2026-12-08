@@ -1,5 +1,6 @@
 #include "../social_riders/social_riders.hpp"
 #include "../local_time/local_time.hpp"
+#include "../apple_media/apple_media_client.hpp"
 #include "../firmware_update/firmware_metadata_compatibility.hpp"
 #include "board_traits.hpp"
 #ifdef WAVESHARE_EPAPER_397
@@ -279,7 +280,9 @@ static int bleGapEventListener(ble_gap_event *event, void *) {
                                   std::memory_order_release);
     lastGapDisconnectHandle.store(event->disconnect.conn.conn_handle,
                                   std::memory_order_release);
+    apple_media::onDisconnected();
   }
+  apple_media::onGapEvent(event);
   return 0;
 }
 
@@ -2017,13 +2020,22 @@ static void initBleIdentityAndSecurity(const char *deviceName) {
   }
 #endif
 
-  NimBLEDevice::setSecurityAuth(false, false, false);
-  NimBLEDevice::deleteAllBonds();
+  if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED) {
+    // The Music screen's link to the iPhone's media service needs a bond.
+    // Nothing on this device requires encryption, so iOS is asked to pair
+    // only when the rider taps Pair on that screen.
+    apple_media::configureSecurity();
+  } else {
+    NimBLEDevice::setSecurityAuth(false, false, false);
+    NimBLEDevice::deleteAllBonds();
+  }
   installNimbleHostHooks();
-  Serial.printf("BLE: Advertising identity address %s (bonding disabled)\n",
+  Serial.printf("BLE: Advertising identity address %s (bonding %s)\n",
                 advertisedAddress[0] == '\0'
                     ? NimBLEDevice::getAddress().toString().c_str()
-                    : advertisedAddress);
+                    : advertisedAddress,
+                screen_configuration_protocol::MUSIC_SCREEN_ENABLED
+                    ? "for Music only" : "disabled");
 }
 
 // Second member of an explicit navigation clear (docs/ble-protocol.md).
@@ -2591,7 +2603,9 @@ static void notifyAuthResponse(const char *response) {
   if (response != nullptr) notifyAuthResponse(std::string(response));
 }
 
-static void completeBleSessionAuthentication() {
+// `ownerSession` is false for a scoped Apple Watch ride session, which never
+// reaches the iPhone's media service.
+static void completeBleSessionAuthentication(bool ownerSession) {
   // Every authentication mechanism opens the same transactional workout
   // replacement boundary. This prevents staged frames from crossing BLE
   // connections and lets a complete current pair replace a retained terminal
@@ -2607,6 +2621,8 @@ static void completeBleSessionAuthentication() {
                            "authenticated", "{}");
   rebindTransferAfterLinkGrace();
   queueOwnershipUiUpdate();
+  if (ownerSession)
+    apple_media::onSessionAuthenticated(activeConnHandle);
 }
 
 // BEGIN authenticated notification admission
@@ -3334,7 +3350,8 @@ static void handleAuthPayload(const std::string &frame) {
                 Serial.println("BLE: Device ownership registered");
                 break;
               case device_ownership::Event::Authenticated:
-                completeBleSessionAuthentication();
+                completeBleSessionAuthentication(
+                    !deviceOwnership.isWatchRideSession());
                 Serial.println("BLE: Scoped controller session authenticated");
                 break;
               case device_ownership::Event::WatchControllerStaged:
@@ -3519,7 +3536,7 @@ static void handleAuthPayload(const std::string &frame) {
       return;
     }
 
-    completeBleSessionAuthentication();
+    completeBleSessionAuthentication(true);
     pendingAuthNonce[0] = '\0';
     char response[40];
     snprintf(response, sizeof(response), "OK|%s", nonce);
@@ -9125,6 +9142,10 @@ bool BLENavigationServer::forgetOwner() {
   if (!cleared) {
     return false;
   }
+  // This session no longer speaks for an owner, so stop reading its media.
+  // Bonds stay: erasing the device's half would leave an iPhone that still
+  // holds the other half unable to connect at all until it forgets the Bicino.
+  apple_media::onDisconnected();
   bleSessionAuthenticated = false;
   bleSessionSupportsExplicitInvalidGpsHeading.store(false,
                                                     std::memory_order_release);

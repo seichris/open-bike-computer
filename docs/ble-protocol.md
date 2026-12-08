@@ -1231,7 +1231,7 @@ MaximumDocumentBytes: UInt16LE (=4096)
 
 Screen types are `0=Map`, `1=Navigation`, `2=Ride Stats`, `3=Map +
 Navigation`, `4=Battery Status`, optional `5=World Radio`, `6=Elevation`,
-`7=Nearby`, `8=Speed`, `9=Power & Cadence`, and `10=Clock`. Development firmware advertises the two
+`7=Nearby`, `8=Speed`, `9=Power & Cadence`, `10=Clock`, and `11=Music`. Development firmware advertises the two
 gauge screens as opt-in instances with version-only payloads. Production
 firmware excludes both pending per-board display and sensor qualification. Legacy settings 13 and 14
 cannot select them. Speed displays the current and average speed in km/h. Power &
@@ -1252,6 +1252,56 @@ are computed on the device (NOAA solar equations, within about a minute) for
 the local date at the last position received from the phone or the receiver
 since boot. They show `--:--` before any position or UTC offset is known and
 during polar day and night. The position is not stored across a restart.
+
+Music (`11`) is an opt-in configurable instance with a version-only payload,
+advertised only by development profiles with a stable identity; production and
+random-identity development firmware exclude it, and legacy settings 13 and 14
+cannot select it. A board without a touch panel says the screen needs one and
+never asks the phone. It is the one feature that uses the Bluetooth
+Security Manager. The screen shows the player, track title and artist, a
+position bar with elapsed and total time, and previous, play/pause and next
+buttons. None of this passes through the Bicino app or the services in this
+document: the device is a GATT client of the iPhone's own Apple Media Service
+(`89D3502B-0F36-433A-8EF4-C502AD55F8DC`) on the existing connection.
+
+- iOS offers that service only to a bonded accessory. No attribute of this
+  device requires encryption, so pairing never starts on its own, and bonding
+  stays switched off except between a Security Request this firmware sends on
+  the owner's authenticated session and its result. A central that asks to
+  pair at any other time gets an unbonded pairing that stores nothing, exactly
+  as in firmware without the screen. A scoped Apple Watch ride session never
+  starts the media link.
+- While a Music instance is enabled and the owner's session is up, a phone
+  with a stored bond is asked to encrypt silently. Without a bond the screen
+  shows a Pair button; only a tap on it sends the Security Request that makes
+  iOS show its Bluetooth Pairing Request (Just Works, LE Secure Connections).
+  Declining leaves the button. A phone that has forgotten the Bicino in
+  Settings > Bluetooth while the device still holds the bond is asked to pair
+  again on its next owner session.
+- Once encrypted, the device finds the service, subscribes to Remote Command
+  and Entity Update, and requests Player (name, playback info) and Track
+  (artist, album, title, duration). It retries a missing service three times,
+  two seconds apart. Commands are written to Remote Command.
+- The service carries no artwork. The UI fonts are ASCII: accented Latin
+  letters are folded to their base letter and other scripts cannot be drawn
+  (a title with nothing drawable shows "Now playing").
+- Bond lifetime. iOS encrypts every later connection to a bonded accessory
+  and refuses to connect ("Peer removed pairing information") once the
+  accessory's half is missing. Music firmware therefore never erases bonds,
+  not even when the owner is cleared; a bond alone grants nothing, because the
+  media service is read only on the owner's session. Every other profile still
+  erases bonds at boot, as before: after a board paired for Music is flashed
+  with such a profile, that iPhone must forget the Bicino in Settings >
+  Bluetooth before it can connect. Erasing the device's settings storage
+  removes the bonds together with the advertised identity, so the phone then
+  sees a new accessory. The store holds three bonds and eight subscription
+  records; a further phone replaces the oldest bond.
+- Open hardware question: iOS caches the attribute table of a bonded accessory
+  until it receives a Service Changed indication, and this firmware sends none
+  when its table differs between boots (normal and maintenance boots, firmware
+  updates). Until that is handled and checked on a board, treat a phone paired
+  for Music as experimental; forgetting the Bicino on the iPhone clears the
+  cache.
 
 Nearby is advertised in `SupportedScreenTypes` only by the
 POI-enabled development firmware; production keeps it hidden pending hardware
