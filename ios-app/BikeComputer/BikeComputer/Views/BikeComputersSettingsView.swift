@@ -492,7 +492,7 @@ struct BikeComputerPairingFlow: View {
                     }
                 }
             }
-            .navigationTitle("Add Bike Computer")
+            .navigationTitle("Add a Bicino")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 DispatchQueue.main.async {
@@ -697,7 +697,7 @@ private struct BikeComputerDetailView: View {
                 }
             }
         }
-        .navigationTitle(device?.name ?? "Bike Computer")
+        .navigationTitle(device?.name ?? "Bicino")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { editedName = device?.name ?? "" }
         .onChange(of: device?.name) { newName in
