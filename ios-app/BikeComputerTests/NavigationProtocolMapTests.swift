@@ -3585,10 +3585,11 @@ extension NavigationProtocolTests {
         )
     }
 
-    /// Messages on iPhone and Apple Watch call the device a Bicino. Log lines
-    /// and scan reasons are not shown to riders. The texts listed here keep
-    /// the older wording on purpose: screen titles whose naming is undecided,
-    /// and the two descriptions that say what a Bicino is.
+    /// Messages on iPhone and Apple Watch call the device a Bicino. Comments,
+    /// log lines and scan reasons are not shown to riders. A message split
+    /// over lines with `+` is read as one. The texts listed here keep the
+    /// older wording on purpose: screen titles whose naming is undecided, and
+    /// the two descriptions that say what a Bicino is.
     static func testMessagesNameTheBicino() {
         let textsKeptOnPurpose: Set<String> = [
             "Add Bike Computer",
@@ -3614,19 +3615,9 @@ extension NavigationProtocolTests {
                     continue
                 }
                 scannedFileCount += 1
-                for line in source.split(separator: "\n") {
-                    let text = line.trimmingCharacters(in: .whitespaces)
-                    guard !text.hasPrefix("//"),
-                          !text.contains("log("),
-                          !text.contains("reason:"),
-                          let literal = text.range(
-                              of: "\"[^\"]*[Bb]ike [Cc]omputer[^\"]*\"",
-                              options: .regularExpression
-                          ) else { continue }
-                    let message = String(text[literal].dropFirst().dropLast())
-                    if !textsKeptOnPurpose.contains(message) {
-                        oldWording.append("\(file.lastPathComponent): \(message)")
-                    }
+                for message in deviceNamingMessages(in: source)
+                where !textsKeptOnPurpose.contains(message) {
+                    oldWording.append("\(file.lastPathComponent): \(message)")
                 }
             }
         }
@@ -3639,6 +3630,57 @@ extension NavigationProtocolTests {
             [],
             "messages call the device a Bicino, not a Bike Computer"
         )
+
+        let sample = """
+        // "a Bike Computer in a comment"
+        log("Restored Bike Computer connection")
+        stopPhysicalScan(reason: "Bike Computer connected")
+        .confirmationDialog("Disconnect the current Bike Computer?", isPresented: $shown)
+        Text("Update this Bike "
+            + "Computer's firmware.")
+        Label("Your Bicino is ready", systemImage: "bicycle")
+        Button(first ? "Find your Bicino" : "Connect a new bike computer") {}
+        """
+        assertEqual(
+            deviceNamingMessages(in: sample),
+            [
+                "Disconnect the current Bike Computer?",
+                "Update this Bike Computer's firmware.",
+                "Connect a new bike computer"
+            ],
+            "the wording check reads dialog titles, split messages and every text on a line"
+        )
+    }
+
+    /// The texts in a Swift source that call the device a Bike Computer and
+    /// reach the screen.
+    private static func deviceNamingMessages(in source: String) -> [String] {
+        let shown = source.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { line in
+                !line.hasPrefix("//") && !line.contains("reason:") &&
+                    line.range(
+                        of: "(^|[^A-Za-z])(log|NSLog|print)\\(",
+                        options: .regularExpression
+                    ) == nil
+            }
+            .joined(separator: "\n")
+            .replacingOccurrences(
+                of: "\"\\s*\\+\\s*\"",
+                with: "",
+                options: .regularExpression
+            )
+        var messages: [String] = []
+        var remaining = shown.startIndex..<shown.endIndex
+        while let literal = shown.range(
+            of: "\"[^\"\\n]*[Bb]ike [Cc]omputer[^\"\\n]*\"",
+            options: .regularExpression,
+            range: remaining
+        ) {
+            messages.append(String(shown[literal].dropFirst().dropLast()))
+            remaining = literal.upperBound..<shown.endIndex
+        }
+        return messages
     }
 
     static func testSavedMapRenameViewWiring() {

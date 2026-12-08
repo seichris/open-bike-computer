@@ -208,8 +208,8 @@ struct FirmwareLayoutMigrationNotice: Equatable {
     static let title = "Storage Layout Update"
     static let updateURL = URL(string: "https://bicino.com/update")!
     var message: String {
-        "Firmware \(version) (\(build)) needs a one-time USB update of this Bike "
-            + "Computer's storage layout at bicino.com/update. Until then it keeps "
+        "Firmware \(version) (\(build)) needs a one-time USB update of this "
+            + "Bicino's storage layout at bicino.com/update. Until then it keeps "
             + "receiving updates that fit its current layout over Bluetooth."
     }
 }

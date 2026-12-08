@@ -1409,7 +1409,7 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
             case .deviceReaderUnsupported:
                 return "This Bicino's firmware can't read this map's features. Install firmware that supports them, or download the area without them."
             case .deviceReaderUnknown:
-                return "Reconnect your Bicino so the app can check which maps it can read, then try again."
+                return "Reconnect your Bicino so the app can check which maps the device can read, then try again."
             case .deviceProtocolUnsupported:
                 return "This map needs compatible Bicino firmware. Update the device firmware and try again."
             case .firmwareIdentityIncomplete, .firmwareIdentityMismatch:

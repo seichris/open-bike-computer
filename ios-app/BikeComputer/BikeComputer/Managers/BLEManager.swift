@@ -3262,7 +3262,7 @@ class BLEManager: NSObject, ObservableObject {
                     self.watchDirectRideReconciliationTimeoutTimer = nil
                     self.pairingStatusMessage = nil
                     self.pairingError =
-                        "Apple Watch still owns this Bicino. End any active ride, or open the Watch app, then try again."
+                        "Apple Watch still owns this Bicino. End any active ride, or open the app on Apple Watch, then try again."
                     self.log(
                         "Explicit discovery is waiting for Apple Watch direct ride release"
                     )
@@ -3398,7 +3398,7 @@ class BLEManager: NSObject, ObservableObject {
         guard BLEDeviceOperationPolicy.canStartPairing(
             operationDeviceID: deviceOperationDeviceID
         ) else {
-            pairingError = "Wait for the current Bicino change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         guard isApplicationActive else {
@@ -3480,7 +3480,7 @@ class BLEManager: NSObject, ObservableObject {
         guard BLEDeviceOperationPolicy.canStartPairing(
             operationDeviceID: deviceOperationDeviceID
         ) else {
-            pairingError = "Wait for the current Bicino change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         pairingError = nil
@@ -3562,7 +3562,7 @@ class BLEManager: NSObject, ObservableObject {
         guard BLEDeviceOperationPolicy.canStartPairing(
             operationDeviceID: deviceOperationDeviceID
         ) else {
-            pairingError = "Wait for the current Bicino change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         guard centralManager.state == .poweredOn else {
@@ -3823,7 +3823,7 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Wait for the current Bicino change to finish."
+            pairingError = "Wait for the current change to your Bicino to finish."
             return
         }
         deviceRegistry.activeDeviceID = device.deviceID
@@ -4062,7 +4062,7 @@ class BLEManager: NSObject, ObservableObject {
 
     func rename(device: KnownBikeComputerDevice, to proposedName: String) {
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Another Bicino change is still in progress."
+            pairingError = "Another change to your Bicino is still in progress."
             return
         }
         guard connectedDeviceID == device.deviceID, isConnected else {
@@ -4081,7 +4081,7 @@ class BLEManager: NSObject, ObservableObject {
 
     func deregister(device: KnownBikeComputerDevice) {
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Another Bicino change is still in progress."
+            pairingError = "Another change to your Bicino is still in progress."
             return
         }
         guard connectedDeviceID == device.deviceID, isConnected, !device.isLegacy else {
@@ -4100,7 +4100,7 @@ class BLEManager: NSObject, ObservableObject {
 
     func forgetLocally(device: KnownBikeComputerDevice) {
         guard deviceOperationDeviceID == nil else {
-            pairingError = "Another Bicino change is still in progress."
+            pairingError = "Another change to your Bicino is still in progress."
             return
         }
         guard !isConnected(to: device) || device.isLegacy else {
@@ -8593,7 +8593,7 @@ class BLEManager: NSObject, ObservableObject {
             let shortIdentifier = String(deviceIDHex.suffix(4)).uppercased()
             let message = conflictingDeviceIDs.isEmpty
                 ? "This Bicino is not registered yet. Add Device \(shortIdentifier) in Settings."
-                : "Saved registration does not match this hardware. Tap Connect a new Bicino and choose Device \(shortIdentifier)."
+                : "Saved registration does not match this hardware. Tap “Connect a new Bicino” and choose Device \(shortIdentifier)."
             failAuthentication(message, peripheral: peripheral)
         }
     }
