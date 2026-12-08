@@ -1257,8 +1257,9 @@ private struct SavedMapsSettingsSection: View {
             isPresented: $isShowingPendingMapChoice,
             titleVisibility: .visible
         ) {
-            // The download can end for good while this is open. Retrying
-            // does nothing then, so the button goes.
+            // An ended download that the app is still checking, or that left
+            // a map to install, asks here too. Retrying does nothing for it,
+            // so it gets no retry button.
             if !manager.hasTerminalMapJobFailure {
                 Button("Retry Existing Map") {
                     manager.retryPendingMapJob(bleManager: bleManager)

@@ -3395,7 +3395,7 @@ extension NavigationProtocolTests {
                 normalizedSource.contains(
                     "manager.hasTerminalMapJobFailure\n? \"This map download has ended and cannot be retried. \" +"
                 ),
-            "the retry dialog drops Retry Existing Map and says so when the download ends for good while it is open"
+            "the retry dialog offers no Retry Existing Map for a download that has ended for good, and says that it ended"
         )
         assert(
             savedMapsSectionSource.contains("let hasPendingMapRow") &&
