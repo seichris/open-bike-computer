@@ -636,10 +636,10 @@ final class DeviceScreenConfigurationController: ObservableObject {
     private func handleRequestTimeout(requestID: UInt32, saving: Bool) {
         if saving {
             guard saveRequestID == requestID else { return }
-            failSave("Timed out waiting for the Bike Computer to save screen settings.")
+            failSave("Timed out waiting for your Bicino to save screen settings.")
         } else {
             guard snapshotRequestID == requestID else { return }
-            failSnapshot("Timed out waiting for screen settings from the Bike Computer.")
+            failSnapshot("Timed out waiting for screen settings from your Bicino.")
         }
     }
 

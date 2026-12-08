@@ -3307,7 +3307,7 @@ extension NavigationProtocolTests {
         }, "ending sensor enrollment resumes the same explicit request")
         assertEqual(
             manager.pairingStatusMessage,
-            "Looking for nearby Bike Computers…",
+            "Looking for a Bicino nearby…",
             "resuming explicit discovery restores its search status"
         )
 
@@ -3338,7 +3338,7 @@ extension NavigationProtocolTests {
         assert(waitForMainLoop(timeout: 1) {
             handoffManager.currentScanPurpose == .explicitDiscovery &&
                 handoffManager.pairingStatusMessage ==
-                    "Looking for nearby Bike Computers…"
+                    "Looking for a Bicino nearby…"
         }, "ending sensor enrollment resumes the completed disconnect handoff")
 
         let silentManager = BLEManager()
@@ -3356,7 +3356,7 @@ extension NavigationProtocolTests {
         silentManager.setUnknownDeviceDiscoverySuspended(false)
         assertEqual(
             silentManager.pairingError,
-            "Turn on Bluetooth to add a Bike Computer.",
+            "Turn on Bluetooth to add a Bicino.",
             "ending sensor enrollment reveals Bluetooth guidance for the queued request"
         )
 
@@ -3427,7 +3427,7 @@ extension NavigationProtocolTests {
         )
         assertEqual(
             watchHandoffManager.pairingStatusMessage,
-            "Waiting for Apple Watch to release this Bike Computer…",
+            "Waiting for Apple Watch to release this Bicino…",
             "Settings reports the Watch handoff instead of claiming to scan"
         )
         guard let reconciliation = watchHandoffManager
@@ -3460,7 +3460,7 @@ extension NavigationProtocolTests {
         }, "the retained explicit request starts after Watch release")
         assertEqual(
             watchHandoffManager.pairingStatusMessage,
-            "Looking for nearby Bike Computers…",
+            "Looking for a Bicino nearby…",
             "the Watch release replaces waiting guidance with real scan status"
         )
 
@@ -3543,7 +3543,7 @@ extension NavigationProtocolTests {
         cancelledDeferredManager.startDeviceDiscovery()
         assertEqual(
             cancelledDeferredManager.pairingError,
-            "Turn on Bluetooth to add a Bike Computer.",
+            "Turn on Bluetooth to add a Bicino.",
             "Bluetooth-off explicit discovery presents a scoped error"
         )
         let cancelledDisappearance =
@@ -3582,14 +3582,14 @@ extension NavigationProtocolTests {
         failedManager.setApplicationActive(true)
         failedManager.startDeviceDiscovery()
         failedManager.installPausedExplicitDiscoveryFailureForTesting(
-            error: "Could not connect to that Bike Computer.",
+            error: "Could not connect to that Bicino.",
             status: "Connecting…"
         )
         failedManager.setApplicationActive(false)
         failedManager.setApplicationActive(true)
         assertEqual(
             failedManager.pairingError,
-            "Could not connect to that Bike Computer.",
+            "Could not connect to that Bicino.",
             "foregrounding preserves an in-flight explicit pairing failure"
         )
         assertEqual(
