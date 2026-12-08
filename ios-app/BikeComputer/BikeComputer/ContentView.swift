@@ -72,6 +72,12 @@ private extension PresentationDetent {
     }
 }
 
+private struct SavedRoutePhotoWarmupKey: Equatable {
+    let identities: Set<WatchRouteIdentityV1>?
+    let layout: SettingsCollectionLayout
+    let isActive: Bool
+}
+
 struct ContentView: View {
     @EnvironmentObject private var social: SocialCoordinator
     @State private var showsOfflineTerrain = false
@@ -107,6 +113,8 @@ struct ContentView: View {
     private let onApplicationActiveChange: (Bool) -> Void
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage(SettingsCollectionLayout.preferenceKey) private var savedRoutePhotoLayout: SettingsCollectionLayout = .grid
+    @State private var savedRoutePhotoIdentities: Set<WatchRouteIdentityV1>?
     
     @State private var sourceAddress = ""
     @State private var destinationAddress = ""
@@ -519,6 +527,29 @@ struct ContentView: View {
         .onReceive(routeLibrary.$offlineNavigationRoutes) { routes in
             reconcileSavedRoutePreview(with: routes)
             coordinator.reconcileOfflineNavigation(with: routes)
+            let identities = Set(routes.map {
+                WatchRouteIdentityV1(routeID: $0.id, revision: $0.revision, contentHash: $0.contentHash)
+            })
+            if savedRoutePhotoIdentities != identities {
+                savedRoutePhotoIdentities = identities
+                SavedRoutePhotos.store.retain(only: identities)
+            }
+        }
+        .task(id: SavedRoutePhotoWarmupKey(
+            identities: savedRoutePhotoIdentities,
+            layout: savedRoutePhotoLayout,
+            isActive: scenePhase == .active
+        ), priority: .utility) {
+            guard scenePhase == .active, let identities = savedRoutePhotoIdentities, !identities.isEmpty else { return }
+            let kind: SavedRoutePhotoKind = savedRoutePhotoLayout == .grid ? .grid : .thumbnail
+            // Stay one request ahead so an on-screen row or detail sheet
+            // can use the other render slot.
+            for route in routeLibrary.offlineNavigationRoutes {
+                guard !Task.isCancelled else { return }
+                if let request = routeLibrary.photoGeometryRequest(for: route) {
+                    await SavedRoutePhotos.store.prepareThumbnail(request, kind: kind)
+                }
+            }
         }
         .onChange(of: savedRoutePreviewIsBlocked) { isBlocked in
             if isBlocked { clearSavedRoutePreview() }

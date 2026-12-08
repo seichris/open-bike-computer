@@ -839,7 +839,8 @@ final class PhoneRouteLibrary: ObservableObject {
         return SavedRoutePhotoGeometryRequest(
             identity: selected,
             rootDirectory: store.rootDirectory,
-            now: timestamp
+            now: timestamp,
+            deleteAfter: summary.deleteAfter
         )
     }
 

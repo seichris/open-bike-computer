@@ -20,6 +20,8 @@ extension OfflineRouteSaveTests {
         try savedRoutePhotoGeometry()
         savedRoutePhotoFraming()
         savedRoutePhotoCache()
+        savedRouteSnapshotDeadline()
+        savedRoutePhotoPersistence()
     }
 
     private static func photoGPX(_ name: String, latitude: Double, longitude: Double) -> Data {
@@ -150,6 +152,115 @@ extension OfflineRouteSaveTests {
     private static func isUnavailable(_ phase: SavedRoutePhotoCache.Phase?) -> Bool {
         if case .unavailable? = phase { return true }
         return false
+    }
+
+    private static func savedRouteSnapshotDeadline() {
+        let image = CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!.makeImage()!
+        let photo = SavedRoutePhoto(image: image, scale: 2)
+        let stalled = SavedRoutePhotoGeometryRequest(
+            identity: WatchRouteIdentityV1(
+                routeID: UUID(), revision: 1, contentHash: String(repeating: "a", count: 64)
+            ),
+            rootDirectory: FileManager.default.temporaryDirectory, now: Date()
+        )
+        let next = SavedRoutePhotoGeometryRequest(
+            identity: WatchRouteIdentityV1(
+                routeID: UUID(), revision: 1, contentHash: String(repeating: "b", count: 64)
+            ),
+            rootDirectory: stalled.rootDirectory, now: stalled.now
+        )
+        var lateCallback: (@MainActor @Sendable (Result<SavedRoutePhoto, Error>) -> Void)?
+        var cancellations = 0
+        let cache = SavedRoutePhotoCache(concurrentRenders: 1) { request, _ in
+            if request.identity == stalled.identity {
+                return try await SavedRouteSnapshotRequest.load(
+                    timeout: .milliseconds(30), start: { lateCallback = $0 },
+                    cancel: { cancellations += 1 }
+                )
+            }
+            return photo
+        }
+        let stalledLoad = Task { @MainActor in await cache.load(stalled, kind: .grid) }
+        spinPhotos(until: { lateCallback != nil }, "The MapKit request starts")
+        let queuedLoad = Task { @MainActor in await cache.load(next, kind: .detail) }
+        spinPhotos(
+            until: { cache.photo(next.identity, .detail) != nil },
+            "A snapshot that never calls back times out and releases the slot for the detail preview"
+        )
+        check(cancellations == 1 && isUnavailable(cache.phase(stalled.identity, .grid)),
+              "The timed-out row is unavailable and the snapshot is cancelled once")
+        lateCallback?(.success(photo))
+        check(cache.photo(stalled.identity, .grid) == nil, "A late callback cannot publish a discarded snapshot")
+        _ = (stalledLoad, queuedLoad)
+    }
+
+    private static func savedRoutePhotoPersistence() {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("saved-route-photo-disk-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let request = SavedRoutePhotoGeometryRequest(
+            identity: WatchRouteIdentityV1(
+                routeID: UUID(), revision: 1, contentHash: String(repeating: "a", count: 64)
+            ),
+            rootDirectory: directory, now: Date()
+        )
+        let image = CGContext(
+            data: nil, width: 660, height: 396, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!.makeImage()!
+        let disk = SavedRoutePhotoDiskCache(directory: directory)
+        let original = SavedRoutePhotoCache(diskCache: disk) { _, _ in
+            SavedRoutePhoto(image: image, scale: 3)
+        }
+        let requests = [request] + (1..<NavigationRouteFileStoreLimitsV1.phone.maximumArchiveCount).map { _ in
+            SavedRoutePhotoGeometryRequest(
+                identity: WatchRouteIdentityV1(routeID: UUID(), revision: 1, contentHash: request.identity.contentHash),
+                rootDirectory: directory, now: request.now
+            )
+        }
+        var finished = false
+        let test = Task { @MainActor in
+            for request in requests {
+                await original.prepareThumbnail(request, kind: .grid)
+            }
+            check(requests.allSatisfy { original.phase($0.identity, .grid) == nil },
+                  "Preparing a full route library retains no decoded thumbnails")
+            check((try? FileManager.default.contentsOfDirectory(atPath: directory.path).count) == requests.count,
+                  "Every prepared thumbnail is saved to disk")
+
+            let reopenedDisk = SavedRoutePhotoDiskCache(directory: directory)
+            let reopened = SavedRoutePhotoCache(diskCache: reopenedDisk) { _, _ in
+                throw SavedRoutePhotoProbeError()
+            }
+            for request in requests {
+                await reopened.prepareThumbnail(request, kind: .grid)
+            }
+            check(reopened.renderCount == 0 && requests.allSatisfy { reopened.phase($0.identity, .grid) == nil },
+                  "Relaunch preparation schedules no render or decode jobs for existing files")
+            await reopened.load(request, kind: .grid)
+            check(reopened.photo(request.identity, .grid)?.scale == 3,
+                  "A new cache reads the saved thumbnail at its actual scale without rendering again")
+
+            let key = SavedRoutePhotoKey(identity: request.identity, kind: .grid)
+            let expired = await reopenedDisk.photo(for: key, deleteAfter: Date().addingTimeInterval(-1))
+            check(expired == nil, "An expired route cannot use a saved thumbnail")
+
+            await reopenedDisk.retain(only: [], revision: 2)
+            await reopenedDisk.retain(only: [request.identity], revision: 1)
+            await reopenedDisk.save(SavedRoutePhoto(image: image, scale: 2), for: key, deleteAfter: nil)
+            let removed = await reopenedDisk.photo(for: key, deleteAfter: nil)
+            check(removed == nil, "Pruning deletes removed route thumbnails and rejects late writes")
+            check((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) == [],
+                  "Pruning removes the thumbnail file")
+            finished = true
+        }
+        spinPhotos(until: { finished }, "The persistent thumbnail lifecycle finishes")
+        _ = test
     }
 
     private static func savedRoutePhotoCache() {
