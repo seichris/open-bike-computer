@@ -259,6 +259,10 @@ enum OfflineMapSnapshotPreviewRenderer {
 
     static func hasMeaningfulVisualVariation(_ image: UIImage) -> Bool {
         guard let source = image.cgImage else { return false }
+        return hasMeaningfulVisualVariation(source)
+    }
+
+    nonisolated static func hasMeaningfulVisualVariation(_ source: CGImage) -> Bool {
         let width = min(source.width, 64)
         let height = min(source.height, 64)
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -2253,6 +2257,28 @@ nonisolated struct SavedMapLocalRecord: Equatable, Sendable {
     let acceptedSessionIDs: Set<String>
     let displayName: String
     let catalogMapEntryID: String?
+    // Saved Maps uses this snapshot when SwiftUI reevaluates the list.
+    var primaryArtifact: OfflineMapArtifact? = nil
+    var artifactSHA256s: Set<String> = []
+    var hasPendingCatalogSync = false
+    var catalogDeviceStreamTrust: [String]? = nil
+    var hasContours = false
+}
+
+nonisolated struct SavedMapRowSnapshot: Identifiable, Equatable, Sendable {
+    let item: SavedMapListItem
+    let installedDeviceMap: DeviceInstalledMap?
+    let hasContours: Bool
+    let catalogCanDownload: Bool
+    let catalogStatusText: String?
+    let catalogArtifactNeedsRefresh: Bool
+    let previewCacheKey: String?
+
+    var id: String { item.id }
+}
+
+nonisolated struct SavedMapSectionSnapshot: Equatable, Sendable {
+    let rows: [SavedMapRowSnapshot]
 }
 
 nonisolated extension DeviceInstalledMap {
@@ -2418,7 +2444,11 @@ final class OfflineMapManager: ObservableObject {
     @Published private(set) var downloadURL: URL?
     @Published private(set) var downloadedPackURL: URL?
     @Published private(set) var cachedPackURLs: [URL] = []
-    @Published private(set) var cachedMapRecords: [SavedMapLocalRecord] = []
+    @Published private(set) var cachedMapRecords: [SavedMapLocalRecord] = [] {
+        didSet {
+            if cachedMapRecords != oldValue { cachedMapRecordsRevision &+= 1 }
+        }
+    }
     @Published private(set) var downloadProgress: Double = 0
     @Published private(set) var downloadByteProgress: OfflineMapByteProgress?
     @Published private(set) var transferProgress: Double = 0
@@ -2440,7 +2470,11 @@ final class OfflineMapManager: ObservableObject {
     private var lastTransferConnectionEpoch: UInt64?
     // The device boot ID reported on lastTransferConnectionEpoch, if any.
     private var lastTransferBootID: String?
-    @Published private(set) var catalogMaps: [OfflineMapCatalogMap] = []
+    @Published private(set) var catalogMaps: [OfflineMapCatalogMap] = [] {
+        didSet {
+            if catalogMaps != oldValue { catalogMapsRevision &+= 1 }
+        }
+    }
     @Published private(set) var catalogShares: [OfflineMapCatalogShare] = []
     @Published private(set) var libraryLinkCode: OfflineMapLibraryLinkCode?
     @Published private(set) var pendingSharePreview: OfflineMapSharePreview?
@@ -2542,6 +2576,20 @@ final class OfflineMapManager: ObservableObject {
     private var terminalTransportCleanupTask: Task<Void, Never>?
     private var terminalTransportCleanupAttempts: (epoch: UInt64, count: Int) = (0, 0)
     private var backgroundUploadObserver: AnyCancellable?
+    private struct SavedMapSectionSnapshotKey: Equatable {
+        let cachedMapRecordsRevision: UInt64
+        let catalogMapsRevision: UInt64
+        let activeDeviceMap: DeviceActiveMapDescriptor?
+        let deviceMapLibrary: DeviceMapLibrary?
+        let deviceStreamTrust: [String]?
+        let serverChannel: String
+    }
+
+    private var cachedMapRecordsRevision: UInt64 = 0
+    private var catalogMapsRevision: UInt64 = 0
+    private var savedMapSectionSnapshots: [
+        SavedMapListScope: (key: SavedMapSectionSnapshotKey, snapshot: SavedMapSectionSnapshot)
+    ] = [:]
     private var activityCounter = OfflineMapActivityCounter()
 #if canImport(UIKit) && canImport(MapKit)
     private var topographyOverlayTask: Task<Void, Never>?
@@ -3070,12 +3118,11 @@ final class OfflineMapManager: ObservableObject {
         }
     }
 
-    func installedDeviceMap(for packURL: URL, library: DeviceMapLibrary?) -> DeviceInstalledMap? {
-        guard let metadata = SavedMapArtifactMetadataStore.load(for: packURL),
-              let artifact = metadata.primaryArtifact,
+    func installedDeviceMap(for record: SavedMapLocalRecord, library: DeviceMapLibrary?) -> DeviceInstalledMap? {
+        guard let artifact = record.primaryArtifact,
               let receipt = artifact.manifestReceipt,
               let signedReceipt = artifact.signedManifestReceipt else { return nil }
-        return library?.installed(mapID: metadata.mapID, manifestReceipt: receipt,
+        return library?.installed(mapID: record.mapID, manifestReceipt: receipt,
             signedManifestReceipt: signedReceipt)
     }
 
@@ -3092,12 +3139,16 @@ final class OfflineMapManager: ObservableObject {
     }
 
     func isPausedMapUpload(_ packURL: URL) -> Bool {
-        if let operation = currentDeviceMapOperation, operation.mapID == savedMapID(for: packURL),
+        guard lastTransferOutcome == "unconfirmed", !lastTransferMapId.isEmpty else { return false }
+        let lastArtifactFilename = defaults.string(forKey: OfflineMapDefaults.lastTransferArtifactFilenameKey)
+        if let lastArtifactFilename, lastArtifactFilename != packURL.lastPathComponent { return false }
+        let metadata = SavedMapArtifactMetadataStore.load(for: packURL)
+        let candidateMapID = metadata?.mapID ?? packURL.deletingPathExtension().lastPathComponent
+        guard lastTransferMapId == candidateMapID else { return false }
+        if let operation = currentDeviceMapOperation, operation.mapID == candidateMapID,
            operation.cancellationRequestedAt != nil || ["prepared", "accepted"].contains(operation.lastReceipt?.phase ?? "") {
             return false
         }
-        let metadata = SavedMapArtifactMetadataStore.load(for: packURL)
-        let candidateMapID = savedMapID(for: packURL)
         let sessionID = metadata?.lastTransferSessionID ?? defaults.string(
             forKey: OfflineMapDefaults.lastTransferSessionIdKey
         )
@@ -3112,9 +3163,7 @@ final class OfflineMapManager: ObservableObject {
             lastTransferOutcome: lastTransferOutcome,
             lastTransferMapID: lastTransferMapId,
             candidateMapID: candidateMapID,
-            lastTransferArtifactFilename: defaults.string(
-                forKey: OfflineMapDefaults.lastTransferArtifactFilenameKey
-            ),
+            lastTransferArtifactFilename: lastArtifactFilename,
             candidateArtifactFilename: packURL.lastPathComponent,
             lastDeviceState: metadata?.lastDeviceState,
             backgroundUploadSucceeded: backgroundUploadSucceeded,
@@ -3125,30 +3174,29 @@ final class OfflineMapManager: ObservableObject {
 
     func needsMapInstallationRetry(_ packURL: URL) -> Bool {
         guard lastTransferOutcome == "unknown",
-              lastTransferMapId == savedMapID(for: packURL),
               defaults.string(forKey: OfflineMapDefaults.lastTransferArtifactFilenameKey)
                 == packURL.lastPathComponent,
-              let signedReceipt = SavedMapArtifactMetadataStore.load(for: packURL)?
-                .primaryArtifact?.signedManifestReceipt else { return false }
+              let metadata = SavedMapArtifactMetadataStore.load(for: packURL),
+              lastTransferMapId == metadata.mapID,
+              let signedReceipt = metadata.primaryArtifact?.signedManifestReceipt else { return false }
         return defaults.string(forKey: OfflineMapDefaults.lastTransferSessionIdKey) == signedReceipt
     }
 
     func isAwaitingMapActivationConfirmation(_ packURL: URL) -> Bool {
-        guard !isPausedMapUpload(packURL) else { return false }
-        let candidateMapID = savedMapID(for: packURL)
         guard lastTransferOutcome == "unconfirmed",
-              lastTransferMapId == candidateMapID,
               defaults.string(
                   forKey: OfflineMapDefaults.lastTransferArtifactFilenameKey
               ) == packURL.lastPathComponent,
               let sessionID = defaults.string(
                   forKey: OfflineMapDefaults.lastTransferSessionIdKey
               ),
-              !sessionID.isEmpty else {
+              !sessionID.isEmpty,
+              !isPausedMapUpload(packURL) else {
             return false
         }
         let metadata = SavedMapArtifactMetadataStore.load(for: packURL)
-        guard metadata?.lastDeviceState != "paused" else { return false }
+        let candidateMapID = metadata?.mapID ?? packURL.deletingPathExtension().lastPathComponent
+        guard lastTransferMapId == candidateMapID, metadata?.lastDeviceState != "paused" else { return false }
         return BackgroundMapUploadStateStore.latest(
             mapID: candidateMapID,
             sessionID: sessionID,
@@ -3156,9 +3204,9 @@ final class OfflineMapManager: ObservableObject {
         )?.succeeded == true
     }
 
-    func mapUploadProgress(for packURL: URL) -> Double? {
-        guard savedMapID(for: packURL) == lastTransferMapId,
-              lastTransferOutcome == "uploading" || hasActiveBackgroundUpload,
+    func mapUploadProgress(for packURL: URL, savedMapID: String? = nil) -> Double? {
+        guard lastTransferOutcome == "uploading" || hasActiveBackgroundUpload,
+              (savedMapID ?? self.savedMapID(for: packURL)) == lastTransferMapId,
               !isPausedMapUpload(packURL) else {
             return nil
         }
@@ -3283,17 +3331,9 @@ final class OfflineMapManager: ObservableObject {
         var items: [SavedMapListItem] = []
 
         func takeCatalogMap(for record: SavedMapLocalRecord) -> OfflineMapCatalogMap? {
-            let metadata = SavedMapArtifactMetadataStore.load(for: record.packURL)
-            let localArtifactSHA256s = Set<String>([
-                metadata?.primaryArtifact?.sha256,
-                metadata?.legacyArtifact?.sha256,
-            ].compactMap { value in
-                guard let value, !value.isEmpty else { return nil }
-                return value
-            })
             let index = OfflineMapCatalogReconciliationPolicy.matchingMapIndex(
                 catalogMapEntryID: record.catalogMapEntryID,
-                localArtifactSHA256s: localArtifactSHA256s,
+                localArtifactSHA256s: record.artifactSHA256s,
                 catalogMaps: remainingCatalogMaps
             )
             guard let index else { return nil }
@@ -3304,9 +3344,7 @@ final class OfflineMapManager: ObservableObject {
             for record: SavedMapLocalRecord,
             catalogMap: OfflineMapCatalogMap?
         ) -> String {
-            if SavedMapArtifactMetadataStore.load(
-                for: record.packURL
-            )?.catalogSyncState == "pending" {
+            if record.hasPendingCatalogSync {
                 return record.displayName
             }
             return catalogMap?.alias ?? record.displayName
@@ -3380,9 +3418,7 @@ final class OfflineMapManager: ObservableObject {
             var remainingInstalledMaps = library.maps
             for index in items.indices {
                 let item = items[index]
-                let artifact = item.packURL.flatMap {
-                    SavedMapArtifactMetadataStore.load(for: $0)?.primaryArtifact
-                }
+                let artifact = item.localRecord?.primaryArtifact
                 if let match = remainingInstalledMaps.firstIndex(where: { map in
                     if let active = item.deviceMap, active.sessionID == map.sessionID {
                         return active.mapID == map.mapID
@@ -3410,6 +3446,65 @@ final class OfflineMapManager: ObservableObject {
             generationServerURLString: serverURLString
         )
         return items.filter { scope.includes($0.catalogMap, channel: channel) }
+    }
+
+    func savedMapSectionSnapshot(
+        activeDeviceMap: DeviceActiveMapDescriptor?,
+        deviceMapLibrary: DeviceMapLibrary?,
+        deviceStreamTrust: [String]?,
+        scope: SavedMapListScope = .savedMaps
+    ) -> SavedMapSectionSnapshot {
+        let confirmedActiveMap = activeDeviceMap.flatMap { descriptor in
+            isUnconfirmedTransferIdentity(mapID: descriptor.mapID, sessionID: descriptor.sessionID)
+                ? nil : descriptor
+        }
+        let serverChannel = OfflineMapCatalogConfig.channel(
+            generationServerURLString: serverURLString
+        )
+        let key = SavedMapSectionSnapshotKey(
+            cachedMapRecordsRevision: cachedMapRecordsRevision,
+            catalogMapsRevision: catalogMapsRevision,
+            activeDeviceMap: confirmedActiveMap,
+            deviceMapLibrary: deviceMapLibrary,
+            deviceStreamTrust: deviceStreamTrust,
+            serverChannel: serverChannel
+        )
+        if let cached = savedMapSectionSnapshots[scope], cached.key == key {
+            return cached.snapshot
+        }
+        let items = savedMapListItems(
+            activeDeviceMap: confirmedActiveMap,
+            deviceMapLibrary: deviceMapLibrary,
+            scope: scope
+        )
+        let rows = items.map { item -> SavedMapRowSnapshot in
+            let installedDeviceMap = item.installedDeviceMap ?? item.localRecord.flatMap {
+                self.installedDeviceMap(for: $0, library: deviceMapLibrary)
+            }
+            let availability = item.catalogMap.map { catalogAvailability(for: $0) }
+            let needsRefresh = catalogArtifactNeedsRefresh(
+                for: item,
+                deviceStreamTrust: deviceStreamTrust
+            )
+            let previewKey: String?
+#if canImport(UIKit)
+            previewKey = previewCacheKey(for: item)
+#else
+            previewKey = nil
+#endif
+            return SavedMapRowSnapshot(
+                item: item,
+                installedDeviceMap: installedDeviceMap,
+                hasContours: item.localRecord?.hasContours == true,
+                catalogCanDownload: availability?.canDownload == true,
+                catalogStatusText: availability?.statusText,
+                catalogArtifactNeedsRefresh: needsRefresh,
+                previewCacheKey: previewKey
+            )
+        }
+        let snapshot = SavedMapSectionSnapshot(rows: rows)
+        savedMapSectionSnapshots[scope] = (key, snapshot)
+        return snapshot
     }
 
 #if canImport(UIKit)
@@ -3454,12 +3549,21 @@ final class OfflineMapManager: ObservableObject {
         }
     }
 
+    func previewImage(forCacheKey key: String) -> UIImage? {
+        packPreviewImages[key]
+    }
+
     func previewImage(for item: SavedMapListItem) -> UIImage? {
+        guard let key = previewCacheKey(for: item) else { return nil }
+        return packPreviewImages[key]
+    }
+
+    private func previewCacheKey(for item: SavedMapListItem) -> String? {
         if let packURL = item.packURL {
-            return previewImage(forCachedPack: packURL)
+            return previewCacheKey(for: packURL)
         }
         guard let descriptor = item.previewDeviceMap else { return nil }
-        return packPreviewImages[devicePreviewCacheKey(for: descriptor)]
+        return devicePreviewCacheKey(for: descriptor)
     }
 
     func loadPreviewIfNeeded(for item: SavedMapListItem) {
@@ -4022,25 +4126,16 @@ final class OfflineMapManager: ObservableObject {
               let map = item.catalogMap else {
             return false
         }
-        let metadata = SavedMapArtifactMetadataStore.load(for: record.packURL)
-        let deviceStreamTrust = deviceStreamTrust ?? metadata?.catalogDeviceStreamTrust
-        let localArtifactSHA256s: Set<String> = Set([
-            metadata?.primaryArtifact?.sha256,
-            metadata?.legacyArtifact?.sha256,
-        ].compactMap { (value: String?) -> String? in
-            guard let value, !value.isEmpty else { return nil }
-            return value
-        })
         return OfflineMapCatalogAvailabilityPolicy.localArtifactNeedsRefresh(
-            localArtifactSHA256s: localArtifactSHA256s,
-            localPrimaryArtifact: metadata?.primaryArtifact,
+            localArtifactSHA256s: record.artifactSHA256s,
+            localPrimaryArtifact: record.primaryArtifact,
             map: map,
             channel: OfflineMapCatalogConfig.channel(
                 generationServerURLString: serverURLString
             ),
             trustStore: catalogSelectionTrustStore(
                 for: map,
-                deviceStreamTrust: deviceStreamTrust
+                deviceStreamTrust: deviceStreamTrust ?? record.catalogDeviceStreamTrust
             )
         )
     }
@@ -5559,10 +5654,10 @@ final class OfflineMapManager: ObservableObject {
                 )
                 metadata.catalogAliasRevision = aliasRevision
                 metadata.catalogSyncState = "synced"
-                try SavedMapArtifactMetadataStore.save(metadata, for: packURL)
+                try saveCatalogPresentationMetadata(metadata, for: packURL)
             } catch {
                 metadata.catalogSyncState = "pending"
-                try? SavedMapArtifactMetadataStore.save(metadata, for: packURL)
+                try? saveCatalogPresentationMetadata(metadata, for: packURL)
             }
         }
 
@@ -5711,7 +5806,7 @@ final class OfflineMapManager: ObservableObject {
                 reconciled[remoteIndex] = updated
                 metadata.catalogAliasRevision = updated.aliasRevision
                 metadata.catalogSyncState = "synced"
-                try SavedMapArtifactMetadataStore.save(
+                try saveCatalogPresentationMetadata(
                     metadata,
                     for: record.packURL
                 )
@@ -6240,6 +6335,10 @@ final class OfflineMapManager: ObservableObject {
             packDisplayNames[destination.lastPathComponent] = displayName
         }
         persistPackDisplayNames()
+        refreshCachedPacks()
+#if canImport(UIKit)
+        loadPreviewIfNeeded(forCachedPack: destination)
+#endif
         let receiptBytes = primaryArtifact?.bytes ?? Int64(
             (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         )
@@ -6257,10 +6356,6 @@ final class OfflineMapManager: ObservableObject {
         if userDefinedDisplayName, !displayName.isEmpty {
             try? await client.updateDisplayName(jobId: job.jobId, displayName: displayName)
         }
-        refreshCachedPacks()
-#if canImport(UIKit)
-        loadPreviewIfNeeded(forCachedPack: destination)
-#endif
         downloadProgress = 1
         downloadByteProgress = nil
         transferProgress = 0
@@ -8068,7 +8163,15 @@ final class OfflineMapManager: ObservableObject {
         }) else {
             return
         }
-        cachedMapRecords[index] = cachedMapRecord(for: packURL)
+        let record = cachedMapRecord(for: packURL)
+        if record != cachedMapRecords[index] {
+            cachedMapRecords[index] = record
+        }
+    }
+
+    private func saveCatalogPresentationMetadata(_ metadata: SavedMapArtifactMetadata, for packURL: URL) throws {
+        try SavedMapArtifactMetadataStore.save(metadata, for: packURL)
+        refreshCachedMapRecord(for: packURL)
     }
 
     private func updateSavedMapDeviceState(
@@ -8663,7 +8766,10 @@ final class OfflineMapManager: ObservableObject {
     }
 
     private func cachedMapRecord(for packURL: URL) -> SavedMapLocalRecord {
-        let mapID = savedMapID(for: packURL)
+        let metadata = SavedMapArtifactMetadataStore.load(for: packURL)
+        let mapID = metadata?.mapID ?? packURL.deletingPathExtension().lastPathComponent
+        let artifactSHA256s = Set([metadata?.primaryArtifact?.sha256, metadata?.legacyArtifact?.sha256]
+            .compactMap { $0 }.filter { !$0.isEmpty })
         return SavedMapLocalRecord(
             packURL: packURL,
             mapID: mapID,
@@ -8672,9 +8778,12 @@ final class OfflineMapManager: ObservableObject {
                 mapID: mapID
             ),
             displayName: displayName(forCachedPack: packURL),
-            catalogMapEntryID: SavedMapArtifactMetadataStore.load(
-                for: packURL
-            )?.catalogMapEntryID
+            catalogMapEntryID: metadata?.catalogMapEntryID,
+            primaryArtifact: metadata?.primaryArtifact,
+            artifactSHA256s: artifactSHA256s,
+            hasPendingCatalogSync: metadata?.catalogSyncState == "pending",
+            catalogDeviceStreamTrust: metadata?.catalogDeviceStreamTrust,
+            hasContours: metadata?.topography != nil
         )
     }
 

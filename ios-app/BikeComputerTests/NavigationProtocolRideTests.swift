@@ -1343,17 +1343,19 @@ extension NavigationProtocolTests {
         assert(manager.supportsRendererBenchmarkSample &&
                manager.supportsWatchGPSMotionEvidenceV1,
                "existing renderer and Watch GPS features stay negotiated")
-        assert(!manager.supportsWorldRadio &&
+        assert(!manager.firmwareAdvertisesWorldRadio &&
                !manager.availableDeviceScreens.contains(.worldRadio),
                "main firmware cannot be mistaken for World Radio firmware")
 
         let cap2WithWorldRadio = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) +
             Data([1, 0, 0, 0x84, 0x0B])
         assert(manager.handleDeviceCapabilitiesNotification(cap2WithWorldRadio),
-               "World Radio is negotiated alongside main features")
-        assert(manager.supportsWorldRadio && manager.supportsRendererBenchmarkSample &&
+               "the retired World Radio bit is still accepted alongside main features")
+        assert(manager.firmwareAdvertisesWorldRadio && manager.supportsRendererBenchmarkSample &&
                manager.supportsWatchGPSMotionEvidenceV1,
-               "World Radio does not replace renderer or Watch GPS support")
+               "the World Radio bit does not replace renderer or Watch GPS support")
+        assert(!manager.availableDeviceScreens.contains(.worldRadio),
+               "the app never offers World Radio, even when firmware advertises it")
 
         let cap2WithConfig = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) +
             Data([1, acknowledgedFlags, 0x0F, 0, 0, 1, 3, 1,
@@ -1368,11 +1370,11 @@ extension NavigationProtocolTests {
                "CAP2 firmware without bit 14 keeps scoped Watch control disabled")
         assert(!manager.supportsRemoteDeviceDebug,
                "CAP2 firmware without bit 16 keeps remote debugging disabled")
-        assert(!manager.supportsWorldRadio,
-               "reconnecting to older firmware clears World Radio support")
+        assert(!manager.firmwareAdvertisesWorldRadio,
+               "reconnecting to older firmware clears the World Radio bit")
 
         assert(manager.handleDeviceCapabilitiesNotification(cap2WithWorldRadio),
-               "World Radio can be negotiated again before a malformed response")
+               "the World Radio bit can be accepted again before a malformed response")
 
         let duplicateTLV = cap2WithConfig + Data([1, 3, 1, 0, 50])
         assert(manager.handleDeviceCapabilitiesNotification(duplicateTLV),
@@ -1383,8 +1385,8 @@ extension NavigationProtocolTests {
                "malformed capabilities clear explicit invalid-heading support")
         assert(!manager.supportsScopedWatchController,
                "malformed capabilities clear scoped Watch support")
-        assert(!manager.supportsWorldRadio && !manager.supportsWatchGPSMotionEvidenceV1,
-               "malformed capabilities clear both World Radio and Watch GPS support")
+        assert(!manager.firmwareAdvertisesWorldRadio && !manager.supportsWatchGPSMotionEvidenceV1,
+               "malformed capabilities clear both the World Radio bit and Watch GPS support")
 
         UserDefaults.standard.removeObject(forKey: "deviceSettings.selectedSound")
         UserDefaults.standard.removeObject(forKey: "deviceSettings.soundVolumePercent")
@@ -1469,15 +1471,41 @@ extension NavigationProtocolTests {
         radioCapabilities.append(UInt8(truncatingIfNeeded: radioFlags >> 24))
         assert(radioManager.handleDeviceCapabilitiesNotification(radioCapabilities),
                "World Radio capability response should be consumed")
-        assert(radioManager.supportsWorldRadio,
-               "firmware bit 27 exposes World Radio")
-        assert(radioManager.availableDeviceScreens.contains(.worldRadio),
-               "World Radio is available on capable firmware")
+        assert(radioManager.firmwareAdvertisesWorldRadio,
+               "firmware bit 27 is still recognized")
+        assert(!radioManager.availableDeviceScreens.contains(.worldRadio),
+               "World Radio is not offered even on radio firmware")
         let radioSettings = screenSettings(in: radioPackets())
         assertEqual(radioSettings[DeviceBLEProtocol.enabledScreensSettingID],
-                    Int32(DeviceScreen.allScreensMask & ~DeviceScreen.elevation.bit) |
+                    Int32(DeviceScreen.allScreensMask &
+                          ~(DeviceScreen.worldRadio.bit | DeviceScreen.elevation.bit)) |
                         DeviceBLEProtocol.currentScreenMaskMarker,
-                    "World Radio firmware receives a marked six-screen mask")
+                    "radio firmware receives a marked mask that turns World Radio off")
+        assertEqual(radioSettings[DeviceBLEProtocol.defaultScreenSettingID],
+                    Int32(DeviceScreen.batteryStatus.rawValue),
+                    "other screen settings survive World Radio's removal")
+
+        // Radio firmware that advertises no other extension screen still
+        // gets the marker, so it applies the cleared radio bit.
+        let (radioOnlyManager, radioOnlyPackets) = configuredManager()
+        radioOnlyManager.defaultDeviceScreen = .worldRadio
+        var radioOnlyCapabilities = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8)
+        radioOnlyCapabilities.append(1)
+        let radioOnlyFlags = DeviceBLEProtocol.worldRadioCapabilityMask
+        radioOnlyCapabilities.append(UInt8(truncatingIfNeeded: radioOnlyFlags))
+        radioOnlyCapabilities.append(UInt8(truncatingIfNeeded: radioOnlyFlags >> 8))
+        radioOnlyCapabilities.append(UInt8(truncatingIfNeeded: radioOnlyFlags >> 16))
+        radioOnlyCapabilities.append(UInt8(truncatingIfNeeded: radioOnlyFlags >> 24))
+        assert(radioOnlyManager.handleDeviceCapabilitiesNotification(radioOnlyCapabilities),
+               "radio-only capability response should be consumed")
+        let radioOnlySettings = screenSettings(in: radioOnlyPackets())
+        assertEqual(radioOnlySettings[DeviceBLEProtocol.enabledScreensSettingID],
+                    Int32(DeviceScreen.legacyScreensMask) |
+                        DeviceBLEProtocol.currentScreenMaskMarker,
+                    "radio-only firmware receives a marked mask without World Radio")
+        assertEqual(radioOnlySettings[DeviceBLEProtocol.defaultScreenSettingID],
+                    Int32(DeviceScreen.mapPlusNavigation.rawValue),
+                    "a World Radio default falls back to a remaining screen")
 
         let (fallbackManager, fallbackPackets) = configuredManager()
         fallbackManager.useDeviceCapabilitiesFallback()

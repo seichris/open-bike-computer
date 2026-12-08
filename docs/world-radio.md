@@ -1,5 +1,18 @@
 # World Radio
 
+> **Removed from the iPhone app.** Neither Bicino nor Bicino Dev shows, adds,
+> configures, defaults to, or plays World Radio any more, and the phone-side
+> player, Radio Browser client and `WRS1` status sender are deleted. The
+> shared contract is unchanged: screen type 5, CAP2 bit 27 and the `WRQ1`/`WRS1`
+> magics stay reserved and are never reused. The app still decodes stored or
+> device configurations that contain a radio screen; it drops that screen from
+> the editable configuration (the normal autosave updates the device), moves a
+> radio default to the first remaining enabled screen, and keeps every other
+> screen's settings. Legacy masks lose only the radio bit, and the mask is sent
+> with the current-protocol marker so radio firmware turns the screen off.
+> Incoming `WRQ1` requests are consumed and ignored. Firmware is unchanged;
+> the rest of this document describes the firmware feature.
+
 World Radio turns the ESP32-S3 display into a geographic remote for internet
 radio. The authenticated iPhone app performs directory requests and plays the
 HTTPS stream through the phone's active audio route. Encoded audio never crosses

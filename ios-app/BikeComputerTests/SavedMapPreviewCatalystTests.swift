@@ -287,6 +287,33 @@ struct SavedMapPreviewCatalystTests {
             fail("bounds fallback should contain visible rendered pixels")
         }
 
+        guard let originalRow = manager.savedMapSectionSnapshot(
+            activeDeviceMap: nil, deviceMapLibrary: nil, deviceStreamTrust: nil
+        ).rows.first(where: { $0.item.localRecord?.mapID == mapID }),
+              let cachedPackURL = originalRow.item.packURL,
+              let previewKey = originalRow.previewCacheKey else {
+            fail("the Saved Maps snapshot must include the local pack and its thumbnail key")
+        }
+        manager.loadPreviewIfNeeded(for: originalRow.item)
+        let rowPreviewDeadline = Date().addingTimeInterval(3)
+        while manager.previewImage(forCacheKey: previewKey) == nil && Date() < rowPreviewDeadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        guard let rowPreview = manager.previewImage(forCacheKey: previewKey),
+              rowPreview === manager.previewImage(for: originalRow.item) else {
+            fail("the Saved Maps snapshot must reuse the existing thumbnail cache")
+        }
+        manager.renameCachedPack(at: cachedPackURL, to: "Renamed map")
+        let renamedRow = manager.savedMapSectionSnapshot(
+            activeDeviceMap: nil, deviceMapLibrary: nil, deviceStreamTrust: nil
+        ).rows.first(where: { $0.id == originalRow.id })
+        guard renamedRow?.id == originalRow.id,
+              renamedRow?.item.displayName == "Renamed map",
+              renamedRow?.previewCacheKey == previewKey else {
+            fail("a saved-map rename must refresh the snapshot and keep the row and thumbnail identities")
+        }
+        manager.renameCachedPack(at: cachedPackURL, to: "Shanghai and Suzhou")
+
         let outlinePNG = solidPNG(color: .systemBlue)
         let snapshotPNG = variedSnapshotPNG()
         let detailSnapshotPNG = variedSnapshotPNG(

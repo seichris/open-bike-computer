@@ -3,7 +3,7 @@ import Foundation
 import Darwin
 #endif
 
-enum NavigationRouteFileStoreError: Error, Equatable {
+nonisolated enum NavigationRouteFileStoreError: Error, Equatable {
     case ioFailure
     case capacityExceeded
     case staleRevision
@@ -224,7 +224,7 @@ final class NavigationRouteFileStoreV1 {
         let decoded: [InstalledNavigationRouteV1] = urls.compactMap {
             url -> InstalledNavigationRouteV1? in
             guard url.pathExtension == "routev1",
-                  let data = try? readArchiveData(at: url),
+                  let data = try? Self.readArchiveData(at: url),
                   let archive = try? NavigationRouteArchiveV1
                     .decodeForRetentionInspection(
                     data,
@@ -327,7 +327,7 @@ final class NavigationRouteFileStoreV1 {
         ) else { return 0 }
         var removed = 0
         for url in urls where url.pathExtension == "routev1" {
-            guard let data = try? readArchiveData(at: url) else {
+            guard let data = try? Self.readArchiveData(at: url) else {
                 if quarantineOrRemove(url) { removed += 1 }
                 continue
             }
@@ -363,7 +363,7 @@ final class NavigationRouteFileStoreV1 {
     /// Bound reads before allocating or decoding. On Apple platforms inspect
     /// the opened descriptor, not a pathname that could be swapped after stat.
     /// O_NONBLOCK also prevents a corrupt FIFO from hanging library reload.
-    private func readArchiveData(at url: URL) throws -> Data {
+    private nonisolated static func readArchiveData(at url: URL) throws -> Data {
         let maximum = NavigationRouteLimitsV1.production.maximumEncodedBytes
 #if canImport(Darwin)
         let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -506,10 +506,35 @@ final class NavigationRouteFileStoreV1 {
     }
 
     private func fileURL(for identity: WatchRouteIdentityV1) -> URL {
+        Self.canonicalFileURL(for: identity, in: rootDirectory)
+    }
+
+    private nonisolated static func canonicalFileURL(
+        for identity: WatchRouteIdentityV1,
+        in rootDirectory: URL
+    ) -> URL {
         rootDirectory.appendingPathComponent(
             "\(identity.routeID.uuidString.lowercased())-r\(identity.revision)-\(identity.contentHash).routev1",
             isDirectory: false
         ).standardizedFileURL
+    }
+
+    /// Reads and fully validates only the canonical file of one exact
+    /// identity. Unlike `record(matching:)` it neither lists nor decodes other
+    /// archives, so a display-only reader can call it off the main actor. It
+    /// never substitutes another revision.
+    nonisolated static func archive(
+        matching identity: WatchRouteIdentityV1,
+        in rootDirectory: URL,
+        purpose: NavigationRouteArchivePurposeV1,
+        now: Date
+    ) throws -> NavigationRouteArchiveV1 {
+        let data = try readArchiveData(at: canonicalFileURL(for: identity, in: rootDirectory))
+        let archive = try NavigationRouteArchiveV1.decode(data, purpose: purpose, now: now)
+        guard WatchRouteIdentityV1(archive: archive) == identity else {
+            throw NavigationRouteFileStoreError.notFound
+        }
+        return archive
     }
 
     private static func isOlder(
