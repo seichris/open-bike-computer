@@ -1141,6 +1141,36 @@ nonisolated enum DeviceMapAssistance: Equatable {
     }
 }
 
+/// What "Download a new Map" and "Choose Another Map" do in Saved Maps while
+/// another download is still recorded.
+nonisolated enum OfflineMapNewSelectionPolicy {
+    enum Step: Equatable {
+        /// Nothing is recorded: open the area selection.
+        case select
+        /// Something can still come of the recorded download: ask before a
+        /// new area replaces it.
+        case askRetryOrDiscard
+        /// The recorded download has ended for good (failed, expired or
+        /// cancelled) and nothing is left of it. It cannot be retried, so
+        /// there is nothing to ask: the new area replaces it.
+        case replaceEnded
+    }
+
+    /// Draws the same line as `mapWorkHoldsDevicePrompt`: an ended download
+    /// is only done with when the app is not working on it and holds no map
+    /// of it that is still to be installed.
+    static func step(
+        hasPendingMapJob: Bool,
+        jobEndedForGood: Bool,
+        isBusy: Bool,
+        hasDownloadedPack: Bool
+    ) -> Step {
+        guard hasPendingMapJob else { return .select }
+        if jobEndedForGood, !isBusy, !hasDownloadedPack { return .replaceEnded }
+        return .askRetryOrDiscard
+    }
+}
+
 nonisolated enum OfflineMapOnboardingPolicy {
     static func presentation(
         hasCompletedFirstRun: Bool,
