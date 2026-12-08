@@ -71,6 +71,9 @@ int main() {
 #endif
   static_assert(tileForDeviceScreen(8) == SPEED && tileForDeviceScreen(9) == POWER_CADENCE);
   static_assert(!isEnabled(SPEED, 0xFF) && !isEnabled(POWER_CADENCE, 0xFF));
+  // The clock (10) is a configurable-only screen: it has a tile, no legacy bit.
+  static_assert(tileForDeviceScreen(10) == CLOCK && deviceScreenForTile(CLOCK) == 10);
+  static_assert(!isEnabled(CLOCK, 0xFF) && !isMapBacked(CLOCK));
   static_assert(isMapBacked(MAP));
   static_assert(DEFAULT_MASK == 0x1F);
   static_assert(normalizedMask(0) == DEFAULT_MASK);

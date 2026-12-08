@@ -142,10 +142,10 @@ def load_contract() -> dict:
     if any(screen_types.get(name) != value
            for value, name in enumerate(legacy_screen_types)):
         raise SystemExit("legacy screen setting IDs 0...6 must remain unchanged")
-    configurable_types = ("nearby", "speed", "power_cadence")
+    configurable_types = ("nearby", "speed", "power_cadence", "clock")
     if any(screen_types.get(name) != value
            for value, name in enumerate(configurable_types, start=7)):
-        raise SystemExit("configurable screen IDs 7 through 9 must remain unchanged")
+        raise SystemExit("configurable screen IDs 7 through 10 must remain unchanged")
     values = list(screen_types.values())
     if (not screen_types or len(values) != len(set(values))
             or any(type(value) is not int or not 0 <= value < 32 for value in values)

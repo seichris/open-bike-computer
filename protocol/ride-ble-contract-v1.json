@@ -122,7 +122,8 @@
     "elevation": 6,
     "nearby": 7,
     "speed": 8,
-    "power_cadence": 9
+    "power_cadence": 9,
+    "clock": 10
   },
   "screen_configuration": {
     "schema_version": 1,

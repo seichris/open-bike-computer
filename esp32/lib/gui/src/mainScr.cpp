@@ -11,6 +11,7 @@
 #include "worldRadioScr.hpp"
 #include "elevationScr.hpp"
 #include "rideGaugeScr.hpp"
+#include "clockFaceScr.hpp"
 #include "../../ble_navigation/ble_navigation.hpp" // Access mapRenderSettings
 #include "../../ble_navigation/gps_input_freshness.hpp"
 #include "../../ble_navigation/screen_configuration.hpp"
@@ -34,6 +35,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <type_traits>
 #include "../../panel/panelSelect.hpp"
 #include "../../utils/src/mapPinchZoom.hpp"
@@ -74,6 +76,7 @@ lv_obj_t *navTile;
 lv_obj_t *rideStatsTile;
 static lv_obj_t *speedTile;
 static lv_obj_t *powerCadenceTile;
+static lv_obj_t *clockTile;
 lv_obj_t *batteryStatusTile;
 lv_obj_t *worldRadioTile;
 lv_obj_t *elevationTile;
@@ -1400,6 +1403,30 @@ static bool prepareVisibleMapUpdate(uint32_t nowMs) {
   return navigationOverlayChanged;
 }
 
+// The face changes once a minute; comparing the presented model keeps the
+// one-second poll from touching LVGL in between.
+static void updateClockPage(bool force) {
+  static clock_face::Model shown{};
+  static bool everShown = false;
+  // The boot-time map centre is a build default, not where the rider is: sun
+  // times wait for a real phone or receiver position and then keep the last.
+  static bool positionSeen = false;
+  static double latitude = 0.0, longitude = 0.0;
+  if (gps.presentationSample.source != RidePositionSource::None) {
+    positionSeen = true;
+    latitude = gps.gpsData.latitude;
+    longitude = gps.gpsData.longitude;
+  }
+  const clock_face::Model model = clock_face::present(
+      {static_cast<int64_t>(time(nullptr)), getLocalTimeSetting(), positionSeen,
+       latitude, longitude});
+  if (!force && everShown && model == shown)
+    return;
+  shown = model;
+  everShown = true;
+  clock_face::show(clockTile, model);
+}
+
 static void updateRidePage(tileName tile, bool animate) {
   switch (tile) {
   case SPEED:
@@ -1479,6 +1506,14 @@ void updateMainScreen(lv_timer_t *t) {
       }
       break;
     }
+
+    case CLOCK:
+      if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
+        static uint32_t lastClockPollMs = 0;
+        if (ui_update_policy::cadenceDue(nowMs, lastClockPollMs, 1000))
+          updateClockPage(false);
+      }
+      break;
 
     case BATTERY_STATUS: {
       constexpr uint32_t batterySources =
@@ -2781,6 +2816,7 @@ static void serviceNearbyScreen(uint32_t nowMs) {
 static void showMainTile(tileName tile) {
   if (!screen_configuration_protocol::RIDE_GAUGES_ENABLED &&
       (tile == SPEED || tile == POWER_CADENCE)) return;
+  if (!screen_configuration_protocol::CLOCK_FACE_ENABLED && tile == CLOCK) return;
   if (!mapTile || !navTile || !rideStatsTile || !batteryStatusTile ||
       (world_radio_config::ENABLED && !worldRadioTile) ||
       (route_elevation_config::ENABLED && !elevationTile) ||
@@ -2865,6 +2901,9 @@ static void showMainTile(tileName tile) {
       lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
       lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
     }
+    if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
+      lv_obj_add_flag(clockTile, LV_OBJ_FLAG_HIDDEN);
+    }
     if (worldRadioTile != nullptr) {
       lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
     }
@@ -2912,6 +2951,13 @@ static void showMainTile(tileName tile) {
     log_i("UI: switched to %s screen", main_screen_registry::descriptorForTile(tile)->debugName);
     break;
   }
+  case CLOCK:
+    if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
+      lv_obj_clear_flag(clockTile, LV_OBJ_FLAG_HIDDEN);
+      updateClockPage(true);
+      log_i("UI: switched to clock screen");
+    }
+    break;
   case BATTERY_STATUS:
     uiChangeTracker.mark(ui_update_policy::Source::PhoneBattery);
     uiChangeTracker.mark(ui_update_policy::Source::DeviceBattery);
@@ -2981,6 +3027,9 @@ static void revealPendingMapTileIfReady() {
   if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
     lv_obj_add_flag(speedTile, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(powerCadenceTile, LV_OBJ_FLAG_HIDDEN);
+  }
+  if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
+    lv_obj_add_flag(clockTile, LV_OBJ_FLAG_HIDDEN);
   }
   if (worldRadioTile != nullptr) {
     lv_obj_add_flag(worldRadioTile, LV_OBJ_FLAG_HIDDEN);
@@ -3254,17 +3303,22 @@ void createMainScr() {
   lv_obj_add_event_cb(navTile, tapCycleScreenEvent, LV_EVENT_CLICKED, NULL);
   lv_obj_add_flag(navTile, LV_OBJ_FLAG_HIDDEN);
 
+  const auto createPlainPage = [](lv_obj_t *&slot) {
+    slot = lv_obj_create(mainScreen);
+    lv_obj_remove_style_all(slot);
+    lv_obj_set_size(slot, TFT_WIDTH, TFT_HEIGHT);
+    lv_obj_set_pos(slot, 0, 0);
+    lv_obj_clear_flag(slot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(slot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(slot, tapCycleScreenEvent, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);
+  };
   if constexpr (screen_configuration_protocol::RIDE_GAUGES_ENABLED) {
-    for (auto **slot : {&speedTile, &powerCadenceTile}) {
-      *slot = lv_obj_create(mainScreen);
-      lv_obj_remove_style_all(*slot);
-      lv_obj_set_size(*slot, TFT_WIDTH, TFT_HEIGHT);
-      lv_obj_set_pos(*slot, 0, 0);
-      lv_obj_clear_flag(*slot, LV_OBJ_FLAG_SCROLLABLE);
-      lv_obj_add_flag(*slot, LV_OBJ_FLAG_CLICKABLE);
-      lv_obj_add_event_cb(*slot, tapCycleScreenEvent, LV_EVENT_CLICKED, nullptr);
-      lv_obj_add_flag(*slot, LV_OBJ_FLAG_HIDDEN);
-    }
+    createPlainPage(speedTile);
+    createPlainPage(powerCadenceTile);
+  }
+  if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED) {
+    createPlainPage(clockTile);
   }
 
   rideStatsTile = lv_obj_create(mainScreen);

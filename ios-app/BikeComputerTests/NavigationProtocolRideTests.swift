@@ -7986,6 +7986,102 @@ extension NavigationProtocolTests {
                "renegotiation without the flag hides device marker sizes")
     }
 
+    static func testBLEManagerSendsLocalTimeOnlyToClockFirmware() {
+        // Wire value: signed minutes in the low word, bit 16 for a 12-hour face.
+        assertEqual(DeviceLocalTime.settingID, 41, "local time uses the next free global setting ID")
+        assert(
+            DeviceLocalTime.settingID != RideBLEGeneratedProtocolV1.navigationBatterySavingSettingID,
+            "local time must not reuse the battery-saving setting ID"
+        )
+        assertEqual(DeviceLocalTime.settingValue(utcOffsetSeconds: 4 * 3600, usesTwelveHourClock: false), 240,
+                    "a positive offset is plain minutes")
+        assertEqual(DeviceLocalTime.settingValue(utcOffsetSeconds: -8 * 3600, usesTwelveHourClock: true), 0x1_FE20,
+                    "a negative offset is two's complement in 16 bits beside the 12-hour flag")
+        assertEqual(DeviceLocalTime.settingValue(utcOffsetSeconds: 20_700, usesTwelveHourClock: false), 345,
+                    "quarter-hour zones keep their minutes")
+        assert(DeviceLocalTime.settingValue(utcOffsetSeconds: 15 * 3600, usesTwelveHourClock: false) == nil,
+               "an offset the device would reject is never sent")
+        let berlin = TimeZone(identifier: "Europe/Berlin")!
+        let german = Locale(identifier: "de_DE")
+        assertEqual(DeviceLocalTime.settingValue(timeZone: berlin, locale: german,
+                                                 at: Date(timeIntervalSince1970: 1_782_036_000)), 120,
+                    "daylight saving is part of the offset in June")
+        assertEqual(DeviceLocalTime.settingValue(timeZone: berlin, locale: german,
+                                                 at: Date(timeIntervalSince1970: 1_796_716_800)), 60,
+                    "and gone again in December")
+        assert(DeviceLocalTime.usesTwelveHourClock(locale: Locale(identifier: "en_US")),
+               "a 12-hour region selects the 12-hour face")
+        assert(!DeviceLocalTime.usesTwelveHourClock(locale: german),
+               "a 24-hour region keeps the 24-hour face")
+
+        let manager = BLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        manager.supportsDeviceSettings = true
+        var phoneValue: Int32? = 240
+        manager.localTimeSettingProvider = { phoneValue }
+        var sentPackets: [Data] = []
+        manager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: 20,
+            canSend: { true },
+            write: { sentPackets.append($0) }
+        ))
+        func localTimePackets() -> [Data] {
+            sentPackets.filter {
+                $0.count == 9 &&
+                String(data: $0.prefix(4), encoding: .utf8) ==
+                    DeviceBLEProtocol.settingsFallbackPrefix &&
+                $0[4] == DeviceLocalTime.settingID
+            }
+        }
+        let screens = RideBLEGeneratedProtocolV1.screenConfigurationV1Feature
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([
+            1,
+            UInt8(screens & 0xFF), UInt8((screens >> 8) & 0xFF),
+            UInt8((screens >> 16) & 0xFF), UInt8((screens >> 24) & 0xFF),
+        ])
+        func screenLimits(types: UInt32) -> Data {
+            Data([2, 14, 1, 16, 24, 7,
+                  UInt8(types & 0xFF), UInt8((types >> 8) & 0xFF),
+                  UInt8((types >> 16) & 0xFF), UInt8((types >> 24) & 0xFF),
+                  0xFF, 0xFF, 0, 0, 0x00, 0x10])
+        }
+        let withoutClock = header + screenLimits(types: 0x1F)
+        let withClock = header + screenLimits(types: 0x1F | ConfiguredDeviceScreenType.clock.bit)
+        assertEqual(ConfiguredDeviceScreenType.clock.rawValue, 10, "Clock is configurable screen type 10")
+
+        assert(manager.handleDeviceCapabilitiesNotification(withoutClock),
+               "production screen capabilities are accepted")
+        assert(!manager.supportsClockScreen, "firmware without the Clock screen does not want local time")
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        assert(localTimePackets().isEmpty, "firmware without the Clock screen never sees setting 41")
+
+        assert(manager.handleDeviceCapabilitiesNotification(withClock),
+               "screen capabilities that list the Clock are accepted")
+        assert(manager.supportsClockScreen, "screen type 10 in the capability mask enables local time")
+        assertEqual(localTimePackets().count, 1, "capability negotiation sends local time once")
+        assertEqual(readInt32LE(localTimePackets()[0], offset: 5), 240, "the device receives the phone's offset")
+        assert(manager.handleDeviceCapabilitiesNotification(withClock),
+               "duplicate capability responses are consumed")
+        assertEqual(localTimePackets().count, 1, "an unchanged value is not resent")
+
+        phoneValue = 300
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        assertEqual(localTimePackets().count, 2, "a time-zone change reaches the connected device")
+        assertEqual(readInt32LE(localTimePackets()[1], offset: 5), 300, "with the new offset")
+        phoneValue = 300 | DeviceLocalTime.twelveHourFlag
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        assertEqual(localTimePackets().count, 3, "a 12/24-hour change reaches the connected device")
+        assertEqual(readInt32LE(localTimePackets()[2], offset: 5), 0x1_012C, "with the 12-hour flag")
+        phoneValue = nil
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        assertEqual(localTimePackets().count, 3, "an unrepresentable offset sends nothing")
+
+        assert(manager.handleDeviceCapabilitiesNotification(withoutClock),
+               "renegotiation without the Clock is accepted")
+        assert(!manager.supportsClockScreen, "renegotiation without the Clock stops local time updates")
+    }
+
     static func testBLEManagerSendsAutomaticDisplayOffAfterCapabilityNegotiation() {
         let defaults = UserDefaults.standard
         let key = "deviceSettings.automaticDisplayOffEnabled"

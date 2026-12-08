@@ -144,9 +144,13 @@ static void testScreenActivationFrames() {
   assert(decoded.requestID == 0x01020304);
   assert(decodeActivationRequest(malformed, 13, decoded) ==
          ActivationDecode::Malformed);
-  malformed[11] = static_cast<uint8_t>(ScreenType::PowerCadence) + 1;
+  malformed[11] = static_cast<uint8_t>(ScreenType::Clock) + 1;
   assert(decodeActivationRequest(malformed, 12, decoded) ==
          ActivationDecode::Malformed);
+  // The clock is the highest raw type a screen-activation request may name.
+  malformed[11] = static_cast<uint8_t>(ScreenType::Clock);
+  assert(decodeActivationRequest(malformed, 12, decoded) ==
+         ActivationDecode::Valid);
   malformed[11] = static_cast<uint8_t>(ScreenType::Nearby);
   assert(decodeActivationRequest(malformed, 12, decoded) ==
          ActivationDecode::Valid);
@@ -320,7 +324,7 @@ static void testStoredNearbyScreens() {
   assert(unknown[instanceOffset(unknown, 1) + 4] ==
          static_cast<uint8_t>(ScreenType::Nearby));
   unknown[instanceOffset(unknown, 1) + 4] =
-      static_cast<uint8_t>(ScreenType::PowerCadence) + 1;
+      static_cast<uint8_t>(ScreenType::Clock) + 1;
   resealDocument(unknown, size);
   assert(decodeDocument(unknown.data(), size, decoded, true, &normalized) ==
          DecodeResult::Unsupported);
@@ -374,8 +378,49 @@ static void testGaugeProfileGate() {
   assertPersistable(decoded);
 }
 
+// The clock face is a version-only configurable screen behind the same
+// per-panel qualification gate as the gauges.
+static void testClockProfileGate() {
+  static_assert(static_cast<uint8_t>(ScreenType::Clock) == 10);
+  static_assert(CLOCK_FACE_ENABLED == RIDE_GAUGES_ENABLED);
+  assert(isSupportedScreenType(ScreenType::Clock) == CLOCK_FACE_ENABLED);
+  uint8_t tlv[2 + CAPABILITIES_TLV_VALUE_BYTES]{};
+  assert(encodeCapabilitiesTLV(tlv, sizeof(tlv)) == sizeof(tlv));
+  assert(bool(wire_bytes::readU32(tlv + 6) & screenTypeBit(ScreenType::Clock)) ==
+         CLOCK_FACE_ENABLED);
+
+  // Identical stored bytes for both profiles: a clock and a navigation screen.
+  Document source{};
+  source.instanceCount = 2;
+  source.defaultInstanceID = 20;
+  source.instances[0] = makeInstance(20, ScreenType::Navigation, "Clock");
+  source.instances[1] = makeInstance(21, ScreenType::Navigation, "Nav");
+  std::array<uint8_t, MAX_DOCUMENT_BYTES> bytes{};
+  const auto size = encodeDocument(source, bytes.data(), bytes.size());
+  assert(size != 0);
+  bytes[instanceOffset(bytes, 0) + 4] = static_cast<uint8_t>(ScreenType::Clock);
+  resealDocument(bytes, size);
+  Document decoded{};
+  if (CLOCK_FACE_ENABLED) {
+    assert(decodeDocument(bytes.data(), size, decoded) == DecodeResult::Complete);
+    assert(decoded.instances[0].type == ScreenType::Clock && decoded.instances[0].enabled);
+    assert(payloadSize(ScreenType::Clock) == EMPTY_PAYLOAD_BYTES);
+    assertPersistable(decoded);
+    return;
+  }
+  // A phone cannot upload a clock to firmware that does not draw it, and a
+  // stored one (after a downgrade) is dropped with the default moved on.
+  assert(decodeDocument(bytes.data(), size, decoded) == DecodeResult::Unsupported);
+  bool normalized = false;
+  assert(decodeDocument(bytes.data(), size, decoded, true, &normalized) == DecodeResult::Complete);
+  assert(normalized && decoded.instanceCount == 1 && decoded.defaultInstanceID == 21);
+  assert(decoded.instances[0].type == ScreenType::Navigation);
+  assertPersistable(decoded);
+}
+
 int main() {
   testGaugeProfileGate();
+  testClockProfileGate();
   testStoredNearbyScreens();
   assert(defaultMapProfile(ScreenType::Map).routeLineWidth == 15);
   assert(defaultMapProfile(ScreenType::MapNavigation).routeLineWidth == 15);
