@@ -23,7 +23,6 @@ private struct SocialHubContent: View {
     @State private var found: SocialProfile?
     @State private var joinCode = ""
     @State private var busy = false
-    @State private var deleting = false
     @State private var showsQRCode = false
     @State private var sharingError: String?
 
@@ -35,33 +34,51 @@ private struct SocialHubContent: View {
                 Section { ProgressView("Restoring your account…") }
             } else if store.session.state != .signedIn {
                 Section {
-                    Text("Use the same Apple or Google account as bicino.com.")
-                    Button("Continue with Apple") { perform { _ = try await store.session.signInWithApple() } }
-                    Button("Continue with Google") { perform { try await store.session.signInWithGoogle() } }
+                    Button {
+                        perform { _ = try await store.session.signInWithApple() }
+                    } label: {
+                        Label {
+                            Text("Log in with Apple")
+                        } icon: {
+                            SocialLoginProviderIcon(provider: .apple)
+                        }
+                    }
+                    Button {
+                        perform { try await store.session.signInWithGoogle() }
+                    } label: {
+                        Label {
+                            Text("Log in with Google")
+                        } icon: {
+                            SocialLoginProviderIcon(provider: .google)
+                        }
+                    }
                 } header: {
                     Text("Your Bicino account")
                 } footer: {
-                    Text("Sign-in is optional. Navigation and private rides work without an account.")
+                    Text("Use the same Apple or Google account as bicino.com. Sign-in is optional. Navigation and private rides work without an account.")
                 }
             } else {
-                if let profile = store.profile {
-                    Section {
-                        NavigationLink {
-                            if profile.needsProfileSetup {
-                                SocialProfileSetupView(store: store, profile: profile,
-                                    generation: store.session.generation)
-                            } else {
-                                SocialProfileEditor(store: store, profile: profile)
-                            }
-                        } label: {
-                            HStack {
+                Section {
+                    NavigationLink {
+                        SocialProfileEditor(store: store)
+                    } label: {
+                        HStack {
+                            if let profile = store.profile {
                                 SocialAvatar(profile: profile, image: profile.avatarID.flatMap { store.photos[$0] })
-                                VStack(alignment: .leading) {
+                            }
+                            VStack(alignment: .leading) {
+                                if let profile = store.profile {
                                     Text(profile.displayName)
                                     Text(profile.username.map { "@\($0)" } ?? "Complete your profile").font(.caption)
+                                } else {
+                                    Text("Your Profile")
                                 }
+                                SocialLoginEmails(entries: store.session.loginEmails)
+                                    .font(.caption)
                             }
                         }
+                    }
+                    if let profile = store.profile {
                         SocialProfileActionsRow(
                             profileURL: URL(string: "https://bicino.com/social/profile/\(profile.id)")!,
                             showQRCode: { showsQRCode = true }
@@ -171,12 +188,6 @@ private struct SocialHubContent: View {
                         Text("Joining shares your live location, speed, distance and times with this group. You can stop sharing at any time.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Section {
-                    Button("Sign out") { perform { try await store.signOut() } }
-                    Button("Delete Bicino account", role: .destructive) { deleting = true }
-                } footer: {
-                    Text("Account deletion applies to bicino.com and social riding. It removes shared content and photos. Your private Health workouts and local routes are not deleted.")
-                }
                 if let profile = store.profile {
                     SocialPrivacySettingsSections(store: store, profile: profile)
                         .id(profile.id)
@@ -207,9 +218,6 @@ private struct SocialHubContent: View {
         )) {
             Button("OK", role: .cancel) { sharingError = nil }
         } message: { Text(sharingError ?? "") }
-        .confirmationDialog("Delete your Bicino account and shared data?", isPresented: $deleting) {
-            Button("Delete account", role: .destructive) { perform { try await store.deleteAccount() } }
-        }
     }
 
     private func refreshHub(reloadDirectory: Bool) async {
@@ -218,16 +226,9 @@ private struct SocialHubContent: View {
         if reloadDirectory { store.retryMissingFriendPhotos() }
         do { try await store.refresh(reloadDirectory: reloadDirectory) }
         catch {
-            guard generation == store.session.generation,
-                  !Task.isCancelled,
-                  !isCancellationError(error) else { return }
-            store.error = error.localizedDescription
+            guard generation == store.session.generation else { return }
+            store.reportError(error)
         }
-    }
-
-    private func isCancellationError(_ error: Error) -> Bool {
-        error is CancellationError || (error as? SocialFailure) == .cancelled
-            || (error as? URLError)?.code == .cancelled
     }
 
     private func perform(_ work: @escaping @MainActor () async throws -> Void) {
@@ -236,8 +237,8 @@ private struct SocialHubContent: View {
         Task { @MainActor in
             defer { busy = false }
             guard generation == store.session.generation else { return }
-            do { try await work() } catch SocialFailure.cancelled { } catch {
-                if generation == store.session.generation { store.error = error.localizedDescription }
+            do { try await work() } catch {
+                if generation == store.session.generation { store.reportError(error) }
             }
         }
     }
@@ -245,7 +246,7 @@ private struct SocialHubContent: View {
     private func setFriendSharing(_ enabled: Bool, with id: String) {
         Task { @MainActor in
             do { try await store.friendLive.setSharing(enabled, with: id) }
-            catch SocialFailure.cancelled { }
+            catch where SocialFailure.isCancellation(error) { }
             catch { sharingError = error.localizedDescription }
         }
     }
@@ -318,11 +319,11 @@ private struct SocialFriendView: View {
         .task {
             do { routes = try await store.content(kind: "routes", owner: friend.id)
                 activities = try await store.content(kind: "activities", owner: friend.id)
-            } catch { store.error = error.localizedDescription }
+            } catch { store.reportError(error) }
         }
     }
     private func remove(block: Bool) {
-        Task { do { try await store.removeFriend(friend.id, block: block); dismiss() } catch { store.error = error.localizedDescription } }
+        Task { do { try await store.removeFriend(friend.id, block: block); dismiss() } catch { store.reportError(error) } }
     }
 }
 
@@ -354,17 +355,17 @@ struct SocialContentDetail: View {
             if let moving = item.body.movingSeconds { Text("Moving time: \(Int(moving / 60)) min") }
             if item.kind == "route" {
                 Button(saved ? "Saved to route library" : "Save route") {
-                    do { try store.save(item, to: routeLibrary); saved = true } catch { store.error = error.localizedDescription }
+                    do { try store.save(item, to: routeLibrary); saved = true } catch { store.reportError(error) }
                 }
                 Button("Duplicate route") {
                     do { try store.save(item, to: routeLibrary, duplicate: true); saved = true }
-                    catch { store.error = error.localizedDescription }
+                    catch { store.reportError(error) }
                 }
                 if store.capabilities.groups && item.owner == store.profile?.id {
                     Toggle("Schedule for later", isOn: $schedule)
                     if schedule { DatePicker("Starts", selection: $startsAt, in: Date()...Date().addingTimeInterval(29 * 86400)) }
                     Button("Ride together") {
-                        Task { do { try await store.createRide(route: item, title: item.title, startsAt: schedule ? startsAt : nil) } catch { store.error = error.localizedDescription } }
+                        Task { do { try await store.createRide(route: item, title: item.title, startsAt: schedule ? startsAt : nil) } catch { store.reportError(error) } }
                     }
                 }
                 Text("A saved copy stays in your library even if the owner later stops sharing.").font(.caption)
@@ -406,11 +407,11 @@ struct SocialContentDetail: View {
                 }
                 visibility = item.visibility
                 loaded = true
-            } catch { store.error = error.localizedDescription }
+            } catch { store.reportError(error) }
         }
     }
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
-        Task { do { try await work() } catch { store.error = error.localizedDescription } }
+        Task { do { try await work() } catch { store.reportError(error) } }
     }
 }
 
@@ -468,7 +469,7 @@ private struct SocialLiveControls: View {
         }
     }
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
-        Task { do { try await work() } catch { store.error = error.localizedDescription } }
+        Task { do { try await work() } catch { store.reportError(error) } }
     }
 }
 
@@ -510,17 +511,17 @@ private struct SocialInvitationDetail: View {
             Text("Joining shares your live location, speed, distance and times with riders in this group.").font(.caption).foregroundStyle(.secondary)
             Button("Join ride") { Task {
                 do { try await store.acceptInvite(invite.id); dismiss() }
-                catch { store.error = error.localizedDescription }
+                catch { store.reportError(error) }
             } }.disabled(invite.route == nil)
             Button("Decline") { Task {
                 do { try await store.mutate("ride-invites/\(invite.id)/decline"); dismiss() }
-                catch { store.error = error.localizedDescription }
+                catch { store.reportError(error) }
             } }
             if let error = store.error { Text(error).foregroundStyle(.red) }
         }.navigationTitle("Ride invitation").task {
             do { invite = try JSONDecoder().decode(SocialInvite.self,
                 from: await store.client.request("ride-invites/\(invite.id)")) }
-            catch { store.error = error.localizedDescription }
+            catch { store.reportError(error) }
         }
     }
 }

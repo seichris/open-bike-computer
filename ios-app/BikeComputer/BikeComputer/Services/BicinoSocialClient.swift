@@ -7,6 +7,11 @@ enum SocialFailure: LocalizedError, Equatable {
     case identityMissing
     case server(String)
 
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? SocialFailure) == .cancelled
+            || (error as? URLError)?.code == .cancelled
+    }
+
     /// These are definitive account failures after the HTTP client's bounded
     /// refresh retry. Provider/network outages deliberately do not end a session.
     var endsAccountSession: Bool {
