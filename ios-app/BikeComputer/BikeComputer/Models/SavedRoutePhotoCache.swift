@@ -139,7 +139,7 @@ final class SavedRoutePhotoCache {
     enum Phase {
         case loading
         case ready(SavedRoutePhoto)
-        case unavailable
+        case unavailable(retryAt: ContinuousClock.Instant?)
     }
 
     typealias Render = @MainActor (
@@ -162,6 +162,7 @@ final class SavedRoutePhotoCache {
     private(set) var renderCount = 0
     private let capacity: [SavedRoutePhotoKind: Int]
     private let concurrentRenders: Int
+    private let now: @MainActor () -> ContinuousClock.Instant
     private let render: Render
 
     init(
@@ -171,10 +172,12 @@ final class SavedRoutePhotoCache {
             .detail: 3,
         ],
         concurrentRenders: Int = 2,
+        now: @escaping @MainActor () -> ContinuousClock.Instant = { ContinuousClock().now },
         render: @escaping Render
     ) {
         self.capacity = capacity
         self.concurrentRenders = max(1, concurrentRenders)
+        self.now = now
         self.render = render
     }
 
@@ -194,8 +197,8 @@ final class SavedRoutePhotoCache {
         case .ready?:
             markRecent(key)
             return
-        case .unavailable?:
-            return
+        case .unavailable(let retryAt)?:
+            guard let retryAt, now() >= retryAt else { return }
         case .loading?, nil:
             break
         }
@@ -281,7 +284,10 @@ final class SavedRoutePhotoCache {
             markRecent(key)
             evict(key.kind)
         case .failure:
-            phases[key] = .unavailable
+            // Thumbnails retry on a later appearance. Keep a short cooldown
+            // so repeatedly scrolling past the same row cannot flood MapKit.
+            let retryAt = key.kind == .detail ? nil : now().advanced(by: .seconds(15))
+            phases[key] = .unavailable(retryAt: retryAt)
         }
         for waiter in job.waiters.values {
             waiter.resume()

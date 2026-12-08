@@ -264,6 +264,43 @@ extension OfflineRouteSaveTests {
               cache.phase(larger.identity, .detail) == nil,
               "Photos of revisions no longer saved are released")
 
+        let offlineRoute = request(9)
+        var previewTime = ContinuousClock().now
+        var connected = false
+        let recovering = SavedRoutePhotoCache(now: { previewTime }) { _, _ in
+            guard connected else { throw SavedRoutePhotoError.blankMap }
+            return SavedRoutePhoto(image: image, scale: 1)
+        }
+        let previewKinds: [SavedRoutePhotoKind] = [.thumbnail, .grid, .detail]
+        var visits = 0
+        func visitPreviews() -> Task<Void, Never> {
+            Task { @MainActor in
+                for kind in previewKinds { await recovering.load(offlineRoute, kind: kind) }
+                visits += 1
+            }
+        }
+        let offline = visitPreviews()
+        spinPhotos(until: { visits == 1 }, "Offline previews finish with placeholders")
+        check(previewKinds.allSatisfy { isUnavailable(recovering.phase(offlineRoute.identity, $0)) },
+              "A blank snapshot is marked unavailable in every layout")
+
+        connected = true
+        previewTime = previewTime.advanced(by: .seconds(14))
+        let early = visitPreviews()
+        spinPhotos(until: { visits == 2 }, "Rows can reappear during the failure cooldown")
+        check(recovering.renderCount == 3, "Rapid revisits do not start extra snapshots")
+
+        previewTime = previewTime.advanced(by: .seconds(1))
+        let recovered = visitPreviews()
+        spinPhotos(until: { visits == 3 }, "Returning rows retry after the cooldown")
+        check(recovering.photo(offlineRoute.identity, .thumbnail) != nil &&
+              recovering.photo(offlineRoute.identity, .grid) != nil &&
+              recovering.renderCount == 5,
+              "Both thumbnail sizes recover in the same app session")
+        check(isUnavailable(recovering.phase(offlineRoute.identity, .detail)),
+              "The full preview still waits for an explicit Try Again")
+        _ = (offline, early, recovered)
+
         var order: [UInt32] = []
         var releaseFirst: CheckedContinuation<Void, Never>?
         let bounded = SavedRoutePhotoCache(concurrentRenders: 1) { request, _ in
