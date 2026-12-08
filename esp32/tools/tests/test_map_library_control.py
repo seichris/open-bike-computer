@@ -116,8 +116,18 @@ struct Installer {
     if(active.root=="/VECTMAP/.maps/"+s||previous.root=="/VECTMAP/.maps/"+s)return {false,"library_in_use",""};
     ++removed;return {true,"ok",""};
   }
-  bool pruneObsoleteInstalledMaps(){return true;}
-  InstallStatus readMapLibrary(std::vector<InstalledMap>&){calls+='L';++scans;if(throwRefresh){throwRefresh=false;throw std::bad_alloc();}return {true,"ok",""};}
+  bool pruneObsoleteInstalledMaps(const std::string& = "", bool (*)() = nullptr){return true;}
+  InstallStatus resumeMapLibrary(MapTransferInstaller::LibraryScan&, bool (*shouldYield)()){
+    calls+='L';++scans;
+    if(shouldYield&&shouldYield())return {false,"library_deferred",""};
+    if(throwRefresh){throwRefresh=false;throw std::bad_alloc();}
+    return {true,"ok",""};
+  }
+  InstallStatus readMapLibrary(std::vector<InstalledMap>&){
+    calls+='L';++scans;
+    if(throwRefresh){throwRefresh=false;throw std::bad_alloc();}
+    return {true,"ok",""};
+  }
 };
 struct Activation {
   bool running=false,throwBegin=false;
@@ -125,7 +135,9 @@ struct Activation {
   void finish(ActivationStatus,std::string,std::string,std::string){running=false;}
   void begin(const std::string&,int){running=true;if(throwBegin){throwBegin=false;throw std::bad_alloc();}}
 };
-struct Server {bool enabled=false;Server status(){return *this;}};
+struct Server {bool enabled=false;Server status(){return *this;}
+  bool setEnabled(bool next,const char*){enabled=next;return true;}
+};
 // Production dispatch runs the callback on the owner before returning ESP_OK.
 struct Owner {bool issued=false;int result=ESP_ERR_TIMEOUT;int dispatches=0;
   int runMapActivation(void (*callback)(void*,const char*,bool),void*context,const std::string&,bool,bool*out){
@@ -159,7 +171,12 @@ public:
   size_t libraryPageOffset_=0;
   int32_t libraryLatitudeE7_=0,libraryLongitudeE7_=0;
   std::string operationQuery_;Recovery commitRecovery_;
-  std::function<bool(void(*)(void*),void*)> storageControlSubmit_;
+  std::function<bool(void(*)(void*),void*,bool)> storageControlSubmit_;
+  bool (*firstViewYield_)()=nullptr;
+  bool (*inventoryYield_)()=nullptr;
+  std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
+  std::string libraryScanPolicyError_;
+  bool libraryNeedsNextSlice_=false,queuedDeferrable_=false,libraryShuttingDown_=false;
   std::function<bool()> streamStorageProbe_;
   void(*queuedWork_)(void*)=nullptr;void*queuedContext_=nullptr;
   std::string pendingMapRoot_,pendingMapSessionId_,pendingMapId_,pendingMapOperationID_,pendingMapLibraryCommandID_;
@@ -170,13 +187,19 @@ public:
   RollbackKind rollbackKind_=RollbackKind::None;
   MapTransferHttpServer(){
     // Production storage control runs later on the render worker.
-    storageControlSubmit_=[this](void(*work)(void*),void*context){queuedWork_=work;queuedContext_=context;return true;};
+    storageControlSubmit_=[this](void(*work)(void*),void*context,bool deferrable){
+      queuedWork_=work;queuedContext_=context;queuedDeferrable_=deferrable;return true;
+    };
   }
   bool runQueued(){
     if(!queuedWork_){return false;}
     auto work=queuedWork_;queuedWork_=nullptr;work(queuedContext_);return true;
   }
   bool requestMapLibrary(const std::string&,const std::string&="",const std::string&="",const std::string&="");
+  bool setEnabled(bool);
+  void setLastError(const std::string&,const std::string&){}
+  void beginShutdown();
+  void discardIdleLibraryRefreshLocked(const char*);
   bool libraryRetryPending();
   void scheduleLibraryRetry(uint32_t);
   void considerAutomaticMap(int32_t,int32_t,bool);
@@ -204,6 +227,8 @@ public:
         fixture += between(core, 'uint64_t libraryPositionBlockKey(', 'bool MapTransferInstaller::mapRootHasBlock(')
         fixture += between(source, 'static std::string jsonEscape(', 'void MapTransferHttpServer::configure(').split('} // namespace')[0]
         fixture += between(source, 'std::string MapTransferHttpServer::mapLibraryJson(', 'void MapTransferHttpServer::considerAutomaticMap(')
+        fixture += between(source, 'bool MapTransferHttpServer::setEnabled(', 'void MapTransferHttpServer::setLastError(')
+        fixture += between(source, 'void MapTransferHttpServer::discardIdleLibraryRefreshLocked(', 'bool MapTransferHttpServer::shutdownQuiescent(')
         fixture += between(source, 'bool MapTransferHttpServer::requestMapLibrary(', 'bool MapTransferHttpServer::requestMapLibraryPage(')
         fixture += between(source, 'void MapTransferHttpServer::considerAutomaticMap(', 'void MapTransferHttpServer::libraryTask(')
         fixture += between(source, 'void MapTransferHttpServer::libraryTask(', 'void MapTransferHttpServer::executeLibraryTask()')
@@ -496,6 +521,70 @@ int main(){using namespace map_transfer;
     assert(refreshing.libraryAction_=="refresh"&&refreshing.libraryRetryPending()&&refreshing.libraryRevision_==1);
     refreshing.libraryRetryAfterMs_=0;refreshing.submitLibraryTask();assert(refreshing.runQueued());
     assert(refreshing.libraryRevision_==1); // identical owner failure: no repaging
+  }
+
+  // A first-map request interrupts the inventory without losing the cached
+  // library or command. The uninterrupted retry publishes exactly once.
+  {
+    reset();MapTransferHttpServer refresh;liveHome(refresh);
+    refresh.owner.result=ESP_OK;
+    refresh.inventoryYield_=[] {return true;};
+    const std::string request(32,'9');
+    assert(refresh.requestMapLibrary("refresh","","",request));
+    refresh.submitLibraryTask();
+    assert(refresh.queuedDeferrable_&&refresh.runQueued());
+    assert(refresh.installer_.scans==1&&refresh.libraryAction_=="refresh");
+    assert(refresh.librarySubmitted_&&refresh.libraryNeedsNextSlice_&&refresh.libraryScan_);
+    assert(refresh.libraryKnown_&&refresh.libraryMaps_.size()==2&&refresh.libraryRevision_==0);
+    assert(refresh.libraryRequestID_==request&&refresh.libraryCommandID_.empty());
+    refresh.inventoryYield_=[] {return false;};
+    refresh.submitLibraryTask();assert(refresh.runQueued());
+    assert(refresh.installer_.scans==2&&refresh.libraryAction_.empty()&&refresh.libraryRevision_==1);
+    assert(refresh.libraryCommandID_==request&&refresh.libraryCommandError_.empty());
+  }
+
+  // Transfer entry and shutdown may retire a parked refresh while preserving the snapshot.
+  for (bool shutdown : {false,true}) {
+    reset();MapTransferHttpServer refresh;liveHome(refresh);
+    refresh.owner.result=ESP_OK;
+    refresh.inventoryYield_=[] {return true;};
+    const std::string request(32,'9');
+    assert(refresh.requestMapLibrary("refresh","","",request));
+    refresh.submitLibraryTask();assert(refresh.runQueued());
+    assert(refresh.librarySubmitted_&&refresh.libraryNeedsNextSlice_&&refresh.libraryScan_);
+    if (shutdown) refresh.beginShutdown();
+    else assert(refresh.setEnabled(true));
+    assert(!refresh.librarySubmitted_&&!refresh.libraryNeedsNextSlice_&&!refresh.libraryScan_);
+    assert(refresh.libraryCommandID_==request&&refresh.libraryMaps_.size()==2);
+    assert(refresh.libraryCommandError_==(shutdown?"library_shutdown":"library_busy"));
+    refresh.submitLibraryTask();assert(!refresh.runQueued());
+  }
+
+  // A callback already owned by the worker drains through its safe checkpoint.
+  {
+    reset();MapTransferHttpServer refresh;liveHome(refresh);
+    refresh.owner.result=ESP_OK;
+    assert(refresh.requestMapLibrary("refresh"));
+    refresh.submitLibraryTask();
+    assert(!refresh.setEnabled(true) && refresh.librarySubmitted_);
+    refresh.beginShutdown();assert(refresh.librarySubmitted_);
+    assert(refresh.runQueued() && !refresh.librarySubmitted_ && refresh.installer_.scans==0);
+  }
+
+  // A foreground removal can replace a parked refresh and release its cursor.
+  {
+    reset();MapTransferHttpServer refresh;liveHome(refresh);
+    refresh.owner.result=ESP_OK;
+    refresh.inventoryYield_=[] {return true;};
+    const std::string listRequest(32,'9'), removeRequest(32,'a');
+    assert(refresh.requestMapLibrary("refresh","","",listRequest));
+    refresh.submitLibraryTask();assert(refresh.runQueued());
+    assert(refresh.libraryNeedsNextSlice_&&refresh.libraryScan_);
+    assert(refresh.requestMapLibrary("remove","city",std::string(64,'b'),removeRequest));
+    assert(!refresh.libraryNeedsNextSlice_&&!refresh.libraryScan_);
+    assert(refresh.libraryCommandID_==listRequest&&refresh.libraryCommandError_=="library_busy");
+    refresh.submitLibraryTask();assert(!refresh.queuedDeferrable_&&refresh.runQueued());
+    assert(refresh.installer_.removed==1&&refresh.libraryCommandID_==removeRequest);
   }
 
   // N5 and N6: failed manual/automatic switches keep the live renderer map as In

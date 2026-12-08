@@ -2,8 +2,9 @@
 
 #include <stdint.h>
 #include "firmware_diagnostics_config.hpp"
+#include "ride_ble_protocol.generated.hpp"
+#include "../renderer_tuning/renderer_tuning.hpp"
 
-// Development qualification only. Production profiles deliberately omit this.
 #ifndef MAP_STABLE_CAMERA
 #define MAP_STABLE_CAMERA 0
 #endif
@@ -39,7 +40,14 @@ constexpr uint8_t MAP_NAVIGATION_LABEL_TEXT_SIZE_SETTING_ID = 33;
 constexpr uint8_t MAP_NAVIGATION_LABEL_ORIENTATION_SETTING_ID = 34;
 constexpr uint8_t MAP_NAVIGATION_3D_BUILDINGS_SETTING_ID = 35;
 constexpr uint8_t MAP_NAVIGATION_ROTATION_SETTING_ID = 37;
+constexpr uint8_t MAP_NAVIGATION_BATTERY_SAVING_SETTING_ID =
+    ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_SETTING_ID;
 constexpr bool STABLE_CAMERA_ENABLED = MAP_STABLE_CAMERA != 0;
+
+constexpr bool movesMapWithRider(bool boardSupportsMotion, bool batterySaving,
+                                 bool followRecording, bool arrowRecording) {
+  return followRecording || (boardSupportsMotion && !batterySaving && !arrowRecording);
+}
 constexpr bool POIS_RUNTIME_ENABLED = MAP_POIS_RUNTIME_ENABLED != 0;
 
 inline uint8_t navigationRotation(int32_t value) {
@@ -52,12 +60,16 @@ inline bool guidanceCourseUp(bool navigating, uint8_t preference) {
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_BIRDS_EYE_PERSPECTIVE = 1;
 constexpr uint8_t DEFAULT_STREET_WIDTH = 4;
 constexpr uint8_t MAP_DEFAULT_DETAIL_LEVEL = 2;
-constexpr uint8_t MAP_DEFAULT_ROUTE_LINE_WIDTH = 4;
+constexpr uint8_t MAP_DEFAULT_ROUTE_LINE_WIDTH = 15;
+constexpr uint8_t NEARBY_DEFAULT_ROUTE_LINE_WIDTH = 4;
 constexpr uint8_t MAP_DEFAULT_ZOOM_LEVEL = 3;
-constexpr uint8_t MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH = 15;
+constexpr uint8_t MAP_NAVIGATION_DEFAULT_ROUTE_LINE_WIDTH =
+    MAP_DEFAULT_ROUTE_LINE_WIDTH;
 constexpr uint8_t MAP_NAVIGATION_DEFAULT_ZOOM_LEVEL = 3;
-constexpr uint8_t DEFAULT_LABEL_DENSITY = 2;
-constexpr uint8_t MAP_NAVIGATION_DEFAULT_LABEL_DENSITY = 0;
+constexpr uint8_t DEFAULT_LABEL_DENSITY =
+    renderer_tuning::kDesignReplayEnabled ? 3 : 2;
+constexpr uint8_t MAP_NAVIGATION_DEFAULT_LABEL_DENSITY =
+    renderer_tuning::kDesignReplayEnabled ? 3 : 0;
 constexpr uint8_t DEFAULT_LABEL_LANGUAGE_MODE = 2;
 constexpr uint8_t DEFAULT_LABEL_TEXT_SIZE = 0;
 constexpr uint8_t DEFAULT_LABEL_ORIENTATION = 1;
@@ -197,7 +209,7 @@ inline bool isServiceRoadTypeId(uint8_t typeId) { return typeId == 10; }
 
 inline bool isTrackTypeId(uint8_t typeId) { return typeId == 50; }
 
-inline bool isPathTypeId(uint8_t typeId) {
+constexpr bool isPathTypeId(uint8_t typeId) {
   return typeId > 50 && typeId < 100;
 }
 
@@ -304,6 +316,13 @@ inline int32_t absoluteStreetWidthFromLegacyBoost(int32_t boost) {
 
 inline int32_t legacyStreetWidthBoostFromAbsolute(int32_t width) {
   return clampAbsoluteStreetWidth(width) - DEFAULT_STREET_WIDTH;
+}
+
+// Apply the rider's adjustment to each exported street class width.
+inline uint8_t streetWidthForClass(uint8_t classWidth, uint8_t widthSetting) {
+  const int32_t baseWidth = classWidth == 0 ? 1 : classWidth;
+  return static_cast<uint8_t>(clampAbsoluteStreetWidth(
+      baseWidth + legacyStreetWidthBoostFromAbsolute(widthSetting)));
 }
 
 template <typename Profile>

@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "mapLabelRasterizer.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -92,6 +94,7 @@ struct LabelSurface {
   const Rgb565Surface *contrast = nullptr;
   int32_t contrastOffsetX = 0;
   int32_t contrastOffsetY = 0;
+  map_label_rasterizer::GlyphCoverage glyphCoverage{};
 
   constexpr bool valid() const { return color.valid(); }
   constexpr bool transparent() const {

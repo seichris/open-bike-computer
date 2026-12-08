@@ -20,6 +20,9 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let boardDisplayTLVType: UInt8 = 4
     static let boardDisplayVersion: UInt8 = 1
     static let boardDisplayPayloadBytes: UInt8 = 8
+    static let navigationBatterySavingTLVType: UInt8 = 6
+    static let navigationBatterySavingPayloadBytes: UInt8 = 1
+    static let navigationBatterySavingSettingID: UInt8 = 40
     static let positionSourceTLVType: UInt8 = 5
     static let positionSourceVersion: UInt8 = 1
     static let positionSourcePayloadBytes: UInt8 = 4

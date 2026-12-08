@@ -24,6 +24,7 @@ portMUX_TYPE diagnosticsMux = portMUX_INITIALIZER_UNLOCKED;
 State *diagnosticsState = nullptr;
 uint32_t lastPeriodicMemorySampleMs = 0;
 std::atomic<bool> frameTransferActive{false};
+std::atomic<uint32_t> visibleRouteMaskBytes{0};
 #if defined(DEVICE_REMOTE_DEBUG) && DEVICE_REMOTE_DEBUG
 DeliveryTimingState deliveryTiming;
 #endif
@@ -332,6 +333,10 @@ void setFrameTransferActive(bool active) {
   frameTransferActive.store(active, std::memory_order_release);
 }
 
+void noteVisibleRouteMaskBytes(uint32_t bytes) {
+  visibleRouteMaskBytes.store(bytes, std::memory_order_release);
+}
+
 Snapshot snapshot() {
   const MemorySample memory = memorySample();
   const bool frameActive =
@@ -351,6 +356,8 @@ Snapshot snapshot() {
 #endif
   }
   portEXIT_CRITICAL(&diagnosticsMux);
+  value.visibleRouteMaskBytes =
+      visibleRouteMaskBytes.load(std::memory_order_acquire);
   return value;
 }
 
@@ -502,7 +509,8 @@ std::string toJson(const Snapshot &value) {
        << ",\"sceneReused\":" << (camera.sceneReused ? "true" : "false")
        << ",\"lag\":";
     appendTiming(body, value.cameraLag);
-    body << "},\"render\":{\"timings\":{\"total\":";
+    body << "},\"render\":{\"visibleRouteMaskBytes\":" << value.visibleRouteMaskBytes
+         << ",\"timings\":{\"total\":";
     appendTiming(body, value.totalRender);
     body << ",\"blockLoad\":";
     appendTiming(body, value.blockLoad);
@@ -522,7 +530,30 @@ std::string toJson(const Snapshot &value) {
     appendTiming(body, value.poiDraw);
     body << ",\"poiTotal\":";
     appendTiming(body, value.poiTotal);
-    body << "},\"buildings\":{\"candidates\":" << value.buildings.candidates
+    body << "}";
+    if (value.drawStages.measured) {
+      body << ",\"drawStages\":{\"groundMs\":" << value.drawStages.groundMs
+           << ",\"roadsMs\":" << value.drawStages.roadsMs
+           << ",\"canopySetupMs\":" << value.drawStages.canopySetupMs
+           << ",\"buildingsAndCanopiesMs\":" << value.drawStages.buildingsAndCanopiesMs
+           << ",\"annotationsMs\":" << value.drawStages.annotationsMs << "}";
+      const auto &surfaces = value.drawStages.buildingSurfaces;
+      if (surfaces.measured) {
+        body << ",\"buildingSurfaces\":{\"projectionUs\":" << surfaces.projectionUs
+             << ",\"polygonFillUs\":" << surfaces.polygonFillUs
+             << ",\"windowDrawUs\":" << surfaces.windowDrawUs << "}";
+      }
+      const auto &roads = value.drawStages.roadTiming;
+      if (roads.measured) {
+        body << ",\"roadTiming\":{\"casingProjectionUs\":" << roads.casing.projectionUs
+             << ",\"casingRasterizationUs\":" << roads.casing.rasterizationUs
+             << ",\"fillProjectionUs\":" << roads.fill.projectionUs
+             << ",\"fillRasterizationUs\":" << roads.fill.rasterizationUs
+             << ",\"residentBlocks\":" << roads.residentBlocks
+             << ",\"activeBlocks\":" << roads.activeBlocks << "}";
+      }
+    }
+    body << ",\"buildings\":{\"candidates\":" << value.buildings.candidates
        << ",\"selected\":" << value.buildings.selected
        << ",\"extruded\":" << value.buildings.extruded
        << ",\"flat\":" << value.buildings.flat

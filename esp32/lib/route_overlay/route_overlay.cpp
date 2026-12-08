@@ -16,6 +16,7 @@
 #include "../maps/src/mapRouteGeometry.hpp"
 #include "../maps/src/mapPresentation.hpp"
 #include "../utils/src/line_rasterizer.hpp"
+#include "../maps/src/mapDesignReplay.hpp"
 #include "../../utils/src/gpsMath.hpp"
 #include <Arduino.h>
 #include <algorithm>
@@ -381,7 +382,8 @@ void RouteOverlay::drawSnapshot(
     const RouteSnapshot &snapshot, map_surface::Rgb565A8Surface surface,
     const map_projection::Projection &projection, uint8_t baseLineWidth,
     const map_transform::WorldPoint *presentedWorld,
-    const RoutePresentationTransform *presentation) {
+    const RoutePresentationTransform *presentation, bool smoothEdges,
+    map_building_coverage::RouteOcclusion occlusion) {
   if (!surface.valid())
     return;
 #ifdef WAVESHARE_EPAPER_397
@@ -402,6 +404,12 @@ void RouteOverlay::drawSnapshot(
       snapshot, projection, baseLineWidth, presentedWorld, presentation,
       [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2,
           uint8_t lineWidth) {
+        if (smoothEdges) {
+          map_design_replay::smoothRoute(surface, x1, y1, x2, y2, lineWidth,
+                                         navigation_visual_style::ROUTE_BLUE_RGB565,
+                                         occlusion);
+          return;
+        }
         line_rasterizer::drawFilledLine(
             surface.pixels, surface.width, surface.height,
             static_cast<uint32_t>(surface.colorStridePixels), x1, y1, x2, y2,
@@ -411,6 +419,46 @@ void RouteOverlay::drawSnapshot(
             static_cast<uint32_t>(surface.alphaStrideBytes), x1, y1, x2, y2,
             uint8_t{255}, lineWidth);
       });
+}
+
+std::shared_ptr<const BakedRoute> RouteOverlay::bakeSnapshot(
+    const RouteSnapshot &snapshot, map_surface::Rgb565Surface surface,
+    const map_projection::Projection &projection, uint8_t baseLineWidth,
+    const map_transform::WorldPoint &rider,
+    map_building_coverage::RouteOcclusion occlusion) try {
+  if (!surface.valid() || !snapshot.hasRoute())
+    return {};
+  const size_t inkBytes = ((static_cast<size_t>(surface.width) + 1) / 2) *
+                         surface.height;
+  std::unique_ptr<uint8_t, decltype(&free)> ink(
+      static_cast<uint8_t *>(heap_caps_calloc(inkBytes, 1, MALLOC_CAP_SPIRAM)),
+      &free);
+  if (!ink)
+    return {};
+  drawRouteSnapshotImpl(
+      snapshot, projection, baseLineWidth, &rider, nullptr,
+      [&](int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint8_t width) {
+        map_design_replay::accumulateRouteInk(ink.get(), surface.width,
+                                            surface.height, x1, y1, x2, y2, width);
+      });
+  auto route = std::allocate_shared<BakedRoute>(PsramAllocator<BakedRoute>{});
+  route->width = baseLineWidth;
+  size_t inkPixels = 0;
+  for (size_t index = 0; index < inkBytes; ++index) {
+    inkPixels += (ink.get()[index] >> 4) != 0;
+    inkPixels += (ink.get()[index] & 0xf) != 0;
+  }
+  // Reserve before changing any map pixels, so allocation failure leaves the
+  // original raster available to the live overlay.
+  route->underlay.reserve(inkPixels);
+  map_design_replay::compositeRouteInk(
+      surface, ink.get(), navigation_visual_style::ROUTE_BLUE_RGB565, occlusion,
+      [&](size_t index, uint16_t baseColor) {
+        route->underlay.push_back({static_cast<uint32_t>(index), baseColor});
+      });
+  return route;
+} catch (const std::bad_alloc &) {
+  return {};
 }
 
 bool RouteReferenceTrack::apply(

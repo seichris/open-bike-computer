@@ -14,6 +14,10 @@ constexpr bool amoled = true;
 constexpr bool epaper = false;
 }  // namespace identity
 
+namespace display {
+constexpr bool navigationMapMotion = false;
+}  // namespace display
+
 namespace gnss {
 // Quectel LC76G (LC76GABMD) populated on the vendor Q1 footprint: the "-G"
 // model (ESP32-S3-Touch-AMOLED-1.75-G, SKU 31264) with its ceramic antenna.

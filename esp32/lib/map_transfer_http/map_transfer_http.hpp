@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 
 // Explicit direct dependency for PlatformIO circular-library include paths.
 #include <WiFi.h>
@@ -55,6 +56,7 @@ public:
   bool setEnabled(bool enabled);
   void setLastError(const std::string &code, const std::string &message);
   void process();
+  void beginShutdown();
   bool shutdownQuiescent() const;
   uint32_t storageProgressSequence() const {
     return storageProgressSequence_.load(std::memory_order_relaxed);
@@ -67,8 +69,13 @@ public:
   void acknowledgeActivatedMapRoot(const std::string &root, bool loaded);
   bool takeAutomaticExitRequest();
   void resumePendingActivations();
-  using StorageControlSubmit = bool (*)(void (*)(void *), void *);
+  using StorageControlSubmit = bool (*)(void (*)(void *), void *, bool);
   void setStorageControlSubmit(StorageControlSubmit submit) { storageControlSubmit_ = submit; }
+  void setInventoryYield(MapTransferInstaller::InventoryYield firstView,
+                         MapTransferInstaller::InventoryYield pendingRender) {
+    firstViewYield_ = firstView;
+    inventoryYield_ = pendingRender;
+  }
   void setOperationOwner(firmware_update::DeviceOperationOwner *owner);
   std::string selectionHealthJson() const;
   // Boot recovery/storage worker only: resolves retained operation identity.
@@ -134,6 +141,8 @@ private:
   uint32_t libraryRetryAfterMs_ = 0;
   uint8_t libraryRetryStreak_ = 0;
   void scheduleLibraryRetry(uint32_t baseMs);
+  void discardIdleLibraryRefreshLocked(const char *code);
+  bool libraryShuttingDown_ = false;
   bool libraryRetryPending();
   uint64_t libraryAutomaticBlock_ = 0;
   bool libraryAutomaticBlockKnown_ = false;
@@ -238,6 +247,11 @@ private:
   void releaseCommitGrant();
   enum class RollbackKind { None, Transfer, Runtime };
   StorageControlSubmit storageControlSubmit_ = nullptr;
+  MapTransferInstaller::InventoryYield firstViewYield_ = nullptr;
+  MapTransferInstaller::InventoryYield inventoryYield_ = nullptr;
+  std::unique_ptr<MapTransferInstaller::LibraryScan> libraryScan_;
+  bool libraryNeedsNextSlice_ = false;
+  std::string libraryScanPolicyError_;
   firmware_update::DeviceOperationOwner *operationOwner_ = nullptr;
   RollbackKind rollbackKind_ = RollbackKind::None;
   bool rollbackSubmitted_ = false;

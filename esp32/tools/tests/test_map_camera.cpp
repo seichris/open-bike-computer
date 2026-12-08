@@ -1,13 +1,636 @@
 #include "../../lib/maps/src/mapCamera.hpp"
+#include "../../lib/maps/src/mapCameraTurn.hpp"
 #include "../../lib/ble_navigation/map_profile_protocol.hpp"
 #include "../../lib/ble_navigation/device_capabilities_protocol.hpp"
 #include <cassert>
 #include <cmath>
 #include <utility>
 
+namespace {
+
+using map_camera::CameraTurn;
+using map_camera::TurnPublication;
+using map_transform::WorldPoint;
+
+WorldPoint offset(WorldPoint from, double meters, double heading) {
+  const double radians = heading * map_presentation::kPi / 180.0;
+  return {from.x + meters * std::sin(radians), from.y + meters * std::cos(radians)};
+}
+
+bool near(WorldPoint a, WorldPoint b, double tolerance = 1e-6) {
+  return std::hypot(a.x - b.x, a.y - b.y) < tolerance;
+}
+
+template <size_t N>
+bool keeps(const CameraTurn &turn, const WorldPoint (&window)[N]) {
+  return map_camera::routeWindowKeepsTurnExit(
+      turn, N, [&](size_t i) { return window[i]; }, 1.0);
+}
+
+TurnPublication publication(const CameraTurn &turn, WorldPoint rider,
+                            double course, bool sameRoute, double speed = 7) {
+  return map_camera::turnPublication(
+      turn, {rider.x - turn.corner.x, rider.y - turn.corner.y}, true, course,
+      speed, 200, sameRoute, 700, 1700);
+}
+
+// Geometry of OrchardEdgeRoutes in the iOS renderer benchmark, in metres
+// around a rider 15 m before the junction on the 222 degree approach.
+constexpr double kApproach = 222.0;
+const WorldPoint kRider{0, 0};
+const WorldPoint kStart = offset(kRider, 25, kApproach - 180);
+const WorldPoint kJunction = offset(kRider, 15, kApproach);
+
+void testSharpContinuation() {
+  const auto chamfer = offset(kJunction, 2.8, kApproach);
+  const auto exitVertex = offset(chamfer, 5.7, kApproach + 110);
+  const auto sharpEnd = offset(exitVertex, 300, kApproach + 123);
+  const WorldPoint sharp[] = {kStart, kJunction, chamfer, exitVertex, sharpEnd};
+  const auto turn = map_camera::upcomingCameraTurn(
+      5, [&](size_t i) { return sharp[i]; }, kApproach, 25);
+  // The 2.8 m leg continues the approach, so the exit is the real 332 degree
+  // leg rather than the 303 degree chord from the junction.
+  assert(turn && near(turn->corner, chamfer));
+  assert(std::fabs(turn->exitDegrees - 332.0) < 1e-6);
+  assert(std::fabs(turn->distanceToCorner - 17.8) < 1e-6);
+  // The 13 degree bend stays in the bounded exit, clipped at 30 m.
+  assert(turn->exitPathCount == 2 && near(turn->exitPath[0], exitVertex));
+  assert(near(turn->exitPath[1], offset(exitVertex, 24.3, kApproach + 123)));
+
+  // Refreshed windows that keep the route: before the turn, on the first
+  // exit leg, at the dropped exit vertex, and clipped after the bend.
+  const auto onFirstLeg = offset(chamfer, 2, kApproach + 110);
+  const auto afterBend = offset(exitVertex, 3, kApproach + 123);
+  const WorldPoint beforeTurn[] = {offset(kRider, 5, kApproach), kJunction, chamfer,
+                                   exitVertex, sharpEnd};
+  const WorldPoint firstLeg[] = {onFirstLeg, exitVertex, sharpEnd};
+  const WorldPoint atVertex[] = {exitVertex, sharpEnd};
+  const WorldPoint clippedAfterBend[] = {afterBend, sharpEnd};
+  assert(keeps(*turn, beforeTurn));
+  assert(keeps(*turn, firstLeg));
+  assert(keeps(*turn, atVertex));
+  assert(keeps(*turn, clippedAfterBend));
+
+  // Wrong direction along the exit, or a window that has moved beyond the
+  // bounded exit, does not keep the turn.
+  const WorldPoint reversed[] = {afterBend, exitVertex, chamfer, kJunction};
+  const WorldPoint beyond[] = {offset(exitVertex, 40, kApproach + 123), sharpEnd};
+  assert(!keeps(*turn, reversed));
+  assert(!keeps(*turn, beyond));
+
+  using Decision = TurnPublication;
+  const bool refreshed = keeps(*turn, clippedAfterBend);
+  assert(publication(*turn, afterBend, kApproach + 123, refreshed) == Decision::Publish);
+  assert(publication(*turn, onFirstLeg, kApproach + 110, keeps(*turn, firstLeg)) ==
+         Decision::Publish);
+  // Still on the approach: a measured course that already reads the exit
+  // must wait, even though a turn sharper than 90 degrees makes the approach
+  // project forward onto the exit.
+  assert(publication(*turn, offset(kJunction, 3, kApproach - 180), kApproach + 110,
+                     true) == Decision::Wait);
+  assert(publication(*turn, kJunction, kApproach + 110, true) == Decision::Wait);
+  // On the exit but riding against it, or with the approach course.
+  assert(publication(*turn, afterBend, kApproach + 123 - 180, refreshed) == Decision::Wait);
+  assert(publication(*turn, onFirstLeg, kApproach, refreshed) == Decision::Wait);
+  assert(publication(*turn, afterBend, kApproach + 123, refreshed, 0) == Decision::Stopped);
+  assert(publication(*turn, offset(chamfer, 11, kApproach), kApproach, true) ==
+         Decision::MissedTurn);
+
+  // A 2.8 m along-approach leg before a right-angle exit (CAMTURN-02).
+  const WorldPoint chamferRoute[] = {{0, -10}, {0, 10}, {0, 12.8}, {16, 12.8}};
+  const auto square = map_camera::upcomingCameraTurn(
+      4, [&](size_t i) { return chamferRoute[i]; }, 0, 20);
+  assert(square && near(square->corner, {0, 12.8}) &&
+         std::fabs(square->exitDegrees - 90.0) < 1e-6);
+  const WorldPoint squareRefresh[] = {{2, 12.8}, {16, 12.8}};
+  assert(keeps(*square, squareRefresh));
+}
+
+void testOrchardReroute() {
+  const auto originalExit = offset(kJunction, 60, kApproach + 76);
+  const auto originalEnd = offset(originalExit, 200, kApproach + 76);
+  const WorldPoint original[] = {kStart, kJunction, originalExit, originalEnd};
+  const auto turn = map_camera::upcomingCameraTurn(
+      4, [&](size_t i) { return original[i]; }, kApproach, 25);
+  assert(turn && near(turn->corner, kJunction) &&
+         std::fabs(turn->exitDegrees - 298.0) < 1e-6);
+  assert(turn->exitPathCount == 1 &&
+         near(turn->exitPath[0], offset(kJunction, 30, kApproach + 76)));
+
+  // The covered Orchard refreshes still keep the original right turn.
+  const auto onExit = offset(kJunction, 3, kApproach + 76);
+  const WorldPoint beforeTurn[] = {offset(kRider, 5, kApproach), kJunction,
+                                   originalExit, originalEnd};
+  const WorldPoint afterTurn[] = {onExit, originalExit, originalEnd};
+  assert(keeps(*turn, beforeTurn));
+  assert(keeps(*turn, afterTurn));
+  assert(publication(*turn, onExit, kApproach + 76, true) == TurnPublication::Publish);
+
+  // The replacement goes straight 18 m and turns left onto 147 degrees.
+  const auto newJunction = offset(kJunction, 18, kApproach);
+  const auto newExit = offset(newJunction, 60, kApproach - 75);
+  const auto rerouteEnd = offset(newExit, 220, kApproach - 75);
+  const WorldPoint replacement[] = {offset(kRider, 5, kApproach), kJunction,
+                                    newJunction, newExit, rerouteEnd};
+  const WorldPoint replacementPast[] = {offset(kJunction, 3, kApproach), newJunction,
+                                        newExit, rerouteEnd};
+  const WorldPoint replacementAtCorner[] = {kJunction, newJunction, newExit, rerouteEnd};
+  assert(!keeps(*turn, replacement));
+  assert(!keeps(*turn, replacementPast));
+  assert(!keeps(*turn, replacementAtCorner));
+  assert(publication(*turn, onExit, kApproach + 76, keeps(*turn, replacement)) ==
+         TurnPublication::RouteChanged);
+
+  // Routes that rejoin the saved exit farther ahead, cut the corner, or run
+  // parallel to it fail closed.
+  const auto rejoin = offset(kJunction, 20, kApproach + 76);
+  const WorldPoint farRejoin[] = {offset(kRider, 5, kApproach), kJunction, newJunction,
+                                  rejoin, originalExit, originalEnd};
+  const WorldPoint farRejoinPast[] = {offset(kJunction, 3, kApproach), newJunction,
+                                      rejoin, originalExit, originalEnd};
+  const WorldPoint cutCorner[] = {offset(kRider, 5, kApproach), rejoin, originalExit};
+  const auto shift = [](WorldPoint p) { return offset(p, 5, kApproach + 76 - 90); };
+  const WorldPoint parallel[] = {shift(onExit), shift(originalExit), shift(originalEnd)};
+  const WorldPoint parallelBefore[] = {offset(kRider, 5, kApproach), shift(kJunction),
+                                       shift(originalExit), shift(originalEnd)};
+  assert(!keeps(*turn, farRejoin));
+  assert(!keeps(*turn, farRejoinPast));
+  assert(!keeps(*turn, cutCorner));
+  assert(!keeps(*turn, parallel));
+  assert(!keeps(*turn, parallelBefore));
+
+  // The replacement produces its own later left-turn frame instead.
+  const auto left = map_camera::upcomingCameraTurn(
+      5, [&](size_t i) { return replacement[i]; }, kApproach, 35);
+  assert(left && near(left->corner, newJunction) &&
+         std::fabs(left->exitDegrees - 147.0) < 1e-6);
+  assert(!map_camera::upcomingCameraTurn(
+      5, [&](size_t i) { return replacement[i]; }, kApproach, 25));
+
+  // On the zoom 2 run the replacement arrived about 20 m before the turn.
+  // The 1.4 s approach render only leads the raster by about 10 m, but the
+  // planner can now queue the left turn from this same approach fix.
+  const auto rerouteFix = offset(kRider, 13, kApproach);
+  const auto atFix = [&](size_t i) {
+    return WorldPoint{replacement[i].x - rerouteFix.x, replacement[i].y - rerouteFix.y};
+  };
+  const double rasterLead = map_camera::predictiveLeadMeters(7, 200, 1400, 1.2);
+  assert(!map_camera::upcomingCameraTurn(5, atFix, kApproach, rasterLead));
+  const double turnLookahead = map_camera::turnLookaheadMeters(7, 200, 1400);
+  const auto earlyLeft = map_camera::upcomingCameraTurn(5, atFix, kApproach, turnLookahead);
+  assert(earlyLeft && near(earlyLeft->corner, atFix(2)) && earlyLeft->distanceToCorner > rasterLead);
+  assert(publication(*earlyLeft, {0, 0}, kApproach, true) == TurnPublication::Wait);
+}
+
+void testWarmTurnConfirmation() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 75;
+  turn.expectedArrivalAfterRequestMs = estimateTurnArrivalMs(21, 7, 306);
+  assert(turn.expectedArrivalAfterRequestMs == 2694);
+  assert(estimateTurnArrivalMs(80, 7, 200) == kTurnPlanningHorizonMs);
+  assert(estimateTurnArrivalMs(1, 7, 400) == 0);
+  assert(estimateTurnArrivalMs(21, 0, 306) == 0);
+  assert(estimateTurnArrivalMs(21, 7, 1700) == 0);
+
+  // The old ready-only deadline discarded the Orchard frame at this age.
+  const auto onExit = offset({0, 0}, 6, turn.exitDegrees);
+  assert(turnPublication(turn, {0, -0.5}, true, 75, 7, 728, true, 1592, 3381) ==
+         Decision::Wait);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1870, 3659) ==
+         Decision::Publish);
+  assert(turnPublication(turn, {0, -4}, true, 0, 2, 200, true, 3404, 5193) ==
+         Decision::Wait);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 3405, 5194) ==
+         Decision::Expired);
+  // The hardware's next presentation tick arrived 1616 ms after the
+  // estimated corner time. The confirming fix was already available.
+  turn.expectedArrivalAfterRequestMs = 2172;
+  assert(turnPublication(turn, onExit, true, 75, 7, 237, true, 2014, 3788) ==
+         Decision::Publish);
+
+  // Geometry and live inputs still take priority over extending the wait.
+  assert(turnPublication(turn, {0, 11}, true, 0, 7, 50, true, 1870, 3659) ==
+         Decision::MissedTurn);
+  assert(turnPublication(turn, {0, -3}, true, 0, 0, 50, true, 1870, 3659) ==
+         Decision::Stopped);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, false, 1870, 3659) ==
+         Decision::RouteChanged);
+  assert(turnPublication(turn, onExit, true, 75, 7, 1700, true, 1870, 3659) ==
+         Decision::StaleFix);
+  constexpr double kSharpExit = 122.0;
+  turn.exitDegrees = kSharpExit;
+  assert(turnPublication(turn, {0, -4}, true, kSharpExit, 7, 50, true, 1870, 3659) ==
+         Decision::Wait);
+  turn.exitDegrees = 75;
+  // A cold render that finishes after the expected arrival still gets its
+  // ready-time grace. A timestamp sampled before readiness is also valid.
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, -1, 5000) ==
+         Decision::Publish);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1499, 6499) ==
+         Decision::Publish);
+  assert(turnPublication(turn, onExit, true, 75, 7, 50, true, 1500, 6500) ==
+         Decision::Expired);
+}
+
+void testSlowMissReturnsToNormalDeadline() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 285;
+  turn.expectedArrivalAfterRequestMs = 1478;
+  TurnFrameWait progress;
+  const auto check = [&](WorldPoint rider, double course, uint32_t fixMs,
+                         int32_t readyAge, uint32_t requestAge) {
+    return turnPublication(turn, rider, true, course, 1.5, 200, true,
+                           readyAge, requestAge, &progress, fixMs);
+  };
+
+  assert(check({0, 1.2}, 0, 2000, 342, 2156) == Decision::Wait);
+  // Multiple UI checks of the first fix do not make a confirmed straight miss.
+  assert(check({0, 1.2}, 0, 2000, 1500, 3314) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 3000, 1499, 3313) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 3000, 1500, 3314) == Decision::MissedTurn);
+
+  // A course already swinging onto the exit at the old deadline retains
+  // the later confirmation window even when the position is a little ahead.
+  progress = {};
+  turn.expectedArrivalAfterRequestMs = 1954;
+  assert(check({0, 1.2}, 0, 2000, 1190, 2966) == Decision::Wait);
+  assert(check({0, 2.7}, 285, 3000, 1700, 3476) == Decision::Wait);
+  const auto onExit = offset({0, 0}, 3, turn.exitDegrees);
+  assert(check(onExit, 285, 4000, 2235, 4011) == Decision::Publish);
+
+  // A stray fix outside the corridor or a fix that went backwards in time
+  // cannot turn the first position into valid forward continuation evidence.
+  progress = {};
+  assert(check({0, 1.2}, 0, 4000, 1400, 3176) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 3900, 1750, 3526) == Decision::Wait);
+  assert(check({5, 2.7}, 0, 5000, 1750, 3526) == Decision::Wait);
+  assert(check({0, 2.7}, 0, 6000, 1750, 3526) == Decision::Wait);
+}
+
+void testPreparedTurnWaitsThroughStop() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  turn.expectedArrivalAfterRequestMs = 1656;
+  const WorldPoint approach{0, -5};
+  const auto exit = offset({0, 0}, 5, turn.exitDegrees);
+  TurnFrameWait wait;
+
+  // A slow approach alone does not extend the ready-frame lifetime.
+  assert(turnPublication(turn, approach, true, 0, 0.8, 100, true, 153, 3002, &wait) ==
+         Decision::Stopped);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 153, 3002, &wait) ==
+         Decision::Wait);
+  assert(wait.retainedAtStop);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 1700, 4549, &wait) ==
+         Decision::Wait);
+  // An exit heading must still wait while the position remains on approach.
+  assert(turnPublication(turn, approach, true, 76, 2, 100, true, 2551, 5400, &wait) ==
+         Decision::Wait);
+  assert(wait.resumeAtRequestAgeMs == 5300);
+  const auto first = offset({0, 0}, 3, turn.exitDegrees);
+  assert(turnPublication(turn, first, true, 92, 4, 100, true, 3651, 6500, &wait, 3000) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 200, true, 3751, 6600, &wait, 3000) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 3751, 6600, &wait, 2999) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 4651, 7500, &wait, 4000) ==
+         Decision::Publish);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, false, 3651, 6500, &wait) ==
+         Decision::RouteChanged);
+  assert(turnPublication(turn, exit, true, 76, 4, 1700, true, 3651, 6500, &wait) ==
+         Decision::StaleFix);
+
+  // Stopping again after resuming does not restart the moving deadline.
+  wait.exitFix.reset();
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 4351, 7200, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, exit, true, 76, 4, 100, true, 4951, 7800, &wait) ==
+         Decision::Expired);
+
+  wait = {};
+  assert(turnPublication(turn, {5, -3}, true, 0, 0, 100, true, 0, 1800, &wait) ==
+         Decision::Stopped);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 928, 2733, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 7499, 9304, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 7500, 9305, &wait) ==
+         Decision::Expired);
+
+  // A resumed rider taking a different exit cannot display the saved turn.
+  wait = {};
+  assert(turnPublication(turn, approach, true, 0, 0, 100, true, 928, 2733, &wait) ==
+         Decision::Wait);
+  assert(turnPublication(turn, {0, 11}, true, 0, 4, 100, true, 5000, 6805, &wait) ==
+         Decision::MissedTurn);
+}
+
+void testStoppedTurnNeedsIndependentExitEvidence() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  TurnFrameWait wait;
+  const auto readyNearDeadline = [&] {
+    wait = {};
+    assert(turnPublication(turn, {0, -5}, true, 0, 0, 100, true, 5300, 7400, &wait, 1000) ==
+           Decision::Wait);
+    assert(turnPublication(turn, {0, -4}, true, 0, 2, 100, true, 6300, 8400, &wait, 2000) ==
+           Decision::Wait);
+  };
+  const auto decide = [&](WorldPoint position, double course, uint32_t fixMs, uint32_t requestAge) {
+    return turnPublication(turn, position, true, course, 6, requestAge - fixMs - 6300, true,
+                           static_cast<int32_t>(requestAge - 2100), requestAge, &wait, fixMs);
+  };
+
+  readyNearDeadline();
+  const auto first = offset({0, 0}, 3, 76);
+  assert(decide(first, 92, 3000, 9400) == Decision::Wait);
+  // The late first fix opens only enough time for an independent observation.
+  assert(decide(offset(first, 5, 76), 76, 4000, 10400) == Decision::Publish);
+  assert(decide(offset(first, 5, 76), 76, 4000, 10900) == Decision::UnconfirmedExit);
+
+  readyNearDeadline();
+  // Both noisy headings fit the broad exit check. The measured travel
+  // between the two fixes still follows the wrong branch.
+  const auto wrongFirst = offset(offset({0, 0}, 4, 48), 0.8, 138);
+  const auto wrongSecond = offset(offset({0, 0}, 11, 48), 1.7, 138);
+  assert(decide(wrongFirst, 57, 3000, 9400) == Decision::Wait);
+  assert(decide(wrongSecond, 53, 4000, 10400) == Decision::UnconfirmedExit);
+
+  readyNearDeadline();
+  assert(decide(first, 79, 3000, 9400) == Decision::Publish);
+
+  for (const double side : {-1.0, 1.0}) {
+    turn.exitDegrees = map_presentation::normalizeDegrees(side * 76);
+    const double branch = turn.exitDegrees + side * 28;
+    readyNearDeadline();
+    // On the sharper wrong branch, position drift brings the first fix back
+    // into the exit corridor. The lagging heading still points out of it.
+    const auto nearFork = offset(offset({0, 0}, 3, branch), 1.45, branch - side * 90);
+    const auto beyondFork = offset(offset({0, 0}, 7, branch), 0.75, branch - side * 90);
+    assert(decide(nearFork, turn.exitDegrees + side * 5, 3000, 9400) == Decision::Wait);
+    assert(decide(beyondFork, branch - side * 8, 4000, 10400) == Decision::UnconfirmedExit);
+    assert(wait.recoveryHeading && courseDifference(*wait.recoveryHeading, branch) < 3.0);
+
+    // Displacement and course pointing to opposite sides are insufficient
+    // evidence to force a recovery bearing.
+    readyNearDeadline();
+    assert(decide(nearFork, turn.exitDegrees + side * 5, 3000, 9400) == Decision::Wait);
+    assert(decide(beyondFork, turn.exitDegrees - side * 20, 4000, 10400) ==
+           Decision::UnconfirmedExit);
+    assert(!wait.recoveryHeading);
+
+    readyNearDeadline();
+    const auto onExit = offset({0, 0}, 3, turn.exitDegrees);
+    assert(decide(onExit, turn.exitDegrees + side * 2, 3000, 9400) == Decision::Publish);
+    assert(!wait.recoveryHeading);
+  }
+  turn.exitDegrees = 76;
+
+  // If course alone spikes toward the exit, a plausible off-axis position
+  // must still take the corroboration path, even with noise toward the exit.
+  readyNearDeadline();
+  const auto offAxis = offset(offset({0, 0}, 6, 48), 1.7, 138);
+  assert(decide(offAxis, 76, 3000, 9400) == Decision::Wait);
+  assert(decide(wrongSecond, 53, 4000, 10400) == Decision::UnconfirmedExit);
+
+  // Slow, older, or very near-corner fixes are too uncertain to publish early.
+  readyNearDeadline();
+  assert(turnPublication(turn, first, true, 76, 2.9, 100, true, 7300, 9400, &wait, 3000) ==
+         Decision::Wait);
+  readyNearDeadline();
+  assert(decide(first, 76, 2150, 9400) == Decision::Wait);
+  readyNearDeadline();
+  assert(decide(offset({0, 0}, 1.8, 76), 76, 3000, 9400) == Decision::Wait);
+
+  // This frame was built after the restart and has no stop in its own state.
+  // The recent physical stop still prevents the replacement from bypassing
+  // corroboration. Once started, verification survives the end of that window.
+  wait = {};
+  assert(turnPublication(turn, wrongFirst, true, 57, 4, 100, true, 800, 1600,
+                         &wait, 5990, 1000) == Decision::Wait);
+  assert(!wait.retainedAtStop && wait.exitFix.has_value());
+  assert(turnPublication(turn, wrongSecond, true, 53, 4, 100, true, 1800, 2600,
+                         &wait, 6990, 1000) == Decision::UnconfirmedExit);
+
+  wait = {};
+  assert(turnPublication(turn, first, true, 77, 4, 100, true, 800, 1600,
+                         &wait, 4000, 1000) == Decision::Publish);
+  wait = {};
+  assert(turnPublication(turn, wrongFirst, true, 57, 4, 100, true, 800, 1600,
+                         &wait, 6000, 1000) == Decision::Wait);
+  wait = {};
+  assert(turnPublication(turn, wrongFirst, true, 57, 4, 100, true, 800, 1600,
+                         &wait, 7600, 1000) == Decision::Publish);
+}
+
+void testResumedTurnAtExpiry() {
+  using namespace map_camera;
+  using Decision = TurnPublication;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  TurnFrameWait wait;
+  const auto prime = [&] {
+    wait = {};
+    assert(turnPublication(turn, {0, -5}, true, 0, 0, 100, true, 5510, 6880,
+                           &wait, 10000) == Decision::Wait);
+    assert(turnPublication(turn, {0, -4.4}, true, 0, 2, 100, true, 5580, 6950,
+                           &wait, 11000) == Decision::Wait);
+    // Orchard's next approach fix was about 1 m from the corner. The ready
+    // frame expired 13 ms before the next fix was received.
+    assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 987, true, 7512, 8878,
+                           &wait, 12000) == Decision::Wait);
+  };
+  const double wrongExit = turn.exitDegrees + 28;
+  const auto nearFork = offset(offset({0, 0}, 3, wrongExit), 1.45, wrongExit - 90);
+  const auto afterFork = offset(offset({0, 0}, 7, wrongExit), 0.75, wrongExit - 90);
+  const auto plannedExit = offset({0, 0}, 3, 76);
+
+  // A timely fork fix may be processed late. Only the next independent
+  // displacement can corroborate the noisy wrong exit.
+  for (const uint32_t age : {30U, 325U}) {
+    prime();
+    assert(turnPublication(turn, nearFork, true, 81, 4, age, true,
+                           7530 + age, 8891 + age, &wait, 13000) == Decision::Wait);
+    assert(!wait.recoveryHeading);
+    assert(turnPublication(turn, afterFork, true, 96, 4, 30, true,
+                           8560, 9921, &wait, 14000) == Decision::UnconfirmedExit);
+    assert(wait.recoveryHeading && courseDifference(*wait.recoveryHeading, wrongExit) < 3);
+
+    prime();
+    assert(turnPublication(turn, plannedExit, true, 76, 4, age, true,
+                           7530 + age, 8891 + age, &wait, 13000) == Decision::Publish);
+  }
+
+  prime();
+  assert(turnPublication(turn, plannedExit, true, 76, 4, 0, true,
+                         7800, 9141, &wait, 13250) == Decision::Expired);
+  prime();
+  assert(turnPublication(turn, plannedExit, true, 76, 4, 600, true,
+                         8130, 9491, &wait, 13000) == Decision::Expired);
+  prime();
+  assert(turnPublication(turn, {0, 1}, true, 0, 4, 30, true, 7560, 8921,
+                         &wait, 13000) == Decision::Expired);
+
+  prime();
+  assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 1250, true, 7775, 9141,
+                         &wait, 12000) == Decision::Wait);
+  assert(turnPublication(turn, {0, -0.9}, true, 0, 3.8, 1600, true, 8125, 9491,
+                         &wait, 12000) == Decision::Expired);
+}
+
+void testExpiredTurnRetryGuard() {
+  using namespace map_camera;
+  CameraTurn turn;
+  turn.exitDegrees = 76;
+  turn.exitPath[0] = offset({0, 0}, 30, turn.exitDegrees);
+  turn.exitPathCount = 1;
+  ExpiredTurnRetryGuard guard;
+  assert(!guard.blocks(turn, 1.0));
+  guard.remember(turn);
+  guard.observePosition({0, -1}, 1.0);
+  assert(guard.blocks(turn, 1.0));
+  auto refreshed = turn;
+  refreshed.exitPath[0] = offset({0, 0}, 10, turn.exitDegrees);
+  assert(guard.blocks(refreshed, 1.0));
+  auto reroute = turn;
+  reroute.exitDegrees += 10;
+  reroute.exitPath[0] = offset({0, 0}, 30, reroute.exitDegrees);
+  assert(!guard.blocks(reroute, 1.0));
+  assert(guard.blocks(turn, 1.0));
+  guard.observePosition({0, -31}, 1.0);
+  assert(!guard.blocks(turn, 1.0));
+}
+
+} // namespace
+
 int main() {
   using namespace map_camera;
   using map_projection::Mode;
+  using renderer_tuning::Profile;
+  constexpr bool moving = map_profile_protocol::movesMapWithRider(true, false, false, false);
+  constexpr bool saving = map_profile_protocol::movesMapWithRider(true, true, false, false);
+  constexpr bool unsupported = map_profile_protocol::movesMapWithRider(false, false, false, false);
+  static_assert(renderer_tuning::hasCameraLead(Profile::Current, moving) ==
+                !renderer_tuning::kDesignReplayEnabled);
+  static_assert(!renderer_tuning::hasCameraLead(Profile::Current, saving));
+  static_assert(!renderer_tuning::hasCameraLead(Profile::Current, unsupported));
+  static_assert(!renderer_tuning::hasCameraLead(Profile::DesignNightReference, false));
+  static_assert(renderer_tuning::hasCameraLead(Profile::DesignNightPredictive, false) ==
+                renderer_tuning::kDesignReplayEnabled);
+  assert(predictiveLeadMeters(7, 100, 2000, 1) == 14);
+  assert(predictiveLeadMeters(7, 100, 2800, 1) == 18);
+  assert(predictiveLeadMeters(10, 100, 2800, 0.5) == 25);
+  assert(predictiveLeadMeters(7, 1400, 2000, 1) == 7);
+  assert(predictiveLeadMeters(7, 1700, 2000, 1) == 0);
+  assert(predictiveLeadMeters(0, 100, 2000, 1) == 0);
+
+  constexpr double degree = map_presentation::kPi / 180.0;
+  const auto rigid = rigidFollowTarget({0, 0}, 0, {15, 0}, 7 * degree, 1, 5.5, 1450);
+  assert(rigid.compact && near(rigid.center, {9.075, 0}));
+  assert(std::abs(rigid.bearing - 3.5 * degree) < 1e-8);
+  const auto catchUp = rigidFollowTarget({0, 0}, 0, {29, 0}, 7 * degree, 1, 5.5, 1450);
+  assert(!catchUp.compact && near(catchUp.center, rigid.center));
+  assert(catchUp.bearing == rigid.bearing);
+  const auto next = rigidFollowTarget(catchUp.center, catchUp.bearing,
+                                     {29, 0}, 7 * degree, 1, 5.5, 1450);
+  assert(near(next.center, {18.15, 0}));
+  assert(std::abs(next.bearing - 7 * degree) < 1e-8);
+  const auto relocation = rigidFollowTarget({0, 0}, 0, {48, 0}, 0, 1, 5.5, 1450);
+  assert(!relocation.compact && near(relocation.center, {48, 0}));
+  const auto largeTurn =
+      rigidFollowTarget({0, 0}, 0, {15, 0}, 40 * degree, 1, 5.5, 1450);
+  assert(!largeTurn.compact && near(largeTurn.center, {15, 0}));
+  assert(largeTurn.bearing == 40 * degree);
+  const auto stopped = rigidFollowTarget({0, 0}, 0, {3, 0}, 0, 1, 0.4, 1450);
+  assert(!stopped.compact);
+
+  map_projection::Config beforeConfig{};
+  beforeConfig.mode = map_projection::Mode::BirdsEye;
+  beforeConfig.zoom = 2;
+  beforeConfig.viewportWidth = beforeConfig.viewportHeight = 594;
+  beforeConfig.anchorX = 297;
+  beforeConfig.anchorY = 324;
+  const map_projection::Projection before(beforeConfig);
+  auto afterConfig = beforeConfig;
+  afterConfig.worldOrigin = before.worldForGround({0, 11});
+  const auto after = map_projection::Projection(afterConfig).insetRaster(16);
+  assert(forwardHandoffOffset(before, before, 64, 64, 0.0, 0) == 0);
+  const int offset = forwardHandoffOffset(before, after, 64, 48, 10.0, 0);
+  assert(offset > 0 && offset <= kMaximumForwardHandoffOffset);
+  ForwardHandoff release{3, -3};
+  assert(release.remaining(-1) == 3); // Show the initial offset before spending it.
+  release.presented(-3, 3);
+  assert(release.remaining(-3) == 3);
+  assert(release.remaining(-2) == 3); // Keep a one-pixel step.
+  assert(release.remaining(-1) == 2);
+  assert(release.remaining(-1) == 2); // Repeated UI ticks do not spend twice.
+  release.presented(-1, 2);
+  assert(release.remaining(-2) == 2);
+  assert(release.remaining(0) == 2);
+  assert(release.remaining(2) == 1);
+  release.presented(2, 1);
+  assert(release.remaining(3) == 1);
+  assert(release.remaining(4) == 0);
+  assert(turnLookaheadMeters(7, 100, 1400) > 20);
+  assert(turnLookaheadMeters(7, 1400, 1400) < 12);
+  assert(turnLookaheadMeters(7, 1700, 1400) == 0);
+  assert(turnLookaheadMeters(0, 100, 2000) == 0);
+  assert(turnLookaheadMeters(12, 100, 5000) == 25);
+  using map_transform::WorldPoint;
+  const WorldPoint route[] = {{0, -18}, {0, 10}, {0, 10}, {25, 10}};
+  const auto pointAt = [&](size_t index) { return route[index]; };
+  assert(!upcomingCameraTurn(4, pointAt, 0, 9));
+  assert(!upcomingCameraTurn(4, pointAt, 180, 24));
+  const auto turn = upcomingCameraTurn(4, pointAt, 0, 20);
+  assert(turn && std::fabs(turn->distanceToCorner - 10.0) < 1e-8 &&
+         std::fabs(turn->exitDegrees - 90.0) < 1e-8);
+  const WorldPoint refreshed[] = {{5, 10}, {25, 10}, {25, 50}};
+  const WorldPoint diverted[] = {{5, 16}, {25, 10}, {25, 50}};
+  const WorldPoint reversed[] = {{25, 10}, {5, 10}};
+  const bool refreshedConfirms = routeWindowKeepsTurnExit(
+      *turn, 3, [&](size_t i) { return refreshed[i]; }, 1.0);
+  assert(refreshedConfirms);
+  assert(!routeWindowKeepsTurnExit(
+      *turn, 3, [&](size_t i) { return diverted[i]; }, 1.0));
+  assert(!routeWindowKeepsTurnExit(
+      *turn, 2, [&](size_t i) { return reversed[i]; }, 1.0));
+  assert(!routeWindowKeepsTurnExit(*turn, 0, pointAt, 1.0));
+  const WorldPoint shortExitLeg[] = {{0, -18}, {0, 10}, {9.6, 10}, {122, 11.3}};
+  const auto multiSegmentTurn = upcomingCameraTurn(
+      4, [&](size_t i) { return shortExitLeg[i]; }, 0, 20);
+  assert(multiSegmentTurn && multiSegmentTurn->exitPathCount == 2 &&
+         multiSegmentTurn->exitPath[0].x == 9.6 &&
+         std::fabs(multiSegmentTurn->exitPath[1].x - 30.0) < 0.01);
+  const WorldPoint passedFirstVertex[] = {{13, 10.05}, {122, 11.3}};
+  assert(routeWindowKeepsTurnExit(*multiSegmentTurn, 2,
+      [&](size_t i) { return passedFirstVertex[i]; }, 1.0));
+  using Decision = TurnPublication;
+  testSharpContinuation();
+  testOrchardReroute();
+  testWarmTurnConfirmation();
+  testSlowMissReturnsToNormalDeadline();
+  testPreparedTurnWaitsThroughStop();
+  testResumedTurnAtExpiry();
+  testExpiredTurnRetryGuard();
+  testStoppedTurnNeedsIndependentExitEvidence();
+  assert(turnPublication(*turn, {0, -3}, true, 0, 7, 200, true, 500, 1200) == Decision::Wait);
+  assert(turnPublication(*turn, {0, -3}, true, 90, 7, 200, true, 500, 1200) == Decision::Wait);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, refreshedConfirms, 900, 1600) == Decision::Publish);
+  assert(turnPublication(*turn, {0, 11}, true, 0, 7, 200, true, 600, 1300) == Decision::MissedTurn);
+  assert(turnPublication(*turn, {0, -3}, true, 0, 0, 200, true, 600, 1300) == Decision::Stopped);
+  assert(turnPublication(*turn, {5, 0}, false, 90, 7, 200, true, 900, 1600) == Decision::NoMeasuredHeading);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 1700, true, 900, 1600) == Decision::StaleFix);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, false, 900, 1600) == Decision::RouteChanged);
+  assert(turnPublication(*turn, {5, 0}, true, 90, 7, 200, true, 1500, 2500) == Decision::Expired);
   for (auto mode : {Mode::Flat, Mode::BirdsEye}) {
     for (auto dimensions : {std::pair<int, int>{466, 366}, {466, 466},
                             {410, 402}, {410, 502}, {502, 410}}) {

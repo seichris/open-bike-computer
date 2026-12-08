@@ -2270,10 +2270,15 @@ extension NavigationProtocolTests {
         )
         assertEqual(BLEReconnectBackoff.delay(attempt: 0), 1, "reconnect starts promptly")
         assertEqual(BLEReconnectBackoff.delay(attempt: 100), 60, "reconnect continues indefinitely at the cap")
-        assert(BLEConnectionPersistence.shouldCancelTimedOutConnection(isPairing: true),
-               "interactive pairing connections remain time-bounded")
-        assert(!BLEConnectionPersistence.shouldCancelTimedOutConnection(isPairing: false),
-               "trusted reconnects remain pending for CoreBluetooth background wake")
+        assert(BLEConnectionPersistence.shouldCancelTimedOutConnection(
+            isPairing: true, isForegroundTrustedReconnect: false
+        ), "interactive pairing connections remain time-bounded")
+        assert(BLEConnectionPersistence.shouldCancelTimedOutConnection(
+            isPairing: false, isForegroundTrustedReconnect: true
+        ), "a stalled foreground reconnect returns to the trusted scan")
+        assert(!BLEConnectionPersistence.shouldCancelTimedOutConnection(
+            isPairing: false, isForegroundTrustedReconnect: false
+        ), "trusted reconnects remain pending for CoreBluetooth background wake")
         var pendingHandoff: UUID? = peripheralID
         assertEqual(
             BLEPendingHandoffPolicy.consume(&pendingHandoff),
@@ -8301,7 +8306,7 @@ extension NavigationProtocolTests {
         assertEqual(freshManager.defaultDeviceScreen, .mapPlusNavigation, "fresh installs default to Map + Navigation")
         assertEqual(freshManager.detailLevel, 2, "fresh Map profiles default to high detail")
         assertEqual(freshManager.zoomLevel, 3, "fresh Map profiles default to zoom level 3")
-        assertEqual(freshManager.routeLineWidth, 10, "fresh Map profiles default to a 10 px route")
+        assertEqual(freshManager.routeLineWidth, 15, "fresh Map profiles default to a 15 px route")
         assertEqual(freshManager.streetLineWidth, 4, "fresh Map profiles default to 4 px streets")
         assert(freshManager.mapLabelsEnabled,
                "fresh Map profiles show street labels")
@@ -8317,8 +8322,8 @@ extension NavigationProtocolTests {
                     "fresh Map + Navigation profiles default to low detail")
         assertEqual(freshManager.mapPlusNavigationZoomLevel, 2,
                     "fresh Map + Navigation profiles default to zoom level 2")
-        assertEqual(freshManager.mapPlusNavigationRouteLineWidth, 10,
-                    "fresh Map + Navigation profiles default to a 10 px route")
+        assertEqual(freshManager.mapPlusNavigationRouteLineWidth, 15,
+                    "fresh Map + Navigation profiles default to a 15 px route")
         assertEqual(freshManager.mapPlusNavigationStreetLineWidth, 4,
                     "fresh Map + Navigation profiles default to 4 px streets")
         assertEqual(freshManager.mapPlusNavigationPositionMarkerScale, 2,
@@ -8425,8 +8430,8 @@ extension NavigationProtocolTests {
                     "older firmware receives major roads, local roads, and water without buildings")
         assertEqual(readInt32LE(freshDetailPacket!, offset: 5), 0,
                     "fresh Map + Navigation sends low detail")
-        assertEqual(readInt32LE(freshRoutePacket!, offset: 5), 10,
-                    "fresh Map + Navigation sends a 10 px route")
+        assertEqual(readInt32LE(freshRoutePacket!, offset: 5), 15,
+                    "fresh Map + Navigation sends a 15 px route")
         assertEqual(readInt32LE(freshStreetPacket!, offset: 5), 0,
                     "fresh Map + Navigation encodes its 4 px street width compatibly")
         assertEqual(readInt32LE(freshZoomPacket!, offset: 5), 2,
@@ -10189,10 +10194,20 @@ extension NavigationProtocolTests {
         assert(manager.positionSourceMetadata == nil,
                "an unknown receiver module invalidates the record")
 
-        // Older firmware without the record still negotiates.
+        let batterySaving = Data([RideBLEGeneratedProtocolV1.navigationBatterySavingTLVType,
+                                  RideBLEGeneratedProtocolV1.navigationBatterySavingPayloadBytes, 1])
+        assert(manager.handleDeviceCapabilitiesNotification(header + extended + receiverRecord + batterySaving),
+               "Battery Saving can follow position-source metadata")
+        assertEqual(manager.navigationBatterySaving, true, "the firmware Battery Saving state is restored")
+        assertEqual(manager.positionSourceMetadata?.hasGNSSReceiver, true,
+                    "the previous TLV still decodes with Battery Saving appended")
+
+        // Older firmware without these records still negotiates.
         assert(manager.handleDeviceCapabilitiesNotification(header),
                "a response without the record is handled")
         assert(manager.hasReceivedDeviceCapabilities && manager.positionSourceMetadata == nil,
                "firmware without the record keeps its capabilities and no record")
+        assert(manager.navigationBatterySaving == nil,
+               "firmware without Battery Saving clears the optional setting")
     }
 }

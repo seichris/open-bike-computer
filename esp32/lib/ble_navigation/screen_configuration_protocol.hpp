@@ -307,8 +307,10 @@ inline ValidationError validate(const Document &document) {
 
 inline MapProfile defaultMapProfile(ScreenType type) {
   MapProfile profile{};
-  if (type == ScreenType::Nearby)
+  if (type == ScreenType::Nearby) {
+    profile.routeLineWidth = map_profile_protocol::NEARBY_DEFAULT_ROUTE_LINE_WIDTH;
     profile.visibilityMask &= ~map_profile_protocol::VISIBILITY_POI_MASK;
+  }
   if (type == ScreenType::MapNavigation) {
     profile.rotationMode = 1;
     profile.detailLevel =

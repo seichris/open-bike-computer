@@ -377,6 +377,9 @@ static void testGaugeProfileGate() {
 int main() {
   testGaugeProfileGate();
   testStoredNearbyScreens();
+  assert(defaultMapProfile(ScreenType::Map).routeLineWidth == 15);
+  assert(defaultMapProfile(ScreenType::MapNavigation).routeLineWidth == 15);
+  assert(defaultMapProfile(ScreenType::Nearby).routeLineWidth == 4);
   assert((defaultMapProfile(ScreenType::Map).visibilityMask &
           map_profile_protocol::VISIBILITY_POI_MASK) ==
          (map_profile_protocol::POIS_RUNTIME_ENABLED ?
