@@ -6750,6 +6750,19 @@ struct NavigationProtocolTests {
         assertEqual(controlOnlyBuild.payload.items.map(\.label),
                     ["Valid favorite"],
                     "favorites whose sanitized label is empty are omitted")
+        let unspellableBuild = DeviceDestinationCatalogBuilder.build(
+            favorites: [
+                SavedDestination(name: "Home"),
+                SavedDestination(name: "\u{1F3E0}"),
+                SavedDestination(name: "\u{1F6B2} Shop")
+            ],
+            generation: 18
+        )
+        assertEqual(unspellableBuild.payload.items.map(\.label),
+                    ["Home", "Favorite 2", "Shop"],
+                    "a favorite named with an emoji alone stays on the Bicino under its position")
+        assertEqual(unspellableBuild.destinationsByToken[2]?.name, "\u{1F3E0}",
+                    "the position label still selects the favorite it stands for")
         assertEqual(DeviceDestinationCatalogGeneration.initial(randomValue: 0), 1,
                     "catalog generation zero is normalized away")
         assertEqual(DeviceDestinationCatalogGeneration.initial(randomValue: 99), 99,

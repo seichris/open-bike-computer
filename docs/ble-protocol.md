@@ -2049,8 +2049,10 @@ See [stable camera implementation and qualification](map-stable-camera.md).
 The idle Navigation screen mirrors up to three favorites from the companion
 app. Recent searches are not sent or displayed. Labels are non-empty UTF-8
 strings of at most 64 bytes, spelled in the characters the firmware's fonts
-hold (see [Characteristics](#characteristics)); a favorite whose name
-has no such spelling is left out. An empty catalog is valid.
+hold (see [Characteristics](#characteristics)). A favorite whose name
+has no such spelling, such as an emoji alone, is listed as "Favorite" and its
+position among the phone's favorites ("Favorite 2"); one with an empty name
+is left out. An empty catalog is valid.
 
 The picker fills the dedicated Navigation screen with large, transparent
 destination rows and a small yellow star before each label. Map + Navigation

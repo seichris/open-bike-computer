@@ -230,8 +230,13 @@ enum DeviceDestinationCatalogBuilder {
         )] = []
         var seenIdentities = Set<String>()
 
-        for destination in favorites where selected.count < favoriteLimit {
-            let label = utf8Prefix(destination.name, maxBytes: labelMaxBytes)
+        for (index, destination) in favorites.enumerated() where selected.count < favoriteLimit {
+            var label = utf8Prefix(destination.name, maxBytes: labelMaxBytes)
+            if label.isEmpty, hasVisibleText(destination.name) {
+                // A name the fonts cannot spell, such as an emoji alone, keeps its place
+                // on the Bicino under its position among the phone's favorites.
+                label = "Favorite \(index + 1)"
+            }
             let identity = destinationIdentity(destination)
             guard !label.isEmpty,
                   seenIdentities.insert(identity).inserted else { continue }
@@ -284,6 +289,13 @@ enum DeviceDestinationCatalogBuilder {
             result.removeLast()
         }
         return result.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func hasVisibleText(_ value: String) -> Bool {
+        value.unicodeScalars.contains { scalar in
+            !CharacterSet.controlCharacters.contains(scalar)
+                && !CharacterSet.whitespacesAndNewlines.contains(scalar)
+        }
     }
 
     private static func destinationIdentity(_ destination: SavedDestination) -> String {
