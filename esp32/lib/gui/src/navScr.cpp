@@ -61,20 +61,17 @@ static int32_t roundDiameter() {
   return board::display::round ? TFT_WIDTH : 0;
 }
 
-// How tall `text` is when wrapped at `width` and whether a round panel shows
-// each of its lines whole. The wrapping and the widths are the label's own.
+// How tall `text` is when wrapped at `width`, whether a round panel shows
+// each of its lines whole and whether a line ends inside a word. The
+// wrapping and the widths are the label's own.
 static navigation_instruction_layout::Candidate
 measureInstruction(const char *text, const lv_font_t *font, int32_t width,
                    int32_t letterSpace, int32_t lineSpace) {
   lv_point_t size{};
   lv_text_get_size(&size, text, font, letterSpace, lineSpace, width,
                    LV_TEXT_FLAG_NONE);
-  navigation_instruction_layout::Candidate measured{size.y, true};
+  navigation_instruction_layout::Candidate measured{size.y, true, true};
   const int32_t diameter = roundDiameter();
-  if (diameter <= 0) {
-    return measured;
-  }
-
   const int32_t lineHeight = lv_font_get_line_height(font);
   int32_t lineTop = navigation_instruction_layout::kInstructionTop;
   for (const char *cursor = text; *cursor != '\0';) {
@@ -84,10 +81,14 @@ measureInstruction(const char *text, const lv_font_t *font, int32_t width,
     if (length == 0) {
       break;
     }
-    if (lineWidth > navigation_instruction_layout::roundLineWidth(
+    if (diameter > 0 &&
+        lineWidth > navigation_instruction_layout::roundLineWidth(
                         diameter, lineTop, lineHeight)) {
       measured.insideScreen = false;
-      break;
+    }
+    if (navigation_instruction_layout::splitsWord(
+            cursor[length - 1], cursor[length], LV_TXT_BREAK_CHARS)) {
+      measured.wholeWords = false;
     }
     lineTop += lineHeight + lineSpace;
     cursor += length;

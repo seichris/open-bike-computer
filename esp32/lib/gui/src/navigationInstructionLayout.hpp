@@ -17,7 +17,8 @@
 //
 // On the round panel a line near the top is also narrower than the label, so
 // each font is tried at the label's width first and then at the width the
-// panel shows whole at the first line.
+// panel shows whole at the first line. A way of drawing it that splits a word
+// is used only when no other fits.
 namespace navigation_instruction_layout {
 
 constexpr int32_t kInstructionTop = 72;
@@ -65,21 +66,49 @@ constexpr int32_t roundLineWidth(int32_t diameter, int32_t lineTop,
   return chord > 2 * kRoundMargin ? chord - 2 * kRoundMargin : 0;
 }
 
+// True when a wrapped line ends inside a word: the letters on both sides of
+// the line end are neither a break character nor a line end. The label wraps
+// after a space or another of `breakChars`, and splits a word only when it is
+// wider than the line on its own ("Kurfuerstenda / mm").
+constexpr bool splitsWord(char last, char next, const char *breakChars) {
+  if (next == '\0') {
+    return false;
+  }
+  for (const char character : {last, next}) {
+    if (character == '\n' || character == '\r') {
+      return false;
+    }
+    for (const char *breakChar = breakChars; *breakChar != '\0';
+         ++breakChar) {
+      if (character == *breakChar) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // One way to draw the text: a font at a wrap width.
 struct Candidate {
   int32_t height = 0;        // of the wrapped text
   bool insideScreen = false; // every line lies inside the panel
+  bool wholeWords = true;    // no line ends inside a word
 };
 
-// `candidates` are in order of preference, largest font first. When none
-// fits, the last one is used and the label is cut to clippedHeight().
+// `candidates` are in order of preference, largest font first. The first
+// that ends above the distance, inside the panel and with whole words is
+// used; else the first that splits a word; else the last, and the label is
+// cut to clippedHeight().
 template <std::size_t N>
 constexpr std::size_t
 candidateIndex(const std::array<Candidate, N> &candidates, int32_t available) {
-  for (std::size_t index = 0; index < N; ++index) {
-    if (candidates[index].insideScreen &&
-        candidates[index].height <= available) {
-      return index;
+  for (const bool needWholeWords : {true, false}) {
+    for (std::size_t index = 0; index < N; ++index) {
+      const Candidate &candidate = candidates[index];
+      if (candidate.insideScreen && candidate.height <= available &&
+          (candidate.wholeWords || !needWholeWords)) {
+        return index;
+      }
     }
   }
   return N - 1;
