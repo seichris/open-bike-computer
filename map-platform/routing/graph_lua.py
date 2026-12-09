@@ -35,6 +35,20 @@ aisle and a drive-through keep the mark: Valhalla sets it from the way's
 use, not from these rules. The truck's mark (`private_hgv`) follows the
 same line and changes with it; no truck is routed on this graph.
 
+English street names, in every build. Valhalla keeps the names of a way that
+are in a language of its country's list, and outside a few countries that
+list holds the local language alone: `name:en` is read and dropped. A street
+of Dubai, Athens or Seoul then has one name, in a script many riders cannot
+read and the Bicino cannot draw. On 2026-12-09 that was 63 of 67 Dubai
+instructions with a name outside Latin script. The changed rule reads `name`:
+when it holds letters of another script and no Latin word, it adds the way's
+`name:en` to it, or else its `int_name`, as a second value of the same tag,
+which Valhalla keeps whatever the country. The added name must hold a Latin
+word and no letter of another script. Valhalla then prints both names, as it
+already does where English is on the list, and the route service keeps the
+one the rider reads. A name that is in Latin script, or in two scripts
+already, is not changed. Names of junctions and on signs are not touched.
+
 Every bridge, with --all-bridges. Valhalla grades a bridge from the heights
 at its two ends and every other edge from the terrain under it. Its rules
 call a way a bridge only when `bridge` is `yes` or `1`. A bascule bridge
@@ -74,13 +88,40 @@ NO_THROUGH_RULE = b'  kv["no_thru_traffic"] = any_in(no_thru_traffic, kv["access
 BICYCLE_PRIVATE_RULE = b'  kv["private"] = any_in(private, kv["bicycle"] or kv["vehicle"] or kv["access"]) or "false"\n'
 BICYCLE_NO_THROUGH_RULE = (b'  kv["no_thru_traffic"] = any_in(no_thru_traffic, kv["bicycle"] or kv["vehicle"] or '
                            b'kv["access"]) or "false"\n')
+NAME_RULE = b'  kv["name"] = kv["name"]\n  kv["name:en"] = kv["name:en"]\n'
+# Lua reads a name byte by byte, so a script is told by the first byte of its letters in UTF-8: 206 to 224
+# and 227 to 237 are U+0380 to U+0FFF and U+3000 to U+DFFF, Greek, Cyrillic, Hebrew, Arabic, the Indic scripts,
+# Thai, kana, Han and Hangul among them. 225 is U+1000 to U+1FFF, where Georgian, Khmer and Greek's accented
+# letters are, and Vietnamese's Latin letters (second byte 184 to 187), which do not count. Latin letters with
+# marks (195 to 201), marks on their own (204, 205) and punctuation such as a curly apostrophe (226) do not
+# count either. A Latin word is two ASCII letters in a row, so the G of G15 is none.
+_OTHER_SCRIPT = (b'%s:find("[\\206-\\224\\227-\\237]")', b'%s:find("\\225[\\128-\\179\\188-\\191]")')
+_LATIN_WORD = b'%s:find("[A-Za-z][A-Za-z]")'
+ENGLISH_NAME_RULE = (
+    NAME_RULE
+    + b'  do\n'
+    + b'    local name = kv["name"]\n'
+    + b'    if name and not ' + _LATIN_WORD % b"name" + b' and\n'
+    + b'       (' + _OTHER_SCRIPT[0] % b"name" + b' or ' + _OTHER_SCRIPT[1] % b"name" + b') then\n'
+    + b'      for _, key in ipairs({"name:en", "int_name"}) do\n'
+    + b'        local latin = kv[key]\n'
+    + b'        if latin and ' + _LATIN_WORD % b"latin" + b' and\n'
+    + b'           not ' + _OTHER_SCRIPT[0] % b"latin" + b' and not ' + _OTHER_SCRIPT[1] % b"latin" + b' then\n'
+    + b'          kv["name"] = name .. ";" .. latin\n'
+    + b'          break\n'
+    + b'        end\n'
+    + b'      end\n'
+    + b'    end\n'
+    + b'  end\n')
 
 # What the manifest records of each change, and the image's lines it replaces.
 BICYCLE_PRIVATE = "a way, gate or bollard is private by its bicycle, vehicle or access tag, the first it has"
+ENGLISH_NAMES = "a street named in another script alone also carries its name:en, or else its int_name"
 ALL_BRIDGES = "every bridge value but no, false and 0 is a bridge"
 CHANGES = {
     BICYCLE_PRIVATE: ((PRIVATE_WAY_RULE, BICYCLE_PRIVATE_RULE), (NO_THROUGH_RULE, BICYCLE_NO_THROUGH_RULE),
                       (PRIVATE_NODE_RULE, BICYCLE_PRIVATE_RULE)),
+    ENGLISH_NAMES: ((NAME_RULE, ENGLISH_NAME_RULE),),
     ALL_BRIDGES: ((BRIDGE_RULE, ALL_BRIDGES_RULE),),
 }
 # What the changed rules must answer: (function, the tags of a way or node, the field read, its value).
@@ -117,6 +158,47 @@ CASES = {
         ("nodes_proc", {"barrier": "gate", "access": "private"}, "private", "true"),
         ("nodes_proc", {"barrier": "gate", "bicycle": "private"}, "private", "true"),
     ),
+    ENGLISH_NAMES: (
+        # One name, in another script: the English name is added, or else the international one.
+        ("ways_proc", {"highway": "residential", "name": "شارع اليمامة", "name:en": "Al Yamamah Street"}, "name",
+         "شارع اليمامة;Al Yamamah Street"),
+        ("ways_proc", {"highway": "residential", "name": "Ερμού", "int_name": "Ermou"}, "name", "Ερμού;Ermou"),
+        ("ways_proc", {"highway": "residential", "name": "Тверская улица", "name:en": "Tverskaya Street",
+                       "int_name": "Tverskaya ulitsa"}, "name", "Тверская улица;Tverskaya Street"),
+        ("ways_proc", {"highway": "residential", "name": "中山路", "name:en": "中山路", "int_name": "Zhongshan Road"},
+         "name", "中山路;Zhongshan Road"),
+        ("ways_proc", {"highway": "residential", "name": "ถนนสุขุมวิท", "name:en": "Sukhumvit Road"}, "name",
+         "ถนนสุขุมวิท;Sukhumvit Road"),
+        ("ways_proc", {"highway": "residential", "name": "테헤란로", "name:en": "Teheran-ro"}, "name",
+         "테헤란로;Teheran-ro"),
+        ("ways_proc", {"highway": "residential", "name": "さくら通り", "name:en": "Sakura-dori"}, "name",
+         "さくら通り;Sakura-dori"),
+        ("ways_proc", {"highway": "residential", "name": "რუსთაველის გამზირი", "name:en": "Rustaveli Avenue"}, "name",
+         "რუსთაველის გამზირი;Rustaveli Avenue"),
+        # A road number is no Latin word.
+        ("ways_proc", {"highway": "motorway", "name": "G15沈海高速", "name:en": "G15 Shenhai Expressway"}, "name",
+         "G15沈海高速;G15 Shenhai Expressway"),
+        # Nothing to add, or nothing a rider of Latin script could read.
+        ("ways_proc", {"highway": "residential", "name": "شارع اليمامة", "name:ar": "شارع اليمامة"}, "name",
+         "شارع اليمامة"),
+        ("ways_proc", {"highway": "residential", "name": "中山路", "name:en": "中山路"}, "name", "中山路"),
+        ("ways_proc", {"highway": "residential", "name": "中山路", "name:en": "中山路 Zhongshan Road"}, "name",
+         "中山路"),
+        ("ways_proc", {"highway": "residential", "name:en": "Al Yamamah Street"}, "name", "nil"),
+        # A name in Latin script stays alone, with its marks, in Vietnamese and with a curly apostrophe; so
+        # does a name that is in two scripts already.
+        ("ways_proc", {"highway": "residential", "name": "Main Street", "name:en": "Main St"}, "name", "Main Street"),
+        ("ways_proc", {"highway": "residential", "name": "Václavské náměstí", "name:en": "Wenceslas Square"}, "name",
+         "Václavské náměstí"),
+        ("ways_proc", {"highway": "residential", "name": "Đường Nguyễn Huệ", "name:en": "Nguyen Hue Street"}, "name",
+         "Đường Nguyễn Huệ"),
+        ("ways_proc", {"highway": "residential", "name": "Ấ", "name:en": "Street A"}, "name", "Ấ"),
+        ("ways_proc", {"highway": "residential", "name": "É’Ö 12", "name:en": "Street 12"}, "name", "É’Ö 12"),
+        ("ways_proc", {"highway": "residential", "name": "海輝道 Hoi Fai Road", "name:en": "Hoi Fai Road"}, "name",
+         "海輝道 Hoi Fai Road"),
+        ("ways_proc", {"highway": "residential", "name": "Rue 12 زنقة", "name:en": "Street 12"}, "name",
+         "Rue 12 زنقة"),
+    ),
     ALL_BRIDGES: (
         ("ways_proc", {"highway": "residential"}, "bridge", "false"),
         ("ways_proc", {"highway": "residential", "bridge": "yes"}, "bridge", "true"),
@@ -130,7 +212,7 @@ CASES = {
 
 def rules(all_bridges=False):
     """The changes a build makes, as the manifest names them."""
-    return [BICYCLE_PRIVATE, ALL_BRIDGES] if all_bridges else [BICYCLE_PRIVATE]
+    return [BICYCLE_PRIVATE, ENGLISH_NAMES, ALL_BRIDGES] if all_bridges else [BICYCLE_PRIVATE, ENGLISH_NAMES]
 
 
 def embedded_lua(binary):
