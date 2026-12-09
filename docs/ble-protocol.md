@@ -50,11 +50,13 @@ spells every text it sends for the Bicino's screen in those characters before
 it cuts the text to its byte limit: the maneuver instruction (63 bytes), the
 favorite labels and the destination status message (64 bytes each). Latin
 letters lose their marks ("Rua António" becomes "Rua Antonio", "Straße"
-"Strasse"), other scripts are spelled in Latin letters with the system's
-transliteration ("Тверская улица" becomes "Tverskaa ulica"), and a character
-with no spelling, such as an emoji, is left out. A name written in Han
-characters is spelled as Chinese is read, in Japan too. The phone's own
-screens and spoken directions keep the text as it was.
+"Strasse"), Cyrillic is spelled the way English texts write Russian ("Тверская
+улица" becomes "Tverskaya ulitsa", "Пушкинъ" "Pushkin"), other scripts are
+spelled in Latin letters with the system's transliteration, and a character
+with no spelling, such as an emoji, is left out. The Cyrillic table knows no
+languages: a Ukrainian "и" or "г" comes out as the Russian letter does. A name
+written in Han characters is spelled as Chinese is read, in Japan too. The
+phone's own screens and spoken directions keep the text as it was.
 
 If iOS has cached an older GATT table and does not discover `2A6F`, `2A72`,
 `2A73`, or the workout characteristic, the app falls back to framed binary

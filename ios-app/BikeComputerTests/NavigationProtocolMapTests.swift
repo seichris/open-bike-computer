@@ -8981,7 +8981,38 @@ extension NavigationProtocolTests {
         assertEqual(sent("Turn left onto Ærøskøbing Łódź."),
                     "Turn left onto AEroskobing Lodz.", "letters with no accent to drop are spelled too")
         assertEqual(sent("Turn left onto Тверская улица/М10."),
-                    "Turn left onto Tverskaa ulica/M10.", "Cyrillic is spelled in Latin letters")
+                    "Turn left onto Tverskaya ulitsa/M10.", "Cyrillic is spelled the way English texts write it")
+        // The system's spelling of these is "Puskin\"", "Nevskij prospekt", "Selkovskoe sosse".
+        for (cyrillic, latin) in [
+            ("Кафе Пушкинъ", "Kafe Pushkin"),
+            ("Невский проспект", "Nevsky prospekt"),
+            ("Красный Октябрь", "Krasny Oktyabr"),
+            ("Щёлковское шоссе", "Shchyolkovskoe shosse"),
+            ("улица Чайковского", "ulitsa Chaykovskogo"),
+            ("Юго-Западная", "Yugo-Zapadnaya"),
+            ("Подъезд 3", "Podyezd 3"),
+            ("Васильевский остров", "Vasilyevsky ostrov"),
+            ("бульвар Эрмитаж", "bulvar Ermitazh"),
+            ("ПЛОЩАДЬ ЖУКОВА", "PLOSHCHAD ZHUKOVA"),
+            ("Цветной Бульвар", "Tsvetnoy Bulvar"),
+            ("Я", "Ya"),
+            ("Улица Я. Гашека", "Ulitsa Ya. Gasheka"),
+            ("Велико Търново", "Veliko Tarnovo"),
+            ("Кольо Фичето", "Kolyo Ficheto"),
+            ("Їжакова, Європейська, Ґонти, вулиця", "Yizhakova, Yevropeyska, Gonti, vulitsya"),
+            ("вуліца Лазо", "vulitsa Lazo"),
+            ("Његошева, Ђорђа, Џона", "Njegosheva, Djordja, Dzona"),
+        ] {
+            assertEqual(DeviceText.drawable(cyrillic), latin, "\(cyrillic) is spelled for an English reader")
+        }
+        assertEqual(DeviceText.drawable("Невски\u{438}\u{306} и Щ\u{435}\u{308}лково"), "Nevsky i Shchyolkovo",
+                    "a letter that arrives with a separate mark is spelled like the composed one")
+        assertEqual(CyrillicSpelling.spelled("Rua António • 21°"), "Rua António • 21°",
+                    "text with no Cyrillic letter is left to the system's spelling")
+        // A letter the table does not hold, here a Kazakh one, still gets the system's spelling.
+        let kazakh = DeviceText.drawable("Көктем көшесі")
+        assert(kazakh.utf8.allSatisfy { $0 < 0x80 } && kazakh.hasPrefix("K") && kazakh.contains("ktem k"),
+               "a Cyrillic letter outside the table is spelled by the system: \(kazakh)")
         assertEqual(sent("Turn right onto Οδός Ερμού."),
                     "Turn right onto Odos Ermou.", "Greek is spelled in Latin letters")
         for name in ["شارع اليمامة", "中山路", "外堀通り", "さくら通り", "테헤란로", "ถนนสุขุมวิท", "רחוב דיזנגוף",
