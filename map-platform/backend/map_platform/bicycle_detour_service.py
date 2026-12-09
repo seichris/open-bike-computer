@@ -226,7 +226,7 @@ class BicycleDetourService:
     def _route(self, request: BicycleDetourRequest) -> dict[str, Any]:
         assert self._router is not None
         try:
-            outcome = self._router.route(self._upstream_body(request))
+            outcome = self._router.route(self._upstream_body(request), reader_language=request.locale)
         except ValhallaUnavailableError as exc:
             raise BicycleDetourUnavailableError(exc.reason) from None
         if outcome.route is None:

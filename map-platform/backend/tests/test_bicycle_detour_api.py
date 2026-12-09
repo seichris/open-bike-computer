@@ -150,6 +150,22 @@ class BicycleDetourEndpointTests(BicycleDetourAPITests):
         self.assertNotIn("bicino-valhalla-test", joined)
         self.assertNotIn("bicino-valhalla-test", response.text)
 
+    def test_instructions_keep_the_street_names_the_rider_reads(self):
+        # DUBAI_ROUTE's second maneuver: "Bear right toward Al Safa Street/شارع الصفا."
+        english = self.post(detour_payload()).json()["route"]["maneuvers"]
+        self.assertEqual(english[1]["instruction"], "Bear right toward Al Safa Street.")
+        self.assertEqual(english[0]["instruction"], "Bike south on 91b شارع.")
+        answer = json.loads(DUBAI_ROUTE)
+        named = answer["trip"]["legs"][0]["maneuvers"][8]
+        named["instruction"] = "Turn right onto شارع السطوة/Al Satwa Road/D90."
+        named["street_names"] = ["شارع السطوة", "Al Satwa Road", "D90"]
+        self.transport.body = json.dumps(answer).encode()
+        for locale, expected in (("en_AE", "Turn right onto Al Satwa Road/D90."),
+                                 ("ar", "Turn right onto شارع السطوة/D90.")):
+            with self.subTest(locale=locale):
+                maneuvers = self.post(detour_payload(locale=locale)).json()["route"]["maneuvers"]
+                self.assertEqual(maneuvers[8]["instruction"], expected)
+
     def test_strava_and_mapkit_sources_are_accepted_with_their_provenance(self):
         for source in ("strava", "mapkit"):
             with self.subTest(source=source):

@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
+from .instruction_names import InstructionNames
 from .route_elevation_providers import ElevationProviderError, ElevationTransport
 from .topography_notices import routing_graph_elevation_credits
 
@@ -420,7 +421,13 @@ class ValhallaBicycleRouter:
     def timeout_seconds(self) -> float:
         return self._timeout_seconds
 
-    def route(self, body: bytes, timeout_seconds: float | None = None) -> ValhallaOutcome:
+    def route(
+        self, body: bytes, timeout_seconds: float | None = None, *, reader_language: str | None = None,
+    ) -> ValhallaOutcome:
+        """The outcome of one request. ``reader_language`` is the rider's
+        language: each instruction keeps the street names written in its
+        script (see ``instruction_names``)."""
+
         try:
             response = self._transport.request(
                 method="POST",
@@ -454,7 +461,7 @@ class ValhallaBicycleRouter:
             self._logger.info("%s upstream status=%s", self._label, response.status_code)
             raise ValhallaUnavailableError("routing-unavailable")
         try:
-            route = self._route_from_trip(decoded.get("trip"))
+            route = self._route_from_trip(decoded.get("trip"), reader_language)
         except RouteTooLargeError as exc:
             self._logger.info("%s outcome=request_too_long reason=%s", self._label, exc)
             return ValhallaOutcome(None, "request_too_long")
@@ -469,24 +476,28 @@ class ValhallaBicycleRouter:
                 long_pushes=exc.around,
                 long_push_seconds=exc.seconds,
                 long_push_ends=exc.ends,
-                walked=None if exc.route is None else self._ready(decoded, exc.route, frozenset(exc.around)),
+                walked=None if exc.route is None else self._ready(
+                    decoded, exc.route, reader_language, frozenset(exc.around),
+                ),
             )
         except ValueError as exc:
             self._logger.info("%s upstream answer rejected reason=%s", self._label, exc)
             if str(exc) == "non-bicycle-maneuver":
                 return ValhallaOutcome(None, "no_bicycle_route")
             raise ValhallaUnavailableError("routing-invalid-response") from None
-        return self._ready(decoded, route)
+        return self._ready(decoded, route, reader_language)
 
-    def _route_from_trip(self, trip: Any) -> dict[str, Any]:
+    def _route_from_trip(self, trip: Any, reader_language: str | None) -> dict[str, Any]:
         return route_from_trip(
             trip, self._limits, self._maximum_push_meters, self._maximum_unavoidable_push_meters,
+            reader_language=reader_language,
         )
 
     def _ready(
         self,
         decoded: Mapping[str, Any],
         route: dict[str, Any],
+        reader_language: str | None,
         shared_walks: frozenset[tuple[float, float]] = frozenset(),
     ) -> ValhallaOutcome:
         """The ready outcome of an answer whose main route converted to ``route``.
@@ -504,7 +515,7 @@ class ValhallaBicycleRouter:
         for raw in raw_alternates if isinstance(raw_alternates, list) else []:
             trip = raw.get("trip") if isinstance(raw, dict) else None
             try:
-                alternative = self._route_from_trip(trip)
+                alternative = self._route_from_trip(trip, reader_language)
             except LongPushError as exc:
                 if exc.route is None or not set(exc.around) <= shared_walks:
                     self._logger.info("%s alternative skipped reason=%s", self._label, exc)
@@ -768,6 +779,8 @@ def route_from_trip(
     limits: RouteSizeLimits = DEFAULT_SIZE_LIMITS,
     maximum_push_meters: float = 0.0,
     maximum_unavoidable_push_meters: float = 0.0,
+    *,
+    reader_language: str | None = None,
 ) -> dict[str, Any]:
     """Convert a one-leg Valhalla trip into the app's route shape.
 
@@ -782,6 +795,10 @@ def route_from_trip(
 
     A maneuver the rider does not ride carries ``mode``: ``"walk"`` for a
     pedestrian one and ``"ferry"`` for a crossing. A ridden maneuver has none.
+
+    Where Valhalla prints a street's names in several scripts, an instruction
+    keeps the ones ``reader_language`` is written in (see
+    ``instruction_names``); without it, the ones of the trip's own language.
     """
     if not isinstance(trip, dict) or trip.get("status") not in (0, None):
         raise ValueError("invalid-trip")
@@ -801,12 +818,14 @@ def route_from_trip(
     if len(raw_maneuvers) > limits.maneuvers:
         raise RouteTooLargeError("too-many-maneuvers")
     maneuvers: list[dict[str, Any]] = []
+    language = trip.get("language")
+    names = InstructionNames(raw_maneuvers, reader_language, language if isinstance(language, str) else None)
     previous_end = 0
     cycles = False
     # Every stretch on foot, and the one under way.
     pushes: list[_Push] = []
     push: _Push | None = None
-    for raw in raw_maneuvers:
+    for index, raw in enumerate(raw_maneuvers):
         if not isinstance(raw, dict):
             raise ValueError("invalid-maneuver")
         # Never present driving, transit or long walking directions as a bike
@@ -848,7 +867,7 @@ def route_from_trip(
             push.carries = push.carries or maneuver_type in CARRY_MANEUVER_TYPES
         item: dict[str, Any] = {
             "type": maneuver_type,
-            "instruction": instruction.strip(),
+            "instruction": names.instruction(index, instruction.strip()),
             "beginShapeIndex": begin,
             "endShapeIndex": end,
             "lengthMeters": round(_number(raw.get("length", 0), "length") * 1000, 1),
