@@ -45,6 +45,17 @@ navigation-ready.
 sender saturates larger maneuver distances at `65535` instead of allowing the
 firmware field to wrap.
 
+The firmware's fonts hold ASCII, the degree sign and the bullet. iOS therefore
+spells every text it sends for the Bicino's screen in those characters before
+it cuts the text to its byte limit: the maneuver instruction (63 bytes), the
+favorite labels and the destination status message (64 bytes each). Latin
+letters lose their marks ("Rua António" becomes "Rua Antonio", "Straße"
+"Strasse"), other scripts are spelled in Latin letters with the system's
+transliteration ("Тверская улица" becomes "Tverskaa ulica"), and a character
+with no spelling, such as an emoji, is left out. A name written in Han
+characters is spelled as Chinese is read, in Japan too. The phone's own
+screens and spoken directions keep the text as it was.
+
 If iOS has cached an older GATT table and does not discover `2A6F`, `2A72`,
 `2A73`, or the workout characteristic, the app falls back to framed binary
 writes over authenticated `2A6E`. Current firmware exposes acknowledged and
@@ -2037,7 +2048,11 @@ See [stable camera implementation and qualification](map-stable-camera.md).
 
 The idle Navigation screen mirrors up to three favorites from the companion
 app. Recent searches are not sent or displayed. Labels are non-empty UTF-8
-strings of at most 64 bytes, and an empty catalog is valid.
+strings of at most 64 bytes, spelled in the characters the firmware's fonts
+hold (see [Characteristics](#characteristics)). A favorite whose name
+has no such spelling, such as an emoji alone, is listed as "Favorite" and its
+position among the phone's favorites ("Favorite 2"); one with an empty name
+is left out. An empty catalog is valid.
 
 The picker fills the dedicated Navigation screen with large, transparent
 destination rows and a small yellow star before each label. Map + Navigation
