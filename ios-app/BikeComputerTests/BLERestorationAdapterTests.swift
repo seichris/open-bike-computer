@@ -278,5 +278,320 @@ extension NavigationProtocolTests {
             manager.clearConnectionStateForTesting()
         }
     }
+
+    // A Bicino ends the link itself once it has deregistered, and its receipt
+    // can be lost with that link. The outcome is then on the device, which
+    // repeats the receipt in every later INFO answer: the adapter reconnects
+    // and reads it instead of reporting a failed deregistration.
+    static let deregistrationFixtureDeviceIDPrefix = "00112233445566778899aabb"
+
+    // The host registry keeps saved devices in the test binary's defaults, so
+    // a run that failed part-way would hand its Bicinos to the next run.
+    static func removeDeregistrationFixtureDevices() {
+        let manager = BLEManager()
+        for device in manager.knownDevices
+        where device.deviceID.hasPrefix(deregistrationFixtureDeviceIDPrefix) {
+            manager.forgetLocally(device: device)
+        }
+        assert(!manager.knownDevices.contains {
+            $0.deviceID.hasPrefix(deregistrationFixtureDeviceIDPrefix)
+        }, "no deregistration fixture is left in the host registry")
+    }
+
+    static func testDeregistrationOutcomeAfterLinkLoss() {
+        removeDeregistrationFixtureDevices()
+        let ownerKey = Data(repeating: 0x5C, count: DeviceOwnershipProtocol.ownerKeyLength)
+        struct Fixture {
+            let manager: BLEManager
+            let central: CBCentralManager
+            let peripheral: CBPeripheral
+            let device: KnownBikeComputerDevice
+            let ownerID: Data
+        }
+        func advertise(_ fixture: Fixture) {
+            assert(waitForMainLoop(timeout: 2) { fixture.central.isScanning },
+                   "the saved Bicino is searched for while it is not connected")
+            fixture.manager.centralManager(
+                fixture.central, didDiscover: fixture.peripheral,
+                advertisementData: [:], rssi: -50)
+        }
+        func connect(_ fixture: Fixture) {
+            fixture.peripheral.state = .connected
+            fixture.manager.centralManager(fixture.central, didConnect: fixture.peripheral)
+        }
+        // A saved Bicino on the link that owner authentication would adopt.
+        func ownedFixture(deviceIDSuffix: String) -> Fixture {
+            let manager = BLEManager()
+            let driver = BLEScanDriverForTesting()
+            let central = CBCentralManager(delegate: manager, queue: nil, options: nil)
+            let peripheral = CBPeripheral()
+            peripheral.central = central
+            central.knownPeripherals = [peripheral]
+            manager.installScanDriverForTesting(
+                driver, trustedPeripheralIdentifier: peripheral.identifier,
+                shouldAutoReconnect: true)
+            manager.installCentralManagerForTesting(central)
+            central.state = .poweredOn
+            manager.centralManagerDidUpdateState(central)
+            let device = KnownBikeComputerDevice(
+                deviceID: deregistrationFixtureDeviceIDPrefix + deviceIDSuffix,
+                peripheralIdentifier: peripheral.identifier,
+                name: "Test Bicino",
+                lastConnectedAt: Date(),
+                isLegacy: false
+            )
+            var fixture = Fixture(manager: manager, central: central,
+                                  peripheral: peripheral, device: device,
+                                  ownerID: Data())
+            advertise(fixture)
+            connect(fixture)
+            guard let ownerID = manager.installOwnedDeviceForTesting(
+                device, ownerKey: ownerKey
+            ) else {
+                fatalError("the host registry stores an owner credential")
+            }
+            fixture = Fixture(manager: manager, central: central,
+                              peripheral: peripheral, device: device,
+                              ownerID: ownerID)
+            assert(manager.knownDevices.contains(device), "the Bicino is saved")
+            return fixture
+        }
+        func deregisteringFixture(deviceIDSuffix: String) -> Fixture {
+            let fixture = ownedFixture(deviceIDSuffix: deviceIDSuffix)
+            fixture.manager.deregister(device: fixture.device)
+            assertEqual(fixture.manager.deviceOperationDeviceID, fixture.device.deviceID,
+                        "the deregistration waits for the Bicino's answer")
+            return fixture
+        }
+        func loseLink(_ fixture: Fixture) {
+            fixture.peripheral.state = .disconnected
+            fixture.manager.centralManager(
+                fixture.central, didDisconnectPeripheral: fixture.peripheral, error: nil)
+        }
+        func assertConfirming(_ fixture: Fixture) {
+            let manager = fixture.manager
+            assert(manager.pairingError == nil,
+                   "a link that ends during a deregistration is not reported as a failure")
+            assertEqual(manager.pairingStatusMessage,
+                        BLEDeregistrationConfirmationPolicy.statusMessage,
+                        "the app says that it is confirming the deregistration")
+            assertEqual(manager.deviceFeedbackDeviceID, fixture.device.deviceID,
+                        "the wait is shown on the Bicino that was being deregistered")
+            assert(manager.deviceOperationDeviceID == nil,
+                   "the pending operation no longer blocks the reconnect")
+            assert(manager.knownDevices.contains(fixture.device),
+                   "the credential stays until the receipt is verified")
+        }
+        // The identity exchange of a new connection, answered by `info`.
+        @discardableResult
+        func answerIdentity(_ fixture: Fixture, with info: String) -> CBCharacteristic {
+            let navigation = CBCharacteristic(
+                DeviceBLEProtocol.navigationCharacteristicUUIDString,
+                properties: [.write, .notify])
+            let auth = CBCharacteristic(
+                DeviceBLEProtocol.authCharacteristicUUIDString,
+                properties: [.write, .notify])
+            let service = CBService(
+                DeviceBLEProtocol.serviceUUIDString,
+                characteristics: [navigation, auth])
+            fixture.peripheral.services = [service]
+            let manager = fixture.manager
+            manager.peripheral(fixture.peripheral, didDiscoverServices: nil)
+            manager.peripheral(fixture.peripheral, didDiscoverCharacteristicsFor: service, error: nil)
+            manager.peripheral(fixture.peripheral, didUpdateNotificationStateFor: auth, error: nil)
+            assertEqual(fixture.peripheral.writes.last.map { String(decoding: $0.data, as: UTF8.self) },
+                        "INFO", "the new connection asks the Bicino for its identity")
+            answer(fixture, on: auth, with: info)
+            return auth
+        }
+        // The Bicino acknowledges the last ownership write and answers it.
+        func answer(_ fixture: Fixture, on auth: CBCharacteristic, with message: String) {
+            fixture.manager.peripheral(fixture.peripheral, didWriteValueFor: auth, error: nil)
+            auth.value = Data(message.utf8)
+            fixture.manager.peripheral(fixture.peripheral, didUpdateValueFor: auth, error: nil)
+        }
+        func lastAuthWrite(_ fixture: Fixture) -> [String] {
+            let text = fixture.peripheral.writes.last.map {
+                String(decoding: $0.data, as: UTF8.self)
+            } ?? ""
+            return text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        }
+        func receiptInfo(_ fixture: Fixture, key: Data) -> String {
+            let nonce = Data(repeating: 0xA7, count: 16).ownershipHex
+            let proof = DeviceOwnerAuthenticator.proof(
+                key: key,
+                message: DeviceOwnerAuthenticator.revocationMessage(
+                    deviceID: fixture.device.deviceID,
+                    ownerID: fixture.ownerID,
+                    nonce: nonce
+                )
+            )
+            // What an unregistered Bicino that holds a receipt answers to INFO.
+            return "DEVICE|2|\(fixture.device.deviceID)|0||\(nonce)|\(proof)"
+        }
+
+        // The reported case: the Bicino deregistered and ended the link, and
+        // the receipt did not arrive first.
+        do {
+            let fixture = deregisteringFixture(deviceIDSuffix: "fa85158d")
+            let manager = fixture.manager
+            loseLink(fixture)
+            assertConfirming(fixture)
+            let connectionsBefore = fixture.central.connections.count
+            advertise(fixture)
+            assertEqual(fixture.central.connections.count, connectionsBefore + 1,
+                        "the app reconnects by itself to read the outcome")
+            connect(fixture)
+            assertConfirming(fixture)
+            let cancellationsBefore = fixture.central.cancellations.count
+            answerIdentity(fixture, with: receiptInfo(fixture, key: ownerKey))
+            assert(!manager.knownDevices.contains { $0.deviceID == fixture.device.deviceID },
+                   "the verified receipt removes the saved Bicino")
+            assert(manager.pairingError == nil,
+                   "a deregistration confirmed after a reconnect ends without an error")
+            assertEqual(manager.pairingStatusMessage, "Bicino deregistered.",
+                        "the confirmed deregistration is reported as done")
+            assertEqual(fixture.central.cancellations.count, cancellationsBefore + 1,
+                        "the app leaves the unregistered Bicino")
+            fixture.peripheral.state = .disconnected
+            manager.centralManager(
+                fixture.central, didDisconnectPeripheral: fixture.peripheral, error: nil)
+            assert(manager.pairingError == nil && manager.pairingStatusMessage == "Bicino deregistered.",
+                   "the link that ends afterwards changes nothing")
+            manager.clearConnectionStateForTesting()
+        }
+
+        // A receipt that this iPhone's credential did not sign proves nothing.
+        do {
+            let fixture = deregisteringFixture(deviceIDSuffix: "fa85158e")
+            let manager = fixture.manager
+            loseLink(fixture)
+            advertise(fixture)
+            connect(fixture)
+            let forgedKey = Data(repeating: 0x11, count: DeviceOwnershipProtocol.ownerKeyLength)
+            answerIdentity(fixture, with: receiptInfo(fixture, key: forgedKey))
+            assert(manager.knownDevices.contains(fixture.device),
+                   "a receipt signed with another key does not remove the saved Bicino")
+            assert(manager.pairingStatusMessage != "Bicino deregistered.",
+                   "an unverified receipt is not reported as a deregistration")
+            manager.forgetLocally(device: fixture.device)
+            manager.clearConnectionStateForTesting()
+        }
+
+        // The Bicino is not reached again in time: the outcome stays unknown
+        // and the app says so, as it used to at once.
+        do {
+            let fixture = deregisteringFixture(deviceIDSuffix: "fa85158f")
+            let manager = fixture.manager
+            manager.setDeregistrationConfirmationTimeoutForTesting(0.05)
+            loseLink(fixture)
+            assertConfirming(fixture)
+            assert(waitForMainLoop(timeout: 2) { manager.pairingError != nil },
+                   "the wait for the Bicino is bounded")
+            assertEqual(manager.pairingError,
+                        BLEDeregistrationConfirmationPolicy.unconfirmedMessage,
+                        "an outcome that could not be read is reported as unconfirmed")
+            assert(manager.pairingStatusMessage == nil, "the wait is over")
+            assert(manager.knownDevices.contains(fixture.device),
+                   "an unconfirmed deregistration keeps the saved Bicino")
+            manager.forgetLocally(device: fixture.device)
+            manager.clearConnectionStateForTesting()
+        }
+
+        // The UNPAIR never reached the Bicino: its owner credential still
+        // authenticates after the reconnect, so nothing was deregistered.
+        do {
+            let fixture = deregisteringFixture(deviceIDSuffix: "fa851590")
+            let manager = fixture.manager
+            let deviceID = fixture.device.deviceID
+            loseLink(fixture)
+            advertise(fixture)
+            connect(fixture)
+            let name = Data("Test Bicino".utf8).ownershipHex
+            let auth = answerIdentity(fixture, with: "DEVICE|2|\(deviceID)|1|\(name)")
+            let owner = lastAuthWrite(fixture)
+            assert(owner.count == 3 && owner[0] == "OWNER",
+                   "a registered Bicino is asked for its owner proof")
+            let clientNonce = owner[2]
+            let serverNonce = Data(repeating: 0x3D, count: 16).ownershipHex
+            let serverProof = DeviceOwnerAuthenticator.proof(
+                key: ownerKey,
+                message: DeviceOwnerAuthenticator.serverMessage(
+                    deviceID: deviceID, ownerID: fixture.ownerID,
+                    clientNonce: clientNonce, serverNonce: serverNonce))
+            answer(fixture, on: auth,
+                   with: "SERVER2|\(deviceID)|\(clientNonce)|\(serverNonce)|\(serverProof)")
+            assertEqual(lastAuthWrite(fixture).first, "PROOF",
+                        "the iPhone proves its credential to the Bicino")
+            answer(fixture, on: auth,
+                   with: "OK2|\(deviceID)|\(clientNonce)|\(serverNonce)")
+            assertEqual(manager.pairingError,
+                        BLEDeregistrationConfirmationPolicy.stillRegisteredMessage,
+                        "a Bicino that still accepts the credential is reported as registered")
+            assert(manager.pairingStatusMessage == nil, "the wait is over")
+            assert(manager.knownDevices.contains { $0.deviceID == deviceID },
+                   "a Bicino that is still registered stays saved")
+            manager.setDeregistrationConfirmationTimeoutForTesting(0.05)
+            assert(!waitForMainLoop(timeout: 0.3) {
+                manager.pairingError != BLEDeregistrationConfirmationPolicy.stillRegisteredMessage
+            }, "the settled outcome is not replaced by the timeout")
+            manager.clearConnectionStateForTesting()
+            removeDeregistrationFixtureDevices()
+        }
+
+        // The same wait starts when the app itself drops the link state.
+        do {
+            let fixture = deregisteringFixture(deviceIDSuffix: "fa851591")
+            fixture.manager.clearConnectionStateForTesting()
+            assertConfirming(fixture)
+            fixture.manager.forgetLocally(device: fixture.device)
+            fixture.manager.clearConnectionStateForTesting()
+        }
+
+        // A rename that loses its link is unchanged: it is reported, and the
+        // name is reconciled from the authenticated answer after reconnecting.
+        do {
+            let fixture = ownedFixture(deviceIDSuffix: "fa851592")
+            let manager = fixture.manager
+            manager.rename(device: fixture.device, to: "Commuter")
+            assertEqual(manager.deviceOperationDeviceID, fixture.device.deviceID,
+                        "the rename waits for the Bicino's answer")
+            loseLink(fixture)
+            assertEqual(manager.pairingError,
+                        BLEDeregistrationConfirmationPolicy.unconfirmedMessage,
+                        "a rename whose answer is lost is still reported")
+            assert(manager.pairingStatusMessage == nil && manager.deviceOperationDeviceID == nil,
+                   "the lost rename no longer blocks the Bicino")
+            manager.forgetLocally(device: fixture.device)
+            manager.clearConnectionStateForTesting()
+        }
+
+        assertEqual(
+            BLEDeviceOperationLinkLossPolicy.outcome(
+                pendingRenameDeviceID: nil, pendingDeregistrationDeviceID: nil),
+            .none, "a link that ends with nothing pending needs no follow-up")
+        assertEqual(
+            BLEDeviceOperationLinkLossPolicy.outcome(
+                pendingRenameDeviceID: "a", pendingDeregistrationDeviceID: nil),
+            .reportUnconfirmed, "a lost rename answer is reported")
+        assertEqual(
+            BLEDeviceOperationLinkLossPolicy.outcome(
+                pendingRenameDeviceID: nil, pendingDeregistrationDeviceID: "b"),
+            .confirmDeregistration(deviceID: "b"),
+            "a lost deregistration answer is read from the Bicino")
+        assertEqual(BLEDeregistrationConfirmationPolicy.resolution(completedPairing: false),
+                    .stillRegistered,
+                    "an owner credential that still authenticates means nothing was deregistered")
+        assertEqual(BLEDeregistrationConfirmationPolicy.resolution(completedPairing: true),
+                    .deregistered, "a fresh pairing follows a completed deregistration")
+        assert(BLEDeregistrationConfirmationPolicy.errorMessage(for: .deregistered) == nil,
+               "a confirmed deregistration is not an error")
+        assertEqual(BLEDeregistrationConfirmationPolicy.errorMessage(for: .stillRegistered),
+                    BLEDeregistrationConfirmationPolicy.stillRegisteredMessage,
+                    "a deregistration that never applied is named as such")
+        assert(!BLEDeregistrationConfirmationPolicy.statusMessage.contains("deregistered"),
+               "Settings shows a spinner beside every message except the completed one")
+        removeDeregistrationFixtureDevices()
+    }
 }
 #endif
