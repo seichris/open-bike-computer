@@ -37,10 +37,11 @@ constexpr size_t kPhoneLimit = 8;
 static_assert(sizeof(ble_addr_t) == 7, "stored as raw bytes");
 
 // The bonded phones still owed an indication, as stored under kOwedKey. This
-// list, not the stack's record flag, decides who is indicated: it is saved
-// before any record is touched, so a write that fails or is cut off by a
-// power loss is repeated on the next boot. Written before advertising
-// starts, then used on the host task only.
+// list, not the stack's record, decides who is indicated: a changed table
+// puts every bonded phone on it, and it is saved before any Service Changed
+// record is touched. Each boot makes the records follow it, so a record
+// write that fails or is cut off by a power loss is repeated or made good
+// then. Written before advertising starts, then used on the host task only.
 std::atomic<uint16_t> serviceChangedHandle{0};
 ble_addr_t waitingPhones[kPhoneLimit];
 std::atomic<size_t> waitingPhoneCount{0};
@@ -114,7 +115,9 @@ bool isBonded(const ble_addr_t &phone) {
   ble_store_key_sec key{};
   key.peer_addr = phone;
   ble_store_value_sec value{};
-  return ble_store_read_peer_sec(&key, &value) == 0;
+  // Which side's keys a bond stores depends on the pairing method.
+  return ble_store_read_peer_sec(&key, &value) == 0 ||
+         ble_store_read_our_sec(&key, &value) == 0;
 }
 
 size_t loadOwed(Preferences &preferences, ble_addr_t out[kPhoneLimit]) {
@@ -171,10 +174,13 @@ bool rewrite(const ble_store_value_cccd &record) {
 // Removes every stored subscription except the ones to Service Changed, whose
 // handle precedes the application's services and so does not move. The others
 // would be restored onto whatever characteristic now has the old handle.
-int dropStoredSubscriptions(uint16_t serviceChanged) {
+// Sets `complete` to false when a record may have stayed in flash.
+int dropStoredSubscriptions(uint16_t serviceChanged, bool &complete) {
+  complete = true;
   int dropped = 0;
   uint8_t index = 0;
-  for (int pass = 0; pass < kStoredRecordLimit; ++pass) {
+  int pass = 0;
+  for (; pass < kStoredRecordLimit; ++pass) {
     ble_store_key_cccd key{};
     key.idx = index;
     ble_store_value_cccd value{};
@@ -186,12 +192,15 @@ int dropStoredSubscriptions(uint16_t serviceChanged) {
     }
     ble_store_key_cccd exact{};
     ble_store_key_from_value_cccd(&exact, &value);
-    if (ble_store_delete_cccd(&exact) != 0) {
-      ++index; // leave it rather than read it again for ever
-      continue;
-    }
-    ++dropped;
+    // The store takes the record out of RAM before it erases flash, so the
+    // next record is at this index whether or not the erase worked.
+    if (ble_store_delete_cccd(&exact) != 0)
+      complete = false;
+    else
+      ++dropped;
   }
+  if (pass == kStoredRecordLimit)
+    complete = false;
   return dropped;
 }
 
@@ -228,9 +237,20 @@ void announceGattTableChange() {
   const GattTableChangePlan plan = planGattTableChange(
       hasStored, stored, fingerprint.value(), owedCount > 0);
   int dropped = 0;
+  bool dropComplete = true;
   if (plan.dropStoredSubscriptions) {
-    dropped = dropStoredSubscriptions(serviceChanged);
-    // A changed table concerns every bonded phone.
+    dropped = dropStoredSubscriptions(serviceChanged, dropComplete);
+    // A changed table concerns every bonded phone, whether or not its
+    // Service Changed record is still there: one that is missing is written
+    // below.
+    ble_addr_t bonded[kPhoneLimit] = {};
+    int bondedCount = 0;
+    if (ble_store_util_bonded_peers(bonded, &bondedCount,
+                                    static_cast<int>(kPhoneLimit)) != 0)
+      bondedCount = 0;
+    for (int i = 0; i < bondedCount; ++i)
+      if (!contains(owed, owedCount, bonded[i]) && owedCount < kPhoneLimit)
+        owed[owedCount++] = bonded[i];
     for (size_t i = 0; i < phoneCount; ++i)
       if (!contains(owed, owedCount, phones[i].peer_addr) &&
           owedCount < kPhoneLimit)
@@ -249,8 +269,10 @@ void announceGattTableChange() {
   }
   owedCount = known;
 
+  // The fingerprint is stored only once the old subscriptions are gone and
+  // the list is saved; until then the next boot does all of this again.
   bool saved = opened && saveOwed(preferences, owed, owedCount);
-  if (plan.store && saved)
+  if (plan.store && saved && dropComplete)
     saved = preferences.putULong64(kFingerprintKey, fingerprint.value()) ==
             sizeof(uint64_t);
   if (opened)
@@ -266,8 +288,8 @@ void announceGattTableChange() {
     phones[i].value_changed = wanted ? 1 : 0;
     recorded = rewrite(phones[i]) && recorded;
   }
-  // An owed, still bonded phone without a record lost it to an earlier
-  // rewrite that failed or was cut off.
+  // An owed, still bonded phone without a record never subscribed, or lost
+  // the record to a rewrite that failed or was cut off.
   for (size_t i = 0; i < owedCount; ++i) {
     bool found = false;
     for (size_t j = 0; j < phoneCount; ++j)
@@ -298,14 +320,14 @@ void announceGattTableChange() {
   waitingPhoneCount.store(owedCount);
   serviceChangedHandle.store(serviceChanged);
 
-  if (owedCount > 0 || plan.store || !saved || !recorded)
-    Serial.printf("BLE: GATT table %s; Service Changed waits for %u of %u "
-                  "bonded phones (records=%d, saved=%d), dropped %d stored "
-                  "subscriptions\n",
+  if (owedCount > 0 || plan.store || !saved || !recorded || !dropComplete)
+    Serial.printf("BLE: GATT table %s; Service Changed waits for %u phones "
+                  "(%u had a record, records=%d, saved=%d), dropped %d stored "
+                  "subscriptions (complete=%d)\n",
                   plan.store ? "changed" : "unchanged",
                   static_cast<unsigned>(owedCount),
                   static_cast<unsigned>(phoneCount), recorded ? 1 : 0,
-                  saved ? 1 : 0, dropped);
+                  saved ? 1 : 0, dropped, dropComplete ? 1 : 0);
 }
 
 void onGattTableGapEvent(const ble_gap_event *event) {
@@ -318,29 +340,36 @@ void onGattTableGapEvent(const ble_gap_event *event) {
     return;
 
   // The stack has just cleared the flag of the phone that acknowledged, in
-  // RAM only. Store that, and take the phone off the list.
+  // RAM only, so that record is the one that differs from its stored copy
+  // and the one rewrite() may touch. The stack finds a phone's records by
+  // the same identity address.
+  ble_gap_conn_desc connection{};
+  if (ble_gap_conn_find(event->notify_tx.conn_handle, &connection) != 0)
+    return;
+  const ble_addr_t phone = connection.peer_id_addr;
+  ble_store_key_cccd key{};
+  key.peer_addr = phone;
+  key.chr_val_handle = serviceChanged;
+  ble_store_value_cccd record{};
+  bool recorded = true;
+  if (ble_store_read_cccd(&key, &record) == 0) {
+    if (record.value_changed)
+      return; // not cleared: the stack indicates again
+    recorded = rewrite(record);
+  }
+
   const size_t count = waitingPhoneCount.load();
   size_t kept = 0;
-  bool recorded = true;
-  for (size_t i = 0; i < count; ++i) {
-    ble_store_key_cccd key{};
-    key.peer_addr = waitingPhones[i];
-    key.chr_val_handle = serviceChanged;
-    ble_store_value_cccd record{};
-    const int found = ble_store_read_cccd(&key, &record);
-    if (found == 0 && record.value_changed) {
+  for (size_t i = 0; i < count; ++i)
+    if (ble_addr_cmp(&waitingPhones[i], &phone) != 0)
       waitingPhones[kept++] = waitingPhones[i];
-      continue;
-    }
-    // Acknowledged, or the bond and its records are gone.
-    if (found == 0)
-      recorded = rewrite(record) && recorded;
-  }
   if (kept == count)
     return;
   waitingPhoneCount.store(kept);
-  // If this is not saved the next boot indicates once more: a reconnect,
-  // not a stale table.
+  // The phone leaves the list whether or not its record reached flash: the
+  // next boot clears a flag that stayed, and the next changed table writes a
+  // record that went missing. If the list is not saved the next boot
+  // indicates once more: a reconnect, not a stale table.
   Preferences preferences;
   bool saved = false;
   if (preferences.begin(kPreferences, false)) {

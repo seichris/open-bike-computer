@@ -2358,10 +2358,13 @@ extension NavigationProtocolTests {
             hadPendingTransport: true,
             hasSuccessor: true
         ), "forgetting with a successor keeps reconnection available")
+        let serviceChangeWindow = BLEServiceChangePolicy.repeatWindow
         assertEqual(
             BLEServiceChangePolicy.action(
                 reconnectsAutomatically: true,
-                recentReconnects: 0
+                recentReconnects: [],
+                now: 100,
+                invalidatedServices: false
             ),
             .reconnect,
             "changed services end the session built on the cached table"
@@ -2369,7 +2372,9 @@ extension NavigationProtocolTests {
         assertEqual(
             BLEServiceChangePolicy.action(
                 reconnectsAutomatically: true,
-                recentReconnects: BLEServiceChangePolicy.reconnectsPerWindow - 1
+                recentReconnects: [95],
+                now: 100,
+                invalidatedServices: true
             ),
             .reconnect,
             "a restart into maintenance and back reconnects both times"
@@ -2377,15 +2382,39 @@ extension NavigationProtocolTests {
         assertEqual(
             BLEServiceChangePolicy.action(
                 reconnectsAutomatically: true,
-                recentReconnects: BLEServiceChangePolicy.reconnectsPerWindow
+                recentReconnects: [90, 95],
+                now: 100,
+                invalidatedServices: false
             ),
             .keepConnection,
             "changes that keep coming cannot loop reconnects"
         )
         assertEqual(
             BLEServiceChangePolicy.action(
+                reconnectsAutomatically: true,
+                recentReconnects: [90, 95],
+                now: 100,
+                invalidatedServices: true
+            ),
+            .reconnectLater(after: serviceChangeWindow - 10 + 1),
+            "a session whose services are gone reconnects when the limit allows"
+        )
+        assertEqual(
+            BLEServiceChangePolicy.action(
+                reconnectsAutomatically: true,
+                recentReconnects: [90, 95],
+                now: 90 + serviceChangeWindow,
+                invalidatedServices: true
+            ),
+            .reconnect,
+            "the limit ends once the oldest reconnect leaves the window"
+        )
+        assertEqual(
+            BLEServiceChangePolicy.action(
                 reconnectsAutomatically: false,
-                recentReconnects: 0
+                recentReconnects: [],
+                now: 100,
+                invalidatedServices: false
             ),
             .reconnectByHandoff,
             "adding a Bicino connects again itself: nothing else would"
@@ -2393,7 +2422,9 @@ extension NavigationProtocolTests {
         assertEqual(
             BLEServiceChangePolicy.action(
                 reconnectsAutomatically: false,
-                recentReconnects: BLEServiceChangePolicy.reconnectsPerWindow
+                recentReconnects: [90, 95],
+                now: 100,
+                invalidatedServices: false
             ),
             .keepConnection,
             "the loop limit also holds while a Bicino is being added"
@@ -2401,10 +2432,40 @@ extension NavigationProtocolTests {
         assertEqual(
             BLEServiceChangePolicy.recentReconnects(
                 [100, 125, 131],
-                now: 100 + BLEServiceChangePolicy.repeatWindow
+                now: 100 + serviceChangeWindow
             ),
             [125, 131],
             "reconnects leave the window after thirty seconds"
+        )
+        let restartCandidate = UUID()
+        var restartedLifecycle = BLEOwnershipLifecycle()
+        assert(
+            !restartedLifecycle.restartPairing(for: restartCandidate),
+            "nothing restarts when no Bicino is being added"
+        )
+        _ = restartedLifecycle.beginPairing(
+            candidateIdentifier: restartCandidate,
+            connectedIdentifier: nil
+        )
+        assert(
+            restartedLifecycle.markComparisonReady(for: restartCandidate),
+            "the first connection shows its comparison code"
+        )
+        assert(
+            restartedLifecycle.beginConfirmation(for: restartCandidate),
+            "the first connection's confirmation starts"
+        )
+        assert(
+            !restartedLifecycle.restartPairing(for: UUID()),
+            "another Bicino cannot restart this registration"
+        )
+        assert(
+            restartedLifecycle.restartPairing(for: restartCandidate),
+            "a new connection starts the registration over"
+        )
+        assert(
+            restartedLifecycle.markComparisonReady(for: restartCandidate),
+            "the new connection's comparison code is accepted"
         )
         assert(!BLENavigationNotificationPolicy.accepts(
             isAuthenticated: false,

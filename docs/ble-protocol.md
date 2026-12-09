@@ -1307,26 +1307,32 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   (`gattTable/print`). When they differ (another boot mode, a firmware update,
   the first boot of this firmware) it deletes the stored subscriptions other
   than those to Service Changed, because they name handles of the previous
-  table, and flags the Service Changed subscription of every bonded phone for
-  an indication over the whole handle range. The stack sends it once that
-  phone's link is encrypted. The phones still owed an indication are listed
-  in NVS (`gattTable/owed`) until each acknowledges it, so a phone that stays
-  away over several boots still gets it, and a boot with an unchanged table
-  indicates only to the phones on the list. The list is saved before any
-  stored record is changed; every boot makes the records agree with it and
-  writes a missing one again, so a flash write that fails or is cut off by a
-  power loss is repaired on the next boot. (The stack's own store keeps the
-  record's flag in RAM only; the firmware rewrites the record to store it and
-  again to clear it.) A phone without a bond discovers the table on every
-  connection and gets no indication.
+  table, and owes every bonded phone an indication over the whole handle
+  range. The stack sends it once that phone's link is encrypted. The phones
+  still owed one are listed in NVS (`gattTable/owed`) until each acknowledges
+  it, so a phone that stays away over several boots still gets it, and a boot
+  with an unchanged table indicates only to the phones on the list. The list,
+  not the stack's stored record, decides: it is saved before any Service
+  Changed record is changed, every boot makes the records agree with it, and
+  an owed phone without a record (it never subscribed, or a write failed)
+  gets one written. A flash write that fails or is cut off by a power loss is
+  therefore repaired on a later boot, and the new fingerprint is stored only
+  once the old subscriptions are gone and the list is saved, so a boot that
+  could not finish is repeated. (The stack's own store keeps the record's
+  flag in RAM only; the firmware rewrites the record to store it, and on the
+  acknowledgement rewrites that phone's record to clear it.) A phone without
+  a bond discovers the table on every connection and gets no indication.
 - App. On `peripheral(_:didModifyServices:)` the app ends the connection, and
   the ordinary reconnect discovers the new table and subscribes again. It
   does so whichever services iOS lists as invalidated, because the device
-  only ever indicates its whole table. While a Bicino is being added there is
-  no ordinary reconnect, so the app connects to the same Bicino again itself
-  and the pairing continues on the new connection. After two such reconnects
-  within 30 seconds it leaves the connection alone, so a repeated indication
-  cannot loop reconnects. Each
+  only ever indicates its whole table. A callback for a link the app is
+  already ending is ignored. A session with no ordinary reconnect (a Bicino
+  being added) connects to the same Bicino again itself, and the registration
+  starts over on the new connection: a comparison code already on screen is
+  withdrawn and the Bicino issues a new one. After two such reconnects within
+  30 seconds a repeated indication cannot loop them: the app keeps the
+  connection when iOS lists no invalidated service, and otherwise reconnects
+  once the oldest of the two is 30 seconds old. Each
   change of boot mode (a firmware update or map install and the return from
   it) therefore costs a bonded phone one extra reconnect. For a bonded phone
   the stack also restores stored subscriptions when the link is encrypted,
