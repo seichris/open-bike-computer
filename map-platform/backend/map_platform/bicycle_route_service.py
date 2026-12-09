@@ -426,6 +426,7 @@ class BicycleRouteService:
             outcome = self._router.route(
                 upstream_body(request, alternates=alternates, height_profile=height_profile, exclude=exclude),
                 timeout_seconds,
+                reader_language=request.locale,
             )
             if outcome.route is not None or not outcome.response_too_large or index == len(forms) - 1:
                 return outcome, index
