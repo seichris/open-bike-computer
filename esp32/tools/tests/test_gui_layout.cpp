@@ -3,6 +3,7 @@
 #include "../../lib/gui/src/guiLayout.hpp"
 #include "../../lib/gui/src/mapTileTransition.hpp"
 #include "../../lib/gui/src/navigationContentMode.hpp"
+#include "../../lib/gui/src/navigationInstructionLayout.hpp"
 #include "../../lib/gui/src/rideMetricFontSelection.hpp"
 #include "../../lib/gui/src/rideTelemetryLayout.hpp"
 #include "../../lib/gui/src/waitingScreenLayout.hpp"
@@ -429,6 +430,112 @@ int main() {
                zoneStrip.segments[index + 1].x);
       }
     }
+  }
+
+  {
+    // Navigation screen: the instruction is drawn in the largest font whose
+    // wrapped text ends above the distance and, on the round panel, has every
+    // line inside it. Line heights of Montserrat 48, 38, 32 and 24.
+    namespace nav = navigation_instruction_layout;
+    using nav::Candidate;
+    static constexpr std::array<int32_t, 4> lineHeight{50, 39, 35, 27};
+    static_assert(nav::distanceTop(466, 50) == 246);
+    static_assert(nav::availableHeight(466, 50) == 170);
+    static_assert(nav::availableHeight(502, 50) == 188);
+    constexpr int32_t screenHeight = board::display::height;
+    constexpr int32_t available =
+        nav::availableHeight(screenHeight, lineHeight[0]);
+    // Each font at the label's width, then at the round panel's.
+    const auto candidates = [](int32_t lines48, int32_t lines38,
+                               int32_t lines32, int32_t lines24,
+                               bool fullWidthInside = true) {
+      return std::array<Candidate, 8>{
+          Candidate{lines48 * lineHeight[0], fullWidthInside},
+          Candidate{(lines48 + 1) * lineHeight[0], true},
+          Candidate{lines38 * lineHeight[1], fullWidthInside},
+          Candidate{(lines38 + 1) * lineHeight[1], true},
+          Candidate{lines32 * lineHeight[2], fullWidthInside},
+          Candidate{(lines32 + 1) * lineHeight[2], true},
+          Candidate{lines24 * lineHeight[3], fullWidthInside},
+          Candidate{(lines24 + 1) * lineHeight[3], true}};
+    };
+
+    // Up to three lines stay in the largest font, as they always were.
+    assert(nav::candidateIndex(candidates(1, 1, 1, 1), available) == 0);
+    assert(nav::candidateIndex(candidates(3, 3, 3, 2), available) == 0);
+    // "Turn right / onto / Rua Antonio / Maria Cardoso." is four lines in
+    // the largest font. From y 72 they ended at y 272, inside the distance
+    // (y 246 to 296 on the 1.75).
+    assert(nav::kInstructionTop + 4 * lineHeight[0] >
+           nav::distanceTop(screenHeight, lineHeight[0]));
+    assert(nav::candidateIndex(candidates(4, 4, 3, 3), available) == 2);
+    assert(nav::candidateIndex(candidates(6, 5, 4, 4), available) == 4);
+    assert(nav::candidateIndex(candidates(7, 6, 6, 5), available) == 6);
+    // A line outside the round panel: the same font wrapped narrower when
+    // that still ends above the distance, else the next font.
+    assert(nav::candidateIndex(candidates(1, 1, 1, 1, false), available) == 1);
+    assert(nav::candidateIndex(candidates(2, 2, 2, 2, false), available) == 1);
+    assert(nav::candidateIndex(candidates(3, 3, 3, 3, false), available) == 3);
+    assert(nav::candidateIndex(candidates(4, 4, 4, 4, false), available) ==
+           (screenHeight == 502 ? 5 : 7));
+    // Nothing fits: the last one, cut to whole lines.
+    assert(nav::candidateIndex(candidates(12, 10, 9, 8), available) == 7);
+    assert(nav::candidateIndex(candidates(12, 10, 9, 8, false), available) ==
+           7);
+    assert(nav::clippedHeight(available, lineHeight[3]) == 6 * lineHeight[3]);
+    assert(nav::clippedHeight(available, lineHeight[3]) <= available);
+    assert(nav::clippedHeight(20, lineHeight[3]) == 20);
+    assert(nav::clippedHeight(-5, lineHeight[3]) == 0);
+    assert(nav::clippedHeight(available, 0) == available);
+
+    // Every text that fits some font ends above the distance with the gap.
+    for (int32_t lines = 1; lines <= 6; ++lines) {
+      for (const bool inside : {true, false}) {
+        const auto wrapped = candidates(lines, lines, lines, lines, inside);
+        const std::size_t index = nav::candidateIndex(wrapped, available);
+        if (wrapped[index].height > available) {
+          assert(index == wrapped.size() - 1);
+          continue;
+        }
+        assert(wrapped[index].insideScreen);
+        assert(nav::kInstructionTop + wrapped[index].height +
+                   nav::kGapAboveDistance <=
+               nav::distanceTop(screenHeight, lineHeight[0]));
+      }
+    }
+    assert(available / lineHeight[0] == 3);
+    assert(available / lineHeight[1] == 4);
+    assert(available / lineHeight[2] == (screenHeight == 502 ? 5 : 4));
+    assert(available / lineHeight[3] == 6);
+
+    // The round 466 px panel: how wide it is at a row, and the widest line
+    // it shows at the instruction's first line in each font.
+    static_assert(nav::chordWidth(466, 233) == 466);
+    static_assert(nav::chordWidth(466, 0) == 0);
+    static_assert(nav::chordWidth(466, 466) == 0);
+    static_assert(nav::chordWidth(466, -3) == 0);
+    static_assert(nav::chordWidth(466, 88) == 364);
+    static_assert(nav::chordWidth(466, 88) == nav::chordWidth(466, 466 - 88));
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 50) == 362);
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 39) == 357);
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 35) == 354);
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 27) == 351);
+    static_assert(nav::roundLineWidth(466, 0, 0) == 0);
+    // Each line down to the distance has at least the first line's width, so
+    // a text wrapped at that width is inside the panel.
+    for (const int32_t height : lineHeight) {
+      const int32_t first =
+          nav::roundLineWidth(466, nav::kInstructionTop, height);
+      for (int32_t top = nav::kInstructionTop;
+           top + height <= nav::distanceTop(466, lineHeight[0]);
+           top += height) {
+        assert(nav::roundLineWidth(466, top, height) >= first);
+      }
+    }
+    // "Make a U-turn." is 360 px in the largest font and stays one line;
+    // "Turn sharp right" is 395 px and lost its end letters' corners.
+    static_assert(360 <= nav::roundLineWidth(466, nav::kInstructionTop, 50));
+    static_assert(395 > nav::roundLineWidth(466, nav::kInstructionTop, 50));
   }
   return 0;
 }

@@ -60,7 +60,7 @@ void gpxListEvent(lv_event_t *event) {
 
               lv_label_set_text_fmt(latNav, "%s", latFormatString(loadWpt.lat));
               lv_label_set_text_fmt(lonNav, "%s", lonFormatString(loadWpt.lon));
-              lv_label_set_text_fmt(nameNav, "%s", loadWpt.name);
+              setNavigationInstruction(loadWpt.name ? loadWpt.name : "");
 
               mapView.setWaypoint(loadWpt.lat, loadWpt.lon);
               mapView.updateMap();

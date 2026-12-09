@@ -2102,7 +2102,7 @@ void updateNavEvent(lv_event_t *event) {
   char formattedInstruction[160];
   formatNavigationInstruction(navData.instruction, formattedInstruction,
                               sizeof(formattedInstruction));
-  setLabelTextIfChanged(nameNav, formattedInstruction);
+  setNavigationInstruction(formattedInstruction);
   setNavigationDistanceLabel(distNav, navData.distance);
 
   setImageAngleIfChanged(arrowNav, navigationArrowAngle(navData.iconID));

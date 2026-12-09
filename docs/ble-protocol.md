@@ -58,6 +58,16 @@ languages: a Ukrainian "и" or "г" comes out as the Russian letter does. A name
 written in Han characters is spelled as Chinese is read, in Japan too. The
 phone's own screens and spoken directions keep the text as it was.
 
+On the Bicino's Navigation screen the instruction sits above the distance and
+the arrow, which keep their place and size. It is drawn in the largest of four
+font sizes (Montserrat 48, 38, 32 and 24) whose wrapped text ends above the
+distance; on the round 1.75-inch panel every line must also lie inside the
+circle, so a wide first line is wrapped narrower or drawn smaller. Text that
+fits in three lines of the largest size, inside the panel, looks as it always
+did. An instruction too long for the smallest size is cut after its last whole
+line. Map + Navigation
+shows the arrow and the distance only.
+
 If iOS has cached an older GATT table and does not discover `2A6F`, `2A72`,
 `2A73`, or the workout characteristic, the app falls back to framed binary
 writes over authenticated `2A6E`. Current firmware exposes acknowledged and

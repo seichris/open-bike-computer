@@ -7,6 +7,10 @@
  */
 
 #include "navScr.hpp"
+#include "../../board/board.hpp"
+#include "lvgl_private.h"
+#include "navigationInstructionLayout.hpp"
+#include <array>
 #include <cstdio>
 #include <cstring>
 
@@ -45,6 +49,113 @@ void formatNavigationInstruction(const char *instruction, char *buffer,
   snprintf(buffer, bufferSize, "%s", instruction);
 }
 
+// Largest first. Other screens already use all four, so none is new to the
+// image.
+static const std::array<const lv_font_t *, 4> kInstructionFonts = {
+    &lv_font_montserrat_48, &lv_font_montserrat_38, &lv_font_montserrat_32,
+    &lv_font_montserrat_24};
+
+static int32_t instructionWidth() { return TFT_WIDTH - 24; }
+// 0 on a rectangular panel.
+static int32_t roundDiameter() {
+  return board::display::round ? TFT_WIDTH : 0;
+}
+
+// How tall `text` is when wrapped at `width` and whether a round panel shows
+// each of its lines whole. The wrapping and the widths are the label's own.
+static navigation_instruction_layout::Candidate
+measureInstruction(const char *text, const lv_font_t *font, int32_t width,
+                   int32_t letterSpace, int32_t lineSpace) {
+  lv_point_t size{};
+  lv_text_get_size(&size, text, font, letterSpace, lineSpace, width,
+                   LV_TEXT_FLAG_NONE);
+  navigation_instruction_layout::Candidate measured{size.y, true};
+  const int32_t diameter = roundDiameter();
+  if (diameter <= 0) {
+    return measured;
+  }
+
+  const int32_t lineHeight = lv_font_get_line_height(font);
+  int32_t lineTop = navigation_instruction_layout::kInstructionTop;
+  for (const char *cursor = text; *cursor != '\0';) {
+    int32_t lineWidth = 0;
+    const uint32_t length = lv_text_get_next_line(
+        cursor, font, letterSpace, width, &lineWidth, LV_TEXT_FLAG_NONE);
+    if (length == 0) {
+      break;
+    }
+    if (lineWidth > navigation_instruction_layout::roundLineWidth(
+                        diameter, lineTop, lineHeight)) {
+      measured.insideScreen = false;
+      break;
+    }
+    lineTop += lineHeight + lineSpace;
+    cursor += length;
+  }
+  return measured;
+}
+
+void setNavigationInstruction(const char *formatted) {
+  if (!nameNav || !formatted ||
+      strcmp(lv_label_get_text(nameNav), formatted) == 0) {
+    return;
+  }
+
+  const int32_t letterSpace =
+      lv_obj_get_style_text_letter_space(nameNav, LV_PART_MAIN);
+  const int32_t lineSpace =
+      lv_obj_get_style_text_line_space(nameNav, LV_PART_MAIN);
+  // Each font at the label's width, then at the width a round panel shows at
+  // the first line. Lines further down have more room than the first, so a
+  // text wrapped at that width is inside the panel.
+  std::array<navigation_instruction_layout::Candidate,
+             2 * kInstructionFonts.size()>
+      candidates{};
+  std::array<int32_t, 2 * kInstructionFonts.size()> widths{};
+  const int32_t fullWidth = instructionWidth();
+  for (std::size_t index = 0; index < kInstructionFonts.size(); ++index) {
+    const lv_font_t *font = kInstructionFonts[index];
+    const std::size_t full = 2 * index;
+    const std::size_t narrow = full + 1;
+    widths[full] = fullWidth;
+    candidates[full] =
+        measureInstruction(formatted, font, fullWidth, letterSpace, lineSpace);
+    const int32_t roundWidth =
+        roundDiameter() > 0
+            ? navigation_instruction_layout::roundLineWidth(
+                  roundDiameter(),
+                  navigation_instruction_layout::kInstructionTop,
+                  lv_font_get_line_height(font))
+            : fullWidth;
+    if (roundWidth < fullWidth) {
+      widths[narrow] = roundWidth;
+      candidates[narrow] = measureInstruction(formatted, font, roundWidth,
+                                              letterSpace, lineSpace);
+    } else {
+      // A rectangular panel has one width for every line.
+      widths[narrow] = fullWidth;
+      candidates[narrow] = candidates[full];
+    }
+  }
+
+  // The distance label is one line of the largest font.
+  const int32_t available = navigation_instruction_layout::availableHeight(
+      TFT_HEIGHT, lv_font_get_line_height(kInstructionFonts[0]));
+  const std::size_t chosen =
+      navigation_instruction_layout::candidateIndex(candidates, available);
+  const lv_font_t *font = kInstructionFonts[chosen / 2];
+  if (lv_obj_get_style_text_font(nameNav, LV_PART_MAIN) != font) {
+    lv_obj_set_style_text_font(nameNav, font, 0);
+  }
+  lv_obj_set_width(nameNav, widths[chosen]);
+  lv_obj_set_height(
+      nameNav, candidates[chosen].height <= available
+                   ? LV_SIZE_CONTENT
+                   : navigation_instruction_layout::clippedHeight(
+                         available, lv_font_get_line_height(font) + lineSpace));
+  lv_label_set_text(nameNav, formatted);
+}
+
 /**
  * @brief Navigation screen
  *
@@ -55,13 +166,14 @@ void navigationScr(_lv_obj_t *screen) {
   lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
   nameNav = lv_label_create(screen);
-  lv_obj_set_style_text_font(nameNav, &lv_font_montserrat_48, 0);
+  lv_obj_set_style_text_font(nameNav, kInstructionFonts[0], 0);
   lv_obj_set_style_text_color(nameNav, lv_color_white(), 0);
   lv_obj_set_style_text_align(nameNav, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_long_mode(nameNav, LV_LABEL_LONG_WRAP);
-  lv_obj_set_width(nameNav, TFT_WIDTH - 24);
+  lv_obj_set_width(nameNav, instructionWidth());
   lv_label_set_text_static(nameNav, "");
-  lv_obj_align(nameNav, LV_ALIGN_TOP_MID, 0, 72);
+  lv_obj_align(nameNav, LV_ALIGN_TOP_MID, 0,
+               navigation_instruction_layout::kInstructionTop);
 
   latNav = lv_label_create(screen);
   lv_obj_set_style_text_font(latNav, fontOptions, 0);
@@ -79,7 +191,8 @@ void navigationScr(_lv_obj_t *screen) {
   lv_obj_set_style_text_align(distNav, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_text_static(distNav, "--");
   lv_obj_set_width(distNav, TFT_WIDTH);
-  lv_obj_align(distNav, LV_ALIGN_CENTER, 0, 38);
+  lv_obj_align(distNav, LV_ALIGN_CENTER, 0,
+               navigation_instruction_layout::kDistanceCenterOffset);
 
   arrowNav = lv_img_create(screen);
   lv_img_set_zoom(arrowNav, iconScale * 2);
