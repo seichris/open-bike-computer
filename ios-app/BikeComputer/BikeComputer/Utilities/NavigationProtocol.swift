@@ -230,8 +230,13 @@ enum DeviceDestinationCatalogBuilder {
         )] = []
         var seenIdentities = Set<String>()
 
-        for destination in favorites where selected.count < favoriteLimit {
-            let label = utf8Prefix(destination.name, maxBytes: labelMaxBytes)
+        for (index, destination) in favorites.enumerated() where selected.count < favoriteLimit {
+            var label = utf8Prefix(destination.name, maxBytes: labelMaxBytes)
+            if label.isEmpty, hasVisibleText(destination.name) {
+                // A name the fonts cannot spell, such as an emoji alone, keeps its place
+                // on the Bicino under its position among the phone's favorites.
+                label = "Favorite \(index + 1)"
+            }
             let identity = destinationIdentity(destination)
             guard !label.isEmpty,
                   seenIdentities.insert(identity).inserted else { continue }
@@ -279,11 +284,18 @@ enum DeviceDestinationCatalogBuilder {
                 CharacterSet.controlCharacters.contains(scalar) ? " " : scalar
             )
         }
-        var result = sanitized.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = DeviceText.drawable(sanitized)
         while result.utf8.count > maxBytes && !result.isEmpty {
             result.removeLast()
         }
-        return result
+        return result.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func hasVisibleText(_ value: String) -> Bool {
+        value.unicodeScalars.contains { scalar in
+            !CharacterSet.controlCharacters.contains(scalar)
+                && !CharacterSet.whitespacesAndNewlines.contains(scalar)
+        }
     }
 
     private static func destinationIdentity(_ destination: SavedDestination) -> String {
@@ -1031,6 +1043,30 @@ enum DeviceGPSHeadingWirePolicy {
     }
 }
 
+/// Text the Bicino can draw. Its fonts hold ASCII, the degree sign and the
+/// bullet, so every other character is spelled in ASCII first ("Straße" as
+/// "Strasse", "Тверская улица" as "Tverskaa ulica") and left out when it has
+/// no spelling. The phone's own screens keep the text as it is.
+nonisolated enum DeviceText {
+    private static let spelling = StringTransform("Any-Latin; Latin-ASCII")
+    private static let degreeSign: Unicode.Scalar = "\u{B0}"
+    private static let bullet: Unicode.Scalar = "\u{2022}"
+
+    static func drawable(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.utf8.allSatisfy({ $0 < 0x80 }) else { return trimmed }
+        let spelled = trimmed.applyingTransform(spelling, reverse: false) ?? trimmed
+        var drawn = String.UnicodeScalarView()
+        for scalar in spelled.unicodeScalars
+        where scalar.isASCII || scalar == degreeSign || scalar == bullet {
+            drawn.append(scalar)
+        }
+        // A character that was left out, or spelled with a space of its own,
+        // must not leave two spaces behind.
+        return String(drawn).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+    }
+}
+
 enum NavigationPacketBuilder {
     static let protocolMaxBytes = 96
     static let instructionMaxBytes = 63
@@ -1049,7 +1085,9 @@ enum NavigationPacketBuilder {
         let maxInstructionBytes = min(instructionMaxBytes, maxLength - prefixData.count)
         guard maxInstructionBytes > 0 else { return nil }
 
-        var instruction = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Spelled for the Bicino's fonts before the cut, so the 63 bytes hold
+        // as much of the instruction as they can.
+        var instruction = DeviceText.drawable(String(parts[2]))
         if instruction.isEmpty {
             instruction = "Continue"
         }
@@ -1057,6 +1095,7 @@ enum NavigationPacketBuilder {
             guard !instruction.isEmpty else { return nil }
             instruction.removeLast()
         }
+        instruction = instruction.trimmingCharacters(in: .whitespaces)
         if instruction.isEmpty {
             instruction = "Continue"
         }
