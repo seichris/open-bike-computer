@@ -49,7 +49,9 @@ the simulator map LAN (#797). #789 removed a widget no entry described.
 
 **BLE-1 Link session lifecycle** — `ble_navigation.cpp:212` `activeConnHandle`,
 `:152` `bleSessionAuthenticated`, `:652` `unauthenticatedWindowStartMs`, `:213`
-`unauthTimeoutDisconnectRequested`, `:730` `ownershipDisconnectPending`,
+`unauthTimeoutDisconnectRequested`, `:730` `ownershipDisconnectPending`
+(with its request time and hold, `ownership_disconnect_policy.hpp`: a
+deregistration keeps the link up to 500 ms for its receipt),
 `:221-223` connection start / local disconnect cause / pending ownership cause,
 plus ~14 `bleSessionSupports*` capability atomics (`:153-166`).
 States: NoLink → Accepted/Unauthenticated (window running) → Authenticated(+caps)

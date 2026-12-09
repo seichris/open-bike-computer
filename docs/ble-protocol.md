@@ -492,6 +492,28 @@ supported notification value limit. A disconnected Settings entry also offers
 an explicit local Forget action for devices that were reset, transferred more
 than once, lost, or destroyed.
 
+The device does not end the link in the step that answers `UNPAIR`. A
+disconnect requested behind a queued notification can overtake it in the
+controller, and the receipt is then lost with the link. The secure session ends
+with the `UNPAIRED2` answer (owner commands are refused and the transfer
+session is revoked at once), but the firmware leaves the link itself up for up
+to 500 ms so that the receipt crosses it; the unauthenticated-client deadline
+does not apply to a link held this way. iOS ends the link when the receipt
+verifies. The firmware restarts 500 ms after the deregistration in either case
+and advertises unregistered afterwards. Every other ownership invalidation
+still ends the link at once, and so does a deregistration during a firmware
+maintenance boot, which does not restart for it.
+
+A link that ends while iOS waits for the receipt is therefore not a failed
+deregistration. iOS keeps the credential, reconnects to the device and settles
+the outcome from what it answers:
+
+| Answer after the reconnect | Outcome on iOS |
+| --- | --- |
+| `INFO` carries a receipt that verifies under the stored credential | Deregistration completes: credential deleted, saved device removed |
+| Owner authentication succeeds | The device is still registered; iOS says so and the user can deregister again |
+| No answer within 30 seconds | The change is reported as unconfirmed; the saved device and credential stay |
+
 At boot, firmware distinguishes an interrupted `UNPAIR` from an older handoff
 receipt by verifying the tombstone with the currently committed owner key. If
 it matches, firmware completes owner-record cleanup before advertising. If the
@@ -2622,8 +2644,10 @@ Status responses should include:
   disconnect (the unauthenticated deadline, an ownership revocation and a
   maintenance teardown are not link losses); a later disconnect inside an
   open window neither extends nor restarts it. Physical owner recovery and
-  deregistration revoke the session immediately as before. Firmware
-  maintenance and debug sessions keep their immediate revocation.
+  deregistration revoke the session immediately as before; a deregistration
+  revokes it with the `UNPAIRED2` answer, before the link it keeps for the
+  receipt ends. Firmware maintenance and debug sessions keep their immediate
+  revocation.
 - `tls`: active `identityVersion` and exact lowercase DER leaf-certificate
   `certificateSha256` used by iOS for pinning.
 - `pendingTls`: optional staged identity version/fingerprint during two-phase

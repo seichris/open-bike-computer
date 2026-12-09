@@ -30,6 +30,7 @@ extern Power power;
 #include "ride_command_admission.hpp"
 #include "device_ownership.hpp"
 #include "ownership_button_policy.hpp"
+#include "ownership_disconnect_policy.hpp"
 #include "ownership_ui_dispatch_policy.hpp"
 #include "device_screen_protocol.hpp"
 #include "gps_input_freshness.hpp"
@@ -779,8 +780,36 @@ static StaticSemaphore_t diagnosticsSessionMutexStorage;
 static SemaphoreHandle_t diagnosticsSessionMutex = nullptr;
 static bool ownershipAdvertisingDirty = false;
 static bool ownershipDisconnectPending = false;
+// When the pending disconnect was requested and how long the link is kept
+// first (`ownership_disconnect_policy`). Written on the NimBLE host task
+// before the flag above is set, read by the owner task in process().
+static std::atomic<uint32_t> ownershipDisconnectRequestedMs{0};
+static std::atomic<uint32_t> ownershipDisconnectHoldMs{0};
 static bool ownershipRestartRequested = false;
 static uint32_t ownershipRestartRequestedMs = 0;
+
+// Ask process() to end the active link because its secure session is gone.
+// The cause is recorded now: when the phone ends a held link first, the
+// disconnect record still names why the firmware wanted it ended.
+static void requestOwnershipDisconnect(
+    ble_disconnect_diagnostics::LocalCause cause, uint32_t holdMs) {
+  if (!ownership_disconnect_policy::acceptsRequest(ownershipDisconnectPending))
+    return;
+  pendingOwnershipDisconnectCause.store(static_cast<uint8_t>(cause),
+                                        std::memory_order_release);
+  noteLocalDisconnectCause(cause);
+  ownershipDisconnectRequestedMs.store(millis(), std::memory_order_release);
+  ownershipDisconnectHoldMs.store(holdMs, std::memory_order_release);
+  ownershipDisconnectPending = true;
+}
+
+static bool ownershipDisconnectDue(uint32_t nowMs) {
+  return ownershipDisconnectPending &&
+         ownership_disconnect_policy::due(
+             nowMs,
+             ownershipDisconnectRequestedMs.load(std::memory_order_acquire),
+             ownershipDisconnectHoldMs.load(std::memory_order_acquire));
+}
 static portMUX_TYPE ownershipUiMux = portMUX_INITIALIZER_UNLOCKED;
 static bool ownershipUiUpdatePending = false;
 static bool ownershipUiClaimed = false;
@@ -2171,11 +2200,10 @@ static bool decodeSessionPayload(
     bleDebugStats.updateWith([](BLEDebugStats &stats) {
       stats.authenticated = false;
     });
-    pendingOwnershipDisconnectCause.store(
-        static_cast<uint8_t>(
-            ble_disconnect_diagnostics::LocalCause::OwnershipLost),
-        std::memory_order_release);
-    ownershipDisconnectPending = true;
+    requestOwnershipDisconnect(
+        ble_disconnect_diagnostics::LocalCause::OwnershipLost,
+        ownership_disconnect_policy::holdMs(false,
+                                            firmware_maintenance::active()));
     Serial.println("BLE: Ownership session was lost; disconnect requested");
   }
   if (!accepted) {
@@ -3294,6 +3322,15 @@ static void handleAuthPayload(const std::string &frame) {
       return;
     }
     if (bleSessionAuthenticated && !ownershipSessionAuthenticated) {
+      // A deregistration leaves the link up for its receipt; see
+      // ownership_disconnect_policy. The request comes before the session is
+      // marked unauthenticated, so process() never sees this link without
+      // it and its unauthenticated-client deadline stays out of the way.
+      requestOwnershipDisconnect(
+          ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated,
+          ownership_disconnect_policy::holdMs(
+              ownershipResult.event == device_ownership::Event::Unpaired,
+              firmware_maintenance::active()));
       bleSessionAuthenticated = false;
       clearAuthenticatedBleGpsRideObservation();
     social_riders::reset();
@@ -3313,11 +3350,6 @@ static void handleAuthPayload(const std::string &frame) {
       bleDebugStats.updateWith([](BLEDebugStats &stats) {
         stats.authenticated = false;
       });
-      pendingOwnershipDisconnectCause.store(
-          static_cast<uint8_t>(
-              ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated),
-          std::memory_order_release);
-      ownershipDisconnectPending = true;
       Serial.println("BLE: Ownership command invalidated session; disconnect requested");
     }
     if (ownership_ui_dispatch_policy::dispatchMatchedCommand(
@@ -3381,6 +3413,16 @@ static void handleAuthPayload(const std::string &frame) {
                 bleDebugStats.updateWith([](BLEDebugStats &stats) {
                   stats.authenticated = false;
                 });
+                // The link stays up for the receipt, so the transfer
+                // authorization ends here instead of at the disconnect.
+                // A maintenance boot disconnects at once and keeps its own
+                // suspend path there.
+                if (!firmware_maintenance::active()) {
+                  deviceTransferHttp.clearAuthenticatedBleSession();
+                  queueTransferControl(
+                      ble_transfer::Action::DisableOnBleDisconnect,
+                      ble_transfer::NotifyNone);
+                }
                 ownershipAdvertisingDirty = true;
                 ownershipRestartRequested = true;
                 ownershipRestartRequestedMs = millis();
@@ -8769,7 +8811,7 @@ void BLENavigationServer::process() {
     processPendingTransferControl();
     pumpPendingDeviceTransferStatusChunks();
     scheduleDeferredNotificationEvent();
-    if (connected && ownershipDisconnectPending) {
+    if (connected && ownershipDisconnectDue(millis())) {
       ownershipDisconnectPending = false;
       unauthTimeoutDisconnectRequested = true;
       noteLocalDisconnectCause(ble_disconnect_diagnostics::localCauseFromValue(
@@ -8783,6 +8825,8 @@ void BLENavigationServer::process() {
         unauthenticatedWindowStartMs.load(std::memory_order_acquire);
     if (deadlineStateRead && connected && !bleSessionAuthenticated &&
         !unauthTimeoutDisconnectRequested &&
+        ownership_disconnect_policy::unauthenticatedDeadlineApplies(
+            ownershipDisconnectPending) &&
         ble_connection_policy::unauthenticatedDeadlinePassed(
             millis(), windowStartMs, deadlinePairingActive)) {
       unauthTimeoutDisconnectRequested = true;
@@ -8807,7 +8851,8 @@ void BLENavigationServer::process() {
   processPendingMapInputs();
   processPendingScreenConfiguration();
   if (ownershipRestartRequested &&
-      static_cast<uint32_t>(millis() - ownershipRestartRequestedMs) >= 500) {
+      ownership_disconnect_policy::restartDue(millis(),
+                                              ownershipRestartRequestedMs)) {
     Serial.println("BLE: Restarting after ownership removal");
     Serial.flush();
     power.deviceRestart();
@@ -8877,7 +8922,7 @@ void BLENavigationServer::process() {
     deadlineStateRead = true;
     xSemaphoreGive(deviceOwnershipMutex);
   }
-  if (connected && ownershipDisconnectPending) {
+  if (connected && ownershipDisconnectDue(millis())) {
     ownershipDisconnectPending = false;
     unauthTimeoutDisconnectRequested = true;
     noteLocalDisconnectCause(ble_disconnect_diagnostics::localCauseFromValue(
@@ -8900,6 +8945,8 @@ void BLENavigationServer::process() {
       unauthenticatedWindowStartMs.load(std::memory_order_acquire);
   if (deadlineStateRead && connected && !bleSessionAuthenticated &&
       !unauthTimeoutDisconnectRequested &&
+      ownership_disconnect_policy::unauthenticatedDeadlineApplies(
+          ownershipDisconnectPending) &&
       ble_connection_policy::unauthenticatedDeadlinePassed(
           millis(), windowStartMs, deadlinePairingActive)) {
     Serial.println("BLE: Disconnecting unauthenticated client after timeout");

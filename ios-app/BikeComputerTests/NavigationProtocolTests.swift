@@ -871,7 +871,9 @@ struct NavigationProtocolTests {
         }
 #if BLUETOOTH_RESTORATION_ADAPTER_TESTING
         if CommandLine.arguments.contains("--bluetooth-restoration-adapter-only") {
+            removeDeregistrationFixtureDevices()
             testBluetoothRestorationAdapter()
+            testDeregistrationOutcomeAfterLinkLoss()
             print("Bluetooth restoration adapter regressions passed (host API double; no radio)")
             return
         }

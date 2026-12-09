@@ -833,6 +833,66 @@ enum BLEDeviceOperationPolicy {
     }
 }
 
+/// What a link that ends means for a rename or deregistration that has not
+/// been answered yet.
+enum BLEDeviceOperationLinkLossPolicy {
+    enum Outcome: Equatable {
+        case none
+        /// The answer is lost and the next connection reconciles the name.
+        case reportUnconfirmed
+        /// A lost link does not mean a failed deregistration: the answer may
+        /// not have crossed the link, and a Bicino repeats its receipt in
+        /// every later `INFO` answer. Reconnect and read the outcome there.
+        case confirmDeregistration(deviceID: String)
+    }
+
+    static func outcome(
+        pendingRenameDeviceID: String?,
+        pendingDeregistrationDeviceID: String?
+    ) -> Outcome {
+        if let deviceID = pendingDeregistrationDeviceID {
+            return .confirmDeregistration(deviceID: deviceID)
+        }
+        return pendingRenameDeviceID == nil ? .none : .reportUnconfirmed
+    }
+}
+
+/// How a deregistration whose answer was lost is settled once the Bicino is
+/// reached again, or is not reached in time.
+enum BLEDeregistrationConfirmationPolicy {
+    enum Resolution: Equatable {
+        /// The Bicino presented its receipt, or was registered again.
+        case deregistered
+        /// The owner credential still authenticates: the command never applied.
+        case stillRegistered
+        /// The Bicino was not reached within `timeout`.
+        case unreachable
+    }
+
+    /// Covers the restart that follows a deregistration, the reconnect and
+    /// the identity exchange, with room for one failed attempt in between.
+    static let timeout: TimeInterval = 30
+    static let statusMessage = "Reconnecting to confirm the deregistration…"
+    static let unconfirmedMessage =
+        "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed."
+    static let stillRegisteredMessage =
+        "Your Bicino is still registered to this iPhone. Deregister it again."
+
+    static func resolution(completedPairing: Bool) -> Resolution {
+        completedPairing ? .deregistered : .stillRegistered
+    }
+
+    /// The error to show, if any. A confirmed deregistration reports its own
+    /// success where the credential is removed.
+    static func errorMessage(for resolution: Resolution) -> String? {
+        switch resolution {
+        case .deregistered: return nil
+        case .stillRegistered: return stillRegisteredMessage
+        case .unreachable: return unconfirmedMessage
+        }
+    }
+}
+
 enum BikeComputerRemovalAction: Equatable {
     case deregister
     case forget
