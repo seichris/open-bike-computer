@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import tarfile
 import tempfile
+import unicodedata
 import unittest
 import urllib.parse
 import zipfile
@@ -2721,11 +2722,12 @@ class ElevationManifestTests(unittest.TestCase):
 
 
 class TaggingRuleTests(unittest.TestCase):
-    # The image's four rules in the order graph.lua has them: a way's private mark, its no-through mark and its
-    # bridge, then a node's private mark.
+    # The image's five rules in the order graph.lua has them: a way's private mark, its no-through mark, its
+    # names and its bridge, then a node's private mark.
     LUA = (b"bridge = {\n[\"yes\"] = \"true\",\n[\"no\"] = \"false\"\n}\nfunction ways_proc (kv, nokeys)\n"
            + graph_lua.PRIVATE_WAY_RULE + b"  kv[\"private_hgv\"] = any_in(private, kv[\"hgv\"]) or kv[\"private\"]\n"
-           + graph_lua.NO_THROUGH_RULE + graph_lua.BRIDGE_RULE
+           + graph_lua.NO_THROUGH_RULE + graph_lua.NAME_RULE + b"  kv[\"alt_name\"] = kv[\"alt_name\"]\n"
+           + graph_lua.BRIDGE_RULE
            + b"  return 0, kv\nend\nfunction nodes_proc (kv, nokeys)\n"
            + graph_lua.PRIVATE_NODE_RULE + b"  return 0, kv\nend\n")
 
@@ -2733,13 +2735,15 @@ class TaggingRuleTests(unittest.TestCase):
         binary = b"\x7fELF\0other strings\0" + self.LUA + b"\0more\0"
         pinned = hashlib.sha256(self.LUA).hexdigest()
         self.assertEqual(graph_lua.embedded_lua(binary), self.LUA)
-        # Every build: all three marks follow the bicycle's tags. The bridge rule stays the image's.
+        # Every build: all three marks follow the bicycle's tags, and a street's name takes its English name
+        # along. The bridge rule stays the image's.
         plain = graph_lua.changed_lua(binary, False, pinned)
         self.assertEqual(plain, self.LUA.replace(graph_lua.PRIVATE_WAY_RULE, graph_lua.BICYCLE_PRIVATE_RULE)
                          .replace(graph_lua.NO_THROUGH_RULE, graph_lua.BICYCLE_NO_THROUGH_RULE)
+                         .replace(graph_lua.NAME_RULE, graph_lua.ENGLISH_NAME_RULE)
                          .replace(graph_lua.PRIVATE_NODE_RULE, graph_lua.BICYCLE_PRIVATE_RULE))
         self.assertEqual((plain.count(graph_lua.BICYCLE_PRIVATE_RULE), plain.count(graph_lua.BICYCLE_NO_THROUGH_RULE),
-                          plain.count(graph_lua.BRIDGE_RULE)), (2, 1, 1))
+                          plain.count(graph_lua.ENGLISH_NAME_RULE), plain.count(graph_lua.BRIDGE_RULE)), (2, 1, 1, 1))
         self.assertNotIn(b"motor_vehicle", plain)
         self.assertNotIn(b"motorcar", plain)
         # No mark reads `access` on its own any more.
@@ -2748,8 +2752,9 @@ class TaggingRuleTests(unittest.TestCase):
         bridges = graph_lua.changed_lua(binary, True, pinned)
         self.assertEqual(bridges, plain.replace(graph_lua.BRIDGE_RULE, graph_lua.ALL_BRIDGES_RULE))
         self.assertEqual(bridges.count(graph_lua.ALL_BRIDGES_RULE), 1)
-        self.assertEqual(graph_lua.rules(), [graph_lua.BICYCLE_PRIVATE])
-        self.assertEqual(graph_lua.rules(True), [graph_lua.BICYCLE_PRIVATE, graph_lua.ALL_BRIDGES])
+        self.assertEqual(graph_lua.rules(), [graph_lua.BICYCLE_PRIVATE, graph_lua.ENGLISH_NAMES])
+        self.assertEqual(graph_lua.rules(True),
+                         [graph_lua.BICYCLE_PRIVATE, graph_lua.ENGLISH_NAMES, graph_lua.ALL_BRIDGES])
 
     def test_rules_of_another_image_stop_the_build(self):
         binary = b"\0" + self.LUA + b"\0"
@@ -2762,13 +2767,17 @@ class TaggingRuleTests(unittest.TestCase):
         for extra, name in ((graph_lua.BRIDGE_RULE, graph_lua.ALL_BRIDGES),
                             (graph_lua.PRIVATE_WAY_RULE, graph_lua.BICYCLE_PRIVATE),
                             (graph_lua.NO_THROUGH_RULE, graph_lua.BICYCLE_PRIVATE),
-                            (graph_lua.PRIVATE_NODE_RULE, graph_lua.BICYCLE_PRIVATE)):
+                            (graph_lua.PRIVATE_NODE_RULE, graph_lua.BICYCLE_PRIVATE),
+                            (graph_lua.NAME_RULE, graph_lua.ENGLISH_NAMES)):
             twice = self.LUA + extra
-            with self.assertRaisesRegex(ValueError, f'"{name}" 2 times, not once'):
+            with self.assertRaisesRegex(ValueError, f'"{re.escape(name)}" 2 times, not once'):
                 graph_lua.changed_lua(b"\0" + twice + b"\0", True, hashlib.sha256(twice).hexdigest())
-        for missing in (graph_lua.PRIVATE_WAY_RULE, graph_lua.NO_THROUGH_RULE, graph_lua.PRIVATE_NODE_RULE):
+        for missing, name in ((graph_lua.PRIVATE_WAY_RULE, graph_lua.BICYCLE_PRIVATE),
+                              (graph_lua.NO_THROUGH_RULE, graph_lua.BICYCLE_PRIVATE),
+                              (graph_lua.PRIVATE_NODE_RULE, graph_lua.BICYCLE_PRIVATE),
+                              (graph_lua.NAME_RULE, graph_lua.ENGLISH_NAMES)):
             without = self.LUA.replace(missing, b"")
-            with self.assertRaisesRegex(ValueError, f'"{graph_lua.BICYCLE_PRIVATE}" 0 times, not once'):
+            with self.assertRaisesRegex(ValueError, f'"{re.escape(name)}" 0 times, not once'):
                 graph_lua.changed_lua(b"\0" + without + b"\0", False, hashlib.sha256(without).hexdigest())
         # The bridge rule is only read against the image's when it is changed.
         twice = self.LUA + graph_lua.BRIDGE_RULE
@@ -2795,6 +2804,28 @@ class TaggingRuleTests(unittest.TestCase):
         self.assertEqual(graph_lua.PRIVATE_NODE_RULE.decode().split(), (
             'kv["private"] = any_in(private, kv["access"]) or any_in(private, kv["motor_vehicle"]) or '
             '"false"').split())
+        # The name rule keeps the image's two lines and adds to `name` after them: a name with a letter of
+        # another script and no Latin word takes name:en, or else int_name, as a second value. The added
+        # name must hold a Latin word and no letter of another script.
+        self.assertEqual(graph_lua.NAME_RULE, b'  kv["name"] = kv["name"]\n  kv["name:en"] = kv["name:en"]\n')
+        self.assertTrue(graph_lua.ENGLISH_NAME_RULE.startswith(graph_lua.NAME_RULE))
+        self.assertEqual(graph_lua.ENGLISH_NAME_RULE[len(graph_lua.NAME_RULE):].decode().split(), r"""
+            do
+              local name = kv["name"]
+              if name and not name:find("[A-Za-z][A-Za-z]") and
+                 (name:find("[\206-\224\227-\237]") or name:find("\225[\128-\179\188-\191]")) then
+                for _, key in ipairs({"name:en", "int_name"}) do
+                  local latin = kv[key]
+                  if latin and latin:find("[A-Za-z][A-Za-z]") and
+                     not latin:find("[\206-\224\227-\237]") and not latin:find("\225[\128-\179\188-\191]") then
+                    kv["name"] = name .. ";" .. latin
+                    break
+                  end
+                end
+              end
+            end""".split())
+        # The rule is plain ASCII: the bytes of other scripts are written as Lua's decimal escapes.
+        self.assertTrue(graph_lua.ENGLISH_NAME_RULE.isascii())
 
     def test_the_tool_writes_a_new_file_and_takes_the_bridge_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2808,7 +2839,7 @@ class TaggingRuleTests(unittest.TestCase):
                             contextlib.redirect_stdout(io.StringIO()) as printed:
                         graph_lua.main()
                     self.assertIn(hashlib.sha256((Path(tmp) / name).read_bytes()).hexdigest(), printed.getvalue())
-                    self.assertIn(f"{31 if flags else 25} cases checked", printed.getvalue())
+                    self.assertIn(f"{51 if flags else 45} cases checked", printed.getvalue())
                 self.assertEqual((Path(tmp) / "plain.lua").read_bytes(), graph_lua.changed_lua(binary.read_bytes()))
                 self.assertEqual((Path(tmp) / "bridges.lua").read_bytes(),
                                  graph_lua.changed_lua(binary.read_bytes(), True))
@@ -2824,7 +2855,7 @@ class TaggingRuleTests(unittest.TestCase):
     def test_the_changed_rules_must_answer_the_cases_before_they_are_written(self):
         # The cases run in the build container, on the LuaJIT Valhalla links; here the answers are given.
         with patch.object(graph_lua, "lua_answers", self.as_described):
-            self.assertEqual((graph_lua.check(b"rules"), graph_lua.check(b"rules", True)), (25, 31))
+            self.assertEqual((graph_lua.check(b"rules"), graph_lua.check(b"rules", True)), (45, 51))
         seen = []
 
         def cars_still_count(lua, cases):
@@ -2835,9 +2866,9 @@ class TaggingRuleTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, r"ways_proc \{'highway': 'residential', 'motor_vehicle': 'private', "
                                                    r"'psv': 'designated'\} gives private=true, not false"):
             graph_lua.check(b"rules")
-        self.assertEqual(seen, list(graph_lua.CASES[graph_lua.BICYCLE_PRIVATE]))
+        self.assertEqual(seen, [*graph_lua.CASES[graph_lua.BICYCLE_PRIVATE], *graph_lua.CASES[graph_lua.ENGLISH_NAMES]])
         with patch.object(graph_lua, "lua_answers", lambda lua, cases: ["false"]), \
-                self.assertRaisesRegex(ValueError, "answered 1 of 25 cases"):
+                self.assertRaisesRegex(ValueError, "answered 1 of 45 cases"):
             graph_lua.check(b"rules")
         # The private cases ask both functions for both answers, with and without a tag of motor vehicles.
         private = graph_lua.CASES[graph_lua.BICYCLE_PRIVATE]
@@ -2855,6 +2886,27 @@ class TaggingRuleTests(unittest.TestCase):
         self.assertEqual({(tags.get("bridge"), expected) for _, tags, _, expected in graph_lua.CASES[graph_lua.ALL_BRIDGES]},
                          {(None, "false"), ("yes", "true"), ("movable", "true"), ("viaduct", "true"), ("no", "false"),
                           ("0", "false")})
+        # The name cases read a way's name. A name gains a second value only from name:en or int_name, and
+        # only when it has no Latin word; every script the rule tells by its bytes has a case that gains one,
+        # and Latin letters with marks have cases that do not.
+        names = graph_lua.CASES[graph_lua.ENGLISH_NAMES]
+        self.assertEqual({(function, field) for function, _, field, _ in names}, {("ways_proc", "name")})
+        gained = [(tags, expected) for _, tags, _, expected in names if expected != tags.get("name", "nil")]
+        for tags, expected in gained:
+            name, added = expected.split(";")
+            self.assertEqual(name, tags["name"])
+            self.assertIn(added, (tags.get("name:en"), tags.get("int_name")))
+            self.assertIsNone(re.search("[A-Za-z]{2}", name))
+            self.assertTrue(added.isascii())
+        self.assertEqual({unicodedata.name(next(c for c in tags["name"] if not c.isascii())).split()[0]
+                          for tags, _ in gained},
+                         {"ARABIC", "GREEK", "CYRILLIC", "CJK", "THAI", "HANGUL", "HIRAGANA", "GEORGIAN"})
+        kept = [tags["name"] for _, tags, _, expected in names if expected == tags.get("name")]
+        self.assertTrue({"Václavské náměstí", "Đường Nguyễn Huệ", "海輝道 Hoi Fai Road", "Rue 12 زنقة"} <= set(kept))
+        self.assertTrue(any("int_name" in tags and "name:en" in tags and expected.endswith(tags["name:en"])
+                            for tags, expected in gained))
+        self.assertTrue(any("int_name" in tags and "name:en" in tags and expected.endswith(tags["int_name"])
+                            for tags, expected in gained))
         # Rules that fail a case are not written.
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "valhalla_build_tiles"
@@ -2896,8 +2948,9 @@ class TaggingRuleTests(unittest.TestCase):
             identity = graph_lua_identity(work)
             self.assertEqual((identity["baseSha256"], identity["sha256"], identity["bytes"]),
                              (graph_lua.GRAPH_LUA_SHA256, hashlib.sha256(b"rules").hexdigest(), 5))
-            self.assertEqual(identity["rules"], [graph_lua.BICYCLE_PRIVATE])
-            self.assertEqual(graph_lua_identity(work, True)["rules"], [graph_lua.BICYCLE_PRIVATE, graph_lua.ALL_BRIDGES])
+            self.assertEqual(identity["rules"], [graph_lua.BICYCLE_PRIVATE, graph_lua.ENGLISH_NAMES])
+            self.assertEqual(graph_lua_identity(work, True)["rules"],
+                             [graph_lua.BICYCLE_PRIVATE, graph_lua.ENGLISH_NAMES, graph_lua.ALL_BRIDGES])
             # A build whose log does not show Valhalla reading the changed rules is not passed off as one,
             # with the bridge flag or without it.
             for all_bridges in (False, True):

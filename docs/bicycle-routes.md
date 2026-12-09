@@ -597,8 +597,10 @@ What it reaches depends on what the graph stores. Valhalla keeps a street's
 Japan, `ar;en` in Saudi Arabia, `ar` alone in the Emirates), so on the planet
 graph of 2026-12-01 a street in Dubai, Moscow or Seoul has one name, in the
 local script, and this step has nothing to choose from. That is decided when
-the graph is built ([map-platform/routing](../map-platform/routing/README.md)),
-not here. On 334
+the graph is built, not here: from the next refresh the build adds such a
+street's `name:en`, or else its `int_name`, to the names Valhalla keeps (see
+[English street names](../map-platform/routing/refresh-history.md#english-street-names)).
+On 334
 random Everyday legs in 43 cities asked in `en-US` on 2026-12-09, 403 of 6,149
 instructions changed and the ones holding letters outside Latin fell from 2,551
 to 2,159: Riyadh 108 to 9, Hong Kong 68 to 3, Singapore 42 to 0, Tokyo 50 to 8,

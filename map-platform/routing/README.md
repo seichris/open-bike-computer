@@ -371,6 +371,21 @@ now.
      `graph_lua.py` asks them the questions of its `CASES` through the
      image's own LuaJIT and stops on another answer (see
      [Streets closed to private cars](refresh-history.md#streets-closed-to-private-cars)).
+   - **English street names, in every build.** Valhalla keeps the names of a
+     way that are in a language of its country's list, and outside a few
+     countries that list is the local language alone: `ar` in the Emirates,
+     where Japan has `ja;en`. A street's `name:en` is then read and dropped,
+     and the street has one name, in a script many riders cannot read and
+     the Bicino cannot draw. The changed rule adds `name:en`, or else
+     `int_name`, to `name` as a second value when `name` holds letters of
+     another script and no Latin word, and the added name holds a Latin word
+     and no letter of another script. Valhalla keeps every value of `name`,
+     so it stores and prints both ("Al Safa Street/شارع الصفا"), and the route
+     service keeps the one the rider reads
+     ([Street names in the rider's script](../../docs/bicycle-routes.md#street-names-in-the-riders-script)).
+     A name in Latin script, or in two scripts already, is not changed, and
+     neither are the names of junctions and on signs (see
+     [English street names](refresh-history.md#english-street-names)).
    - **Every bridge, with `--all-bridges`.** Valhalla grades a bridge from
      the heights at its two ends, but its rules call a way a bridge only
      when `bridge` is `yes` or `1`. A `movable`, `viaduct` or `boardwalk`
