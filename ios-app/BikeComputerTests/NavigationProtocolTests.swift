@@ -6730,6 +6730,16 @@ struct NavigationProtocolTests {
                     "AB", "destination labels remove embedded nulls")
         assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("A\nB", maxBytes: 64),
                     "A B", "destination labels normalize embedded controls")
+        // The Bicino draws ASCII, so a label is spelled in it before it is cut to 64 bytes.
+        assert(build.payload.items[0].label.utf8.allSatisfy { $0 < 0x80 } &&
+               build.payload.items[0].label.utf8.count > 32,
+               "a destination label in another script reaches the Bicino spelled in ASCII")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Büro • Zürich", maxBytes: 64),
+                    "Buro • Zurich", "destination labels keep the bullet the fonts hold")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Café\nØst", maxBytes: 64),
+                    "Cafe Ost", "destination labels are spelled after controls become spaces")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Ærø", maxBytes: 3),
+                    "AEr", "destination labels are cut after they are spelled")
         let controlOnlyBuild = DeviceDestinationCatalogBuilder.build(
             favorites: [
                 SavedDestination(name: "\u{1}\u{2}"),
