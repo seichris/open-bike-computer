@@ -1386,8 +1386,9 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   and before it advertises, Music firmware fingerprints the registered table
   (every service's handle range and the order, properties and descriptors of
   its characteristics) and compares it with the value stored in NVS
-  (`gattTable/print`). When they differ (another boot mode, a firmware update,
-  the first boot of this firmware) it deletes the stored subscriptions other
+  (`gattTable/print`). When they differ (a build with a different table was
+  flashed, the first boot of this firmware, or a maintenance boot, which
+  leaves out three characteristics) it deletes the stored subscriptions other
   than those to Service Changed, because they name handles of the previous
   table, and owes every bonded phone an indication over the whole handle
   range. The stack sends it once that phone's link is encrypted. The phones
@@ -1418,17 +1419,24 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   service, and otherwise waits until the oldest of the two is 31 seconds old
   and reconnects then. It asks iOS for background time for that wait and
   reconnects early if iOS ends the background time first. Each
-  change of boot mode (a firmware update or map install and the return from
-  it) therefore costs a bonded phone one extra reconnect. For a bonded phone
-  the stack also restores stored subscriptions when the link is encrypted,
-  before the app writes them again.
-- Not yet checked on a board: that iOS subscribes to Service Changed before
-  the bond is made and so has a stored record, that it writes subscriptions
-  again after the reconnect, what the app can still write to cached handles
-  in the moment before the indication arrives (the device rejects frames that
-  fail its checks), how a map install or firmware update takes the extra
-  reconnect, and the pairing flow itself. Until then treat a phone paired for
-  Music as experimental; forgetting the Bicino on the iPhone clears its cache.
+  table change therefore costs a bonded phone one extra reconnect. The
+  profiles that have the Music screen use the single-slot developer layout,
+  which cannot take a firmware update, so there the table changes only when
+  a different build is flashed; a firmware update's maintenance boot (and the
+  return from it) would cost one reconnect each way on a dual-slot profile.
+  For a bonded phone the stack also restores stored subscriptions when the
+  link is encrypted, before the app writes them again.
+- Checked on a 1.75-inch board with an iPhone 13 Pro (2026-12-10): the Pair
+  button and the iOS pairing dialog, Music after a restart without a new
+  dialog, and two table changes (an extra characteristic flashed in and out).
+  Each time iOS already had a Service Changed subscription, encrypted the
+  link by itself without the Music screen open, acknowledged the indication,
+  and the app reconnected once and rediscovered the table. Not yet checked:
+  what the app can still write to cached handles in the moment before the
+  indication arrives (the device rejects frames that fail its checks), a
+  table change while a Bicino is being added, and the 2.06-inch board. Until
+  then treat a phone paired for Music as experimental; forgetting the Bicino
+  on the iPhone clears its cache.
 
 Nearby is advertised in `SupportedScreenTypes` only by the
 POI-enabled development firmware; production keeps it hidden pending hardware
