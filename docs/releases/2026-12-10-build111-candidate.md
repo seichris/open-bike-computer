@@ -71,7 +71,7 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 | #989, #1025, #1026, #1033 | Maps | No board observation recorded; risk accepted December 10 | Not run; risk accepted |
 | #1031 | Navigation motion, Battery Saving | Physical replay and reconnect not run; risk accepted December 10 | Plain 1.75 only |
 | #1058 | Unowned name | Passed December 9 | Not run |
-| #1059 | Transfer Wi-Fi name | Update over the new name passed; after publication, signed build 110 updated to signed build 111 over the old name and a map transfer reached the board over the new name (see "Publication") | Not run; risk accepted December 10 |
+| #1059 | Transfer Wi-Fi name | Update over the new name passed; after publication, a local production build of tag `v0.3.6` (build 110) updated to the signed build 111 over the old name and a map transfer reached the board over the new name (see "Publication") | Not run; risk accepted December 10 |
 | #1060 | Deregistration receipt | Not run; risk accepted December 10 | Not run; risk accepted December 10 |
 | #1068, #1069 | Navigation instruction layout | Passed December 10, production image | Not run |
 | #1070, #1071 | Street name, Show Street Name | Covered by the #1072 checks below; boxes not ticked | Not run |
@@ -196,9 +196,15 @@ Store at 15:17 UTC (release step 5).
 Bench 1.75-inch board, with the phone app Bicino Dev built from `main`
 `3cf36e3a`, the same source as Bicino 1.18.
 
-1. Before approval, the board was put on `WAVESHARE_AMOLED_175_PRODUCTION`
-   built from tag `v0.3.6` (`6d0b4efe`, build 110) over USB. The pairing was
-   kept, and the app read build 110 at `6d0b4efe`.
+1. Before approval, the board (My Bicino, USB serial `28:84:85:3A:D7:54`)
+   was put on build 110 over USB. The image is a local build, not the signed
+   release asset: `WAVESHARE_AMOLED_175_PRODUCTION` built from tag `v0.3.6`
+   (`6d0b4efe`) with `tools/build_firmware.py`, provenance
+   `uploadEligible=1`, `firmware.bin` SHA-256 `8489ee3e15b347cee152bad44bf5b6bb290018aa498ee4534f9427975e78c7b9`,
+   written with `--upload-only --device-serial 28:84:85:3A:D7:54`. Every
+   write hash verified. The pairing was kept, and the app read build 110 at
+   `6d0b4efe`. A rider's build 110 is the signed release image of the same
+   source; this check does not prove byte equality with it.
 2. After publication, the app offered "0.3.7 (111)". Install Update downloaded
    the release image, and the phone was asked to join `BikeComputer-Transfer`,
    the name build 110 opens. Join was tapped. iOS reported "Unable to join the
@@ -217,7 +223,8 @@ Bench 1.75-inch board, with the phone app Bicino Dev built from `main`
    maps; the production server answers 401
    `app_attest_wrong_environment`.
 
-Result: the update from build 110 across the rename passed. The rename's own
+Result: the update from build 110 (the local build of tag `v0.3.6`) across
+the rename passed. The rename's own
 risk (riders on build 110 left unable to reach the board) did not occur: the
 phone reached build 110 over the old name and build 111 over the new one. Still
 open: a production-signed map installed on the signed build 111, which needs
