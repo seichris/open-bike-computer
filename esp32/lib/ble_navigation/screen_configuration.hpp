@@ -209,6 +209,7 @@ inline uint32_t mapProfileSignature(const ScreenInstance &instance) {
   append(profile.birdsEyeEnabled ? 1 : 0);
   append(profile.birdsEyePerspective);
   append(profile.buildings3DEnabled ? 1 : 0);
+  append(profile.streetNameShown ? 1 : 0);
   return screen_configuration_protocol::crc32(bytes, size);
 }
 

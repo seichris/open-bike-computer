@@ -89,6 +89,29 @@ def function_body(source: str, signature: str) -> str:
 class MapGuidanceIntegrationTests(unittest.TestCase):
     """Supplemental wiring guards; behavioral contracts live in C++ tests."""
 
+    def test_street_line_fonts_have_the_line_heights_the_layout_test_uses(self):
+        # test_gui_layout checks the street band, its rows and the round
+        # panel's widths with these line heights; the firmware reads them from
+        # the fonts at run time.
+        overlay = (
+            ESP32_ROOT / "lib" / "gui" / "src" / "mapGuidanceOverlay.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "kStreetFonts = {\n    &lv_font_montserrat_32, &lv_font_montserrat_24};",
+            overlay,
+        )
+        layout_test = (
+            ESP32_ROOT / "tools" / "tests" / "test_gui_layout.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn("guide::streetBandHeight(35) == 32", layout_test)
+        self.assertIn("for (const int32_t lineHeight : {35, 27})", layout_test)
+        for size, line_height in ((32, 35), (24, 27)):
+            font = (
+                ESP32_ROOT / "lib" / "gui" / "src" / "fonts"
+                / f"lv_font_montserrat_{size}.c"
+            ).read_text(encoding="utf-8")
+            self.assertIn(f".line_height = {line_height},", font)
+
     def test_panel_handoff_acknowledgement_runs_without_remote_debug(self):
         callback = function_body(MAIN_SOURCE, "void appDisplayFlushCompleted()")
         self.assertLess(callback.index("mapView.noteMapPanelPresented()"),

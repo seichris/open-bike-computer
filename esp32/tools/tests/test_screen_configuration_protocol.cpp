@@ -503,16 +503,61 @@ int main() {
     uint8_t payload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
     Writer writer(payload, sizeof(payload));
     assert(encodeMapProfile(writer, profile, ScreenType::MapNavigation));
-    assert(writer.size() == 19 && payload[18] == rotation);
+    assert(writer.size() == 20 && payload[18] == rotation && payload[19] == 1);
     MapProfile decodedProfile{};
     Reader reader(payload, sizeof(payload));
     assert(decodeMapProfile(reader, sizeof(payload), ScreenType::MapNavigation,
                             decodedProfile));
-    assert(reader.remaining() == 0 && decodedProfile.rotationMode == rotation);
+    assert(reader.remaining() == 0 && decodedProfile.rotationMode == rotation &&
+           decodedProfile.streetNameShown);
     Reader legacyReader(payload, 18);
+    decodedProfile.streetNameShown = false;
     assert(decodeMapProfile(legacyReader, 18, ScreenType::MapNavigation,
                             decodedProfile));
-    assert(legacyReader.remaining() == 0 && decodedProfile.rotationMode == 1);
+    assert(legacyReader.remaining() == 0 && decodedProfile.rotationMode == 1 &&
+           decodedProfile.streetNameShown);
+  }
+  // The street-name flag is the 20th byte. A 19-byte payload from an app
+  // before client version 39 keeps the street shown; anything but 0 or 1 is
+  // malformed, and only Map + Navigation accepts the shorter lengths.
+  static_assert(MAP_NAVIGATION_PAYLOAD_BYTES == 20);
+  {
+    auto profile = defaultMapProfile(ScreenType::MapNavigation);
+    assert(profile.streetNameShown);
+    profile.streetNameShown = false;
+    uint8_t payload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
+    Writer writer(payload, sizeof(payload));
+    assert(encodeMapProfile(writer, profile, ScreenType::MapNavigation));
+    assert(writer.size() == 20 && payload[19] == 0);
+    MapProfile decodedProfile{};
+    Reader reader(payload, sizeof(payload));
+    assert(decodeMapProfile(reader, sizeof(payload), ScreenType::MapNavigation,
+                            decodedProfile));
+    assert(reader.remaining() == 0 && !decodedProfile.streetNameShown);
+    Reader withoutStreetName(payload, 19);
+    assert(decodeMapProfile(withoutStreetName, 19, ScreenType::MapNavigation,
+                            decodedProfile));
+    assert(withoutStreetName.remaining() == 0 && decodedProfile.streetNameShown &&
+           decodedProfile.rotationMode == profile.rotationMode);
+    payload[19] = 2;
+    Reader invalid(payload, sizeof(payload));
+    assert(!decodeMapProfile(invalid, sizeof(payload), ScreenType::MapNavigation,
+                             decodedProfile));
+    for (std::size_t length : {std::size_t{17}, std::size_t{21}}) {
+      uint8_t longer[21]{};
+      std::memcpy(longer, payload, sizeof(payload));
+      Reader wrong(longer, length);
+      assert(!decodeMapProfile(wrong, length, ScreenType::MapNavigation,
+                               decodedProfile));
+    }
+    auto mapProfile = defaultMapProfile(ScreenType::Map);
+    uint8_t mapPayload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
+    Writer mapWriter(mapPayload, sizeof(mapPayload));
+    assert(encodeMapProfile(mapWriter, mapProfile, ScreenType::Map));
+    assert(mapWriter.size() == MAP_PAYLOAD_BYTES);
+    Reader mapAsLonger(mapPayload, 19);
+    assert(!decodeMapProfile(mapAsLonger, 19, ScreenType::Map, decodedProfile));
+
   }
   Document minimal{};
   minimal.defaultInstanceID = 0x01020304;

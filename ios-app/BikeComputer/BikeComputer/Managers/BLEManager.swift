@@ -11850,9 +11850,11 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsClockScreen = advertisesScreenConfiguration &&
             screenConfigurationCapabilities?.supports(.clock) == true
         if advertisesScreenConfiguration,
-           let capabilities = screenConfigurationCapabilities,
+           var capabilities = screenConfigurationCapabilities,
            let peripheral = connectedPeripheral,
            let deviceID = connectedDeviceID {
+            capabilities.supportsMapNavigationStreetName = extendedFeatureFlags &
+                RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature != 0
             let maximumPlaintextWriteBytes = max(
                 0,
                 peripheral.maximumWriteValueLength(for: .withResponse) -

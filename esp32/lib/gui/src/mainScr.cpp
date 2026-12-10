@@ -91,6 +91,8 @@ static lv_obj_t *mapGuidanceOverlay;
 static lv_obj_t *mapGuidanceStreet;
 static lv_obj_t *mapGuidanceArrow;
 static lv_obj_t *mapGuidanceDistance;
+// The visible Map + Navigation screen's "Show Street Name" setting.
+static bool mapGuidanceStreetShown = true;
 static map_tile_transition::State mapTileTransition;
 static uint32_t mapTileTransitionStartedMs = 0;
 static bool mapTileTransitionUsedRenderAhead = false;
@@ -696,6 +698,13 @@ uint32_t currentMapRenderProfileSignature() {
   return mapRenderProfileSignature;
 }
 
+static void applyMapGuidanceStreetShown(bool shown) {
+  mapGuidanceStreetShown = shown;
+  setMapGuidanceStreetShown({mapGuidanceOverlay, mapGuidanceStreet,
+                             mapGuidanceArrow, mapGuidanceDistance},
+                            shown);
+}
+
 static void applyMapInstanceProfile(
     const screen_configuration_protocol::ScreenInstance &instance) {
   if (instance.type != screen_configuration_protocol::ScreenType::Map &&
@@ -736,6 +745,7 @@ static void applyMapInstanceProfile(
         source.birdsEyePerspective;
     mapRenderSettings.mapNavigation3DBuildingsEnabled =
         source.buildings3DEnabled;
+    applyMapGuidanceStreetShown(source.streetNameShown);
   }
   mapRenderInstanceID = instance.id;
   mapRenderInstanceType = static_cast<uint8_t>(instance.type);
@@ -2116,6 +2126,7 @@ static void createMapGuidanceOverlay() {
   mapGuidanceStreet = parts.street;
   mapGuidanceArrow = parts.arrow;
   mapGuidanceDistance = parts.distance;
+  applyMapGuidanceStreetShown(mapGuidanceStreetShown);
   lv_obj_add_event_cb(mapGuidanceOverlay, mapGuidanceOverlayTapEvent,
                       LV_EVENT_CLICKED, NULL);
 

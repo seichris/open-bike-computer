@@ -98,6 +98,8 @@ struct MapProfile {
   uint8_t birdsEyePerspective =
       map_profile_protocol::MAP_NAVIGATION_DEFAULT_BIRDS_EYE_PERSPECTIVE;
   bool buildings3DEnabled = true;
+  // Map + Navigation only: the street line above the turn arrow.
+  bool streetNameShown = true;
 };
 
 struct RideStatsLayout {
@@ -159,7 +161,12 @@ constexpr std::size_t INSTANCE_HEADER_BYTES = 9;
 constexpr std::size_t DOCUMENT_CRC_BYTES = 4;
 constexpr std::size_t EMPTY_PAYLOAD_BYTES = 1;
 constexpr std::size_t MAP_PAYLOAD_BYTES = 16;
-constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES = 19;
+// Map + Navigation ends with its rotation byte and then the street-name flag
+// (client version 39). Older payloads are still read: 19 bytes without the
+// flag (street shown) and the pre-integration 18 bytes without rotation.
+constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES = 20;
+constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_STREET_NAME = 19;
+constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_ROTATION = 18;
 constexpr std::size_t RIDE_STATS_PAYLOAD_BYTES = 3 + RIDE_STATS_SLOT_COUNT;
 constexpr std::size_t REQUEST_BYTES = 8;
 constexpr std::size_t CHUNK_HEADER_BYTES = 14;
@@ -455,7 +462,8 @@ inline bool encodeMapProfile(Writer &writer, const MapProfile &profile,
   return writer.byte(profile.birdsEyeEnabled ? 1 : 0) &&
          writer.byte(profile.birdsEyePerspective) &&
          writer.byte(profile.buildings3DEnabled ? 1 : 0) &&
-         writer.byte(profile.rotationMode);
+         writer.byte(profile.rotationMode) &&
+         writer.byte(profile.streetNameShown ? 1 : 0);
 }
 
 inline bool encodePayload(Writer &writer, const ScreenInstance &instance) {
@@ -518,13 +526,20 @@ inline std::size_t encodeDocument(const Document &document, uint8_t *output,
 
 inline bool decodeMapProfile(Reader &reader, std::size_t payloadLength,
                              ScreenType type, MapProfile &profile) {
-  const bool legacyNavigation =
-      type == ScreenType::MapNavigation && payloadLength == 18;
-  if (payloadLength != payloadSize(type) && !legacyNavigation)
+  const bool navigation = type == ScreenType::MapNavigation;
+  const bool withoutRotation =
+      navigation &&
+      payloadLength == MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_ROTATION;
+  const bool withoutStreetName =
+      withoutRotation ||
+      (navigation &&
+       payloadLength == MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_STREET_NAME);
+  if (payloadLength != payloadSize(type) && !withoutStreetName)
     return false;
   uint8_t version = 0;
   uint8_t birdsEye = 0;
   uint8_t buildings3D = 0;
+  uint8_t streetName = 1;
   if (!reader.byte(version) || version != PAYLOAD_VERSION ||
       !reader.byte(profile.minPolygonSize) ||
       !reader.byte(profile.detailLevel) ||
@@ -546,7 +561,9 @@ inline bool decodeMapProfile(Reader &reader, std::size_t payloadLength,
          reader.byte(buildings3D) && buildings3D <= 1 &&
          ((profile.birdsEyeEnabled = birdsEye == 1), true) &&
          ((profile.buildings3DEnabled = buildings3D == 1), true) &&
-         (legacyNavigation || reader.byte(profile.rotationMode));
+         (withoutRotation || reader.byte(profile.rotationMode)) &&
+         (withoutStreetName || (reader.byte(streetName) && streetName <= 1)) &&
+         ((profile.streetNameShown = streetName == 1), true);
 }
 
 // Preserve other stored instances when switching to a profile without an

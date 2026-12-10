@@ -302,9 +302,9 @@ func testDeviceScreenConfigurationCodecAndValidation() {
     }
     assertEqual(try? DeviceScreenConfigurationCodec.decode(northUpBytes), northUp,
                 "navigation orientation survives the wire round trip")
-    // Strip the appended orientation byte and repair length/CRC to represent
-    // a pre-integration 18-byte navigation payload.
-    northUpBytes.remove(at: northUpBytes.count - 5)
+    // Strip the appended orientation and street-name bytes and repair
+    // length/CRC to represent a pre-integration 18-byte navigation payload.
+    northUpBytes.removeSubrange((northUpBytes.count - 6)..<(northUpBytes.count - 4))
     northUpBytes[17] = 18
     northUpBytes.removeLast(4)
     let legacyCRC = zipCRC32(northUpBytes)
@@ -316,6 +316,48 @@ func testDeviceScreenConfigurationCodecAndValidation() {
             .instances.first?.mapProfile?.rotationMode,
         1, "legacy navigation payloads retain course up"
     )
+    // The street-name setting is the Map + Navigation payload's 20th byte.
+    // Firmware without CAP2 extended bit 10 receives the 19-byte form.
+    var quietNavigation = DeviceScreenInstance.defaults(
+        id: 1, type: .mapPlusNavigation, name: "Nav"
+    )
+    assertEqual(quietNavigation.mapProfile?.streetNameShown, true,
+                "Map + Navigation shows the street name by default")
+    quietNavigation.mapProfile?.streetNameShown = false
+    let quiet = DeviceScreenConfigurationDocument(
+        defaultInstanceID: 1, instances: [quietNavigation]
+    )
+    guard let quietBytes = try? DeviceScreenConfigurationCodec.encode(quiet) else {
+        assert(false, "a Map + Navigation screen without the street name must encode")
+        return
+    }
+    assertEqual(quietBytes[17], 20, "the Map + Navigation profile carries the street-name byte")
+    assertEqual(quietBytes[quietBytes.count - 5], 0, "the street-name byte follows rotation")
+    assertEqual(try? DeviceScreenConfigurationCodec.decode(quietBytes), quiet,
+                "the street-name setting survives the wire round trip")
+    var withoutStreetName = DeviceScreenConfigurationCapabilities.v1
+    withoutStreetName.supportsMapNavigationStreetName = false
+    guard let olderBytes = try? DeviceScreenConfigurationCodec.encode(
+        quiet, capabilities: withoutStreetName
+    ) else {
+        assert(false, "firmware without the street-name setting still accepts Map + Navigation")
+        return
+    }
+    assertEqual(olderBytes[17], 19, "firmware without the setting receives the 19-byte profile")
+    assertEqual(
+        (try? DeviceScreenConfigurationCodec.decode(olderBytes))?
+            .instances.first?.mapProfile?.streetNameShown,
+        true, "a 19-byte profile shows the street name"
+    )
+    var invalidStreetName = quietBytes
+    invalidStreetName[invalidStreetName.count - 5] = 2
+    invalidStreetName.removeLast(4)
+    let invalidStreetNameCRC = zipCRC32(invalidStreetName)
+    invalidStreetName.append(contentsOf: (0..<4).map {
+        UInt8(truncatingIfNeeded: invalidStreetNameCRC >> ($0 * 8))
+    })
+    assert((try? DeviceScreenConfigurationCodec.decode(invalidStreetName)) == nil,
+           "a street-name byte other than 0 or 1 is rejected")
     var secondNavigation = navigation
     secondNavigation.id = 2
     secondNavigation.mapProfile?.rotationMode = 1

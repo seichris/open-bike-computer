@@ -78,7 +78,10 @@ is drawn in Montserrat 32, or in 24 when it does not fit on one line, and a
 name too long even for that is cut and ends in "...". On the round 1.75-inch
 panel the line is as wide as the circle at its height. The line grows the
 overlay upward, so the arrow and the distance keep their place and the rider's
-marker in the middle of the map stays clear.
+marker in the middle of the map stays clear. Each Map + Navigation screen has a
+Show Street Name setting (on by default; the 20th byte of its profile in the
+screen document, below). Turned off, the overlay has no street line and its
+original height, a third of the screen, so more of the map shows.
 
 If iOS has cached an older GATT table and does not discover `2A6F`, `2A72`,
 `2A73`, or the workout characteristic, the app falls back to framed binary
@@ -1335,8 +1338,17 @@ Status payloads contain only payload version `1`. Map, Nearby, and Map + Navigat
 payloads carry the complete independent map profile (detail, widths, zoom,
 visibility, labels, rotation, and the type-specific bird's-eye fields). Map +
 Navigation appends its independent rotation byte (`0` north-up, `1` course-up)
-after the 3D-buildings flag, for a 19-byte payload. A pre-integration 18-byte
-payload is accepted with the legacy course-up default. The orientation control
+after the 3D-buildings flag, then its Show Street Name flag (`0` off, `1` on),
+for a 20-byte payload. A pre-integration 18-byte payload is accepted with the
+legacy course-up default, and an 18- or 19-byte payload shows the street name.
+Firmware that reads the street-name flag advertises CAP2 extended bit `10`
+(`map_navigation_street_name`, client version `39`) and always returns 20 bytes;
+iOS sends the 20th byte only to such firmware, since older firmware accepts
+only 19. The returned layout is not tailored to the client version, so an app
+before client version `39` cannot read it from such firmware; older apps are
+not supported. Firmware moved back to a version before the flag cannot read a
+stored 20-byte layout either, and builds a new one from its map settings as on
+a first start. The orientation control
 is effective only when the device also advertises bit `24`; production retains
 its existing hardware-qualification gate. Ride
 Stats uses payload version `1`, layout kind `1`, slot count `7`, then seven
@@ -1667,8 +1679,12 @@ bit `5`, the position-source record (TLV type `5`, below). Version `36`
 requests extended bit `6`, screen activation (see
 [Screen activation](#screen-activation)). Version `37` requests extended bit
 `7`, the two-line detour display (see
-[Route reference track](#route-reference-track-rtk1)).
-The current iPhone client negotiates version `37`; older direct Watch clients
+[Route reference track](#route-reference-track-rtk1)). Version `38` requests
+extended bits `8` and `9`, fine hillshade and 3D Terrain on Map + Navigation
+(see the terrain notes below). Version `39` requests extended bit `10`, the
+Map + Navigation Show Street Name setting, which firmware with screen
+configuration advertises.
+The current iPhone client negotiates version `39`; older direct Watch clients
 remain valid at version `23`. Bit `23` remains the
 renderer replay capability and must never be interpreted as World Radio.
 
