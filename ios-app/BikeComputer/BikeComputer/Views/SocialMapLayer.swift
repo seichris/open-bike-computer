@@ -1,5 +1,6 @@
 import CoreLocation
 import MapKit
+import QuartzCore
 import UIKit
 
 final class SocialRiderAnnotation: NSObject, MKAnnotation {
@@ -7,9 +8,25 @@ final class SocialRiderAnnotation: NSObject, MKAnnotation {
     @objc dynamic var coordinate: CLLocationCoordinate2D
     var title: String?
     var rider: SocialRider
+    private(set) var motion: SocialRiderMapMotion
     init(_ rider: SocialRider) {
         id = rider.id; self.rider = rider; title = rider.profile.displayName
-        coordinate = CoordinateConverter.wgs84ToGCJ02(coordinate: rider.coordinate)
+        let position = CoordinateConverter.wgs84ToGCJ02(coordinate: rider.coordinate)
+        coordinate = position
+        motion = SocialRiderMapMotion(at: position)
+    }
+
+    func move(to position: CLLocationCoordinate2D, at uptime: TimeInterval, duration: TimeInterval) {
+        motion.move(to: position, at: uptime, duration: duration)
+        if !motion.isMoving { coordinate = motion.destination }
+    }
+
+    func advance(at uptime: TimeInterval) {
+        coordinate = motion.position(at: uptime)
+    }
+
+    func finishMotion() {
+        coordinate = motion.finish()
     }
 }
 
@@ -78,6 +95,18 @@ final class SocialRiderBadge: UIView {
 
 @MainActor
 final class SocialMapLayer {
+    @MainActor
+    private final class MotionDriver: NSObject {
+        weak var layer: SocialMapLayer?
+
+        init(layer: SocialMapLayer) { self.layer = layer }
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard let layer else { link.invalidate(); return }
+            layer.advanceMotion()
+        }
+    }
+
     private weak var map: MKMapView?
     private var riders: [String: SocialRider] = [:]
     private var photos: [String: UIImage] = [:]
@@ -85,10 +114,12 @@ final class SocialMapLayer {
     private var edges: [String: SocialRiderBadge] = [:]
     private var ownLocation: CLLocation?
     private var timer: Timer?
+    private var displayLink: CADisplayLink?
     private var style = SocialMapMarkerStyle()
 
     func update(on map: MKMapView, riders: [SocialRider], photos: [String: UIImage], location: CLLocation?,
                 style: SocialMapMarkerStyle = SocialMapMarkerStyle()) {
+        if self.map !== map { clear() }
         self.map = map; self.photos = photos; ownLocation = location
         self.style = style
         self.riders = Dictionary(riders.prefix(25).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
@@ -103,6 +134,21 @@ final class SocialMapLayer {
         layout()
     }
 
+    func clear() {
+        timer?.invalidate()
+        timer = nil
+        displayLink?.invalidate()
+        displayLink = nil
+        if let map { map.removeAnnotations(Array(annotations.values)) }
+        for badge in edges.values { badge.removeFromSuperview() }
+        annotations.removeAll()
+        edges.removeAll()
+        riders.removeAll()
+        photos.removeAll()
+        ownLocation = nil
+        map = nil
+    }
+
     func annotationView(_ annotation: SocialRiderAnnotation, map: MKMapView) -> MKAnnotationView {
         let view = map.dequeueReusableAnnotationView(withIdentifier: "social-rider")
             ?? MKAnnotationView(annotation: annotation, reuseIdentifier: "social-rider")
@@ -112,7 +158,7 @@ final class SocialMapLayer {
         if badge.superview == nil { view.addSubview(badge) }
         badge.configure(style: style, edge: false)
         badge.update(annotation.rider, photo: annotation.rider.profile.avatarID.flatMap { photos[$0] },
-                     meters: nil, stale: annotation.rider.age(at: Date()) >= 15)
+                     meters: nil, stale: annotation.rider.age(at: Date()) >= SocialRiderMapMotion.freshAge)
         let detail = UILabel()
         detail.numberOfLines = 0
         let speed = annotation.rider.speed.map { String(format: " · %.1f km/h", $0*3.6) } ?? ""
@@ -127,9 +173,47 @@ final class SocialMapLayer {
         if view.centerOffset != style.annotationCenterOffset { view.centerOffset = style.annotationCenterOffset }
     }
 
+    private func updateDisplayLink() {
+        guard annotations.values.contains(where: { $0.motion.isMoving }) else {
+            displayLink?.invalidate()
+            displayLink = nil
+            return
+        }
+        guard displayLink == nil else { return }
+        let driver = MotionDriver(layer: self)
+        let link = CADisplayLink(target: driver, selector: #selector(MotionDriver.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func canAnimate(on map: MKMapView) -> Bool {
+        map.window != nil && !UIAccessibility.isReduceMotionEnabled
+    }
+
+    private func advanceMotion() {
+        guard let map else { clear(); return }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let animated = canAnimate(on: map)
+        var needsLayout = false
+        for annotation in annotations.values where annotation.motion.isMoving {
+            if animated { annotation.advance(at: uptime) }
+            let point = map.convert(annotation.coordinate, toPointTo: map)
+            if !animated || !style.showsOnMap(point, in: map.bounds) {
+                annotation.finishMotion()
+                needsLayout = true
+            }
+        }
+        // MapKit repositions the annotation. Recompute the badges only when
+        // a moving marker hits an edge or animations are disabled.
+        if needsLayout { layout() } else { updateDisplayLink() }
+    }
+
     func layout() {
         guard let map else { return }
         let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
+        let animated = canAnimate(on: map)
         let visible = riders.filter { $0.value.age(at: now) < 60 }
         for id in Array(annotations.keys) where visible[id] == nil {
             if let old = annotations.removeValue(forKey: id) { map.removeAnnotation(old) }
@@ -144,17 +228,38 @@ final class SocialMapLayer {
             return a == b ? $0.key < $1.key : a < b
         }) {
             let annotation: SocialRiderAnnotation
-            if let old = annotations[id] { annotation = old; old.rider = rider; old.coordinate = CoordinateConverter.wgs84ToGCJ02(coordinate: rider.coordinate) }
-            else { annotation = SocialRiderAnnotation(rider); annotations[id] = annotation; map.addAnnotation(annotation) }
-            let point = map.convert(annotation.coordinate, toPointTo: map)
+            if let old = annotations[id] {
+                annotation = old
+                if rider.latitude != old.rider.latitude || rider.longitude != old.rider.longitude {
+                    let target = CoordinateConverter.wgs84ToGCJ02(coordinate: rider.coordinate)
+                    let currentPoint = map.convert(old.coordinate, toPointTo: map)
+                    let targetPoint = map.convert(target, toPointTo: map)
+                    let bothOnMap = style.showsOnMap(currentPoint, in: map.bounds) &&
+                        style.showsOnMap(targetPoint, in: map.bounds)
+                    let duration = animated && bothOnMap
+                        ? SocialRiderMapMotion.duration(from: old.rider, to: rider, now: now) : 0
+                    old.move(to: target, at: uptime, duration: duration)
+                }
+                old.rider = rider
+            } else {
+                annotation = SocialRiderAnnotation(rider)
+                annotations[id] = annotation
+                map.addAnnotation(annotation)
+            }
+            var point = map.convert(annotation.coordinate, toPointTo: map)
+            if annotation.motion.isMoving, !animated || !style.showsOnMap(point, in: map.bounds) {
+                annotation.finishMotion()
+                point = map.convert(annotation.coordinate, toPointTo: map)
+            }
             let onMap = style.showsOnMap(point, in: map.bounds)
+            let stale = rider.age(at: now) >= SocialRiderMapMotion.freshAge
             map.view(for: annotation)?.isHidden = !onMap
             if onMap {
                 edges.removeValue(forKey: id)?.removeFromSuperview()
                 if let view = map.view(for: annotation), let badge = view.subviews.first(where: { $0 is SocialRiderBadge }) as? SocialRiderBadge {
                     applyMarkerGeometry(to: view)
                     badge.configure(style: style, edge: false)
-                    badge.update(rider, photo: rider.profile.avatarID.flatMap { photos[$0] }, meters: nil, stale: rider.age(at: now) >= 15)
+                    badge.update(rider, photo: rider.profile.avatarID.flatMap { photos[$0] }, meters: nil, stale: stale)
                 }
                 continue
             }
@@ -183,10 +288,11 @@ final class SocialMapLayer {
             let badge = edges[id] ?? SocialRiderBadge(frame: CGRect(origin: origin, size: rect.size))
             badge.configure(style: style, edge: true)
             badge.frame.origin = origin
-            badge.update(rider, photo: rider.profile.avatarID.flatMap { photos[$0] }, meters: meters, stale: rider.age(at: now) >= 15)
+            badge.update(rider, photo: rider.profile.avatarID.flatMap { photos[$0] }, meters: meters, stale: stale)
             if badge.superview == nil { map.addSubview(badge) }
             edges[id] = badge
         }
+        updateDisplayLink()
     }
 
     static func bearing(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D) -> Double {
