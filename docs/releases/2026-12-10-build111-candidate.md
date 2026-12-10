@@ -16,7 +16,9 @@ What riders see:
   - The street of the next turn is shown above the arrow, with a Show Street
     Name setting that is on by default (#1070, #1071).
   - Turn Panel Size 1 to 6 shrinks the black panel, the arrow and the text
-    together. Size 6, the default, is the panel of v0.3.6 plus the street line.
+    together. Size 6 is the panel of v0.3.6 plus the street line. Size 5 is
+    the default, also for a layout saved by build 110, so the panel stays
+    below the moving rider arrow (#1072, #1074).
   - The street name sits halfway between the top of the panel and the arrow.
   - The map and arrow now show right after switching to this screen while
     stopped (#1072).
@@ -74,6 +76,7 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 | #1068, #1069 | Navigation instruction layout | Passed December 10, production image | Not run |
 | #1070, #1071 | Street name, Show Street Name | Covered by the #1072 checks below; boxes not ticked | Not run |
 | #1072 | Turn Panel Size, screen-switch fix | Passed December 10, production image | Risk accepted |
+| #1074 | Size 5 by default | Passed December 10, developer image; size 5 itself passed on the production image in #1072 | Risk accepted |
 
 On December 10 the bench 1.75-inch board (developer image from `55b65283`) was
 captured at every Turn Panel Size, with Show Street Name on and off, over a
@@ -82,12 +85,19 @@ to 298 of the 466-row screen. At size 6 with the street name on, the default,
 the panel starts at row 279 and covers the bottom 20 rows of the arrow. Every
 other combination leaves it clear (size 6 with the street name off starts at
 row 311, size 5 with it on at row 312). #1070 measured the clearance against
-the still position dot, which ends at row 272.
+the still position dot, which ends at row 272. At 7 m/s, when the arrow turns a
+little against the map, it reaches row 306.
+
+#1074 made size 5 the default. On the bench board with the developer image
+from #1074, a Map + Navigation profile sent without the street-name and size
+bytes, as build 110 stores it, was read back as size 5 with the street name on.
+With the rider moving, the panel started at row 312 and the whole arrow showed.
+The board was then set back to size 6.
 
 ## Open before tagging
 
-1. **Rider arrow at the default size.** A fix is needed or the maintainer
-   accepts the covered arrow.
+1. **Rider arrow at the default size: resolved.** The maintainer chose
+   "Default to size 5" on December 10; #1074 made it so.
 2. **#985:** "Public firmware stays at v0.3.6 build 110 until the maintainer
    tests these fixes on My bike 2". A ride on the 1.75-inch, or the maintainer
    lifts that condition.
