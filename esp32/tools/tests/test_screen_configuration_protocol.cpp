@@ -504,7 +504,7 @@ int main() {
     Writer writer(payload, sizeof(payload));
     assert(encodeMapProfile(writer, profile, ScreenType::MapNavigation));
     assert(writer.size() == 21 && payload[18] == rotation && payload[19] == 1 &&
-           payload[20] == 6);
+           payload[20] == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE);
     MapProfile decodedProfile{};
     Reader reader(payload, sizeof(payload));
     assert(decodeMapProfile(reader, sizeof(payload), ScreenType::MapNavigation,
