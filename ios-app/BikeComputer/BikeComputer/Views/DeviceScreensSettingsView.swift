@@ -279,6 +279,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         case .speed: return "speedometer"
         case .powerCadence: return "bolt.circle"
         case .clock: return "clock"
+        case .music: return "music.note"
         case .nearby: return "mappin.and.ellipse"
         }
     }
@@ -434,6 +435,16 @@ private struct DeviceScreenInstanceEditorView: View {
                     capabilities: capabilities,
                     firmwareTarget: bleManager.firmwareTarget
                 )
+            }
+
+            if instance.type == .music {
+                Section {
+                    Text("Shows what is playing on this iPhone, with play, pause and skip buttons.")
+                } header: {
+                    Text("Music")
+                } footer: {
+                    Text("The first time, open this screen on your Bicino and tap Pair, then tap Pair in the iPhone's Bluetooth request. Album artwork is not available. If the Bicino stops connecting after you paired, forget it in Settings > Bluetooth, then connect and pair again.")
+                }
             }
 
             Section {

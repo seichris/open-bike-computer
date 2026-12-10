@@ -74,6 +74,9 @@ int main() {
   // The clock (10) is a configurable-only screen: it has a tile, no legacy bit.
   static_assert(tileForDeviceScreen(10) == CLOCK && deviceScreenForTile(CLOCK) == 10);
   static_assert(!isEnabled(CLOCK, 0xFF) && !isMapBacked(CLOCK));
+  // Music (11) likewise.
+  static_assert(tileForDeviceScreen(11) == MUSIC && deviceScreenForTile(MUSIC) == 11);
+  static_assert(!isEnabled(MUSIC, 0xFF) && !isMapBacked(MUSIC));
   static_assert(isMapBacked(MAP));
   static_assert(DEFAULT_MASK == 0x1F);
   static_assert(normalizedMask(0) == DEFAULT_MASK);
