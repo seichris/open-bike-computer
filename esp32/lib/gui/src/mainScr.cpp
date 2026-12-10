@@ -22,6 +22,7 @@
 #include "../../ride_automation/ride_automation_runtime.hpp"
 #include "destinationPickerLayout.hpp"
 #include "guiLayout.hpp"
+#include "mapGuidanceOverlay.hpp"
 #include "mapRenderPolicy.hpp"
 #include "mapTileTransition.hpp"
 #include "navigationContentMode.hpp"
@@ -87,6 +88,7 @@ lv_obj_t *btnZoomIn;
 lv_obj_t *btnZoomOut;
 
 static lv_obj_t *mapGuidanceOverlay;
+static lv_obj_t *mapGuidanceStreet;
 static lv_obj_t *mapGuidanceArrow;
 static lv_obj_t *mapGuidanceDistance;
 static map_tile_transition::State mapTileTransition;
@@ -1024,10 +1026,6 @@ static void prepareNextMapScreenRenderAhead(tileName current) {
         static_cast<unsigned long>(mapRenderProfileSignature));
 }
 
-static uint16_t mapGuidanceOverlayHeight() {
-  return TFT_HEIGHT / 3;
-}
-
 static lv_obj_t *createDestinationPickerContainer(lv_obj_t *parent) {
   lv_obj_t *container = lv_obj_create(parent);
   lv_obj_remove_style_all(container);
@@ -1216,12 +1214,14 @@ static void renderDestinationPicker(DestinationPickerView &picker) {
 }
 
 static void updateMapGuidanceOverlay() {
-  if (!mapGuidanceOverlay || !mapGuidanceArrow || !mapGuidanceDistance) {
+  if (!mapGuidanceOverlay || !mapGuidanceStreet || !mapGuidanceArrow ||
+      !mapGuidanceDistance) {
     return;
   }
 
   const bool hasNavigationData = hasCurrentNavigationData();
   if (navigation_content_mode::hidesMapGuidanceOverlay(hasNavigationData)) {
+    setMapGuidanceStreet(mapGuidanceStreet, "");
     setImageAngleIfChanged(mapGuidanceArrow, 0);
     setLabelTextIfChanged(mapGuidanceDistance, "--");
     setHiddenIfChanged(mapGuidanceOverlay, true);
@@ -1229,6 +1229,7 @@ static void updateMapGuidanceOverlay() {
   }
 
   NavigationData navData = getCurrentNavigationData();
+  setMapGuidanceStreet(mapGuidanceStreet, navData.instruction);
   setImageAngleIfChanged(mapGuidanceArrow,
                          navigationArrowAngle(navData.iconID));
   setNavigationDistanceLabel(mapGuidanceDistance, navData.distance);
@@ -2109,37 +2110,14 @@ void updateNavEvent(lv_event_t *event) {
 }
 
 static void createMapGuidanceOverlay() {
-  const uint16_t overlayHeight = mapGuidanceOverlayHeight();
-
-  mapGuidanceOverlay = lv_obj_create(mainScreen);
-  lv_obj_remove_style_all(mapGuidanceOverlay);
-  lv_obj_set_size(mapGuidanceOverlay, TFT_WIDTH, overlayHeight);
-  lv_obj_set_pos(mapGuidanceOverlay, 0, TFT_HEIGHT - overlayHeight);
-  lv_obj_clear_flag(mapGuidanceOverlay, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_flag(mapGuidanceOverlay, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_style_bg_color(mapGuidanceOverlay, lv_color_black(), 0);
-  lv_obj_set_style_bg_opa(mapGuidanceOverlay, 230, 0);
-  lv_obj_set_style_pad_all(mapGuidanceOverlay, 8, 0);
+  const MapGuidanceOverlayParts parts =
+      createMapGuidanceOverlayParts(mainScreen);
+  mapGuidanceOverlay = parts.overlay;
+  mapGuidanceStreet = parts.street;
+  mapGuidanceArrow = parts.arrow;
+  mapGuidanceDistance = parts.distance;
   lv_obj_add_event_cb(mapGuidanceOverlay, mapGuidanceOverlayTapEvent,
                       LV_EVENT_CLICKED, NULL);
-
-  mapGuidanceArrow = lv_img_create(mapGuidanceOverlay);
-  LV_IMG_DECLARE(navup);
-  lv_img_set_src(mapGuidanceArrow, &navup);
-  applyNavigationArrowStyle(mapGuidanceArrow);
-  lv_img_set_zoom(mapGuidanceArrow,
-                  TFT_HEIGHT > 320 ? iconScale * 2 : iconScale);
-  lv_img_set_pivot(mapGuidanceArrow, 50, 50);
-  lv_obj_align(mapGuidanceArrow, LV_ALIGN_LEFT_MID, 76, 0);
-
-  mapGuidanceDistance = lv_label_create(mapGuidanceOverlay);
-  lv_obj_set_width(mapGuidanceDistance, 205);
-  lv_obj_set_style_text_font(mapGuidanceDistance, &lv_font_montserrat_48, 0);
-  lv_obj_set_style_text_color(mapGuidanceDistance, lv_color_white(), 0);
-  lv_obj_set_style_text_align(mapGuidanceDistance, LV_TEXT_ALIGN_LEFT, 0);
-  lv_label_set_long_mode(mapGuidanceDistance, LV_LABEL_LONG_CLIP);
-  lv_label_set_text_static(mapGuidanceDistance, "--");
-  lv_obj_align(mapGuidanceDistance, LV_ALIGN_LEFT_MID, 212, 0);
 
   updateMapGuidanceOverlay();
 

@@ -1,6 +1,7 @@
 #include "../../lib/gui/src/batteryStatusLayout.hpp"
 #include "../../lib/gui/src/destinationPickerLayout.hpp"
 #include "../../lib/gui/src/guiLayout.hpp"
+#include "../../lib/gui/src/mapGuidanceLayout.hpp"
 #include "../../lib/gui/src/mapTileTransition.hpp"
 #include "../../lib/gui/src/navigationContentMode.hpp"
 #include "../../lib/gui/src/navigationInstructionLayout.hpp"
@@ -10,6 +11,7 @@
 #include "../../lib/maps/src/mapLineStyle.hpp"
 
 #include <cassert>
+#include <cstring>
 
 int main() {
   static_assert(navigation_content_mode::forNavigationState(false) ==
@@ -593,6 +595,78 @@ int main() {
                nav::roundLineWidth(466, nav::kInstructionTop, lineHeight[font]));
       }
     }
+  }
+
+  {
+    // Map + Navigation's street line, above the arrow and the distance.
+    namespace guide = map_guidance_layout;
+    namespace nav = navigation_instruction_layout;
+    const auto streetIs = [](const char *instruction, const char *expected,
+                             std::size_t size = 72) {
+      char buffer[72];
+      guide::streetText(instruction, buffer, size);
+      return std::strcmp(buffer, expected) == 0;
+    };
+    assert(streetIs("Turn left onto Kurfuerstendamm", "Kurfuerstendamm"));
+    assert(streetIs("Turn left onto Strasse des 17. Juni.",
+                    "Strasse des 17. Juni"));
+    assert(streetIs("At the roundabout, take the 2nd exit onto Sheikh Zayed "
+                    "Road",
+                    "Sheikh Zayed Road"));
+    assert(streetIs("Keep right onto the ramp onto A 100",
+                    "the ramp onto A 100"));
+    assert(streetIs("Continue on Unter den Linden.",
+                    "Continue on Unter den Linden"));
+    assert(streetIs("Links abbiegen auf Kurfuerstendamm",
+                    "Links abbiegen auf Kurfuerstendamm"));
+    assert(streetIs("  Make a U-turn. ", "Make a U-turn"));
+    assert(streetIs("Turn left onto .", "Turn left onto"));
+    assert(streetIs("Turn right", "Turn right"));
+    assert(streetIs("", ""));
+    assert(streetIs(nullptr, ""));
+    assert(streetIs("Turn left onto Kurfuerstendamm", "Kurf", 5));
+    char untouched[2] = "x";
+    guide::streetText("Turn right", untouched, 0);
+    assert(untouched[0] == 'x');
+
+    // A Montserrat 32 line (35 px) at the overlay's top edge grows it by 32
+    // px: the line and the gap less the top padding it replaces, rounded up
+    // to even. The arrow and the distance, moved down by half of it, keep
+    // their place.
+    static_assert(guide::streetBandHeight(35) == 32);
+    static_assert(guide::streetBandHeight(36) == 32);
+    static_assert(guide::streetBandHeight(27) == 24);
+    static_assert(guide::baseOverlayHeight(466) == 155);
+    static_assert(guide::overlayHeight(466, 35) == 187);
+    static_assert(guide::overlayHeight(502, 35) == 199);
+    // The larger font's line starts at the overlay's top edge; the smaller
+    // one is centred where it would be.
+    static_assert(guide::streetOffset(35, 35) == -guide::kOverlayPadding);
+    static_assert(guide::streetTop(466, 35, 35) == 279);
+    static_assert(guide::streetTop(466, 35, 27) == 283);
+    static_assert(guide::streetTop(502, 35, 35) == 303);
+    for (const int32_t screenHeight : {466, 502}) {
+      for (const int32_t lineHeight : {35, 27}) {
+        // The line ends the gap above where the row of arrow and distance
+        // began before: the old overlay's top plus its padding.
+        const int32_t top = guide::streetTop(screenHeight, 35, lineHeight);
+        assert(top + lineHeight + guide::kStreetGap <=
+               screenHeight - guide::baseOverlayHeight(screenHeight) +
+                   guide::kOverlayPadding);
+      }
+      // The rider's marker sits at mid-screen; at its default size (96 px)
+      // pointing ahead its tail and outline end 39 px lower. The overlay
+      // begins below that.
+      assert(screenHeight - guide::overlayHeight(screenHeight, 35) >
+             screenHeight / 2 + 39);
+    }
+    // On the round panel the line lies where the circle is wide: 434 px in
+    // Montserrat 32 and 437 px in 24, against 450 px of overlay inside its
+    // padding.
+    static_assert(nav::roundLineWidth(466, guide::streetTop(466, 35, 35), 35) ==
+                  434);
+    static_assert(nav::roundLineWidth(466, guide::streetTop(466, 35, 27), 27) ==
+                  437);
   }
   return 0;
 }
