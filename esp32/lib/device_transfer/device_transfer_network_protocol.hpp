@@ -8,6 +8,9 @@
 namespace device_transfer {
 
 inline constexpr size_t kMaxLanSsidBytes = 32;
+// The Wi-Fi network a device opens for a transfer when it is not on a shared
+// LAN. Clients read the name from the transfer status and never assume it.
+inline constexpr char kTransferAccessPointSsid[] = "Bicino-Transfer";
 inline constexpr size_t kMinLanPasswordBytes = 8;
 inline constexpr size_t kMaxLanPasswordBytes = 63;
 inline constexpr char kRemoteDebugLanCommandPrefix[] =

@@ -8,8 +8,10 @@ Ordinary and production profiles omit them; clients must accept their absence.
 
 The ESP32 advertises BLE service UUID
 `9D7B3F30-3F6A-4D1C-9F6D-1FBF0E8B1800` under its user-assigned device name.
-An unregistered device uses `BikeComputer XXYY`, where `XXYY` is derived from
-its stable hardware-derived device ID.
+An unregistered device uses `Bicino XXYY`, where `XXYY` is derived from
+its stable hardware-derived device ID. Earlier firmware used
+`BikeComputer XXYY`; the app shows that name as `Bicino XXYY` too. Devices are
+found by the service UUID, never by name.
 
 The advertisement carries an eight-byte manufacturer payload:
 
@@ -42,6 +44,64 @@ navigation-ready.
 `DistanceMeters` is an unsigned 16-bit decimal value (`0...65535`). The iOS
 sender saturates larger maneuver distances at `65535` instead of allowing the
 firmware field to wrap.
+
+The firmware's fonts hold ASCII, the degree sign and the bullet. iOS therefore
+spells every text it sends for the Bicino's screen in those characters before
+it cuts the text to its byte limit: the maneuver instruction (63 bytes), the
+favorite labels and the destination status message (64 bytes each). Latin
+letters lose their marks ("Rua António" becomes "Rua Antonio", "Straße"
+"Strasse"), Cyrillic is spelled the way English texts write Russian ("Тверская
+улица" becomes "Tverskaya ulitsa", "Пушкинъ" "Pushkin"), other scripts are
+spelled in Latin letters with the system's transliteration, and a character
+with no spelling, such as an emoji, is left out. The Cyrillic table knows no
+languages: a Ukrainian "и" or "г" comes out as the Russian letter does. A name
+written in Han characters is spelled as Chinese is read, in Japan too. The
+phone's own screens and spoken directions keep the text as it was.
+
+On the Bicino's Navigation screen the instruction sits above the distance and
+the arrow, which keep their place and size. It is drawn in the largest of four
+font sizes (Montserrat 48, 38, 32 and 24) whose wrapped text ends above the
+distance, and is centred in the space between y 72 and the distance, so a
+one-line instruction sits just above the distance rather than at the top. On
+the round 1.75-inch panel every line must also lie inside the circle, so a
+wide first line is wrapped narrower or drawn smaller; lower down the circle is
+wider, so a short centred instruction keeps a larger size. An instruction too
+long for the smallest size starts at the top and is cut after its last whole
+line.
+
+Map + Navigation shows the arrow and the distance across the bottom of the
+map, with a line above them naming the street: the text after " onto " (as
+the Navigation screen splits it), or the whole instruction when it has none,
+without a full stop at the end. "Turn left onto Kurfuerstendamm" shows
+"Kurfuerstendamm" and "Continue on Unter den Linden" shows all of it. The line
+is centred halfway between the overlay's top edge and the top of the arrow as
+it is turned, so there is black above it. It is drawn in the larger of two
+fonts that shows it whole on one line (Montserrat 32 and 24 at the largest
+size), else cut in the smaller one and ended with "...". On the round 1.75-inch
+panel the line is as wide as the circle at its height. The line grows the
+overlay upward, so the arrow and the distance keep their place and the rider's
+marker in the middle of the map stays clear. Each Map + Navigation screen has a
+Show Street Name setting (on by default; the 20th byte of its profile in the
+screen document, below). Turned off, the overlay has no street line and its
+height without it, so more of the map shows.
+
+Each Map + Navigation screen also has a Turn Panel Size from 1 to 6 (the 21st
+byte of its profile; 5 by default). Size 6 is the overlay described above, a
+third of the screen high plus the street line. Smaller sizes shrink the black
+area, the arrow and the fonts together, towards the middle of the screen.
+Size 5 is the default because at size 6 the panel with the street line covers
+the bottom of the rider's arrow while it moves (on the 1.75-inch screen the
+arrow reaches row 306 and that panel begins at row 279; at size 5 it begins at
+row 312):
+
+| Size | Height and arrow | Distance font | Street fonts |
+|---|---|---|---|
+| 1 | 40% | Montserrat 16 | 14, else 12 |
+| 2 | 48% | Montserrat 18 | 16, else 14 |
+| 3 | 58% | Montserrat 24 | 18, else 16 |
+| 4 | 70% | Montserrat 32 | 24, else 18 |
+| 5 | 84% | Montserrat 38 | 24, else 18 |
+| 6 | 100% | Montserrat 48 | 32, else 24 |
 
 If iOS has cached an older GATT table and does not discover `2A6F`, `2A72`,
 `2A73`, or the workout characteristic, the app falls back to framed binary
@@ -489,6 +549,28 @@ without retaining the old secret on the device. Both receipt forms fit the
 supported notification value limit. A disconnected Settings entry also offers
 an explicit local Forget action for devices that were reset, transferred more
 than once, lost, or destroyed.
+
+The device does not end the link in the step that answers `UNPAIR`. A
+disconnect requested behind a queued notification can overtake it in the
+controller, and the receipt is then lost with the link. The secure session ends
+with the `UNPAIRED2` answer (owner commands are refused and the transfer
+session is revoked at once), but the firmware leaves the link itself up for up
+to 500 ms so that the receipt crosses it; the unauthenticated-client deadline
+does not apply to a link held this way. iOS ends the link when the receipt
+verifies. The firmware restarts 500 ms after the deregistration in either case
+and advertises unregistered afterwards. Every other ownership invalidation
+still ends the link at once, and so does a deregistration during a firmware
+maintenance boot, which does not restart for it.
+
+A link that ends while iOS waits for the receipt is therefore not a failed
+deregistration. iOS keeps the credential, reconnects to the device and settles
+the outcome from what it answers:
+
+| Answer after the reconnect | Outcome on iOS |
+| --- | --- |
+| `INFO` carries a receipt that verifies under the stored credential | Deregistration completes: credential deleted, saved device removed |
+| Owner authentication succeeds | The device is still registered; iOS says so and the user can deregister again |
+| No answer within 30 seconds | The change is reported as unconfirmed; the saved device and credential stay |
 
 At boot, firmware distinguishes an interrupted `UNPAIR` from an older handoff
 receipt by verifying the tombstone with the currently committed owner key. If
@@ -1371,8 +1453,20 @@ Status payloads contain only payload version `1`. Map, Nearby, and Map + Navigat
 payloads carry the complete independent map profile (detail, widths, zoom,
 visibility, labels, rotation, and the type-specific bird's-eye fields). Map +
 Navigation appends its independent rotation byte (`0` north-up, `1` course-up)
-after the 3D-buildings flag, for a 19-byte payload. A pre-integration 18-byte
-payload is accepted with the legacy course-up default. The orientation control
+after the 3D-buildings flag, then its Show Street Name flag (`0` off, `1` on)
+and its Turn Panel Size (`1` to `6`), for a 21-byte payload. A pre-integration
+18-byte payload is accepted with the legacy course-up default, an 18- or
+19-byte payload shows the street name, and an 18-, 19- or 20-byte payload has
+the default size `5`. Firmware that reads the street-name flag advertises CAP2 extended bit
+`10` (`map_navigation_street_name`, client version `39`); firmware that also
+reads the size advertises bit `11` (`map_navigation_guidance_size`, client
+version `40`) and always returns 21 bytes. iOS sends the 20th byte only when
+bit `10` is advertised and the 21st only when bit `11` is, since older firmware
+accepts only 19 or 20 bytes. The returned layout is not tailored to the client
+version, so an app before client version `40` cannot read it from such
+firmware; older apps are not supported. Firmware moved back to a version
+before the size cannot read a stored 21-byte layout either, and builds a new
+one from its map settings as on a first start. The orientation control
 is effective only when the device also advertises bit `24`; production retains
 its existing hardware-qualification gate. Ride
 Stats uses payload version `1`, layout kind `1`, slot count `7`, then seven
@@ -1703,8 +1797,12 @@ bit `5`, the position-source record (TLV type `5`, below). Version `36`
 requests extended bit `6`, screen activation (see
 [Screen activation](#screen-activation)). Version `37` requests extended bit
 `7`, the two-line detour display (see
-[Route reference track](#route-reference-track-rtk1)).
-The current iPhone client negotiates version `37`; older direct Watch clients
+[Route reference track](#route-reference-track-rtk1)). Version `38` requests
+extended bits `8` and `9`, fine hillshade and 3D Terrain on Map + Navigation
+(see the terrain notes below). Version `39` requests extended bit `10`, the
+Map + Navigation Show Street Name setting, and version `40` extended bit `11`,
+its Turn Panel Size; firmware with screen configuration advertises both.
+The current iPhone client negotiates version `40`; older direct Watch clients
 remain valid at version `23`. Bit `23` remains the
 renderer replay capability and must never be interpreted as World Radio.
 
@@ -2108,7 +2206,11 @@ See [stable camera implementation and qualification](map-stable-camera.md).
 
 The idle Navigation screen mirrors up to three favorites from the companion
 app. Recent searches are not sent or displayed. Labels are non-empty UTF-8
-strings of at most 64 bytes, and an empty catalog is valid.
+strings of at most 64 bytes, spelled in the characters the firmware's fonts
+hold (see [Characteristics](#characteristics)). A favorite whose name
+has no such spelling, such as an emoji alone, is listed as "Favorite" and its
+position among the phone's favorites ("Favorite 2"); one with an empty name
+is left out. An empty catalog is valid.
 
 The picker fills the dedicated Navigation screen with large, transparent
 destination rows and a small yellow star before each label. Map + Navigation
@@ -2446,8 +2548,10 @@ device-only Keychain; firmware consumes them for that session and does not
 persist, publish, or log the password.
 
 The firmware attempts station association for six seconds without blocking the
-UI task. Failure starts `BikeComputer-Transfer` with a fresh per-session WPA2
-password and reports a hotspot fallback.
+UI task. Failure starts `Bicino-Transfer` with a fresh per-session WPA2
+password and reports a hotspot fallback. Earlier firmware called this network
+`BikeComputer-Transfer`; a client joins whatever name `apSsid` reports and
+never assumes one.
 `DSTS` reports `networkTransport` (`starting`, `connecting`, `lan`, or
 `hotspot`), `networkSsid`, `hotspotFallback`, `hotspotFallbackReason`, and (only
 for an active hotspot) `apPassphrase`; `baseUrl` remains empty until the
@@ -2713,8 +2817,10 @@ Status responses should include:
   disconnect (the unauthenticated deadline, an ownership revocation and a
   maintenance teardown are not link losses); a later disconnect inside an
   open window neither extends nor restarts it. Physical owner recovery and
-  deregistration revoke the session immediately as before. Firmware
-  maintenance and debug sessions keep their immediate revocation.
+  deregistration revoke the session immediately as before; a deregistration
+  revokes it with the `UNPAIRED2` answer, before the link it keeps for the
+  receipt ends. Firmware maintenance and debug sessions keep their immediate
+  revocation.
 - `tls`: active `identityVersion` and exact lowercase DER leaf-certificate
   `certificateSha256` used by iOS for pinning.
 - `pendingTls`: optional staged identity version/fingerprint during two-phase

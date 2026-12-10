@@ -89,6 +89,10 @@ says "Walk" only on a route's first maneuver and on the one off a ferry
 ("Continue on Ponte Vecchio." for 102 m on foot), so the app reads `mode` to
 tell the rider and to draw those stretches.
 
+An `instruction` names each street in the script of the request's `locale`
+where the graph has such a name (see
+[Street names in the rider's script](#street-names-in-the-riders-script)).
+
 - `alternatives` appears only when the request asked for them. It holds up to
   that many routes of the same shape, in Valhalla's order. An alternative that
   fails the checks (for example a walking push segment) is left out rather
@@ -541,6 +545,67 @@ snapped 3 m onto an escalator two levels underground (`highway=steps`,
 circus did not work either: bicycles may not use it, so the leg pushed the
 bike 131 m. The London probe therefore ends in Cavendish Square, north of
 the circus, with at most 21 m of pushing either way.
+
+### Street names in the rider's script
+
+Valhalla prints every name it stores for a street, joined by "/", and never
+chooses between them by the request's language: "Turn left onto 外堀通り/Sotobori
+Street/405." in Tokyo, "Turn right onto شارع العليا/Al Olaya Street." in Riyadh,
+whatever `language` the request names. The service chooses
+(`map_platform/instruction_names.py`, for routes, their alternatives and
+detours alike). Of the names of one street an instruction keeps those in the
+script the request's `locale` is written in. With none of those it keeps the
+Latin ones, and with none of those either it keeps what there is.
+
+| Valhalla's instruction | `en-AE`, `de-DE` | Reader of the local script |
+| --- | --- | --- |
+| Turn left onto 外堀通り/Sotobori Street/405. | Turn left onto Sotobori Street/405. | 外堀通り/405 (`ja-JP`, in Japanese wording) |
+| Turn right onto شارع العليا/Al Olaya Street. | Turn right onto Al Olaya Street. | Turn اليمين onto شارع العليا. (`ar`) |
+| Turn right onto Sheares Link/薛尔思连路. | Turn right onto Sheares Link. | Turn right onto 薛尔思连路. (`zh-CN`) |
+| Bear left onto 海輝道 Hoi Fai Road/海輝道. | Bear left onto Hoi Fai Road. | Bear left onto 海輝道. (`zh-Hant-HK`) |
+| Turn right at 四谷見附/Yotsuya Mitsuke. | Turn right at Yotsuya Mitsuke. | unchanged |
+| Bear right onto شارع المركز المالي/D71. | unchanged | unchanged |
+| Turn left onto 京町堀通. | unchanged | unchanged |
+| Continue on Rue de la Colline/Heuvelstraat. | unchanged | unchanged |
+
+- **A road number** ("405", "D71", "E 11") always stays and never takes a
+  name's place: an Arabic name beside "D71" is kept for an English reader.
+- **A name with no readable counterpart stays as it is.** Nothing is
+  transliterated here; the app does that for the Bicino's screen, whose fonts
+  hold ASCII only.
+- **Names in one script are all kept**, as in Brussels or Minsk.
+- **"Continue on":** where the stretch after a turn lists only the local name,
+  it takes the readable name the same maneuver gives that name at the turn:
+  "Turn left onto Sotobori Street/405. Continue on Sotobori Street/405."
+- **Two names written as one:** Hong Kong, Macau and Morocco tag "海輝道 Hoi
+  Fai Road" or "Rue 12 زنقة" beside the local name alone. Such a name loses the
+  words of the other listed name, in whatever order they stand.
+- **Names Valhalla does not list:** `street_names` and `begin_street_names`
+  give the exact names of a maneuver's street. Valhalla 3.9.2 lists neither
+  junction names nor the names on guide signs, and a roundabout's first
+  maneuver lists none at all, so there the text is read. A neighbouring
+  maneuver's names count, and otherwise a run of letters goes when it is in a
+  script that neither the reader nor the instruction's own wording uses, the
+  name on the other side of its "/" is one the reader reads better, and the
+  run ends where a name can end. Latin is never read out of the text this way,
+  because Valhalla falls back to English wording ("Turn اليمين onto"; `zh-CN`
+  and `th-TH` come back entirely in English), so a Japanese reader keeps
+  "東京駅南口/Tokyo Station South Exit" at a junction.
+
+What it reaches depends on what the graph stores. Valhalla keeps a street's
+`name:<language>` only for the languages of its country's list (`ja;en` in
+Japan, `ar;en` in Saudi Arabia, `ar` alone in the Emirates), so on the planet
+graph of 2026-12-01 a street in Dubai, Moscow or Seoul has one name, in the
+local script, and this step has nothing to choose from. That is decided when
+the graph is built, not here: from the next refresh the build adds such a
+street's `name:en`, or else its `int_name`, to the names Valhalla keeps (see
+[English street names](../map-platform/routing/refresh-history.md#english-street-names)).
+On 334
+random Everyday legs in 43 cities asked in `en-US` on 2026-12-09, 403 of 6,149
+instructions changed and the ones holding letters outside Latin fell from 2,551
+to 2,159: Riyadh 108 to 9, Hong Kong 68 to 3, Singapore 42 to 0, Tokyo 50 to 8,
+Casablanca 34 to 4, Jeddah 32 to 4, Osaka 39 to 16, and no change in Dubai's
+street names, Moscow, Seoul, Athens, Bangkok or Tehran.
 
 ## Limits and configuration
 

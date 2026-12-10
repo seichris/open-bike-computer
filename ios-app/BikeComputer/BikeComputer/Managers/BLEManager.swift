@@ -1547,6 +1547,17 @@ class BLEManager: NSObject, ObservableObject {
     private var pendingDeregistrationDeviceID: String?
     private var pendingRenameDeviceID: String?
     private var deviceOperationTimeoutTimer: Timer?
+    /// A deregistration whose link ended before its receipt arrived. The
+    /// outcome is read from this Bicino the next time it is reached.
+    private var deregistrationConfirmationDeviceID: String?
+    private var deregistrationConfirmationTimer: Timer?
+#if HOST_TESTING
+    private var deregistrationConfirmationTimeout =
+        BLEDeregistrationConfirmationPolicy.timeout
+#else
+    private let deregistrationConfirmationTimeout =
+        BLEDeregistrationConfirmationPolicy.timeout
+#endif
     private var pendingConnectionAfterDisconnect: UUID?
     private var pendingScannedConnectionIdentifier: UUID?
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
@@ -4128,6 +4139,7 @@ class BLEManager: NSObject, ObservableObject {
             pairingError = "Connect to this Bicino before deregistering it."
             return
         }
+        cancelDeregistrationConfirmation()
         pendingDeregistrationDeviceID = device.deviceID
         deviceOperationDeviceID = device.deviceID
         deviceFeedbackDeviceID = device.deviceID
@@ -4155,6 +4167,9 @@ class BLEManager: NSObject, ObservableObject {
         }
         queueRememberedWatchControllerDeletion(deviceID: device.deviceID)
         deviceScreenConfigurationController.clearCache(deviceID: device.deviceID)
+        if deregistrationConfirmationDeviceID == device.deviceID {
+            cancelDeregistrationConfirmation()
+        }
 
         locallyForgottenPeripheralIdentifiers.insert(device.peripheralIdentifier)
         if pendingScannedConnectionIdentifier == device.peripheralIdentifier {
@@ -7629,16 +7644,75 @@ class BLEManager: NSObject, ObservableObject {
         authTimeoutTimer = nil
         // This link's disconnect callback will be ignored as non-current.
         cancelServiceChangeReconnect()
-        if pendingRenameDeviceID != nil || pendingDeregistrationDeviceID != nil {
-            pendingRenameDeviceID = nil
-            pendingDeregistrationDeviceID = nil
-            deviceOperationDeviceID = nil
-            pairingStatusMessage = nil
-            pairingError = "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed."
-            autoReconnect = true
-        }
+        settlePendingDeviceOperationAfterLinkLoss()
         clearTransferState()
         stopMonitoringRSSI()
+    }
+
+    /// A rename or deregistration was still waiting for its answer when the
+    /// link ended.
+    private func settlePendingDeviceOperationAfterLinkLoss() {
+        let outcome = BLEDeviceOperationLinkLossPolicy.outcome(
+            pendingRenameDeviceID: pendingRenameDeviceID,
+            pendingDeregistrationDeviceID: pendingDeregistrationDeviceID
+        )
+        guard outcome != .none else { return }
+        pendingRenameDeviceID = nil
+        pendingDeregistrationDeviceID = nil
+        deviceOperationDeviceID = nil
+        autoReconnect = true
+        switch outcome {
+        case .none:
+            break
+        case .reportUnconfirmed:
+            pairingStatusMessage = nil
+            pairingError = BLEDeregistrationConfirmationPolicy.unconfirmedMessage
+        case .confirmDeregistration(let deviceID):
+            beginDeregistrationConfirmation(deviceID: deviceID)
+        }
+    }
+
+    private func beginDeregistrationConfirmation(deviceID: String) {
+        deregistrationConfirmationDeviceID = deviceID
+        pairingError = nil
+        pairingStatusMessage = BLEDeregistrationConfirmationPolicy.statusMessage
+        deregistrationConfirmationTimer?.invalidate()
+        deregistrationConfirmationTimer = Timer.scheduledOnMainActor(
+            withTimeInterval: deregistrationConfirmationTimeout,
+            repeats: false
+        ) { [weak self] _ in
+            self?.finishDeregistrationConfirmation(
+                deviceID: deviceID,
+                resolution: .unreachable
+            )
+        }
+    }
+
+    private func finishDeregistrationConfirmation(
+        deviceID: String,
+        resolution: BLEDeregistrationConfirmationPolicy.Resolution
+    ) {
+        guard deregistrationConfirmationDeviceID == deviceID else { return }
+        deregistrationConfirmationDeviceID = nil
+        deregistrationConfirmationTimer?.invalidate()
+        deregistrationConfirmationTimer = nil
+        // Report only while this Bicino's row still shows the wait. Another
+        // flow that has replaced the message since keeps its own.
+        guard deviceFeedbackDeviceID == deviceID,
+              resolution != .unreachable ||
+                pairingStatusMessage ==
+                    BLEDeregistrationConfirmationPolicy.statusMessage,
+              let message = BLEDeregistrationConfirmationPolicy.errorMessage(
+                  for: resolution
+              ) else { return }
+        pairingStatusMessage = nil
+        pairingError = message
+    }
+
+    private func cancelDeregistrationConfirmation() {
+        deregistrationConfirmationDeviceID = nil
+        deregistrationConfirmationTimer?.invalidate()
+        deregistrationConfirmationTimer = nil
     }
 
     private func clearTransferState() {
@@ -8740,6 +8814,10 @@ class BLEManager: NSObject, ObservableObject {
         peripheral: CBPeripheral,
         registryAlreadyRemoved: Bool = false
     ) {
+        finishDeregistrationConfirmation(
+            deviceID: deviceID,
+            resolution: .deregistered
+        )
         if !registryAlreadyRemoved && !deviceRegistry.remove(deviceID: deviceID) {
             deviceOperationTimeoutTimer?.invalidate()
             deviceOperationTimeoutTimer = nil
@@ -9103,6 +9181,16 @@ class BLEManager: NSObject, ObservableObject {
         isPairingConfirmationSubmitting = false
         pairingStatusMessage = nil
         pairingError = nil
+        if let connectedDeviceID {
+            // An owner credential that still authenticates means the
+            // deregistration never applied; a fresh pairing means it did.
+            finishDeregistrationConfirmation(
+                deviceID: connectedDeviceID,
+                resolution: BLEDeregistrationConfirmationPolicy.resolution(
+                    completedPairing: completedPairing
+                )
+            )
+        }
         if completedPairing {
             completedPairingGeneration &+= 1
         }
@@ -10065,6 +10153,26 @@ class BLEManager: NSObject, ObservableObject {
     }
     var rideConnectionGenerationForTesting: UInt64 { rideDeliveryConnectionGeneration }
     func clearConnectionStateForTesting() { clearConnectionState() }
+    /// Registers `device` with this manager and marks the adopted link as its
+    /// authenticated session, as owner authentication would. Returns the
+    /// installation owner ID that the device's receipts are bound to.
+    func installOwnedDeviceForTesting(
+        _ device: KnownBikeComputerDevice,
+        ownerKey: Data
+    ) -> Data? {
+        guard deviceRegistry.saveOwnerKey(ownerKey, deviceID: device.deviceID),
+              let ownerID = deviceRegistry.installationOwnerID() else {
+            return nil
+        }
+        deviceRegistry.upsert(device, makeActive: true)
+        refreshKnownDevices()
+        connectedDeviceID = device.deviceID
+        isConnected = true
+        return ownerID
+    }
+    func setDeregistrationConfirmationTimeoutForTesting(_ timeout: TimeInterval) {
+        deregistrationConfirmationTimeout = timeout
+    }
 
     func installRideApplicationAcknowledgementRaceForTesting(
         commandID: UUID,
@@ -10751,7 +10859,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         isNavigationReady = false
         lastSentPhoneBatteryPercent = nil
         lastSentPhoneBatteryCharging = nil
-        peripheralName = peripheral.name ?? "BikeComputer"
+        peripheralName = peripheral.name ?? DeviceOwnershipProtocol.unregisteredDeviceName
         startMonitoringRSSI()
         startAuthenticationTimeout(for: peripheral)
         
@@ -10841,14 +10949,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         stopMonitoringRSSI()
         connectedDeviceID = nil
 
-        if pendingRenameDeviceID != nil || pendingDeregistrationDeviceID != nil {
-            pendingRenameDeviceID = nil
-            pendingDeregistrationDeviceID = nil
-            deviceOperationDeviceID = nil
-            pairingStatusMessage = nil
-            pairingError = "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed."
-            autoReconnect = true
-        }
+        settlePendingDeviceOperationAfterLinkLoss()
 
         if let nextIdentifier = BLEPendingHandoffPolicy.consume(
             &pendingConnectionAfterDisconnect
@@ -11897,9 +11998,13 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsClockScreen = advertisesScreenConfiguration &&
             screenConfigurationCapabilities?.supports(.clock) == true
         if advertisesScreenConfiguration,
-           let capabilities = screenConfigurationCapabilities,
+           var capabilities = screenConfigurationCapabilities,
            let peripheral = connectedPeripheral,
            let deviceID = connectedDeviceID {
+            capabilities.supportsMapNavigationStreetName = extendedFeatureFlags &
+                RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature != 0
+            capabilities.supportsMapNavigationGuidanceSize = extendedFeatureFlags &
+                RideBLEGeneratedProtocolV1.extendedMapNavigationGuidanceSizeFeature != 0
             let maximumPlaintextWriteBytes = max(
                 0,
                 peripheral.maximumWriteValueLength(for: .withResponse) -

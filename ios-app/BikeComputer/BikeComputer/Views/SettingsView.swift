@@ -4207,7 +4207,7 @@ private struct DeveloperSettingsView: View {
                 Text("Workout Heart Zones")
             } footer: {
                 Text(
-                    "Bicino calculates five fallback heart-rate zones from this value and syncs it to Watch. The default is 190 BPM. Apple Health zones, when available, use their own thresholds; this setting does not change them. Compatible bike firmware uses Apple Health zones when available, and these labelled Bicino fallback zones on older Watch systems. Older bike firmware retains its five-zone display."
+                    "The app calculates five fallback heart-rate zones from this value and syncs it to Watch. The default is 190 BPM. Apple Health zones, when available, use their own thresholds; this setting does not change them. Compatible Bicino firmware uses Apple Health zones when available, and these labelled fallback zones on older Watch systems. Older Bicino firmware retains its five-zone display."
                 )
             }
 
@@ -4249,7 +4249,7 @@ private struct DeveloperSettingsView: View {
                             cyclingSensorDetectionCoordinator
                     )
                 } label: {
-                    Label("Manage Bike Computers", systemImage: "bicycle")
+                    Label("Bicino & Bike Sensors", systemImage: "bicycle")
                 }
 
                 Button(action: {
@@ -4290,7 +4290,7 @@ private struct DeveloperSettingsView: View {
 
     private var connectionSummary: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("Bike Computer")
+            Text("Bicino")
                 .font(.body)
 
             Spacer()

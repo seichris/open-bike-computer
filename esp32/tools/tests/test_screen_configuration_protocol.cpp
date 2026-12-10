@@ -548,16 +548,111 @@ int main() {
     uint8_t payload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
     Writer writer(payload, sizeof(payload));
     assert(encodeMapProfile(writer, profile, ScreenType::MapNavigation));
-    assert(writer.size() == 19 && payload[18] == rotation);
+    assert(writer.size() == 21 && payload[18] == rotation && payload[19] == 1 &&
+           payload[20] == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE);
     MapProfile decodedProfile{};
     Reader reader(payload, sizeof(payload));
     assert(decodeMapProfile(reader, sizeof(payload), ScreenType::MapNavigation,
                             decodedProfile));
-    assert(reader.remaining() == 0 && decodedProfile.rotationMode == rotation);
+    assert(reader.remaining() == 0 && decodedProfile.rotationMode == rotation &&
+           decodedProfile.streetNameShown);
     Reader legacyReader(payload, 18);
+    decodedProfile.streetNameShown = false;
     assert(decodeMapProfile(legacyReader, 18, ScreenType::MapNavigation,
                             decodedProfile));
-    assert(legacyReader.remaining() == 0 && decodedProfile.rotationMode == 1);
+    assert(legacyReader.remaining() == 0 && decodedProfile.rotationMode == 1 &&
+           decodedProfile.streetNameShown);
+  }
+  // The street-name flag is the 20th byte. A 19-byte payload from an app
+  // before client version 39 keeps the street shown; anything but 0 or 1 is
+  // malformed, and only Map + Navigation accepts the shorter lengths.
+  static_assert(MAP_NAVIGATION_PAYLOAD_BYTES == 21);
+  {
+    auto profile = defaultMapProfile(ScreenType::MapNavigation);
+    assert(profile.streetNameShown);
+    profile.streetNameShown = false;
+    uint8_t payload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
+    Writer writer(payload, sizeof(payload));
+    assert(encodeMapProfile(writer, profile, ScreenType::MapNavigation));
+    assert(writer.size() == 21 && payload[19] == 0);
+    MapProfile decodedProfile{};
+    Reader reader(payload, sizeof(payload));
+    assert(decodeMapProfile(reader, sizeof(payload), ScreenType::MapNavigation,
+                            decodedProfile));
+    assert(reader.remaining() == 0 && !decodedProfile.streetNameShown);
+    Reader withoutStreetName(payload, 19);
+    assert(decodeMapProfile(withoutStreetName, 19, ScreenType::MapNavigation,
+                            decodedProfile));
+    assert(withoutStreetName.remaining() == 0 && decodedProfile.streetNameShown &&
+           decodedProfile.rotationMode == profile.rotationMode);
+    payload[19] = 2;
+    Reader invalid(payload, sizeof(payload));
+    assert(!decodeMapProfile(invalid, sizeof(payload), ScreenType::MapNavigation,
+                             decodedProfile));
+    for (std::size_t length : {std::size_t{17}, std::size_t{22}}) {
+      uint8_t longer[22]{};
+      std::memcpy(longer, payload, sizeof(payload));
+      Reader wrong(longer, length);
+      assert(!decodeMapProfile(wrong, length, ScreenType::MapNavigation,
+                               decodedProfile));
+    }
+    auto mapProfile = defaultMapProfile(ScreenType::Map);
+    uint8_t mapPayload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
+    Writer mapWriter(mapPayload, sizeof(mapPayload));
+    assert(encodeMapProfile(mapWriter, mapProfile, ScreenType::Map));
+    assert(mapWriter.size() == MAP_PAYLOAD_BYTES);
+    Reader mapAsLonger(mapPayload, 19);
+    assert(!decodeMapProfile(mapAsLonger, 19, ScreenType::Map, decodedProfile));
+
+  }
+  // The guidance size is the 21st byte, 1 to 6; 0 and 7 are malformed. Size 5
+  // is the default, and a profile without the size gets it: a 20-byte payload
+  // from an app before client version 40, or a 19- or 18-byte profile stored
+  // by build 110 and earlier, which also shows the street name.
+  {
+    auto profile = defaultMapProfile(ScreenType::MapNavigation);
+    assert(profile.guidanceSize == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE &&
+           MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE == 5);
+    for (uint8_t size = MAP_NAVIGATION_MINIMUM_GUIDANCE_SIZE;
+         size <= MAP_NAVIGATION_MAXIMUM_GUIDANCE_SIZE; ++size) {
+      profile.guidanceSize = size;
+      profile.streetNameShown = (size % 2) == 0;
+      uint8_t payload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
+      Writer writer(payload, sizeof(payload));
+      assert(encodeMapProfile(writer, profile, ScreenType::MapNavigation));
+      assert(writer.size() == 21 && payload[20] == size);
+      MapProfile decodedProfile{};
+      Reader reader(payload, sizeof(payload));
+      assert(decodeMapProfile(reader, sizeof(payload),
+                              ScreenType::MapNavigation, decodedProfile));
+      assert(reader.remaining() == 0 && decodedProfile.guidanceSize == size &&
+             decodedProfile.streetNameShown == profile.streetNameShown);
+      Reader withoutSize(payload, 20);
+      assert(decodeMapProfile(withoutSize, 20, ScreenType::MapNavigation,
+                              decodedProfile));
+      assert(withoutSize.remaining() == 0 &&
+             decodedProfile.guidanceSize == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE &&
+             decodedProfile.streetNameShown == profile.streetNameShown);
+      for (const std::size_t olderLength : {std::size_t{19}, std::size_t{18}}) {
+        MapProfile older{};
+        Reader olderReader(payload, olderLength);
+        assert(decodeMapProfile(olderReader, olderLength,
+                                ScreenType::MapNavigation, older));
+        assert(olderReader.remaining() == 0 &&
+               older.guidanceSize == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE &&
+               older.streetNameShown);
+      }
+    }
+    for (uint8_t invalidSize : {uint8_t{0}, uint8_t{7}, uint8_t{255}}) {
+      profile.guidanceSize = invalidSize;
+      uint8_t payload[MAP_NAVIGATION_PAYLOAD_BYTES]{};
+      Writer writer(payload, sizeof(payload));
+      assert(encodeMapProfile(writer, profile, ScreenType::MapNavigation));
+      MapProfile decodedProfile{};
+      Reader reader(payload, sizeof(payload));
+      assert(!decodeMapProfile(reader, sizeof(payload),
+                               ScreenType::MapNavigation, decodedProfile));
+    }
   }
   Document minimal{};
   minimal.defaultInstanceID = 0x01020304;

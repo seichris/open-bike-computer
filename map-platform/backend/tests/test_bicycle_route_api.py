@@ -517,6 +517,48 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
         self.assertEqual(self.post(payload).status_code, 200)
         self.assertEqual(self.transport.requests[-1]["body"]["language"], "en-US")
 
+    def test_instructions_keep_the_street_names_the_rider_reads(self):
+        # DUBAI_ROUTE names its second maneuver's street in two scripts. Here
+        # another one gets an English name beside its Arabic one, as the
+        # graph stores them where OpenStreetMap has both.
+        answer = json.loads(DUBAI_ROUTE)
+        named = answer["trip"]["legs"][0]["maneuvers"][8]
+        self.assertEqual(named["instruction"], "Turn right onto شارع السطوة/D90.")
+        named["instruction"] = "Turn right onto شارع السطوة/Al Satwa Road/D90."
+        named["street_names"] = ["شارع السطوة", "Al Satwa Road", "D90"]
+        self.transport.body = json.dumps({**answer, "alternates": [{"trip": answer["trip"]}]}).encode()
+
+        def instructions(locale: str) -> tuple[list[str], list[str]]:
+            body = self.post(route_payload(locale=locale, alternatives=1)).json()
+            return tuple(  # type: ignore[return-value]
+                [route["maneuvers"][index]["instruction"] for index in (0, 1, 8, 10)]
+                for route in (body["route"], body["alternatives"][0])
+            )
+
+        english = [
+            # No English name in the graph: the only name stays.
+            "Bike south on 91b شارع.",
+            "Bear right toward Al Safa Street.",
+            "Turn right onto Al Satwa Road/D90.",
+            # A road number never takes a name's place.
+            "Turn right onto شارع الوصل/D92.",
+        ]
+        self.assertEqual(instructions("en_AE"), (english, english))
+        self.assertEqual(instructions("de-DE"), (english, english))
+        arabic = [
+            "Bike south on 91b شارع.",
+            # Not a listed street name, and the wording is English: left alone.
+            "Bear right toward Al Safa Street/شارع الصفا.",
+            "Turn right onto شارع السطوة/D90.",
+            "Turn right onto شارع الوصل/D92.",
+        ]
+        self.assertEqual(instructions("ar-AE"), (arabic, arabic))
+        # A route is refused for an empty instruction as before, never for its names.
+        self.assertEqual(route_from_trip(answer["trip"])["maneuvers"][8]["instruction"],
+                         "Turn right onto Al Satwa Road/D90.")
+        self.assertEqual(route_from_trip(answer["trip"], reader_language="ar")["maneuvers"][8]["instruction"],
+                         "Turn right onto شارع السطوة/D90.")
+
     def test_no_route_too_long_and_non_bicycle_answers_are_unavailable_outcomes(self):
         cases = [
             (400, NO_PATH, "no_bicycle_route"),

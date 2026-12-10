@@ -73,16 +73,28 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
     var supportedScreenTypes: UInt32
     var supportedRideStatsWidgets: UInt32
     var maximumDocumentBytes: UInt16
+    /// CAP2 extended bit 10, not part of the screen TLV: the Bicino reads the
+    /// Map + Navigation street-name byte. Without it the app sends the 19-byte
+    /// Map + Navigation profile, which such firmware requires.
+    var supportsMapNavigationStreetName = false
+    /// CAP2 extended bit 11: the Bicino reads the Map + Navigation turn panel
+    /// size after the street-name byte. Without it the app leaves the size out.
+    var supportsMapNavigationGuidanceSize = false
 
-    static let v1 = DeviceScreenConfigurationCapabilities(
-        schemaVersion: RideBLEGeneratedProtocolV1.screenConfigurationSchemaVersion,
-        maximumInstances: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationInstances),
-        maximumNameBytes: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationNameBytes),
-        rideStatsSlotCount: UInt8(RideBLEGeneratedProtocolV1.rideStatsConfigurationSlotCount),
-        supportedScreenTypes: ConfiguredDeviceScreenType.allCases.reduce(0) { $0 | $1.bit },
-        supportedRideStatsWidgets: RideStatsWidget.allCases.reduce(0) { $0 | $1.bit },
-        maximumDocumentBytes: UInt16(RideBLEGeneratedProtocolV1.maximumScreenConfigurationDocumentBytes)
-    )
+    static let v1: DeviceScreenConfigurationCapabilities = {
+        var capabilities = DeviceScreenConfigurationCapabilities(
+            schemaVersion: RideBLEGeneratedProtocolV1.screenConfigurationSchemaVersion,
+            maximumInstances: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationInstances),
+            maximumNameBytes: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationNameBytes),
+            rideStatsSlotCount: UInt8(RideBLEGeneratedProtocolV1.rideStatsConfigurationSlotCount),
+            supportedScreenTypes: ConfiguredDeviceScreenType.allCases.reduce(0) { $0 | $1.bit },
+            supportedRideStatsWidgets: RideStatsWidget.allCases.reduce(0) { $0 | $1.bit },
+            maximumDocumentBytes: UInt16(RideBLEGeneratedProtocolV1.maximumScreenConfigurationDocumentBytes)
+        )
+        capabilities.supportsMapNavigationStreetName = true
+        capabilities.supportsMapNavigationGuidanceSize = true
+        return capabilities
+    }()
 
     func supports(_ type: ConfiguredDeviceScreenType) -> Bool {
         supportedScreenTypes & type.bit != 0
@@ -145,6 +157,11 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     static let poiVisibilityMask: UInt32 = 0x1f << 18
     static let terrainVisibilityMask: UInt32 = 0x3c000
     static let terrain3DVisibilityMask: UInt32 = 1 << 17
+    /// Map + Navigation turn panel sizes: 6 is the largest.
+    static let guidanceSizes: ClosedRange<UInt8> = 1...6
+    /// Size 5 by default, also for a profile read without the size: at size 6
+    /// the panel with the street name covers part of the rider's moving arrow.
+    static let defaultGuidanceSize: UInt8 = 5
     static let allowedVisibilityMask: UInt32 =
         defaultVisibilityMask | contoursVisibilityMask | terrainVisibilityMask | poiVisibilityMask
 
@@ -163,6 +180,11 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     var birdsEyeEnabled = true
     var birdsEyePerspective: UInt8 = 1
     var buildings3DEnabled = true
+    /// Map + Navigation only: the street of the next turn above the arrow.
+    var streetNameShown = true
+    /// Map + Navigation only: the size of the turn panel (the black area with
+    /// the arrow, the distance and the street), 1 to 6.
+    var guidanceSize: UInt8 = defaultGuidanceSize
 
     static var mapDefault: DeviceScreenMapProfile {
         var profile = DeviceScreenMapProfile()
@@ -218,7 +240,8 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
             return visibilityMask & Self.terrainVisibilityMask == 0 && rotationMode <= 1
         case .mapPlusNavigation:
             return visibilityMask & (Self.terrainVisibilityMask & ~Self.terrain3DVisibilityMask) == 0 &&
-                birdsEyePerspective <= 4 && rotationMode <= 1
+                birdsEyePerspective <= 4 && rotationMode <= 1 &&
+                Self.guidanceSizes.contains(guidanceSize)
         default: return false
         }
     }
@@ -526,7 +549,7 @@ enum DeviceScreenConfigurationCodec {
         data.appendWireUInt32LE(document.defaultInstanceID)
         for instance in document.instances {
             let name = Data(instance.name.utf8)
-            let payload = try encodePayload(instance)
+            let payload = try encodePayload(instance, capabilities: capabilities)
             data.appendWireUInt32LE(instance.id)
             data.append(instance.type.rawValue)
             data.append(instance.enabled ? 1 : 0)
@@ -612,7 +635,10 @@ enum DeviceScreenConfigurationCodec {
         return data.wireUInt32LE(at: data.count - 4)
     }
 
-    private static func encodePayload(_ instance: DeviceScreenInstance) throws -> Data {
+    private static func encodePayload(
+        _ instance: DeviceScreenInstance,
+        capabilities: DeviceScreenConfigurationCapabilities
+    ) throws -> Data {
         var payload = Data([payloadVersion])
         switch instance.type {
         case .map, .mapPlusNavigation, .nearby:
@@ -636,6 +662,12 @@ enum DeviceScreenConfigurationCodec {
                 payload.append(profile.birdsEyePerspective)
                 payload.append(profile.buildings3DEnabled ? 1 : 0)
                 payload.append(profile.rotationMode)
+                if capabilities.supportsMapNavigationStreetName {
+                    payload.append(profile.streetNameShown ? 1 : 0)
+                    if capabilities.supportsMapNavigationGuidanceSize {
+                        payload.append(profile.guidanceSize)
+                    }
+                }
             }
         case .rideStats:
             guard let layout = instance.rideStatsLayout else {
@@ -665,9 +697,17 @@ enum DeviceScreenConfigurationCodec {
         var rideStatsLayout: RideStatsLayout?
         switch type {
         case .map, .mapPlusNavigation, .nearby:
-            let expectedCount = type == .map || type == .nearby ? 16 : 19
+            // Map + Navigation: 21 bytes with the turn panel size; 20 from
+            // firmware without it (size 6), 19 from firmware without the
+            // street-name flag and 18 from firmware before rotation, both with
+            // the street shown.
+            let expectedCount = type == .map || type == .nearby ? 16 : 21
             let legacyNavigation = type == .mapPlusNavigation && payload.count == 18
-            guard payload.count == expectedCount || legacyNavigation else {
+            let withoutStreetName = legacyNavigation ||
+                (type == .mapPlusNavigation && payload.count == 19)
+            let withoutGuidanceSize = withoutStreetName ||
+                (type == .mapPlusNavigation && payload.count == 20)
+            guard payload.count == expectedCount || withoutGuidanceSize else {
                 throw DeviceScreenConfigurationValidationError.invalidPayload
             }
             var profile = type == .map
@@ -699,6 +739,20 @@ enum DeviceScreenConfigurationCodec {
                 profile.buildings3DEnabled = buildings == 1
                 if !legacyNavigation {
                     profile.rotationMode = try reader.byte()
+                }
+                if !withoutStreetName {
+                    let streetName = try reader.byte()
+                    guard streetName <= 1 else {
+                        throw DeviceScreenConfigurationValidationError.invalidPayload
+                    }
+                    profile.streetNameShown = streetName == 1
+                }
+                if !withoutGuidanceSize {
+                    let size = try reader.byte()
+                    guard DeviceScreenMapProfile.guidanceSizes.contains(size) else {
+                        throw DeviceScreenConfigurationValidationError.invalidPayload
+                    }
+                    profile.guidanceSize = size
                 }
             }
             mapProfile = profile

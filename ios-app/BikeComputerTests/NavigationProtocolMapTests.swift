@@ -3730,14 +3730,10 @@ extension NavigationProtocolTests {
 
     /// Messages on iPhone and Apple Watch call the device a Bicino. Comments,
     /// log lines and scan reasons are not shown to riders. A message split
-    /// over lines with `+` is read as one. The texts listed here keep the
-    /// older wording on purpose: screen titles whose naming is undecided, and
-    /// the two descriptions that say what a Bicino is.
+    /// over lines with `+` is read as one. The two texts listed here keep
+    /// "bike computer" on purpose: they say what a Bicino is.
     static func testMessagesNameTheBicino() {
         let textsKeptOnPurpose: Set<String> = [
-            "Add Bike Computer",
-            "Bike Computer",
-            "Manage Bike Computers",
             "Bicino bike computer",
             "Shows a screen on the connected Bicino bike computer."
         ]
@@ -8964,6 +8960,82 @@ extension NavigationProtocolTests {
         assert(NavigationPacketBuilder.data(from: "1|4294967295|Turn", maxLength: 4) == nil, "oversized prefix fails")
         let fallbackData = NavigationPacketBuilder.data(from: "1|100|", maxLength: NavigationPacketBuilder.protocolMaxBytes)
         assertEqual(String(data: fallbackData ?? Data(), encoding: .utf8), "1|100|Continue", "empty instruction falls back to continue")
+
+        // The Bicino's fonts hold ASCII, the degree sign and the bullet, so the instruction is spelled in
+        // ASCII before it is cut. The phone's own text is not touched: only the packet is.
+        func sent(_ instruction: String) -> String {
+            let data = NavigationPacketBuilder.data(
+                from: "1|100|\(instruction)",
+                maxLength: NavigationPacketBuilder.protocolMaxBytes
+            )
+            let packet = String(data: data ?? Data(), encoding: .utf8) ?? ""
+            assert(packet.hasPrefix("1|100|"), "a spelled packet keeps its prefix")
+            return String(packet.dropFirst("1|100|".count))
+        }
+        assertEqual(sent("Turn right onto Rua António Maria Cardoso."),
+                    "Turn right onto Rua Antonio Maria Cardoso.", "accents are dropped from Latin letters")
+        assertEqual(sent("Bear left onto Straße des 17. Juni."),
+                    "Bear left onto Strasse des 17. Juni.", "a sharp s is spelled out")
+        assertEqual(sent("Turn left onto Đường Nguyễn Huệ."),
+                    "Turn left onto Duong Nguyen Hue.", "Vietnamese is spelled without its marks")
+        assertEqual(sent("Turn left onto Ærøskøbing Łódź."),
+                    "Turn left onto AEroskobing Lodz.", "letters with no accent to drop are spelled too")
+        assertEqual(sent("Turn left onto Тверская улица/М10."),
+                    "Turn left onto Tverskaya ulitsa/M10.", "Cyrillic is spelled the way English texts write it")
+        // The system's spelling of these is "Puskin\"", "Nevskij prospekt", "Selkovskoe sosse".
+        for (cyrillic, latin) in [
+            ("Кафе Пушкинъ", "Kafe Pushkin"),
+            ("Невский проспект", "Nevsky prospekt"),
+            ("Красный Октябрь", "Krasny Oktyabr"),
+            ("Щёлковское шоссе", "Shchyolkovskoe shosse"),
+            ("улица Чайковского", "ulitsa Chaykovskogo"),
+            ("Юго-Западная", "Yugo-Zapadnaya"),
+            ("Подъезд 3", "Podyezd 3"),
+            ("Васильевский остров", "Vasilyevsky ostrov"),
+            ("бульвар Эрмитаж", "bulvar Ermitazh"),
+            ("ПЛОЩАДЬ ЖУКОВА", "PLOSHCHAD ZHUKOVA"),
+            ("Цветной Бульвар", "Tsvetnoy Bulvar"),
+            ("Я", "Ya"),
+            ("Улица Я. Гашека", "Ulitsa Ya. Gasheka"),
+            ("Велико Търново", "Veliko Tarnovo"),
+            ("Кольо Фичето", "Kolyo Ficheto"),
+            ("Їжакова, Європейська, Ґонти, вулиця", "Yizhakova, Yevropeyska, Gonti, vulitsya"),
+            ("вуліца Лазо", "vulitsa Lazo"),
+            ("Његошева, Ђорђа, Џона", "Njegosheva, Djordja, Dzona"),
+        ] {
+            assertEqual(DeviceText.drawable(cyrillic), latin, "\(cyrillic) is spelled for an English reader")
+        }
+        assertEqual(DeviceText.drawable("Невски\u{438}\u{306} и Щ\u{435}\u{308}лково"), "Nevsky i Shchyolkovo",
+                    "a letter that arrives with a separate mark is spelled like the composed one")
+        assertEqual(CyrillicSpelling.spelled("Rua António • 21°"), "Rua António • 21°",
+                    "text with no Cyrillic letter is left to the system's spelling")
+        // A letter the table does not hold, here a Kazakh one, still gets the system's spelling.
+        let kazakh = DeviceText.drawable("Көктем көшесі")
+        assert(kazakh.utf8.allSatisfy { $0 < 0x80 } && kazakh.hasPrefix("K") && kazakh.contains("ktem k"),
+               "a Cyrillic letter outside the table is spelled by the system: \(kazakh)")
+        assertEqual(sent("Turn right onto Οδός Ερμού."),
+                    "Turn right onto Odos Ermou.", "Greek is spelled in Latin letters")
+        for name in ["شارع اليمامة", "中山路", "外堀通り", "さくら通り", "테헤란로", "ถนนสุขุมวิท", "רחוב דיזנגוף",
+                     "रिंग रोड", "რუსთაველის გამზირი"] {
+            let text = sent("Turn right onto \(name).")
+            assert(text.utf8.allSatisfy { $0 < 0x80 }, "\(name) reaches the Bicino in ASCII: \(text)")
+            assert(text.hasPrefix("Turn right onto ") && text.hasSuffix(".") &&
+                   text.dropFirst("Turn right onto ".count).dropLast().contains(where: \.isLetter),
+                   "\(name) keeps a name the rider can read: \(text)")
+        }
+        assertEqual(sent("Climb 25° • l’Église “north”"), "Climb 25° • l'Eglise \"north\"",
+                    "the degree sign and the bullet stay, quotes become plain")
+        assertEqual(sent("Ride 🚲 on"), "Ride on", "a character with no spelling leaves no gap")
+        assertEqual(sent("🚲"), "Continue", "an instruction with nothing to draw falls back to continue")
+        assertEqual(sent("Turn left onto Main Street."), "Turn left onto Main Street.", "ASCII passes unchanged")
+        // Spelling comes before the cut: 63 bytes of Cyrillic are 31 letters, of its spelling 63.
+        let longCyrillic = sent("Поверните направо на улицу Большая Садовая и следуйте по ней до конца")
+        assert(longCyrillic.utf8.allSatisfy { $0 < 0x80 }, "a long instruction is spelled before it is cut")
+        assert((56...NavigationPacketBuilder.instructionMaxBytes).contains(longCyrillic.utf8.count),
+               "a spelled instruction fills the firmware's limit: \(longCyrillic.utf8.count)")
+        assert(!longCyrillic.hasSuffix(" "), "a cut instruction does not end in a space")
+        assertEqual(DeviceText.drawable("  Zürich\u{A0}Hauptbahnhof  "), "Zurich Hauptbahnhof",
+                    "text for the Bicino is trimmed and a no-break space is a space")
     }
 
     static func testNavigationWriteQueue() {
@@ -11671,8 +11743,16 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
-        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 38,
-                    "capability version negotiates the fine hillshade extension")
+        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 40,
+                    "capability version negotiates the Map + Navigation turn panel size after the street-name setting")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature, 1 << 10,
+                    "extended bit 10 advertises the Map + Navigation street-name setting")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameMinimumClientVersion, 39,
+                    "the street-name setting requires the version 39 client")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationGuidanceSizeFeature, 1 << 11,
+                    "extended bit 11 advertises the Map + Navigation turn panel size")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationGuidanceSizeMinimumClientVersion, 40,
+                    "the turn panel size requires the version 40 client")
         assertEqual(RideBLEGeneratedProtocolV1.extendedBoardDisplayMetadataFeature, 1 << 4, "extended bit 4 advertises board display metadata without reusing terrain bit 31")
         assertEqual(RideBLEGeneratedProtocolV1.extendedBoardDisplayMetadataMinimumClientVersion, 34, "board metadata requires the coordinated version 34 client")
         assertEqual(RideBLEGeneratedProtocolV1.boardDisplayTLVType, 4, "board metadata has its own TLV after the extended feature word")

@@ -142,6 +142,23 @@ inline bool supportsRouteReferenceTrack(uint8_t clientVersion,
          clientVersion >= ride_ble_protocol_generated::
                               EXTENDED_ROUTE_REFERENCE_TRACK_V1_MINIMUM_CLIENT_VERSION;
 }
+// The Map + Navigation "Show Street Name" setting is the 20th byte of that
+// screen's profile in the screen document, so it rides on screen
+// configuration; older clients keep sending 19 bytes (street shown).
+inline bool supportsMapNavigationStreetName(uint8_t clientVersion,
+                                            bool screenConfiguration) {
+  return screenConfiguration &&
+         clientVersion >= ride_ble_protocol_generated::
+                              EXTENDED_MAP_NAVIGATION_STREET_NAME_MINIMUM_CLIENT_VERSION;
+}
+// The Map + Navigation guidance size (1-6) is the 21st byte of that profile;
+// clients before version 40 keep sending 20 bytes (size 6).
+inline bool supportsMapNavigationGuidanceSize(uint8_t clientVersion,
+                                              bool screenConfiguration) {
+  return screenConfiguration &&
+         clientVersion >= ride_ble_protocol_generated::
+                              EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_MINIMUM_CLIENT_VERSION;
+}
 inline bool supportsMapNavigationOrientation(uint8_t clientVersion,
                                               bool implementationEnabled) {
   return implementationEnabled &&
@@ -194,7 +211,10 @@ constexpr uint32_t SUPPORTED_EXTENDED_FEATURES =
     generated::EXTENDED_POSITION_SOURCE_METADATA_FEATURE |
     generated::EXTENDED_SCREEN_ACTIVATION_V1_FEATURE |
     // Drawn as a thin black line under the white-haloed guidance line.
-    generated::EXTENDED_ROUTE_REFERENCE_TRACK_V1_FEATURE;
+    generated::EXTENDED_ROUTE_REFERENCE_TRACK_V1_FEATURE |
+    // The board draws the same Map + Navigation overlay.
+    generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE |
+    generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_FEATURE;
 static_assert((UNSUPPORTED_FEATURES & SUPPORTED_FEATURES) == 0 &&
                   (UNSUPPORTED_FEATURES | SUPPORTED_FEATURES) ==
                       generated::ALL_FEATURES,

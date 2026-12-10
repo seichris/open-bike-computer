@@ -672,7 +672,7 @@ Every `ble disconnected` event of the active link carries why it ended:
 | `disconnectReason` | NimBLE's host status for the GAP disconnect event, `0x200` plus the HCI reason: `520` connection supervision timeout (the radio link was lost), `531` the peer ended it, `534` the firmware ended it, `546` LL response timeout, `571` unacceptable connection parameters, `574` the connection never established. `0` when the GAP event was not observed for the active link. |
 | `durationMs` | Milliseconds since the matching `ble connected` event. |
 | `state` | `authenticated` when the owner session was authenticated at the moment of the loss, otherwise `unauthenticated`. |
-| `reason` | The firmware's own cause when it requested the disconnect: `unauthenticated_deadline` (the 12-second window for an unauthenticated client, 120 seconds while pairing), `ownership_lost`, `ownership_invalidated`; `remote` when the peer, the link or the controller ended it. |
+| `reason` | The firmware's own cause when it requested the disconnect: `unauthenticated_deadline` (the 12-second window for an unauthenticated client, 120 seconds while pairing), `ownership_lost`, `ownership_invalidated`; `remote` when the peer, the link or the controller ended it. After a deregistration the firmware keeps the link for up to 500 ms so that the receipt arrives and the phone normally ends it first; the record still says `ownership_invalidated`, because the firmware had asked for that link to end. |
 
 Read `disconnectReason` and `reason` together: `534` with a named `reason` is a
 deliberate firmware disconnect, `520` with `remote` is a link that timed out

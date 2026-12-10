@@ -24,6 +24,8 @@
 #include "../../ride_automation/ride_automation_runtime.hpp"
 #include "destinationPickerLayout.hpp"
 #include "guiLayout.hpp"
+#include "mapGuidanceLayout.hpp"
+#include "mapGuidanceOverlay.hpp"
 #include "mapRenderPolicy.hpp"
 #include "mapTileTransition.hpp"
 #include "navigationContentMode.hpp"
@@ -90,8 +92,12 @@ lv_obj_t *btnZoomIn;
 lv_obj_t *btnZoomOut;
 
 static lv_obj_t *mapGuidanceOverlay;
+static lv_obj_t *mapGuidanceStreet;
 static lv_obj_t *mapGuidanceArrow;
 static lv_obj_t *mapGuidanceDistance;
+// The visible Map + Navigation screen's "Show Street Name" setting.
+static bool mapGuidanceStreetShown = true;
+static uint8_t mapGuidanceSize = map_guidance_layout::kDefaultSize;
 static map_tile_transition::State mapTileTransition;
 static uint32_t mapTileTransitionStartedMs = 0;
 static bool mapTileTransitionUsedRenderAhead = false;
@@ -697,6 +703,17 @@ uint32_t currentMapRenderProfileSignature() {
   return mapRenderProfileSignature;
 }
 
+static MapGuidanceOverlayParts mapGuidanceParts() {
+  return {mapGuidanceOverlay, mapGuidanceStreet, mapGuidanceArrow,
+          mapGuidanceDistance};
+}
+
+static void applyMapGuidanceLayout(bool streetShown, uint8_t size) {
+  mapGuidanceStreetShown = streetShown;
+  mapGuidanceSize = size;
+  setMapGuidanceLayout(mapGuidanceParts(), streetShown, size);
+}
+
 static void applyMapInstanceProfile(
     const screen_configuration_protocol::ScreenInstance &instance) {
   if (instance.type != screen_configuration_protocol::ScreenType::Map &&
@@ -737,6 +754,7 @@ static void applyMapInstanceProfile(
         source.birdsEyePerspective;
     mapRenderSettings.mapNavigation3DBuildingsEnabled =
         source.buildings3DEnabled;
+    applyMapGuidanceLayout(source.streetNameShown, source.guidanceSize);
   }
   mapRenderInstanceID = instance.id;
   mapRenderInstanceType = static_cast<uint8_t>(instance.type);
@@ -1027,10 +1045,6 @@ static void prepareNextMapScreenRenderAhead(tileName current) {
         static_cast<unsigned long>(mapRenderProfileSignature));
 }
 
-static uint16_t mapGuidanceOverlayHeight() {
-  return TFT_HEIGHT / 3;
-}
-
 static lv_obj_t *createDestinationPickerContainer(lv_obj_t *parent) {
   lv_obj_t *container = lv_obj_create(parent);
   lv_obj_remove_style_all(container);
@@ -1219,12 +1233,14 @@ static void renderDestinationPicker(DestinationPickerView &picker) {
 }
 
 static void updateMapGuidanceOverlay() {
-  if (!mapGuidanceOverlay || !mapGuidanceArrow || !mapGuidanceDistance) {
+  if (!mapGuidanceOverlay || !mapGuidanceStreet || !mapGuidanceArrow ||
+      !mapGuidanceDistance) {
     return;
   }
 
   const bool hasNavigationData = hasCurrentNavigationData();
   if (navigation_content_mode::hidesMapGuidanceOverlay(hasNavigationData)) {
+    setMapGuidanceStreet(mapGuidanceParts(), "", 0);
     setImageAngleIfChanged(mapGuidanceArrow, 0);
     setLabelTextIfChanged(mapGuidanceDistance, "--");
     setHiddenIfChanged(mapGuidanceOverlay, true);
@@ -1232,8 +1248,9 @@ static void updateMapGuidanceOverlay() {
   }
 
   NavigationData navData = getCurrentNavigationData();
-  setImageAngleIfChanged(mapGuidanceArrow,
-                         navigationArrowAngle(navData.iconID));
+  const int16_t arrowAngle = navigationArrowAngle(navData.iconID);
+  setMapGuidanceStreet(mapGuidanceParts(), navData.instruction, arrowAngle);
+  setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);
   setNavigationDistanceLabel(mapGuidanceDistance, navData.distance);
   if (activeTile == MAP_GUIDANCE && !mapTileTransition.pending && mapTile &&
       !lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN)) {
@@ -2187,44 +2204,22 @@ void updateNavEvent(lv_event_t *event) {
   char formattedInstruction[160];
   formatNavigationInstruction(navData.instruction, formattedInstruction,
                               sizeof(formattedInstruction));
-  setLabelTextIfChanged(nameNav, formattedInstruction);
+  setNavigationInstruction(formattedInstruction);
   setNavigationDistanceLabel(distNav, navData.distance);
 
   setImageAngleIfChanged(arrowNav, navigationArrowAngle(navData.iconID));
 }
 
 static void createMapGuidanceOverlay() {
-  const uint16_t overlayHeight = mapGuidanceOverlayHeight();
-
-  mapGuidanceOverlay = lv_obj_create(mainScreen);
-  lv_obj_remove_style_all(mapGuidanceOverlay);
-  lv_obj_set_size(mapGuidanceOverlay, TFT_WIDTH, overlayHeight);
-  lv_obj_set_pos(mapGuidanceOverlay, 0, TFT_HEIGHT - overlayHeight);
-  lv_obj_clear_flag(mapGuidanceOverlay, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_flag(mapGuidanceOverlay, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_style_bg_color(mapGuidanceOverlay, lv_color_black(), 0);
-  lv_obj_set_style_bg_opa(mapGuidanceOverlay, 230, 0);
-  lv_obj_set_style_pad_all(mapGuidanceOverlay, 8, 0);
+  const MapGuidanceOverlayParts parts =
+      createMapGuidanceOverlayParts(mainScreen);
+  mapGuidanceOverlay = parts.overlay;
+  mapGuidanceStreet = parts.street;
+  mapGuidanceArrow = parts.arrow;
+  mapGuidanceDistance = parts.distance;
+  applyMapGuidanceLayout(mapGuidanceStreetShown, mapGuidanceSize);
   lv_obj_add_event_cb(mapGuidanceOverlay, mapGuidanceOverlayTapEvent,
                       LV_EVENT_CLICKED, NULL);
-
-  mapGuidanceArrow = lv_img_create(mapGuidanceOverlay);
-  LV_IMG_DECLARE(navup);
-  lv_img_set_src(mapGuidanceArrow, &navup);
-  applyNavigationArrowStyle(mapGuidanceArrow);
-  lv_img_set_zoom(mapGuidanceArrow,
-                  TFT_HEIGHT > 320 ? iconScale * 2 : iconScale);
-  lv_img_set_pivot(mapGuidanceArrow, 50, 50);
-  lv_obj_align(mapGuidanceArrow, LV_ALIGN_LEFT_MID, 76, 0);
-
-  mapGuidanceDistance = lv_label_create(mapGuidanceOverlay);
-  lv_obj_set_width(mapGuidanceDistance, 205);
-  lv_obj_set_style_text_font(mapGuidanceDistance, &lv_font_montserrat_48, 0);
-  lv_obj_set_style_text_color(mapGuidanceDistance, lv_color_white(), 0);
-  lv_obj_set_style_text_align(mapGuidanceDistance, LV_TEXT_ALIGN_LEFT, 0);
-  lv_label_set_long_mode(mapGuidanceDistance, LV_LABEL_LONG_CLIP);
-  lv_label_set_text_static(mapGuidanceDistance, "--");
-  lv_obj_align(mapGuidanceDistance, LV_ALIGN_LEFT_MID, 212, 0);
 
   updateMapGuidanceOverlay();
 
@@ -2933,6 +2928,7 @@ static void showMainTile(tileName tile) {
     // profile remains visible briefly while the replacement renders.
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
     mapTileTransition.begin();
+    mapView.setScreenEntryPending(true);
     mapTileTransitionStartedMs = millis();
     mapTileTransitionUsedRenderAhead =
         mapRenderAheadPending && mapRenderAheadTile == tile &&
@@ -2977,6 +2973,7 @@ static void showMainTile(tileName tile) {
     }
   } else {
     mapTileTransition.cancel();
+    mapView.setScreenEntryPending(false);
     mapTileTransitionStartedMs = 0;
     mapTileTransitionUsedRenderAhead = false;
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
@@ -3155,6 +3152,7 @@ static void revealPendingMapTileIfReady() {
   mapTileTransitionStartedMs = 0;
   mapTileTransitionUsedRenderAhead = false;
   mapTileTransition.complete();
+  mapView.setScreenEntryPending(false);
 }
 
 void showNextMainScreen() {

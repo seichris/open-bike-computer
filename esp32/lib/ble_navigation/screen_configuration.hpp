@@ -186,6 +186,10 @@ inline uint8_t activationTargetIndex(const Document &document,
   return kInvalidInstanceIndex;
 }
 
+// What the map itself is drawn from. Map + Navigation's street line and
+// guidance size change only the overlay above the map: they are applied to
+// the visible screen at once and must not rebuild its map (a rebuilt screen
+// stays hidden until its first frame).
 inline uint32_t mapProfileSignature(const ScreenInstance &instance) {
   uint8_t bytes[24]{};
   std::size_t size = 0;

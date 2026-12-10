@@ -286,7 +286,7 @@ public:
    * @brief Initialize the BLE server
    * @param deviceName Name to advertise as
    */
-  void init(const char *deviceName = "BikeComputer");
+  void init(const char *deviceName = "Bicino");
 
   /**
    * @brief Check if a client is connected

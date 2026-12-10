@@ -172,7 +172,8 @@ void MapTransferHttpServer::configure(
   configASSERT(operationStoreMutex_ != nullptr);
   transferServer_ = sharedServer == nullptr ? &ownedTransferServer_ : sharedServer;
   if (sharedServer == nullptr)
-    transferServer_->configure(port, "BikeComputer-Transfer");
+    transferServer_->configure(port,
+                               device_transfer::kTransferAccessPointSsid);
   transferServer_->registerHandler("/map-transfer", this);
 }
 

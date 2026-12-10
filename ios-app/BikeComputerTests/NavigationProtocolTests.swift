@@ -871,7 +871,9 @@ struct NavigationProtocolTests {
         }
 #if BLUETOOTH_RESTORATION_ADAPTER_TESTING
         if CommandLine.arguments.contains("--bluetooth-restoration-adapter-only") {
+            removeDeregistrationFixtureDevices()
             testBluetoothRestorationAdapter()
+            testDeregistrationOutcomeAfterLinkLoss()
             print("Bluetooth restoration adapter regressions passed (host API double; no radio)")
             return
         }
@@ -6728,6 +6730,16 @@ struct NavigationProtocolTests {
                     "AB", "destination labels remove embedded nulls")
         assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("A\nB", maxBytes: 64),
                     "A B", "destination labels normalize embedded controls")
+        // The Bicino draws ASCII, so a label is spelled in it before it is cut to 64 bytes.
+        assert(build.payload.items[0].label.utf8.allSatisfy { $0 < 0x80 } &&
+               build.payload.items[0].label.utf8.count > 32,
+               "a destination label in another script reaches the Bicino spelled in ASCII")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Büro • Zürich", maxBytes: 64),
+                    "Buro • Zurich", "destination labels keep the bullet the fonts hold")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Café\nØst", maxBytes: 64),
+                    "Cafe Ost", "destination labels are spelled after controls become spaces")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Ærø", maxBytes: 3),
+                    "AEr", "destination labels are cut after they are spelled")
         let controlOnlyBuild = DeviceDestinationCatalogBuilder.build(
             favorites: [
                 SavedDestination(name: "\u{1}\u{2}"),
@@ -6738,6 +6750,19 @@ struct NavigationProtocolTests {
         assertEqual(controlOnlyBuild.payload.items.map(\.label),
                     ["Valid favorite"],
                     "favorites whose sanitized label is empty are omitted")
+        let unspellableBuild = DeviceDestinationCatalogBuilder.build(
+            favorites: [
+                SavedDestination(name: "Home"),
+                SavedDestination(name: "\u{1F3E0}"),
+                SavedDestination(name: "\u{1F6B2} Shop")
+            ],
+            generation: 18
+        )
+        assertEqual(unspellableBuild.payload.items.map(\.label),
+                    ["Home", "Favorite 2", "Shop"],
+                    "a favorite named with an emoji alone stays on the Bicino under its position")
+        assertEqual(unspellableBuild.destinationsByToken[2]?.name, "\u{1F3E0}",
+                    "the position label still selects the favorite it stands for")
         assertEqual(DeviceDestinationCatalogGeneration.initial(randomValue: 0), 1,
                     "catalog generation zero is normalized away")
         assertEqual(DeviceDestinationCatalogGeneration.initial(randomValue: 99), 99,

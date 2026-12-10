@@ -78,7 +78,8 @@ void queueDeviceTransferStatusNotification() {
 }
 
 void setupFirmwareMaintenanceMode() {
-  deviceTransferHttp.configure(8080, "BikeComputer-Transfer");
+  deviceTransferHttp.configure(8080,
+                               device_transfer::kTransferAccessPointSsid);
   firmwareUpdateHttp.configure(&deviceTransferHttp);
   deviceTransferHttp.noteStatusChanged("maintenance_boot_baseline");
   deviceTransferHttp.setStatusChangedCallback(
@@ -89,7 +90,7 @@ void setupFirmwareMaintenanceMode() {
   // Preserve boot diagnostics before NimBLE allocates its tasks and buffers,
   // matching the normal startup ordering contract.
   (void)std::fflush(stdout);
-  bleNavServer.init("BikeComputer");
+  bleNavServer.init("Bicino");
   power_management::completeStartup();
   Serial.printf(
       "FIRMWARE_MAINTENANCE: ready correlation=%lu internal_free=%u "

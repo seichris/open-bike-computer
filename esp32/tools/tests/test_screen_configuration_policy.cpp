@@ -110,8 +110,22 @@ int main() {
   assert(retainedProfile.rotationMode == navigation.mapProfile.rotationMode);
   assert(retainedProfile.birdsEyeEnabled == navigation.mapProfile.birdsEyeEnabled);
   assert(retainedProfile.buildings3DEnabled == navigation.mapProfile.buildings3DEnabled);
+  assert(retainedProfile.streetNameShown == navigation.mapProfile.streetNameShown);
   navigation.mapProfile.rotationMode = 0;
   assert(mapProfileSignature(navigation) != courseUpSignature);
+  assert(retainedProfile.guidanceSize == navigation.mapProfile.guidanceSize);
+  // The street name and the guidance size change only the overlay: they
+  // leave the map's signature alone, so the visible screen is not rebuilt.
+  const uint32_t mapSignature = mapProfileSignature(navigation);
+  navigation.mapProfile.streetNameShown = false;
+  navigation.mapProfile.guidanceSize = 2;
+  assert(mapProfileSignature(navigation) == mapSignature);
+  assert(screenPayloadSignature(navigation) == mapSignature);
+  navigation.mapProfile.streetNameShown = true;
+  navigation.mapProfile.guidanceSize = 6;
+  navigation.mapProfile.zoomLevel ^= 1;
+  assert(mapProfileSignature(navigation) != mapSignature);
+  navigation.mapProfile.zoomLevel ^= 1;
 
   const uint32_t mapPayload = screenPayloadSignature(document.instances[0]);
   document.instances[0].mapProfile.zoomLevel += 1;

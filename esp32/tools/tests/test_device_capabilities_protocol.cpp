@@ -148,7 +148,25 @@ int main() {
   static_assert(ride_ble_protocol_generated::EXTENDED_FRIEND_MARKER_SCALE_V1_MINIMUM_CLIENT_VERSION == 31);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE == 4);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_MINIMUM_CLIENT_VERSION == 32);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 38);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 40);
+  // The Map + Navigation street-name setting is extended bit 10 and rides on
+  // screen configuration; both boards draw the street line.
+  static_assert(ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE == 1024);
+  static_assert(ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_MINIMUM_CLIENT_VERSION == 39);
+  assert(!device_capabilities_protocol::supportsMapNavigationStreetName(38, true));
+  assert(!device_capabilities_protocol::supportsMapNavigationStreetName(39, false));
+  assert(device_capabilities_protocol::supportsMapNavigationStreetName(39, true));
+  static_assert((device_capabilities_protocol::epaper_policy::SUPPORTED_EXTENDED_FEATURES &
+                 ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE) != 0);
+  // The Map + Navigation guidance size is extended bit 11, also on screen
+  // configuration and drawn by both boards.
+  static_assert(ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_FEATURE == 2048);
+  static_assert(ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_MINIMUM_CLIENT_VERSION == 40);
+  assert(!device_capabilities_protocol::supportsMapNavigationGuidanceSize(39, true));
+  assert(!device_capabilities_protocol::supportsMapNavigationGuidanceSize(40, false));
+  assert(device_capabilities_protocol::supportsMapNavigationGuidanceSize(40, true));
+  static_assert((device_capabilities_protocol::epaper_policy::SUPPORTED_EXTENDED_FEATURES &
+                 ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_FEATURE) != 0);
   // The two-line detour display is extended bit 7; it needs room for a
   // useful RTK1 track in one protected write.
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_REFERENCE_TRACK_V1_FEATURE == 128);
