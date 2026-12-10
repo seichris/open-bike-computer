@@ -3,7 +3,7 @@
 ## Contents
 
 v0.3.7 contains the firmware merged after v0.3.6 build 110 (`6d0b4efe`, #973)
-up to `55b65283` (#1072). Build 111 targets `WAVESHARE_AMOLED_175_PRODUCTION`
+up to `3cf36e3a` (#1074), plus this record and the version change. Build 111 targets `WAVESHARE_AMOLED_175_PRODUCTION`
 and `WAVESHARE_AMOLED_206_PRODUCTION`. The protected GitHub workflow builds and
 signs both images from the exact release commit.
 
@@ -55,7 +55,7 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 - An app older than client version 39 cannot read the Map + Navigation screen
   settings this firmware returns. This was accepted in #1071 under the
   newest-app policy. The app with client version 40 should therefore reach the
-  App Store before, or together with, this firmware.
+  App Store before this firmware is published (release step 5).
 - A layout saved by this firmware cannot be read by older firmware. A Bicino
   moved back to build 110 builds a fresh screen list.
 - Production map stream rollout still pins firmware build 107 (`/healthz`).
@@ -112,7 +112,7 @@ All six items were settled on December 10, as recorded below.
    device accepts only a release-signed image, and every publication moves the
    riders' update channel. On December 10 the maintainer chose "Accept #1059
    risk", so it runs on the bench 1.75-inch right after publication (release
-   step 5). If it fails, riders on build 110 could be left unable to take maps
+   steps 4 and 6). If it fails, riders on build 110 could be left unable to take maps
    or firmware from the phone; stop distribution with the recovery workflow at
    once. Recorded on #1059's hardware gate.
 4. **#1060: risk accepted.** Deregistration was not run on a board. On
@@ -133,15 +133,37 @@ All six items were settled on December 10, as recorded below.
 ## Release steps
 
 1. Clear the items above and record each decision here.
-2. Merge this pull request and push the annotated tag `v0.3.7` on the merge
-   commit. The candidate workflow builds and verifies both targets.
-3. Approve the `firmware-release` environment. The publisher signs both
-   images and updates the OTA manifests.
-4. Archive the app from the same `main`, upload it and submit it for review,
-   ahead of or together with step 3.
-5. Update the bench 1.75-inch from build 110 to build 111 through the app. This
-   is #1059's crossing check. The bench board has run production firmware from
-   `main` (`3cf36e3a`, already renamed) since December 10, so first put it back
-   on the published v0.3.6 build 110 through the app, as #1059's
-   opposite-direction check did. Then install a production map on it and
+2. Archive the app from `main` (`3cf36e3a`), upload it and submit it for
+   review. Done December 10: Bicino 1.18 (44), see "App release" below.
+3. Before merging, check that `main` is still `3cf36e3a`, or that nothing it
+   gained since changes `esp32/`. A firmware change not listed here must not
+   enter the tag. Then merge this pull request and push the annotated tag
+   `v0.3.7` on the merge commit. The candidate workflow builds and verifies
+   both targets; publication waits for the environment approval.
+4. Before approving, put the bench 1.75-inch on v0.3.6 build 110 with the old
+   transfer network name. The board runs production firmware from `main`
+   (`3cf36e3a`, already renamed) since December 10. Once publication moves the
+   update channel to build 111, the app can no longer install build 110, so
+   do it first: through the app while the channel still serves v0.3.6, or by
+   USB with `WAVESHARE_AMOLED_175_PRODUCTION` built from tag `v0.3.6`.
+5. Approve the `firmware-release` environment only once Bicino 1.18 is
+   approved on the App Store. App 1.17 cannot read the screen layout build
+   111 returns, so its Device Screens settings would fail to load until
+   riders have 1.18. The publisher signs both images and updates the OTA
+   manifests.
+6. Right after publication, update the bench 1.75-inch from build 110 to
+   build 111 through the app. This is #1059's crossing check; if the update or
+   the following map install over `Bicino-Transfer` fails, stop distribution
+   through the recovery workflow. Then install a production map on it and
    record the boot identity here.
+
+## App release
+
+Bicino 1.18 (build 44) was archived on December 10 from `main` `3cf36e3a`
+(Release, `MARKETING_VERSION=1.18`, `CURRENT_PROJECT_VERSION=44`) and exported
+for App Store Connect. All four bundles report 1.18 (44), the app's map stream
+build identity names `3cf36e3a`, and the signature verifies. IPA SHA-256
+`71e29f756b9f0bebae73b1344cc13c9fccdfd169f2521edaf84cd70c01d403b3`. Version
+1.18 copies 1.17's store text in all seven languages, with new What's New
+text. App Store validation: 0 errors, 0 warnings. Submitted for review at
+14:00 UTC; it is released when approved.
