@@ -176,7 +176,7 @@ debugger-free. See `docs/remote-device-debugging.md` for session startup and
 security requirements.
 
 Remote-debug sessions prefer a configured normal 2.4 GHz LAN and use the
-device's `BikeComputer-Transfer` access point only as a fallback. Use the fresh
+device's `Bicino-Transfer` access point only as a fallback. Use the fresh
 BLE `DSTS` `networkTransport`, `baseUrl`, and `networkSsid` fields instead of
 assuming `192.168.4.1`: open a `lan` URL from a browser on the same local
 network, and join the advertised AP only for `hotspot`. Debug hotspots use a

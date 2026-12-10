@@ -124,6 +124,7 @@ struct SettingsDeviceScreenArtwork: View {
         case .nearby: "BicinoScreenNearby"
         case .speed: "BicinoScreenSpeed"
         case .powerCadence: "BicinoScreenPowerCadence"
+        case .clock: "BicinoScreenClock"
         case .worldRadio: nil
         }
     }

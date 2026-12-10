@@ -1000,35 +1000,45 @@ extension NavigationProtocolTests {
         ), "System denied configuration [NEHotspotConfigurationErrorDomain 17]",
                     "join failures retain their actionable domain and code")
         let securedConfiguration = DeviceNetworkJoinPolicy.makeHotspotConfiguration(
-            ssid: "BikeComputer-Transfer",
+            ssid: "Bicino-Transfer",
             passphrase: "0123456789abcdef",
             open: { "open:\($0)" },
             secured: { "wpa2:\($0):\($1)" }
         )
         assertEqual(
             securedConfiguration,
-            "wpa2:BikeComputer-Transfer:0123456789abcdef",
+            "wpa2:Bicino-Transfer:0123456789abcdef",
             "a diagnostics passphrase selects the WPA2 configuration path"
         )
         let openConfiguration = DeviceNetworkJoinPolicy.makeHotspotConfiguration(
-            ssid: "BikeComputer-Transfer",
+            ssid: "Bicino-Transfer",
             passphrase: nil,
             open: { "open:\($0)" },
             secured: { "wpa2:\($0):\($1)" }
         )
         assertEqual(
             openConfiguration,
-            "open:BikeComputer-Transfer",
+            "open:Bicino-Transfer",
             "a missing passphrase preserves legacy open-network behavior"
         )
         let emptyConfiguration = DeviceNetworkJoinPolicy.makeHotspotConfiguration(
-            ssid: "BikeComputer-Transfer",
+            ssid: "Bicino-Transfer",
             passphrase: "",
             open: { "open:\($0)" },
             secured: { "wpa2:\($0):\($1)" }
         )
-        assertEqual(emptyConfiguration, "open:BikeComputer-Transfer",
+        assertEqual(emptyConfiguration, "open:Bicino-Transfer",
                     "an empty passphrase never constructs an invalid WPA2 join")
+        assertEqual(
+            DeviceNetworkJoinPolicy.makeHotspotConfiguration(
+                ssid: "BikeComputer-Transfer",
+                passphrase: "0123456789abcdef",
+                open: { "open:\($0)" },
+                secured: { "wpa2:\($0):\($1)" }
+            ),
+            "wpa2:BikeComputer-Transfer:0123456789abcdef",
+            "earlier firmware's network name is joined exactly as the device reports it"
+        )
     }
 
     static func testDeviceCapabilitiesProtocol() {
@@ -1912,6 +1922,61 @@ extension NavigationProtocolTests {
         assertEqual(discovered.shortIdentifier, "158D", "the UI presents the same short device identifier as firmware")
         assertEqual(discovered.isClaimed, true, "advertising exposes ownership state")
         assertEqual(discovered.advertisedName, "Chris’ bike", "advertising exposes the user-assigned name")
+        let unclaimedAdvertisement = Data(
+            ownershipHex: ownershipFixture["advertisementUnclaimed"]!
+        )!
+        func discoveredName(
+            _ localName: String?,
+            advertisement: Data?
+        ) -> String {
+            DiscoveredBikeComputerDevice.parse(
+                peripheralIdentifier: peripheralID,
+                localName: localName,
+                manufacturerData: advertisement,
+                rssi: -55
+            ).advertisedName
+        }
+        assertEqual(
+            discoveredName("Bicino 158D", advertisement: unclaimedAdvertisement),
+            "Bicino 158D",
+            "a Bicino without an owner is listed under the name it advertises"
+        )
+        assertEqual(
+            discoveredName(nil, advertisement: unclaimedAdvertisement),
+            "Bicino 158D",
+            "a Bicino whose name has not arrived yet is listed as Bicino and its four ID digits"
+        )
+        assertEqual(
+            discoveredName("", advertisement: nil),
+            "Bicino \(peripheralID.uuidString.prefix(4).uppercased())",
+            "without any advertisement payload the list still says Bicino"
+        )
+        assertEqual(
+            discoveredName("BikeComputer 158D", advertisement: unclaimedAdvertisement),
+            "Bicino 158D",
+            "earlier firmware's name for a Bicino without an owner is shown as today's"
+        )
+        assertEqual(
+            discoveredName("BikeComputer", advertisement: nil),
+            "Bicino",
+            "the bare earlier name is shown as Bicino"
+        )
+        assertEqual(
+            discoveredName("BikeComputer 158D", advertisement: advertisement),
+            "BikeComputer 158D",
+            "a registered Bicino keeps the exact name its owner gave it"
+        )
+        for unrelatedName in [
+            "BikeComputer 158d", "BikeComputer 158D2", "BikeComputer  158D",
+            "BikeComputer 15ZD", "BikeComputers", "My BikeComputer 158D",
+            "Road bike",
+        ] {
+            assertEqual(
+                DeviceOwnershipProtocol.unregisteredDeviceDisplayName(unrelatedName),
+                unrelatedName,
+                "only the firmware's own earlier default name is rewritten"
+            )
+        }
         assertEqual(
             BLEDiscoveryFreshnessPolicy.retained(
                 [discovered],
@@ -3307,7 +3372,7 @@ extension NavigationProtocolTests {
         }, "ending sensor enrollment resumes the same explicit request")
         assertEqual(
             manager.pairingStatusMessage,
-            "Looking for nearby Bike Computers…",
+            "Looking for a Bicino nearby…",
             "resuming explicit discovery restores its search status"
         )
 
@@ -3338,7 +3403,7 @@ extension NavigationProtocolTests {
         assert(waitForMainLoop(timeout: 1) {
             handoffManager.currentScanPurpose == .explicitDiscovery &&
                 handoffManager.pairingStatusMessage ==
-                    "Looking for nearby Bike Computers…"
+                    "Looking for a Bicino nearby…"
         }, "ending sensor enrollment resumes the completed disconnect handoff")
 
         let silentManager = BLEManager()
@@ -3356,7 +3421,7 @@ extension NavigationProtocolTests {
         silentManager.setUnknownDeviceDiscoverySuspended(false)
         assertEqual(
             silentManager.pairingError,
-            "Turn on Bluetooth to add a Bike Computer.",
+            "Turn on Bluetooth to add a Bicino.",
             "ending sensor enrollment reveals Bluetooth guidance for the queued request"
         )
 
@@ -3427,7 +3492,7 @@ extension NavigationProtocolTests {
         )
         assertEqual(
             watchHandoffManager.pairingStatusMessage,
-            "Waiting for Apple Watch to release this Bike Computer…",
+            "Waiting for Apple Watch to release this Bicino…",
             "Settings reports the Watch handoff instead of claiming to scan"
         )
         guard let reconciliation = watchHandoffManager
@@ -3460,7 +3525,7 @@ extension NavigationProtocolTests {
         }, "the retained explicit request starts after Watch release")
         assertEqual(
             watchHandoffManager.pairingStatusMessage,
-            "Looking for nearby Bike Computers…",
+            "Looking for a Bicino nearby…",
             "the Watch release replaces waiting guidance with real scan status"
         )
 
@@ -3543,7 +3608,7 @@ extension NavigationProtocolTests {
         cancelledDeferredManager.startDeviceDiscovery()
         assertEqual(
             cancelledDeferredManager.pairingError,
-            "Turn on Bluetooth to add a Bike Computer.",
+            "Turn on Bluetooth to add a Bicino.",
             "Bluetooth-off explicit discovery presents a scoped error"
         )
         let cancelledDisappearance =
@@ -3582,14 +3647,14 @@ extension NavigationProtocolTests {
         failedManager.setApplicationActive(true)
         failedManager.startDeviceDiscovery()
         failedManager.installPausedExplicitDiscoveryFailureForTesting(
-            error: "Could not connect to that Bike Computer.",
+            error: "Could not connect to that Bicino.",
             status: "Connecting…"
         )
         failedManager.setApplicationActive(false)
         failedManager.setApplicationActive(true)
         assertEqual(
             failedManager.pairingError,
-            "Could not connect to that Bike Computer.",
+            "Could not connect to that Bicino.",
             "foregrounding preserves an in-flight explicit pairing failure"
         )
         assertEqual(
@@ -6246,8 +6311,8 @@ extension NavigationProtocolTests {
 
         assertEqual(
             DeviceTransferNetworkObservation.classify(
-                currentSSID: "BikeComputer-Transfer",
-                expectedSSID: "BikeComputer-Transfer"
+                currentSSID: "Bicino-Transfer",
+                expectedSSID: "Bicino-Transfer"
             ),
             .target,
             "an exact current SSID confirms accessory association"
@@ -6255,7 +6320,7 @@ extension NavigationProtocolTests {
         assertEqual(
             DeviceTransferNetworkObservation.classify(
                 currentSSID: "home-network",
-                expectedSSID: "BikeComputer-Transfer"
+                expectedSSID: "Bicino-Transfer"
             ),
             .other,
             "a different current SSID disproves accessory association"
@@ -6263,7 +6328,7 @@ extension NavigationProtocolTests {
         assertEqual(
             DeviceTransferNetworkObservation.classify(
                 currentSSID: nil,
-                expectedSSID: "BikeComputer-Transfer"
+                expectedSSID: "Bicino-Transfer"
             ),
             .unavailable,
             "missing Wi-Fi information remains unknown rather than mismatched"
@@ -7682,17 +7747,17 @@ extension NavigationProtocolTests {
     static func testBLEManagerParsesDeviceTransferStatus() {
         let manager = BLEManager()
         let json = """
-        {"configured":true,"enabled":true,"port":8080,"mode":"debug","statusRevision":23,"baseUrl":"http://192.168.4.1:8080","apSsid":"BikeComputer-Transfer","apPassphrase":"session-wpa-key","networkTransport":"hotspot","networkSsid":"BikeComputer-Transfer","hotspotFallback":true,"hotspotFallbackReason":"endpoint_unreachable","sessionToken":"abc123","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"ready","correlation":42},"resources":{"internalFree":65536,"internalLargest":32768,"dmaFree":49152,"dmaLargest":24576,"psramFree":4194304,"psramLargest":3145728,"minimumInternalFree":61440,"minimumInternalLargest":28672,"minimumDmaFree":45056,"minimumDmaLargest":20480,"minimumPsramFree":4000000,"minimumPsramLargest":3000000,"workerStackHighWaterBytes":7168,"internalOwnerStackHighWaterBytes":4096,"phase":"network_ready"},"bootCheckpoint":{"schemaVersion":1,"target":"WAVESHARE_AMOLED_206","profile":"WAVESHARE_AMOLED_206_PRODUCTION","gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"0.2.2","build":86,"bootSequence":9,"bootFingerprint":1234,"normalReady":false,"maintenance":true,"otaState":"valid"},"lastError":{"sequence":17,"code":"transfer_busy","message":"another transfer mode is active"},"storage":{"backend":"legacy_spi_migration","powerCycleRequired":true},"firmware":{"status":"receiving","target":"WAVESHARE_AMOLED_206","version":"0.2.2","build":86,"gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","updaterProtocol":1,"otaEligible":true,"eligibilityCode":"eligible","inactivePartition":"ota_1","runningPartition":"ota_0","profile":"WAVESHARE_AMOLED_206_PRODUCTION","otaState":"valid","maxImageBytes":3145728,"receivedBytes":1024,"totalBytes":2048,"flashOwnerStackHighWaterBytes":4096,"lastError":{"code":"previous","message":"previous update failed"}}}
+        {"configured":true,"enabled":true,"port":8080,"mode":"debug","statusRevision":23,"baseUrl":"http://192.168.4.1:8080","apSsid":"Bicino-Transfer","apPassphrase":"session-wpa-key","networkTransport":"hotspot","networkSsid":"Bicino-Transfer","hotspotFallback":true,"hotspotFallbackReason":"endpoint_unreachable","sessionToken":"abc123","capabilities":{"firmwareMaintenanceV1":true},"maintenance":{"supported":true,"active":true,"stage":"ready","correlation":42},"resources":{"internalFree":65536,"internalLargest":32768,"dmaFree":49152,"dmaLargest":24576,"psramFree":4194304,"psramLargest":3145728,"minimumInternalFree":61440,"minimumInternalLargest":28672,"minimumDmaFree":45056,"minimumDmaLargest":20480,"minimumPsramFree":4000000,"minimumPsramLargest":3000000,"workerStackHighWaterBytes":7168,"internalOwnerStackHighWaterBytes":4096,"phase":"network_ready"},"bootCheckpoint":{"schemaVersion":1,"target":"WAVESHARE_AMOLED_206","profile":"WAVESHARE_AMOLED_206_PRODUCTION","gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"0.2.2","build":86,"bootSequence":9,"bootFingerprint":1234,"normalReady":false,"maintenance":true,"otaState":"valid"},"lastError":{"sequence":17,"code":"transfer_busy","message":"another transfer mode is active"},"storage":{"backend":"legacy_spi_migration","powerCycleRequired":true},"firmware":{"status":"receiving","target":"WAVESHARE_AMOLED_206","version":"0.2.2","build":86,"gitSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","updaterProtocol":1,"otaEligible":true,"eligibilityCode":"eligible","inactivePartition":"ota_1","runningPartition":"ota_0","profile":"WAVESHARE_AMOLED_206_PRODUCTION","otaState":"valid","maxImageBytes":3145728,"receivedBytes":1024,"totalBytes":2048,"flashOwnerStackHighWaterBytes":4096,"lastError":{"code":"previous","message":"previous update failed"}}}
         """
         let packet = Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(json.utf8)
 
         assert(manager.handleDeviceTransferStatusNotification(packet), "DSTS notification should be consumed")
         assertEqual(manager.deviceTransferMode, "debug", "status parser exposes transfer mode")
         assertEqual(manager.deviceTransferBaseURL?.absoluteString, "http://192.168.4.1:8080", "status parser exposes base URL")
-        assertEqual(manager.deviceTransferAccessPointSSID, "BikeComputer-Transfer", "status parser exposes SSID")
+        assertEqual(manager.deviceTransferAccessPointSSID, "Bicino-Transfer", "status parser exposes SSID")
         assertEqual(manager.deviceTransferAccessPointPassphrase, "session-wpa-key", "status parser exposes the authenticated debug hotspot password")
         assertEqual(manager.deviceTransferNetworkTransport, "hotspot", "status parser exposes network transport")
-        assertEqual(manager.deviceTransferNetworkSSID, "BikeComputer-Transfer", "status parser exposes network SSID")
+        assertEqual(manager.deviceTransferNetworkSSID, "Bicino-Transfer", "status parser exposes network SSID")
         assert(manager.deviceTransferUsedHotspotFallback, "status parser exposes LAN fallback state")
         assertEqual(manager.deviceTransferHotspotFallbackReason,
                     "endpoint_unreachable",
@@ -7984,6 +8049,102 @@ extension NavigationProtocolTests {
                "renegotiation without the flag is accepted")
         assert(!manager.supportsFriendMarkerScale,
                "renegotiation without the flag hides device marker sizes")
+    }
+
+    static func testBLEManagerSendsLocalTimeOnlyToClockFirmware() {
+        // Wire value: signed minutes in the low word, bit 16 for a 12-hour face.
+        assertEqual(DeviceLocalTime.settingID, 41, "local time uses the next free global setting ID")
+        assert(
+            DeviceLocalTime.settingID != RideBLEGeneratedProtocolV1.navigationBatterySavingSettingID,
+            "local time must not reuse the battery-saving setting ID"
+        )
+        assertEqual(DeviceLocalTime.settingValue(utcOffsetSeconds: 4 * 3600, usesTwelveHourClock: false), 240,
+                    "a positive offset is plain minutes")
+        assertEqual(DeviceLocalTime.settingValue(utcOffsetSeconds: -8 * 3600, usesTwelveHourClock: true), 0x1_FE20,
+                    "a negative offset is two's complement in 16 bits beside the 12-hour flag")
+        assertEqual(DeviceLocalTime.settingValue(utcOffsetSeconds: 20_700, usesTwelveHourClock: false), 345,
+                    "quarter-hour zones keep their minutes")
+        assert(DeviceLocalTime.settingValue(utcOffsetSeconds: 15 * 3600, usesTwelveHourClock: false) == nil,
+               "an offset the device would reject is never sent")
+        let berlin = TimeZone(identifier: "Europe/Berlin")!
+        let german = Locale(identifier: "de_DE")
+        assertEqual(DeviceLocalTime.settingValue(timeZone: berlin, locale: german,
+                                                 at: Date(timeIntervalSince1970: 1_782_036_000)), 120,
+                    "daylight saving is part of the offset in June")
+        assertEqual(DeviceLocalTime.settingValue(timeZone: berlin, locale: german,
+                                                 at: Date(timeIntervalSince1970: 1_796_716_800)), 60,
+                    "and gone again in December")
+        assert(DeviceLocalTime.usesTwelveHourClock(locale: Locale(identifier: "en_US")),
+               "a 12-hour region selects the 12-hour face")
+        assert(!DeviceLocalTime.usesTwelveHourClock(locale: german),
+               "a 24-hour region keeps the 24-hour face")
+
+        let manager = BLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        manager.supportsDeviceSettings = true
+        var phoneValue: Int32? = 240
+        manager.localTimeSettingProvider = { phoneValue }
+        var sentPackets: [Data] = []
+        manager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: 20,
+            canSend: { true },
+            write: { sentPackets.append($0) }
+        ))
+        func localTimePackets() -> [Data] {
+            sentPackets.filter {
+                $0.count == 9 &&
+                String(data: $0.prefix(4), encoding: .utf8) ==
+                    DeviceBLEProtocol.settingsFallbackPrefix &&
+                $0[4] == DeviceLocalTime.settingID
+            }
+        }
+        let screens = RideBLEGeneratedProtocolV1.screenConfigurationV1Feature
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([
+            1,
+            UInt8(screens & 0xFF), UInt8((screens >> 8) & 0xFF),
+            UInt8((screens >> 16) & 0xFF), UInt8((screens >> 24) & 0xFF),
+        ])
+        func screenLimits(types: UInt32) -> Data {
+            Data([2, 14, 1, 16, 24, 7,
+                  UInt8(types & 0xFF), UInt8((types >> 8) & 0xFF),
+                  UInt8((types >> 16) & 0xFF), UInt8((types >> 24) & 0xFF),
+                  0xFF, 0xFF, 0, 0, 0x00, 0x10])
+        }
+        let withoutClock = header + screenLimits(types: 0x1F)
+        let withClock = header + screenLimits(types: 0x1F | ConfiguredDeviceScreenType.clock.bit)
+        assertEqual(ConfiguredDeviceScreenType.clock.rawValue, 10, "Clock is configurable screen type 10")
+
+        assert(manager.handleDeviceCapabilitiesNotification(withoutClock),
+               "production screen capabilities are accepted")
+        assert(!manager.supportsClockScreen, "firmware without the Clock screen does not want local time")
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        assert(localTimePackets().isEmpty, "firmware without the Clock screen never sees setting 41")
+
+        assert(manager.handleDeviceCapabilitiesNotification(withClock),
+               "screen capabilities that list the Clock are accepted")
+        assert(manager.supportsClockScreen, "screen type 10 in the capability mask enables local time")
+        assertEqual(localTimePackets().count, 1, "capability negotiation sends local time once")
+        assertEqual(readInt32LE(localTimePackets()[0], offset: 5), 240, "the device receives the phone's offset")
+        assert(manager.handleDeviceCapabilitiesNotification(withClock),
+               "duplicate capability responses are consumed")
+        assertEqual(localTimePackets().count, 1, "an unchanged value is not resent")
+
+        phoneValue = 300
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        assertEqual(localTimePackets().count, 2, "a time-zone change reaches the connected device")
+        assertEqual(readInt32LE(localTimePackets()[1], offset: 5), 300, "with the new offset")
+        phoneValue = 300 | DeviceLocalTime.twelveHourFlag
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        assertEqual(localTimePackets().count, 3, "a 12/24-hour change reaches the connected device")
+        assertEqual(readInt32LE(localTimePackets()[2], offset: 5), 0x1_012C, "with the 12-hour flag")
+        phoneValue = nil
+        NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        assertEqual(localTimePackets().count, 3, "an unrepresentable offset sends nothing")
+
+        assert(manager.handleDeviceCapabilitiesNotification(withoutClock),
+               "renegotiation without the Clock is accepted")
+        assert(!manager.supportsClockScreen, "renegotiation without the Clock stops local time updates")
     }
 
     static func testBLEManagerSendsAutomaticDisplayOffAfterCapabilityNegotiation() {

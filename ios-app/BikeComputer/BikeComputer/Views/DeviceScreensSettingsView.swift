@@ -185,7 +185,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
             }
         case .conflict:
             VStack(alignment: .leading, spacing: 8) {
-                Label("The configuration changed on the Bike Computer.", systemImage: "arrow.triangle.2.circlepath")
+                Label("The configuration changed on your Bicino.", systemImage: "arrow.triangle.2.circlepath")
                 HStack {
                     Button("Use Device Version") {
                         controller.reloadDeviceSettings()
@@ -278,6 +278,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
         case .elevation: return "mountain.2"
         case .speed: return "speedometer"
         case .powerCadence: return "bolt.circle"
+        case .clock: return "clock"
         case .nearby: return "mappin.and.ellipse"
         }
     }

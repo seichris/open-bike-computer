@@ -250,7 +250,7 @@ func testDeviceScreenConfigurationCodecAndValidation() {
         )) == nil,
         "Nearby is rejected before the device advertises screen type 6"
     )
-    for type in [ConfiguredDeviceScreenType.speed, .powerCadence] {
+    for type in [ConfiguredDeviceScreenType.speed, .powerCadence, .clock] {
         let gauge = DeviceScreenConfigurationDocument(
             defaultInstanceID: 42, instances: [.defaults(id: 42, type: type)]
         )
@@ -655,7 +655,7 @@ func testDeviceScreenConfigurationController() {
     timeoutController.expirePendingRequestForTesting()
     assert(
         timeoutController.state == .failed(
-            "Timed out waiting for screen settings from the Bike Computer."
+            "Timed out waiting for screen settings from your Bicino."
         ),
         "a snapshot timeout becomes a recoverable failure"
     )

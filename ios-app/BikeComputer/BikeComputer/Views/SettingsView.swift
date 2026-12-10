@@ -685,15 +685,15 @@ private struct RideDetectionSettingsView: View {
 
     private var rideDetectionFooterText: String {
         if RideAutomationRollout.allowsAutomaticStart {
-            return "When enabled, Bicino automatically uses iPhone GPS in "
-                + "the background while the compatible bike computer is "
+            return "When enabled, the app automatically uses iPhone GPS in "
+                + "the background while your Bicino is "
                 + "connected. iOS may request location access the first "
                 + "time. Automatic start requires a separate opt-in "
-                + "and the bike computer, iPhone, and Apple Watch to be "
+                + "and your Bicino, iPhone, and Apple Watch to be "
                 + "reachable."
         }
-        return "When enabled, Bicino automatically uses iPhone GPS in the "
-            + "background while the compatible bike computer is connected. "
+        return "When enabled, the app automatically uses iPhone GPS in the "
+            + "background while your Bicino is connected. "
             + "iOS may request location access the first time. Ask to Start "
             + "is the current rollout ceiling. Automatic start remains "
             + "gated until the physical false-start validation is complete."
@@ -1302,6 +1302,14 @@ private struct SavedMapsSettingsSection: View {
                         "its local pending state before choosing another area."
             )
         }
+        .onChange(of: [manager.hasPendingMapJob, manager.hasTerminalMapJobFailure]) { _ in
+            // The question was asked about the download as it was. An open
+            // dialog can keep the buttons it opened with, so when the
+            // download ends, comes back or goes away under it, close it
+            // rather than leave a retry button that does nothing. The next
+            // tap asks about the download as it is now.
+            isShowingPendingMapChoice = false
+        }
         .onChange(of: focusedPackFilename) { newValue in
             scheduleRenameCommitIfNeeded(focusedFilename: newValue)
         }
@@ -1776,7 +1784,7 @@ private struct SavedMapRow: View {
                                 .frame(width: 32, height: 32)
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("\(displayName) is active on the Bike Computer")
+                        .accessibilityLabel("\(displayName) is active on your Bicino")
                         .accessibilityHint(
                             item.isOnIPhone
                                 ? "Shows the installed map status"
@@ -1787,7 +1795,7 @@ private struct SavedMapRow: View {
                             .foregroundColor(.secondary)
                             .frame(width: 32, height: 32)
                             .accessibilityLabel(
-                                "Waiting for the Bike Computer to confirm \(displayName)"
+                                "Waiting for your Bicino to confirm \(displayName)"
                             )
                     } else if catalogArtifactNeedsRefresh,
                               let catalogMap = item.catalogMap {
@@ -1839,8 +1847,8 @@ private struct SavedMapRow: View {
                             isPausedUpload
                                 ? "Resume transferring \(displayName) to device"
                                 : (needsInstallationRetry
-                                    ? "Retry installing \(displayName) on the Bike Computer"
-                                    : (installedDeviceMap == nil ? "Install \(displayName) on the Bike Computer"
+                                    ? "Retry installing \(displayName) on your Bicino"
+                                    : (installedDeviceMap == nil ? "Install \(displayName) on your Bicino"
                                         : "Use \(displayName) already installed on the SD card"))
                         )
                     } else if let installedDeviceMap {
@@ -1905,15 +1913,15 @@ private struct SavedMapRow: View {
             if let activationProgress {
                 OfflineMapProgressRow(
                     title: manager.lastTransferOutcome == "uploading"
-                        ? "Uploading to Bike Computer"
-                        : "Installing on Bike Computer",
+                        ? "Uploading to your Bicino"
+                        : "Installing on your Bicino",
                     percentage: activationProgress.percentage,
                     fraction: activationProgress.fraction,
                     detail: activationProgress.label
                 )
             } else if let uploadProgress {
                 OfflineMapProgressRow(
-                    title: "Uploading to Bike Computer",
+                    title: "Uploading to your Bicino",
                     percentage: Int((uploadProgress * 100).rounded()),
                     fraction: uploadProgress,
                     detail: nil
@@ -2767,10 +2775,10 @@ private struct MapStyleSettingsView: View {
 
     private var topographicContoursFooter: String {
         if !bleManager.hasReceivedDeviceCapabilities {
-            return "Connect to the Bike Computer to check contour support."
+            return "Connect your Bicino to check contour support."
         }
         if !bleManager.supportsTopographicContours {
-            return "Update the Bike Computer firmware to render topographic contours."
+            return "Update your Bicino's firmware to render topographic contours."
         }
         if bleManager.isEPaperDevice {
             return "This e-paper display installs topographic maps but does not draw contour lines."
@@ -2793,16 +2801,16 @@ private struct MapStyleSettingsView: View {
 
     private var birdsEyeFooter: String {
         if !bleManager.hasReceivedDeviceCapabilities {
-            return "Connect to the Bike Computer to check bird's-eye view support."
+            return "Connect your Bicino to check bird's-eye view support."
         }
         if !bleManager.supportsBirdsEyeMapNavigation {
-            return "Update the Bike Computer firmware to enable bird's-eye view."
+            return "Update your Bicino's firmware to enable bird's-eye view."
         }
         if !bleManager.supportsBirdsEyeMapNavigationPerspective {
-            return "Tilts the Map + Navigation screen. Update the Bike Computer firmware to adjust the perspective."
+            return "Tilts the Map + Navigation screen. Update your Bicino's firmware to adjust the perspective."
         }
         if !bleManager.supportsBirdsEyeMapNavigationStrongerPerspective {
-            return "Choose how strongly Map + Navigation tilts. Update the Bike Computer firmware for Very Strong and Maximum."
+            return "Choose how strongly Map + Navigation tilts. Update your Bicino's firmware for Very Strong and Maximum."
         }
         return "Choose how strongly Map + Navigation tilts. The ordinary Map screen stays flat."
     }
@@ -4199,7 +4207,7 @@ private struct DeveloperSettingsView: View {
                 Text("Workout Heart Zones")
             } footer: {
                 Text(
-                    "Bicino calculates five fallback heart-rate zones from this value and syncs it to Watch. The default is 190 BPM. Apple Health zones, when available, use their own thresholds; this setting does not change them. Compatible bike firmware uses Apple Health zones when available, and these labelled Bicino fallback zones on older Watch systems. Older bike firmware retains its five-zone display."
+                    "The app calculates five fallback heart-rate zones from this value and syncs it to Watch. The default is 190 BPM. Apple Health zones, when available, use their own thresholds; this setting does not change them. Compatible Bicino firmware uses Apple Health zones when available, and these labelled fallback zones on older Watch systems. Older Bicino firmware retains its five-zone display."
                 )
             }
 
@@ -4241,7 +4249,7 @@ private struct DeveloperSettingsView: View {
                             cyclingSensorDetectionCoordinator
                     )
                 } label: {
-                    Label("Manage Bike Computers", systemImage: "bicycle")
+                    Label("Bicino & Bike Sensors", systemImage: "bicycle")
                 }
 
                 Button(action: {
@@ -4282,7 +4290,7 @@ private struct DeveloperSettingsView: View {
 
     private var connectionSummary: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("Bike Computer")
+            Text("Bicino")
                 .font(.body)
 
             Spacer()

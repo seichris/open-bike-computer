@@ -110,6 +110,12 @@ foreach(board IN ITEMS WAVESHARE_AMOLED_175 WAVESHARE_EPAPER_397)
   target_compile_definitions(${{target}} PRIVATE ${{board}}=1)
   target_include_directories(${{target}} PRIVATE "{GUI}")
   target_link_libraries(${{target}} PRIVATE lvgl m)
+  set(target "test_clock_face_${{board}}")
+  add_executable(${{target}} "{ROOT}/tools/tests/test_clock_face_rendering.cpp"
+    "{GUI}/clockFaceScr.cpp" "{GUI}/rideValueFont56.c" "{GUI}/rideValueFont64.c" "{GUI}/rideSpeedFont84.c")
+  target_compile_definitions(${{target}} PRIVATE ${{board}}=1)
+  target_include_directories(${{target}} PRIVATE "{GUI}")
+  target_link_libraries(${{target}} PRIVATE lvgl m)
 endforeach()
 '''
     (build / 'CMakeLists.txt').write_text(cmake)
@@ -118,8 +124,10 @@ endforeach()
     subprocess.run(['cmake', '--build', str(build / 'out'), '-j', '4'], check=True)
     subprocess.run([str(build / 'out/test_epaper_workout')], check=True)
     subprocess.run([str(build / 'out/test_ride_gauges_WAVESHARE_EPAPER_397')], check=True)
+    subprocess.run([str(build / 'out/test_clock_face_WAVESHARE_EPAPER_397')], check=True)
     if not epaper_only:
         subprocess.run([str(build / 'out/test_ride_gauges_WAVESHARE_AMOLED_175')], check=True)
+        subprocess.run([str(build / 'out/test_clock_face_WAVESHARE_AMOLED_175')], check=True)
         subprocess.run([str(build / 'out/emit_preview'), str(output)], check=True)
 
 

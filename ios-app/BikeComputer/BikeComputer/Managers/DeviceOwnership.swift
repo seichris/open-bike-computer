@@ -51,9 +51,20 @@ struct DiscoveredBikeComputerDevice: Equatable, Identifiable {
             identitySuffix = parsedIdentitySuffix
             shortIdentifier = String(parsedIdentitySuffix.suffix(4))
         }
+        let advertisedName: String
+        if let localName = localName.nilIfEmpty {
+            // A registered Bicino advertises the name its owner gave it, and
+            // that name is shown exactly as it is.
+            advertisedName = isClaimed == true
+                ? localName
+                : DeviceOwnershipProtocol.unregisteredDeviceDisplayName(localName)
+        } else {
+            advertisedName =
+                "\(DeviceOwnershipProtocol.unregisteredDeviceName) \(shortIdentifier.suffix(4))"
+        }
         return DiscoveredBikeComputerDevice(
             peripheralIdentifier: peripheralIdentifier,
-            advertisedName: localName.nilIfEmpty ?? "BikeComputer \(shortIdentifier.suffix(4))",
+            advertisedName: advertisedName,
             shortIdentifier: shortIdentifier,
             identitySuffix: identitySuffix,
             isClaimed: isClaimed,
@@ -84,6 +95,29 @@ enum DeviceOwnershipProtocol {
     static let publicKeyLength = 65
     static let maximumNameBytes = 24
     static let defaultDeviceName = "My bike"
+    /// A Bicino without an owner advertises this word and the last four
+    /// digits of its device ID, for example "Bicino 158D".
+    static let unregisteredDeviceName = "Bicino"
+    /// Earlier firmware used this word in the same place.
+    static let earlierUnregisteredDeviceName = "BikeComputer"
+
+    /// The name to show for a Bicino without an owner, whichever firmware it
+    /// runs: the earlier default name becomes today's, and any other name is
+    /// returned as it is.
+    static func unregisteredDeviceDisplayName(_ advertisedName: String) -> String {
+        guard advertisedName.hasPrefix(earlierUnregisteredDeviceName) else {
+            return advertisedName
+        }
+        let suffix = advertisedName.dropFirst(earlierUnregisteredDeviceName.count)
+        if suffix.isEmpty { return unregisteredDeviceName }
+        let digits = suffix.dropFirst()
+        guard suffix.first == " ",
+              digits.count == 4,
+              digits.allSatisfy({ $0.isASCII && $0.isHexDigit && !$0.isLowercase }) else {
+            return advertisedName
+        }
+        return unregisteredDeviceName + suffix
+    }
 
     static func normalizedName(_ proposedName: String) -> String {
         let trimmed = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -796,6 +830,66 @@ enum BLEPendingHandoffPolicy {
 enum BLEDeviceOperationPolicy {
     static func canStartPairing(operationDeviceID: String?) -> Bool {
         operationDeviceID == nil
+    }
+}
+
+/// What a link that ends means for a rename or deregistration that has not
+/// been answered yet.
+enum BLEDeviceOperationLinkLossPolicy {
+    enum Outcome: Equatable {
+        case none
+        /// The answer is lost and the next connection reconciles the name.
+        case reportUnconfirmed
+        /// A lost link does not mean a failed deregistration: the answer may
+        /// not have crossed the link, and a Bicino repeats its receipt in
+        /// every later `INFO` answer. Reconnect and read the outcome there.
+        case confirmDeregistration(deviceID: String)
+    }
+
+    static func outcome(
+        pendingRenameDeviceID: String?,
+        pendingDeregistrationDeviceID: String?
+    ) -> Outcome {
+        if let deviceID = pendingDeregistrationDeviceID {
+            return .confirmDeregistration(deviceID: deviceID)
+        }
+        return pendingRenameDeviceID == nil ? .none : .reportUnconfirmed
+    }
+}
+
+/// How a deregistration whose answer was lost is settled once the Bicino is
+/// reached again, or is not reached in time.
+enum BLEDeregistrationConfirmationPolicy {
+    enum Resolution: Equatable {
+        /// The Bicino presented its receipt, or was registered again.
+        case deregistered
+        /// The owner credential still authenticates: the command never applied.
+        case stillRegistered
+        /// The Bicino was not reached within `timeout`.
+        case unreachable
+    }
+
+    /// Covers the restart that follows a deregistration, the reconnect and
+    /// the identity exchange, with room for one failed attempt in between.
+    static let timeout: TimeInterval = 30
+    static let statusMessage = "Reconnecting to confirm the deregistration…"
+    static let unconfirmedMessage =
+        "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed."
+    static let stillRegisteredMessage =
+        "Your Bicino is still registered to this iPhone. Deregister it again."
+
+    static func resolution(completedPairing: Bool) -> Resolution {
+        completedPairing ? .deregistered : .stillRegistered
+    }
+
+    /// The error to show, if any. A confirmed deregistration reports its own
+    /// success where the credential is removed.
+    static func errorMessage(for resolution: Resolution) -> String? {
+        switch resolution {
+        case .deregistered: return nil
+        case .stillRegistered: return stillRegisteredMessage
+        case .unreachable: return unconfirmedMessage
+        }
     }
 }
 

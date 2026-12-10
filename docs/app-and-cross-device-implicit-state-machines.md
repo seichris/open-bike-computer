@@ -132,7 +132,12 @@ flight is reset on disconnect but not on the WC failure path.
 **A-13 Device operation (rename / deregister)** — `:1521-1523` pending IDs + 12 s timer;
 `:1185-1186` operation/feedback device IDs. Idle → RenamePending | DeregisterPending →
 Confirmed | TimedOut | DisconnectedBeforeConfirm. Four clear sites reset the same five
-fields; `pendingDeregistrationDeviceID` is cleared at seven sites in total.
+fields; `pendingDeregistrationDeviceID` is cleared at five sites in total. A link that
+ends during DeregisterPending no longer reports an error: both link-loss paths go through
+`settlePendingDeviceOperationAfterLinkLoss()` into ConfirmingDeregistration
+(`deregistrationConfirmationDeviceID` + a 30 s timer), which the receipt in the next `INFO`
+answer, a successful owner authentication or the timer ends
+(`BLEDeviceOperationLinkLossPolicy`, `BLEDeregistrationConfirmationPolicy`).
 
 **A-14 Per-connection "already sent" latches** — `:1686-1694` six `hasSent*ForConnection`
 bools + `isSendingNegotiatedMapProfiles` + last phone battery. Cleared wholesale at `:7651`
@@ -1107,7 +1112,7 @@ tombstone cleanup at boot, phone reconciles from the DEVICE receipt; Watch promo
 interrupted → status repair; revoke receipt lost → outbox retries.
 Divergences: firmware pairing expires at 120 s with no matching phone deadline, so the
 user can sit in comparison-ready after expiry and CONFIRM fails with no distinct phone
-state; `pendingDeregistrationDeviceID` cleared at seven sites; "ownership invalidated while
+state; `pendingDeregistrationDeviceID` cleared at five sites; "ownership invalidated while
 linked" (BLE-1) reaches the phone only as a disconnect; promotion-in-flight is reset on
 disconnect but not on the WC failure path, so a silent Watch blocks re-promotion until
 reconnect. On the e-paper the device can also end a comparison itself: holding up or down

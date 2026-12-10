@@ -75,7 +75,7 @@ struct BikeComputersSettingsView: View {
                 } header: {
                     Text("Nearby")
                 } footer: {
-                    Text("Choose the device whose short code matches the one shown on your Bike Computer.")
+                    Text("Choose the device whose short code matches the one shown on your Bicino.")
                 }
             }
 
@@ -89,7 +89,7 @@ struct BikeComputersSettingsView: View {
                                 ? "Add a new Bicino"
                                 : bleManager.knownDevices.isEmpty
                                 ? "Find your Bicino"
-                                : "Connect a new Bike Computer",
+                                : "Connect a new Bicino",
                             systemImage: "plus.circle"
                         )
                     }
@@ -133,7 +133,7 @@ struct BikeComputersSettingsView: View {
                 .environmentObject(bleManager)
         }
         .confirmationDialog(
-            "Disconnect the current Bike Computer?",
+            "Disconnect the current Bicino?",
             isPresented: $showingDisconnectForDiscoveryConfirmation,
             titleVisibility: .visible
         ) {
@@ -143,7 +143,7 @@ struct BikeComputersSettingsView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("Bicino can connect to one Bike Computer at a time. The current device must disconnect before searching for another.")
+            Text("Only one Bicino can be connected at a time. The current one must disconnect before searching for another.")
         }
         .onAppear {
             bleManager.setUnknownDeviceDiscoverySuspended(
@@ -445,7 +445,7 @@ struct BikeComputerPairingFlow: View {
                             Text("Confirm the Code on your Bicino")
                         } footer: {
                             if prompt.isReplacingExistingRegistration {
-                                Text("This Bike Computer was reset. Match this code, then press either button on the device to replace its old registration on this iPhone.")
+                                Text("This Bicino was reset. Match this code, then press either button on the device to replace its old registration on this iPhone.")
                             }
                         }
                     }
@@ -492,7 +492,7 @@ struct BikeComputerPairingFlow: View {
                     }
                 }
             }
-            .navigationTitle("Add Bike Computer")
+            .navigationTitle("Add a Bicino")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 DispatchQueue.main.async {
@@ -666,9 +666,9 @@ private struct BikeComputerDetailView: View {
                     if device.isLegacy {
                         Text("You can forget this legacy entry here, or install ownership-capable firmware and add it again.")
                     } else if !bleManager.isConnected(to: device) {
-                        Text("Forgetting removes this iPhone’s local credential only. Use this if the Bike Computer was reset, transferred, or is no longer available.")
+                        Text("Forgetting removes this iPhone’s local credential only. Use this if the Bicino was reset, transferred, or is no longer available.")
                     } else {
-                        Text("The Bike Computer will restart and become available for another iPhone.")
+                        Text("The Bicino will restart and become available for another iPhone.")
                     }
                 }
                 .confirmationDialog(
@@ -693,11 +693,11 @@ private struct BikeComputerDetailView: View {
                     }
                     Button("Cancel", role: .cancel) { }
                 } message: {
-                    Text("This removes the saved credential from this iPhone. It does not change the Bike Computer.")
+                    Text("This removes the saved credential from this iPhone. It does not change the Bicino.")
                 }
             }
         }
-        .navigationTitle(device?.name ?? "Bike Computer")
+        .navigationTitle(device?.name ?? "Bicino")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { editedName = device?.name ?? "" }
         .onChange(of: device?.name) { newName in
@@ -819,7 +819,7 @@ private struct BikeComputerDetailView: View {
         if !bleManager.watchConnectivityState.isReachable {
             return "Unlock Apple Watch and open its Bicino app to finish automatic setup."
         }
-        return "The Watch receives ride-only access automatically. It cannot rename, reconfigure, transfer maps to, or deregister this Bike Computer."
+        return "The Watch receives ride-only access automatically. It cannot rename, reconfigure, transfer maps to, or deregister this Bicino."
     }
 }
 

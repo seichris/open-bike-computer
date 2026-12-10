@@ -111,9 +111,9 @@ public:
   using StatusChangedCallback = void (*)();
 
   void configure(uint16_t port = 8080,
-                 std::string apSsid = "BikeComputer-Transfer");
+                 std::string apSsid = kTransferAccessPointSsid);
   void configure(HttpRequestHandler *handler, uint16_t port = 8080,
-                 std::string apSsid = "BikeComputer-Transfer");
+                 std::string apSsid = kTransferAccessPointSsid);
   bool registerHandler(std::string pathPrefix, HttpRequestHandler *handler);
   void setStatusChangedCallback(StatusChangedCallback callback);
   void setNetworkOperationOwner(NetworkOperationOwner *owner);
@@ -188,7 +188,7 @@ private:
   std::string networkSsid_;
   LanCredentials preferredNetwork_;
   std::string mode_;
-  std::string apSsid_ = "BikeComputer-Transfer";
+  std::string apSsid_ = kTransferAccessPointSsid;
   std::string apPassphrase_;
   std::string sessionToken_;
   TransferTlsIdentityStore tlsIdentityStore_;

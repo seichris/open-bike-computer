@@ -871,7 +871,9 @@ struct NavigationProtocolTests {
         }
 #if BLUETOOTH_RESTORATION_ADAPTER_TESTING
         if CommandLine.arguments.contains("--bluetooth-restoration-adapter-only") {
+            removeDeregistrationFixtureDevices()
             testBluetoothRestorationAdapter()
+            testDeregistrationOutcomeAfterLinkLoss()
             print("Bluetooth restoration adapter regressions passed (host API double; no radio)")
             return
         }
@@ -1053,6 +1055,7 @@ struct NavigationProtocolTests {
         testBLEManagerGatesAutomaticDisplayOffForLegacyFirmware()
         testBLEManagerSendsAutomaticDisplayOffAfterCapabilityNegotiation()
         testBLEManagerSendsFriendMarkerScaleOnlyToSupportingFirmware()
+        testBLEManagerSendsLocalTimeOnlyToClockFirmware()
         testBLEManagerSendsAutomaticDisplayOffSetting()
         testBLEManagerRetriesAutomaticDisplayOffAfterQueuePressure()
         testBLEManagerSendsDisplayInactivityTimeouts()
@@ -1196,6 +1199,7 @@ struct NavigationProtocolTests {
         testOfflineMapManagerRenamesCachedPack()
         testSavedMapRenameViewWiring()
         testMapPromptsNameTheBicino()
+        testMessagesNameTheBicino()
         testSettingsSheetPresentationWiring()
         testStravaRouteCatalogUIWiring()
         testLandingMapConnectionStatusPositioning()
@@ -6726,6 +6730,16 @@ struct NavigationProtocolTests {
                     "AB", "destination labels remove embedded nulls")
         assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("A\nB", maxBytes: 64),
                     "A B", "destination labels normalize embedded controls")
+        // The Bicino draws ASCII, so a label is spelled in it before it is cut to 64 bytes.
+        assert(build.payload.items[0].label.utf8.allSatisfy { $0 < 0x80 } &&
+               build.payload.items[0].label.utf8.count > 32,
+               "a destination label in another script reaches the Bicino spelled in ASCII")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Büro • Zürich", maxBytes: 64),
+                    "Buro • Zurich", "destination labels keep the bullet the fonts hold")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Café\nØst", maxBytes: 64),
+                    "Cafe Ost", "destination labels are spelled after controls become spaces")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Ærø", maxBytes: 3),
+                    "AEr", "destination labels are cut after they are spelled")
         let controlOnlyBuild = DeviceDestinationCatalogBuilder.build(
             favorites: [
                 SavedDestination(name: "\u{1}\u{2}"),
@@ -6736,6 +6750,19 @@ struct NavigationProtocolTests {
         assertEqual(controlOnlyBuild.payload.items.map(\.label),
                     ["Valid favorite"],
                     "favorites whose sanitized label is empty are omitted")
+        let unspellableBuild = DeviceDestinationCatalogBuilder.build(
+            favorites: [
+                SavedDestination(name: "Home"),
+                SavedDestination(name: "\u{1F3E0}"),
+                SavedDestination(name: "\u{1F6B2} Shop")
+            ],
+            generation: 18
+        )
+        assertEqual(unspellableBuild.payload.items.map(\.label),
+                    ["Home", "Favorite 2", "Shop"],
+                    "a favorite named with an emoji alone stays on the Bicino under its position")
+        assertEqual(unspellableBuild.destinationsByToken[2]?.name, "\u{1F3E0}",
+                    "the position label still selects the favorite it stands for")
         assertEqual(DeviceDestinationCatalogGeneration.initial(randomValue: 0), 1,
                     "catalog generation zero is normalized away")
         assertEqual(DeviceDestinationCatalogGeneration.initial(randomValue: 99), 99,
@@ -9980,7 +10007,7 @@ struct NavigationProtocolTests {
         )
         assert(
             localCopy.contains("copy in your Map Library remains") &&
-                localCopy.contains("Bike Computer remains"),
+                localCopy.contains("your Bicino remains"),
             "local deletion explains that cloud and device copies remain"
         )
         let libraryCopy = SavedMapRemovalPolicy.libraryRemovalMessage(
@@ -10854,6 +10881,102 @@ struct NavigationProtocolTests {
             mapWorkHolds(busy: true, pending: true, job: true, error: true, endedForGood: true) &&
                 mapWorkHolds(pending: true, job: true, pack: true, endedForGood: true),
             "an ended download still holds the prompts while the app is checking it or holds a map to install"
+        )
+        // A rider without coverage had a pending download that kept trying
+        // the map server. It held "Switch Bicino map?" although the other map
+        // was on the Bicino's card and needed no connection.
+        func mapWorkHoldsSwitch(
+            holds: Bool = true, waitingForServer: Bool = false, pack: Bool = false
+        ) -> Bool {
+            OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+                holdsDevicePrompt: holds, isWaitingForMapServer: waitingForServer,
+                hasDownloadedPack: pack
+            )
+        }
+        assert(
+            mapWorkHoldsSwitch() && mapWorkHoldsSwitch(pack: true) && !mapWorkHoldsSwitch(holds: false),
+            "map work that holds the download offer holds the switch prompt as well"
+        )
+        assert(
+            !mapWorkHoldsSwitch(waitingForServer: true) &&
+                !mapWorkHoldsSwitch(holds: false, waitingForServer: true),
+            "a download that only waits for a map server out of reach lets the switch prompt through"
+        )
+        assert(
+            mapWorkHoldsSwitch(waitingForServer: true, pack: true),
+            "a map that is still to be installed holds the switch prompt whatever the server does"
+        )
+        assert(
+            !OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 0) &&
+                !OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 1) &&
+                OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 2) &&
+                OfflineMapPollingRetryPolicy.isOutOfReach(failureStreak: 9),
+            "one failed attempt leaves the map server in reach; two in a row do not"
+        )
+        // A map file transfer waits for the connection instead of failing.
+        // A rider who lost coverage halfway through one got no switch prompt.
+        func transferAfter(
+            _ steps: (inout OfflineMapFileTransferStall) -> Void
+        ) -> OfflineMapFileTransferStall {
+            var transfer = OfflineMapFileTransferStall()
+            steps(&transfer)
+            return transfer
+        }
+        func bytes(_ completed: Int64, of total: Int64 = 100) -> OfflineMapByteProgress {
+            OfflineMapByteProgress(completedBytes: completed, totalBytes: total)
+        }
+        assert(
+            !transferAfter { _ in }.isStalled &&
+                !transferAfter { $0.check(); $0.check() }.isStalled &&
+                transferAfter { $0.check(); $0.check(); $0.check() }.isStalled,
+            "a map file that has not moved for three looks in a row is stalled, not sooner"
+        )
+        assert(
+            !transferAfter {
+                $0.check(); $0.check(); $0.note(bytes(10)); $0.check(); $0.check(); $0.check()
+            }.isStalled &&
+                transferAfter {
+                    $0.note(bytes(10)); $0.check(); $0.check(); $0.check(); $0.check()
+                }.isStalled,
+            "a new byte starts the count again; the look that sees it does not count"
+        )
+        assert(
+            !transferAfter {
+                $0.check(); $0.check(); $0.check(); $0.note(fraction: 0.2); $0.check()
+            }.isStalled &&
+                transferAfter {
+                    $0.note(bytes(10)); $0.check(); $0.note(bytes(10)); $0.check()
+                    $0.note(bytes(10)); $0.check(); $0.note(bytes(10)); $0.check()
+                }.isStalled,
+            "a stalled file that moves again is no longer stalled; the same figure again is not movement"
+        )
+        assert(
+            !transferAfter {
+                $0.note(bytes(100)); $0.check(); $0.check(); $0.check(); $0.check()
+            }.isStalled &&
+                !transferAfter {
+                    $0.note(fraction: 1); $0.check(); $0.check(); $0.check(); $0.check()
+                }.isStalled,
+            "a file that has arrived in full is being checked and stored, not stalled"
+        )
+        let movingTransfer = transferAfter { $0.note(bytes(10)); $0.check() }
+        let stalledTransfer = transferAfter { $0.check(); $0.check(); $0.check() }
+        func onlyWaiting(
+            outOfReach: Bool = false, _ transfers: [OfflineMapFileTransferStall] = []
+        ) -> Bool {
+            OfflineMapFileTransferStall.onlyWaiting(
+                serverOutOfReach: outOfReach, transfers: transfers
+            )
+        }
+        assert(
+            !onlyWaiting() && onlyWaiting(outOfReach: true) && onlyWaiting([stalledTransfer]) &&
+                onlyWaiting([stalledTransfer, stalledTransfer]),
+            "a download only waits when the server is out of reach or its map files do not move"
+        )
+        assert(
+            !onlyWaiting([movingTransfer]) && !onlyWaiting([stalledTransfer, movingTransfer]) &&
+                !onlyWaiting(outOfReach: true, [movingTransfer]),
+            "a map file that moves means a map is coming, whatever else is stuck"
         )
         // In Saved Maps the dialog for a recorded download offered "Retry
         // Existing Map", which does nothing once the download has ended.

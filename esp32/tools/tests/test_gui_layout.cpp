@@ -1,14 +1,17 @@
 #include "../../lib/gui/src/batteryStatusLayout.hpp"
 #include "../../lib/gui/src/destinationPickerLayout.hpp"
 #include "../../lib/gui/src/guiLayout.hpp"
+#include "../../lib/gui/src/mapGuidanceLayout.hpp"
 #include "../../lib/gui/src/mapTileTransition.hpp"
 #include "../../lib/gui/src/navigationContentMode.hpp"
+#include "../../lib/gui/src/navigationInstructionLayout.hpp"
 #include "../../lib/gui/src/rideMetricFontSelection.hpp"
 #include "../../lib/gui/src/rideTelemetryLayout.hpp"
 #include "../../lib/gui/src/waitingScreenLayout.hpp"
 #include "../../lib/maps/src/mapLineStyle.hpp"
 
 #include <cassert>
+#include <cstring>
 
 int main() {
   static_assert(navigation_content_mode::forNavigationState(false) ==
@@ -429,6 +432,241 @@ int main() {
                zoneStrip.segments[index + 1].x);
       }
     }
+  }
+
+  {
+    // Navigation screen: the instruction is drawn in the largest font whose
+    // wrapped text ends above the distance and, on the round panel, has every
+    // line inside it. Line heights of Montserrat 48, 38, 32 and 24.
+    namespace nav = navigation_instruction_layout;
+    using nav::Candidate;
+    static constexpr std::array<int32_t, 4> lineHeight{50, 39, 35, 27};
+    static_assert(nav::distanceTop(466, 50) == 246);
+    static_assert(nav::availableHeight(466, 50) == 170);
+    static_assert(nav::availableHeight(502, 50) == 188);
+    constexpr int32_t screenHeight = board::display::height;
+    constexpr int32_t available =
+        nav::availableHeight(screenHeight, lineHeight[0]);
+    // Each font at the label's width, then at the round panel's.
+    const auto candidates = [](int32_t lines48, int32_t lines38,
+                               int32_t lines32, int32_t lines24,
+                               bool fullWidthInside = true) {
+      return std::array<Candidate, 8>{
+          Candidate{lines48 * lineHeight[0], fullWidthInside},
+          Candidate{(lines48 + 1) * lineHeight[0], true},
+          Candidate{lines38 * lineHeight[1], fullWidthInside},
+          Candidate{(lines38 + 1) * lineHeight[1], true},
+          Candidate{lines32 * lineHeight[2], fullWidthInside},
+          Candidate{(lines32 + 1) * lineHeight[2], true},
+          Candidate{lines24 * lineHeight[3], fullWidthInside},
+          Candidate{(lines24 + 1) * lineHeight[3], true}};
+    };
+
+    // Up to three lines stay in the largest font, as they always were.
+    assert(nav::candidateIndex(candidates(1, 1, 1, 1), available) == 0);
+    assert(nav::candidateIndex(candidates(3, 3, 3, 2), available) == 0);
+    // "Turn right / onto / Rua Antonio / Maria Cardoso." is four lines in
+    // the largest font. From y 72 they ended at y 272, inside the distance
+    // (y 246 to 296 on the 1.75).
+    assert(nav::kInstructionTop + 4 * lineHeight[0] >
+           nav::distanceTop(screenHeight, lineHeight[0]));
+    assert(nav::candidateIndex(candidates(4, 4, 3, 3), available) == 2);
+    assert(nav::candidateIndex(candidates(6, 5, 4, 4), available) == 4);
+    assert(nav::candidateIndex(candidates(7, 6, 6, 5), available) == 6);
+    // A line outside the round panel: the same font wrapped narrower when
+    // that still ends above the distance, else the next font.
+    assert(nav::candidateIndex(candidates(1, 1, 1, 1, false), available) == 1);
+    assert(nav::candidateIndex(candidates(2, 2, 2, 2, false), available) == 1);
+    assert(nav::candidateIndex(candidates(3, 3, 3, 3, false), available) == 3);
+    assert(nav::candidateIndex(candidates(4, 4, 4, 4, false), available) ==
+           (screenHeight == 502 ? 5 : 7));
+    // A way that splits a word is passed over while another fits: "Kurfuer-
+    // stendamm 21" is wider than the round panel's first line in 48, so 48
+    // at the narrow width would split it; 38 at the label's width keeps it.
+    {
+      auto splitAtNarrow = candidates(1, 1, 1, 1, false);
+      splitAtNarrow[1].wholeWords = false;
+      splitAtNarrow[2].insideScreen = true; // narrower in 38
+      assert(nav::candidateIndex(splitAtNarrow, available) == 2);
+      // When every way splits a word, the first that fits is still used.
+      for (Candidate &candidate : splitAtNarrow) {
+        candidate.wholeWords = false;
+      }
+      assert(nav::candidateIndex(splitAtNarrow, available) == 1);
+    }
+    static constexpr const char *kBreakChars = " ,.;:-_)]}";
+    static_assert(nav::splitsWord('a', 'm', kBreakChars));
+    static_assert(nav::splitsWord('2', '1', kBreakChars));
+    static_assert(!nav::splitsWord(' ', 'r', kBreakChars));
+    static_assert(!nav::splitsWord('t', ' ', kBreakChars));
+    static_assert(!nav::splitsWord('-', 'd', kBreakChars));
+    static_assert(!nav::splitsWord('\n', 'o', kBreakChars));
+    static_assert(!nav::splitsWord('.', '\0', kBreakChars));
+    static_assert(!nav::splitsWord('d', '\0', kBreakChars));
+    // Nothing fits: the last one, cut to whole lines.
+    assert(nav::candidateIndex(candidates(12, 10, 9, 8), available) == 7);
+    assert(nav::candidateIndex(candidates(12, 10, 9, 8, false), available) ==
+           7);
+    assert(nav::clippedHeight(available, lineHeight[3]) == 6 * lineHeight[3]);
+    assert(nav::clippedHeight(available, lineHeight[3]) <= available);
+    assert(nav::clippedHeight(20, lineHeight[3]) == 20);
+    assert(nav::clippedHeight(-5, lineHeight[3]) == 0);
+    assert(nav::clippedHeight(available, 0) == available);
+
+    // The text is centred in the space above the distance: one line of the
+    // largest font sits at y 132 on the 1.75 (y 141 on the 2.06), not at the
+    // top. A text that fills the space, or is cut, starts at the top.
+    static_assert(nav::centredTop(170, 50) == 132);
+    static_assert(nav::centredTop(188, 50) == 141);
+    static_assert(nav::centredTop(170, 39) == 137);
+    static_assert(nav::centredTop(170, 100) == 107);
+    static_assert(nav::centredTop(170, 170) == nav::kInstructionTop);
+    static_assert(nav::centredTop(170, 200) == nav::kInstructionTop);
+
+    // Every text that fits some font ends above the distance with the gap,
+    // and as much space is left above it as below.
+    for (int32_t lines = 1; lines <= 6; ++lines) {
+      for (const bool inside : {true, false}) {
+        const auto wrapped = candidates(lines, lines, lines, lines, inside);
+        const std::size_t index = nav::candidateIndex(wrapped, available);
+        if (wrapped[index].height > available) {
+          assert(index == wrapped.size() - 1);
+          continue;
+        }
+        assert(wrapped[index].insideScreen);
+        const int32_t top = nav::centredTop(available, wrapped[index].height);
+        const int32_t bottom = top + wrapped[index].height;
+        assert(top >= nav::kInstructionTop);
+        assert(bottom + nav::kGapAboveDistance <=
+               nav::distanceTop(screenHeight, lineHeight[0]));
+        const int32_t below =
+            nav::kInstructionTop + available - bottom;
+        assert(below - (top - nav::kInstructionTop) >= 0 &&
+               below - (top - nav::kInstructionTop) <= 1);
+      }
+    }
+    assert(available / lineHeight[0] == 3);
+    assert(available / lineHeight[1] == 4);
+    assert(available / lineHeight[2] == (screenHeight == 502 ? 5 : 4));
+    assert(available / lineHeight[3] == 6);
+
+    // The round 466 px panel: how wide it is at a row, and the widest line
+    // it shows at the instruction's first line in each font.
+    static_assert(nav::chordWidth(466, 233) == 466);
+    static_assert(nav::chordWidth(466, 0) == 0);
+    static_assert(nav::chordWidth(466, 466) == 0);
+    static_assert(nav::chordWidth(466, -3) == 0);
+    static_assert(nav::chordWidth(466, 88) == 364);
+    static_assert(nav::chordWidth(466, 88) == nav::chordWidth(466, 466 - 88));
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 50) == 362);
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 39) == 357);
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 35) == 354);
+    static_assert(nav::roundLineWidth(466, nav::kInstructionTop, 27) == 351);
+    static_assert(nav::roundLineWidth(466, 0, 0) == 0);
+    // Each line down to the distance has at least the first line's width, so
+    // a text wrapped at that width is inside the panel.
+    for (const int32_t height : lineHeight) {
+      const int32_t first =
+          nav::roundLineWidth(466, nav::kInstructionTop, height);
+      for (int32_t top = nav::kInstructionTop;
+           top + height <= nav::distanceTop(466, lineHeight[0]);
+           top += height) {
+        assert(nav::roundLineWidth(466, top, height) >= first);
+      }
+    }
+    // "Make a U-turn." is 360 px in the largest font and stays one line;
+    // "Turn sharp right" is 395 px and lost its end letters' corners.
+    static_assert(360 <= nav::roundLineWidth(466, nav::kInstructionTop, 50));
+    static_assert(395 > nav::roundLineWidth(466, nav::kInstructionTop, 50));
+    // Centred lower down, the panel is wider: one line of the largest font
+    // may be 431 px ("Head northeast." is 393 px), two lines 408 px, and
+    // "Kurfuerstendamm 21" (404 px in Montserrat 38) is one line of 38.
+    static_assert(nav::roundLineWidth(466, nav::centredTop(170, 50), 50) ==
+                  431);
+    static_assert(nav::roundLineWidth(466, nav::centredTop(170, 100), 50) ==
+                  408);
+    static_assert(nav::roundLineWidth(466, nav::centredTop(170, 39), 39) ==
+                  433);
+    // A centred text's first line is never narrower than at the top.
+    for (std::size_t font = 0; font < lineHeight.size(); ++font) {
+      for (int32_t lines = 1; lines * lineHeight[font] <= 170; ++lines) {
+        const int32_t top = nav::centredTop(170, lines * lineHeight[font]);
+        assert(nav::roundLineWidth(466, top, lineHeight[font]) >=
+               nav::roundLineWidth(466, nav::kInstructionTop, lineHeight[font]));
+      }
+    }
+  }
+
+  {
+    // Map + Navigation's street line, above the arrow and the distance.
+    namespace guide = map_guidance_layout;
+    namespace nav = navigation_instruction_layout;
+    const auto streetIs = [](const char *instruction, const char *expected,
+                             std::size_t size = 72) {
+      char buffer[72];
+      guide::streetText(instruction, buffer, size);
+      return std::strcmp(buffer, expected) == 0;
+    };
+    assert(streetIs("Turn left onto Kurfuerstendamm", "Kurfuerstendamm"));
+    assert(streetIs("Turn left onto Strasse des 17. Juni.",
+                    "Strasse des 17. Juni"));
+    assert(streetIs("At the roundabout, take the 2nd exit onto Sheikh Zayed "
+                    "Road",
+                    "Sheikh Zayed Road"));
+    assert(streetIs("Keep right onto the ramp onto A 100",
+                    "the ramp onto A 100"));
+    assert(streetIs("Continue on Unter den Linden.",
+                    "Continue on Unter den Linden"));
+    assert(streetIs("Links abbiegen auf Kurfuerstendamm",
+                    "Links abbiegen auf Kurfuerstendamm"));
+    assert(streetIs("  Make a U-turn. ", "Make a U-turn"));
+    assert(streetIs("Turn left onto .", "Turn left onto"));
+    assert(streetIs("Turn right", "Turn right"));
+    assert(streetIs("", ""));
+    assert(streetIs(nullptr, ""));
+    assert(streetIs("Turn left onto Kurfuerstendamm", "Kurf", 5));
+    char untouched[2] = "x";
+    guide::streetText("Turn right", untouched, 0);
+    assert(untouched[0] == 'x');
+
+    // A Montserrat 32 line (35 px) at the overlay's top edge grows it by 32
+    // px: the line and the gap less the top padding it replaces, rounded up
+    // to even. The arrow and the distance, moved down by half of it, keep
+    // their place.
+    static_assert(guide::streetBandHeight(35) == 32);
+    static_assert(guide::streetBandHeight(36) == 32);
+    static_assert(guide::streetBandHeight(27) == 24);
+    static_assert(guide::baseOverlayHeight(466) == 155);
+    static_assert(guide::overlayHeight(466, 35) == 187);
+    static_assert(guide::overlayHeight(502, 35) == 199);
+    // The larger font's line starts at the overlay's top edge; the smaller
+    // one is centred where it would be.
+    static_assert(guide::streetOffset(35, 35) == -guide::kOverlayPadding);
+    static_assert(guide::streetTop(466, 35, 35) == 279);
+    static_assert(guide::streetTop(466, 35, 27) == 283);
+    static_assert(guide::streetTop(502, 35, 35) == 303);
+    for (const int32_t screenHeight : {466, 502}) {
+      for (const int32_t lineHeight : {35, 27}) {
+        // The line ends the gap above where the row of arrow and distance
+        // began before: the old overlay's top plus its padding.
+        const int32_t top = guide::streetTop(screenHeight, 35, lineHeight);
+        assert(top + lineHeight + guide::kStreetGap <=
+               screenHeight - guide::baseOverlayHeight(screenHeight) +
+                   guide::kOverlayPadding);
+      }
+      // The rider's marker sits at mid-screen; at its default size (96 px)
+      // pointing ahead its tail and outline end 39 px lower. The overlay
+      // begins below that.
+      assert(screenHeight - guide::overlayHeight(screenHeight, 35) >
+             screenHeight / 2 + 39);
+    }
+    // On the round panel the line lies where the circle is wide: 434 px in
+    // Montserrat 32 and 437 px in 24, against 450 px of overlay inside its
+    // padding.
+    static_assert(nav::roundLineWidth(466, guide::streetTop(466, 35, 35), 35) ==
+                  434);
+    static_assert(nav::roundLineWidth(466, guide::streetTop(466, 35, 27), 27) ==
+                  437);
   }
   return 0;
 }

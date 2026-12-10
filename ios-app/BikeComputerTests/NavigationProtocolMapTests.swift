@@ -2113,6 +2113,13 @@ extension NavigationProtocolTests {
             }
             return (404, Data())
         }
+        // A map file that stops arriving does not fail: the transfer waits
+        // for the connection. The looks at it are what notice.
+        final class StalledTransferProbe {
+            weak var manager: OfflineMapManager?
+            var waitingAtEachLook: [Bool] = []
+        }
+        let stalledProbe = StalledTransferProbe()
         let stalledManager = OfflineMapManager(
             defaults: stalledDefaults,
             mapPlatformSession: session,
@@ -2142,8 +2149,15 @@ extension NavigationProtocolTests {
                     .appendingPathExtension("zip")
                 try packData(mapId: "map-stalled-retry").write(to: url)
                 return url
+            },
+            mapServerRetrySleep: { _ in
+                if let manager = stalledProbe.manager {
+                    stalledProbe.waitingAtEachLook.append(manager.isWaitingForMapServer)
+                }
+                try await Task.sleep(nanoseconds: 5_000_000)
             }
         )
+        stalledProbe.manager = stalledManager
         stalledManager.resumePendingMapJobIfNeeded()
         let stalledDeadline = Date().addingTimeInterval(3)
         while stalledManager.downloadByteProgress?.percentage != 49,
@@ -2154,6 +2168,39 @@ extension NavigationProtocolTests {
             stalledManager.downloadByteProgress?.percentage,
             49,
             "the fixture reaches the same visible stalled state as production"
+        )
+        for _ in 0..<300 where !stalledManager.isWaitingForMapServer {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        assert(
+            stalledManager.isWaitingForMapServer && stalledManager.isBusy,
+            "a map file that stops arriving counts as waiting while its download stays busy"
+        )
+        assert(
+            stalledProbe.waitingAtEachLook
+                .prefix(OfflineMapFileTransferStall.stalledChecks)
+                .allSatisfy { !$0 },
+            "a map file is not called stalled before three looks have seen no new byte"
+        )
+        let stalledHoldsDevicePrompt = OfflineMapOnboardingPolicy.mapWorkHoldsDevicePrompt(
+            isBusy: stalledManager.isBusy,
+            hasPendingMapJob: stalledManager.hasPendingMapJob,
+            hasCurrentJob: stalledManager.currentJob != nil,
+            hasDownloadedPack: stalledManager.downloadedPackURL != nil,
+            hasError: stalledManager.errorMessage != nil,
+            jobEndedForGood: stalledManager.hasTerminalMapJobFailure
+        )
+        assert(
+            stalledHoldsDevicePrompt,
+            "a stalled map file still holds the download offer"
+        )
+        assert(
+            !OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+                holdsDevicePrompt: stalledHoldsDevicePrompt,
+                isWaitingForMapServer: stalledManager.isWaitingForMapServer,
+                hasDownloadedPack: stalledManager.downloadedPackURL != nil
+            ),
+            "a stalled map file lets Switch Bicino map? through"
         )
         stalledManager.retryPendingMapJob()
         let stalledRetryCompleted = await waitForMapTaskCompletion(
@@ -2179,6 +2226,10 @@ extension NavigationProtocolTests {
             stalledManager.downloadProgress,
             1,
             "replacement progress reaches completion instead of retaining 49 percent"
+        )
+        assert(
+            !stalledManager.isWaitingForMapServer,
+            "a map file that has arrived no longer counts as waiting"
         )
         if let url = stalledManager.downloadedPackURL {
             stalledManager.deleteCachedPack(at: url)
@@ -2719,6 +2770,98 @@ extension NavigationProtocolTests {
             OfflineMapJobPersistence.endedJobData(defaults: failedDefaults) == nil,
             "a forgotten download leaves no ended record"
         )
+
+        // A download that is still under way cannot move while the map server
+        // is out of reach. It keeps the download offer away, but after two
+        // failed attempts in a row it lets "Switch Bicino map?" through: the
+        // other map is on the Bicino's card and needs no connection.
+        func holdsMapSwitchPrompt(_ manager: OfflineMapManager) -> Bool {
+            OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+                holdsDevicePrompt: holdsDevicePrompt(manager),
+                isWaitingForMapServer: manager.isWaitingForMapServer,
+                hasDownloadedPack: manager.downloadedPackURL != nil
+            )
+        }
+        func waitForMapServerWait(_ manager: OfflineMapManager, expected: Bool) async -> Bool {
+            for _ in 0..<300 where manager.isWaitingForMapServer != expected {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return manager.isWaitingForMapServer == expected
+        }
+        final class MapServerWaitProbe {
+            weak var manager: OfflineMapManager?
+            var waitingAtEachWait: [Bool] = []
+        }
+        OfflineMapJobPersistence.save(
+            jobId: "job-waiting",
+            serverURLString: failedServer,
+            defaults: failedDefaults
+        )
+        OfflineMapTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+        let waitProbe = MapServerWaitProbe()
+        let waitingManager = OfflineMapManager(
+            defaults: failedDefaults,
+            mapPlatformSession: session,
+            mapServerRetrySleep: { _ in
+                if let manager = waitProbe.manager {
+                    waitProbe.waitingAtEachWait.append(manager.isWaitingForMapServer)
+                }
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+        )
+        waitProbe.manager = waitingManager
+        waitingManager.resumePendingMapJobIfNeeded()
+        let outOfReach = await waitForMapServerWait(waitingManager, expected: true)
+        assert(outOfReach, "a download whose attempts keep failing waits for the map server")
+        assertEqual(
+            Array(waitProbe.waitingAtEachWait.prefix(2)),
+            [false, true],
+            "one failed attempt does not count as out of reach; the second in a row does"
+        )
+        assert(
+            waitingManager.isBusy && !waitingManager.hasTerminalMapJobFailure &&
+                holdsDevicePrompt(waitingManager),
+            "a download that waits for the map server still holds the download offer"
+        )
+        assert(
+            !holdsMapSwitchPrompt(waitingManager),
+            "a download that only waits for the map server lets Switch Bicino map? through"
+        )
+
+        let preparingResponse = endedJobResponse("job-waiting", status: "converting_features")
+        OfflineMapTestURLProtocol.configure { request in
+            request.url?.path == "/v1/map-jobs/job-waiting" ? (200, preparingResponse) : (404, Data())
+        }
+        let reachedAgain = await waitForMapServerWait(waitingManager, expected: false)
+        var preparing = false
+        for _ in 0..<300 where !preparing {
+            preparing = waitingManager.currentJob?.status == "converting_features"
+            if !preparing { try? await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        assert(reachedAgain && preparing, "the download goes on when the map server answers again")
+        assert(
+            waitingManager.isBusy && holdsMapSwitchPrompt(waitingManager),
+            "a download the map server is preparing holds Switch Bicino map? again"
+        )
+
+        OfflineMapTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+        let outOfReachAgain = await waitForMapServerWait(waitingManager, expected: true)
+        assert(
+            outOfReachAgain && !holdsMapSwitchPrompt(waitingManager),
+            "losing the map server during preparation lets the switch prompt through again"
+        )
+        waitingManager.pausePendingMapJob()
+        let pausedWaiting = await waitForMapBusyState(waitingManager, expected: false)
+        assert(
+            pausedWaiting && !waitingManager.isWaitingForMapServer,
+            "a paused download no longer waits for the map server"
+        )
+        assert(
+            waitingManager.hasPendingMapJob && holdsMapSwitchPrompt(waitingManager),
+            "a paused download can be resumed and holds both prompts"
+        )
+        waitingManager.forgetPendingMapJob()
+        assert(!waitingManager.hasPendingMapJob, "the waiting download can be discarded")
 
         let endedRecordSuite = "offline-map-ended-record-\(UUID().uuidString)"
         let endedRecordDefaults = UserDefaults(suiteName: endedRecordSuite)!
@@ -3585,6 +3728,100 @@ extension NavigationProtocolTests {
         )
     }
 
+    /// Messages on iPhone and Apple Watch call the device a Bicino. Comments,
+    /// log lines and scan reasons are not shown to riders. A message split
+    /// over lines with `+` is read as one. The two texts listed here keep
+    /// "bike computer" on purpose: they say what a Bicino is.
+    static func testMessagesNameTheBicino() {
+        let textsKeptOnPurpose: Set<String> = [
+            "Bicino bike computer",
+            "Shows a screen on the connected Bicino bike computer."
+        ]
+        let roots = [
+            "ios-app/BikeComputer/BikeComputer",
+            "ios-app/BikeComputer/BikeComputerWatch",
+            "ios-app/BikeComputer/RideShared"
+        ]
+        var scannedFileCount = 0
+        var oldWording: [String] = []
+        for root in roots {
+            let files = (FileManager.default.enumerator(
+                at: URL(fileURLWithPath: root),
+                includingPropertiesForKeys: nil
+            )?.allObjects as? [URL]) ?? []
+            for file in files where file.pathExtension == "swift" {
+                guard let source = try? String(contentsOf: file, encoding: .utf8) else {
+                    continue
+                }
+                scannedFileCount += 1
+                for message in deviceNamingMessages(in: source)
+                where !textsKeptOnPurpose.contains(message) {
+                    oldWording.append("\(file.lastPathComponent): \(message)")
+                }
+            }
+        }
+        assert(
+            scannedFileCount > 150,
+            "the wording check reads the iPhone, Watch and shared sources"
+        )
+        assertEqual(
+            oldWording,
+            [],
+            "messages call the device a Bicino, not a Bike Computer"
+        )
+
+        let sample = """
+        // "a Bike Computer in a comment"
+        log("Restored Bike Computer connection")
+        stopPhysicalScan(reason: "Bike Computer connected")
+        .confirmationDialog("Disconnect the current Bike Computer?", isPresented: $shown)
+        Text("Update this Bike "
+            + "Computer's firmware.")
+        Label("Your Bicino is ready", systemImage: "bicycle")
+        Button(first ? "Find your Bicino" : "Connect a new bike computer") {}
+        """
+        assertEqual(
+            deviceNamingMessages(in: sample),
+            [
+                "Disconnect the current Bike Computer?",
+                "Update this Bike Computer's firmware.",
+                "Connect a new bike computer"
+            ],
+            "the wording check reads dialog titles, split messages and every text on a line"
+        )
+    }
+
+    /// The texts in a Swift source that call the device a Bike Computer and
+    /// reach the screen.
+    private static func deviceNamingMessages(in source: String) -> [String] {
+        let shown = source.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { line in
+                !line.hasPrefix("//") && !line.contains("reason:") &&
+                    line.range(
+                        of: "(^|[^A-Za-z])(log|NSLog|print)\\(",
+                        options: .regularExpression
+                    ) == nil
+            }
+            .joined(separator: "\n")
+            .replacingOccurrences(
+                of: "\"\\s*\\+\\s*\"",
+                with: "",
+                options: .regularExpression
+            )
+        var messages: [String] = []
+        var remaining = shown.startIndex..<shown.endIndex
+        while let literal = shown.range(
+            of: "\"[^\"\\n]*[Bb]ike [Cc]omputer[^\"\\n]*\"",
+            options: .regularExpression,
+            range: remaining
+        ) {
+            messages.append(String(shown[literal].dropFirst().dropLast()))
+            remaining = literal.upperBound..<shown.endIndex
+        }
+        return messages
+    }
+
     static func testSavedMapRenameViewWiring() {
         let sourceURL = URL(fileURLWithPath:
             "ios-app/BikeComputer/BikeComputer/Views/SettingsView.swift"
@@ -3685,6 +3922,20 @@ extension NavigationProtocolTests {
                 ),
             "the retry dialog offers no Retry Existing Map for a download that has ended for good, and says that it ended"
         )
+        let pendingChoiceWatch =
+            ".onChange(of: [manager.hasPendingMapJob, manager.hasTerminalMapJobFailure]) { _ in\n"
+        let pendingChoiceWatchBody = normalizedSource
+            .components(separatedBy: pendingChoiceWatch)
+            .dropFirst()
+            .first?
+            .components(separatedBy: "\n}\n")
+            .first ?? ""
+        assert(
+            normalizedSource.components(separatedBy: pendingChoiceWatch).count == 2 &&
+                pendingChoiceWatchBody.hasSuffix("isShowingPendingMapChoice = false") &&
+                !pendingChoiceWatchBody.contains("isShowingPendingMapChoice = true"),
+            "the retry dialog closes when its download ends, comes back or goes away while it is open"
+        )
         assert(
             savedMapsSectionSource.contains("let hasPendingMapRow") &&
                 savedMapsSectionSource.contains(
@@ -3745,8 +3996,8 @@ extension NavigationProtocolTests {
         )
         assert(
             source.contains("This map is not saved on this iPhone") &&
-                source.contains("is active on the Bike Computer") &&
-                source.contains("Install \\(displayName) on the Bike Computer") &&
+                source.contains("is active on your Bicino") &&
+                source.contains("Install \\(displayName) on your Bicino") &&
                 source.contains("already installed on the SD card"),
             "saved-map presence indicators expose accessible state labels"
         )
@@ -3762,7 +4013,7 @@ extension NavigationProtocolTests {
         assert(
             source.contains("manager.isAwaitingMapActivationConfirmation") &&
                 source.contains("clock.arrow.circlepath") &&
-                source.contains("Waiting for the Bike Computer to confirm") &&
+                source.contains("Waiting for your Bicino to confirm") &&
                 source.contains("bleManager.requestMapTransferStatus()"),
             "ambiguous activation waits for authenticated status instead of offering another upload"
         )
@@ -3837,9 +4088,9 @@ extension NavigationProtocolTests {
         )
         assert(
             source.contains("let uploadProgress = packURL.flatMap") &&
-                source.contains("title: \"Uploading to Bike Computer\"") &&
+                source.contains("title: \"Uploading to your Bicino\"") &&
                 source.contains("title: manager.lastTransferOutcome == \"uploading\"") &&
-                source.contains("\"Installing on Bike Computer\""),
+                source.contains("\"Installing on your Bicino\""),
             "the matching Saved Maps row shows upload and activation progress beneath its name"
         )
         assert(
@@ -3925,6 +4176,12 @@ extension NavigationProtocolTests {
                     options: .regularExpression
                 ) != nil,
             "device map installation is signed-stream-only and pins background TLS"
+        )
+        assert(
+            managerSource.components(separatedBy: " packDownload(").count == 2 &&
+                managerSource.contains("        return try await packDownload(\n") &&
+                managerSource.components(separatedBy: "try await watchedPackDownload(").count == 4,
+            "every map file is fetched through the watch that notices one that stops arriving"
         )
         let platformSourceURL = URL(fileURLWithPath:
             "ios-app/BikeComputer/BikeComputer/Models/OfflineMapPlatform.swift"
@@ -4196,10 +4453,20 @@ extension NavigationProtocolTests {
             "the prompts about the Bicino's map wait while the rider is busy with a route on the main map"
         )
         assert(
-            source.contains("!offlineMapManager.hasActiveBackgroundUpload &&\n            !mapWorkHoldsDevicePrompt\n") &&
+            source.contains("!offlineMapManager.hasActiveBackgroundUpload &&\n            !mapWorkHoldsMapSwitchPrompt\n") &&
                 source.contains("isOfflineMapOperationBlocking: mapWorkHoldsDevicePrompt,") &&
                 source.contains("jobEndedForGood: offlineMapManager.hasTerminalMapJobFailure"),
             "both prompts about the Bicino's map ask one rule whether map work holds them"
+        )
+        assert(
+            source.contains(
+                "OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(\n" +
+                    "            holdsDevicePrompt: mapWorkHoldsDevicePrompt,\n" +
+                    "            isWaitingForMapServer: offlineMapManager.isWaitingForMapServer,\n" +
+                    "            hasDownloadedPack: offlineMapManager.downloadedPackURL != nil\n"
+            ) &&
+                !source.contains("isOfflineMapOperationBlocking: mapWorkHoldsMapSwitchPrompt"),
+            "only Switch Bicino map? passes a download that waits for a map server out of reach"
         )
         assert(
             source.contains("        if offlineMapManager.hasTerminalMapJobFailure {\n") &&
@@ -5721,7 +5988,7 @@ extension NavigationProtocolTests {
             assertEqual(manager.lastTransferOutcome, ending,
                         "the retry's \(ending) result ends the upload taken over mid-way")
             assertEqual(manager.errorMessage, ending == "failed"
-                ? "The Bike Computer could not install this map after several tries. Upload it again." : nil,
+                ? "Your Bicino could not install this map after several tries. Upload it again." : nil,
                         "the final retry failure reads as the device's give-up")
         }
 
@@ -7409,7 +7676,7 @@ extension NavigationProtocolTests {
         let exhausted = await confirm()
         assert(exhausted.0 == nil, "the device's retry limit is not reported as installed or still running")
         assertEqual(exhausted.1?.localizedDescription,
-                    "The Bike Computer could not install this map after several tries. Upload it again.",
+                    "Your Bicino could not install this map after several tries. Upload it again.",
                     "the retry limit reads as a request to upload again")
 
         // Without Wi-Fi status the loop reads BLE, whose compact status carries codes without messages.
@@ -7449,12 +7716,12 @@ extension NavigationProtocolTests {
         let bleExhausted = await confirmOverBLE([firstAttempt, bleBetweenAttempts,
             #"{"status":"failed","sequence":9,"sessionId":"session-1","mapId":"map-1","error":{"code":"activation_retry_limit"},"terminalCode":"activation_retry_limit"}"#])
         assertEqual(bleExhausted.1?.localizedDescription,
-                    "The Bike Computer could not install this map after several tries. Upload it again.",
+                    "Your Bicino could not install this map after several tries. Upload it again.",
                     "BLE status reports the retry limit by its code alone")
 
         for failure in ["activation_retry_limit", "activation_retry_limit: map activation kept failing; upload the map again"] {
             assertEqual(OfflineMapPlatformError.mapActivationFailed(failure).localizedDescription,
-                        "The Bike Computer could not install this map after several tries. Upload it again.",
+                        "Your Bicino could not install this map after several tries. Upload it again.",
                         "BLE status reports the retry limit by code, with or without its message")
         }
         assertEqual(OfflineMapPlatformError.mapActivationFailed("file_sha256").localizedDescription,
@@ -8693,6 +8960,82 @@ extension NavigationProtocolTests {
         assert(NavigationPacketBuilder.data(from: "1|4294967295|Turn", maxLength: 4) == nil, "oversized prefix fails")
         let fallbackData = NavigationPacketBuilder.data(from: "1|100|", maxLength: NavigationPacketBuilder.protocolMaxBytes)
         assertEqual(String(data: fallbackData ?? Data(), encoding: .utf8), "1|100|Continue", "empty instruction falls back to continue")
+
+        // The Bicino's fonts hold ASCII, the degree sign and the bullet, so the instruction is spelled in
+        // ASCII before it is cut. The phone's own text is not touched: only the packet is.
+        func sent(_ instruction: String) -> String {
+            let data = NavigationPacketBuilder.data(
+                from: "1|100|\(instruction)",
+                maxLength: NavigationPacketBuilder.protocolMaxBytes
+            )
+            let packet = String(data: data ?? Data(), encoding: .utf8) ?? ""
+            assert(packet.hasPrefix("1|100|"), "a spelled packet keeps its prefix")
+            return String(packet.dropFirst("1|100|".count))
+        }
+        assertEqual(sent("Turn right onto Rua António Maria Cardoso."),
+                    "Turn right onto Rua Antonio Maria Cardoso.", "accents are dropped from Latin letters")
+        assertEqual(sent("Bear left onto Straße des 17. Juni."),
+                    "Bear left onto Strasse des 17. Juni.", "a sharp s is spelled out")
+        assertEqual(sent("Turn left onto Đường Nguyễn Huệ."),
+                    "Turn left onto Duong Nguyen Hue.", "Vietnamese is spelled without its marks")
+        assertEqual(sent("Turn left onto Ærøskøbing Łódź."),
+                    "Turn left onto AEroskobing Lodz.", "letters with no accent to drop are spelled too")
+        assertEqual(sent("Turn left onto Тверская улица/М10."),
+                    "Turn left onto Tverskaya ulitsa/M10.", "Cyrillic is spelled the way English texts write it")
+        // The system's spelling of these is "Puskin\"", "Nevskij prospekt", "Selkovskoe sosse".
+        for (cyrillic, latin) in [
+            ("Кафе Пушкинъ", "Kafe Pushkin"),
+            ("Невский проспект", "Nevsky prospekt"),
+            ("Красный Октябрь", "Krasny Oktyabr"),
+            ("Щёлковское шоссе", "Shchyolkovskoe shosse"),
+            ("улица Чайковского", "ulitsa Chaykovskogo"),
+            ("Юго-Западная", "Yugo-Zapadnaya"),
+            ("Подъезд 3", "Podyezd 3"),
+            ("Васильевский остров", "Vasilyevsky ostrov"),
+            ("бульвар Эрмитаж", "bulvar Ermitazh"),
+            ("ПЛОЩАДЬ ЖУКОВА", "PLOSHCHAD ZHUKOVA"),
+            ("Цветной Бульвар", "Tsvetnoy Bulvar"),
+            ("Я", "Ya"),
+            ("Улица Я. Гашека", "Ulitsa Ya. Gasheka"),
+            ("Велико Търново", "Veliko Tarnovo"),
+            ("Кольо Фичето", "Kolyo Ficheto"),
+            ("Їжакова, Європейська, Ґонти, вулиця", "Yizhakova, Yevropeyska, Gonti, vulitsya"),
+            ("вуліца Лазо", "vulitsa Lazo"),
+            ("Његошева, Ђорђа, Џона", "Njegosheva, Djordja, Dzona"),
+        ] {
+            assertEqual(DeviceText.drawable(cyrillic), latin, "\(cyrillic) is spelled for an English reader")
+        }
+        assertEqual(DeviceText.drawable("Невски\u{438}\u{306} и Щ\u{435}\u{308}лково"), "Nevsky i Shchyolkovo",
+                    "a letter that arrives with a separate mark is spelled like the composed one")
+        assertEqual(CyrillicSpelling.spelled("Rua António • 21°"), "Rua António • 21°",
+                    "text with no Cyrillic letter is left to the system's spelling")
+        // A letter the table does not hold, here a Kazakh one, still gets the system's spelling.
+        let kazakh = DeviceText.drawable("Көктем көшесі")
+        assert(kazakh.utf8.allSatisfy { $0 < 0x80 } && kazakh.hasPrefix("K") && kazakh.contains("ktem k"),
+               "a Cyrillic letter outside the table is spelled by the system: \(kazakh)")
+        assertEqual(sent("Turn right onto Οδός Ερμού."),
+                    "Turn right onto Odos Ermou.", "Greek is spelled in Latin letters")
+        for name in ["شارع اليمامة", "中山路", "外堀通り", "さくら通り", "테헤란로", "ถนนสุขุมวิท", "רחוב דיזנגוף",
+                     "रिंग रोड", "რუსთაველის გამზირი"] {
+            let text = sent("Turn right onto \(name).")
+            assert(text.utf8.allSatisfy { $0 < 0x80 }, "\(name) reaches the Bicino in ASCII: \(text)")
+            assert(text.hasPrefix("Turn right onto ") && text.hasSuffix(".") &&
+                   text.dropFirst("Turn right onto ".count).dropLast().contains(where: \.isLetter),
+                   "\(name) keeps a name the rider can read: \(text)")
+        }
+        assertEqual(sent("Climb 25° • l’Église “north”"), "Climb 25° • l'Eglise \"north\"",
+                    "the degree sign and the bullet stay, quotes become plain")
+        assertEqual(sent("Ride 🚲 on"), "Ride on", "a character with no spelling leaves no gap")
+        assertEqual(sent("🚲"), "Continue", "an instruction with nothing to draw falls back to continue")
+        assertEqual(sent("Turn left onto Main Street."), "Turn left onto Main Street.", "ASCII passes unchanged")
+        // Spelling comes before the cut: 63 bytes of Cyrillic are 31 letters, of its spelling 63.
+        let longCyrillic = sent("Поверните направо на улицу Большая Садовая и следуйте по ней до конца")
+        assert(longCyrillic.utf8.allSatisfy { $0 < 0x80 }, "a long instruction is spelled before it is cut")
+        assert((56...NavigationPacketBuilder.instructionMaxBytes).contains(longCyrillic.utf8.count),
+               "a spelled instruction fills the firmware's limit: \(longCyrillic.utf8.count)")
+        assert(!longCyrillic.hasSuffix(" "), "a cut instruction does not end in a space")
+        assertEqual(DeviceText.drawable("  Zürich\u{A0}Hauptbahnhof  "), "Zurich Hauptbahnhof",
+                    "text for the Bicino is trimmed and a no-break space is a space")
     }
 
     static func testNavigationWriteQueue() {
@@ -12654,7 +12997,7 @@ extension NavigationProtocolTests {
         let readyPending = OfflineMapPlatformError.serverStatus(409,
             "{\"ok\":false,\"error\":{\"code\":\"stream_ready_pending\",\"message\":\"another verified stream is pending activation\"}}")
             .localizedDescription
-        assert(readyPending.contains("Restart the Bike Computer") && !readyPending.contains("{"),
+        assert(readyPending.contains("Restart your Bicino") && !readyPending.contains("{"),
                "a stranded verified upload names the restart remedy instead of raw JSON")
         for code in ["activation_busy", "operation_busy"] {
             let busy = OfflineMapPlatformError.serverStatus(409, "{\"ok\":false,\"error\":{\"code\":\"\(code)\"}}")
@@ -12673,7 +13016,7 @@ extension NavigationProtocolTests {
                "an unsettled previous map is retried by Resume, not an SD-library action")
         assert(DeviceMapLibrary.errorDescription("stream_settle_previous").contains("earlier map"),
                "a refused selection names the earlier map as the way out")
-        assert(DeviceMapLibrary.errorDescription("library_owner").contains("restart the Bike Computer"),
+        assert(DeviceMapLibrary.errorDescription("library_owner").contains("restart your Bicino"),
                "an owner refusal says the device retries and how to clear it")
         assert(DeviceMapLibrary.requiresLibraryAction(OfflineMapPlatformError.serverStatus(409,
             "{\"error\":{\"code\":\"stream_repair_requires_removal\"}}")), "repair refusals are not resumable")
@@ -12695,7 +13038,7 @@ extension NavigationProtocolTests {
         assert(noCardShown.library?.busy == false && noCardShown.library?.isComplete == false,
                "a list without map storage is neither busy nor reuse authority")
         let noCardText = DeviceMapLibrary.errorDescription("library_storage_unavailable")
-        assert(noCardText.contains("microSD card") && noCardText.contains("restart the Bike Computer"),
+        assert(noCardText.contains("microSD card") && noCardText.contains("restart your Bicino"),
                "a missing card is named with the way out")
         assert(noCardText != DeviceMapLibrary.errorDescription("unknown_code"),
                "a missing card is not the generic refresh advice")

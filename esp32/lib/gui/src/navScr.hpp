@@ -26,3 +26,5 @@ void navigationScr(_lv_obj_t *screen);
 void applyNavigationArrowStyle(lv_obj_t *arrow);
 void formatNavigationInstruction(const char *instruction, char *buffer,
                                  size_t bufferSize);
+// Shows `formatted` in the largest font that leaves the distance free.
+void setNavigationInstruction(const char *formatted);

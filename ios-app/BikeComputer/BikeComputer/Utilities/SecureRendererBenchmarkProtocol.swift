@@ -264,7 +264,7 @@ nonisolated enum SecureRendererBenchmarkReadinessBlocker: Equatable, Sendable {
     var message: String {
         switch self {
         case .deviceDisconnected:
-            return "Connect the bike computer before running the secure sweep."
+            return "Connect your Bicino before running the secure sweep."
         case .navigationNotReady:
             return "Wait for authenticated BLE navigation to become ready."
         case .rendererDiagnosticsUnsupported:

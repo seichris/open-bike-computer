@@ -45,7 +45,7 @@ enum DeviceDiagnosticsTransferError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .deviceIdentityUnavailable:
-            return "The connected bike computer identity is unavailable."
+            return "The connected Bicino's identity is unavailable."
         case .invalidIndex:
             return "The device returned an invalid diagnostics index."
         case .requestFailed(let status):

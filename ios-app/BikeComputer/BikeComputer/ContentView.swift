@@ -1841,7 +1841,17 @@ struct ContentView: View {
             !coordinator.isNavigating && !workoutStore.shouldMaintainWorkoutServices &&
             !offlineMapManager.isMapAreaSelectionActive &&
             !offlineMapManager.isDeviceTransferBusy && !offlineMapManager.hasActiveBackgroundUpload &&
-            !mapWorkHoldsDevicePrompt
+            !mapWorkHoldsMapSwitchPrompt
+    }
+
+    /// A download that only waits for a map server it cannot reach lets
+    /// "Switch Bicino map?" through; see `mapWorkHoldsMapSwitchPrompt`.
+    private var mapWorkHoldsMapSwitchPrompt: Bool {
+        OfflineMapOnboardingPolicy.mapWorkHoldsMapSwitchPrompt(
+            holdsDevicePrompt: mapWorkHoldsDevicePrompt,
+            isWaitingForMapServer: offlineMapManager.isWaitingForMapServer,
+            hasDownloadedPack: offlineMapManager.downloadedPackURL != nil
+        )
     }
 
     private var mapWorkHoldsDevicePrompt: Bool {
@@ -2859,12 +2869,12 @@ struct ContentView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityHint(
-                        "Topographic maps add offline contours to the iPhone and both Bike Computer map screens."
+                        "Topographic maps add offline contours to the iPhone and both Bicino map screens."
                     )
                     if offlineMapManager.includeTopographyInNewMaps &&
                         coordinator.bleManager.hasReceivedDeviceCapabilities &&
                         !coordinator.bleManager.supportsTopographicContours {
-                        Text("Update the Bike Computer firmware to install topographic maps.")
+                        Text("Update your Bicino's firmware to install topographic maps.")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }

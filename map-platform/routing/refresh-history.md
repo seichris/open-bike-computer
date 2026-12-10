@@ -33,6 +33,7 @@ serves now and the sources of the next build.
 | 2026-12-01 | [GSI against opened Copernicus alone](#gsi-against-opened-copernicus-alone) |
 | 2026-12-02 | [Every gate city as a sample](#every-gate-city-as-a-sample) |
 | 2026-12-02 | [Streets closed to private cars](#streets-closed-to-private-cars) |
+| 2026-12-09 | [English street names](#english-street-names) |
 
 ## Build times and sizes before the unattended chain
 
@@ -3309,3 +3310,175 @@ counts, x8's gate report and the projected one are on Chris's Mac under
 The first round, with the private rule alone, is not kept: its Lisbon rows
 equal the final ones, and Florence's survey had 21 legs on another line, one
 of them longer.
+
+### English street names
+
+On 2026-12-02 a phone check of Create a Route showed instructions in Dubai
+naming streets in Arabic alone, which many riders there cannot read and the
+Bicino, whose fonts hold ASCII, cannot draw
+([#1000](https://github.com/seichris/open-bike-computer/issues/1000),
+finding 9). In Tokyo and Riyadh the same request named every street twice,
+"Turn left onto 外堀通り/Sotobori Street/405.".
+
+- **The cause is the country's language list.** Valhalla reads a way's
+  `name` and every `name:<language>`, and keeps the values whose language is
+  on the list its administrative database holds for the country: `ja;en` in
+  Japan, `ar;en` in Saudi Arabia, `ar` alone in the Emirates. A value of
+  `name` itself carries no language and is always kept. So `name:en` is
+  stored in Tokyo and dropped in Dubai, Moscow, Seoul and Athens.
+- **Adding English to every list is not the fix.** A statement on the
+  administrative database could do that, and it would also give a second
+  name to every street of a Latin-script country whose `name:en` differs
+  from its name, such as "Václavské náměstí/Wenceslas Square". Riders read
+  those names as they stand.
+- **The rule adds the English name to `name`, for names in another script
+  alone.** [graph_lua.py](graph_lua.py) changes one rule, in every build:
+  when a way's `name` holds a letter of another script and no Latin word, it
+  gains the way's `name:en` as a second value, or else its `int_name`, when
+  that one holds a Latin word and no letter of another script. Lua reads the
+  name as bytes, so a script is told by the first byte of its letters in
+  UTF-8, and a Latin word is two ASCII letters in a row: the G of "G15沈海高速"
+  is none, and Vietnamese's and Czech's letters are Latin. Valhalla stores
+  and prints both names, and the route service keeps the one the rider
+  reads (see
+  [Street names in the rider's script](../../docs/bicycle-routes.md#street-names-in-the-riders-script)).
+  The change is in no serving graph: it takes effect with the next refresh
+  (see [When to refresh](refresh-runbook.md#when-to-refresh)).
+
+Which tag holds the readable name was counted first, on the named highway
+ways of a box of about 4 km around the centre of 19 cities, from the
+Overpass API on 2026-12-09:
+
+| City | Named in another script alone | With `name:en` | Else with `int_name` | With neither |
+|---|---|---|---|---|
+| Abu Dhabi | 2,281 | 100% | 0% | 0% |
+| Doha | 2,999 | 100% | 0% | 0% |
+| Cairo | 4,061 | 100% | 0% | 0% |
+| Tel Aviv | 2,556 | 99% | 0% | 1% |
+| Sofia | 3,516 | 97% | 1% | 2% |
+| Tbilisi | 1,271 | 96% | 0% | 4% |
+| Kyiv | 1,148 | 95% | 0% | 5% |
+| Shanghai | 1,777 | 95% | 0% | 5% |
+| Bangkok | 2,360 | 91% | 0% | 9% |
+| Seoul | 3,364 | 89% | 0% | 11% |
+| Almaty | 1,077 | 87% | 0% | 13% |
+| Moscow | 1,896 | 65% | 1% | 34% |
+| Taipei | 3,805 | 59% | 0% | 41% |
+| Beijing | 794 | 58% | 4% | 38% |
+| Osaka | 1,930 | 50% | 0% | 50% |
+| Tehran | 3,512 | 29% | 0% | 71% |
+| Athens | 5,092 | 1% | 54% | 45% |
+| Belgrade | 2,526 | 1% | 99% | 0% |
+
+Delhi's streets are named in Latin script (1 of 846 is not). A transcription
+tag such as `name:uk-Latn` or `name:ja-Latn` is common in Kyiv (93%) and
+Osaka (38%), and nearly every street that has one has `name:en` too, so the
+rule does not read it.
+
+The rule was then run on tags alone, through the LuaJIT the image's Valhalla
+links. `graph_lua.py` keeps 20 such questions as `CASES` and asks them
+before it writes the rules of a build:
+
+| Tags of a way | `name` after |
+|---|---|
+| `name=شارع اليمامة`, `name:en=Al Yamamah Street` | شارع اليمامة;Al Yamamah Street |
+| `name=Ερμού`, `int_name=Ermou` | Ερμού;Ermou |
+| `name=Тверская улица`, `name:en=Tverskaya Street`, `int_name=Tverskaya ulitsa` | Тверская улица;Tverskaya Street |
+| `name=中山路`, `name:en=中山路`, `int_name=Zhongshan Road` | 中山路;Zhongshan Road |
+| `name=G15沈海高速`, `name:en=G15 Shenhai Expressway` | G15沈海高速;G15 Shenhai Expressway |
+| the same for Thai, Hangul, kana and Georgian names | both |
+| `name=شارع اليمامة`, `name:ar=شارع اليمامة` | unchanged |
+| `name=中山路`, `name:en=中山路 Zhongshan Road` | unchanged |
+| `name=Václavské náměstí`, `name:en=Wenceslas Square` | unchanged |
+| `name=Đường Nguyễn Huệ`, `name:en=Nguyen Hue Street` | unchanged |
+| `name=海輝道 Hoi Fai Road`, `name:en=Hoi Fai Road` | unchanged |
+| `name=Rue 12 زنقة`, `name:en=Street 12` | unchanged |
+
+Three cities were then built twice from the same roads on a laptop, without
+elevation, through `prepare_sample.py` and `build_graph.py --sample`: with
+the rules of the main branch at `340c5de1` and with the changed ones. Both
+graphs of a city were served and asked for the same 80 random Everyday legs
+in a box over the city (seed 20261209), in `en-US`. The extracts are
+Geofabrik's of 2026-12-08: the GCC states (`3826571a0ed2`), Kanto
+(`dd4f7d64a2f3`) and Belarus (`12f5ad63b766`). Minsk is not one of the
+sample cities of `elevation-probes.json`; its box, 27.42 to 27.70 east and
+53.84 to 53.96 north, was passed with `--probes`. It was added after the
+review of the change asked what a list of two languages without English
+does.
+
+| | Dubai (list: `ar`) | Tokyo (list: `ja;en`) | Minsk (list: `ru;be`) |
+|---|---|---|---|
+| Highway ways, of them named | 101,678, 18,186 | 124,245, 13,158 | 125,612, 10,208 |
+| Named in another script alone | 16,089 | 12,275 | 10,186 |
+| Of those, ways whose `name` gains a value | 16,031, all from `name:en` | 7,944, all from `name:en` | 9,897: 148 from `name:en`, 9,749 from `int_name` |
+| Archive before and after | 41,000,960 and 41,216,000 bytes | 49,981,440 both | 47,431,680 and 47,564,800 bytes |
+| Legs with a route on both graphs | 68 (12 on neither) | 80 | 80 |
+| The same line and the same maneuvers | 68 | 80 | 80 |
+| Maneuvers, of them listing street names | 1,129, 340 | 977, 311 | 1,733, 105 |
+| Listing names in the local script alone, before and after | 220, 8 | 135, 135 | 105, 15 |
+| Maneuvers that list a name twice | 0 | 0 | 0 |
+| Instructions with a letter outside Latin as the service gives them to an `en-US` reader, before and after | 345, 7 | 101, 101 | 105, 17 |
+| Instructions that differ for a reader of the local script | 5 for `ar` | 0 for `ja-JP` | 0 for `ru-RU` |
+
+- **Dubai's streets get both names.** "Turn right onto شارع جميرا/D94."
+  becomes "Turn right onto Jumeira Street/شارع جميرا/D94.", which the
+  service gives an English or German reader as "Turn right onto Jumeira
+  Street/D94." and an Arabic reader as before. Valhalla lists the English
+  name first there. The seven instructions left are streets with no
+  `name:en` ("شارع 24") and a sign that names its destinations in both
+  scripts.
+- **Where English is on the list nothing changes.** In Tokyo no maneuver
+  gained, lost or repeated a name: Valhalla finds the added value among the
+  names it keeps anyway. One instruction lists the same three names in
+  another order. The 135 maneuvers with a Japanese name alone are streets
+  with no `name:en`.
+- **A list of two local languages keeps both names and gains the third.**
+  Minsk's streets are named in Belarusian and in Russian, and their
+  `int_name` is the Belarusian name in Latin letters. "Turn right onto
+  вуліца Лазо/улица Лазо." becomes "Turn right onto vulica Lazo/вуліца
+  Лазо/улица Лазо.": an English reader gets "vulica Lazo", and a Russian
+  reader the same text as before in all 1,733 instructions. One maneuver
+  along the ring road, whose ways are named by the kilometre ("МКАД, 40-ы
+  кіламетр"), now lists the one name its ways share, "MKAD"; its
+  instruction, an exit by its sign, is the same.
+- **No route moved.** Names do not enter the cost of an edge, and all 228
+  legs took the same line with the same maneuvers on both graphs.
+- **Valhalla's own wording follows the names.** Of the five instructions
+  that differ for an Arabic reader, one gains a "Continue on" because the
+  street's ways do not all carry the same English name, one roundabout is
+  no longer called by a name that is now also its exit's ("Enter Al Sohool
+  Street and take the 3rd exit onto شارع السهول." becomes "Enter the
+  roundabout and take the 3rd exit"), and two ramps name the sign's entries
+  that match the road ahead ("Take the D77 (East)/Manama Street exit"
+  becomes "Take the Manama Street exit"), as Valhalla does wherever a sign
+  and a street share a name. One sign that printed both names of its street
+  now shows the Arabic one alone.
+- **Valhalla's spoken text names two names, and the added one is the first
+  of them.** Where it said "Падлесная вуліца, Подлесная улица" it says
+  "Padliesnaja vulica, Падлесная вуліца". The route service does not pass
+  that text on: it returns the written instruction, with the names the
+  rider reads.
+- **A name written as two gets two.** Palm Jumeirah's fronds are named
+  "شارع آل فارا - السعفة L", which Valhalla splits at " - " as it does a
+  bilingual name. The English name "Al Fara - Frond L Street" is split the
+  same way, and an English reader gets "Al Fara/Frond L Street".
+- **What it does not reach.** A street with neither tag keeps one name, as
+  half of Osaka's and most of Tehran's do; the app spells such a name in
+  ASCII for the Bicino. Names of junctions and on signs come from nodes and
+  from `destination` tags, which this rule does not read. The rule also
+  does not see a name written only in letters whose UTF-8 form begins with
+  the byte 226, which punctuation shares with Tifinagh, or with 238 and
+  higher, which are compatibility forms and rare Han characters: of the
+  535,541 named highway ways of the three extracts, none is such a name.
+- **The planet graph grows by well under 1%.** Dubai's archive, where nine
+  streets in ten gain a name, is 0.5% larger; the rule adds 221 kB of names
+  there, 132 kB in Tokyo, where Valhalla already stored them, and 198 kB in
+  Minsk, whose archive is 0.3% larger.
+- **Both graphs of a city record their rules.** The manifests name the
+  changes; the changed rules are 86,174 bytes, SHA-256 `d3e582cb…`, and
+  86,255 bytes with `--all-bridges`, and each build's self-check asked its
+  45 questions.
+
+The scripts, the three cities' comparisons, counts, manifests and build logs,
+the changed rules and the tag survey are on Chris's Mac under
+`~/Library/Application Support/OpenBikeComputer/create-route-check-20261202/street-names-20261209/build-rule/`.

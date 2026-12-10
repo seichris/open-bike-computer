@@ -22,7 +22,7 @@ struct Descriptor {
 };
 
 inline constexpr std::size_t SCREEN_COUNT =
-    7 + (world_radio_config::ENABLED ? 1 : 0) +
+    8 + (world_radio_config::ENABLED ? 1 : 0) +
     (route_elevation_config::ENABLED ? 1 : 0) +
     (map_profile_protocol::POIS_RUNTIME_ENABLED ? 1 : 0);
 
@@ -44,6 +44,7 @@ inline constexpr std::array<Descriptor, SCREEN_COUNT> SCREENS{{
     {WORLD_RADIO, DeviceScreenId::WorldRadio, false, "world radio"},
 #endif
     {BATTERY_STATUS, DeviceScreenId::BatteryStatus, false, "battery status"},
+    {CLOCK, DeviceScreenId::Clock, false, "clock"},
 }};
 
 constexpr uint8_t screenBit(DeviceScreenId id) {

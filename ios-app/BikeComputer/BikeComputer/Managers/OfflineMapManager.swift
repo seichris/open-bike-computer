@@ -1109,6 +1109,74 @@ nonisolated enum OfflineMapPollingRetryPolicy {
         let seconds = min(2 * (1 << exponent), 30)
         return UInt64(seconds) * 1_000_000_000
     }
+
+    /// Attempts in a row that have to fail before the map server counts as
+    /// out of reach. One failed attempt is retried two seconds later and is
+    /// too little to say so.
+    static let unreachableFailureStreak = 2
+
+    static func isOutOfReach(failureStreak: Int) -> Bool {
+        failureStreak >= unreachableFailureStreak
+    }
+}
+
+/// Whether a map file transfer is moving. Such a transfer waits for the
+/// connection instead of failing, so nothing else reports that it is stuck.
+/// It counts as stalled when a few looks in a row have seen no new byte.
+nonisolated struct OfflineMapFileTransferStall: Equatable {
+    /// The time between two looks at a transfer.
+    static let checkIntervalNanoseconds: UInt64 = 5_000_000_000
+    /// Looks in a row without a new byte before the transfer counts as
+    /// stalled: fifteen seconds. A slow connection still delivers within that.
+    static let stalledChecks = 3
+
+    private var lastFraction: Double?
+    private var lastBytes: OfflineMapByteProgress?
+    private var movedSinceCheck = false
+    private var isComplete = false
+    private(set) var checksWithoutProgress = 0
+
+    var isStalled: Bool { checksWithoutProgress >= Self.stalledChecks }
+
+    mutating func note(fraction: Double) {
+        if fraction != lastFraction {
+            lastFraction = fraction
+            movedSinceCheck = true
+        }
+        if fraction >= 1 { isComplete = true }
+    }
+
+    mutating func note(_ bytes: OfflineMapByteProgress) {
+        if bytes != lastBytes {
+            lastBytes = bytes
+            movedSinceCheck = true
+        }
+        if bytes.totalBytes > 0, bytes.completedBytes >= bytes.totalBytes {
+            isComplete = true
+        }
+    }
+
+    /// One look at the transfer. A file that has arrived in full is being
+    /// checked and stored: it no longer waits for anything.
+    mutating func check() {
+        if movedSinceCheck || isComplete {
+            checksWithoutProgress = 0
+        } else {
+            checksWithoutProgress += 1
+        }
+        movedSinceCheck = false
+    }
+
+    /// Whether work on a download only waits: for a map server out of reach
+    /// or for map files that do not move. A file that moves means a map is
+    /// coming, whatever else is stuck.
+    static func onlyWaiting(
+        serverOutOfReach: Bool,
+        transfers: [OfflineMapFileTransferStall]
+    ) -> Bool {
+        if transfers.contains(where: { !$0.isStalled }) { return false }
+        return serverOutOfReach || !transfers.isEmpty
+    }
 }
 
 nonisolated enum OfflineMapOnboardingStep: Equatable {
@@ -1227,6 +1295,25 @@ nonisolated enum OfflineMapOnboardingPolicy {
         if isBusy || hasDownloadedPack { return true }
         if jobEndedForGood { return false }
         return hasPendingMapJob || hasCurrentJob || hasError
+    }
+
+    /// Whether work on an offline map holds "Switch Bicino map?". The work
+    /// that holds the download offer holds it too, with one exception: a
+    /// download that only waits, for a map server it cannot reach or for a
+    /// map file that does not move. Nothing is coming from that download for
+    /// now, and the other map is already on the Bicino's card, so switching
+    /// to it needs no connection. A rider without coverage is the one who
+    /// needs it. The download offer stays held: it could only start a second
+    /// download, which needs the same connection.
+    static func mapWorkHoldsMapSwitchPrompt(
+        holdsDevicePrompt: Bool,
+        isWaitingForMapServer: Bool,
+        hasDownloadedPack: Bool
+    ) -> Bool {
+        guard holdsDevicePrompt else { return false }
+        // A map that is already on the iPhone is still to be installed.
+        if hasDownloadedPack { return true }
+        return !isWaitingForMapServer
     }
 
     /// The prompts about the map on the Bicino ("Switch Bicino map?" and
@@ -2349,12 +2436,12 @@ nonisolated enum SavedMapRemovalPolicy {
         if libraryCopyRemains {
             message += " The copy in your Map Library remains and can be removed separately."
         }
-        return message + " A copy already installed on the Bike Computer remains there."
+        return message + " A copy already installed on your Bicino remains there."
     }
 
     static func libraryRemovalMessage(displayName: String) -> String {
         "This removes \(displayName) from your Map Library. Copies already " +
-            "downloaded to an iPhone, installed on a Bike Computer, or added " +
+            "downloaded to an iPhone, installed on a Bicino, or added " +
             "by friends are unaffected."
     }
 }
@@ -2471,6 +2558,14 @@ final class OfflineMapManager: ObservableObject {
     @Published private(set) var transferProgress: Double = 0
     @Published private(set) var isBusy = false
     @Published private(set) var isMapJobProcessing = false
+    /// True while work on a download only waits: for a map server it cannot
+    /// reach (its last attempts failed in a row and it keeps trying), or for
+    /// a map file that does not move. Nothing is coming from the download
+    /// for now.
+    @Published private(set) var isWaitingForMapServer = false
+    private var mapServerFailureStreak = 0
+    /// The map file transfers that are under way, by transfer.
+    private var mapFileTransfers: [UUID: OfflineMapFileTransferStall] = [:]
     @Published private(set) var isDeviceTransferBusy = false
     @Published private(set) var hasActiveBackgroundUpload = false
     @Published private(set) var isServerRecoveryCheckPending = false
@@ -2563,6 +2658,10 @@ final class OfflineMapManager: ObservableObject {
     private let mapPlatformSession: URLSession
     private let bicinoServiceSession: BicinoServiceSession
     private let packDownload: PackDownloadOperation
+    /// The wait between two attempts to reach the map server, and between
+    /// two looks at a map that is being prepared or at a map file that is
+    /// being fetched. Tests shorten it.
+    private let mapServerRetrySleep: @MainActor (UInt64) async throws -> Void
     private let previewLoad: OfflineMapPreviewLoadOperation
     private let mapSnapshot: OfflineMapSnapshotOperation
     private let detailMapSnapshot: OfflineMapSnapshotOperation
@@ -2667,7 +2766,10 @@ final class OfflineMapManager: ObservableObject {
             try SavedMapArtifactMetadataStore.save(metadata, for: url)
         },
         diagnosticsRecorder: (any RideDiagnosticsEventSink)? = nil,
-        deviceTransferManager: DeviceTransferManager? = nil
+        deviceTransferManager: DeviceTransferManager? = nil,
+        mapServerRetrySleep: @escaping @MainActor (UInt64) async throws -> Void = { nanoseconds in
+            try await Task.sleep(nanoseconds: nanoseconds)
+        }
     ) {
         OfflineMapPackCompatibilityArchive.removeOrphans()
         self.defaults = defaults
@@ -2680,6 +2782,7 @@ final class OfflineMapManager: ObservableObject {
             )
         self.bicinoServiceSession = bicinoServiceSession
         self.packDownload = packDownload
+        self.mapServerRetrySleep = mapServerRetrySleep
         self.previewLoad = previewLoad
         self.mapSnapshot = mapSnapshot
         self.detailMapSnapshot = detailMapSnapshot
@@ -2797,7 +2900,7 @@ final class OfflineMapManager: ObservableObject {
         guard !includeTopographyInNewMaps ||
                 !bleManager.hasReceivedDeviceCapabilities ||
                 bleManager.supportsTopographicContours else {
-            errorMessage = "Update the Bike Computer firmware before creating a topographic map."
+            errorMessage = "Update your Bicino's firmware before creating a topographic map."
             return
         }
         guard let selectedMapBounds else {
@@ -2850,8 +2953,8 @@ final class OfflineMapManager: ObservableObject {
         )
         guard poiRequirement == .opportunistic || bleManager.supportsMapPois else {
             errorMessage = bleManager.hasReceivedDeviceCapabilities
-                ? "Update the Bike Computer firmware to add points of interest."
-                : "Connect to the Bike Computer to check point-of-interest support."
+                ? "Update your Bicino's firmware to add points of interest."
+                : "Connect your Bicino to check point-of-interest support."
             return
         }
         installBoundsMap(
@@ -2881,8 +2984,8 @@ final class OfflineMapManager: ObservableObject {
         guard !includeContours ||
                 bleManager.supportsTopographicContours else {
             errorMessage = bleManager.hasReceivedDeviceCapabilities
-                ? "Update the Bike Computer firmware to install topographic maps."
-                : "Connect to the Bike Computer to check topographic map support."
+                ? "Update your Bicino's firmware to install topographic maps."
+                : "Connect your Bicino to check topographic map support."
             return
         }
 
@@ -4614,7 +4717,7 @@ final class OfflineMapManager: ObservableObject {
         )
         let temporaryURL: URL
         do {
-            temporaryURL = try await packDownload(
+            temporaryURL = try await watchedPackDownload(
                 grant.downloadURL,
                 constraints,
                 { [weak self] progress in self?.downloadProgress = progress },
@@ -5561,13 +5664,15 @@ final class OfflineMapManager: ObservableObject {
         while !Task.isCancelled {
             do {
                 let currentClient = try await bicinoServiceSession.clientForCurrentNetwork(client)
-                return try await currentClient.jobs()
+                let jobs = try await currentClient.jobs()
+                noteMapServerReached()
+                return jobs
             } catch {
                 guard OfflineMapPollingRetryPolicy.shouldRetry(error) else { throw error }
                 failureCount += 1
-                statusMessage = "reconnecting to map server"
-                try await Task.sleep(
-                    nanoseconds: OfflineMapPollingRetryPolicy.delayNanoseconds(
+                noteMapServerRetry()
+                try await mapServerRetrySleep(
+                    OfflineMapPollingRetryPolicy.delayNanoseconds(
                         failureCount: failureCount
                     )
                 )
@@ -5584,15 +5689,17 @@ final class OfflineMapManager: ObservableObject {
             do {
                 // Origin selection may fail transiently before an installation request is sent.
                 let client = try await makeClient(serverURLString: serverURLString)
-                return try await ensureRegisteredInstallation(client: client)
+                let registered = try await ensureRegisteredInstallation(client: client)
+                noteMapServerReached()
+                return registered
             } catch {
                 guard OfflineMapPollingRetryPolicy.shouldRetry(error) else {
                     throw error
                 }
                 failureCount += 1
-                statusMessage = "reconnecting to map server"
-                try await Task.sleep(
-                    nanoseconds: OfflineMapPollingRetryPolicy.delayNanoseconds(
+                noteMapServerRetry()
+                try await mapServerRetrySleep(
+                    OfflineMapPollingRetryPolicy.delayNanoseconds(
                         failureCount: failureCount
                     )
                 )
@@ -6136,15 +6243,17 @@ final class OfflineMapManager: ObservableObject {
                 pollIntervalNanoseconds: OfflineMapDefaults.mapJobPollIntervalNanoseconds,
                 fetch: { id in
                     let currentClient = try await self.bicinoServiceSession.clientForCurrentNetwork(client)
-                    return try await currentClient.job(id: id)
+                    let job = try await currentClient.job(id: id)
+                    self.noteMapServerReached()
+                    return job
                 },
-                sleep: { nanoseconds in try await Task.sleep(nanoseconds: nanoseconds) },
+                sleep: { nanoseconds in try await self.mapServerRetrySleep(nanoseconds) },
                 onUpdate: { [weak self] job in
                     self?.currentJob = job
                     self?.statusMessage = job.status
                 },
                 onRetry: { [weak self] in
-                    self?.statusMessage = "reconnecting to map server"
+                    self?.noteMapServerRetry()
                 }
             )
         } catch {
@@ -6187,7 +6296,7 @@ final class OfflineMapManager: ObservableObject {
                 allowedDownloadHosts: allowedDownloadHosts
             )
         statusMessage = "downloading topographic contours"
-        let temporaryURL = try await packDownload(
+        let temporaryURL = try await watchedPackDownload(
             url,
             constraints,
             { [weak self] progress in self?.downloadProgress = progress },
@@ -6282,7 +6391,7 @@ final class OfflineMapManager: ObservableObject {
         let trustStore = mapStreamTrustStore
         do {
             let constraints = try OfflineMapDownloadConstraints.mapArtifact(primaryArtifact)
-            let downloadedURL = try await packDownload(url, constraints, { [weak self] progress in
+            let downloadedURL = try await watchedPackDownload(url, constraints, { [weak self] progress in
                 self?.downloadProgress = progress
             }, { [weak self] byteProgress in
                 self?.downloadByteProgress = byteProgress
@@ -8978,6 +9087,74 @@ final class OfflineMapManager: ObservableObject {
         )
     }
 
+    /// An attempt to reach the map server failed and will be made again.
+    private func noteMapServerRetry() {
+        mapServerFailureStreak += 1
+        statusMessage = "reconnecting to map server"
+        refreshMapServerWait()
+    }
+
+    /// The map server answered, or nothing is trying to reach it any more.
+    private func noteMapServerReached() {
+        mapServerFailureStreak = 0
+        refreshMapServerWait()
+    }
+
+    private func refreshMapServerWait() {
+        let isWaiting = OfflineMapFileTransferStall.onlyWaiting(
+            serverOutOfReach: OfflineMapPollingRetryPolicy.isOutOfReach(
+                failureStreak: mapServerFailureStreak
+            ),
+            transfers: Array(mapFileTransfers.values)
+        )
+        if isWaitingForMapServer != isWaiting { isWaitingForMapServer = isWaiting }
+    }
+
+    /// Fetches one map file and watches whether it moves. The transfer waits
+    /// for the connection instead of failing, so a file that stops arriving
+    /// would otherwise look like a download in full swing.
+    private func watchedPackDownload(
+        _ url: URL,
+        _ constraints: OfflineMapDownloadConstraints,
+        _ onProgress: @escaping @MainActor @Sendable (Double) -> Void,
+        _ onByteProgress: @escaping @MainActor @Sendable (OfflineMapByteProgress) -> Void
+    ) async throws -> URL {
+        let transferID = UUID()
+        mapFileTransfers[transferID] = OfflineMapFileTransferStall()
+        refreshMapServerWait()
+        let watch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let sleep = self?.mapServerRetrySleep else { return }
+                do {
+                    try await sleep(OfflineMapFileTransferStall.checkIntervalNanoseconds)
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled,
+                      self.mapFileTransfers[transferID] != nil else { return }
+                self.mapFileTransfers[transferID]?.check()
+                self.refreshMapServerWait()
+            }
+        }
+        defer {
+            watch.cancel()
+            mapFileTransfers[transferID] = nil
+            refreshMapServerWait()
+        }
+        return try await packDownload(
+            url,
+            constraints,
+            { [weak self] fraction in
+                self?.mapFileTransfers[transferID]?.note(fraction: fraction)
+                onProgress(fraction)
+            },
+            { [weak self] byteProgress in
+                self?.mapFileTransfers[transferID]?.note(byteProgress)
+                onByteProgress(byteProgress)
+            }
+        )
+    }
+
     private func runBusy(_ operation: @MainActor @escaping () async throws -> Void) async {
         activityCounter.begin()
         isBusy = activityCounter.isBusy
@@ -8985,6 +9162,7 @@ final class OfflineMapManager: ObservableObject {
         defer {
             activityCounter.end()
             isBusy = activityCounter.isBusy
+            if !isBusy { noteMapServerReached() }
         }
         do {
             try await operation()
