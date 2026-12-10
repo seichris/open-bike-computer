@@ -59,8 +59,8 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 - A layout saved by this firmware cannot be read by older firmware. A Bicino
   moved back to build 110 builds a fresh screen list.
 - Production map stream rollout still pins firmware build 107 (`/healthz`).
-  v0.3.6 did not move it. After publication, check that a production map
-  installs on the signed build 111.
+  v0.3.6 did not move it. The planned check that a production map installs
+  on the signed build 111 was skipped; see "Publication".
 
 ## Hardware evidence
 
@@ -226,6 +226,12 @@ Bench 1.75-inch board, with the phone app Bicino Dev built from `main`
 Result: the update from build 110 (the local build of tag `v0.3.6`) across
 the rename passed. The rename's own
 risk (riders on build 110 left unable to reach the board) did not occur: the
-phone reached build 110 over the old name and build 111 over the new one. Still
-open: a production-signed map installed on the signed build 111, which needs
-the App Store app.
+phone reached build 110 over the old name and build 111 over the new one.
+
+**Production map on build 111: skipped, risk accepted.** No production-signed
+map was installed on the signed build 111. That needs the App Store app paired
+with the board. On December 10 the maintainer chose "Accept, skip it". Two
+things stay unobserved: a full map install over `Bicino-Transfer`, and whether
+the production map platform's build 107 requirement affects boards on build
+111. If riders report maps that do not install on build 111, check
+`/healthz` and the map stream rollout first.
