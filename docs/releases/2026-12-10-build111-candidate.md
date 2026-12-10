@@ -108,9 +108,10 @@ The board was then set back to size 6.
    publication. It needs the maintainer's recorded acceptance of the risk.
 4. **#1060: risk accepted.** Deregistration was not run on a board. On
    December 10 the maintainer chose "Accept #1060 risk" over running it on the
-   production 1.75-inch. The acceptance is recorded on #1060's hardware gate and
-   covers both boards. Recovery for a board that misbehaves is unchanged: hold
-   BOOT for eight seconds, or flash the previous image.
+   production 1.75-inch. The 2.06-inch line follows the "skip the 206 and eink
+   tests" decision (item 6). Both are recorded on #1060's hardware gate.
+   Recovery for a board that misbehaves is unchanged: hold BOOT for eight
+   seconds, or flash the previous image.
 5. **Production paths with no board observation:** #987, #989, #1025, #1026,
    #1031 and #1033 need a run or the maintainer's acceptance.
 6. **2.06-inch:** no 2.06-inch board is on the bench. On December 10 the
