@@ -72,7 +72,7 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 | #1031 | Navigation motion, Battery Saving | Physical replay and reconnect open | Plain 1.75 only |
 | #1058 | Unowned name | Passed December 9 | Not run |
 | #1059 | Transfer Wi-Fi name | Update over the new name passed; update from older firmware open | Not run |
-| #1060 | Deregistration receipt | Not run | Not run |
+| #1060 | Deregistration receipt | Not run; risk accepted December 10 | Not run; risk accepted December 10 |
 | #1068, #1069 | Navigation instruction layout | Passed December 10, production image | Not run |
 | #1070, #1071 | Street name, Show Street Name | Covered by the #1072 checks below; boxes not ticked | Not run |
 | #1072 | Turn Panel Size, screen-switch fix | Passed December 10, production image | Risk accepted |
@@ -106,8 +106,11 @@ The board was then set back to size 6.
    over `Bicino-Transfer`). A device accepts only a release-signed image, and
    every publication moves the riders' update channel, so this runs only after
    publication. It needs the maintainer's recorded acceptance of the risk.
-4. **#1060:** deregistration on a production 1.75-inch. Pairing again needs a
-   person at the board.
+4. **#1060: risk accepted.** Deregistration was not run on a board. On
+   December 10 the maintainer chose "Accept #1060 risk" over running it on the
+   production 1.75-inch. The acceptance is recorded on #1060's hardware gate and
+   covers both boards. Recovery for a board that misbehaves is unchanged: hold
+   BOOT for eight seconds, or flash the previous image.
 5. **Production paths with no board observation:** #987, #989, #1025, #1026,
    #1031 and #1033 need a run or the maintainer's acceptance.
 6. **2.06-inch:** no 2.06-inch board is on the bench. On December 10 the
