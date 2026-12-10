@@ -1,6 +1,26 @@
 import Combine
 import Foundation
 import HealthKit
+import UIKit
+
+/// A little background time from the system, given back as soon as the
+/// upload pass ends or the system asks for it.
+@MainActor
+private final class StravaRideUploadBackgroundTime {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Strava ride upload") { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
+    }
+}
 
 /// Runs ride upload for the app: the rider's switch, the list of rides, and
 /// one upload pass at a time.
@@ -41,6 +61,7 @@ final class StravaRideUploadCoordinator: ObservableObject {
     private let strava: StravaIntegrationCoordinator
     private let client: StravaIntegrationClient
     private let reader: StravaRideHealthReader
+    private let observer: StravaRideHealthObserver?
     private let makeStore: () throws -> StravaRideUploadStore
     private let isRecordingRide: () -> Bool
     private let now: @Sendable () -> Date
@@ -56,6 +77,7 @@ final class StravaRideUploadCoordinator: ObservableObject {
         strava: StravaIntegrationCoordinator,
         client: StravaIntegrationClient,
         reader: StravaRideHealthReader,
+        observer: StravaRideHealthObserver? = nil,
         isRecordingRide: @escaping () -> Bool,
         makeStore: @escaping () throws -> StravaRideUploadStore = { try .standard() },
         send: @escaping @Sendable (URLRequest, Data?) async throws -> StravaRideUploadResponse =
@@ -65,6 +87,7 @@ final class StravaRideUploadCoordinator: ObservableObject {
         self.strava = strava
         self.client = client
         self.reader = reader
+        self.observer = observer
         self.isRecordingRide = isRecordingRide
         self.makeStore = makeStore
         self.send = send
@@ -89,7 +112,23 @@ final class StravaRideUploadCoordinator: ObservableObject {
     /// the app comes to the front, and when Health reports a finished ride.
     func activate() {
         guard openStore() else { return }
+        followHealth()
         runPass()
+    }
+
+    /// Health received a workout or a route, perhaps while Bicino was not
+    /// open. Returns when the passes this starts have ended, because Health
+    /// waits for the answer.
+    func healthChanged() async {
+        guard openStore(quietly: true) else { return }
+        // Ask for the time one upload needs; the wake-up alone gives little.
+        let hold = StravaRideUploadBackgroundTime()
+        defer { hold.end() }
+        // A route that was missing may be there now.
+        changeLedger { ledger, moment in ledger.routeMayHaveArrived(now: moment) }
+        if work != nil {
+            await withCheckedContinuation { idleWaiters.append($0) }
+        }
     }
 
     /// The rider's switch. Turning it on asks Strava and Health first.
@@ -209,9 +248,28 @@ final class StravaRideUploadCoordinator: ObservableObject {
         publish()
     }
 
+    /// Listens to Health while automatic upload is on, and asks Health to
+    /// wake Bicino for new workouts. Stops both when it is off.
+    private func followHealth() {
+        guard let observer, let box else { return }
+        let wanted = box.current.settings.automatic
+        guard followsHealth != wanted else { return }
+        followsHealth = wanted
+        if wanted {
+            observer.start { [weak self] in await self?.healthChanged() }
+        } else {
+            observer.stop()
+        }
+        Task { await observer.setBackgroundDelivery(wanted) }
+    }
+
+    private var followsHealth: Bool?
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
     private func publish() {
         let state = box?.current ?? StravaRideUploadStoredState()
         settings = state.settings
+        followHealth()
         rides = rides.map { Ride(candidate: $0.candidate, record: state.ledger[$0.id]) }
     }
 
@@ -377,6 +435,9 @@ final class StravaRideUploadCoordinator: ObservableObject {
             runPass()
         }
         guard work == nil else { return }
+        let waiters = idleWaiters
+        idleWaiters = []
+        waiters.forEach { $0.resume() }
         scheduleFollowUp()
     }
 

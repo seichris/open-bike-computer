@@ -183,13 +183,15 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         )
         self.stravaIntegrationCoordinator = stravaIntegrationCoordinator
         let workoutStore = workoutSessionCoordinator.store
+        let stravaHealthStore = HKHealthStore()
         stravaRideUpload = StravaRideUploadCoordinator(
             strava: stravaIntegrationCoordinator,
             client: stravaClient,
             reader: StravaRideHealthReader(
-                healthStore: HKHealthStore(),
+                healthStore: stravaHealthStore,
                 appBundleID: Bundle.main.bundleIdentifier ?? ""
             ),
+            observer: StravaRideHealthObserver(healthStore: stravaHealthStore),
             // A ride still being recorded is not finished in Health yet.
             isRecordingRide: { workoutStore.presentation.isWorkoutActive }
         )
@@ -296,6 +298,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         let bleManager = coordinator.bleManager
         social.bindBLE(bleManager)
         bindStravaRideUpload(to: bleManager)
+        // Health wakes the app for a finished ride only if its observers
+        // are running again by the end of launch.
+        stravaRideUpload.activate()
 
         bleManager.diagnosticsRecorder = rideDiagnosticsRecorder
         DiagnosticsBrokerClient.shared.configure(recorder: rideDiagnosticsRecorder, bleManager: bleManager)
@@ -559,6 +564,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
             }
             .switchToLatest()
             .sink { [weak upload] target in upload?.noteBicinoConnected(firmwareTarget: target) }
+            .store(in: &cancellables)
+        // Health and the upload record open again when the phone is unlocked.
+        NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
+            .sink { [weak upload] _ in upload?.activate() }
             .store(in: &cancellables)
         // A ride that just ended is in Health a moment later.
         workoutSessionCoordinator.store.$presentation.map(\.isWorkoutActive).removeDuplicates()

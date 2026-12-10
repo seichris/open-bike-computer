@@ -263,6 +263,21 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         return true
     }
 
+    /// Health reported a change: a route that was missing may be there now,
+    /// so rides waiting for one are looked at again at once. Returns true
+    /// when anything changed.
+    @discardableResult
+    mutating func routeMayHaveArrived(now: Date) -> Bool {
+        var changed = false
+        for index in records.indices
+        where records[index].state == .waitingForRoute && records[index].notBefore != nil {
+            records[index].notBefore = nil
+            records[index].updatedAt = now
+            changed = true
+        }
+        return changed
+    }
+
     /// The rider turned automatic upload off: rides still waiting are set
     /// aside. Each can still be sent from the list. A file Strava already
     /// has is left alone. Returns true when anything changed.

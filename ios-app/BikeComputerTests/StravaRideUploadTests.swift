@@ -1061,6 +1061,10 @@ struct StravaRideUploadTests {
         expectEqual(ledger[id]?.state, .waitingForRoute, "waits for Health to deliver the route")
         expect(ledger.automaticWork(now: at(800)).isEmpty, "not asked again at once")
         expectEqual(ledger.automaticWork(now: at(700 + 601)).count, 1, "asked again ten minutes later")
+        var woken = ledger
+        expect(woken.routeMayHaveArrived(now: at(760)), "Health reports a change")
+        expectEqual(woken.automaticWork(now: at(761)).count, 1, "the ride is looked at again at once")
+        expect(!woken.routeMayHaveArrived(now: at(770)), "a second report changes nothing more")
         expect(!ledger.shouldSendWithoutRoute(id, now: at(700 + 3_600)), "an hour is not long enough")
         expect(!ledger.shouldSendWithoutRoute(id, now: at(600 + 6 * 3_600)), "six hours after the ride ended is not either")
         expect(ledger.shouldSendWithoutRoute(id, now: at(700 + 6 * 3_600)), "six hours after the route was found missing it goes without one")
@@ -1096,6 +1100,8 @@ struct StravaRideUploadTests {
         expectEqual(ledger[id]?.state, .failed, "Strava refused it")
         expectEqual(ledger[id]?.detail, "The file is empty.", "with its reason")
         expect(ledger.automaticWork(now: at(900_000)).isEmpty, "a refused ride is not retried on its own")
+        expect(!ledger.routeMayHaveArrived(now: at(900_001)), "and a change in Health does not revive it")
+        expect(ledger.automaticWork(now: at(900_002)).isEmpty, "it stays refused")
     }
 
     static func testLedgerForgetsOldRidesForGood() {
