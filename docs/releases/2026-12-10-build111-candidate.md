@@ -67,9 +67,9 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 | PR | Change | 1.75-inch | 2.06-inch |
 | --- | --- | --- | --- |
 | #985 | Auto-pause while rolling | Ride check not run; hold lifted December 10 | Ride check not run; hold lifted December 10 |
-| #987 | Map edge during long drags | Scripted check on a USB qualification build | Not run |
-| #989, #1025, #1026, #1033 | Maps | No board observation recorded | Not run |
-| #1031 | Navigation motion, Battery Saving | Physical replay and reconnect open | Plain 1.75 only |
+| #987 | Map edge during long drags | Scripted check on a USB qualification build; production risk accepted December 10 | Not run; risk accepted |
+| #989, #1025, #1026, #1033 | Maps | No board observation recorded; risk accepted December 10 | Not run; risk accepted |
+| #1031 | Navigation motion, Battery Saving | Physical replay and reconnect not run; risk accepted December 10 | Plain 1.75 only |
 | #1058 | Unowned name | Passed December 9 | Not run |
 | #1059 | Transfer Wi-Fi name | Update over the new name passed; update from older firmware runs after publication, risk accepted December 10 | Not run; risk accepted December 10 |
 | #1060 | Deregistration receipt | Not run; risk accepted December 10 | Not run; risk accepted December 10 |
@@ -96,6 +96,8 @@ The board was then set back to size 6.
 
 ## Open before tagging
 
+All six items were settled on December 10, as recorded below.
+
 1. **Rider arrow at the default size: resolved.** The maintainer chose
    "Default to size 5" on December 10; #1074 made it so.
 2. **#985: hold lifted.** The condition was "Public firmware stays at v0.3.6
@@ -119,8 +121,11 @@ The board was then set back to size 6.
    tests" decision (item 6). Both are recorded on #1060's hardware gate.
    Recovery for a board that misbehaves is unchanged: hold BOOT for eight
    seconds, or flash the previous image.
-5. **Production paths with no board observation:** #987, #989, #1025, #1026,
-   #1031 and #1033 need a run or the maintainer's acceptance.
+5. **Production paths with no board observation: risk accepted.** On December
+   10 the maintainer chose "Accept all six" for #987, #989, #1025, #1026, #1031
+   and #1033. They ship without a production board observation. None of these
+   pull requests has a hardware gate of its own; this record is where the
+   acceptance lives.
 6. **2.06-inch:** no 2.06-inch board is on the bench. On December 10 the
    maintainer said "skip the 206 and eink tests". That is recorded on #1072,
    and this candidate applies it to every 2.06-inch line above.
