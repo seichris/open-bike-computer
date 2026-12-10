@@ -23,7 +23,9 @@ DEVELOPMENT_HEADER = "X-Bicino-Strava-Development"
 PRODUCTION_ORIGIN = "https://maps.8o.vc"
 ROUTE_PREFIX = "/v1/integrations/strava"
 _FORWARDED_PATH = re.compile(
-    ROUTE_PREFIX + r"/(?:oauth/start|connection|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
+    ROUTE_PREFIX
+    + r"/(?:oauth/start|connection|activity-upload-token"
+    + r"|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
 )
 
 
@@ -75,7 +77,13 @@ class StravaDevelopmentBridge:
         )
 
     def forward(
-        self, method: str, path: str, *, installation_id: str, page: int | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        installation_id: str,
+        page: int | None = None,
+        purpose: str | None = None,
     ) -> StravaHTTPResponse:
         if (
             self.channel != "development"
@@ -86,6 +94,8 @@ class StravaDevelopmentBridge:
         query: dict[str, str | int] = {"clientInstallationId": installation_id}
         if page is not None:
             query["page"] = page
+        if purpose is not None:
+            query["purpose"] = purpose
         url = f"{PRODUCTION_ORIGIN}{path}?{urlencode(query)}"
         try:
             response = UrllibStravaTransport().request(

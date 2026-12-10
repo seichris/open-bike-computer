@@ -368,6 +368,16 @@ def create_app(
         int(os.environ.get("MAP_PLATFORM_STRAVA_ROUTE_VALIDATION_LIMIT_PER_HOUR", "60")),
         3_600,
     )
+    strava_upload_token_ip_policy = RateLimitPolicy(
+        "strava-upload-token-ip",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR", "60")),
+        3_600,
+    )
+    strava_upload_token_installation_policy = RateLimitPolicy(
+        "strava-upload-token-installation",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR", "60")),
+        3_600,
+    )
     strava_disconnect_ip_policy = RateLimitPolicy(
         "strava-disconnect-ip",
         int(os.environ.get("MAP_PLATFORM_STRAVA_DISCONNECT_LIMIT_PER_HOUR", "30")),
@@ -1419,11 +1429,16 @@ def create_app(
         return installation_id, False
 
     def forward_strava_request(
-        request: Request, installation_id: str, *, page: int | None = None,
+        request: Request,
+        installation_id: str,
+        *,
+        page: int | None = None,
+        purpose: str | None = None,
     ) -> Response:
         assert strava_bridge is not None and strava_forwarding
         reply = strava_bridge.forward(
             request.method, request.url.path, installation_id=installation_id, page=page,
+            purpose=purpose,
         )
         headers = {"Cache-Control": "private, no-store"}
         for name in (
@@ -1443,6 +1458,9 @@ def create_app(
         request: Request,
         response: Response,
         clientInstallationId: str,
+        # Absent from apps released before ride upload, which accept only the
+        # two route scopes in the authorization URL.
+        purpose: Literal["routeImport", "rideUpload"] | None = None,
         x_installation_token: str | None = Header(
             default=None,
             alias="X-Installation-Token",
@@ -1456,8 +1474,10 @@ def create_app(
             (strava_oauth_start_installation_policy, installation_id),
         )
         if strava_forwarding:
-            return forward_strava_request(request, installation_id)
-        started = strava_integration.start_oauth(installation_id, development=development)
+            return forward_strava_request(request, installation_id, purpose=purpose)
+        started = strava_integration.start_oauth(
+            installation_id, development=development, purpose=purpose,
+        )
         response.headers["Cache-Control"] = "private, no-store"
         return {
             "sessionId": started.session_id,
@@ -1558,6 +1578,37 @@ def create_app(
         if strava_forwarding:
             return forward_strava_request(request, installation_id)
         return strava_integration.connection_status(installation_id, development=development)
+
+    @app.post("/v1/integrations/strava/activity-upload-token", response_model=None)
+    def issue_strava_activity_upload_token(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, str]:
+        # The app sends the ride straight to Strava. This hands it the rider's
+        # own short-lived access token; the ride itself never reaches us.
+        installation_id, development = verify_strava_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        enforce_rate_limits(
+            (strava_upload_token_ip_policy, client_ip(request)),
+            (strava_upload_token_installation_policy, installation_id),
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        if strava_forwarding:
+            return forward_strava_request(request, installation_id)
+        token = strava_integration.activity_upload_token(
+            installation_id, development=development,
+        )
+        return {
+            "tokenType": "Bearer",
+            "accessToken": token.access_token,
+            "expiresAt": token.expires_at,
+        }
 
     @app.delete("/v1/integrations/strava/connection", response_model=None)
     def disconnect_strava(

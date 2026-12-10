@@ -238,6 +238,16 @@ The optional quota variables are
 `MAP_PLATFORM_STRAVA_DISCONNECT_LIMIT_PER_HOUR`. The route archive lifetime is
 always 604,800 seconds and is intentionally not configurable.
 
+Ride upload to Strava is controlled by `MAP_PLATFORM_STRAVA_ACTIVITY_UPLOAD` on
+the Production API: `development` (the default when unset) offers it to Bicino
+Dev installations only, `on` to everyone, and `off` stops it at once for
+everyone without a new image. Any other value fails startup.
+`MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR` (60) limits token requests.
+Neither is listed in the Compose manifests: both have defaults in the image and
+reach the API through the Coolify application environment. Strava must also
+allow the registration to upload activities; see the
+[backend notes](../backend/README.md#strava-ride-upload).
+
 Promote the backend image through the normal immutable digest workflow below;
 do not edit the live Coolify Compose or image digest as an untracked enablement
 step. Verify `/healthz` reports `stravaIntegration: enabled`, then verify the
