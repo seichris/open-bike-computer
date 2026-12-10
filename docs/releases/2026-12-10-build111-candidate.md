@@ -66,7 +66,7 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 
 | PR | Change | 1.75-inch | 2.06-inch |
 | --- | --- | --- | --- |
-| #985 | Auto-pause while rolling | Ride check open | Ride check open |
+| #985 | Auto-pause while rolling | Ride check not run; hold lifted December 10 | Ride check not run; hold lifted December 10 |
 | #987 | Map edge during long drags | Scripted check on a USB qualification build | Not run |
 | #989, #1025, #1026, #1033 | Maps | No board observation recorded | Not run |
 | #1031 | Navigation motion, Battery Saving | Physical replay and reconnect open | Plain 1.75 only |
@@ -98,9 +98,12 @@ The board was then set back to size 6.
 
 1. **Rider arrow at the default size: resolved.** The maintainer chose
    "Default to size 5" on December 10; #1074 made it so.
-2. **#985:** "Public firmware stays at v0.3.6 build 110 until the maintainer
-   tests these fixes on My bike 2". A ride on the 1.75-inch, or the maintainer
-   lifts that condition.
+2. **#985: hold lifted.** The condition was "Public firmware stays at v0.3.6
+   build 110 until the maintainer tests these fixes on My bike 2". On December
+   10 the maintainer chose "Lift #985's hold" instead of riding first. Profile 6
+   ships without a ride check on either board. A wrong pause or resume shows up
+   as recorded workout time; recovery is a newer signed build (a revert of #985
+   through a PR) or USB recovery. Recorded on #985.
 3. **#1059:** the update across the rename (a board on build 110 takes this
    firmware from the phone over `BikeComputer-Transfer`, then installs a map
    over `Bicino-Transfer`). A device accepts only a release-signed image, and
