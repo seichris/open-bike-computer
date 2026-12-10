@@ -25,11 +25,13 @@
 // The Map + Navigation profile picks one of six sizes for the overlay. Size 6
 // is the original; each smaller size shrinks the overlay, the arrow, the
 // distance and the street line together, towards the middle of the screen.
+// Size 5 is the default: with the street line, size 6 reaches into the rider's
+// arrow while it moves.
 namespace map_guidance_layout {
 
 constexpr uint8_t kMinimumSize = 1;
 constexpr uint8_t kMaximumSize = 6;
-constexpr uint8_t kDefaultSize = kMaximumSize;
+constexpr uint8_t kDefaultSize = 5;
 constexpr std::size_t kSizeCount = kMaximumSize;
 
 // Each size against size 6, in percent: the overlay's height and the arrow.
@@ -62,8 +64,7 @@ constexpr int32_t scaled(int32_t value, uint8_t size) {
 
 // The overlay before the street line: the bottom third of the screen at
 // size 6.
-constexpr int32_t baseOverlayHeight(int32_t screenHeight,
-                                    uint8_t size = kDefaultSize) {
+constexpr int32_t baseOverlayHeight(int32_t screenHeight, uint8_t size) {
   return scaled(screenHeight / 3, size);
 }
 constexpr int32_t kOverlayPadding = 8;
@@ -78,7 +79,7 @@ constexpr int32_t streetBandHeight(int32_t lineHeight) {
   return ((lineHeight + kStreetGap - kOverlayPadding + 1) / 2) * 2;
 }
 constexpr int32_t overlayHeight(int32_t screenHeight, int32_t lineHeight,
-                                uint8_t size = kDefaultSize) {
+                                uint8_t size) {
   return baseOverlayHeight(screenHeight, size) + streetBandHeight(lineHeight);
 }
 

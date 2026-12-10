@@ -560,13 +560,14 @@ int main() {
     assert(!decodeMapProfile(mapAsLonger, 19, ScreenType::Map, decodedProfile));
 
   }
-  // The guidance size is the 21st byte, 1 to 6. A 20-byte payload from an
-  // app before client version 40 keeps size 6, the original overlay; 0 and 7
-  // are malformed.
+  // The guidance size is the 21st byte, 1 to 6; 0 and 7 are malformed. Size 5
+  // is the default, and a profile without the size gets it: a 20-byte payload
+  // from an app before client version 40, or a 19- or 18-byte profile stored
+  // by build 110 and earlier, which also shows the street name.
   {
     auto profile = defaultMapProfile(ScreenType::MapNavigation);
     assert(profile.guidanceSize == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE &&
-           MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE == 6);
+           MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE == 5);
     for (uint8_t size = MAP_NAVIGATION_MINIMUM_GUIDANCE_SIZE;
          size <= MAP_NAVIGATION_MAXIMUM_GUIDANCE_SIZE; ++size) {
       profile.guidanceSize = size;
@@ -585,8 +586,17 @@ int main() {
       assert(decodeMapProfile(withoutSize, 20, ScreenType::MapNavigation,
                               decodedProfile));
       assert(withoutSize.remaining() == 0 &&
-             decodedProfile.guidanceSize == 6 &&
+             decodedProfile.guidanceSize == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE &&
              decodedProfile.streetNameShown == profile.streetNameShown);
+      for (const std::size_t olderLength : {std::size_t{19}, std::size_t{18}}) {
+        MapProfile older{};
+        Reader olderReader(payload, olderLength);
+        assert(decodeMapProfile(olderReader, olderLength,
+                                ScreenType::MapNavigation, older));
+        assert(olderReader.remaining() == 0 &&
+               older.guidanceSize == MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE &&
+               older.streetNameShown);
+      }
     }
     for (uint8_t invalidSize : {uint8_t{0}, uint8_t{7}, uint8_t{255}}) {
       profile.guidanceSize = invalidSize;
