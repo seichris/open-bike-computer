@@ -72,16 +72,24 @@ struct DeviceScreenConfigurationCapabilities: Equatable, Sendable {
     var supportedScreenTypes: UInt32
     var supportedRideStatsWidgets: UInt32
     var maximumDocumentBytes: UInt16
+    /// CAP2 extended bit 10, not part of the screen TLV: the Bicino reads the
+    /// Map + Navigation street-name byte. Without it the app sends the 19-byte
+    /// Map + Navigation profile, which such firmware requires.
+    var supportsMapNavigationStreetName = false
 
-    static let v1 = DeviceScreenConfigurationCapabilities(
-        schemaVersion: RideBLEGeneratedProtocolV1.screenConfigurationSchemaVersion,
-        maximumInstances: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationInstances),
-        maximumNameBytes: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationNameBytes),
-        rideStatsSlotCount: UInt8(RideBLEGeneratedProtocolV1.rideStatsConfigurationSlotCount),
-        supportedScreenTypes: ConfiguredDeviceScreenType.allCases.reduce(0) { $0 | $1.bit },
-        supportedRideStatsWidgets: RideStatsWidget.allCases.reduce(0) { $0 | $1.bit },
-        maximumDocumentBytes: UInt16(RideBLEGeneratedProtocolV1.maximumScreenConfigurationDocumentBytes)
-    )
+    static let v1: DeviceScreenConfigurationCapabilities = {
+        var capabilities = DeviceScreenConfigurationCapabilities(
+            schemaVersion: RideBLEGeneratedProtocolV1.screenConfigurationSchemaVersion,
+            maximumInstances: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationInstances),
+            maximumNameBytes: UInt8(RideBLEGeneratedProtocolV1.maximumScreenConfigurationNameBytes),
+            rideStatsSlotCount: UInt8(RideBLEGeneratedProtocolV1.rideStatsConfigurationSlotCount),
+            supportedScreenTypes: ConfiguredDeviceScreenType.allCases.reduce(0) { $0 | $1.bit },
+            supportedRideStatsWidgets: RideStatsWidget.allCases.reduce(0) { $0 | $1.bit },
+            maximumDocumentBytes: UInt16(RideBLEGeneratedProtocolV1.maximumScreenConfigurationDocumentBytes)
+        )
+        capabilities.supportsMapNavigationStreetName = true
+        return capabilities
+    }()
 
     func supports(_ type: ConfiguredDeviceScreenType) -> Bool {
         supportedScreenTypes & type.bit != 0
@@ -162,6 +170,8 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     var birdsEyeEnabled = true
     var birdsEyePerspective: UInt8 = 1
     var buildings3DEnabled = true
+    /// Map + Navigation only: the street of the next turn above the arrow.
+    var streetNameShown = true
 
     static var mapDefault: DeviceScreenMapProfile {
         var profile = DeviceScreenMapProfile()
@@ -525,7 +535,7 @@ enum DeviceScreenConfigurationCodec {
         data.appendWireUInt32LE(document.defaultInstanceID)
         for instance in document.instances {
             let name = Data(instance.name.utf8)
-            let payload = try encodePayload(instance)
+            let payload = try encodePayload(instance, capabilities: capabilities)
             data.appendWireUInt32LE(instance.id)
             data.append(instance.type.rawValue)
             data.append(instance.enabled ? 1 : 0)
@@ -611,7 +621,10 @@ enum DeviceScreenConfigurationCodec {
         return data.wireUInt32LE(at: data.count - 4)
     }
 
-    private static func encodePayload(_ instance: DeviceScreenInstance) throws -> Data {
+    private static func encodePayload(
+        _ instance: DeviceScreenInstance,
+        capabilities: DeviceScreenConfigurationCapabilities
+    ) throws -> Data {
         var payload = Data([payloadVersion])
         switch instance.type {
         case .map, .mapPlusNavigation, .nearby:
@@ -635,6 +648,9 @@ enum DeviceScreenConfigurationCodec {
                 payload.append(profile.birdsEyePerspective)
                 payload.append(profile.buildings3DEnabled ? 1 : 0)
                 payload.append(profile.rotationMode)
+                if capabilities.supportsMapNavigationStreetName {
+                    payload.append(profile.streetNameShown ? 1 : 0)
+                }
             }
         case .rideStats:
             guard let layout = instance.rideStatsLayout else {
@@ -664,9 +680,14 @@ enum DeviceScreenConfigurationCodec {
         var rideStatsLayout: RideStatsLayout?
         switch type {
         case .map, .mapPlusNavigation, .nearby:
-            let expectedCount = type == .map || type == .nearby ? 16 : 19
+            // Map + Navigation: 20 bytes with the street-name flag; 19 from
+            // firmware without it and 18 from firmware before rotation, both
+            // with the street shown.
+            let expectedCount = type == .map || type == .nearby ? 16 : 20
             let legacyNavigation = type == .mapPlusNavigation && payload.count == 18
-            guard payload.count == expectedCount || legacyNavigation else {
+            let withoutStreetName = legacyNavigation ||
+                (type == .mapPlusNavigation && payload.count == 19)
+            guard payload.count == expectedCount || withoutStreetName else {
                 throw DeviceScreenConfigurationValidationError.invalidPayload
             }
             var profile = type == .map
@@ -698,6 +719,13 @@ enum DeviceScreenConfigurationCodec {
                 profile.buildings3DEnabled = buildings == 1
                 if !legacyNavigation {
                     profile.rotationMode = try reader.byte()
+                }
+                if !withoutStreetName {
+                    let streetName = try reader.byte()
+                    guard streetName <= 1 else {
+                        throw DeviceScreenConfigurationValidationError.invalidPayload
+                    }
+                    profile.streetNameShown = streetName == 1
                 }
             }
             mapProfile = profile

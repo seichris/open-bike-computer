@@ -110,8 +110,15 @@ int main() {
   assert(retainedProfile.rotationMode == navigation.mapProfile.rotationMode);
   assert(retainedProfile.birdsEyeEnabled == navigation.mapProfile.birdsEyeEnabled);
   assert(retainedProfile.buildings3DEnabled == navigation.mapProfile.buildings3DEnabled);
+  assert(retainedProfile.streetNameShown == navigation.mapProfile.streetNameShown);
   navigation.mapProfile.rotationMode = 0;
   assert(mapProfileSignature(navigation) != courseUpSignature);
+  // Switching the street name off rebinds the visible screen.
+  const uint32_t streetSignature = mapProfileSignature(navigation);
+  navigation.mapProfile.streetNameShown = false;
+  assert(mapProfileSignature(navigation) != streetSignature);
+  navigation.mapProfile.streetNameShown = true;
+  assert(mapProfileSignature(navigation) == streetSignature);
 
   const uint32_t mapPayload = screenPayloadSignature(document.instances[0]);
   document.instances[0].mapProfile.zoomLevel += 1;

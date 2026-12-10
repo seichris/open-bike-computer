@@ -408,6 +408,8 @@ private struct DeviceScreenInstanceEditorView: View {
                     supports3DTerrain: instance.type == .map
                         ? bleManager.supportsTerrainExperiments
                         : instance.type == .mapPlusNavigation && bleManager.supportsNavigation3DTerrain,
+                    supportsStreetName:
+                        controller.capabilities?.supportsMapNavigationStreetName == true,
                     supportsMapPois: bleManager.supportsMapPois,
                     poisAvailable: bleManager.supportsMapPois &&
                         bleManager.activeMapRendererFormat == 5 &&
@@ -520,6 +522,7 @@ private struct DeviceScreenMapProfileEditor: View {
     let supportsContinuousCamera: Bool
     let topographicContoursAvailable: Bool
     let supports3DTerrain: Bool
+    let supportsStreetName: Bool
     let supportsMapPois: Bool
     let poisAvailable: Bool
 
@@ -606,6 +609,14 @@ private struct DeviceScreenMapProfileEditor: View {
                     Text("Choose road classes and contours in Map Content. Show Labels adds names to visible streets.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+            }
+        }
+        if supportsStreetName && type == .mapPlusNavigation {
+            Section {
+                Toggle("Show Street Name", isOn: $profile.streetNameShown)
+                    .accessibilityIdentifier("device-screen-street-name")
+            } footer: {
+                Text("Names the street of the next turn above the arrow. Turn it off to see more of the map.")
             }
         }
         if supportsContinuousCamera && (type == .map || supportsNavigationOrientation) {

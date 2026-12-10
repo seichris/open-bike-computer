@@ -23,6 +23,8 @@ constexpr std::size_t kStreetBytes = 72;
 
 lv_obj_t *lastStreet = nullptr;
 char lastInstruction[kStreetBytes] = "";
+lv_obj_t *laidOutOverlay = nullptr;
+bool laidOutStreetShown = false;
 
 int32_t bandLineHeight() {
   return lv_font_get_line_height(kStreetFonts.front());
@@ -111,17 +113,38 @@ void setMapGuidanceStreet(lv_obj_t *street, const char *instruction) {
   lv_label_set_text(street, text);
 }
 
-MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent) {
-  const int32_t band =
-      map_guidance_layout::streetBandHeight(bandLineHeight());
-  const int32_t height =
-      map_guidance_layout::overlayHeight(TFT_HEIGHT, bandLineHeight());
+void setMapGuidanceStreetShown(const MapGuidanceOverlayParts &parts,
+                               bool shown) {
+  if (parts.overlay == nullptr || parts.street == nullptr ||
+      parts.arrow == nullptr || parts.distance == nullptr) {
+    return;
+  }
+  if (parts.overlay == laidOutOverlay && shown == laidOutStreetShown) {
+    return;
+  }
+  laidOutOverlay = parts.overlay;
+  laidOutStreetShown = shown;
 
+  const int32_t band =
+      shown ? map_guidance_layout::streetBandHeight(bandLineHeight()) : 0;
+  const int32_t height = map_guidance_layout::baseOverlayHeight(TFT_HEIGHT) + band;
+  lv_obj_set_size(parts.overlay, TFT_WIDTH, height);
+  lv_obj_set_pos(parts.overlay, 0, TFT_HEIGHT - height);
+  if (shown) {
+    lv_obj_clear_flag(parts.street, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(parts.street, LV_OBJ_FLAG_HIDDEN);
+  }
+  // With the street, the arrow and the distance sit half the band lower in an
+  // overlay one band taller: the same pixels as without it.
+  lv_obj_align(parts.arrow, LV_ALIGN_LEFT_MID, 76, band / 2);
+  lv_obj_align(parts.distance, LV_ALIGN_LEFT_MID, 212, band / 2);
+}
+
+MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent) {
   MapGuidanceOverlayParts parts;
   parts.overlay = lv_obj_create(parent);
   lv_obj_remove_style_all(parts.overlay);
-  lv_obj_set_size(parts.overlay, TFT_WIDTH, height);
-  lv_obj_set_pos(parts.overlay, 0, TFT_HEIGHT - height);
   lv_obj_clear_flag(parts.overlay, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_add_flag(parts.overlay, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_bg_color(parts.overlay, lv_color_black(), 0);
@@ -136,15 +159,12 @@ MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent) {
   lastStreet = nullptr;
   setMapGuidanceStreet(parts.street, "");
 
-  // The arrow and the distance sit where they did before the street line:
-  // half the band lower in an overlay one band taller.
   parts.arrow = lv_img_create(parts.overlay);
   LV_IMG_DECLARE(navup);
   lv_img_set_src(parts.arrow, &navup);
   applyNavigationArrowStyle(parts.arrow);
   lv_img_set_zoom(parts.arrow, TFT_HEIGHT > 320 ? iconScale * 2 : iconScale);
   lv_img_set_pivot(parts.arrow, 50, 50);
-  lv_obj_align(parts.arrow, LV_ALIGN_LEFT_MID, 76, band / 2);
 
   parts.distance = lv_label_create(parts.overlay);
   lv_obj_set_width(parts.distance, 205);
@@ -153,6 +173,7 @@ MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent) {
   lv_obj_set_style_text_align(parts.distance, LV_TEXT_ALIGN_LEFT, 0);
   lv_label_set_long_mode(parts.distance, LV_LABEL_LONG_CLIP);
   lv_label_set_text_static(parts.distance, "--");
-  lv_obj_align(parts.distance, LV_ALIGN_LEFT_MID, 212, band / 2);
+  laidOutOverlay = nullptr;
+  setMapGuidanceStreetShown(parts, true);
   return parts;
 }
