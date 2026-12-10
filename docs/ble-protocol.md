@@ -1326,13 +1326,16 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   the ordinary reconnect discovers the new table and subscribes again. It
   does so whichever services iOS lists as invalidated, because the device
   only ever indicates its whole table. A callback for a link the app is
-  already ending is ignored. A session with no ordinary reconnect (a Bicino
-  being added) connects to the same Bicino again itself, and the registration
-  starts over on the new connection: a comparison code already on screen is
-  withdrawn and the Bicino issues a new one. After two such reconnects within
-  30 seconds a repeated indication cannot loop them: the app keeps the
-  connection when iOS lists no invalidated service, and otherwise reconnects
-  once the oldest of the two is 30 seconds old. Each
+  already ending is ignored, and so is an authentication failure reported by
+  a link the app is replacing. A session with no ordinary reconnect (for
+  example a Bicino being added) connects to the same Bicino again itself, and
+  a registration starts over on the new connection: a comparison code already
+  on screen is withdrawn and the Bicino issues a new one. A repeated
+  indication is rate-limited, not stopped: after two such reconnects within
+  30 seconds the app keeps the connection when iOS lists no invalidated
+  service, and otherwise waits until the oldest of the two is 31 seconds old
+  and reconnects then. It asks iOS for background time for that wait and
+  reconnects early if iOS ends the background time first. Each
   change of boot mode (a firmware update or map install and the return from
   it) therefore costs a bonded phone one extra reconnect. For a bonded phone
   the stack also restores stored subscriptions when the link is encrypted,
