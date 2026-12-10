@@ -102,6 +102,14 @@ Lessons WorkoutPort paid for, which this plan adopts:
   offer the reconnect.
 - The app always names the purpose of a sign-in (`routeImport` or
   `rideUpload`), so the server can tell it from an older app.
+- Upload turns on only after the app confirms the sign-in. Strava's return
+  ends in whichever browser opened the sign-in link, and that need not be the
+  phone that asked. So the return to the app carries a one-time value, and the
+  app sends it back to the server within five minutes. A sign-in link opened by
+  someone else then gives the sender's installation no upload access.
+- The shared token can do everything the athlete allowed. An installation that
+  was not given private routes gets no token while the shared authorization
+  has them.
 - The server offers upload to Bicino Dev installations first
   (`MAP_PLATFORM_STRAVA_ACTIVITY_UPLOAD`, default `development`). `on` opens it
   to everyone; `off` stops it at once.

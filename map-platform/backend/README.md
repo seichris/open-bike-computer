@@ -149,10 +149,18 @@ hands the app a short-lived token:
   has it. Without `purpose` the request is exactly `read,read_all`: apps
   released before ride upload send none and reject any other scope list in the
   sign-in address.
+- A sign-in that asked for uploads returns to the app with a one-time
+  `uploadConfirmation` beside `result` and `sessionId`. Uploads stay off until
+  the app sends it back within five minutes:
+  `POST /v1/integrations/strava/oauth/confirm-upload?sessionId=...` with the
+  value in the `X-Bicino-Strava-Upload-Confirmation` header. The answer is the
+  connection status. A wrong, repeated or late value answers 409
+  `strava_oauth_session_invalid`, and the rider signs in again.
 - `GET /v1/integrations/strava/connection` reports `activityUploadAvailable`
   (this caller may ask for the permission) and `canUploadActivities` (the rider
-  gave it to this installation). `grantedScopes` still lists only `read` and
-  `read_all`, because released apps reject any other name in it.
+  gave it to this installation and the app confirmed it). `grantedScopes` still
+  lists only `read` and `read_all`, because released apps reject any other name
+  in it.
 - `POST /v1/integrations/strava/activity-upload-token` returns
   `{tokenType, accessToken, expiresAt}` with `Cache-Control: private, no-store`.
   The access token is the rider's own, valid for at least 15 minutes and at most
@@ -161,13 +169,23 @@ hands the app a short-lived token:
   uploads, and 404 `strava_activity_upload_unavailable` where the feature is
   off.
 
+The confirmation exists because Strava's redirect ends in whichever browser
+opened the sign-in link, which need not be on the phone that asked for it.
+Someone could start a sign-in and send its link to another rider; that rider's
+browser, not the sender's app, then receives the confirmation, so the sender's
+installation gets no token. Every sign-in starts with uploads off and needs its
+own confirmation, and a later sign-in on the same installation ends any that is
+still pending. Sign-ins for routes are linked as before.
+
 Consent is recorded per installation. Strava keeps one authorization per
 athlete, so every installation of that athlete shares one token; an
 installation that connected only for routes gets neither `canUploadActivities`
 nor a token. Its reconnect keeps requesting the scope the shared grant already
-has. Two sign-ins ask for routes only and so narrow the grant: the first one on
-another installation, which cannot know the athlete in advance, and any from
-an app released before ride upload. Upload then stops for the athlete's other
+has. The shared token carries every scope of the grant, so an installation that
+was not given private routes gets no token while the grant has them. Two
+sign-ins ask for routes only and so narrow the grant: the first one on another
+installation, which cannot know the athlete in advance, and any from an app
+released before ride upload. Upload then stops for the athlete's other
 installations until one of them reconnects.
 
 `MAP_PLATFORM_STRAVA_ACTIVITY_UPLOAD` selects who may use it: `off`,
@@ -175,7 +193,8 @@ installations until one of them reconnects.
 deployment with its own registration) or `on`. Set it to `off` to stop issuing
 tokens and requesting the scope without a new image. Token requests are limited
 by `MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR` (60) per installation and
-per IP.
+per IP; confirmations share the sign-in limit,
+`MAP_PLATFORM_STRAVA_OAUTH_START_LIMIT_PER_HOUR`.
 
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,

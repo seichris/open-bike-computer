@@ -1,6 +1,8 @@
 import base64
+import html
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,15 @@ from app_attest_support import AppAttestTestClient
 from map_platform.api import create_app
 from map_platform.strava_client import StravaHTTPResponse
 from map_platform.strava_development import DEVELOPMENT_HEADER
+from map_platform.strava_integrations import STRAVA_UPLOAD_CONFIRMATION_HEADER
+
+
+def return_to_app(callback_page):
+    """The address Strava's return page sends the rider's browser to."""
+    address = html.unescape(re.search(r'href="([^"]+)"', callback_page).group(1))
+    return urlparse(address), {
+        name: values[0] for name, values in parse_qs(urlparse(address).query).items()
+    }
 
 
 ROUTE_ID = "3009840108578231836"
@@ -110,7 +121,16 @@ class StravaAPITests(unittest.TestCase):
         self.environment.stop()
         self.temp.cleanup()
 
-    def connect(self, *, scope="read,read_all", purpose=None):
+    def confirm_upload(self, client, installation, returned):
+        return client.post(
+            "/v1/integrations/strava/oauth/confirm-upload",
+            params=installation["params"] | {"sessionId": returned["sessionId"]},
+            headers=installation["headers"] | {
+                STRAVA_UPLOAD_CONFIRMATION_HEADER: returned["uploadConfirmation"],
+            },
+        )
+
+    def connect(self, *, scope="read,read_all", purpose=None, confirm=True):
         started = self.client.post(
             "/v1/integrations/strava/oauth/start",
             params=self.params | ({"purpose": purpose} if purpose else {}),
@@ -134,6 +154,12 @@ class StravaAPITests(unittest.TestCase):
         )
         self.assertEqual(callback.status_code, 200)
         self.assertIn("result=connected", callback.text)
+        self.returned = return_to_app(callback.text)[1]
+        if confirm and "uploadConfirmation" in self.returned:
+            confirmed = self.confirm_upload(
+                self.client, {"params": self.params, "headers": self.headers}, self.returned,
+            )
+            self.assertEqual(confirmed.status_code, 200)
         return start
 
     def test_shared_registration_restricts_development_and_shares_owner_grant(self):
@@ -399,10 +425,38 @@ class StravaAPITests(unittest.TestCase):
                     "refresh_token": "refresh-44b", "expires_at": 2_100_000_000,
                     "athlete": {"id": 44},
                 })
-                production.get(f"{prefix}/oauth/callback", params={
+                callback = production.get(f"{prefix}/oauth/callback", params={
                     "state": upload_query["state"][0], "code": "code",
                     "scope": "read,read_all,activity:write",
                 })
+                address, returned = return_to_app(callback.text)
+                self.assertEqual(
+                    (address.scheme, address.netloc, address.path),
+                    ("bikecomputer-dev", "strava", "/oauth-complete"),
+                )
+                self.assertEqual(
+                    set(returned), {"result", "sessionId", "uploadConfirmation"},
+                )
+                # Signed in, but uploads wait for the app's own confirmation,
+                # which no other installation can give in its place.
+                self.assertFalse(
+                    development.get(f"{prefix}/connection", **first).json()["canUploadActivities"]
+                )
+                self.assertEqual(
+                    development.post(f"{prefix}/activity-upload-token", **first).status_code, 403,
+                )
+                stolen = self.confirm_upload(development, second, returned)
+                self.assertEqual(stolen.status_code, 409)
+                self.assertEqual(stolen.json()["code"], "strava_oauth_session_invalid")
+                malformed = self.confirm_upload(
+                    development, first, returned | {"uploadConfirmation": "short"},
+                )
+                self.assertEqual(malformed.status_code, 409)
+                confirmed = self.confirm_upload(development, first, returned)
+                self.assertEqual(confirmed.status_code, 200)
+                self.assertEqual(confirmed.headers["cache-control"], "private, no-store")
+                self.assertTrue(confirmed.json()["canUploadActivities"])
+                self.assertEqual(self.confirm_upload(development, first, returned).status_code, 409)
                 self.assertTrue(
                     development.get(f"{prefix}/connection", **first).json()["canUploadActivities"]
                 )
@@ -417,17 +471,37 @@ class StravaAPITests(unittest.TestCase):
                 self.assertFalse(
                     development.get(f"{prefix}/connection", **second).json()["canUploadActivities"]
                 )
+                released = self.app_attest.issue_installation(production)
+                released = {
+                    "params": {"clientInstallationId": released["clientInstallationId"]},
+                    "headers": {"X-Installation-Token": released["clientInstallationToken"]},
+                }
                 direct = production.post(
                     f"{prefix}/oauth/start",
-                    params=first["params"] | {"purpose": "rideUpload"},
-                    headers=first["headers"],
+                    params=released["params"] | {"purpose": "rideUpload"},
+                    headers=released["headers"],
                 )
-                self.assertIn(direct.status_code, (401, 404))
-                forged = production.post(
-                    f"{prefix}/activity-upload-token", params=first["params"],
-                    headers={DEVELOPMENT_HEADER: "forged"},
+                self.assertEqual(direct.status_code, 404)
+                self.assertEqual(direct.json()["code"], "strava_activity_upload_unavailable")
+                self.assertFalse(
+                    production.get(f"{prefix}/connection", **released)
+                    .json()["activityUploadAvailable"]
                 )
-                self.assertEqual(forged.status_code, 404)
+                self.assertEqual(
+                    production.post(f"{prefix}/activity-upload-token", **released).json()["code"],
+                    "strava_activity_upload_unavailable",
+                )
+                self.assertEqual(
+                    self.confirm_upload(production, released, returned).json()["code"],
+                    "strava_activity_upload_unavailable",
+                )
+                # The bridge secret, not the caller's word, marks a Dev caller.
+                for path in ("activity-upload-token", "oauth/confirm-upload"):
+                    forged = production.post(
+                        f"{prefix}/{path}", params=first["params"],
+                        headers={DEVELOPMENT_HEADER: "forged"},
+                    )
+                    self.assertEqual(forged.status_code, 404)
 
                 self.assertFalse(development.get(f"{prefix}/connection", **third).json()["connected"])
                 mixed = development.get(
@@ -577,11 +651,13 @@ class StravaAPITests(unittest.TestCase):
 
         self.assertEqual(upload_token().json()["code"], "strava_not_connected")
 
-        # Connecting for routes asks Strava for nothing more than before.
+        # Connecting for routes asks Strava for nothing more than before, and
+        # the return to the app has only what released apps accept.
         start = self.connect()
         self.assertEqual(
             parse_qs(urlparse(start["webAuthorizationUrl"]).query)["scope"], ["read,read_all"],
         )
+        self.assertEqual(set(self.returned), {"result", "sessionId"})
         route_only = status()
         self.assertTrue(route_only["activityUploadAvailable"])
         self.assertFalse(route_only["canUploadActivities"])
@@ -599,7 +675,31 @@ class StravaAPITests(unittest.TestCase):
         self.assertFalse(status()["canUploadActivities"])
         self.assertEqual(upload_token().status_code, 403)
 
-        self.connect(scope="read,read_all,activity:write", purpose="rideUpload")
+        # Strava granted it, but nothing is uploaded until the app that began
+        # the sign-in confirms with what the return to the app carried.
+        self.connect(scope="read,read_all,activity:write", purpose="rideUpload", confirm=False)
+        self.assertEqual(set(self.returned), {"result", "sessionId", "uploadConfirmation"})
+        self.assertFalse(status()["canUploadActivities"])
+        self.assertEqual(upload_token().json()["code"], "strava_activity_scope_required")
+        me = {"params": self.params, "headers": self.headers}
+        without = self.client.post(
+            f"{prefix}/oauth/confirm-upload",
+            params=self.params | {"sessionId": self.returned["sessionId"]}, headers=self.headers,
+        )
+        self.assertEqual(without.status_code, 409)
+        self.assertEqual(without.headers["cache-control"], "private, no-store")
+        self.assertEqual(
+            self.client.post(
+                f"{prefix}/oauth/confirm-upload", params=self.params, headers=self.headers,
+            ).status_code,
+            409,
+        )
+        confirmed = self.confirm_upload(self.client, me, self.returned)
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(confirmed.headers["cache-control"], "private, no-store")
+        self.assertTrue(confirmed.json()["canUploadActivities"])
+        self.assertEqual(self.confirm_upload(self.client, me, self.returned).status_code, 409)
+        self.assertNotIn(self.returned["uploadConfirmation"], confirmed.text)
         granted = status()
         self.assertTrue(granted["canUploadActivities"])
         self.assertTrue(granted["canReadPrivateRoutes"])
@@ -666,6 +766,13 @@ class StravaAPITests(unittest.TestCase):
                 f"{prefix}/activity-upload-token", params=self.params, headers=self.headers,
             )
             self.assertEqual(token.status_code, 404)
+            confirmation = client.post(
+                f"{prefix}/oauth/confirm-upload",
+                params=self.params | {"sessionId": "oauth_" + "a" * 43},
+                headers=self.headers | {STRAVA_UPLOAD_CONFIRMATION_HEADER: "a" * 43},
+            )
+            self.assertEqual(confirmation.status_code, 404)
+            self.assertEqual(confirmation.json()["code"], "strava_activity_upload_unavailable")
             status = client.get(
                 f"{prefix}/connection", params=self.params, headers=self.headers,
             ).json()
@@ -696,6 +803,7 @@ class StravaAPITests(unittest.TestCase):
             ("post", "/v1/integrations/strava/oauth/start"),
             ("get", "/v1/integrations/strava/connection"),
             ("delete", "/v1/integrations/strava/connection"),
+            ("post", "/v1/integrations/strava/oauth/confirm-upload"),
             ("post", "/v1/integrations/strava/activity-upload-token"),
             ("get", "/v1/integrations/strava/routes"),
             ("post", f"/v1/integrations/strava/routes/{ROUTE_ID}/gpx"),
