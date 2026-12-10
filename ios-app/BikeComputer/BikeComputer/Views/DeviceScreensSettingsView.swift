@@ -635,7 +635,7 @@ private struct DeviceScreenMapProfileEditor: View {
                 }
             } footer: {
                 if supportsGuidanceSize {
-                    Text("The turn panel shows the arrow, the distance and the street of the next turn. Size 6 is the largest. A smaller panel, or no street name, shows more of the map.")
+                    Text("The turn panel shows the arrow, the distance and the street of the next turn. Size 6 is the largest; with the street name on it covers part of your position marker. A smaller panel, or no street name, shows more of the map.")
                 } else {
                     Text("Names the street of the next turn above the arrow. Turn it off to see more of the map.")
                 }
