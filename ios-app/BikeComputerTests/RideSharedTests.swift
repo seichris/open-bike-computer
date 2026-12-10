@@ -360,6 +360,74 @@ enum RideSharedTests {
             )
         }
 
+        // A sign-in that asked for ride upload returns with a one-time value.
+        // Upload stays off until the app sends it back to the server.
+        let uploadConfirmation = String(repeating: "aZ0_-", count: 8) + "abc"
+        let uploadReturn = "bikecomputer-dev://strava/oauth-complete?" +
+            "result=connected&sessionId=\(oauthSessionID)"
+        expect(
+            StravaOAuthCallbackV1.parse(
+                URL(string: uploadReturn + "&uploadConfirmation=\(uploadConfirmation)")!,
+                expectedScheme: "bikecomputer-dev",
+                expectedSessionID: oauthSessionID
+            ) == StravaOAuthCallbackV1(
+                result: .connected,
+                sessionID: oauthSessionID,
+                uploadConfirmation: uploadConfirmation
+            ),
+            "a ride-upload sign-in returns its confirmation"
+        )
+        expect(
+            StravaOAuthCallbackV1.parse(
+                callback,
+                expectedScheme: "bikecomputer-dev",
+                expectedSessionID: oauthSessionID
+            )?.uploadConfirmation == nil,
+            "a route sign-in returns none"
+        )
+        for badConfirmation in [
+            uploadReturn + "&uploadConfirmation=short",
+            uploadReturn + "&uploadConfirmation=\(uploadConfirmation)x",
+            uploadReturn + "&uploadConfirmation=\(uploadConfirmation.dropLast())%2F",
+            uploadReturn + "&uploadConfirmation=\(uploadConfirmation)" +
+                "&uploadConfirmation=\(uploadConfirmation)",
+            "bikecomputer-dev://strava/oauth-complete?result=denied&sessionId=" +
+                "\(oauthSessionID)&uploadConfirmation=\(uploadConfirmation)",
+            "bikecomputer-dev://strava/oauth-complete?result=invalid" +
+                "&uploadConfirmation=\(uploadConfirmation)",
+        ] {
+            expect(
+                StravaOAuthCallbackV1.parse(
+                    URL(string: badConfirmation)!,
+                    expectedScheme: "bikecomputer-dev",
+                    expectedSessionID: oauthSessionID
+                ) == nil,
+                "a malformed or misplaced upload confirmation fails closed"
+            )
+        }
+        expect(
+            StravaOAuthPurposeV1.routeImport.accepts(scope: "read,read_all") &&
+                StravaOAuthPurposeV1.routeImport.accepts(
+                    scope: "read,read_all,activity:write"
+                ) &&
+                StravaOAuthPurposeV1.rideUpload.accepts(
+                    scope: "read,read_all,activity:write"
+                ),
+            "a sign-in address may ask for routes, or routes and ride upload"
+        )
+        expect(
+            !StravaOAuthPurposeV1.rideUpload.accepts(scope: "read,read_all") &&
+                [
+                    "read", "activity:write", "read,read_all,activity:read_all",
+                    "read,read_all,activity:write,profile:write",
+                    "read_all,read,activity:write", "",
+                ].allSatisfy { scope in
+                    !StravaOAuthPurposeV1.routeImport.accepts(scope: scope) &&
+                        !StravaOAuthPurposeV1.rideUpload.accepts(scope: scope)
+                },
+            "a sign-in address asking for anything else is refused"
+        )
+
         let fetchedAt = Date(timeIntervalSince1970: 1_700_000_000)
         let deleteAfter = fetchedAt.addingTimeInterval(
             RouteProviderPolicyV1.stravaRouteMaximumRetentionSeconds

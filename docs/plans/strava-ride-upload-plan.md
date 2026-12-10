@@ -139,8 +139,9 @@ Lessons WorkoutPort paid for, which this plan adopts:
 ### 4. The file
 
 - TCX (decided 2026-12-10), with `<Creator><Name>Bicino One</Name></Creator>`,
-  one lap per stretch between pauses, and position, elevation, time, distance
-  and heart rate per point. It also carries Health's distance and calories.
+  one lap for the ride with one track per stretch between pauses, and
+  position, elevation, time, distance and heart rate per point. The lap
+  carries Health's distance and calories and the time spent moving.
 - The TCX device tag still needs its one manual test upload (step 0). GPX 1.1
   with `creator="Bicino One"` is the fallback: it is the format seen tagged on
   strava.com.

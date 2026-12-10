@@ -316,6 +316,16 @@ final class StravaIntegrationCoordinator: ObservableObject {
         beginAuthorization(for: nil)
     }
 
+    /// Signs in to Strava and asks for permission to upload rides.
+    func connectForRideUpload() {
+        beginAuthorization(for: nil, purpose: .rideUpload)
+    }
+
+    /// Strava is connected and the rider allowed this app to upload rides.
+    var canUploadRides: Bool {
+        connectionStatus.connected && connectionStatus.canUploadActivities
+    }
+
     func disconnectAndDeleteData() {
         guard task == nil, activity == .idle else { return }
         cancelRevalidation()
@@ -418,7 +428,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
         }
     }
 
-    private func beginAuthorization(for operation: PendingOperation?) {
+    private func beginAuthorization(
+        for operation: PendingOperation?,
+        purpose: StravaOAuthPurposeV1 = .routeImport
+    ) {
         guard task == nil, isConfigured else {
             if !isConfigured { fail(StravaIntegrationClientError.unavailable) }
             return
@@ -431,7 +444,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         task = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let start = try await self.client.startOAuth()
+                let start = try await self.client.startOAuth(purpose: purpose)
                 guard self.isCurrentTask(generation),
                       self.authorizationGeneration == authorizationGeneration,
                       !Task.isCancelled else { return }
@@ -468,6 +481,19 @@ final class StravaIntegrationCoordinator: ObservableObject {
             task = Task { @MainActor [weak self] in
                 guard let self else { return }
                 do {
+                    if let sessionID = callback.sessionID,
+                       let confirmation = callback.uploadConfirmation {
+                        // The server keeps ride upload off until the app that
+                        // began this sign-in confirms it. If this fails, the
+                        // status read next says upload is off, and signing in
+                        // again repairs it.
+                        _ = try? await self.client.confirmActivityUpload(
+                            sessionID: sessionID,
+                            confirmation: confirmation
+                        )
+                        guard self.isCurrentTask(generation),
+                              !Task.isCancelled else { return }
+                    }
                     let state = try await self.fetchAuthoritativeState()
                     guard self.isCurrentTask(generation),
                           !Task.isCancelled else { return }

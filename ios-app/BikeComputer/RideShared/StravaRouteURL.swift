@@ -188,6 +188,24 @@ nonisolated struct StravaRouteImportReceiptV1: Equatable, Sendable {
     }
 }
 
+/// Why the app sends the rider to Strava. The server asks Strava for the
+/// upload permission only for `rideUpload`.
+nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
+    case routeImport
+    case rideUpload
+
+    /// The permission lists the app accepts in a sign-in address. A route
+    /// sign-in may keep an upload permission the rider already gave.
+    func accepts(scope: String) -> Bool {
+        switch self {
+        case .routeImport:
+            scope == "read,read_all" || scope == "read,read_all,activity:write"
+        case .rideUpload:
+            scope == "read,read_all,activity:write"
+        }
+    }
+}
+
 nonisolated enum StravaOAuthCallbackResultV1: String, Equatable, Sendable {
     case connected
     case denied
@@ -198,6 +216,9 @@ nonisolated enum StravaOAuthCallbackResultV1: String, Equatable, Sendable {
 nonisolated struct StravaOAuthCallbackV1: Equatable, Sendable {
     let result: StravaOAuthCallbackResultV1
     let sessionID: String?
+    /// Present after a sign-in that asked for ride upload. Only this return
+    /// carries it, and upload stays off until the app sends it to the server.
+    var uploadConfirmation: String? = nil
 
     static func parse(
         _ url: URL,
@@ -215,7 +236,9 @@ nonisolated struct StravaOAuthCallbackV1: Equatable, Sendable {
               components.fragment == nil,
               let items = components.queryItems,
               items.count == Set(items.map(\.name)).count,
-              Set(items.map(\.name)).isSubset(of: ["result", "sessionId"]),
+              Set(items.map(\.name)).isSubset(
+                of: ["result", "sessionId", "uploadConfirmation"]
+              ),
               let resultValue = items.first(where: {
                   $0.name == "result"
               })?.value,
@@ -235,9 +258,22 @@ nonisolated struct StravaOAuthCallbackV1: Equatable, Sendable {
         } else if result != .invalid {
             return nil
         }
+        let uploadConfirmation = items.first(where: {
+            $0.name == "uploadConfirmation"
+        })?.value
+        if let uploadConfirmation {
+            guard result == .connected, sessionID != nil,
+                  uploadConfirmation.range(
+                    of: "^[A-Za-z0-9_-]{43}$",
+                    options: .regularExpression
+                  ) != nil else {
+                return nil
+            }
+        }
         return StravaOAuthCallbackV1(
             result: result,
-            sessionID: sessionID
+            sessionID: sessionID,
+            uploadConfirmation: uploadConfirmation
         )
     }
 

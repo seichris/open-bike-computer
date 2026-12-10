@@ -1019,6 +1019,17 @@
         "ios-app/BikeComputer/RideShared/BicycleDetourProvider.swift",
         "ios-app/BikeComputer/RideShared/WatchBicycleDetourRelayContract.swift"
       ]
+    },
+    "strava-ride-upload-1": {
+      "sources": [
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadFile.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadLedger.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadAPI.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadRunner.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadStore.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadTransport.swift",
+        "ios-app/BikeComputerTests/StravaRideUploadTests.swift"
+      ]
     }
   }
 }

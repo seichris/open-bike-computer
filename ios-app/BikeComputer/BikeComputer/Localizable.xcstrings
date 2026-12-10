@@ -51205,6 +51205,46 @@
         }
       }
     },
+    "Reconnect Strava and allow uploads to send rides." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbinde Strava erneut und erlaube Uploads, um Fahrten zu senden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a conectar Strava y permite las subidas para enviar recorridos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnectez Strava et autorisez les envois pour envoyer vos sorties."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riconnetti Strava e consenti i caricamenti per inviare le uscite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新连接 Strava 并允许上传以发送骑行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請重新連接 Strava 並允許上傳以傳送騎行。"
+          }
+        }
+      }
+    },
     "Reconnect the device that started this map transfer" : {
       "localizations" : {
         "de" : {
@@ -56087,6 +56127,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "一起騎行"
+          }
+        }
+      }
+    },
+    "Ride upload to Strava is not available yet." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Upload von Fahrten zu Strava ist noch nicht verfügbar."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La subida de recorridos a Strava aún no está disponible."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’envoi de sorties vers Strava n’est pas encore disponible."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il caricamento delle uscite su Strava non è ancora disponibile."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法将骑行上传到 Strava。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫時無法將騎行上傳到 Strava。"
           }
         }
       }
