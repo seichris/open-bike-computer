@@ -156,8 +156,11 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     static let poiVisibilityMask: UInt32 = 0x1f << 18
     static let terrainVisibilityMask: UInt32 = 0x3c000
     static let terrain3DVisibilityMask: UInt32 = 1 << 17
-    /// Map + Navigation turn panel sizes: 6 is the largest and the default.
+    /// Map + Navigation turn panel sizes: 6 is the largest.
     static let guidanceSizes: ClosedRange<UInt8> = 1...6
+    /// Size 5 by default, also for a profile read without the size: at size 6
+    /// the panel with the street name covers part of the rider's moving arrow.
+    static let defaultGuidanceSize: UInt8 = 5
     static let allowedVisibilityMask: UInt32 =
         defaultVisibilityMask | contoursVisibilityMask | terrainVisibilityMask | poiVisibilityMask
 
@@ -180,7 +183,7 @@ struct DeviceScreenMapProfile: Equatable, Codable, Sendable {
     var streetNameShown = true
     /// Map + Navigation only: the size of the turn panel (the black area with
     /// the arrow, the distance and the street), 1 to 6.
-    var guidanceSize: UInt8 = guidanceSizes.upperBound
+    var guidanceSize: UInt8 = defaultGuidanceSize
 
     static var mapDefault: DeviceScreenMapProfile {
         var profile = DeviceScreenMapProfile()

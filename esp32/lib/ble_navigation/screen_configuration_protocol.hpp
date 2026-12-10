@@ -81,8 +81,9 @@ constexpr uint32_t SUPPORTED_RIDE_STATS_WIDGETS =
 
 constexpr uint8_t MAP_NAVIGATION_MINIMUM_GUIDANCE_SIZE = 1;
 constexpr uint8_t MAP_NAVIGATION_MAXIMUM_GUIDANCE_SIZE = 6;
-constexpr uint8_t MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE =
-    MAP_NAVIGATION_MAXIMUM_GUIDANCE_SIZE;
+// Size 5 by default, also for a profile stored or sent without the size: at
+// size 6 the panel with the street line reaches the rider's moving arrow.
+constexpr uint8_t MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE = 5;
 
 struct MapProfile {
   uint8_t minPolygonSize = 0;

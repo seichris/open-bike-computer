@@ -334,7 +334,7 @@ func testDeviceScreenConfigurationCodecAndValidation() {
     }
     assertEqual(quietBytes[17], 21, "the Map + Navigation profile carries the street-name and size bytes")
     assertEqual(quietBytes[quietBytes.count - 6], 0, "the street-name byte follows rotation")
-    assertEqual(quietBytes[quietBytes.count - 5], 6, "the turn panel is size 6 by default")
+    assertEqual(quietBytes[quietBytes.count - 5], 5, "the turn panel is size 5 by default")
     assertEqual(try? DeviceScreenConfigurationCodec.decode(quietBytes), quiet,
                 "the street-name setting survives the wire round trip")
     var withoutStreetName = DeviceScreenConfigurationCapabilities.v1
@@ -392,7 +392,7 @@ func testDeviceScreenConfigurationCodecAndValidation() {
         .instances.first?.mapProfile
     assertEqual(streetOnlyProfile?.streetNameShown, false,
                 "a 20-byte profile keeps its street-name setting")
-    assertEqual(streetOnlyProfile?.guidanceSize, 6, "a 20-byte profile has the largest turn panel")
+    assertEqual(streetOnlyProfile?.guidanceSize, 5, "a 20-byte profile gets the default turn panel")
     for invalidSize: UInt8 in [0, 7, 255] {
         var invalid = quietBytes
         invalid[invalid.count - 5] = invalidSize

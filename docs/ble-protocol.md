@@ -86,9 +86,13 @@ screen document, below). Turned off, the overlay has no street line and its
 height without it, so more of the map shows.
 
 Each Map + Navigation screen also has a Turn Panel Size from 1 to 6 (the 21st
-byte of its profile; 6 by default). Size 6 is the overlay described above, a
+byte of its profile; 5 by default). Size 6 is the overlay described above, a
 third of the screen high plus the street line. Smaller sizes shrink the black
-area, the arrow and the fonts together, towards the middle of the screen:
+area, the arrow and the fonts together, towards the middle of the screen.
+Size 5 is the default because at size 6 the panel with the street line covers
+the bottom of the rider's arrow while it moves (on the 1.75-inch screen the
+arrow reaches row 306 and that panel begins at row 279; at size 5 it begins at
+row 312):
 
 | Size | Height and arrow | Distance font | Street fonts |
 |---|---|---|---|
@@ -1358,7 +1362,7 @@ after the 3D-buildings flag, then its Show Street Name flag (`0` off, `1` on)
 and its Turn Panel Size (`1` to `6`), for a 21-byte payload. A pre-integration
 18-byte payload is accepted with the legacy course-up default, an 18- or
 19-byte payload shows the street name, and an 18-, 19- or 20-byte payload has
-size `6`. Firmware that reads the street-name flag advertises CAP2 extended bit
+the default size `5`. Firmware that reads the street-name flag advertises CAP2 extended bit
 `10` (`map_navigation_street_name`, client version `39`); firmware that also
 reads the size advertises bit `11` (`map_navigation_guidance_size`, client
 version `40`) and always returns 21 bytes. iOS sends the 20th byte only when

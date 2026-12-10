@@ -636,9 +636,9 @@ int main() {
     static_assert(guide::streetBandHeight(35) == 32);
     static_assert(guide::streetBandHeight(36) == 32);
     static_assert(guide::streetBandHeight(27) == 24);
-    static_assert(guide::baseOverlayHeight(466) == 155);
-    static_assert(guide::overlayHeight(466, 35) == 187);
-    static_assert(guide::overlayHeight(502, 35) == 199);
+    static_assert(guide::baseOverlayHeight(466, 6) == 155);
+    static_assert(guide::overlayHeight(466, 35, 6) == 187);
+    static_assert(guide::overlayHeight(502, 35, 6) == 199);
     // The arrow's centre is the same row with and without the street band:
     // the arrow and the distance keep their pixels.
     static_assert(guide::arrowCentreRow(466, 187, 32) == 388);
@@ -658,7 +658,9 @@ int main() {
     static_assert(guide::arrowOffsetX(466, 6) == 76);
     static_assert(guide::distanceOffsetX(466, 6) == 212);
     static_assert(guide::scaled(guide::kDistanceWidth, 6) == 205);
-    static_assert(guide::sizeIndex(0) == 5 && guide::sizeIndex(7) == 5);
+    // Size 5 is the default, also for a size out of range.
+    static_assert(guide::kDefaultSize == 5);
+    static_assert(guide::sizeIndex(0) == 4 && guide::sizeIndex(7) == 4);
     // Smaller sizes: lower overlays, smaller arrows, all towards the middle.
     constexpr int32_t kBase466[6] = {62, 74, 90, 109, 130, 155};
     for (uint8_t size = 1; size <= 6; ++size) {
@@ -724,11 +726,26 @@ int main() {
           }
         }
       }
-      // The rider's marker sits at mid-screen; at its default size (96 px)
-      // pointing ahead its tail and outline end 39 px lower. The overlay
-      // begins below that.
-      assert(screenHeight - guide::overlayHeight(screenHeight, 35) >
-             screenHeight / 2 + 39);
+      // The rider's arrow while moving, at its default size (96 px) in the
+      // course-up 3D view, reached 73 px below mid-screen on the 1.75 board
+      // (rows 217-306 of 466, at 1.2 and 7 m/s, including when it turned a
+      // little against the map). At the default size the panel, street line
+      // included, begins below it; so does size 6 without the street line.
+      // Size 6 with the street line reaches into it, which is why it is not
+      // the default.
+      constexpr int32_t kMovingArrowBelowMiddle = 73;
+      const int32_t arrowBottom = screenHeight / 2 + kMovingArrowBelowMiddle;
+      const std::size_t defaultIndex = guide::sizeIndex(guide::kDefaultSize);
+      assert(screenHeight -
+                 guide::overlayHeight(
+                     screenHeight,
+                     lineHeight(guide::kStreetFontPixels[defaultIndex]),
+                     guide::kDefaultSize) >
+             arrowBottom);
+      assert(screenHeight - guide::baseOverlayHeight(screenHeight, 6) >
+             arrowBottom);
+      assert(screenHeight - guide::overlayHeight(screenHeight, 35, 6) <=
+             arrowBottom);
     }
     // Size 6 with the street, arrow ahead: the line (Montserrat 32) starts 6
     // px below the overlay's top instead of at it; for a turn, 19 px. The
