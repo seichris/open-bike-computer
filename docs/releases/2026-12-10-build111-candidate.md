@@ -1,0 +1,118 @@
+# v0.3.7 build 111 candidate
+
+## Contents
+
+v0.3.7 contains the firmware merged after v0.3.6 build 110 (`6d0b4efe`, #973)
+up to `55b65283` (#1072). Build 111 targets `WAVESHARE_AMOLED_175_PRODUCTION`
+and `WAVESHARE_AMOLED_206_PRODUCTION`. The protected GitHub workflow builds and
+signs both images from the exact release commit.
+
+What riders see:
+
+- **Navigation screen:** a long turn instruction stays above the distance and
+  fits the round screen, short street names are not split, and every
+  instruction is centred above the distance (#1068, #1069).
+- **Map + Navigation:**
+  - The street of the next turn is shown above the arrow, with a Show Street
+    Name setting that is on by default (#1070, #1071).
+  - Turn Panel Size 1 to 6 shrinks the black panel, the arrow and the text
+    together. Size 6, the default, is the panel of v0.3.6 plus the street line.
+  - The street name sits halfway between the top of the panel and the arrow.
+  - The map and arrow now show right after switching to this screen while
+    stopped (#1072).
+- **Plain 1.75-inch Navigation:** a fixed rider arrow with the map moving under
+  it, an optional Battery Saving setting (off by default), and a 15 px route
+  line in new map profiles (#1031).
+- **Maps:**
+  - The Detailed Map stays steady during pan and pinch (#1026), and long drags
+    no longer show a black edge (#987).
+  - Map blocks are validated once (#989), and friend markers and labels layer
+    correctly (#1033).
+  - Without a usable microSD card, Saved Maps says so instead of waiting, and
+    removing a map works after a failed write check (#1025).
+  - Signed maps carrying fine hillshade are accepted. Production does not draw
+    the hillshade (#967).
+- **Bluetooth and transfers:**
+  - A Bicino without an owner advertises as "Bicino 1A2B" (#1058).
+  - The transfer Wi-Fi is called "Bicino-Transfer" (#1059).
+  - Deregistering confirms reliably, including after a lost link (#1060).
+- **Auto-pause:** a wheel that reports rolling stops a pause, fresh movement
+  cancels a pending pause, and turning Auto-Pause off cancels pending requests
+  (detector profile 6, #985).
+
+Built only into development images, not into build 111: 3D Terrain and
+fine-hillshade drawing (#967, #978, #979, #982, #983), the Speed and Power &
+Cadence screens (#1003), the Clock screen (#1053), SD panel recording and the
+design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
+
+## App and protocol
+
+- Show Street Name needs app client version 39, and Turn Panel Size needs 40
+  (`docs/ble-protocol.md`). No App Store build has either yet: the store has
+  app 1.17, and the newest uploaded build (43, December 8) predates #1070.
+- An app older than client version 39 cannot read the Map + Navigation screen
+  settings this firmware returns. This was accepted in #1071 under the
+  newest-app policy. The app with client version 40 should therefore reach the
+  App Store before, or together with, this firmware.
+- A layout saved by this firmware cannot be read by older firmware. A Bicino
+  moved back to build 110 builds a fresh screen list.
+- Production map stream rollout still pins firmware build 107 (`/healthz`).
+  v0.3.6 did not move it. After publication, check that a production map
+  installs on the signed build 111.
+
+## Hardware evidence
+
+| PR | Change | 1.75-inch | 2.06-inch |
+| --- | --- | --- | --- |
+| #985 | Auto-pause while rolling | Ride check open | Ride check open |
+| #987 | Map edge during long drags | Scripted check on a USB qualification build | Not run |
+| #989, #1025, #1026, #1033 | Maps | No board observation recorded | Not run |
+| #1031 | Navigation motion, Battery Saving | Physical replay and reconnect open | Plain 1.75 only |
+| #1058 | Unowned name | Passed December 9 | Not run |
+| #1059 | Transfer Wi-Fi name | Update over the new name passed; update from older firmware open | Not run |
+| #1060 | Deregistration receipt | Not run | Not run |
+| #1068, #1069 | Navigation instruction layout | Passed December 10, production image | Not run |
+| #1070, #1071 | Street name, Show Street Name | Covered by the #1072 checks below; boxes not ticked | Not run |
+| #1072 | Turn Panel Size, screen-switch fix | Passed December 10, production image | Risk accepted |
+
+On December 10 the bench 1.75-inch board (developer image from `55b65283`) was
+captured at every Turn Panel Size, with Show Street Name on and off, over a
+signed map of Singapore. With a moving position, the rider arrow spans rows 217
+to 298 of the 466-row screen. At size 6 with the street name on, the default,
+the panel starts at row 279 and covers the bottom 20 rows of the arrow. Every
+other combination leaves it clear (size 6 with the street name off starts at
+row 311, size 5 with it on at row 312). #1070 measured the clearance against
+the still position dot, which ends at row 272.
+
+## Open before tagging
+
+1. **Rider arrow at the default size.** A fix is needed or the maintainer
+   accepts the covered arrow.
+2. **#985:** "Public firmware stays at v0.3.6 build 110 until the maintainer
+   tests these fixes on My bike 2". A ride on the 1.75-inch, or the maintainer
+   lifts that condition.
+3. **#1059:** the update across the rename (a board on build 110 takes this
+   firmware from the phone over `BikeComputer-Transfer`, then installs a map
+   over `Bicino-Transfer`). A device accepts only a release-signed image, and
+   every publication moves the riders' update channel, so this runs only after
+   publication. It needs the maintainer's recorded acceptance of the risk.
+4. **#1060:** deregistration on a production 1.75-inch. Pairing again needs a
+   person at the board.
+5. **Production paths with no board observation:** #987, #989, #1025, #1026,
+   #1031 and #1033 need a run or the maintainer's acceptance.
+6. **2.06-inch:** no 2.06-inch board is on the bench. On December 10 the
+   maintainer said "skip the 206 and eink tests". That is recorded on #1072,
+   and this candidate applies it to every 2.06-inch line above.
+
+## Release steps
+
+1. Clear the items above and record each decision here.
+2. Merge this pull request and push the annotated tag `v0.3.7` on the merge
+   commit. The candidate workflow builds and verifies both targets.
+3. Approve the `firmware-release` environment. The publisher signs both
+   images and updates the OTA manifests.
+4. Archive the app from the same `main`, upload it and submit it for review,
+   ahead of or together with step 3.
+5. Update the bench 1.75-inch from build 110 to build 111 through the app. This
+   is #1059's crossing check. Then install a production map on it and record
+   the boot identity here.
