@@ -175,7 +175,13 @@ Someone could start a sign-in and send its link to another rider; that rider's
 browser, not the sender's app, then receives the confirmation, so the sender's
 installation gets no token. Every sign-in starts with uploads off and needs its
 own confirmation, and a later sign-in on the same installation ends any that is
-still pending. Sign-ins for routes are linked as before.
+still pending, in the same database step that stores its tokens. Sign-ins for
+routes are linked as before.
+
+Outside the shared development setup a connection belongs to one installation
+and is rewritten in place by that installation's next sign-in. Its consent is
+stored on the connection row and read together with the tokens, so a consent
+given for one sign-in is never applied to the tokens of the next.
 
 Consent is recorded per installation. Strava keeps one authorization per
 athlete, so every installation of that athlete shares one token; an

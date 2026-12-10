@@ -693,6 +693,145 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         )
         self.assertFalse(on.connection_status(INSTALLATION_ID)["canUploadActivities"])
 
+    def own_connections(self):
+        """One deployment and no bridge: each connection belongs to one installation."""
+        return StravaIntegrationService(
+            config=config(self.ring, activity_upload_mode="on"),
+            store=self.store, client=self.client, clock=self.clock,
+        )
+
+    def forwarded_sign_in(self, service, installation, *, athlete, token):
+        """Start a sign-in whose link another athlete's browser will complete."""
+        started = service.start_oauth(installation, purpose="rideUpload")
+        state = parse_qs(urlparse(started.web_authorization_url).query)["state"][0]
+        self.client.exchange_result = replace(
+            self.client.exchange_result, athlete_id=athlete, access_token=token,
+            expires_at=int(self.clock()) + 6 * 60 * 60,
+        )
+        return lambda: service.complete_oauth(
+            state=state, code="code", scope="read,read_all,activity:write", denied=False,
+        )
+
+    def test_joining_a_grant_that_already_uploads_gives_no_uploads(self):
+        # The other rider already uploads from their own phone. A sign-in that
+        # the sender started and the rider's browser completed joins the
+        # rider's grant, and must not inherit its uploads.
+        service = self.open_production()
+        rider, sender = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        upload_scopes = "read,read_all,activity:write"
+        self.authorize(service, rider, upload_scopes, purpose="rideUpload")
+        self.assertTrue(service.connection_status(rider)["canUploadActivities"])
+
+        for purpose in ("rideUpload", "routeImport"):
+            with self.subTest(purpose=purpose):
+                self.authorize(service, sender, upload_scopes, purpose=purpose, confirm=False)
+                self.assertTrue(service.connection_status(sender)["connected"])
+                self.assertFalse(service.connection_status(sender)["canUploadActivities"])
+                self.assert_upload_refused(service, sender, "strava_activity_scope_required")
+                self.assertTrue(service.connection_status(rider)["canUploadActivities"])
+                service.activity_upload_token(rider)
+
+    def test_confirming_after_the_grant_lost_the_permission_is_refused(self):
+        service = self.open_production()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        opened = self.authorize(
+            service, first, "read,read_all,activity:write", purpose="rideUpload", confirm=False,
+        )
+        # An app from before ride upload signs the same athlete in for routes.
+        self.authorize(service, second, "read,read_all", purpose=None)
+        self.assert_confirmation_refused(
+            service, first, opened.session_id, opened.upload_confirmation,
+            code="strava_activity_scope_required",
+        )
+        self.assertFalse(service.connection_status(first)["canUploadActivities"])
+
+    def test_an_installations_own_connection_uploads_only_for_its_confirmed_sign_in(self):
+        service = self.own_connections()
+        upload_scopes = "read,read_all,activity:write"
+
+        opened = self.authorize(
+            service, INSTALLATION_ID, upload_scopes, purpose="rideUpload", confirm=False,
+        )
+        self.assertFalse(service.connection_status(INSTALLATION_ID)["canUploadActivities"])
+        self.assert_upload_refused(service, INSTALLATION_ID, "strava_activity_scope_required")
+        self.assertTrue(service.confirm_activity_upload(
+            INSTALLATION_ID, session_id=opened.session_id,
+            confirmation=opened.upload_confirmation,
+        )["canUploadActivities"])
+        self.assertEqual(service.activity_upload_token(INSTALLATION_ID).access_token, "access-one")
+
+        # The connection is rewritten in place by its next sign-in. When that
+        # is another athlete's, the earlier consent must not carry over.
+        complete = self.forwarded_sign_in(
+            service, INSTALLATION_ID, athlete="77", token="access-of-another-rider",
+        )
+        self.assertEqual(complete().result, "connected")
+        self.assertEqual(self.store.connection(INSTALLATION_ID).bundle.athlete_id, "77")
+        self.assertFalse(service.connection_status(INSTALLATION_ID)["canUploadActivities"])
+        self.assert_upload_refused(service, INSTALLATION_ID, "strava_activity_scope_required")
+
+    def test_a_sign_in_that_lands_during_a_token_request_cannot_borrow_the_old_consent(self):
+        # The token request checked the consent, then waited for a refresh.
+        # Meanwhile another athlete's browser completed a sign-in for the same
+        # installation. The tokens it returns are that athlete's; the consent
+        # it checked was for the tokens before.
+        service = self.own_connections()
+        self.authorize(
+            service, INSTALLATION_ID, "read,read_all,activity:write", purpose="rideUpload",
+        )
+        self.assertTrue(service.connection_status(INSTALLATION_ID)["canUploadActivities"])
+        complete = self.forwarded_sign_in(
+            service, INSTALLATION_ID, athlete="77", token="access-of-another-rider",
+        )
+        wait_for_tokens = service._usable_connection
+
+        def sign_in_lands_first(*args, **kwargs):
+            service._usable_connection = wait_for_tokens
+            self.assertEqual(complete().result, "connected")
+            return wait_for_tokens(*args, **kwargs)
+
+        service._usable_connection = sign_in_lands_first
+        self.assert_upload_refused(service, INSTALLATION_ID, "strava_activity_scope_required")
+        self.assertEqual(self.store.connection(INSTALLATION_ID).bundle.athlete_id, "77")
+        self.assertFalse(service.connection_status(INSTALLATION_ID)["canUploadActivities"])
+
+    def test_a_kept_confirmation_ends_with_the_step_that_stores_the_next_sign_in(self):
+        # An installation keeps the confirmation of its own sign-in unused and
+        # gets another athlete to complete a second one. Even if the service
+        # stops right after the new tokens are stored, the kept confirmation
+        # must not turn uploads on for them.
+        for name, mark, make_service in (
+            ("own", "c", self.own_connections), ("shared", "d", self.open_production),
+        ):
+            with self.subTest(connection=name):
+                installation = "inst_v2_" + mark * 32
+                service = make_service()
+                self.client.exchange_result = replace(self.client.exchange_result, athlete_id="44")
+                kept = self.authorize(
+                    service, installation, "read,read_all,activity:write",
+                    purpose="rideUpload", confirm=False,
+                )
+                complete = self.forwarded_sign_in(
+                    service, installation, athlete="77", token="access-of-another-rider",
+                )
+                arm = self.store.replace_upload_confirmation
+
+                def stops_here(**_):
+                    raise RuntimeError("stopped after the tokens were stored")
+
+                self.store.replace_upload_confirmation = stops_here
+                try:
+                    complete()
+                finally:
+                    self.store.replace_upload_confirmation = arm
+                self.assert_confirmation_refused(
+                    service, installation, kept.session_id, kept.upload_confirmation,
+                )
+                self.assertFalse(service.connection_status(installation)["canUploadActivities"])
+                self.assert_upload_refused(
+                    service, installation, "strava_activity_scope_required",
+                )
+
     def assert_upload_refused(self, service, installation, code, *, development=False):
         with self.assertRaises(StravaIntegrationError) as caught:
             service.activity_upload_token(installation, development=development)

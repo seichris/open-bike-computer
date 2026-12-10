@@ -118,6 +118,9 @@ class StravaConnectionRecord:
     last_used_at: float
     token_revision: int
     state: str
+    # The upload consent of a connection owned by one installation. It is read
+    # with the tokens, so the two always describe the same sign-in.
+    allows_activity_upload: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,9 @@ class StravaConnectionAccess:
     connection_id: str | None
     allows_private: bool
     allows_activity_upload: bool
+    # The connection belongs to this installation alone. Its upload consent
+    # then lives on the connection itself, not on a link.
+    owned: bool = False
 
 
 @dataclass(frozen=True)
@@ -478,16 +484,28 @@ class StravaIntegrationStore:
         previous_link: tuple[str, str] | None = None,
         migrate_production_links: bool = False,
         end_upload_consents: bool = False,
+        signed_in: tuple[str, str] | None = None,
     ) -> None:
         """Store a sign-in's tokens.
 
         A sign-in never turns uploads on by itself: every link or connection it
         writes starts without the upload consent, which only
-        ``allow_activity_upload`` records.
+        ``allow_activity_upload`` records. ``signed_in`` is the channel and
+        installation that began the sign-in; a confirmation it still holds from
+        an earlier sign-in ends in the same step that stores the new tokens.
         """
         key_id, nonce, ciphertext = self._encrypt(installation_id, bundle)
         grants_activity_upload = STRAVA_ACTIVITY_UPLOAD_SCOPE in bundle.granted_scopes
         with self._transaction() as connection:
+            if signed_in is not None:
+                connection.execute(
+                    """
+                    UPDATE oauth_sessions
+                    SET upload_confirmation_hash = NULL, upload_confirmation_grant = NULL
+                    WHERE deployment_channel = ? AND installation_id = ?
+                    """,
+                    signed_in,
+                )
             updated = connection.execute(
                 """
                 INSERT INTO connections(
@@ -652,18 +670,6 @@ class StravaIntegrationStore:
                 if row is not None:
                     return str(row[0]), bool(row[1]), bool(row[2])
         return None
-
-    def direct_activity_upload(self, installation_id: str) -> bool:
-        """The upload consent of a connection owned by one installation."""
-        with self._transaction() as connection:
-            row = connection.execute(
-                """
-                SELECT allows_activity_upload FROM connections
-                WHERE installation_id = ? AND state = 'active'
-                """,
-                (installation_id,),
-            ).fetchone()
-        return row is not None and bool(row[0])
 
     def replace_upload_confirmation(
         self,
@@ -845,7 +851,8 @@ class StravaIntegrationStore:
             row = connection.execute(
                 f"""
                 SELECT installation_id, key_id, nonce, ciphertext,
-                       token_revision, connected_at, last_used_at, state
+                       token_revision, connected_at, last_used_at, state,
+                       allows_activity_upload
                 FROM connections
                 WHERE installation_id = ? AND {state_clause}
                 """,
@@ -866,6 +873,7 @@ class StravaIntegrationStore:
             connected_at=float(row[5]),
             last_used_at=float(row[6]),
             state=str(row[7]),
+            allows_activity_upload=bool(row[8]),
         )
         if self._key_ring is not None and row[1] != self._key_ring.current_key_id:
             self._reencrypt(record)
@@ -1580,6 +1588,7 @@ class StravaIntegrationService:
                 connected_at=self._clock(),
                 link=(session.deployment_channel, session.installation_id),
                 migrate_production_links=self._development_open,
+                signed_in=(session.deployment_channel, session.installation_id),
                 # A consent is only good while the grant keeps the scope. The
                 # controller before ride upload drops the scope without ending
                 # the consents, so a grant that regains it starts with none.
@@ -1595,6 +1604,7 @@ class StravaIntegrationService:
                 bundle,
                 connected_at=self._clock(),
                 previous_link=(session.deployment_channel, session.installation_id),
+                signed_in=(session.deployment_channel, session.installation_id),
             )
         if upload_consent and STRAVA_ACTIVITY_UPLOAD_SCOPE in scopes:
             return grant_id
@@ -1625,16 +1635,21 @@ class StravaIntegrationService:
             return StravaConnectionAccess(*link)
         if development:
             return StravaConnectionAccess(None, True, False)
-        # A connection owned by this installation alone.
-        return StravaConnectionAccess(
-            installation_id, True, self.store.direct_activity_upload(installation_id),
-        )
+        # A connection owned by this installation alone. Its upload consent
+        # is read with its tokens, in ``_may_upload``.
+        return StravaConnectionAccess(installation_id, True, False, owned=True)
 
     @staticmethod
-    def _may_upload(access: StravaConnectionAccess, scopes: tuple[str, ...]) -> bool:
-        """Whether this installation may be handed the grant's access token."""
+    def _may_upload(access: StravaConnectionAccess, record: StravaConnectionRecord) -> bool:
+        """Whether this installation may be handed the access token in ``record``."""
+        scopes = record.bundle.granted_scopes
+        # A connection owned by one installation is rewritten in place by its
+        # next sign-in, which may be another athlete's. Taking the consent from
+        # the row that holds the tokens means an earlier consent can never be
+        # paired with a later sign-in's tokens.
+        consented = record.allows_activity_upload if access.owned else access.allows_activity_upload
         return (
-            access.allows_activity_upload
+            consented
             and STRAVA_ACTIVITY_UPLOAD_SCOPE in scopes
             # The token carries every scope of the grant. An installation that
             # was not given private routes must not gain them through it.
@@ -1657,6 +1672,8 @@ class StravaIntegrationService:
             return False, False
         if record is None or STRAVA_ACTIVITY_UPLOAD_SCOPE not in record.bundle.granted_scopes:
             return False, False
+        if access.owned:
+            return True, record.allows_activity_upload
         return True, access.allows_activity_upload
 
     def connection_status(
@@ -1696,7 +1713,7 @@ class StravaIntegrationService:
             "canReadPrivateRoutes": "read_all" in scopes,
             "activityUploadAvailable": upload_available,
             "canUploadActivities": (
-                upload_available and self._may_upload(access, record.bundle.granted_scopes)
+                upload_available and self._may_upload(access, record)
             ),
             "connectedAt": _iso_timestamp(record.connected_at),
         }
@@ -1754,12 +1771,14 @@ class StravaIntegrationService:
         stored = self.store.connection(access.connection_id)
         if stored is None:
             raise StravaIntegrationError("strava_not_connected", status_code=401)
-        if not self._may_upload(access, stored.bundle.granted_scopes):
+        if not self._may_upload(access, stored):
             raise StravaIntegrationError("strava_activity_scope_required", status_code=403)
         record = self._usable_connection(
             access.connection_id, refresh_margin_seconds=STRAVA_UPLOAD_TOKEN_MINIMUM_SECONDS,
         )
-        if not self._may_upload(access, record.bundle.granted_scopes):
+        # Checked again on the tokens about to be returned: a sign-in may have
+        # replaced them while this call waited for a refresh.
+        if not self._may_upload(access, record):
             raise StravaIntegrationError("strava_activity_scope_required", status_code=403)
         self.store.touch_connection(record.installation_id, now=self._clock())
         return StravaActivityUploadToken(
