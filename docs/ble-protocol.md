@@ -67,7 +67,18 @@ the round 1.75-inch panel every line must also lie inside the circle, so a
 wide first line is wrapped narrower or drawn smaller; lower down the circle is
 wider, so a short centred instruction keeps a larger size. An instruction too
 long for the smallest size starts at the top and is cut after its last whole
-line. Map + Navigation shows the arrow and the distance only.
+line.
+
+Map + Navigation shows the arrow and the distance across the bottom of the
+map, with a line above them naming the street: the text after " onto " (as
+the Navigation screen splits it), or the whole instruction when it has none,
+without a full stop at the end. "Turn left onto Kurfuerstendamm" shows
+"Kurfuerstendamm" and "Continue on Unter den Linden" shows all of it. The line
+is drawn in Montserrat 32, or in 24 when it does not fit on one line, and a
+name too long even for that is cut and ends in "...". On the round 1.75-inch
+panel the line is as wide as the circle at its height. The line grows the
+overlay upward, so the arrow and the distance keep their place and the rider's
+marker in the middle of the map stays clear.
 
 If iOS has cached an older GATT table and does not discover `2A6F`, `2A72`,
 `2A73`, or the workout characteristic, the app falls back to framed binary
