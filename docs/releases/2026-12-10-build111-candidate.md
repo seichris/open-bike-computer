@@ -71,7 +71,7 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 | #989, #1025, #1026, #1033 | Maps | No board observation recorded; risk accepted December 10 | Not run; risk accepted |
 | #1031 | Navigation motion, Battery Saving | Physical replay and reconnect not run; risk accepted December 10 | Plain 1.75 only |
 | #1058 | Unowned name | Passed December 9 | Not run |
-| #1059 | Transfer Wi-Fi name | Update over the new name passed; update from older firmware runs after publication, risk accepted December 10 | Not run; risk accepted December 10 |
+| #1059 | Transfer Wi-Fi name | Update over the new name passed; after publication, signed build 110 updated to signed build 111 over the old name and a map transfer reached the board over the new name (see "Publication") | Not run; risk accepted December 10 |
 | #1060 | Deregistration receipt | Not run; risk accepted December 10 | Not run; risk accepted December 10 |
 | #1068, #1069 | Navigation instruction layout | Passed December 10, production image | Not run |
 | #1070, #1071 | Street name, Show Street Name | Covered by the #1072 checks below; boxes not ticked | Not run |
@@ -167,3 +167,58 @@ build identity names `3cf36e3a`, and the signature verifies. IPA SHA-256
 1.18 copies 1.17's store text in all seven languages, with new What's New
 text. App Store validation: 0 errors, 0 warnings. Submitted for review at
 14:00 UTC; it is released when approved.
+
+## Publication
+
+Published on December 10, 2026, after Bicino 1.18 (44) went on sale on the App
+Store at 15:17 UTC (release step 5).
+
+- Tag `v0.3.7` (annotated) on the merge commit `b8ed75ee` of #1073. `main` was
+  still `3cf36e3a` when #1073 merged, so the tag adds only this record and the
+  version change to #1074. Candidate run 48569496658 passed.
+- Firmware Release run 48574145161: the `firmware-release` environment was
+  approved at 16:56 UTC and the release was published at 16:57 UTC. The GitHub
+  release is immutable, with 24 assets, and the publication job's asset
+  checks passed.
+  - `WAVESHARE_AMOLED_175.bin`: 2,684,784 bytes, SHA-256 `548d7d2a…`.
+  - `WAVESHARE_AMOLED_206.bin`: 2,662,368 bytes, SHA-256 `02e75b53…`.
+- All four Pages channel manifests serve 0.3.7 build 111 at `b8ed75ee`. Each
+  is byte-identical to the release's signed manifest: both boards, on both the
+  legacy and the `dual4m` channels.
+- `/api/firmware/identities` on bicino.com lists the v0.3.7 OTA manifest and
+  image identity of both boards, each identical to its release asset.
+- Production `/healthz` still requires firmware build 107 (`5f76f445`) for the
+  map stream rollout, with promotion `msr-20261202-worker-86cbbdea`. This
+  release did not change it.
+
+### #1059 crossing check (release steps 4 and 6)
+
+Bench 1.75-inch board, with the phone app Bicino Dev built from `main`
+`3cf36e3a`, the same source as Bicino 1.18.
+
+1. Before approval, the board was put on `WAVESHARE_AMOLED_175_PRODUCTION`
+   built from tag `v0.3.6` (`6d0b4efe`, build 110) over USB. The pairing was
+   kept, and the app read build 110 at `6d0b4efe`.
+2. After publication, the app offered "0.3.7 (111)". Install Update downloaded
+   the release image, and the phone was asked to join `BikeComputer-Transfer`,
+   the name build 110 opens. Join was tapped. iOS reported "Unable to join the
+   network" while the board was still rebooting into firmware maintenance.
+   The app retried by itself: two probes found no network, the third found it
+   ready, and the pinned endpoint verified. The board then went through
+   `ota_begin` and `image_verified`, rebooted, and reported build 111 at
+   `b8ed75ee` about two minutes after the tap. The app showed no update
+   afterwards, and the Bicino Screens settings loaded from build 111.
+3. Map transfer over the new name: the phone was asked to join
+   `Bicino-Transfer`, joined it, verified the board's pinned TLS endpoint, and
+   started the map transfer. The board refused the map with "does not trust
+   this map's signing key". This is expected for this map: it came from the
+   development map server (`map-dev-2026-08` key), and production firmware
+   trusts only production-signed maps. Bicino Dev cannot download production
+   maps; the production server answers 401
+   `app_attest_wrong_environment`.
+
+Result: the update from build 110 across the rename passed. The rename's own
+risk (riders on build 110 left unable to reach the board) did not occur: the
+phone reached build 110 over the old name and build 111 over the new one. Still
+open: a production-signed map installed on the signed build 111, which needs
+the App Store app.
