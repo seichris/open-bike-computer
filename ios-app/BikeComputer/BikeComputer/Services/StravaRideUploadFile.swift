@@ -35,8 +35,30 @@ nonisolated struct StravaRideUploadRide: Equatable, Sendable {
     var activeKilocalories: Double?
     var pauses: [DateInterval] = []
     var locations: [Location] = []
+    /// False while this phone holds fewer route points than Health says the
+    /// route has, as while a Watch ride is still arriving.
+    var routeIsComplete = true
     var heartRates: [HeartRate] = []
     var distances: [Distance] = []
+
+    /// Pairs each pause with the next resume. A pause never resumed lasts to
+    /// the end of the ride.
+    static func pauses(from events: [(time: Date, isPause: Bool)], end: Date) -> [DateInterval] {
+        var intervals: [DateInterval] = []
+        var pausedSince: Date?
+        for event in events.sorted(by: { $0.time < $1.time }) {
+            if event.isPause {
+                if pausedSince == nil { pausedSince = event.time }
+            } else if let start = pausedSince {
+                if event.time > start { intervals.append(DateInterval(start: start, end: event.time)) }
+                pausedSince = nil
+            }
+        }
+        if let start = pausedSince, end > start {
+            intervals.append(DateInterval(start: start, end: end))
+        }
+        return intervals
+    }
 }
 
 nonisolated enum StravaRideFileFormat: String, Codable, Sendable {

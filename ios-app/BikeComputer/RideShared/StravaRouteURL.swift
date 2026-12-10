@@ -204,6 +204,17 @@ nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
             scope == "read,read_all,activity:write"
         }
     }
+
+    /// Whether the connection status alone shows that a sign-in started for
+    /// this purpose has done its job, without the app having seen it return.
+    /// A rider who asks to upload rides is usually connected already, so
+    /// being connected says nothing about that sign-in.
+    func isFinished(connected: Bool, canUploadActivities: Bool) -> Bool {
+        switch self {
+        case .routeImport: connected
+        case .rideUpload: connected && canUploadActivities
+        }
+    }
 }
 
 nonisolated enum StravaOAuthCallbackResultV1: String, Equatable, Sendable {

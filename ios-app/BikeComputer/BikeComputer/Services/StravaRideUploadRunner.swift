@@ -44,9 +44,10 @@ nonisolated struct StravaRideUploadEnvironment: Sendable {
     var send: @Sendable (URLRequest, Data?) async throws -> StravaRideUploadResponse
     /// The name Strava is given for a ride between two instants.
     var creator: @Sendable (Date, Date) -> StravaRideCreator
-    /// Stores the ledger. Called before a file leaves the phone and after
-    /// every change, so a stop at any point leaves a truthful record.
-    var save: @Sendable (StravaRideUploadLedger) -> Void
+    /// Stores the ledger and says whether that worked. Called before a file
+    /// leaves the phone and after every change, so a stop at any point leaves
+    /// a truthful record.
+    var save: @Sendable (StravaRideUploadLedger) -> Bool
     var format: StravaRideFileFormat = .tcx
 }
 
@@ -56,6 +57,11 @@ nonisolated enum StravaRideUploadBlocker: Equatable, Sendable {
     case permissionNeeded
     /// The phone was locked; Health opens again after the next unlock.
     case phoneLocked
+    /// The upload record could not be stored, so nothing was sent.
+    case storage
+    /// Strava, Bicino's server or the network is not answering usefully. The
+    /// other rides would fare no better, so they wait as well.
+    case waiting
 }
 
 nonisolated enum StravaRideUploadRunner {
@@ -64,9 +70,18 @@ nonisolated enum StravaRideUploadRunner {
     /// Wait this long when Strava limits requests and names no time.
     static let rateLimitRetrySeconds: TimeInterval = 16 * 60
     static let networkRetrySeconds: TimeInterval = 10 * 60
+    static let shortestWaitSeconds: TimeInterval = 60
+    static let longestWaitSeconds: TimeInterval = 24 * 60 * 60
 
-    /// Moves every ride that may be worked on without the rider one step on.
-    /// Returns what stopped it, if anything did.
+    /// A wait a server asked for, kept within limits. No answer of a server
+    /// may park a ride for good or send it again at once.
+    static func wait(_ asked: TimeInterval?, otherwise fallback: TimeInterval) -> TimeInterval {
+        guard let asked, asked.isFinite else { return fallback }
+        return min(max(asked, shortestWaitSeconds), longestWaitSeconds)
+    }
+
+    /// Moves every ride that may be worked on without the rider one step on,
+    /// and stops at the first thing that is in the way. Returns what that was.
     @discardableResult
     static func runAutomaticWork(
         on ledger: inout StravaRideUploadLedger,
@@ -89,9 +104,10 @@ nonisolated enum StravaRideUploadRunner {
         environment: StravaRideUploadEnvironment
     ) async -> StravaRideUploadBlocker? {
         guard let record = ledger[workoutID] else { return nil }
-        func apply(_ event: StravaRideUploadEvent) {
+        @discardableResult
+        func apply(_ event: StravaRideUploadEvent) -> Bool {
             ledger.apply(event, to: workoutID, now: environment.now())
-            environment.save(ledger)
+            return environment.save(ledger)
         }
         func postpone(_ seconds: TimeInterval, _ detail: String?) {
             apply(.postponed(until: environment.now().addingTimeInterval(seconds), detail: detail))
@@ -107,13 +123,14 @@ nonisolated enum StravaRideUploadRunner {
                 postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava again.")
                 return .permissionNeeded
             case .failure(.unavailable(let retry)):
-                postpone(retry ?? networkRetrySeconds, nil)
-                return nil
+                postpone(wait(retry, otherwise: networkRetrySeconds), nil)
+                return .waiting
             }
             let request = StravaRideUploadAPI.statusRequest(accessToken: token, uploadID: uploadID)
             guard let response = try? await environment.send(request, nil) else {
+                // Strava has the file either way; only the question failed.
                 postpone(networkRetrySeconds, nil)
-                return nil
+                return .waiting
             }
             switch StravaRideUploadAPI.outcome(
                 status: response.status, retryAfter: response.retryAfter, body: response.body
@@ -124,8 +141,12 @@ nonisolated enum StravaRideUploadRunner {
             case .unauthorized:
                 postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava again.")
                 return .permissionNeeded
-            case .rateLimited(let retry): postpone(retry ?? rateLimitRetrySeconds, nil)
-            case .unavailable: postpone(networkRetrySeconds, nil)
+            case .rateLimited(let retry):
+                postpone(wait(retry, otherwise: rateLimitRetrySeconds), nil)
+                return .waiting
+            case .unavailable:
+                postpone(networkRetrySeconds, nil)
+                return .waiting
             }
             return nil
 
@@ -142,7 +163,10 @@ nonisolated enum StravaRideUploadRunner {
                 postpone(networkRetrySeconds, "Apple Health could not be read.")
                 return nil
             }
-            if ride.locations.isEmpty, !ledger.shouldSendWithoutRoute(workoutID, now: environment.now()) {
+            // A route that is missing, or only partly on this phone yet, is
+            // waited for: what is sent now is what Strava keeps.
+            if ride.locations.isEmpty || !ride.routeIsComplete,
+               !ledger.shouldSendWithoutRoute(workoutID, now: environment.now()) {
                 apply(.routeMissing)
                 return nil
             }
@@ -161,8 +185,8 @@ nonisolated enum StravaRideUploadRunner {
                 postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava.")
                 return .permissionNeeded
             case .failure(.unavailable(let retry)):
-                postpone(retry ?? networkRetrySeconds, nil)
-                return nil
+                postpone(wait(retry, otherwise: networkRetrySeconds), nil)
+                return .waiting
             }
             let boundary = "bicino-" + UUID().uuidString
             let request = StravaRideUploadAPI.uploadRequest(
@@ -173,16 +197,25 @@ nonisolated enum StravaRideUploadRunner {
             )
             // On disk before the file leaves: if the app stops now, the ride
             // is found as "sending" and is not sent a second time unasked.
-            apply(.sendStarted(creator: creator))
+            // Without that mark on disk the file does not leave at all.
+            guard apply(.sendStarted(creator: creator)) else {
+                apply(.notSent(
+                    until: environment.now().addingTimeInterval(networkRetrySeconds),
+                    detail: "Bicino could not save its upload record."
+                ))
+                return .storage
+            }
             let response: StravaRideUploadResponse
             do {
                 response = try await environment.send(request, body)
             } catch StravaRideUploadTransportError.notSent {
-                postpone(networkRetrySeconds, nil)
-                return nil
+                apply(.notSent(
+                    until: environment.now().addingTimeInterval(networkRetrySeconds), detail: nil
+                ))
+                return .waiting
             } catch {
                 apply(.noAnswer)
-                return nil
+                return .waiting
             }
             switch StravaRideUploadAPI.outcome(
                 status: response.status, retryAfter: response.retryAfter, body: response.body
@@ -193,15 +226,19 @@ nonisolated enum StravaRideUploadRunner {
             case .unauthorized:
                 postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava.")
                 return .permissionNeeded
-            case .rateLimited(let retry): postpone(retry ?? rateLimitRetrySeconds, nil)
+            case .rateLimited(let retry):
+                postpone(wait(retry, otherwise: rateLimitRetrySeconds), nil)
+                return .waiting
             case .unavailable:
-                // Strava itself said it failed (500, 503): nothing was taken.
-                // A gateway error leaves that open, like no answer at all.
-                if response.status == 500 || response.status == 503 {
+                // 503 says the service did not handle the request, so nothing
+                // was taken. Any other failure, Strava's own 500 included,
+                // leaves that open, like no answer at all.
+                if response.status == 503 {
                     postpone(serviceRetrySeconds, nil)
                 } else {
                     apply(.noAnswer)
                 }
+                return .waiting
             }
             return nil
 

@@ -133,7 +133,7 @@ nonisolated enum StravaRideUploadAPI {
             // Strava answers 403 when the token lacks activity:write.
             return .unauthorized
         case 429:
-            return .rateLimited(retryAfterSeconds: retryAfter.flatMap(TimeInterval.init))
+            return .rateLimited(retryAfterSeconds: seconds(inRetryAfter: retryAfter))
         case 400, 404, 409, 413, 415, 422:
             let text = (document?["error"] as? String) ?? (document?["message"] as? String) ?? ""
             if let duplicate = duplicateActivity(in: text) { return .finished(activityID: duplicate.id) }
@@ -141,6 +141,15 @@ nonisolated enum StravaRideUploadAPI {
         default:
             return .unavailable
         }
+    }
+
+    /// A `Retry-After` given as whole seconds. Anything else, a date or a
+    /// number in another notation included, counts as not given.
+    static func seconds(inRetryAfter header: String?) -> TimeInterval? {
+        guard let header, (1...6).contains(header.count),
+              header.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let seconds = Int(header) else { return nil }
+        return TimeInterval(seconds)
     }
 
     /// Strava reports a ride it already has as an error such as

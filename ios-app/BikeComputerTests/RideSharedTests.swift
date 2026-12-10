@@ -427,6 +427,14 @@ enum RideSharedTests {
                 },
             "a sign-in address asking for anything else is refused"
         )
+        expect(
+            StravaOAuthPurposeV1.routeImport.isFinished(connected: true, canUploadActivities: false) &&
+                !StravaOAuthPurposeV1.routeImport.isFinished(connected: false, canUploadActivities: true) &&
+                !StravaOAuthPurposeV1.rideUpload.isFinished(connected: true, canUploadActivities: false) &&
+                !StravaOAuthPurposeV1.rideUpload.isFinished(connected: false, canUploadActivities: true) &&
+                StravaOAuthPurposeV1.rideUpload.isFinished(connected: true, canUploadActivities: true),
+            "being connected does not finish a sign-in that was started to allow ride upload"
+        )
 
         let fetchedAt = Date(timeIntervalSince1970: 1_700_000_000)
         let deleteAfter = fetchedAt.addingTimeInterval(

@@ -145,6 +145,8 @@ final class StravaIntegrationCoordinator: ObservableObject {
     private var pendingOperation: PendingOperation?
     private var oauthSessionID: String?
     private var authorizationGeneration: UInt = 0
+    /// What the sign-in in progress was started for.
+    private var authorizationPurpose = StravaOAuthPurposeV1.routeImport
     private var didAuthorizePendingOperation = false
 
     init(
@@ -242,7 +244,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
                 }
                 self.applyAuthoritativeState(state)
                 if shouldResumeAuthorization,
-                   self.connectionStatus.connected {
+                   self.authorizationPurpose.isFinished(
+                       connected: self.connectionStatus.connected,
+                       canUploadActivities: self.connectionStatus.canUploadActivities
+                   ) {
                     self.cancelAuthorizationOnly()
                     self.didAuthorizePendingOperation =
                         self.pendingOperation != nil
@@ -440,6 +445,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         activity = .authorizing
         errorMessage = nil
         let authorizationGeneration = beginAuthorizationSession()
+        authorizationPurpose = purpose
         let generation = nextTaskGeneration()
         task = Task { @MainActor [weak self] in
             guard let self else { return }

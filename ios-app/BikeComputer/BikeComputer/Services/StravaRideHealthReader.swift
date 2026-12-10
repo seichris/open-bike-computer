@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import HealthKit
+import os
 
 /// Reads Bicino's finished rides from Apple Health for Strava upload. Health
 /// stays the only copy of a ride: nothing read here is stored by the app.
@@ -13,6 +14,7 @@ nonisolated struct StravaRideHealthReader: Sendable {
     static let heartRateType = HKQuantityType(.heartRate)
     static let distanceType = HKQuantityType(.distanceCycling)
     static let energyType = HKQuantityType(.activeEnergyBurned)
+    private static let log = Logger(subsystem: "LetItRide.BikeComputer", category: "StravaRideUpload")
 
     /// Everything upload reads. Workout routes are the one type the app did
     /// not read before; ask for them from the foreground, never at ride start.
@@ -41,7 +43,8 @@ nonisolated struct StravaRideHealthReader: Sendable {
     }
 
     /// One ride with everything a file needs. `locations` is empty while
-    /// Health has not received the route yet.
+    /// Health has not received the route yet, and `routeIsComplete` is false
+    /// while only part of it is here.
     func ride(_ workoutID: UUID) async throws -> StravaRideUploadRide {
         guard let workout = try await workouts(
             matching: HKQuery.predicateForObject(with: workoutID)
@@ -56,7 +59,7 @@ nonisolated struct StravaRideHealthReader: Sendable {
         )
         ride.pauses = Self.pauses(in: workout)
         do {
-            ride.locations = try await locations(of: workout)
+            (ride.locations, ride.routeIsComplete) = try await route(of: workout)
             ride.heartRates = try await heartRates(during: workout)
             ride.distances = try await distances(of: workout)
         } catch {
@@ -87,14 +90,22 @@ nonisolated struct StravaRideHealthReader: Sendable {
         }
     }
 
-    private func locations(of workout: HKWorkout) async throws -> [StravaRideUploadRide.Location] {
+    /// The route's points, and whether every point Health says the route has
+    /// was delivered. A Watch ride's route can reach the phone after the
+    /// workout itself, and in parts.
+    private func route(
+        of workout: HKWorkout
+    ) async throws -> (locations: [StravaRideUploadRide.Location], complete: Bool) {
         let routes = try await HKSampleQueryDescriptor(
             predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))],
             sortDescriptors: [SortDescriptor(\.startDate, order: .forward)]
         ).result(for: healthStore)
         var locations: [StravaRideUploadRide.Location] = []
+        var complete = true
         for route in routes {
+            var delivered = 0
             for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: healthStore) {
+                delivered += 1
                 guard CLLocationCoordinate2DIsValid(location.coordinate),
                       location.horizontalAccuracy >= 0 else { continue }
                 locations.append(.init(
@@ -104,8 +115,14 @@ nonisolated struct StravaRideHealthReader: Sendable {
                     altitudeMeters: location.verticalAccuracy > 0 ? location.altitude : nil
                 ))
             }
+            if delivered < route.count {
+                complete = false
+                Self.log.notice(
+                    "route has \(delivered, privacy: .public) of \(route.count, privacy: .public) points so far"
+                )
+            }
         }
-        return locations.sorted { $0.time < $1.time }
+        return (locations.sorted { $0.time < $1.time }, complete)
     }
 
     /// Every heart-rate value in the ride's time span, with series expanded so
@@ -150,7 +167,7 @@ nonisolated struct StravaRideHealthReader: Sendable {
 
     /// Pauses from the workout's own pause and resume events.
     static func pauses(in workout: HKWorkout) -> [DateInterval] {
-        pauses(
+        StravaRideUploadRide.pauses(
             from: (workout.workoutEvents ?? []).compactMap { event in
                 switch event.type {
                 case .pause, .motionPaused: (event.dateInterval.start, true)
@@ -160,25 +177,6 @@ nonisolated struct StravaRideHealthReader: Sendable {
             },
             end: workout.endDate
         )
-    }
-
-    /// Pairs each pause with the next resume. A pause never resumed lasts to
-    /// the end of the ride.
-    static func pauses(from events: [(time: Date, isPause: Bool)], end: Date) -> [DateInterval] {
-        var intervals: [DateInterval] = []
-        var pausedSince: Date?
-        for event in events.sorted(by: { $0.time < $1.time }) {
-            if event.isPause {
-                if pausedSince == nil { pausedSince = event.time }
-            } else if let start = pausedSince {
-                if event.time > start { intervals.append(DateInterval(start: start, end: event.time)) }
-                pausedSince = nil
-            }
-        }
-        if let start = pausedSince, end > start {
-            intervals.append(DateInterval(start: start, end: end))
-        }
-        return intervals
     }
 
     private static func total(_ type: HKQuantityType, _ unit: HKUnit, of workout: HKWorkout) -> Double? {

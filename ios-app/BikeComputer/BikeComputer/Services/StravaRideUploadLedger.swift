@@ -35,9 +35,12 @@ nonisolated struct StravaRideUploadRecord: Codable, Equatable, Identifiable, Sen
     var activityID: Int64?
     /// A short reason shown with failed, skipped and checkStrava rides.
     var detail: String?
+    /// Files sent for this ride that Strava answered without taking them.
     var attempts: Int = 0
     var updatedAt: Date
     var notBefore: Date?
+    /// When Strava took the file; its processing is waited for from then.
+    var acceptedAt: Date?
 
     var id: UUID { workoutID }
 }
@@ -68,8 +71,11 @@ nonisolated enum StravaRideUploadEvent: Equatable, Sendable {
     case finished(activityID: Int64?)
     case noAnswer
     case refused(String)
-    /// Nothing reached Strava; try again later.
+    /// Not now: Strava or Bicino's server asked to wait, or answered that it
+    /// took nothing. Try again later.
     case postponed(until: Date?, detail: String?)
+    /// The file never left the phone. Try again later; no attempt is counted.
+    case notSent(until: Date?, detail: String?)
 }
 
 /// Every ride Bicino knows about for Strava, and the rules for moving one on.
@@ -80,16 +86,26 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// Finished rides are forgotten after this long; Health still has them.
     static let retentionSeconds: TimeInterval = 90 * 24 * 60 * 60
     static let maximumRecords = 200
+    /// Strava normally finishes a file within a minute. After this long it
+    /// is no longer asked, and the rider is told to look.
+    static let processingPatienceSeconds: TimeInterval = 6 * 60 * 60
+    /// Files Strava answered without taking them, before the ride is given up.
+    static let maximumAttempts = 5
 
     var schemaVersion = currentSchemaVersion
     var records: [StravaRideUploadRecord] = []
+    /// Rides that ended at or before this instant were known once and have
+    /// been forgotten. Health still lists them, so without this line they
+    /// would be taken for new rides and sent a second time.
+    var forgottenThrough: Date?
 
     subscript(workoutID: UUID) -> StravaRideUploadRecord? {
         records.first { $0.workoutID == workoutID }
     }
 
     /// Adds rides Health lists that are not known yet. A ride that ended
-    /// before upload was turned on is ignored, so nothing is sent backwards.
+    /// before upload was turned on is ignored, so nothing is sent backwards,
+    /// and so is one from the time whose records have been forgotten.
     /// Returns true when anything changed.
     @discardableResult
     mutating func note(
@@ -102,6 +118,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         for candidate in candidates.sorted(by: { $0.endDate < $1.endDate }) {
             guard candidate.endDate >= enabledSince, candidate.endDate <= now,
                   candidate.endDate >= candidate.startDate,
+                  forgottenThrough.map({ candidate.endDate > $0 }) ?? true,
                   self[candidate.workoutID] == nil else { continue }
             var record = StravaRideUploadRecord(
                 workoutID: candidate.workoutID,
@@ -153,6 +170,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
             records[index].state = .pending
             records[index].detail = nil
             records[index].notBefore = nil
+            records[index].attempts = 0
             records[index].updatedAt = now
             return true
         }
@@ -173,11 +191,27 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
             record.attempts += 1
             record.detail = nil
             record.notBefore = nil
-        case (.accepted(let uploadID), .sending), (.accepted(let uploadID), .accepted):
-            // Strava usually needs a few seconds; after that, ask once a minute.
-            record.notBefore = now.addingTimeInterval(record.state == .sending ? 5 : 60)
+        case (.accepted(let uploadID), .sending):
+            // Strava usually needs a few seconds.
             record.state = .accepted
             record.uploadID = uploadID
+            record.acceptedAt = now
+            record.notBefore = now.addingTimeInterval(5)
+        case (.accepted(let uploadID), .accepted):
+            record.uploadID = uploadID
+            let acceptedAt = record.acceptedAt ?? now
+            record.acceptedAt = acceptedAt
+            let waited = now.timeIntervalSince(acceptedAt)
+            if waited >= Self.processingPatienceSeconds {
+                // Strava still has no activity for a file it took hours ago.
+                // Asking on would go on forever, so the rider is told.
+                record.state = .checkStrava
+                record.detail = "Strava has not finished this ride. Check Strava before sending again."
+                record.notBefore = nil
+            } else {
+                // Once a minute at first, then every quarter of an hour.
+                record.notBefore = now.addingTimeInterval(waited < 10 * 60 ? 60 : 15 * 60)
+            }
         case (.finished(let activityID), .sending), (.finished(let activityID), .accepted):
             record.state = .done
             record.activityID = activityID
@@ -197,9 +231,21 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
             record.notBefore = until
             record.detail = detail
         case (.postponed(let until, let detail), .sending):
-            // Nothing left the phone, or Strava answered that it took
-            // nothing, so the ride may be sent again.
+            // Strava answered that it took nothing, so the ride may be sent
+            // again, but not without end: every try is a whole file against
+            // a limit that all riders share.
+            if record.attempts >= Self.maximumAttempts {
+                record.state = .failed
+                record.detail = "Strava did not take this ride after \(record.attempts) tries."
+                record.notBefore = nil
+            } else {
+                record.state = .pending
+                record.notBefore = until
+                record.detail = detail
+            }
+        case (.notSent(let until, let detail), .sending):
             record.state = .pending
+            record.attempts = max(0, record.attempts - 1)
             record.notBefore = until
             record.detail = detail
         default:
@@ -229,16 +275,24 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
 
     private mutating func prune(now: Date) {
         let cutoff = now.addingTimeInterval(-Self.retentionSeconds)
-        records.removeAll { record in
+        var dropped = Set(records.filter { record in
             [.done, .skipped, .failed].contains(record.state) && record.endDate < cutoff
-        }
-        if records.count > Self.maximumRecords {
+        }.map(\.workoutID))
+        let remaining = records.count - dropped.count
+        if remaining > Self.maximumRecords {
             // Oldest settled rides go first; open ones are kept.
-            let settled = records.filter { [.done, .skipped].contains($0.state) }
-                .sorted { $0.endDate < $1.endDate }
-            let surplus = Set(settled.prefix(records.count - Self.maximumRecords).map(\.workoutID))
-            records.removeAll { surplus.contains($0.workoutID) }
+            let settled = records.filter {
+                !dropped.contains($0.workoutID) && [.done, .skipped].contains($0.state)
+            }.sorted { $0.endDate < $1.endDate }
+            dropped.formUnion(settled.prefix(remaining - Self.maximumRecords).map(\.workoutID))
         }
+        guard !dropped.isEmpty else { return }
+        // Health keeps listing a forgotten ride. Remember up to when rides
+        // were forgotten, so none of them is taken for a new one.
+        if let newest = records.filter({ dropped.contains($0.workoutID) }).map(\.endDate).max() {
+            forgottenThrough = max(forgottenThrough ?? newest, newest)
+        }
+        records.removeAll { dropped.contains($0.workoutID) }
     }
 }
 
