@@ -13,12 +13,14 @@
 // The distance and the arrow keep their place and size, so the instruction has
 // a fixed height above the distance. It is drawn in the largest font whose
 // wrapped text ends there: "Turn right / onto / Rua Antonio / Maria Cardoso."
-// is four lines in the largest font and ran into the distance.
+// is four lines in the largest font and ran into the distance. The text is
+// centred in that height, so a short one sits just above the distance rather
+// than at the top of the screen.
 //
 // On the round panel a line near the top is also narrower than the label, so
 // each font is tried at the label's width first and then at the width the
-// panel shows whole at the first line. A way of drawing it that splits a word
-// is used only when no other fits.
+// panel shows whole at the text's first line. A way of drawing it that splits
+// a word is used only when no other fits.
 namespace navigation_instruction_layout {
 
 constexpr int32_t kInstructionTop = 72;
@@ -36,6 +38,13 @@ constexpr int32_t availableHeight(int32_t screenHeight,
                                   int32_t distanceHeight) {
   return distanceTop(screenHeight, distanceHeight) - kGapAboveDistance -
          kInstructionTop;
+}
+
+// Top of a text `height` tall centred in the `available` height below
+// kInstructionTop. A text taller than that starts at kInstructionTop.
+constexpr int32_t centredTop(int32_t available, int32_t height) {
+  return height < available ? kInstructionTop + (available - height) / 2
+                            : kInstructionTop;
 }
 
 // Width of a round panel of `diameter` at pixel row `y`, 0 outside it.
