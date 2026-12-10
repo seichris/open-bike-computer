@@ -188,6 +188,43 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         }
     }
 
+    /// The rider asked for a ride from the list to be sent. Unlike `note`,
+    /// this also takes a ride from before upload was turned on, or one
+    /// shorter than the minimums: the rider chose it.
+    @discardableResult
+    mutating func requestByRider(_ candidate: StravaRideUploadCandidate, now: Date) -> Bool {
+        if self[candidate.workoutID] != nil {
+            return requestByRider(candidate.workoutID, now: now)
+        }
+        guard candidate.endDate <= now, candidate.endDate >= candidate.startDate else { return false }
+        records.append(StravaRideUploadRecord(
+            workoutID: candidate.workoutID,
+            startDate: candidate.startDate,
+            endDate: candidate.endDate,
+            distanceMeters: candidate.distanceMeters,
+            state: .pending,
+            updatedAt: now
+        ))
+        prune(now: now)
+        return true
+    }
+
+    /// The rider turned automatic upload off: rides still waiting are set
+    /// aside. Each can still be sent from the list. A file Strava already
+    /// has is left alone. Returns true when anything changed.
+    @discardableResult
+    mutating func setAsideWaitingRides(now: Date) -> Bool {
+        var changed = false
+        for index in records.indices where [.pending, .waitingForRoute].contains(records[index].state) {
+            records[index].state = .skipped
+            records[index].detail = "Upload was turned off."
+            records[index].notBefore = nil
+            records[index].updatedAt = now
+            changed = true
+        }
+        return changed
+    }
+
     /// Records the outcome of one step. Events that do not fit the ride's
     /// state are ignored, so a late answer cannot undo a newer one.
     mutating func apply(_ event: StravaRideUploadEvent, to workoutID: UUID, now: Date) {

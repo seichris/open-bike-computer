@@ -9,6 +9,7 @@ must stay identical to Info.plist, which remains the source.
 
 import json
 import plistlib
+import re
 import unittest
 from pathlib import Path
 
@@ -76,6 +77,36 @@ class LocalizableCatalogTests(unittest.TestCase):
                     for language in translated:
                         value = entry["localizations"][language]["stringUnit"]["value"]
                         self.assertTrue(value.strip())
+
+
+class StravaRideUploadReasonTests(unittest.TestCase):
+    """The upload record stores its reasons as English sentences, and the
+    Strava screen looks each one up in the catalog when it shows it. Xcode
+    cannot see that use, so a new or reworded reason would stay English."""
+
+    SOURCES = (
+        "BikeComputer/Services/StravaRideUploadLedger.swift",
+        "BikeComputer/Services/StravaRideUploadRunner.swift",
+    )
+
+    def test_every_reason_the_record_can_carry_is_translated(self):
+        catalog = json.loads(
+            (APP_ROOT / "BikeComputer" / "Localizable.xcstrings").read_text(encoding="utf-8")
+        )["strings"]
+        reasons = set()
+        for source in self.SOURCES:
+            for line in (APP_ROOT / source).read_text(encoding="utf-8").splitlines():
+                if line.lstrip().startswith("//"):
+                    continue
+                # A sentence: starts with a capital letter, ends with a full stop.
+                reasons.update(re.findall(r'"([A-Z][^"\\]*\.)"', line))
+        self.assertGreaterEqual(len(reasons), 10)
+        for reason in sorted(reasons):
+            with self.subTest(reason=reason):
+                entry = catalog.get(reason)
+                self.assertIsNotNone(entry, "not in the catalog")
+                self.assertEqual(entry.get("extractionState"), "manual")
+                self.assertEqual(set(entry["localizations"]), LANGUAGES - {"en"})
 
 
 if __name__ == "__main__":

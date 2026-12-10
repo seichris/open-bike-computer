@@ -77,3 +77,73 @@ nonisolated struct StravaRideUploadStore: Sendable {
         return decoder
     }
 }
+
+/// What ride upload keeps on the phone, shared by the screen and the upload
+/// steps. Every change is written to disk before it is reported.
+nonisolated final class StravaRideUploadStateBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: StravaRideUploadStoredState
+    private var epoch = 0
+    private let store: StravaRideUploadStore
+
+    init(store: StravaRideUploadStore) throws {
+        self.store = store
+        state = try store.load()
+    }
+
+    var current: StravaRideUploadStoredState {
+        lock.lock()
+        defer { lock.unlock() }
+        return state
+    }
+
+    /// Changes the state and stores it. Returns false when it could not be
+    /// stored; the change is then dropped, so memory never runs ahead of disk.
+    @discardableResult
+    func update(_ change: (inout StravaRideUploadStoredState) -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return storeWhileLocked(change)
+    }
+
+    /// Counts how often everything was erased. An upload pass remembers the
+    /// number it started with.
+    var currentEpoch: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return epoch
+    }
+
+    /// Stores the record of an upload pass, unless everything was erased
+    /// since the pass began: a pass must not bring erased rides back.
+    /// Returns whether the record is on disk now. A pass that gets false
+    /// sends nothing more.
+    @discardableResult
+    func storeLedger(_ ledger: StravaRideUploadLedger, fromEpoch: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard epoch == fromEpoch else { return false }
+        return storeWhileLocked { $0.ledger = ledger }
+    }
+
+    private func storeWhileLocked(_ change: (inout StravaRideUploadStoredState) -> Void) -> Bool {
+        var next = state
+        change(&next)
+        guard next != state else { return true }
+        do {
+            try store.save(next)
+            state = next
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func erase() {
+        lock.lock()
+        defer { lock.unlock() }
+        try? store.erase()
+        state = StravaRideUploadStoredState()
+        epoch += 1
+    }
+}

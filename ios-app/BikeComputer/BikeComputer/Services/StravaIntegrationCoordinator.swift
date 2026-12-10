@@ -130,6 +130,9 @@ final class StravaIntegrationCoordinator: ObservableObject {
         }
     }
 
+    /// Called once Strava has been disconnected and its data deleted.
+    var onDisconnected: (() -> Void)?
+
     private let client: StravaIntegrationClient
     private let routeLibrary: PhoneRouteLibrary
     private let authorizer: any StravaOAuthAuthorizing
@@ -352,6 +355,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
                     return
                 }
                 self.connectionStatus = .unavailable
+                self.onDisconnected?()
                 let capability = try? await self.client.capability()
                 guard self.isCurrentTask(generation), !Task.isCancelled else {
                     return

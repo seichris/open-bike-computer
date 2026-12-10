@@ -62,6 +62,7 @@ private func copernicusTopographyNotice(
 struct SettingsView: View {
     @AppStorage(SettingsCollectionLayout.preferenceKey) private var collectionLayout: SettingsCollectionLayout = .grid
     @EnvironmentObject private var social: SocialCoordinator
+    @EnvironmentObject private var stravaRideUpload: StravaRideUploadCoordinator
     @EnvironmentObject var bleManager: BLEManager
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -278,6 +279,19 @@ struct SettingsView: View {
                         )
                     } label: {
                         Label("Software Customization", systemImage: "slider.horizontal.3")
+                    }
+
+                    // Shown once the server offers ride upload to this app.
+                    if stravaIntegrationCoordinator.connectionStatus
+                        .activityUploadAvailable {
+                        NavigationLink {
+                            StravaRideUploadSettingsView(
+                                uploads: stravaRideUpload,
+                                strava: stravaIntegrationCoordinator
+                            )
+                        } label: {
+                            Label("Strava", systemImage: "arrow.up.circle")
+                        }
                     }
 
                     NavigationLink {

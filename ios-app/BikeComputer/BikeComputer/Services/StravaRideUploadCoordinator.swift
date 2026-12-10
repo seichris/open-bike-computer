@@ -1,0 +1,374 @@
+import Combine
+import Foundation
+import HealthKit
+
+/// Runs ride upload for the app: the rider's switch, the list of rides, and
+/// one upload pass at a time.
+@MainActor
+final class StravaRideUploadCoordinator: ObservableObject {
+    /// What the rider has to know or do before rides can go out.
+    enum Notice: Equatable {
+        /// Strava must be connected again with the upload permission.
+        case allowUploads
+        /// Health opens again once the phone has been unlocked.
+        case phoneLocked
+        case healthUnavailable
+        /// The phone could not store the upload record.
+        case storage
+    }
+
+    /// One line of the list: a recent Bicino ride and how far its upload got.
+    struct Ride: Identifiable, Equatable {
+        var candidate: StravaRideUploadCandidate
+        var record: StravaRideUploadRecord?
+        var id: UUID { candidate.workoutID }
+    }
+
+    static let listedDays: TimeInterval = 30 * 24 * 60 * 60
+    static let listedRides = 12
+
+    @Published private(set) var settings = StravaRideUploadSettings()
+    @Published private(set) var rides: [Ride] = []
+    @Published private(set) var isWorking = false
+    @Published private(set) var isTurningOn = false
+    @Published private(set) var notice: Notice?
+
+    private let strava: StravaIntegrationCoordinator
+    private let client: StravaIntegrationClient
+    private let reader: StravaRideHealthReader
+    private let makeStore: () throws -> StravaRideUploadStore
+    private let isRecordingRide: () -> Bool
+    private let now: @Sendable () -> Date
+    private let send: @Sendable (URLRequest, Data?) async throws -> StravaRideUploadResponse
+    private var box: StravaRideUploadStateBox?
+    private var work: Task<Void, Never>?
+    private var workAgain = false
+    private var followUp: Task<Void, Never>?
+    private var turnOnAfterSignIn = false
+    private var cancellables = Set<AnyCancellable>()
+
+    init(
+        strava: StravaIntegrationCoordinator,
+        client: StravaIntegrationClient,
+        reader: StravaRideHealthReader,
+        isRecordingRide: @escaping () -> Bool,
+        makeStore: @escaping () throws -> StravaRideUploadStore = { try .standard() },
+        send: @escaping @Sendable (URLRequest, Data?) async throws -> StravaRideUploadResponse =
+            StravaRideUploadTransport.send(using: StravaRideUploadTransport.makeSession()),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.strava = strava
+        self.client = client
+        self.reader = reader
+        self.isRecordingRide = isRecordingRide
+        self.makeStore = makeStore
+        self.send = send
+        self.now = now
+        strava.$connectionStatus
+            .map { $0.connected && $0.canUploadActivities }
+            .removeDuplicates()
+            .sink { [weak self] canUpload in self?.uploadPermissionChanged(canUpload) }
+            .store(in: &cancellables)
+    }
+
+    /// Loads the stored record and sends what is due. Call at launch, when
+    /// the app comes to the front, and when Health reports a finished ride.
+    func activate() {
+        guard openStore() else { return }
+        runPass()
+    }
+
+    /// The rider's switch. Turning it on asks Strava and Health first.
+    func setAutomatic(_ on: Bool) {
+        guard openStore() else { return }
+        guard on else {
+            turnOnAfterSignIn = false
+            change {
+                $0.settings.automatic = false
+                $0.settings.enabledSince = nil
+            }
+            // The pass in flight sends nothing more once it sees this.
+            stopsSending = true
+            changeLedger { ledger, moment in ledger.setAsideWaitingRides(now: moment) }
+            return
+        }
+        guard strava.canUploadRides else {
+            turnOnAfterSignIn = true
+            strava.connectForRideUpload()
+            return
+        }
+        turnOn()
+    }
+
+    func setMinimums(distanceMeters: Double, durationSeconds: TimeInterval) {
+        guard openStore() else { return }
+        change {
+            $0.settings.minimumDistanceMeters = max(0, distanceMeters)
+            $0.settings.minimumDurationSeconds = max(0, durationSeconds)
+        }
+    }
+
+    /// The rider asked for one ride to be sent, or sent again.
+    func upload(_ ride: Ride) {
+        guard openStore() else { return }
+        guard strava.canUploadRides else {
+            notice = .allowUploads
+            return
+        }
+        let candidate = ride.candidate
+        changeLedger { ledger, moment in ledger.requestByRider(candidate, now: moment) }
+    }
+
+    /// Reads the list of recent rides again, for the screen.
+    func refreshRides() {
+        guard openStore() else { return }
+        listsRides = true
+        Task { await self.loadRides() }
+    }
+
+    /// The rider disconnected Strava: forget every upload record. Activities
+    /// already on Strava stay there.
+    func forgetEverything() {
+        work?.cancel()
+        stopsSending = true
+        followUp?.cancel()
+        turnOnAfterSignIn = false
+        if box == nil { _ = openStore(quietly: true) }
+        box?.erase()
+        ledgerChanges = []
+        workAgain = false
+        notice = nil
+        publish()
+    }
+
+    /// A Bicino is connected and has proved it is the rider's own. Call when
+    /// that becomes true and about once a minute while it stays true.
+    func noteBicinoConnected(firmwareTarget: String) {
+        guard openStore(quietly: true), let box else { return }
+        let moment = now()
+        box.update { $0.connections.noteConnected(firmwareTarget: firmwareTarget, at: moment) }
+    }
+
+    // MARK: - Steps
+
+    private func openStore(quietly: Bool = false) -> Bool {
+        if box != nil { return true }
+        do {
+            let opened = try StravaRideUploadStateBox(store: try makeStore())
+            // A ride left as "sending" by an earlier run of the app never got
+            // its answer.
+            let moment = now()
+            opened.update { _ = $0.ledger.recoverInterruptedSends(now: moment) }
+            box = opened
+            publish()
+            return true
+        } catch {
+            if !quietly { notice = .storage }
+            return false
+        }
+    }
+
+    private func change(_ body: (inout StravaRideUploadStoredState) -> Void) {
+        guard let box else { return }
+        if !box.update(body) { notice = .storage }
+        publish()
+    }
+
+    private func publish() {
+        let state = box?.current ?? StravaRideUploadStoredState()
+        settings = state.settings
+        rides = rides.map { Ride(candidate: $0.candidate, record: state.ledger[$0.id]) }
+    }
+
+    private func uploadPermissionChanged(_ canUpload: Bool) {
+        if canUpload {
+            if notice == .allowUploads { notice = nil }
+            if turnOnAfterSignIn {
+                turnOnAfterSignIn = false
+                turnOn()
+            } else {
+                runPass()
+            }
+        } else if settings.automatic, strava.connectionStatus.enabled {
+            // The connection is known and upload is not allowed on it.
+            notice = .allowUploads
+        }
+    }
+
+    private func turnOn() {
+        guard !isTurningOn else { return }
+        isTurningOn = true
+        Task {
+            defer { self.isTurningOn = false }
+            do {
+                try await self.reader.requestReadAccess()
+            } catch {
+                self.notice = .healthUnavailable
+                return
+            }
+            let moment = self.now()
+            self.change {
+                $0.settings.automatic = true
+                // Only rides that end from now on are sent unasked.
+                $0.settings.enabledSince = moment
+            }
+            self.notice = nil
+            await self.loadRides()
+        }
+    }
+
+    private func loadRides() async {
+        let earliest = now().addingTimeInterval(-Self.listedDays)
+        do {
+            let found = try await reader.candidates(endingFrom: earliest)
+                .sorted { $0.endDate > $1.endDate }
+                .prefix(Self.listedRides)
+            let ledger = box?.current.ledger ?? StravaRideUploadLedger()
+            rides = found.map { Ride(candidate: $0, record: ledger[$0.workoutID]) }
+            if notice == .phoneLocked || notice == .healthUnavailable { notice = nil }
+        } catch StravaRideUploadSourceError.phoneLocked {
+            notice = .phoneLocked
+        } catch {
+            notice = .healthUnavailable
+        }
+    }
+
+    /// A change to the upload record. Only a pass touches the record, so a
+    /// change made while one runs waits for the next and cannot be lost.
+    private typealias LedgerChange = @Sendable (inout StravaRideUploadLedger, Date) -> Void
+
+    private func changeLedger(_ change: @escaping LedgerChange) {
+        ledgerChanges.append(change)
+        runPass()
+    }
+
+    /// One pass at a time. Whatever arrives during a pass starts another
+    /// when it ends, so nothing is skipped and nothing overlaps.
+    private func runPass() {
+        guard let box else { return }
+        if work != nil {
+            workAgain = true
+            return
+        }
+        let stored = box.current
+        let changes = ledgerChanges
+        // Unasked sending needs the switch, a finished ride and, where the
+        // connection is known, its permission. With the connection not read
+        // yet, as after a launch in the background, the server decides when
+        // the pass asks it for a token.
+        let mayUpload = strava.canUploadRides || !strava.connectionStatus.enabled
+        let sendsUnasked = !isRecordingRide() && mayUpload &&
+            (stored.settings.automatic || !stored.ledger.automaticWork(now: now()).isEmpty)
+        if !mayUpload, stored.settings.automatic { notice = .allowUploads }
+        guard !changes.isEmpty || sendsUnasked else { return }
+        ledgerChanges = []
+        stopsSending = false
+        followUp?.cancel()
+        isWorking = true
+        let epoch = box.currentEpoch
+        let environment = makeEnvironment(box, epoch: epoch)
+        let reader = self.reader
+        work = Task { [weak self] in
+            var ledger = stored.ledger
+            let before = ledger
+            for change in changes { change(&ledger, environment.now()) }
+            if ledger != before { box.storeLedger(ledger, fromEpoch: epoch) }
+            var blocker: StravaRideUploadBlocker?
+            if sendsUnasked, stored.settings.automatic, let since = stored.settings.enabledSince {
+                do {
+                    let candidates = try await reader.candidates(endingFrom: since)
+                    if ledger.note(candidates, settings: stored.settings, now: environment.now()) {
+                        box.storeLedger(ledger, fromEpoch: epoch)
+                    }
+                } catch StravaRideUploadSourceError.phoneLocked {
+                    blocker = .phoneLocked
+                } catch {}
+            }
+            // A ride the rider just asked for is pending now and goes with
+            // the rest, oldest first.
+            if sendsUnasked || !changes.isEmpty, mayUpload {
+                for record in ledger.automaticWork(now: environment.now()) {
+                    // The rider turned upload off, or disconnected Strava.
+                    if blocker != nil || Task.isCancelled || self?.stopsSending != false { break }
+                    blocker = await StravaRideUploadRunner.advance(
+                        record.workoutID, in: &ledger, environment: environment
+                    )
+                }
+            }
+            // Everything was erased while the pass ran: it stored nothing
+            // more and sent nothing more, and that is not a storage fault.
+            if blocker == .storage, box.currentEpoch != epoch { blocker = nil }
+            self?.passEnded(blocker: blocker)
+        }
+    }
+
+    private var ledgerChanges: [LedgerChange] = []
+    private var stopsSending = false
+    private var listsRides = false
+
+    private func passEnded(blocker: StravaRideUploadBlocker?) {
+        work = nil
+        isWorking = false
+        publish()
+        if listsRides { Task { await self.loadRides() } }
+        switch blocker {
+        case .permissionNeeded:
+            notice = .allowUploads
+            strava.refreshAndRevalidate()
+        case .phoneLocked:
+            notice = .phoneLocked
+        case .storage:
+            notice = .storage
+        case .waiting, nil:
+            // Strava or the network asked to wait; the record says until
+            // when, and the follow-up below looks again then.
+            if notice == .phoneLocked || notice == .storage { notice = nil }
+        }
+        if workAgain || !ledgerChanges.isEmpty {
+            workAgain = false
+            runPass()
+        }
+        guard work == nil else { return }
+        scheduleFollowUp()
+    }
+
+    /// Strava needs a moment to turn a file into an activity, and a ride may
+    /// be waiting for its route or for the network. While the app is
+    /// running, look again when the record says it is time.
+    private func scheduleFollowUp() {
+        guard let box, blockerFree else { return }
+        let moment = now()
+        let waiting = box.current.ledger.records.filter {
+            [.pending, .waitingForRoute, .accepted].contains($0.state)
+        }
+        guard let next = waiting.compactMap(\.notBefore).min() else { return }
+        let delay = min(max(next.timeIntervalSince(moment), 1), 10 * 60)
+        followUp = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.runPass()
+        }
+    }
+
+    private var blockerFree: Bool { notice == nil }
+
+    private func makeEnvironment(_ box: StravaRideUploadStateBox, epoch: Int) -> StravaRideUploadEnvironment {
+        let client = self.client
+        let reader = self.reader
+        let now = self.now
+        return StravaRideUploadEnvironment(
+            now: { now() },
+            ride: { try await reader.ride($0) },
+            accessToken: {
+                do {
+                    return try await client.rideUploadToken().accessToken
+                } catch {
+                    throw StravaRideUploadTokenError(error)
+                }
+            },
+            send: send,
+            creator: { start, end in box.current.connections.creator(from: start, to: end) },
+            save: { ledger in box.storeLedger(ledger, fromEpoch: epoch) }
+        )
+    }
+}

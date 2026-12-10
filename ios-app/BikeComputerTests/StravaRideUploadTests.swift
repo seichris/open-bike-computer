@@ -179,6 +179,7 @@ struct StravaRideUploadTests {
         await testRunnerEndsThePassAndGivesUpInTime()
         await testTransportOnlyTalksToStravaAndKnowsWhatWasNotSent()
         testTokenAnswerIsCheckedAndNeverPrintedOrStored()
+        testErasedRecordsAreNotBroughtBackByARunningPass()
         testStoreKeepsUploadOffWhenItsFileIsUnusable()
         testSegmentsFollowPausesAndDropBadPoints()
         testTCXCarriesTheDeviceNameAndHealthTotals()
@@ -599,6 +600,52 @@ struct StravaRideUploadTests {
         }
     }
 
+    static func testErasedRecordsAreNotBroughtBackByARunningPass() {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bicino-strava-box-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StravaRideUploadStore(fileURL: directory.appendingPathComponent("state.json"))
+        guard let box = try? StravaRideUploadStateBox(store: store) else {
+            expect(false, "a missing file opens as a fresh state")
+            return
+        }
+        let ride = StravaRideUploadCandidate(
+            workoutID: UUID(), startDate: at(0), endDate: at(600), activeDuration: 600, distanceMeters: 4_000
+        )
+        var ledger = StravaRideUploadLedger()
+        ledger.requestByRider(ride, now: at(700))
+
+        let epoch = box.currentEpoch
+        box.storeLedger(ledger, fromEpoch: epoch)
+        expectEqual(box.current.ledger, ledger, "a pass stores its record")
+        expectEqual((try? store.load())?.ledger, ledger, "on disk, not only in memory")
+        expect(box.update { $0.settings.automatic = true }, "a setting is stored beside it")
+        expectEqual((try? store.load())?.ledger, ledger, "and leaves the record alone")
+
+        // The rider disconnects Strava while a pass is still running.
+        box.erase()
+        expectEqual(box.current, StravaRideUploadStoredState(), "everything is forgotten")
+        ledger.apply(.sendStarted(creator: .appOnly), to: ride.workoutID, now: at(800))
+        box.storeLedger(ledger, fromEpoch: epoch)
+        expectEqual(box.current, StravaRideUploadStoredState(), "the old pass cannot bring a ride back")
+        expectEqual(try? store.load(), StravaRideUploadStoredState(), "nor write it to disk")
+        box.storeLedger(ledger, fromEpoch: box.currentEpoch)
+        expectEqual(box.current.ledger, ledger, "a pass started afterwards stores again")
+
+        // A change that cannot be stored is dropped, so memory never claims
+        // more than the disk holds.
+        let blocked = directory.appendingPathComponent("blocked")
+        let unwritable = StravaRideUploadStore(fileURL: blocked.appendingPathComponent("state.json"))
+        if let stuck = try? StravaRideUploadStateBox(store: unwritable) {
+            // A file now sits where the store's folder would go.
+            try? Data("x".utf8).write(to: blocked)
+            expect(!stuck.update { $0.settings.automatic = true }, "the failed write is reported")
+            expect(!stuck.current.settings.automatic, "and upload stays off")
+        } else {
+            expect(false, "a store that cannot be written still opens empty")
+        }
+    }
+
     static func testStoreKeepsUploadOffWhenItsFileIsUnusable() {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("strava-ride-upload-" + UUID().uuidString, isDirectory: true)
@@ -806,6 +853,22 @@ struct StravaRideUploadTests {
         expectEqual(ledger.automaticWork(now: at(6_000)).map(\.workoutID), [ride.workoutID], "skipped rides are left alone")
         expect(ledger.requestByRider(short.workoutID, now: at(6_000)), "the rider may still send a skipped ride")
         expectEqual(ledger.automaticWork(now: at(6_000)).map(\.workoutID), [ride.workoutID, short.workoutID], "oldest first")
+
+        // The rider may pick any listed ride, also one from before upload
+        // was turned on. Nothing but that request takes such a ride.
+        expect(ledger.requestByRider(before, now: at(6_100)), "the rider picks an earlier ride")
+        expectEqual(ledger[before.workoutID]?.state, .pending, "it waits to be sent")
+        expect(ledger.requestByRider(before, now: at(6_200)), "asking twice keeps one record")
+        expectEqual(ledger.records.filter { $0.workoutID == before.workoutID }.count, 1, "one record per ride")
+        let notOver = StravaRideUploadCandidate(
+            workoutID: UUID(), startDate: at(6_000), endDate: at(9_000), activeDuration: 10, distanceMeters: 10
+        )
+        expect(!ledger.requestByRider(notOver, now: at(6_300)), "a ride that has not ended cannot be sent")
+        expect(ledger[notOver.workoutID] == nil, "and leaves no record")
+        var settled = ledger
+        settled.apply(.sendStarted(creator: .appOnly), to: before.workoutID, now: at(6_400))
+        settled.apply(.finished(activityID: 7), to: before.workoutID, now: at(6_500))
+        expect(!settled.requestByRider(before, now: at(6_600)), "a ride on Strava is not sent again from the list")
 
         let data = try! JSONEncoder().encode(ledger)
         expectEqual(try! JSONDecoder().decode(StravaRideUploadLedger.self, from: data), ledger, "survives being stored")

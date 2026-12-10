@@ -5588,6 +5588,88 @@
         }
       }
     },
+    "Allow Bicino to upload to Strava again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaube Bicino erneut, zu Strava hochzuladen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a permitir que Bicino suba a Strava."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisez de nouveau Bicino à envoyer vers Strava."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti di nuovo a Bicino di caricare su Strava."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新允许 Bicino 上传到 Strava。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請重新允許 Bicino 上傳到 Strava。"
+          }
+        }
+      }
+    },
+    "Allow Bicino to upload to Strava." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaube Bicino, zu Strava hochzuladen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que Bicino suba a Strava."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisez Bicino à envoyer vers Strava."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti a Bicino di caricare su Strava."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请允许 Bicino 上传到 Strava。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請允許 Bicino 上傳到 Strava。"
+          }
+        }
+      }
+    },
     "Allow Developer Downgrade" : {
       "localizations" : {
         "de" : {
@@ -6784,6 +6866,87 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此版本未設定 App 完整性驗證。"
+          }
+        }
+      }
+    },
+    "Apple Health could not be read." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health konnte nicht gelesen werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer Apple Health."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire Apple Health."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile leggere Apple Health."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取 Apple Health。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法讀取 Apple Health。"
+          }
+        }
+      }
+    },
+    "Apple Health is locked. Rides are sent after you unlock your iPhone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health ist gesperrt. Fahrten werden gesendet, nachdem du dein iPhone entsperrt hast."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health está bloqueado. Los recorridos se envían cuando desbloqueas el iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health est verrouillé. Les sorties sont envoyées une fois votre iPhone déverrouillé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health è bloccato. Le uscite vengono inviate dopo lo sblocco dell’iPhone."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health 已锁定。解锁 iPhone 后会发送骑行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health 已鎖定。解鎖 iPhone 後會傳送騎行。"
           }
         }
       }
@@ -9760,6 +9923,46 @@
         }
       }
     },
+    "Bicino could not read your rides from Apple Health. Check Health access for Bicino in Settings." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino konnte deine Fahrten nicht aus Apple Health lesen. Prüfe in den Einstellungen den Zugriff von Bicino auf Apple Health."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino no pudo leer tus recorridos de Apple Health. Revisa en Ajustes el acceso de Bicino a Apple Health."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino n’a pas pu lire vos sorties dans Apple Health. Vérifiez l’accès de Bicino à Apple Health dans Réglages."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino non è riuscito a leggere le tue uscite da Apple Health. Controlla in Impostazioni l’accesso di Bicino ad Apple Health."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 无法从 Apple Health 读取你的骑行。请在“设置”中检查 Bicino 对 Apple Health 的访问权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 無法從 Apple Health 讀取你的騎行。請在「設定」中檢查 Bicino 對 Apple Health 的取用權限。"
+          }
+        }
+      }
+    },
     "Bicino could not reconcile the existing workout. Unlock iPhone and retry; no new recording has been started." : {
       "localizations" : {
         "de" : {
@@ -9796,6 +9999,87 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bicino 無法核對現有的體能訓練。請解鎖 iPhone 並重試；尚未開始新的記錄。"
+          }
+        }
+      }
+    },
+    "Bicino could not save its upload record." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino konnte sein Upload-Protokoll nicht speichern."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino no pudo guardar su registro de subidas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino n’a pas pu enregistrer son journal d’envoi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino non è riuscito a salvare il registro dei caricamenti."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 无法保存上传记录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 無法儲存上傳紀錄。"
+          }
+        }
+      }
+    },
+    "Bicino could not save the upload record on this iPhone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino konnte das Upload-Protokoll nicht auf diesem iPhone speichern."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino no pudo guardar el registro de subidas en este iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino n’a pas pu enregistrer le journal d’envoi sur cet iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino non è riuscito a salvare il registro dei caricamenti su questo iPhone."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 无法在此 iPhone 上保存上传记录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 無法在此 iPhone 上儲存上傳紀錄。"
           }
         }
       }
@@ -16808,6 +17092,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "連接感應器"
+          }
+        }
+      }
+    },
+    "Connect Strava and Allow Uploads" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava verbinden und Uploads erlauben"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectar Strava y permitir subidas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecter Strava et autoriser les envois"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connetti Strava e consenti i caricamenti"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接 Strava 并允许上传"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接 Strava 並允許上傳"
           }
         }
       }
@@ -29799,6 +30123,46 @@
         }
       }
     },
+    "Finished rides recorded with Bicino on iPhone or Apple Watch are sent to your Strava account: route, time, distance, elevation and heart rate. Bicino reads them from Apple Health and sends them straight to Strava. Only rides that end after you turn this on are sent automatically." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abgeschlossene Fahrten, die mit Bicino auf dem iPhone oder der Apple Watch aufgezeichnet wurden, werden an deinen Strava-Account gesendet: Route, Zeit, Distanz, Höhe und Herzfrequenz. Bicino liest sie aus Apple Health und sendet sie direkt an Strava. Automatisch gesendet werden nur Fahrten, die enden, nachdem du dies eingeschaltet hast."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los recorridos terminados que grabes con Bicino en el iPhone o el Apple Watch se envían a tu cuenta de Strava: ruta, tiempo, distancia, altitud y frecuencia cardiaca. Bicino los lee de Apple Health y los envía directamente a Strava. Solo se envían automáticamente los recorridos que terminan después de activar esta opción."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sorties terminées enregistrées avec Bicino sur l’iPhone ou l’Apple Watch sont envoyées à votre compte Strava : itinéraire, durée, distance, altitude et fréquence cardiaque. Bicino les lit dans Apple Health et les envoie directement à Strava. Seules les sorties qui se terminent après l’activation de cette option sont envoyées automatiquement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le uscite concluse registrate con Bicino su iPhone o Apple Watch vengono inviate al tuo account Strava: percorso, tempo, distanza, altitudine e frequenza cardiaca. Bicino le legge da Apple Health e le invia direttamente a Strava. Vengono inviate automaticamente solo le uscite che terminano dopo aver attivato questa opzione."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Bicino 在 iPhone 或 Apple Watch 上记录并已结束的骑行会发送到你的 Strava 账户，包括路线、时间、距离、海拔和心率。Bicino 从 Apple Health 读取这些数据并直接发送到 Strava。只有在你打开此选项之后结束的骑行才会自动发送。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Bicino 在 iPhone 或 Apple Watch 上記錄並已結束的騎行會傳送到你的 Strava 帳號，包括路線、時間、距離、海拔和心率。Bicino 從 Apple Health 讀取這些資料並直接傳送到 Strava。只有在你開啟此選項之後結束的騎行才會自動傳送。"
+          }
+        }
+      }
+    },
     "Finishing Apple Watch enrollment…" : {
       "localizations" : {
         "de" : {
@@ -41059,6 +41423,46 @@
         }
       }
     },
+    "Minimum Distance" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mindestdistanz"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Distancia mínima"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Distance minimale"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Distanza minima"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最短距离"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最短距離"
+          }
+        }
+      }
+    },
     "Minimum Polygon: %u" : {
       "localizations" : {
         "de" : {
@@ -41095,6 +41499,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "最小多邊形：%u"
+          }
+        }
+      }
+    },
+    "Minimum Time" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mindestdauer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiempo mínimo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durée minimale"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tempo minimo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最短时间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最短時間"
           }
         }
       }
@@ -42699,6 +43143,46 @@
         }
       }
     },
+    "No Bicino rides in Apple Health from the last 30 days." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Bicino-Fahrten der letzten 30 Tage in Apple Health."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay recorridos de Bicino en Apple Health de los últimos 30 días."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune sortie Bicino dans Apple Health au cours des 30 derniers jours."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna uscita Bicino in Apple Health negli ultimi 30 giorni."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health 中没有最近 30 天的 Bicino 骑行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Health 中沒有最近 30 天的 Bicino 騎行。"
+          }
+        }
+      }
+    },
     "No Mac paired. Logs stay on this iPhone." : {
       "localizations" : {
         "de" : {
@@ -42815,6 +43299,87 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "手錶上沒有正在進行的體能訓練"
+          }
+        }
+      }
+    },
+    "No answer from Strava" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Antwort von Strava"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin respuesta de Strava"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune réponse de Strava"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna risposta da Strava"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 没有回应"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 沒有回應"
+          }
+        }
+      }
+    },
+    "No answer from Strava. Check Strava before sending again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine Antwort von Strava. Sieh in Strava nach, bevor du erneut sendest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava no respondió. Comprueba Strava antes de volver a enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucune réponse de Strava. Vérifiez dans Strava avant de renvoyer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuna risposta da Strava. Controlla Strava prima di inviare di nuovo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 没有回应。重新发送前请先查看 Strava。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 沒有回應。重新傳送前請先查看 Strava。"
           }
         }
       }
@@ -44203,6 +44768,46 @@
         }
       }
     },
+    "Not accepted" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht angenommen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No aceptado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non acceptée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non accettata"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未被接受"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未被接受"
+          }
+        }
+      }
+    },
     "Not attempted" : {
       "localizations" : {
         "de" : {
@@ -44639,6 +45244,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未選擇"
+          }
+        }
+      }
+    },
+    "Not sent" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht gesendet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No enviado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non envoyée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non inviata"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未发送"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未傳送"
           }
         }
       }
@@ -45163,6 +45808,46 @@
         }
       }
     },
+    "On Strava" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Strava"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Strava"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sur Strava"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su Strava"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在 Strava 上"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在 Strava 上"
+          }
+        }
+      }
+    },
     "On your Bicino, confirm code %@ by pressing either button" : {
       "localizations" : {
         "de" : {
@@ -45519,6 +46204,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只有此路線的擁有者可以分享它或用它發起團體騎行。"
+          }
+        }
+      }
+    },
+    "Open" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開"
           }
         }
       }
@@ -50965,6 +51690,46 @@
         }
       }
     },
+    "Recent Rides" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Letzte Fahrten"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recorridos recientes"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sorties récentes"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uscite recenti"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近的骑行"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近的騎行"
+          }
+        }
+      }
+    },
     "Recent Searches" : {
       "localizations" : {
         "de" : {
@@ -56251,6 +57016,46 @@
         }
       }
     },
+    "Rides with a Bicino connected are labelled Bicino One on Strava. Disconnecting Strava stops uploads. Activities already on Strava stay there." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahrten mit verbundenem Bicino werden in Strava als „Bicino One“ gekennzeichnet. Wenn du Strava trennst, enden die Uploads. Aktivitäten, die bereits in Strava sind, bleiben dort."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los recorridos con un Bicino conectado aparecen en Strava como Bicino One. Al desconectar Strava se detienen las subidas. Las actividades que ya están en Strava permanecen allí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sorties effectuées avec un Bicino connecté portent la mention Bicino One sur Strava. La déconnexion de Strava arrête les envois. Les activités déjà présentes sur Strava y restent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le uscite con un Bicino connesso sono indicate come Bicino One su Strava. Disconnettendo Strava i caricamenti si interrompono. Le attività già presenti su Strava restano lì."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接了 Bicino 的骑行在 Strava 上会标记为 Bicino One。断开 Strava 后将停止上传。已在 Strava 上的活动会保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接了 Bicino 的騎行在 Strava 上會標示為 Bicino One。中斷 Strava 連接後將停止上傳。已在 Strava 上的活動會保留。"
+          }
+        }
+      }
+    },
     "Right button" : {
       "localizations" : {
         "de" : {
@@ -59731,6 +60536,46 @@
         }
       }
     },
+    "Send Again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut senden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar de nuevo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renvoyer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invia di nuovo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新发送"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新傳送"
+          }
+        }
+      }
+    },
     "Send Feedback" : {
       "localizations" : {
         "de" : {
@@ -61087,6 +61932,128 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "商店"
+          }
+        }
+      }
+    },
+    "Shorter rides are not sent automatically. You can still send one below." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kürzere Fahrten werden nicht automatisch gesendet. Du kannst sie unten trotzdem einzeln senden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los recorridos más cortos no se envían automáticamente. Puedes enviar cualquiera de ellos más abajo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sorties plus courtes ne sont pas envoyées automatiquement. Vous pouvez tout de même en envoyer une ci-dessous."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le uscite più brevi non vengono inviate automaticamente. Puoi comunque inviarne una qui sotto."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "较短的骑行不会自动发送。你仍可在下方手动发送。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "較短的騎行不會自動傳送。你仍可在下方手動傳送。"
+          }
+        }
+      }
+    },
+    "Shorter than your minimum distance." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kürzer als deine Mindestdistanz."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más corto que tu distancia mínima."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus courte que votre distance minimale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Più breve della tua distanza minima."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短于你设置的最短距离。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短於你設定的最短距離。"
+          }
+        }
+      }
+    },
+    "Shorter than your minimum time." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kürzer als deine Mindestdauer."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más corto que tu tiempo mínimo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus courte que votre durée minimale."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Più breve del tuo tempo minimo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短于你设置的最短时间。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "短於你設定的最短時間。"
           }
         }
       }
@@ -62453,6 +63420,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "略過"
+          }
+        }
+      }
+    },
+    "Skipped" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übersprungen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omitido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saltata"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已跳过"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已略過"
           }
         }
       }
@@ -65310,6 +66317,46 @@
         }
       }
     },
+    "Strava" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava"
+          }
+        }
+      }
+    },
     "Strava connection error. Please log into Strava again." : {
       "localizations" : {
         "de" : {
@@ -65346,6 +66393,168 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Strava 連線錯誤。請重新登入 Strava。"
+          }
+        }
+      }
+    },
+    "Strava did not take this ride after several tries." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava hat diese Fahrt nach mehreren Versuchen nicht angenommen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava no aceptó este recorrido tras varios intentos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava n’a pas accepté cette sortie après plusieurs tentatives."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava non ha accettato questa uscita dopo diversi tentativi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多次尝试后，Strava 仍未接收这次骑行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多次嘗試後，Strava 仍未接收這次騎行。"
+          }
+        }
+      }
+    },
+    "Strava has not allowed Bicino to upload rides." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava hat Bicino das Hochladen von Fahrten nicht erlaubt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava no ha permitido que Bicino suba recorridos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava n’a pas autorisé Bicino à envoyer des sorties."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava non ha consentito a Bicino di caricare le uscite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 尚未允许 Bicino 上传骑行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 尚未允許 Bicino 上傳騎行。"
+          }
+        }
+      }
+    },
+    "Strava has not finished this ride. Check Strava before sending again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava hat diese Fahrt noch nicht fertig verarbeitet. Sieh in Strava nach, bevor du sie erneut sendest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava no ha terminado de procesar este recorrido. Comprueba Strava antes de volver a enviarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava n’a pas fini de traiter cette sortie. Vérifiez dans Strava avant de la renvoyer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava non ha finito di elaborare questa uscita. Controlla Strava prima di inviarla di nuovo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 尚未处理完这次骑行。重新发送前请先查看 Strava。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 尚未處理完這次騎行。重新傳送前請先查看 Strava。"
+          }
+        }
+      }
+    },
+    "Strava is processing" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava verarbeitet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava lo está procesando"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traitement par Strava"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava sta elaborando"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 正在处理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Strava 正在處理"
           }
         }
       }
@@ -73694,6 +74903,88 @@
         }
       }
     },
+    "This ride has nothing Strava can show." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Fahrt enthält nichts, was Strava anzeigen kann."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este recorrido no tiene nada que Strava pueda mostrar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette sortie ne contient rien que Strava puisse afficher."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa uscita non contiene nulla che Strava possa mostrare."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这次骑行没有 Strava 可显示的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這次騎行沒有 Strava 可顯示的內容。"
+          }
+        }
+      }
+    },
+    "This ride is no longer in Apple Health." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Fahrt ist nicht mehr in Apple Health."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este recorrido ya no está en Apple Health."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette sortie n’est plus dans Apple Health."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa uscita non è più in Apple Health."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这次骑行已不在 Apple Health 中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這次騎行已不在 Apple Health 中。"
+          }
+        }
+      }
+    },
     "This route cannot be saved offline. Select a valid planned or saved route, or import a GPX file." : {
       "localizations" : {
         "de" : {
@@ -76900,6 +78191,86 @@
         }
       }
     },
+    "Upload" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hochladen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carica"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上傳"
+          }
+        }
+      }
+    },
+    "Upload Rides to Strava" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fahrten zu Strava hochladen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subir recorridos a Strava"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer les sorties vers Strava"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carica le uscite su Strava"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将骑行上传到 Strava"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將騎行上傳到 Strava"
+          }
+        }
+      }
+    },
     "Upload to Device" : {
       "localizations" : {
         "de" : {
@@ -76936,6 +78307,47 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上傳到裝置"
+          }
+        }
+      }
+    },
+    "Upload was turned off." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Upload wurde ausgeschaltet."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La subida se desactivó."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’envoi a été désactivé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il caricamento è stato disattivato."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上传已关闭。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上傳已關閉。"
           }
         }
       }
@@ -78460,6 +79872,46 @@
         }
       }
     },
+    "Waiting for the route from Apple Watch" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wartet auf die Route von der Apple Watch"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando la ruta del Apple Watch"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente de l’itinéraire de l’Apple Watch"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In attesa del percorso da Apple Watch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 Apple Watch 的路线"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待 Apple Watch 的路線"
+          }
+        }
+      }
+    },
     "Waiting for the verified map source" : {
       "localizations" : {
         "de" : {
@@ -78656,6 +80108,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在等待恢復分享"
+          }
+        }
+      }
+    },
+    "Waiting to send" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wartet auf das Senden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pendiente de envío"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente d’envoi"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In attesa di invio"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待发送"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待傳送"
           }
         }
       }
