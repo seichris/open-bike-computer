@@ -11743,12 +11743,16 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
-        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 39,
-                    "capability version negotiates the Map + Navigation street-name setting after the fine hillshade extension")
+        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 40,
+                    "capability version negotiates the Map + Navigation turn panel size after the street-name setting")
         assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature, 1 << 10,
                     "extended bit 10 advertises the Map + Navigation street-name setting")
         assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameMinimumClientVersion, 39,
                     "the street-name setting requires the version 39 client")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationGuidanceSizeFeature, 1 << 11,
+                    "extended bit 11 advertises the Map + Navigation turn panel size")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationGuidanceSizeMinimumClientVersion, 40,
+                    "the turn panel size requires the version 40 client")
         assertEqual(RideBLEGeneratedProtocolV1.extendedBoardDisplayMetadataFeature, 1 << 4, "extended bit 4 advertises board display metadata without reusing terrain bit 31")
         assertEqual(RideBLEGeneratedProtocolV1.extendedBoardDisplayMetadataMinimumClientVersion, 34, "board metadata requires the coordinated version 34 client")
         assertEqual(RideBLEGeneratedProtocolV1.boardDisplayTLVType, 4, "board metadata has its own TLV after the extended feature word")

@@ -5549,6 +5549,11 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
                                                 SCREEN_CONFIGURATION_FEATURE) != 0))
       extendedFeatureFlags |=
           ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE;
+    if (device_capabilities_protocol::supportsMapNavigationGuidanceSize(
+            clientVersion, (featureFlags & device_capabilities_protocol::
+                                                SCREEN_CONFIGURATION_FEATURE) != 0))
+      extendedFeatureFlags |=
+          ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_FEATURE;
     if (device_capabilities_protocol::supportsMapPois(
             clientVersion, map_profile_protocol::POIS_RUNTIME_ENABLED,
             (featureFlags & device_capabilities_protocol::

@@ -18,11 +18,14 @@ struct MapGuidanceOverlayParts {
 // The caller adds its events and hides it until there is guidance.
 MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent);
 
-// Shows the street of `instruction` on the overlay's street line.
-void setMapGuidanceStreet(lv_obj_t *street, const char *instruction);
+// Shows the street of `instruction` on the overlay's street line, centred
+// halfway between the overlay's top and the top of the arrow turned to
+// `arrowAngle` (tenths of a degree, as set on the arrow image).
+void setMapGuidanceStreet(const MapGuidanceOverlayParts &parts,
+                          const char *instruction, int16_t arrowAngle);
 
-// The Map + Navigation profile's "Show Street Name" setting. With the street
-// shown the overlay is one street band taller; without it the overlay has its
-// original height and the arrow and distance keep the same pixels either way.
-void setMapGuidanceStreetShown(const MapGuidanceOverlayParts &parts,
-                               bool shown);
+// The Map + Navigation profile's "Show Street Name" setting and overlay size
+// (1-6, see mapGuidanceLayout.hpp). With the street shown the overlay is one
+// street band taller; the arrow and distance keep the same pixels either way.
+void setMapGuidanceLayout(const MapGuidanceOverlayParts &parts,
+                          bool streetShown, uint8_t size);

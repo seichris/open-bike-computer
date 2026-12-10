@@ -22,6 +22,7 @@
 #include "../../ride_automation/ride_automation_runtime.hpp"
 #include "destinationPickerLayout.hpp"
 #include "guiLayout.hpp"
+#include "mapGuidanceLayout.hpp"
 #include "mapGuidanceOverlay.hpp"
 #include "mapRenderPolicy.hpp"
 #include "mapTileTransition.hpp"
@@ -93,6 +94,7 @@ static lv_obj_t *mapGuidanceArrow;
 static lv_obj_t *mapGuidanceDistance;
 // The visible Map + Navigation screen's "Show Street Name" setting.
 static bool mapGuidanceStreetShown = true;
+static uint8_t mapGuidanceSize = map_guidance_layout::kDefaultSize;
 static map_tile_transition::State mapTileTransition;
 static uint32_t mapTileTransitionStartedMs = 0;
 static bool mapTileTransitionUsedRenderAhead = false;
@@ -698,11 +700,15 @@ uint32_t currentMapRenderProfileSignature() {
   return mapRenderProfileSignature;
 }
 
-static void applyMapGuidanceStreetShown(bool shown) {
-  mapGuidanceStreetShown = shown;
-  setMapGuidanceStreetShown({mapGuidanceOverlay, mapGuidanceStreet,
-                             mapGuidanceArrow, mapGuidanceDistance},
-                            shown);
+static MapGuidanceOverlayParts mapGuidanceParts() {
+  return {mapGuidanceOverlay, mapGuidanceStreet, mapGuidanceArrow,
+          mapGuidanceDistance};
+}
+
+static void applyMapGuidanceLayout(bool streetShown, uint8_t size) {
+  mapGuidanceStreetShown = streetShown;
+  mapGuidanceSize = size;
+  setMapGuidanceLayout(mapGuidanceParts(), streetShown, size);
 }
 
 static void applyMapInstanceProfile(
@@ -745,7 +751,7 @@ static void applyMapInstanceProfile(
         source.birdsEyePerspective;
     mapRenderSettings.mapNavigation3DBuildingsEnabled =
         source.buildings3DEnabled;
-    applyMapGuidanceStreetShown(source.streetNameShown);
+    applyMapGuidanceLayout(source.streetNameShown, source.guidanceSize);
   }
   mapRenderInstanceID = instance.id;
   mapRenderInstanceType = static_cast<uint8_t>(instance.type);
@@ -1231,7 +1237,7 @@ static void updateMapGuidanceOverlay() {
 
   const bool hasNavigationData = hasCurrentNavigationData();
   if (navigation_content_mode::hidesMapGuidanceOverlay(hasNavigationData)) {
-    setMapGuidanceStreet(mapGuidanceStreet, "");
+    setMapGuidanceStreet(mapGuidanceParts(), "", 0);
     setImageAngleIfChanged(mapGuidanceArrow, 0);
     setLabelTextIfChanged(mapGuidanceDistance, "--");
     setHiddenIfChanged(mapGuidanceOverlay, true);
@@ -1239,9 +1245,9 @@ static void updateMapGuidanceOverlay() {
   }
 
   NavigationData navData = getCurrentNavigationData();
-  setMapGuidanceStreet(mapGuidanceStreet, navData.instruction);
-  setImageAngleIfChanged(mapGuidanceArrow,
-                         navigationArrowAngle(navData.iconID));
+  const int16_t arrowAngle = navigationArrowAngle(navData.iconID);
+  setMapGuidanceStreet(mapGuidanceParts(), navData.instruction, arrowAngle);
+  setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);
   setNavigationDistanceLabel(mapGuidanceDistance, navData.distance);
   if (activeTile == MAP_GUIDANCE && !mapTileTransition.pending && mapTile &&
       !lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN)) {
@@ -2126,7 +2132,7 @@ static void createMapGuidanceOverlay() {
   mapGuidanceStreet = parts.street;
   mapGuidanceArrow = parts.arrow;
   mapGuidanceDistance = parts.distance;
-  applyMapGuidanceStreetShown(mapGuidanceStreetShown);
+  applyMapGuidanceLayout(mapGuidanceStreetShown, mapGuidanceSize);
   lv_obj_add_event_cb(mapGuidanceOverlay, mapGuidanceOverlayTapEvent,
                       LV_EVENT_CLICKED, NULL);
 
@@ -2836,6 +2842,7 @@ static void showMainTile(tileName tile) {
     // profile remains visible briefly while the replacement renders.
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
     mapTileTransition.begin();
+    mapView.setScreenEntryPending(true);
     mapTileTransitionStartedMs = millis();
     mapTileTransitionUsedRenderAhead =
         mapRenderAheadPending && mapRenderAheadTile == tile &&
@@ -2880,6 +2887,7 @@ static void showMainTile(tileName tile) {
     }
   } else {
     mapTileTransition.cancel();
+    mapView.setScreenEntryPending(false);
     mapTileTransitionStartedMs = 0;
     mapTileTransitionUsedRenderAhead = false;
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
@@ -3045,6 +3053,7 @@ static void revealPendingMapTileIfReady() {
   mapTileTransitionStartedMs = 0;
   mapTileTransitionUsedRenderAhead = false;
   mapTileTransition.complete();
+  mapView.setScreenEntryPending(false);
 }
 
 void showNextMainScreen() {

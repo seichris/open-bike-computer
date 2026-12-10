@@ -302,9 +302,9 @@ func testDeviceScreenConfigurationCodecAndValidation() {
     }
     assertEqual(try? DeviceScreenConfigurationCodec.decode(northUpBytes), northUp,
                 "navigation orientation survives the wire round trip")
-    // Strip the appended orientation and street-name bytes and repair
+    // Strip the appended orientation, street-name and size bytes and repair
     // length/CRC to represent a pre-integration 18-byte navigation payload.
-    northUpBytes.removeSubrange((northUpBytes.count - 6)..<(northUpBytes.count - 4))
+    northUpBytes.removeSubrange((northUpBytes.count - 7)..<(northUpBytes.count - 4))
     northUpBytes[17] = 18
     northUpBytes.removeLast(4)
     let legacyCRC = zipCRC32(northUpBytes)
@@ -316,8 +316,9 @@ func testDeviceScreenConfigurationCodecAndValidation() {
             .instances.first?.mapProfile?.rotationMode,
         1, "legacy navigation payloads retain course up"
     )
-    // The street-name setting is the Map + Navigation payload's 20th byte.
-    // Firmware without CAP2 extended bit 10 receives the 19-byte form.
+    // The street-name setting is the Map + Navigation payload's 20th byte and
+    // the turn panel size its 21st. Firmware without CAP2 extended bit 10
+    // receives the 19-byte form, without bit 11 the 20-byte form.
     var quietNavigation = DeviceScreenInstance.defaults(
         id: 1, type: .mapPlusNavigation, name: "Nav"
     )
@@ -331,8 +332,9 @@ func testDeviceScreenConfigurationCodecAndValidation() {
         assert(false, "a Map + Navigation screen without the street name must encode")
         return
     }
-    assertEqual(quietBytes[17], 20, "the Map + Navigation profile carries the street-name byte")
-    assertEqual(quietBytes[quietBytes.count - 5], 0, "the street-name byte follows rotation")
+    assertEqual(quietBytes[17], 21, "the Map + Navigation profile carries the street-name and size bytes")
+    assertEqual(quietBytes[quietBytes.count - 6], 0, "the street-name byte follows rotation")
+    assertEqual(quietBytes[quietBytes.count - 5], 6, "the turn panel is size 6 by default")
     assertEqual(try? DeviceScreenConfigurationCodec.decode(quietBytes), quiet,
                 "the street-name setting survives the wire round trip")
     var withoutStreetName = DeviceScreenConfigurationCapabilities.v1
@@ -350,7 +352,7 @@ func testDeviceScreenConfigurationCodecAndValidation() {
         true, "a 19-byte profile shows the street name"
     )
     var invalidStreetName = quietBytes
-    invalidStreetName[invalidStreetName.count - 5] = 2
+    invalidStreetName[invalidStreetName.count - 6] = 2
     invalidStreetName.removeLast(4)
     let invalidStreetNameCRC = zipCRC32(invalidStreetName)
     invalidStreetName.append(contentsOf: (0..<4).map {
@@ -358,6 +360,54 @@ func testDeviceScreenConfigurationCodecAndValidation() {
     })
     assert((try? DeviceScreenConfigurationCodec.decode(invalidStreetName)) == nil,
            "a street-name byte other than 0 or 1 is rejected")
+    for size in DeviceScreenMapProfile.guidanceSizes {
+        var sized = quietNavigation
+        sized.mapProfile?.guidanceSize = size
+        let sizedDocument = DeviceScreenConfigurationDocument(
+            defaultInstanceID: 1, instances: [sized]
+        )
+        assert(sized.mapProfile?.isValid(for: .mapPlusNavigation) == true,
+               "turn panel size \(size) is valid")
+        guard let sizedBytes = try? DeviceScreenConfigurationCodec.encode(sizedDocument) else {
+            assert(false, "turn panel size \(size) must encode")
+            return
+        }
+        assertEqual(sizedBytes[sizedBytes.count - 5], size, "the size is the profile's last byte")
+        assertEqual(try? DeviceScreenConfigurationCodec.decode(sizedBytes), sizedDocument,
+                    "turn panel size \(size) survives the wire round trip")
+    }
+    var withoutGuidanceSize = DeviceScreenConfigurationCapabilities.v1
+    withoutGuidanceSize.supportsMapNavigationGuidanceSize = false
+    var smallPanel = quietNavigation
+    smallPanel.mapProfile?.guidanceSize = 2
+    guard let streetOnlyBytes = try? DeviceScreenConfigurationCodec.encode(
+        DeviceScreenConfigurationDocument(defaultInstanceID: 1, instances: [smallPanel]),
+        capabilities: withoutGuidanceSize
+    ) else {
+        assert(false, "firmware without the size setting still accepts Map + Navigation")
+        return
+    }
+    assertEqual(streetOnlyBytes[17], 20, "firmware without the size receives the 20-byte profile")
+    let streetOnlyProfile = (try? DeviceScreenConfigurationCodec.decode(streetOnlyBytes))?
+        .instances.first?.mapProfile
+    assertEqual(streetOnlyProfile?.streetNameShown, false,
+                "a 20-byte profile keeps its street-name setting")
+    assertEqual(streetOnlyProfile?.guidanceSize, 6, "a 20-byte profile has the largest turn panel")
+    for invalidSize: UInt8 in [0, 7, 255] {
+        var invalid = quietBytes
+        invalid[invalid.count - 5] = invalidSize
+        invalid.removeLast(4)
+        let invalidCRC = zipCRC32(invalid)
+        invalid.append(contentsOf: (0..<4).map {
+            UInt8(truncatingIfNeeded: invalidCRC >> ($0 * 8))
+        })
+        assert((try? DeviceScreenConfigurationCodec.decode(invalid)) == nil,
+               "a turn panel size of \(invalidSize) is rejected")
+        var invalidProfile = quietNavigation.mapProfile
+        invalidProfile?.guidanceSize = invalidSize
+        assert(invalidProfile?.isValid(for: .mapPlusNavigation) == false,
+               "the editor never keeps a turn panel size of \(invalidSize)")
+    }
     var secondNavigation = navigation
     secondNavigation.id = 2
     secondNavigation.mapProfile?.rotationMode = 1

@@ -5807,9 +5807,13 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       // The family's filtered camera heading wins where it is set.
       request.rotationRad =
           -cameraHeadingDegrees_ * 3.14159265358979323846 / 180.0;
+      lastCourseUpRotationRad_ = request.rotationRad;
+      lastCourseUpRotationValid_ = true;
     } else if (hasPresentedPose && presentedPose.headingValid) {
       request.rotationRad =
           -presentedPose.headingDegrees * 3.14159265358979323846 / 180.0;
+      lastCourseUpRotationRad_ = request.rotationRad;
+      lastCourseUpRotationValid_ = true;
     } else if (publishedMapFrame &&
                visibleRenderResult.version.navigationEpoch ==
                    navigationEpoch) {
@@ -5820,6 +5824,15 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
       // configured bird's-eye/3D scene. Once a route or maneuver is active,
       // the branch below still refuses to invent north from a missing course.
       request.rotationRad = 0.0;
+    } else if (screenEntryPending_) {
+      // A screen switch hides the map until a frame for the new screen is
+      // published, and Map + Navigation shows its turn arrow only then.
+      // Waiting for a course would leave the screen blank, arrow included,
+      // until a rider who has stopped moves on. Draw it in the last course-up
+      // direction instead, or north before there was one, as the screen
+      // already does at start-up; the next real course turns it.
+      request.rotationRad =
+          lastCourseUpRotationValid_ ? lastCourseUpRotationRad_ : 0.0;
     } else {
       ESP_LOGW(TAG,
                "Course-up frame deferred: neither measured course nor route "

@@ -748,6 +748,10 @@ private:
   std::optional<uint32_t> lastStoppedCameraFixMs_;
   map_camera::ExpiredTurnRetryGuard expiredTurnRetry_;
   bool exitRecoveryPending_ = false;
+  bool screenEntryPending_ = false;
+  // The rotation of the last course-up request built from a real course.
+  bool lastCourseUpRotationValid_ = false;
+  double lastCourseUpRotationRad_ = 0.0;
   uint32_t lastExitRecoveryAttemptMs_ = 0;
   map_presentation::HeadingResolver headingResolver;
   map_presentation::PresentedPose presentedPose{};
@@ -1003,6 +1007,9 @@ public:
   bool takeRenderFailure();
   bool takeMapAvailabilityTransition(MapAvailabilityTransition &transition);
   bool hasPublishedMapFrame() const { return publishedMapFrame; }
+  // Set while a screen switch keeps the map hidden until a frame built for
+  // the new screen is published (see showMainTile in mainScr.cpp).
+  void setScreenEntryPending(bool pending) { screenEntryPending_ = pending; }
   bool hasMapCanvas() const { return canvasMap != nullptr; }
 #if DEVICE_REMOTE_DEBUG
   bool positionMarkerArea(lv_area_t &area) const;
