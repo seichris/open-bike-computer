@@ -231,6 +231,7 @@ enum class ScreenType : uint8_t {
   Speed = 8,
   PowerCadence = 9,
   Clock = 10,
+  Music = 11,
   MapNavigation = MapPlusNavigation,
 };
 

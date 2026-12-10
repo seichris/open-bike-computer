@@ -740,6 +740,21 @@ struct BLEOwnershipLifecycle {
             connectedIdentifier != candidateIdentifier
     }
 
+    /// A new connection to the same candidate starts its registration over:
+    /// the Bicino issues a new comparison code on every connection.
+    mutating func restartPairing(for candidateIdentifier: UUID) -> Bool {
+        switch phase {
+        case .pairing(let identifier),
+             .comparisonReady(let identifier),
+             .submitting(let identifier):
+            guard identifier == candidateIdentifier else { return false }
+            phase = .pairing(candidateIdentifier)
+            return true
+        case .idle, .discovering:
+            return false
+        }
+    }
+
     mutating func markComparisonReady(for candidateIdentifier: UUID) -> Bool {
         guard phase == .pairing(candidateIdentifier) else { return false }
         phase = .comparisonReady(candidateIdentifier)
@@ -923,6 +938,61 @@ enum BLELocalForgetPolicy {
         hasSuccessor: Bool
     ) -> Bool {
         (wasActive || hadPendingTransport) && !hasSuccessor
+    }
+}
+
+enum BLEServiceChangeAction: Equatable {
+    /// End the connection; the ordinary reconnect follows.
+    case reconnect
+    /// End the connection and connect to the same Bicino again, for a session
+    /// that has no reconnect of its own.
+    case reconnectByHandoff
+    /// Too many reconnects already, and this session's services are gone:
+    /// reconnect once the limit allows it.
+    case reconnectLater(after: TimeInterval)
+    /// Too many reconnects already, and the services this session uses were
+    /// not invalidated: keep it.
+    case keepConnection
+}
+
+/// A bonded iPhone keeps the Bicino's attribute table between connections and
+/// reads it again when the Bicino indicates Service Changed. The Bicino sends
+/// that only for its whole table, so every report means the characteristics
+/// this session was built on may be gone, whichever services iOS lists.
+enum BLEServiceChangePolicy {
+    static let repeatWindow: TimeInterval = 30
+    /// A Bicino that restarts into maintenance and straight back changes its
+    /// table twice in a row.
+    static let reconnectsPerWindow = 2
+
+    /// `invalidatedServices` says whether CoreBluetooth withdrew services
+    /// this session had discovered. Below the limit it does not matter: a
+    /// change that arrives before or during discovery lists none.
+    static func action(
+        reconnectsAutomatically: Bool,
+        recentReconnects uptimes: [TimeInterval],
+        now: TimeInterval,
+        invalidatedServices: Bool
+    ) -> BLEServiceChangeAction {
+        // Only a new connection gives a session whose state was all built on
+        // the new table. Changes that keep coming must not become a loop, and
+        // a session whose services are gone must not stay either.
+        let recent = recentReconnects(uptimes, now: now)
+        guard recent.count >= reconnectsPerWindow else {
+            return reconnectsAutomatically ? .reconnect : .reconnectByHandoff
+        }
+        guard invalidatedServices, let oldest = recent.min() else {
+            return .keepConnection
+        }
+        return .reconnectLater(after: max(0, repeatWindow - (now - oldest)) + 1)
+    }
+
+    /// The reconnects still inside the window, oldest first.
+    static func recentReconnects(
+        _ uptimes: [TimeInterval],
+        now: TimeInterval
+    ) -> [TimeInterval] {
+        uptimes.filter { now - $0 < repeatWindow }
     }
 }
 

@@ -1667,6 +1667,12 @@ class BLEManager: NSObject, ObservableObject {
     /// System uptime of the last transport disconnect and connect, for the
     /// transfer manager's link-loss window (which mirrors the firmware's).
     private(set) var transportLinkLostUptime: TimeInterval?
+    private var serviceChangeReconnectUptimes: [TimeInterval] = []
+    private var serviceChangeReconnectTimer: Timer?
+    private var serviceChangeWaitInvalidatedCount = 0
+#if canImport(UIKit) && !HOST_TESTING
+    private var serviceChangeBackgroundTask = UIBackgroundTaskIdentifier.invalid
+#endif
     private(set) var transportLinkConnectedUptime: TimeInterval?
 
     private var rideDeliveryConnectionGeneration: UInt64 = 0
@@ -7636,6 +7642,8 @@ class BLEManager: NSObject, ObservableObject {
         authRetryTimer = nil
         authTimeoutTimer?.invalidate()
         authTimeoutTimer = nil
+        // This link's disconnect callback will be ignored as non-current.
+        cancelServiceChangeReconnect()
         settlePendingDeviceOperationAfterLinkLoss()
         clearTransferState()
         stopMonitoringRSSI()
@@ -8983,6 +8991,12 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func failAuthentication(_ message: String, peripheral: CBPeripheral) {
+        if pendingConnectionAfterDisconnect != nil {
+            // This link is already being replaced; a late reply or write
+            // failure from it must not mark or suppress the next connection.
+            log("Ignoring auth failure on a link being replaced: \(message)")
+            return
+        }
         pairingError = message
         pairingStatusMessage = nil
         pairingPrompt = nil
@@ -10864,6 +10878,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             return
         }
         locallyForgottenPeripheralIdentifiers.remove(peripheral.identifier)
+        cancelServiceChangeReconnect()
         log("Disconnected from: \(peripheral.name ?? "Unknown")")
         transportLinkLostUptime = ProcessInfo.processInfo.systemUptime
         
@@ -11095,8 +11110,141 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         }
     }
     
-    func peripheral(_ peripheral: CBPeripheral, 
-                   didDiscoverCharacteristicsFor service: CBService, 
+    func peripheral(_ peripheral: CBPeripheral,
+                   didModifyServices invalidatedServices: [CBService]) {
+        guard BLELocalForgetPolicy.acceptsCallback(
+            peripheralIdentifier: peripheral.identifier,
+            currentIdentifier: connectedPeripheral?.identifier,
+            forgottenIdentifiers: locallyForgottenPeripheralIdentifiers
+        ) else {
+            return
+        }
+        // A link that is already ending has its own plan for what follows,
+        // and the next connection discovers the new table anyway.
+        guard peripheral.state == .connected else { return }
+        applyServiceChange(
+            to: peripheral,
+            invalidatedCount: invalidatedServices.count
+        )
+    }
+
+    private func applyServiceChange(
+        to peripheral: CBPeripheral,
+        invalidatedCount: Int,
+        ignoringLimit: Bool = false
+    ) {
+        let now = ProcessInfo.processInfo.systemUptime
+        serviceChangeReconnectUptimes = BLEServiceChangePolicy.recentReconnects(
+            serviceChangeReconnectUptimes,
+            now: now
+        )
+        switch BLEServiceChangePolicy.action(
+            reconnectsAutomatically: autoReconnect && pendingPairingSession == nil,
+            recentReconnects: ignoringLimit ? [] : serviceChangeReconnectUptimes,
+            now: now,
+            invalidatedServices: invalidatedCount > 0
+        ) {
+        case .reconnect:
+            // The characteristics of this session may be gone. The ordinary
+            // disconnect path clears them and connects again.
+            log("Bicino's services changed (\(invalidatedCount) invalidated); reconnecting to discover them again")
+            serviceChangeReconnectUptimes.append(now)
+            centralManager.cancelPeripheralConnection(peripheral)
+        case .reconnectByHandoff:
+            // Adding a Bicino has no reconnect of its own. The disconnect
+            // path connects to the pending identifier before it would report
+            // the pairing as interrupted.
+            log("Bicino's services changed (\(invalidatedCount) invalidated); connecting again to discover them")
+            serviceChangeReconnectUptimes.append(now)
+            restartPairingForNewConnection(to: peripheral)
+            pendingConnectionAfterDisconnect = peripheral.identifier
+            centralManager.cancelPeripheralConnection(peripheral)
+        case .reconnectLater(let delay):
+            guard serviceChangeReconnectTimer == nil else { return }
+            log("Bicino's services keep changing (\(invalidatedCount) invalidated); reconnecting in \(String(format: "%.0f", delay))s")
+            serviceChangeWaitInvalidatedCount = invalidatedCount
+            serviceChangeReconnectTimer = Timer.scheduledOnMainActor(withTimeInterval: delay, repeats: false) { [weak self, weak peripheral] _ in
+                self?.finishServiceChangeWait(for: peripheral, ignoringLimit: false)
+            }
+            holdBackgroundTimeForServiceChangeWait()
+        case .keepConnection:
+            log("Bicino's services keep changing (none invalidated); keeping this connection")
+        }
+    }
+
+    private func finishServiceChangeWait(
+        for peripheral: CBPeripheral?,
+        ignoringLimit: Bool
+    ) {
+        let invalidatedCount = serviceChangeWaitInvalidatedCount
+        cancelServiceChangeReconnect()
+        guard let peripheral,
+              connectedPeripheral?.identifier == peripheral.identifier,
+              peripheral.state == .connected else { return }
+        applyServiceChange(
+            to: peripheral,
+            invalidatedCount: invalidatedCount,
+            ignoringLimit: ignoringLimit
+        )
+    }
+
+    private func cancelServiceChangeReconnect() {
+        serviceChangeReconnectTimer?.invalidate()
+        serviceChangeReconnectTimer = nil
+        serviceChangeWaitInvalidatedCount = 0
+#if canImport(UIKit) && !HOST_TESTING
+        if serviceChangeBackgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(serviceChangeBackgroundTask)
+            serviceChangeBackgroundTask = .invalid
+        }
+#endif
+    }
+
+    /// A run-loop timer does not fire while the app is suspended. Ask for
+    /// background time for the wait, and reconnect at once if iOS ends it
+    /// first: one early reconnect is better than a session left on services
+    /// iOS has withdrawn.
+    private func holdBackgroundTimeForServiceChangeWait() {
+#if canImport(UIKit) && !HOST_TESTING
+        guard serviceChangeBackgroundTask == .invalid else { return }
+        serviceChangeBackgroundTask = UIApplication.shared.beginBackgroundTask(
+            withName: "Reconnect after Bicino service change"
+        ) { [weak self] in
+            // UIKit calls this synchronously on the main thread, and the
+            // task must end before it returns.
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.log("Background time for the service-change wait ended; reconnecting now")
+                self.finishServiceChangeWait(
+                    for: self.connectedPeripheral,
+                    ignoringLimit: true
+                )
+            }
+        }
+#endif
+    }
+
+    /// The Bicino issues a new comparison code on each connection, so a code
+    /// or confirmation from the connection being replaced cannot continue.
+    private func restartPairingForNewConnection(to peripheral: CBPeripheral) {
+        guard pendingPairingSession != nil,
+              ownershipLifecycle.restartPairing(for: peripheral.identifier) else {
+            return
+        }
+        if let deviceID = pendingPairingMaterial?.deviceID,
+           !deviceRegistry.isProvisionalOwnerKeyConfirmed(deviceID: deviceID) {
+            deviceRegistry.removeProvisionalOwnerKey(deviceID: deviceID)
+        }
+        pendingPairingMaterial = nil
+        pairingPrompt = nil
+        isPairingConfirmationSubmitting = false
+        if let name = pendingPairingCandidate?.advertisedName {
+            pairingStatusMessage = "Connecting to \(name)…"
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral,
+                   didDiscoverCharacteristicsFor service: CBService,
                    error: Error?) {
         guard BLELocalForgetPolicy.acceptsCallback(
             peripheralIdentifier: peripheral.identifier,

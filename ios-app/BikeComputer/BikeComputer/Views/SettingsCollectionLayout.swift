@@ -125,6 +125,7 @@ struct SettingsDeviceScreenArtwork: View {
         case .speed: "BicinoScreenSpeed"
         case .powerCadence: "BicinoScreenPowerCadence"
         case .clock: "BicinoScreenClock"
+        case .music: "BicinoScreenMusic"
         case .worldRadio: nil
         }
     }
