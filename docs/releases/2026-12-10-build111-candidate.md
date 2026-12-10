@@ -71,7 +71,7 @@ design-replay profiles (#1031), and PWR-key wake from deep sleep (#1034).
 | #989, #1025, #1026, #1033 | Maps | No board observation recorded | Not run |
 | #1031 | Navigation motion, Battery Saving | Physical replay and reconnect open | Plain 1.75 only |
 | #1058 | Unowned name | Passed December 9 | Not run |
-| #1059 | Transfer Wi-Fi name | Update over the new name passed; update from older firmware open | Not run |
+| #1059 | Transfer Wi-Fi name | Update over the new name passed; update from older firmware runs after publication, risk accepted December 10 | Not run; risk accepted December 10 |
 | #1060 | Deregistration receipt | Not run; risk accepted December 10 | Not run; risk accepted December 10 |
 | #1068, #1069 | Navigation instruction layout | Passed December 10, production image | Not run |
 | #1070, #1071 | Street name, Show Street Name | Covered by the #1072 checks below; boxes not ticked | Not run |
@@ -104,11 +104,15 @@ The board was then set back to size 6.
    ships without a ride check on either board. A wrong pause or resume shows up
    as recorded workout time; recovery is a newer signed build (a revert of #985
    through a PR) or USB recovery. Recorded on #985.
-3. **#1059:** the update across the rename (a board on build 110 takes this
-   firmware from the phone over `BikeComputer-Transfer`, then installs a map
-   over `Bicino-Transfer`). A device accepts only a release-signed image, and
-   every publication moves the riders' update channel, so this runs only after
-   publication. It needs the maintainer's recorded acceptance of the risk.
+3. **#1059: risk accepted.** The update across the rename (a board on build
+   110 takes this firmware from the phone over `BikeComputer-Transfer`, then
+   installs a map over `Bicino-Transfer`) cannot run before publication: a
+   device accepts only a release-signed image, and every publication moves the
+   riders' update channel. On December 10 the maintainer chose "Accept #1059
+   risk", so it runs on the bench 1.75-inch right after publication (release
+   step 5). If it fails, riders on build 110 could be left unable to take maps
+   or firmware from the phone; stop distribution with the recovery workflow at
+   once. Recorded on #1059's hardware gate.
 4. **#1060: risk accepted.** Deregistration was not run on a board. On
    December 10 the maintainer chose "Accept #1060 risk" over running it on the
    production 1.75-inch. The 2.06-inch line follows the "skip the 206 and eink
@@ -131,5 +135,8 @@ The board was then set back to size 6.
 4. Archive the app from the same `main`, upload it and submit it for review,
    ahead of or together with step 3.
 5. Update the bench 1.75-inch from build 110 to build 111 through the app. This
-   is #1059's crossing check. Then install a production map on it and record
-   the boot identity here.
+   is #1059's crossing check. The bench board has run production firmware from
+   `main` (`3cf36e3a`, already renamed) since December 10, so first put it back
+   on the published v0.3.6 build 110 through the app, as #1059's
+   opposite-direction check did. Then install a production map on it and
+   record the boot identity here.
