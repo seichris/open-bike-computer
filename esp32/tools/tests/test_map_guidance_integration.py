@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -89,28 +90,135 @@ def function_body(source: str, signature: str) -> str:
 class MapGuidanceIntegrationTests(unittest.TestCase):
     """Supplemental wiring guards; behavioral contracts live in C++ tests."""
 
-    def test_street_line_fonts_have_the_line_heights_the_layout_test_uses(self):
-        # test_gui_layout checks the street band, its rows and the round
-        # panel's widths with these line heights; the firmware reads them from
-        # the fonts at run time.
-        overlay = (
-            ESP32_ROOT / "lib" / "gui" / "src" / "mapGuidanceOverlay.cpp"
+    def test_overlay_fonts_have_the_line_heights_the_layout_test_uses(self):
+        # test_gui_layout checks the street band, the street line's rows and
+        # the round panel's widths with these line heights; the firmware reads
+        # them from the fonts at run time. Every size's fonts are built in.
+        layout = (
+            ESP32_ROOT / "lib" / "gui" / "src" / "mapGuidanceLayout.hpp"
         ).read_text(encoding="utf-8")
         self.assertIn(
-            "kStreetFonts = {\n    &lv_font_montserrat_32, &lv_font_montserrat_24};",
-            overlay,
+            "kDistanceFontPixels[kSizeCount] = {16, 18, 24, 32, 38, 48};", layout
+        )
+        self.assertIn(
+            "kStreetFontPixels[kSizeCount] = {14, 16, 18, 24, 24, 32};", layout
+        )
+        self.assertIn(
+            "kSmallStreetFontPixels[kSizeCount] = {12, 14, 16, 18, 18,\n"
+            "                                                        24};",
+            layout,
         )
         layout_test = (
             ESP32_ROOT / "tools" / "tests" / "test_gui_layout.cpp"
         ).read_text(encoding="utf-8")
         self.assertIn("guide::streetBandHeight(35) == 32", layout_test)
-        self.assertIn("for (const int32_t lineHeight : {35, 27})", layout_test)
-        for size, line_height in ((32, 35), (24, 27)):
+        overlay = (
+            ESP32_ROOT / "lib" / "gui" / "src" / "mapGuidanceOverlay.cpp"
+        ).read_text(encoding="utf-8")
+        declared = (ESP32_ROOT / "lib" / "lvgl" / "lv_conf.h").read_text(
+            encoding="utf-8"
+        )
+        for size, line_height in (
+            (12, 15), (14, 16), (16, 18), (18, 21), (24, 27), (32, 35)
+        ):
+            self.assertIn(f"case {size}: return {line_height};", layout_test)
             font = (
                 ESP32_ROOT / "lib" / "gui" / "src" / "fonts"
                 / f"lv_font_montserrat_{size}.c"
             ).read_text(encoding="utf-8")
             self.assertIn(f".line_height = {line_height},", font)
+        for size in (12, 14, 16, 18, 24, 32, 38, 48):
+            self.assertIn(f"&lv_font_montserrat_{size};", overlay)
+            self.assertIn(f"LV_FONT_DECLARE(lv_font_montserrat_{size})", declared)
+
+    def test_arrow_extent_matches_the_drawn_pixels_of_navup(self):
+        # The street line is centred above the arrow's top as turned; the
+        # layout's constants are the rows and columns the image draws at half
+        # opacity or more (a few fainter edge pixels lie outside).
+        image = (ESP32_ROOT / "lib" / "images" / "src" / "navup.c").read_text(
+            encoding="utf-8"
+        )
+        body = image[image.index("navup_map"):]
+        body = body[body.index("{") + 1 : body.index("};")]
+        alpha = [int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]{2}", body)]
+        self.assertEqual(len(alpha), 100 * 100)
+        drawn = [(row, column) for row in range(100) for column in range(100)
+                 if alpha[row * 100 + column] >= 128]
+        rows = [row for row, _ in drawn]
+        columns = [column for _, column in drawn]
+        layout = (
+            ESP32_ROOT / "lib" / "gui" / "src" / "mapGuidanceLayout.hpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn(f"kArrowFirstRow = {min(rows)};", layout)
+        self.assertIn(f"kArrowLastRow = {max(rows)};", layout)
+        self.assertIn(f"kArrowFirstColumn = {min(columns)};", layout)
+        self.assertIn(f"kArrowLastColumn = {max(columns)};", layout)
+
+    def test_street_line_follows_the_arrow_angle(self):
+        update = function_body(
+            MAIN_SCREEN_SOURCE, "static void updateMapGuidanceOverlay() {"
+        )
+        self.assertIn(
+            "const int16_t arrowAngle = navigationArrowAngle(navData.iconID);",
+            update,
+        )
+        self.assertIn(
+            "setMapGuidanceStreet(mapGuidanceParts(), navData.instruction, "
+            "arrowAngle);",
+            update,
+        )
+        self.assertIn("setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);",
+                      update)
+        profile = function_body(
+            MAIN_SCREEN_SOURCE, "static void applyMapInstanceProfile"
+        )
+        self.assertIn(
+            "applyMapGuidanceLayout(source.streetNameShown, "
+            "source.guidanceSize);",
+            profile,
+        )
+
+    def test_screen_entry_draws_a_frame_without_a_course(self):
+        # A screen switch hides the map until a frame for the new screen is
+        # published; during guidance without a course or route bearing that
+        # frame used to wait for the rider to move, leaving the screen and its
+        # turn arrow blank.
+        show = function_body(MAIN_SCREEN_SOURCE, "static void showMainTile")
+        self.assertLess(
+            show.index("mapTileTransition.begin();"),
+            show.index("mapView.setScreenEntryPending(true);"),
+        )
+        self.assertLess(
+            show.index("mapView.setScreenEntryPending(true);"),
+            show.index("requestMapRender(map_render_policy::Reason::Screen)"),
+        )
+        self.assertLess(
+            show.index("mapTileTransition.cancel();"),
+            show.index("mapView.setScreenEntryPending(false);"),
+        )
+        reveal = function_body(
+            MAIN_SCREEN_SOURCE, "static void revealPendingMapTileIfReady() {"
+        )
+        self.assertLess(
+            reveal.index("mapTileTransition.complete();"),
+            reveal.index("mapView.setScreenEntryPending(false);"),
+        )
+        request = function_body(
+            MAP_RENDERER_SOURCE, "bool Maps::buildRenderRequestForScreen"
+        )
+        self.assertLess(
+            request.index("else if (!request.context.navigationSessionActive)"),
+            request.index("else if (screenEntryPending_)"),
+        )
+        self.assertLess(
+            request.index("else if (screenEntryPending_)"),
+            request.index("Course-up frame deferred"),
+        )
+        self.assertIn(
+            "lastCourseUpRotationValid_ ? lastCourseUpRotationRad_ : 0.0",
+            request,
+        )
+        self.assertEqual(request.count("lastCourseUpRotationValid_ = true;"), 2)
 
     def test_panel_handoff_acknowledgement_runs_without_remote_debug(self):
         callback = function_body(MAIN_SOURCE, "void appDisplayFlushCompleted()")

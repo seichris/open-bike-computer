@@ -410,6 +410,8 @@ private struct DeviceScreenInstanceEditorView: View {
                         : instance.type == .mapPlusNavigation && bleManager.supportsNavigation3DTerrain,
                     supportsStreetName:
                         controller.capabilities?.supportsMapNavigationStreetName == true,
+                    supportsGuidanceSize:
+                        controller.capabilities?.supportsMapNavigationGuidanceSize == true,
                     supportsMapPois: bleManager.supportsMapPois,
                     poisAvailable: bleManager.supportsMapPois &&
                         bleManager.activeMapRendererFormat == 5 &&
@@ -523,6 +525,7 @@ private struct DeviceScreenMapProfileEditor: View {
     let topographicContoursAvailable: Bool
     let supports3DTerrain: Bool
     let supportsStreetName: Bool
+    let supportsGuidanceSize: Bool
     let supportsMapPois: Bool
     let poisAvailable: Bool
 
@@ -611,12 +614,31 @@ private struct DeviceScreenMapProfileEditor: View {
                 }
             }
         }
-        if supportsStreetName && type == .mapPlusNavigation {
+        if type == .mapPlusNavigation && (supportsStreetName || supportsGuidanceSize) {
             Section {
-                Toggle("Show Street Name", isOn: $profile.streetNameShown)
-                    .accessibilityIdentifier("device-screen-street-name")
+                if supportsStreetName {
+                    Toggle("Show Street Name", isOn: $profile.streetNameShown)
+                        .accessibilityIdentifier("device-screen-street-name")
+                }
+                if supportsGuidanceSize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Turn Panel Size")
+                        Picker("Turn Panel Size", selection: $profile.guidanceSize) {
+                            ForEach(DeviceScreenMapProfile.guidanceSizes, id: \.self) { size in
+                                Text("\(size)").tag(size)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .accessibilityIdentifier("device-screen-guidance-size")
+                    }
+                }
             } footer: {
-                Text("Names the street of the next turn above the arrow. Turn it off to see more of the map.")
+                if supportsGuidanceSize {
+                    Text("The turn panel shows the arrow, the distance and the street of the next turn. Size 6 is the largest. A smaller panel, or no street name, shows more of the map.")
+                } else {
+                    Text("Names the street of the next turn above the arrow. Turn it off to see more of the map.")
+                }
             }
         }
         if supportsContinuousCamera && (type == .map || supportsNavigationOrientation) {

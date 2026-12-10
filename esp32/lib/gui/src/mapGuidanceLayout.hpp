@@ -17,15 +17,54 @@
 // out. The arrow already shows the turn.
 //
 // The overlay grows upward by that line, so the arrow and the distance keep
-// their place. The line sits at the overlay's top edge, in place of its top
-// padding, which keeps the overlay below the rider's marker in the middle of
-// the map. It is drawn in the larger of two fonts that shows it whole on one
-// line, else in the smaller one, cut and ended with "...".
+// their place. The line is centred halfway between the overlay's top edge and
+// the top of the arrow as it is turned, so it has black above it and keeps
+// clear of the arrow's tip. It is drawn in the larger of two fonts that shows
+// it whole on one line, else in the smaller one, cut and ended with "...".
+//
+// The Map + Navigation profile picks one of six sizes for the overlay. Size 6
+// is the original; each smaller size shrinks the overlay, the arrow, the
+// distance and the street line together, towards the middle of the screen.
 namespace map_guidance_layout {
 
-// The overlay before the street line: the bottom third of the screen.
-constexpr int32_t baseOverlayHeight(int32_t screenHeight) {
-  return screenHeight / 3;
+constexpr uint8_t kMinimumSize = 1;
+constexpr uint8_t kMaximumSize = 6;
+constexpr uint8_t kDefaultSize = kMaximumSize;
+constexpr std::size_t kSizeCount = kMaximumSize;
+
+// Each size against size 6, in percent: the overlay's height and the arrow.
+constexpr int32_t kSizePercent[kSizeCount] = {40, 48, 58, 70, 84, 100};
+// How far the arrow and the distance stay from the middle of the screen. Size
+// 5 comes in a little more than its arrow shrinks, so the round panel's edge
+// cannot clip a U-turn's tip.
+constexpr int32_t kPositionPercent[kSizeCount] = {40, 48, 58, 70, 76, 100};
+// Montserrat pixel sizes the overlay draws with at each size. Every one of
+// them is built into the firmware with the same characters.
+constexpr int32_t kDistanceFontPixels[kSizeCount] = {16, 18, 24, 32, 38, 48};
+constexpr int32_t kStreetFontPixels[kSizeCount] = {14, 16, 18, 24, 24, 32};
+constexpr int32_t kSmallStreetFontPixels[kSizeCount] = {12, 14, 16, 18, 18,
+                                                        24};
+
+constexpr bool isValidSize(uint8_t size) {
+  return size >= kMinimumSize && size <= kMaximumSize;
+}
+constexpr std::size_t sizeIndex(uint8_t size) {
+  return isValidSize(size) ? size - kMinimumSize : kDefaultSize - kMinimumSize;
+}
+// Rounded to the nearest pixel, halves away from zero.
+constexpr int32_t percentOf(int32_t value, int32_t percent) {
+  const int32_t product = value * percent;
+  return (product + (product < 0 ? -50 : 50)) / 100;
+}
+constexpr int32_t scaled(int32_t value, uint8_t size) {
+  return percentOf(value, kSizePercent[sizeIndex(size)]);
+}
+
+// The overlay before the street line: the bottom third of the screen at
+// size 6.
+constexpr int32_t baseOverlayHeight(int32_t screenHeight,
+                                    uint8_t size = kDefaultSize) {
+  return scaled(screenHeight / 3, size);
 }
 constexpr int32_t kOverlayPadding = 8;
 // At least this much between the street line and the row of arrow and
@@ -38,21 +77,78 @@ constexpr int32_t kStreetGap = 4;
 constexpr int32_t streetBandHeight(int32_t lineHeight) {
   return ((lineHeight + kStreetGap - kOverlayPadding + 1) / 2) * 2;
 }
-constexpr int32_t overlayHeight(int32_t screenHeight, int32_t lineHeight) {
-  return baseOverlayHeight(screenHeight) + streetBandHeight(lineHeight);
+constexpr int32_t overlayHeight(int32_t screenHeight, int32_t lineHeight,
+                                uint8_t size = kDefaultSize) {
+  return baseOverlayHeight(screenHeight, size) + streetBandHeight(lineHeight);
 }
-// The street line's offset from the top of the overlay's padded content: a
-// line `fontLineHeight` tall centred where the larger font's
-// `bandLineHeight` line sits, at the overlay's top edge.
-constexpr int32_t streetOffset(int32_t bandLineHeight,
-                               int32_t fontLineHeight) {
-  return -kOverlayPadding + (bandLineHeight - fontLineHeight) / 2;
+
+// The turn arrow: a 100 px square image (navup.c) whose pixels drawn at half
+// opacity or more span rows 9-87 and columns 26-73 (only faint edge pixels lie
+// outside), turned about its centre and zoomed. Size 6
+// zooms it by 384/256 on screens taller than 320 px, else by 192/256.
+constexpr int32_t kArrowImageSize = 100;
+constexpr int32_t kArrowPivot = 50;
+constexpr int32_t kArrowFirstRow = 9;
+constexpr int32_t kArrowLastRow = 87;
+constexpr int32_t kArrowFirstColumn = 26;
+constexpr int32_t kArrowLastColumn = 73;
+constexpr int32_t arrowZoom(int32_t screenHeight, uint8_t size) {
+  return scaled(screenHeight > 320 ? 384 : 192, size);
 }
-// Screen row of that line's top.
-constexpr int32_t streetTop(int32_t screenHeight, int32_t bandLineHeight,
-                            int32_t fontLineHeight) {
-  return screenHeight - overlayHeight(screenHeight, bandLineHeight) +
-         kOverlayPadding + streetOffset(bandLineHeight, fontLineHeight);
+// How far the arrow's drawn pixels reach above its centre, in image pixels,
+// for the angles Map + Navigation uses (tenths of a degree, clockwise).
+constexpr int32_t arrowReachAbove(int32_t angleTenths) {
+  const int32_t angle = ((angleTenths % 3600) + 3600) % 3600;
+  if (angle == 900) // right: the image's left edge points up
+    return kArrowPivot - kArrowFirstColumn;
+  if (angle == 2700) // left: its right edge points up
+    return kArrowLastColumn + 1 - kArrowPivot;
+  if (angle == 1800) // U-turn: upside down
+    return kArrowLastRow + 1 - kArrowPivot;
+  return kArrowPivot - kArrowFirstRow; // ahead, and anything else
+}
+
+// Screen row of the arrow's centre: LVGL's LEFT_MID puts the 100 px image's
+// middle at half the overlay's padded content, then the image moves down by
+// half the street band.
+constexpr int32_t arrowCentreRow(int32_t screenHeight, int32_t height,
+                                 int32_t band) {
+  return screenHeight - height + kOverlayPadding +
+         (height - 2 * kOverlayPadding) / 2 - kArrowImageSize / 2 + band / 2 +
+         kArrowPivot;
+}
+// Screen row of the arrow's top as drawn.
+constexpr int32_t arrowTopRow(int32_t screenHeight, int32_t height,
+                              int32_t band, int32_t zoom,
+                              int32_t angleTenths) {
+  return arrowCentreRow(screenHeight, height, band) -
+         (arrowReachAbove(angleTenths) * zoom + 255) / 256;
+}
+
+// Size 6 puts the arrow's centre 134 px from the left and the distance at
+// 220 px; smaller sizes move both towards the middle of the screen.
+constexpr int32_t kArrowCentreX = 134;
+constexpr int32_t kDistanceX = 220;
+constexpr int32_t kDistanceWidth = 205;
+constexpr int32_t towardsMiddle(int32_t screenWidth, int32_t x, uint8_t size) {
+  return screenWidth / 2 +
+         percentOf(x - screenWidth / 2, kPositionPercent[sizeIndex(size)]);
+}
+// LEFT_MID offsets inside the padded content.
+constexpr int32_t arrowOffsetX(int32_t screenWidth, uint8_t size) {
+  return towardsMiddle(screenWidth, kArrowCentreX, size) - kArrowPivot -
+         kOverlayPadding;
+}
+constexpr int32_t distanceOffsetX(int32_t screenWidth, uint8_t size) {
+  return towardsMiddle(screenWidth, kDistanceX, size) - kOverlayPadding;
+}
+
+// Screen row of the top of a street line `lineHeight` tall: centred halfway
+// between the overlay's top and the arrow's top, never above the overlay.
+constexpr int32_t streetTopRow(int32_t overlayTop, int32_t arrowTop,
+                               int32_t lineHeight) {
+  const int32_t top = (overlayTop + arrowTop - lineHeight + 1) / 2;
+  return top > overlayTop ? top : overlayTop;
 }
 
 // Writes the street line for `instruction` into `buffer`.

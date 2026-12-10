@@ -79,6 +79,11 @@ constexpr uint32_t SUPPORTED_RIDE_STATS_WIDGETS =
     (1UL << (static_cast<uint8_t>(workout_zones::ENABLED
         ? RideStatsWidget::PowerZoneRange : RideStatsWidget::SmartMetric2) + 1U)) - 1U;
 
+constexpr uint8_t MAP_NAVIGATION_MINIMUM_GUIDANCE_SIZE = 1;
+constexpr uint8_t MAP_NAVIGATION_MAXIMUM_GUIDANCE_SIZE = 6;
+constexpr uint8_t MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE =
+    MAP_NAVIGATION_MAXIMUM_GUIDANCE_SIZE;
+
 struct MapProfile {
   uint8_t minPolygonSize = 0;
   uint8_t detailLevel = map_profile_protocol::MAP_DEFAULT_DETAIL_LEVEL;
@@ -98,8 +103,10 @@ struct MapProfile {
   uint8_t birdsEyePerspective =
       map_profile_protocol::MAP_NAVIGATION_DEFAULT_BIRDS_EYE_PERSPECTIVE;
   bool buildings3DEnabled = true;
-  // Map + Navigation only: the street line above the turn arrow.
+  // Map + Navigation only: the street line above the turn arrow, and the
+  // size of the overlay with the arrow, the distance and that line (1-6).
   bool streetNameShown = true;
+  uint8_t guidanceSize = MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE;
 };
 
 struct RideStatsLayout {
@@ -161,10 +168,12 @@ constexpr std::size_t INSTANCE_HEADER_BYTES = 9;
 constexpr std::size_t DOCUMENT_CRC_BYTES = 4;
 constexpr std::size_t EMPTY_PAYLOAD_BYTES = 1;
 constexpr std::size_t MAP_PAYLOAD_BYTES = 16;
-// Map + Navigation ends with its rotation byte and then the street-name flag
-// (client version 39). Older payloads are still read: 19 bytes without the
-// flag (street shown) and the pre-integration 18 bytes without rotation.
-constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES = 20;
+// Map + Navigation ends with its rotation byte, the street-name flag (client
+// version 39) and the guidance size (client version 40). Older payloads are
+// still read: 20 bytes without the size (size 6), 19 bytes without the flag
+// (street shown) and the pre-integration 18 bytes without rotation.
+constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES = 21;
+constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_GUIDANCE_SIZE = 20;
 constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_STREET_NAME = 19;
 constexpr std::size_t MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_ROTATION = 18;
 constexpr std::size_t RIDE_STATS_PAYLOAD_BYTES = 3 + RIDE_STATS_SLOT_COUNT;
@@ -463,7 +472,8 @@ inline bool encodeMapProfile(Writer &writer, const MapProfile &profile,
          writer.byte(profile.birdsEyePerspective) &&
          writer.byte(profile.buildings3DEnabled ? 1 : 0) &&
          writer.byte(profile.rotationMode) &&
-         writer.byte(profile.streetNameShown ? 1 : 0);
+         writer.byte(profile.streetNameShown ? 1 : 0) &&
+         writer.byte(profile.guidanceSize);
 }
 
 inline bool encodePayload(Writer &writer, const ScreenInstance &instance) {
@@ -534,12 +544,17 @@ inline bool decodeMapProfile(Reader &reader, std::size_t payloadLength,
       withoutRotation ||
       (navigation &&
        payloadLength == MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_STREET_NAME);
-  if (payloadLength != payloadSize(type) && !withoutStreetName)
+  const bool withoutGuidanceSize =
+      withoutStreetName ||
+      (navigation &&
+       payloadLength == MAP_NAVIGATION_PAYLOAD_BYTES_WITHOUT_GUIDANCE_SIZE);
+  if (payloadLength != payloadSize(type) && !withoutGuidanceSize)
     return false;
   uint8_t version = 0;
   uint8_t birdsEye = 0;
   uint8_t buildings3D = 0;
   uint8_t streetName = 1;
+  uint8_t guidanceSize = MAP_NAVIGATION_DEFAULT_GUIDANCE_SIZE;
   if (!reader.byte(version) || version != PAYLOAD_VERSION ||
       !reader.byte(profile.minPolygonSize) ||
       !reader.byte(profile.detailLevel) ||
@@ -563,7 +578,12 @@ inline bool decodeMapProfile(Reader &reader, std::size_t payloadLength,
          ((profile.buildings3DEnabled = buildings3D == 1), true) &&
          (withoutRotation || reader.byte(profile.rotationMode)) &&
          (withoutStreetName || (reader.byte(streetName) && streetName <= 1)) &&
-         ((profile.streetNameShown = streetName == 1), true);
+         ((profile.streetNameShown = streetName == 1), true) &&
+         (withoutGuidanceSize ||
+          (reader.byte(guidanceSize) &&
+           guidanceSize >= MAP_NAVIGATION_MINIMUM_GUIDANCE_SIZE &&
+           guidanceSize <= MAP_NAVIGATION_MAXIMUM_GUIDANCE_SIZE)) &&
+         ((profile.guidanceSize = guidanceSize), true);
 }
 
 // Preserve other stored instances when switching to a profile without an

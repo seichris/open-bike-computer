@@ -14,20 +14,57 @@
 
 namespace {
 
-// Larger first. The Navigation screen already draws both.
-const std::array<const lv_font_t *, 2> kStreetFonts = {
-    &lv_font_montserrat_32, &lv_font_montserrat_24};
+namespace layout = map_guidance_layout;
+
 constexpr char kEllipsis[] = "...";
 // An instruction is at most 63 bytes; room for it and the ellipsis.
 constexpr std::size_t kStreetBytes = 72;
 
-lv_obj_t *lastStreet = nullptr;
-char lastInstruction[kStreetBytes] = "";
-lv_obj_t *laidOutOverlay = nullptr;
-bool laidOutStreetShown = false;
+// The overlay as last laid out.
+struct Layout {
+  lv_obj_t *overlay = nullptr;
+  bool streetShown = true;
+  uint8_t size = layout::kDefaultSize;
+  int32_t height = 0;
+  int32_t band = 0;
+  int32_t zoom = 0;
+  uint32_t generation = 0;
+};
+Layout laidOut;
 
-int32_t bandLineHeight() {
-  return lv_font_get_line_height(kStreetFonts.front());
+// The street line as last placed.
+lv_obj_t *placedStreet = nullptr;
+char placedInstruction[kStreetBytes] = "";
+int16_t placedAngle = 0;
+uint32_t placedGeneration = 0;
+
+const lv_font_t *montserrat(int32_t pixels) {
+  switch (pixels) {
+  case 12:
+    return &lv_font_montserrat_12;
+  case 14:
+    return &lv_font_montserrat_14;
+  case 16:
+    return &lv_font_montserrat_16;
+  case 18:
+    return &lv_font_montserrat_18;
+  case 32:
+    return &lv_font_montserrat_32;
+  case 38:
+    return &lv_font_montserrat_38;
+  case 48:
+    return &lv_font_montserrat_48;
+  case 24:
+  default:
+    return &lv_font_montserrat_24;
+  }
+}
+
+// Larger first.
+std::array<const lv_font_t *, 2> streetFonts(uint8_t size) {
+  const std::size_t index = layout::sizeIndex(size);
+  return {montserrat(layout::kStreetFontPixels[index]),
+          montserrat(layout::kSmallStreetFontPixels[index])};
 }
 
 int32_t textWidth(const char *text, const lv_font_t *font) {
@@ -38,8 +75,7 @@ int32_t textWidth(const char *text, const lv_font_t *font) {
 
 // The widest line shown whole with its top at screen row `top`.
 int32_t streetWidth(const lv_font_t *font, int32_t top) {
-  const int32_t contentWidth =
-      TFT_WIDTH - 2 * map_guidance_layout::kOverlayPadding;
+  const int32_t contentWidth = TFT_WIDTH - 2 * layout::kOverlayPadding;
   if (!board::display::round) {
     return contentWidth;
   }
@@ -71,32 +107,24 @@ void shorten(char *text, const lv_font_t *font, int32_t width) {
   text[0] = '\0';
 }
 
-} // namespace
-
-void setMapGuidanceStreet(lv_obj_t *street, const char *instruction) {
-  if (street == nullptr) {
-    return;
-  }
-  char key[kStreetBytes];
-  std::snprintf(key, sizeof(key), "%s", instruction ? instruction : "");
-  if (street == lastStreet && std::strcmp(key, lastInstruction) == 0) {
-    return;
-  }
-  lastStreet = street;
-  std::memcpy(lastInstruction, key, sizeof(key));
-
+// Picks the font, cuts the text and places the line for the current layout
+// and the arrow's angle.
+void placeStreet(lv_obj_t *street, const char *key, int16_t arrowAngle) {
   // Leaves room for shorten() to add the ellipsis.
   char text[kStreetBytes];
-  map_guidance_layout::streetText(key, text,
-                                  sizeof(text) - (sizeof(kEllipsis) - 1));
-  const int32_t bandLine = bandLineHeight();
-  const lv_font_t *font = kStreetFonts.back();
+  layout::streetText(key, text, sizeof(text) - (sizeof(kEllipsis) - 1));
+  const int32_t overlayTop = TFT_HEIGHT - laidOut.height;
+  const int32_t arrowTop = layout::arrowTopRow(
+      TFT_HEIGHT, laidOut.height, laidOut.band, laidOut.zoom, arrowAngle);
+  const auto fonts = streetFonts(laidOut.size);
+  const lv_font_t *font = fonts.back();
   int32_t width = 0;
-  for (const lv_font_t *candidate : kStreetFonts) {
+  int32_t top = overlayTop;
+  for (const lv_font_t *candidate : fonts) {
     font = candidate;
-    width = streetWidth(
-        font, map_guidance_layout::streetTop(TFT_HEIGHT, bandLine,
-                                             lv_font_get_line_height(font)));
+    top = layout::streetTopRow(overlayTop, arrowTop,
+                               lv_font_get_line_height(font));
+    width = streetWidth(font, top);
     if (textWidth(text, font) <= width) {
       break;
     }
@@ -105,40 +133,82 @@ void setMapGuidanceStreet(lv_obj_t *street, const char *instruction) {
     shorten(text, font, width);
   }
 
-  const int32_t lineHeight = lv_font_get_line_height(font);
   lv_obj_set_style_text_font(street, font, 0);
-  lv_obj_set_size(street, width, lineHeight);
+  lv_obj_set_size(street, width, lv_font_get_line_height(font));
+  // TOP_MID offsets count from the top of the overlay's padded content.
   lv_obj_align(street, LV_ALIGN_TOP_MID, 0,
-               map_guidance_layout::streetOffset(bandLine, lineHeight));
+               top - overlayTop - layout::kOverlayPadding);
   lv_label_set_text(street, text);
 }
 
-void setMapGuidanceStreetShown(const MapGuidanceOverlayParts &parts,
-                               bool shown) {
+} // namespace
+
+void setMapGuidanceStreet(const MapGuidanceOverlayParts &parts,
+                          const char *instruction, int16_t arrowAngle) {
+  lv_obj_t *street = parts.street;
+  if (street == nullptr || parts.overlay != laidOut.overlay) {
+    return;
+  }
+  char key[kStreetBytes];
+  std::snprintf(key, sizeof(key), "%s", instruction ? instruction : "");
+  if (street == placedStreet && arrowAngle == placedAngle &&
+      placedGeneration == laidOut.generation &&
+      std::strcmp(key, placedInstruction) == 0) {
+    return;
+  }
+  placedStreet = street;
+  placedAngle = arrowAngle;
+  placedGeneration = laidOut.generation;
+  std::memcpy(placedInstruction, key, sizeof(key));
+  placeStreet(street, key, arrowAngle);
+}
+
+void setMapGuidanceLayout(const MapGuidanceOverlayParts &parts,
+                          bool streetShown, uint8_t size) {
   if (parts.overlay == nullptr || parts.street == nullptr ||
       parts.arrow == nullptr || parts.distance == nullptr) {
     return;
   }
-  if (parts.overlay == laidOutOverlay && shown == laidOutStreetShown) {
+  size = layout::isValidSize(size) ? size : layout::kDefaultSize;
+  if (parts.overlay == laidOut.overlay && streetShown == laidOut.streetShown &&
+      size == laidOut.size) {
     return;
   }
-  laidOutOverlay = parts.overlay;
-  laidOutStreetShown = shown;
+  const std::size_t index = layout::sizeIndex(size);
+  laidOut.overlay = parts.overlay;
+  laidOut.streetShown = streetShown;
+  laidOut.size = size;
+  laidOut.band =
+      streetShown
+          ? layout::streetBandHeight(lv_font_get_line_height(
+                montserrat(layout::kStreetFontPixels[index])))
+          : 0;
+  laidOut.height = layout::baseOverlayHeight(TFT_HEIGHT, size) + laidOut.band;
+  laidOut.zoom = layout::arrowZoom(TFT_HEIGHT, size);
+  ++laidOut.generation;
 
-  const int32_t band =
-      shown ? map_guidance_layout::streetBandHeight(bandLineHeight()) : 0;
-  const int32_t height = map_guidance_layout::baseOverlayHeight(TFT_HEIGHT) + band;
-  lv_obj_set_size(parts.overlay, TFT_WIDTH, height);
-  lv_obj_set_pos(parts.overlay, 0, TFT_HEIGHT - height);
-  if (shown) {
+  lv_obj_set_size(parts.overlay, TFT_WIDTH, laidOut.height);
+  lv_obj_set_pos(parts.overlay, 0, TFT_HEIGHT - laidOut.height);
+  if (streetShown) {
     lv_obj_clear_flag(parts.street, LV_OBJ_FLAG_HIDDEN);
   } else {
     lv_obj_add_flag(parts.street, LV_OBJ_FLAG_HIDDEN);
   }
   // With the street, the arrow and the distance sit half the band lower in an
   // overlay one band taller: the same pixels as without it.
-  lv_obj_align(parts.arrow, LV_ALIGN_LEFT_MID, 76, band / 2);
-  lv_obj_align(parts.distance, LV_ALIGN_LEFT_MID, 212, band / 2);
+  lv_img_set_zoom(parts.arrow, laidOut.zoom);
+  lv_obj_align(parts.arrow, LV_ALIGN_LEFT_MID,
+               layout::arrowOffsetX(TFT_WIDTH, size), laidOut.band / 2);
+  lv_obj_set_style_text_font(
+      parts.distance, montserrat(layout::kDistanceFontPixels[index]), 0);
+  lv_obj_set_width(parts.distance,
+                   layout::scaled(layout::kDistanceWidth, size));
+  lv_obj_align(parts.distance, LV_ALIGN_LEFT_MID,
+               layout::distanceOffsetX(TFT_WIDTH, size), laidOut.band / 2);
+  if (placedStreet == parts.street) {
+    placedGeneration = laidOut.generation;
+    placeStreet(parts.street, placedInstruction, placedAngle);
+  }
 }
 
 MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent) {
@@ -149,31 +219,28 @@ MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent) {
   lv_obj_add_flag(parts.overlay, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_bg_color(parts.overlay, lv_color_black(), 0);
   lv_obj_set_style_bg_opa(parts.overlay, 230, 0);
-  lv_obj_set_style_pad_all(parts.overlay, map_guidance_layout::kOverlayPadding,
-                           0);
+  lv_obj_set_style_pad_all(parts.overlay, layout::kOverlayPadding, 0);
 
   parts.street = lv_label_create(parts.overlay);
   lv_obj_set_style_text_color(parts.street, lv_color_white(), 0);
   lv_obj_set_style_text_align(parts.street, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_long_mode(parts.street, LV_LABEL_LONG_CLIP);
-  lastStreet = nullptr;
-  setMapGuidanceStreet(parts.street, "");
 
   parts.arrow = lv_img_create(parts.overlay);
   LV_IMG_DECLARE(navup);
   lv_img_set_src(parts.arrow, &navup);
   applyNavigationArrowStyle(parts.arrow);
-  lv_img_set_zoom(parts.arrow, TFT_HEIGHT > 320 ? iconScale * 2 : iconScale);
-  lv_img_set_pivot(parts.arrow, 50, 50);
+  lv_img_set_pivot(parts.arrow, layout::kArrowPivot, layout::kArrowPivot);
 
   parts.distance = lv_label_create(parts.overlay);
-  lv_obj_set_width(parts.distance, 205);
-  lv_obj_set_style_text_font(parts.distance, &lv_font_montserrat_48, 0);
   lv_obj_set_style_text_color(parts.distance, lv_color_white(), 0);
   lv_obj_set_style_text_align(parts.distance, LV_TEXT_ALIGN_LEFT, 0);
   lv_label_set_long_mode(parts.distance, LV_LABEL_LONG_CLIP);
   lv_label_set_text_static(parts.distance, "--");
-  laidOutOverlay = nullptr;
-  setMapGuidanceStreetShown(parts, true);
+
+  laidOut = Layout{};
+  placedStreet = nullptr;
+  setMapGuidanceLayout(parts, true, layout::kDefaultSize);
+  setMapGuidanceStreet(parts, "", 0);
   return parts;
 }

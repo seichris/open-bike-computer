@@ -639,20 +639,90 @@ int main() {
     static_assert(guide::baseOverlayHeight(466) == 155);
     static_assert(guide::overlayHeight(466, 35) == 187);
     static_assert(guide::overlayHeight(502, 35) == 199);
-    // The larger font's line starts at the overlay's top edge; the smaller
-    // one is centred where it would be.
-    static_assert(guide::streetOffset(35, 35) == -guide::kOverlayPadding);
-    static_assert(guide::streetTop(466, 35, 35) == 279);
-    static_assert(guide::streetTop(466, 35, 27) == 283);
-    static_assert(guide::streetTop(502, 35, 35) == 303);
+    // The arrow's centre is the same row with and without the street band:
+    // the arrow and the distance keep their pixels.
+    static_assert(guide::arrowCentreRow(466, 187, 32) == 388);
+    static_assert(guide::arrowCentreRow(466, 155, 0) == 388);
+    static_assert(guide::arrowCentreRow(502, 199, 32) == 418);
+    static_assert(guide::arrowCentreRow(502, 167, 0) == 418);
+    // How far the arrow reaches above its centre (navup.c's pixels at half
+    // opacity or more).
+    static_assert(guide::arrowReachAbove(0) == 41);
+    static_assert(guide::arrowReachAbove(900) == 24);
+    static_assert(guide::arrowReachAbove(-900) == 24);
+    static_assert(guide::arrowReachAbove(1800) == 38);
+    // Size 6 is the overlay as it was: zoom 384, arrow at 76 px and distance
+    // at 212 px inside the padding, 205 px wide.
+    static_assert(guide::arrowZoom(466, 6) == 384);
+    static_assert(guide::arrowZoom(240, 6) == 192);
+    static_assert(guide::arrowOffsetX(466, 6) == 76);
+    static_assert(guide::distanceOffsetX(466, 6) == 212);
+    static_assert(guide::scaled(guide::kDistanceWidth, 6) == 205);
+    static_assert(guide::sizeIndex(0) == 5 && guide::sizeIndex(7) == 5);
+    // Smaller sizes: lower overlays, smaller arrows, all towards the middle.
+    constexpr int32_t kBase466[6] = {62, 74, 90, 109, 130, 155};
+    for (uint8_t size = 1; size <= 6; ++size) {
+      assert(guide::baseOverlayHeight(466, size) == kBase466[size - 1]);
+      if (size > 1) {
+        assert(guide::baseOverlayHeight(466, size - 1) <
+               guide::baseOverlayHeight(466, size));
+        assert(guide::arrowZoom(466, size - 1) < guide::arrowZoom(466, size));
+        assert(guide::kDistanceFontPixels[size - 2] <
+               guide::kDistanceFontPixels[size - 1]);
+        assert(guide::kStreetFontPixels[size - 2] <=
+               guide::kStreetFontPixels[size - 1]);
+        assert(guide::arrowOffsetX(466, size - 1) >
+               guide::arrowOffsetX(466, size));
+      }
+    }
+    static_assert(guide::arrowZoom(466, 1) == 154);
+
+    // The street line is centred halfway between the overlay's top and the
+    // arrow's top as turned, so it has black above it and ends above the
+    // arrow's tip, in both fonts of every size, for every turn.
+    const auto lineHeight = [](int32_t pixels) {
+      switch (pixels) {
+      case 12: return 15;
+      case 14: return 16;
+      case 16: return 18;
+      case 18: return 21;
+      case 24: return 27;
+      case 32: return 35;
+      default: return 0;
+      }
+    };
     for (const int32_t screenHeight : {466, 502}) {
-      for (const int32_t lineHeight : {35, 27}) {
-        // The line ends the gap above where the row of arrow and distance
-        // began before: the old overlay's top plus its padding.
-        const int32_t top = guide::streetTop(screenHeight, 35, lineHeight);
-        assert(top + lineHeight + guide::kStreetGap <=
-               screenHeight - guide::baseOverlayHeight(screenHeight) +
-                   guide::kOverlayPadding);
+      for (uint8_t size = 1; size <= 6; ++size) {
+        const std::size_t index = guide::sizeIndex(size);
+        const int32_t band = guide::streetBandHeight(
+            lineHeight(guide::kStreetFontPixels[index]));
+        const int32_t height =
+            guide::overlayHeight(screenHeight,
+                                 lineHeight(guide::kStreetFontPixels[index]),
+                                 size);
+        const int32_t overlayTop = screenHeight - height;
+        // The arrow and the distance sit on the same row without the band.
+        assert(guide::arrowCentreRow(screenHeight, height, band) ==
+               guide::arrowCentreRow(
+                   screenHeight, guide::baseOverlayHeight(screenHeight, size),
+                   0));
+        for (const int32_t angle : {0, 900, -900, 1800}) {
+          const int32_t arrowTop = guide::arrowTopRow(
+              screenHeight, height, band, guide::arrowZoom(screenHeight, size),
+              angle);
+          assert(arrowTop > overlayTop);
+          for (const int32_t pixels : {guide::kStreetFontPixels[index],
+                                       guide::kSmallStreetFontPixels[index]}) {
+            const int32_t line = lineHeight(pixels);
+            const int32_t top = guide::streetTopRow(overlayTop, arrowTop, line);
+            assert(top > overlayTop);
+            assert(top + line <= arrowTop);
+            // Centred: the space above and below differ by at most a pixel.
+            const int32_t above = top - overlayTop;
+            const int32_t below = arrowTop - (top + line);
+            assert(above - below >= -1 && above - below <= 1);
+          }
+        }
       }
       // The rider's marker sits at mid-screen; at its default size (96 px)
       // pointing ahead its tail and outline end 39 px lower. The overlay
@@ -660,13 +730,41 @@ int main() {
       assert(screenHeight - guide::overlayHeight(screenHeight, 35) >
              screenHeight / 2 + 39);
     }
-    // On the round panel the line lies where the circle is wide: 434 px in
-    // Montserrat 32 and 437 px in 24, against 450 px of overlay inside its
-    // padding.
-    static_assert(nav::roundLineWidth(466, guide::streetTop(466, 35, 35), 35) ==
-                  434);
-    static_assert(nav::roundLineWidth(466, guide::streetTop(466, 35, 27), 27) ==
-                  437);
+    // Size 6 with the street, arrow ahead: the line (Montserrat 32) starts 6
+    // px below the overlay's top instead of at it; for a turn, 19 px. The
+    // round panel narrows below its middle, so the line has 430 and 418 px
+    // there instead of 434 at the top.
+    static_assert(guide::arrowTopRow(466, 187, 32, 384, 0) == 326);
+    static_assert(guide::streetTopRow(279, 326, 35) == 285);
+    static_assert(guide::arrowTopRow(466, 187, 32, 384, -900) == 352);
+    static_assert(guide::streetTopRow(279, 352, 35) == 298);
+    static_assert(nav::roundLineWidth(466, 285, 35) == 430);
+    static_assert(nav::roundLineWidth(466, 298, 35) == 418);
+    // On the round panel the smaller sizes keep the arrow's tip, tail and
+    // sides, as turned, inside the circle (size 6 is the original layout).
+    for (uint8_t size = 1; size <= 5; ++size) {
+      const int32_t height = guide::baseOverlayHeight(466, size);
+      const int32_t zoom = guide::arrowZoom(466, size);
+      const int32_t centreX = guide::arrowOffsetX(466, size) +
+                              guide::kOverlayPadding + guide::kArrowPivot;
+      const int32_t centreY = guide::arrowCentreRow(466, height, 0);
+      const int32_t reach[4] = {
+          guide::kArrowPivot - guide::kArrowFirstRow,      // up
+          guide::kArrowLastColumn + 1 - guide::kArrowPivot, // right
+          guide::kArrowLastRow + 1 - guide::kArrowPivot,   // down
+          guide::kArrowPivot - guide::kArrowFirstColumn,   // left
+      };
+      for (int turn = 0; turn < 4; ++turn) {
+        for (int side = 0; side < 4; ++side) {
+          const int32_t distance = reach[(side + 4 - turn) % 4] * zoom / 256;
+          const int64_t dx = centreX - 233 +
+                             (side == 1 ? distance : side == 3 ? -distance : 0);
+          const int64_t dy = centreY - 233 +
+                             (side == 2 ? distance : side == 0 ? -distance : 0);
+          assert(dx * dx + dy * dy <= 233LL * 233LL);
+        }
+      }
+    }
   }
   return 0;
 }
