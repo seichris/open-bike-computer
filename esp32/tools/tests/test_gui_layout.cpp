@@ -511,7 +511,18 @@ int main() {
     assert(nav::clippedHeight(-5, lineHeight[3]) == 0);
     assert(nav::clippedHeight(available, 0) == available);
 
-    // Every text that fits some font ends above the distance with the gap.
+    // The text is centred in the space above the distance: one line of the
+    // largest font sits at y 132 on the 1.75 (y 141 on the 2.06), not at the
+    // top. A text that fills the space, or is cut, starts at the top.
+    static_assert(nav::centredTop(170, 50) == 132);
+    static_assert(nav::centredTop(188, 50) == 141);
+    static_assert(nav::centredTop(170, 39) == 137);
+    static_assert(nav::centredTop(170, 100) == 107);
+    static_assert(nav::centredTop(170, 170) == nav::kInstructionTop);
+    static_assert(nav::centredTop(170, 200) == nav::kInstructionTop);
+
+    // Every text that fits some font ends above the distance with the gap,
+    // and as much space is left above it as below.
     for (int32_t lines = 1; lines <= 6; ++lines) {
       for (const bool inside : {true, false}) {
         const auto wrapped = candidates(lines, lines, lines, lines, inside);
@@ -521,9 +532,15 @@ int main() {
           continue;
         }
         assert(wrapped[index].insideScreen);
-        assert(nav::kInstructionTop + wrapped[index].height +
-                   nav::kGapAboveDistance <=
+        const int32_t top = nav::centredTop(available, wrapped[index].height);
+        const int32_t bottom = top + wrapped[index].height;
+        assert(top >= nav::kInstructionTop);
+        assert(bottom + nav::kGapAboveDistance <=
                nav::distanceTop(screenHeight, lineHeight[0]));
+        const int32_t below =
+            nav::kInstructionTop + available - bottom;
+        assert(below - (top - nav::kInstructionTop) >= 0 &&
+               below - (top - nav::kInstructionTop) <= 1);
       }
     }
     assert(available / lineHeight[0] == 3);
@@ -559,6 +576,23 @@ int main() {
     // "Turn sharp right" is 395 px and lost its end letters' corners.
     static_assert(360 <= nav::roundLineWidth(466, nav::kInstructionTop, 50));
     static_assert(395 > nav::roundLineWidth(466, nav::kInstructionTop, 50));
+    // Centred lower down, the panel is wider: one line of the largest font
+    // may be 431 px ("Head northeast." is 393 px), two lines 408 px, and
+    // "Kurfuerstendamm 21" (404 px in Montserrat 38) is one line of 38.
+    static_assert(nav::roundLineWidth(466, nav::centredTop(170, 50), 50) ==
+                  431);
+    static_assert(nav::roundLineWidth(466, nav::centredTop(170, 100), 50) ==
+                  408);
+    static_assert(nav::roundLineWidth(466, nav::centredTop(170, 39), 39) ==
+                  433);
+    // A centred text's first line is never narrower than at the top.
+    for (std::size_t font = 0; font < lineHeight.size(); ++font) {
+      for (int32_t lines = 1; lines * lineHeight[font] <= 170; ++lines) {
+        const int32_t top = nav::centredTop(170, lines * lineHeight[font]);
+        assert(nav::roundLineWidth(466, top, lineHeight[font]) >=
+               nav::roundLineWidth(466, nav::kInstructionTop, lineHeight[font]));
+      }
+    }
   }
   return 0;
 }

@@ -62,18 +62,19 @@ static int32_t roundDiameter() {
 }
 
 // How tall `text` is when wrapped at `width`, whether a round panel shows
-// each of its lines whole and whether a line ends inside a word. The
-// wrapping and the widths are the label's own.
+// each of its lines whole where the text is centred in `available`, and
+// whether a line ends inside a word. The wrapping and the widths are the
+// label's own.
 static navigation_instruction_layout::Candidate
 measureInstruction(const char *text, const lv_font_t *font, int32_t width,
-                   int32_t letterSpace, int32_t lineSpace) {
+                   int32_t letterSpace, int32_t lineSpace, int32_t available) {
   lv_point_t size{};
   lv_text_get_size(&size, text, font, letterSpace, lineSpace, width,
                    LV_TEXT_FLAG_NONE);
   navigation_instruction_layout::Candidate measured{size.y, true, true};
   const int32_t diameter = roundDiameter();
   const int32_t lineHeight = lv_font_get_line_height(font);
-  int32_t lineTop = navigation_instruction_layout::kInstructionTop;
+  int32_t lineTop = navigation_instruction_layout::centredTop(available, size.y);
   for (const char *cursor = text; *cursor != '\0';) {
     int32_t lineWidth = 0;
     const uint32_t length = lv_text_get_next_line(
@@ -106,42 +107,58 @@ void setNavigationInstruction(const char *formatted) {
       lv_obj_get_style_text_letter_space(nameNav, LV_PART_MAIN);
   const int32_t lineSpace =
       lv_obj_get_style_text_line_space(nameNav, LV_PART_MAIN);
+  // The distance label is one line of the largest font.
+  const int32_t available = navigation_instruction_layout::availableHeight(
+      TFT_HEIGHT, lv_font_get_line_height(kInstructionFonts[0]));
   // Each font at the label's width, then at the width a round panel shows at
-  // the first line. Lines further down have more room than the first, so a
-  // text wrapped at that width is inside the panel.
+  // the text's first line. Lines further down have more room than the first,
+  // so a text wrapped at that width is inside the panel.
   std::array<navigation_instruction_layout::Candidate,
              2 * kInstructionFonts.size()>
       candidates{};
   std::array<int32_t, 2 * kInstructionFonts.size()> widths{};
   const int32_t fullWidth = instructionWidth();
+  const int32_t diameter = roundDiameter();
   for (std::size_t index = 0; index < kInstructionFonts.size(); ++index) {
     const lv_font_t *font = kInstructionFonts[index];
+    const int32_t lineHeight = lv_font_get_line_height(font);
     const std::size_t full = 2 * index;
     const std::size_t narrow = full + 1;
     widths[full] = fullWidth;
-    candidates[full] =
-        measureInstruction(formatted, font, fullWidth, letterSpace, lineSpace);
-    const int32_t roundWidth =
-        roundDiameter() > 0
-            ? navigation_instruction_layout::roundLineWidth(
-                  roundDiameter(),
-                  navigation_instruction_layout::kInstructionTop,
-                  lv_font_get_line_height(font))
-            : fullWidth;
-    if (roundWidth < fullWidth) {
-      widths[narrow] = roundWidth;
-      candidates[narrow] = measureInstruction(formatted, font, roundWidth,
-                                              letterSpace, lineSpace);
-    } else {
-      // A rectangular panel has one width for every line.
-      widths[narrow] = fullWidth;
-      candidates[narrow] = candidates[full];
+    candidates[full] = measureInstruction(formatted, font, fullWidth,
+                                          letterSpace, lineSpace, available);
+    // A rectangular panel has one width for every line.
+    widths[narrow] = fullWidth;
+    candidates[narrow] = candidates[full];
+    if (diameter <= 0) {
+      continue;
+    }
+    // Wrapping at the first line's width can add a line, which moves the
+    // centred text up where the panel is narrower, so narrow it again until
+    // the lines fit. The width at kInstructionTop always does.
+    for (int attempt = 0; attempt < 4 && !candidates[narrow].insideScreen;
+         ++attempt) {
+      const int32_t width = navigation_instruction_layout::roundLineWidth(
+          diameter,
+          navigation_instruction_layout::centredTop(available,
+                                                    candidates[narrow].height),
+          lineHeight);
+      if (width >= widths[narrow]) {
+        break;
+      }
+      widths[narrow] = width;
+      candidates[narrow] = measureInstruction(formatted, font, width,
+                                              letterSpace, lineSpace,
+                                              available);
+    }
+    if (!candidates[narrow].insideScreen) {
+      widths[narrow] = navigation_instruction_layout::roundLineWidth(
+          diameter, navigation_instruction_layout::kInstructionTop, lineHeight);
+      candidates[narrow] = measureInstruction(
+          formatted, font, widths[narrow], letterSpace, lineSpace, available);
     }
   }
 
-  // The distance label is one line of the largest font.
-  const int32_t available = navigation_instruction_layout::availableHeight(
-      TFT_HEIGHT, lv_font_get_line_height(kInstructionFonts[0]));
   const std::size_t chosen =
       navigation_instruction_layout::candidateIndex(candidates, available);
   const lv_font_t *font = kInstructionFonts[chosen / 2];
@@ -154,6 +171,9 @@ void setNavigationInstruction(const char *formatted) {
                    ? LV_SIZE_CONTENT
                    : navigation_instruction_layout::clippedHeight(
                          available, lv_font_get_line_height(font) + lineSpace));
+  lv_obj_align(nameNav, LV_ALIGN_TOP_MID, 0,
+               navigation_instruction_layout::centredTop(
+                   available, candidates[chosen].height));
   lv_label_set_text(nameNav, formatted);
 }
 

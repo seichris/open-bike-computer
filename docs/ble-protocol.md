@@ -61,12 +61,13 @@ phone's own screens and spoken directions keep the text as it was.
 On the Bicino's Navigation screen the instruction sits above the distance and
 the arrow, which keep their place and size. It is drawn in the largest of four
 font sizes (Montserrat 48, 38, 32 and 24) whose wrapped text ends above the
-distance; on the round 1.75-inch panel every line must also lie inside the
-circle, so a wide first line is wrapped narrower or drawn smaller. Text that
-fits in three lines of the largest size, inside the panel, looks as it always
-did. An instruction too long for the smallest size is cut after its last whole
-line. Map + Navigation
-shows the arrow and the distance only.
+distance, and is centred in the space between y 72 and the distance, so a
+one-line instruction sits just above the distance rather than at the top. On
+the round 1.75-inch panel every line must also lie inside the circle, so a
+wide first line is wrapped narrower or drawn smaller; lower down the circle is
+wider, so a short centred instruction keeps a larger size. An instruction too
+long for the smallest size starts at the top and is cut after its last whole
+line. Map + Navigation shows the arrow and the distance only.
 
 If iOS has cached an older GATT table and does not discover `2A6F`, `2A72`,
 `2A73`, or the workout characteristic, the app falls back to framed binary
