@@ -1344,7 +1344,11 @@ legacy course-up default, and an 18- or 19-byte payload shows the street name.
 Firmware that reads the street-name flag advertises CAP2 extended bit `10`
 (`map_navigation_street_name`, client version `39`) and always returns 20 bytes;
 iOS sends the 20th byte only to such firmware, since older firmware accepts
-only 19. The orientation control
+only 19. The returned layout is not tailored to the client version, so an app
+before client version `39` cannot read it from such firmware; older apps are
+not supported. Firmware moved back to a version before the flag cannot read a
+stored 20-byte layout either, and builds a new one from its map settings as on
+a first start. The orientation control
 is effective only when the device also advertises bit `24`; production retains
 its existing hardware-qualification gate. Ride
 Stats uses payload version `1`, layout kind `1`, slot count `7`, then seven
