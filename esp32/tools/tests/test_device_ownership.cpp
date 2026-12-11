@@ -523,6 +523,105 @@ int main() {
          currentName.response[0] == 'R' && currentName.response[1] == '2');
   assert(rebooted.deviceName() == "Road bike");
 
+  {
+    // A new app process on a link iOS kept open for a bonded iPhone: plaintext
+    // INFO and OWNER leave the signed-in session alone, and only a PROOF made
+    // with the owner key ends it, without beginning a new one on that link.
+    DeviceOwnership held;
+    assert(held.begin());
+    const auto signIn = [&](DeviceOwnership &target, uint32_t nowMs) {
+      const auto challenge =
+          split(target.handle("OWNER|" + ownerHex + "|" + clientNonce, nowMs)
+                    .response);
+      assert(challenge.size() == 5 && challenge[0] == "SERVER2");
+      const std::string message = "client2|" + stableId + "|" + ownerHex +
+                                  "|" + clientNonce + "|" + challenge[3];
+      assert(target
+                 .handle("PROOF|" + ownerHex + "|" + clientNonce + "|" +
+                             challenge[3] + "|" +
+                             proof(firstMaterial.ownerKey, message),
+                         nowMs + 1)
+                 .event == Event::Authenticated);
+    };
+    signIn(held, 60);
+    assert(held.isSessionAuthenticated());
+
+    const auto info = held.handleSignedInTakeover("INFO", 62);
+    assert(info.matched && info.response.rfind("DEVICE|2|", 0) == 0);
+    assert(held.isSessionAuthenticated());
+
+    assert(held.handleSignedInTakeover(
+                   "OWNER|" + std::string(32, '0') + "|" + clientNonce, 63)
+               .response == "DENIED|" + stableId);
+    assert(held.isSessionAuthenticated());
+
+    const auto challenge = split(
+        held.handleSignedInTakeover("OWNER|" + ownerHex + "|" + clientNonce,
+                                    64)
+            .response);
+    assert(challenge.size() == 5 && challenge[0] == "SERVER2");
+    assert(challenge[4] ==
+           proof(firstMaterial.ownerKey, "server2|" + stableId + "|" +
+                                             ownerHex + "|" + clientNonce +
+                                             "|" + challenge[3]));
+    assert(held.isSessionAuthenticated());
+    const std::string takeoverMessage = "client2|" + stableId + "|" +
+                                        ownerHex + "|" + clientNonce + "|" +
+                                        challenge[3];
+    const OwnerKey wrongKey = keyFromHex(std::string(64, '1'));
+    assert(held.handleSignedInTakeover(
+                   "PROOF|" + ownerHex + "|" + clientNonce + "|" +
+                       challenge[3] + "|" + proof(wrongKey, takeoverMessage),
+                   65)
+               .response == "DENIED|" + stableId);
+    assert(held.isSessionAuthenticated());
+    // A failed proof spends the challenge: the right proof for it is refused.
+    assert(held.handleSignedInTakeover(
+                   "PROOF|" + ownerHex + "|" + clientNonce + "|" +
+                       challenge[3] + "|" +
+                       proof(firstMaterial.ownerKey, takeoverMessage),
+                   66)
+               .response == "DENIED|" + stableId);
+    assert(held.isSessionAuthenticated());
+    // A PROOF with no challenge of its own is refused.
+    assert(held.handleSignedInTakeover(
+                   "PROOF|" + ownerHex + "|" + clientNonce + "|" +
+                       challenge[3] + "|" +
+                       proof(firstMaterial.ownerKey, takeoverMessage),
+                   67)
+               .response == "DENIED|" + stableId);
+
+    const auto second = split(
+        held.handleSignedInTakeover("OWNER|" + ownerHex + "|" + clientNonce,
+                                    68)
+            .response);
+    assert(second.size() == 5);
+    const std::string secondMessage = "client2|" + stableId + "|" + ownerHex +
+                                      "|" + clientNonce + "|" + second[3];
+    const auto replaced = held.handleSignedInTakeover(
+        "PROOF|" + ownerHex + "|" + clientNonce + "|" + second[3] + "|" +
+            proof(firstMaterial.ownerKey, secondMessage),
+        69);
+    assert(replaced.matched && replaced.event == Event::None &&
+           replaced.response.empty());
+    assert(!held.isSessionAuthenticated());
+    // Without a signed-in session the handler does nothing at all.
+    assert(!held.handleSignedInTakeover("INFO", 70).matched);
+
+    // Nothing else goes through it.
+    signIn(held, 71);
+    assert(!held.handleSignedInTakeover("UNPAIR", 73).matched);
+    assert(!held.handleSignedInTakeover("LINK_END", 73).matched);
+    assert(held.isSessionAuthenticated());
+
+    // LINK_END ends the signed-in session; the caller then ends the link.
+    const auto ended = held.handle("LINK_END", 74);
+    assert(ended.matched && ended.event == Event::None &&
+           ended.response.empty());
+    assert(!held.isSessionAuthenticated());
+    assert(held.handle("LINK_END", 75).response == "ERROR|link_end_rejected");
+  }
+
   const std::string watchControllerId =
       "102132435465768798a9bacbdcedfe0f";
   const OwnerKey watchControllerKey = keyFromHex(

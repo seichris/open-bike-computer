@@ -216,15 +216,32 @@ sends the device nothing when the app process goes (no subscription changes),
 and a restarted app that waited for an advertisement would wait forever.
 Therefore, when a trusted-reconnect scan has seen no advertisement for five
 seconds and `retrieveConnectedPeripherals(withServices:)` lists the trusted
-Bicino, the app connects to that link and starts over as on any new link. On a
-signed-in link the device treats a plaintext `INFO` or `OWNER|…` on the auth
-characteristic (which a signed-in app never sends unprotected) as a new app
-process: it ends the old session and the link without acting on the message,
-then advertises, and the app signs in on a fresh link. The handshake is still
-only ever completed on a link whose old session the device has ended. Checked
-on a 1.75-inch board with an iPhone 13 Pro (2026-12-11): an app restarted while
-iOS held the link was signed in again about eight seconds later, Music
-included.
+Bicino, the app connects to that link and signs in as on any new link. On a
+signed-in link the device hands a plaintext `INFO`, `OWNER|…` or `PROOF|…` on
+the auth characteristic (which a signed-in app never sends unprotected) to a
+separate takeover handler instead of rejecting it. `INFO` and `OWNER` are
+answered in plaintext and leave the signed-in session alone; the owner
+challenge is held apart from the ordinary one and is spent by the first
+`PROOF`. Only a `PROOF` made with the owner key ends the old session; it never
+begins a new one on that link. The device ends the link instead of answering,
+then advertises, and the app signs in on a fresh link. Any other plaintext on a
+signed-in link is still rejected and never reaches the legacy parser, and the
+signed-in app ignores the plaintext answers (it accepts only protected ones on
+that link). Another app on the same iPhone can therefore read the device's
+public `INFO` and ask for a challenge, as on any fresh link, but cannot end the
+owner's session. Checked on a 1.75-inch board with an iPhone 13 Pro
+(2026-12-11, with the earlier rule that `INFO` alone ended the session): an app
+restarted while iOS held the link was signed in again about eight seconds
+later, Music included.
+
+The same iPhone also keeps the link when the app cancels it. Before the app
+lets go of a signed-in link on purpose (Disconnect, yielding to a Watch-direct
+ride, disconnecting to search for another Bicino) it sends the protected
+`LINK_END`. The device ends the session and the link without an answer, and
+advertises for the Watch or another phone. The app cancels the connection
+itself one second later if the link is still up; a new connection attempt in
+between supersedes that cancel. `LINK_END` on a link that is not signed in is
+answered with `ERROR|link_end_rejected`.
 
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies

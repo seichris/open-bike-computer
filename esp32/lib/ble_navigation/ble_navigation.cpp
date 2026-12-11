@@ -2146,9 +2146,13 @@ static bool requireAuthenticated(const char *payloadName) {
 static bool decodeSessionPayload(
     device_ownership::AuthenticatedChannel channel, const std::string &frame,
     std::string &payload, const char *payloadName,
-    bool handshake, bool *wasScopedWatchSession = nullptr) {
+    bool handshake, bool *wasScopedWatchSession = nullptr,
+    bool *signedInTakeover = nullptr) {
   if (wasScopedWatchSession != nullptr) {
     *wasScopedWatchSession = false;
+  }
+  if (signedInTakeover != nullptr) {
+    *signedInTakeover = false;
   }
   if (!deviceOwnershipReady || deviceOwnershipMutex == nullptr ||
       xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(100)) != pdTRUE) {
@@ -2156,7 +2160,7 @@ static bool decodeSessionPayload(
     return handshake && !deviceOwnershipReady;
   }
   const bool requiresFrame = deviceOwnership.isSessionAuthenticated();
-  bool authenticationStateDiverged =
+  const bool authenticationStateDiverged =
       bleSessionAuthenticated && !requiresFrame;
   const bool validFrame =
       !authenticationStateDiverged &&
@@ -2165,21 +2169,24 @@ static bool decodeSessionPayload(
       (!requiresFrame ||
        deviceOwnership.unwrapAuthenticatedPayload(channel, frame, payload));
   // A new app process on a link iOS kept open for a bonded phone
-  // (ownership_disconnect_policy::restartsSignedInLink): end the old session
-  // here and the link below, without acting on the handshake.
-  const bool restartedSignedInLink =
-      ownership_disconnect_policy::restartsSignedInLink(
+  // (ownership_disconnect_policy::isSignedInTakeoverHandshake): only the
+  // ownership handshake path may receive it, as plaintext, and only
+  // DeviceOwnership::handleSignedInTakeover acts on it.
+  const bool takeover =
+      signedInTakeover != nullptr &&
+      ownership_disconnect_policy::isSignedInTakeoverHandshake(
           handshake, requiresFrame, validFrame, frame);
-  if (restartedSignedInLink) {
-    deviceOwnership.resetConnection();
-    authenticationStateDiverged = bleSessionAuthenticated.load();
+  if (takeover) {
+    payload = frame;
+    *signedInTakeover = true;
   }
   const uint32_t nowMs = millis();
   const bool accepted =
-      validFrame &&
-      (!requiresFrame ||
-       channel == device_ownership::AuthenticatedChannel::Auth ||
-       deviceOwnership.authorizeRideWrite(channel, nowMs));
+      takeover ||
+      (validFrame &&
+       (!requiresFrame ||
+        channel == device_ownership::AuthenticatedChannel::Auth ||
+        deviceOwnership.authorizeRideWrite(channel, nowMs)));
   bool rideLeaseGenerationChanged = false;
   if (validFrame && requiresFrame &&
       channel != device_ownership::AuthenticatedChannel::Auth) {
@@ -2228,10 +2235,7 @@ static bool decodeSessionPayload(
         ble_disconnect_diagnostics::LocalCause::OwnershipLost,
         ownership_disconnect_policy::holdMs(false,
                                             firmware_maintenance::active()));
-    Serial.println(restartedSignedInLink
-                       ? "BLE: New app on a signed-in link; ending the old "
-                         "session and the link"
-                       : "BLE: Ownership session was lost; disconnect requested");
+    Serial.println("BLE: Ownership session was lost; disconnect requested");
   }
   if (!accepted) {
     bleDebugStats.updateWith([](BLEDebugStats &stats) {
@@ -2253,9 +2257,11 @@ static bool decodeProtectedCommand(
 }
 
 static bool decodeOwnershipHandshake(const std::string &frame,
-                                     std::string &payload) {
+                                     std::string &payload,
+                                     bool &signedInTakeover) {
   return decodeSessionPayload(device_ownership::AuthenticatedChannel::Auth,
-                              frame, payload, "ownership command", true);
+                              frame, payload, "ownership command", true,
+                              nullptr, &signedInTakeover);
 }
 
 static bool isNimbleCallbackContext();
@@ -3290,7 +3296,8 @@ static void logAuthPayloadPreview(const std::string &value) {
 
 static void handleAuthPayload(const std::string &frame) {
   std::string value;
-  if (!decodeOwnershipHandshake(frame, value)) {
+  bool signedInTakeover = false;
+  if (!decodeOwnershipHandshake(frame, value, signedInTakeover)) {
     return;
   }
   if (value.length() == 2 &&
@@ -3312,7 +3319,12 @@ static void handleAuthPayload(const std::string &frame) {
     if (deviceOwnershipMutex != nullptr &&
         xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) == pdTRUE) {
       ownershipLockAcquired = true;
-      ownershipResult = deviceOwnership.handle(value, millis());
+      // A takeover handshake is plaintext on a signed-in link, so its answers
+      // stay plaintext too: the S2 branch below never applies to it.
+      ownershipResult = signedInTakeover
+                            ? deviceOwnership.handleSignedInTakeover(value,
+                                                                     millis())
+                            : deviceOwnership.handle(value, millis());
       // The plaintext answer, before any protection below: the controller
       // still holds its ride lease, so its last ride totals stay live.
       if (ownershipResult.matched && ownershipResult.response == "LEASE_OK") {
@@ -3381,7 +3393,12 @@ static void handleAuthPayload(const std::string &frame) {
       bleDebugStats.updateWith([](BLEDebugStats &stats) {
         stats.authenticated = false;
       });
-      Serial.println("BLE: Ownership command invalidated session; disconnect requested");
+      Serial.println(
+          signedInTakeover
+              ? "BLE: Owner proof from a new app on a signed-in link; ending "
+                "the old session and the link"
+              : "BLE: Ownership command invalidated session; disconnect "
+                "requested");
     }
     if (ownership_ui_dispatch_policy::dispatchMatchedCommand(
             ownershipResult.matched, ownershipResult.event,
@@ -3474,6 +3491,13 @@ static void handleAuthPayload(const std::string &frame) {
             })) {
       return;
     }
+    if (signedInTakeover) {
+      // Plaintext on a signed-in link never reaches the legacy parser below.
+      return;
+    }
+  }
+  if (signedInTakeover) {
+    return;
   }
 
   char payload[257];

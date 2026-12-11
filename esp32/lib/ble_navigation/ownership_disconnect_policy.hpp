@@ -58,15 +58,18 @@ constexpr bool restartDue(uint32_t nowMs, uint32_t requestedMs) {
 // process that signed in on it has ended: iOS holds the link for the Apple
 // Media Service, so the device never sees a disconnect and never advertises.
 // The next app process has none of that session's keys and starts over in
-// plaintext, with INFO and then an OWNER handshake, which an authenticated
-// link does not accept. Either one therefore ends the old session and the
-// link: the device then advertises, and the app connects again and signs in
-// on a fresh link, as after any other disconnect. The message itself is never
-// acted on. A signed-in app never sends either one unprotected.
-inline bool restartsSignedInLink(bool handshake, bool sessionAuthenticated,
-                                 bool validFrame, const std::string &frame) {
+// plaintext with INFO, OWNER and PROOF, which an authenticated link otherwise
+// rejects. Those three are handed to DeviceOwnership::handleSignedInTakeover,
+// which ends the old session only for a valid owner proof; the device then
+// ends the link and advertises, and the app signs in again on a fresh link.
+// Any other plaintext on a signed-in link is still rejected.
+inline bool isSignedInTakeoverHandshake(bool handshake,
+                                        bool sessionAuthenticated,
+                                        bool validFrame,
+                                        const std::string &frame) {
   return handshake && sessionAuthenticated && !validFrame &&
-         (frame == "INFO" || frame.compare(0, 6, "OWNER|") == 0);
+         (frame == "INFO" || frame.compare(0, 6, "OWNER|") == 0 ||
+          frame.compare(0, 6, "PROOF|") == 0);
 }
 
 } // namespace ownership_disconnect_policy

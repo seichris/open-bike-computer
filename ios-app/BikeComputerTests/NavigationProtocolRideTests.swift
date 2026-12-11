@@ -2467,6 +2467,10 @@ extension NavigationProtocolTests {
             hasActiveSession: false,
             reconnectsAutomatically: true
         ), "nothing to adopt without a saved Bicino")
+        assert(BLELinkEndPolicy.command == "LINK_END",
+               "the firmware's ownership command name")
+        assert(BLELinkEndPolicy.cancelDelay > 0 && BLELinkEndPolicy.cancelDelay <= 2,
+               "the Bicino gets time to end the link before the app cancels it")
         let serviceChangeWindow = BLEServiceChangePolicy.repeatWindow
         assertEqual(
             BLEServiceChangePolicy.action(

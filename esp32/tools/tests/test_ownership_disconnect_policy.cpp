@@ -56,25 +56,26 @@ int main() {
   assert(due(static_cast<uint32_t>(beforeWrap + unpairedHoldMs), beforeWrap,
              unpairedHoldMs));
 
-  // A new app process on a link iOS kept open starts with a plaintext OWNER:
-  // that ends the signed-in session and the link instead of being ignored.
+  // A new app process on a link iOS kept open starts over in plaintext with
+  // INFO, OWNER and PROOF; those reach the takeover handler instead of being
+  // rejected. DeviceOwnership decides whether the old session ends.
   const std::string owner = "OWNER|0123456789abcdef|00112233445566778899aabbccddeeff";
-  assert(restartsSignedInLink(true, true, false, owner));
-  // Only on a signed-in link: before sign-in OWNER is the ordinary handshake.
-  assert(!restartsSignedInLink(true, false, false, owner));
+  assert(isSignedInTakeoverHandshake(true, true, false, "INFO"));
+  assert(isSignedInTakeoverHandshake(true, true, false, owner));
+  assert(isSignedInTakeoverHandshake(true, true, false, "PROOF|a|b|c|d"));
+  // Only on a signed-in link: before sign-in they are the ordinary handshake.
+  assert(!isSignedInTakeoverHandshake(true, false, false, owner));
   // A protected frame that decodes is the current session's own traffic.
-  assert(!restartsSignedInLink(true, true, true, owner));
-  // The app opens every link with a plaintext INFO before OWNER.
-  assert(restartsSignedInLink(true, true, false, "INFO"));
-  assert(!restartsSignedInLink(true, false, false, "INFO"));
-  // Only the auth characteristic's handshake path, and only INFO and OWNER:
-  // another invalid frame (a stale protected frame, a Watch handshake) is
-  // still just rejected.
-  assert(!restartsSignedInLink(false, true, false, owner));
-  assert(!restartsSignedInLink(true, true, false, "INFO|x"));
-  assert(!restartsSignedInLink(true, true, false, "WATCH|00|11"));
-  assert(!restartsSignedInLink(true, true, false, "S2garbage"));
-  assert(!restartsSignedInLink(true, true, false, "OWNER"));
-  assert(!restartsSignedInLink(true, true, false, ""));
+  assert(!isSignedInTakeoverHandshake(true, true, true, owner));
+  // Only the auth characteristic's handshake path, and only those three:
+  // other plaintext (a command, a Watch handshake, LINK_END) stays rejected.
+  assert(!isSignedInTakeoverHandshake(false, true, false, owner));
+  assert(!isSignedInTakeoverHandshake(true, true, false, "INFO|x"));
+  assert(!isSignedInTakeoverHandshake(true, true, false, "LINK_END"));
+  assert(!isSignedInTakeoverHandshake(true, true, false, "UNPAIR"));
+  assert(!isSignedInTakeoverHandshake(true, true, false, "WATCH|00|11"));
+  assert(!isSignedInTakeoverHandshake(true, true, false, "S2garbage"));
+  assert(!isSignedInTakeoverHandshake(true, true, false, "OWNER"));
+  assert(!isSignedInTakeoverHandshake(true, true, false, ""));
   return 0;
 }
