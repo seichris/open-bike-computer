@@ -488,12 +488,11 @@ final class StravaIntegrationCoordinator: ObservableObject {
                 guard let self else { return }
                 do {
                     if let sessionID = callback.sessionID,
-                       let confirmation = callback.uploadConfirmation {
-                        // The server keeps ride upload off until the app that
-                        // began this sign-in confirms it. If this fails, the
-                        // status read next says upload is off, and signing in
-                        // again repairs it.
-                        _ = try? await self.client.confirmActivityUpload(
+                       let confirmation = callback.confirmation {
+                        // The server holds the sign-in until the app that
+                        // began it confirms it. If this fails, the sign-in
+                        // changed nothing, and the rider signs in again.
+                        _ = try await self.client.confirmSignIn(
                             sessionID: sessionID,
                             confirmation: confirmation
                         )

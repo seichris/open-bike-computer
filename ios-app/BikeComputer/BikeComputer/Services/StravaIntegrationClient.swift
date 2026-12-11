@@ -211,18 +211,19 @@ final class StravaIntegrationClient {
     }
 
     /// Tells the server that this app is the one Strava's sign-in returned
-    /// to. Until then the server keeps ride upload off for this installation.
-    func confirmActivityUpload(
+    /// to. The server holds the rider's approval until then, so a sign-in
+    /// link opened in someone else's browser connects nobody.
+    func confirmSignIn(
         sessionID: String,
         confirmation: String
     ) async throws -> StravaConnectionStatusV1 {
         try status(from: try await perform(
-            path: "/v1/integrations/strava/oauth/confirm-upload",
+            path: "/v1/integrations/strava/oauth/confirm",
             method: "POST",
             additionalQueryItems: [
                 URLQueryItem(name: "sessionId", value: sessionID),
             ],
-            headers: ["X-Bicino-Strava-Upload-Confirmation": confirmation]
+            headers: ["X-Bicino-Strava-Sign-In-Confirmation": confirmation]
         ))
     }
 
