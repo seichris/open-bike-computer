@@ -302,45 +302,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Link(destination: AppPrivacyPolicy.url) {
-                        Label("Privacy Policy", systemImage: "hand.raised")
-                    }
-                    .listRowBackground(Color.clear)
-                    Link(destination: URL(string: "https://www.openstreetmap.org/copyright")!) {
-                        Label(
-                            "Thanks to \(RouteProviderPolicyV1.valhallaDetour.attribution)",
-                            systemImage: "map"
-                        )
-                    }
-                    .listRowBackground(Color.clear)
-                    Link(destination: URL(string: "https://www.cyclosm.org/")!) {
-                        Label("Bike lane tiles by CyclOSM", systemImage: "bicycle")
-                    }
-                    .listRowBackground(Color.clear)
-                    // Bike routes from a graph graded with elevation credit its
-                    // terrain sources; shown once such a route has arrived.
-                    if !bikeRouteElevationCredits.isEmpty {
-                        DisclosureGroup {
-                            VStack(alignment: .leading, spacing: 6) {
-                                ForEach(
-                                    Array(bikeRouteElevationCredits.enumerated()),
-                                    id: \.offset
-                                ) { _, line in
-                                    Text(line)
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                        } label: {
-                            Label("Elevation data for bike routes", systemImage: "mountain.2")
-                        }
-                        .listRowBackground(Color.clear)
-                    }
-                    Link(destination: URL(string: "mailto:hi@bicino.com")!) {
-                        Label("Send Feedback", systemImage: "envelope")
-                    }
-                    .listRowBackground(Color.clear)
                     Link(destination: URL(string: "https://x.com/Bicino_cycling")!) {
                         Label {
                             Text("Bicino on X")
@@ -352,6 +313,23 @@ struct SettingsView: View {
                                 .foregroundStyle(Color.primary)
                                 .accessibilityHidden(true)
                         }
+                    }
+                    .listRowBackground(Color.clear)
+                    Link(destination: URL(string: "mailto:hi@bicino.com")!) {
+                        Label("Send Feedback", systemImage: "envelope")
+                    }
+                    .listRowBackground(Color.clear)
+                    NavigationLink {
+                        AttributionsView(
+                            bikeRouteElevationCredits: bikeRouteElevationCredits
+                        )
+                    } label: {
+                        Label("Attributions", systemImage: "text.book.closed")
+                            .foregroundStyle(.tint)
+                    }
+                    .listRowBackground(Color.clear)
+                    Link(destination: AppPrivacyPolicy.url) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -520,6 +498,47 @@ struct SettingsView: View {
         case .none:
             break
         }
+    }
+}
+
+/// The map data, tile and elevation sources the app credits, gathered on one
+/// page behind the Settings footer's Attributions row.
+private struct AttributionsView: View {
+    let bikeRouteElevationCredits: [String]
+
+    var body: some View {
+        List {
+            Section {
+                Link(destination: URL(string: "https://www.openstreetmap.org/copyright")!) {
+                    Label(
+                        "Thanks to \(RouteProviderPolicyV1.valhallaDetour.attribution)",
+                        systemImage: "map"
+                    )
+                }
+                Link(destination: URL(string: "https://www.cyclosm.org/")!) {
+                    Label("Bike lane tiles by CyclOSM", systemImage: "bicycle")
+                }
+            }
+            // Bike routes from a graph graded with elevation credit its
+            // terrain sources; shown once such a route has arrived.
+            if !bikeRouteElevationCredits.isEmpty {
+                Section {
+                    ForEach(
+                        Array(bikeRouteElevationCredits.enumerated()),
+                        id: \.offset
+                    ) { _, line in
+                        Text(line)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                    }
+                } header: {
+                    Label("Elevation data for bike routes", systemImage: "mountain.2")
+                }
+            }
+        }
+        .navigationTitle("Attributions")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
