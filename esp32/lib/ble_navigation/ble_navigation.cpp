@@ -2229,8 +2229,8 @@ static bool decodeSessionPayload(
         ownership_disconnect_policy::holdMs(false,
                                             firmware_maintenance::active()));
     Serial.println(restartedSignedInLink
-                       ? "BLE: New sign-in on a signed-in link; ending the "
-                         "old session and the link"
+                       ? "BLE: New app on a signed-in link; ending the old "
+                         "session and the link"
                        : "BLE: Ownership session was lost; disconnect requested");
   }
   if (!accepted) {

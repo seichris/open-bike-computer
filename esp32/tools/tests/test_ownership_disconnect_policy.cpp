@@ -64,11 +64,14 @@ int main() {
   assert(!restartsSignedInLink(true, false, false, owner));
   // A protected frame that decodes is the current session's own traffic.
   assert(!restartsSignedInLink(true, true, true, owner));
-  // Only the auth characteristic's handshake path, and only OWNER: another
-  // invalid frame (a stale protected frame, INFO, a Watch handshake) is still
-  // just rejected.
+  // The app opens every link with a plaintext INFO before OWNER.
+  assert(restartsSignedInLink(true, true, false, "INFO"));
+  assert(!restartsSignedInLink(true, false, false, "INFO"));
+  // Only the auth characteristic's handshake path, and only INFO and OWNER:
+  // another invalid frame (a stale protected frame, a Watch handshake) is
+  // still just rejected.
   assert(!restartsSignedInLink(false, true, false, owner));
-  assert(!restartsSignedInLink(true, true, false, "INFO"));
+  assert(!restartsSignedInLink(true, true, false, "INFO|x"));
   assert(!restartsSignedInLink(true, true, false, "WATCH|00|11"));
   assert(!restartsSignedInLink(true, true, false, "S2garbage"));
   assert(!restartsSignedInLink(true, true, false, "OWNER"));
