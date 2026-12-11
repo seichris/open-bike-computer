@@ -192,13 +192,15 @@ Decision 1 stands for that reason.
     sign-in was confirmed. A phone asks for them only for a ride that the
     switch took or that the rider sent by hand, from a screen that says
     what is sent. So a phone that only imports routes never holds a Strava
-    token.
+    token. A request without the permission or without a confirmed
+    sign-in gets no grant: the ride waits for the permission and reads
+    "Reconnect Strava to upload", with **Reconnect Strava**.
   - The switch is tied to the phone's connection. It turns off when that
     connection ends in any way (section 6), and when the phone comes to
     stand under another authorization. After the next sign-in the rider
-    turns it on again, on a screen that names the account connected now.
-    So a sign-in from **Import from Strava** never starts uploads by
-    itself. Rides the record already holds as waiting follow section 5.
+    turns it on again, on a screen that says what is sent. So a sign-in
+    from **Import from Strava** never starts uploads by itself. Rides the
+    record already holds as waiting follow section 5.
   - The server uses the activity permissions only for rides a phone has
     asked to send. For a rider without such a ride it reads no activity
     and keeps nothing from an activity event (section 5).
@@ -242,17 +244,18 @@ Decision 1 stands for that reason.
 - The server keeps an `off` switch for incidents. Upload is otherwise on for
   every app version that offers it.
 - Every Strava sign-in is held until the app that started it confirms it
-  (PR 1088), and every sign-in carries the upload permission, so the full
-  set is asked only where sign-ins are held this way.
-- Deployment order. App versions from before this design accept only the
-  permission lists they were built for (`StravaRouteURL.swift:199-206`)
-  and cannot confirm a sign-in. PR 1088 holds route sign-ins only for
-  Bicino Dev until the confirming app is in the App Store, and until then
-  the server serves the sign-ins of older versions as today. One of those
-  can still take upload away, as in T8. Then the mode is set to hold every
-  sign-in and to ask every sign-in for the full set, the switch and the
-  path for older versions are removed, and an older version has to be
-  updated before it can sign in.
+  (PR 1088). That pull request holds route sign-ins only for Bicino Dev until
+  the confirming app is in the App Store. That is deployment order: the mode
+  is then set to hold every sign-in, and the switch is removed.
+- The full set has a deployment order of its own. An app version from
+  before this design accepts only the permission lists it was built for
+  (`StravaRouteURL.swift:199-206`), also one that already confirms its
+  sign-ins. So the new app names its sign-in to the server. The server
+  asks only a sign-in named that way for the full set, and always holds
+  it. Every other sign-in is served as today, and can still take upload
+  away, as in T8. Once an app that accepts the full list is in the App
+  Store, every sign-in is asked for the full set, that path is removed
+  too, and an older version has to be updated before it can sign in.
 - Release gate: Strava's review of the app, which is needed for more than ten
   connected riders, and limits that fit the expected number of rides. The
   review is shown the one sign-in and its text, because Strava asks apps to
@@ -846,14 +849,13 @@ In the existing Strava section of the app:
 - **Connect Strava**, the one sign-in of section 1, with its text. **Import
   from Strava** opens the same sign-in when Strava is not connected. After
   it, the section shows which permissions were granted. While one is
-  missing it says what that costs and offers **Reconnect Strava**, which
-  opens the sign-in again.
+  missing, or this phone's own sign-in is not confirmed, it says what that
+  costs and offers **Reconnect Strava**, which opens the sign-in again.
 - **Upload rides to Strava**, off by default. Turning it on explains what is
-  sent, names the connected account and asks for the Health route
-  permission. It opens Strava's sign-in only in the cases of section 1.
-  When the connection ended while the switch was on, the section says
-  after the next sign-in: "Upload is off. Turn it on to send new rides to
-  <name>."
+  sent and asks for the Health route permission. It opens Strava's sign-in
+  only in the cases of section 1. When the switch turned off by itself
+  (section 1), the section says after the next sign-in: "Upload is off.
+  Turn it on to send new rides to Strava."
 - **Minimum distance** and **minimum duration**.
 - **Recent rides**, each with a short state note in Bicino's own words:
   - waiting for a piece: "Allow Bicino to read workout routes", "Waiting for
@@ -1000,7 +1002,7 @@ BLOCKED until then; T14 to T17 are added with the server step.
 | T15 `list-window` | Nothing | Which time `before` and `after` filter on, and that a ride with a hidden start time is still found | The window rule in section 5 changes |
 | T16 | Nothing. Chris unticks "private" on Strava's consent page | INFO: what is granted, and whether events still arrive | Section 1's words for a missing permission |
 | T17 | Nothing | Reading the activity that T5's duplicate answer named | The duplicate rule |
-| T8 again | Nothing. Chris signs in on the second phone from **Import from Strava** in the new Bicino Dev; then, while the path for older versions still exists, for routes only in an older build; then again in the new one | With the new server the first sign-in asks for the full set, and the first phone still gets a token. After the second sign-in neither phone gets one. After the third the first phone gets one again, with no sign-in there. INFO: whether Strava shows its consent page to a rider who has already granted everything, which decides whether a rider can untick a permission at a later sign-in | Section 1 |
+| T8 again | Nothing. Chris signs in on the second phone from **Import from Strava** in the new Bicino Dev; then, while the path for older versions still exists, disconnects on that phone and signs in there for routes only with a build from before this design, as in part 1; then signs in there again with the new one | With the new server the first sign-in asks for the full set, and the first phone still gets a token. After the second sign-in neither phone gets one. After the third the first phone gets one again, with no sign-in there. INFO: whether Strava shows its consent page to a rider who has already granted everything, which decides whether a rider can untick a permission at a later sign-in | Section 1 |
 
 **Not run live: a real 429.** Reaching one means using up the app's shared
 limit, which would pause every connected rider. The 429 rules are tested
@@ -1019,8 +1021,9 @@ Each step is its own pull request and follows `REVIEW.md`.
    sign-in from the probe build of Bicino Dev with upload permission, his
    OK for each live case, and the probe described above. That build sends
    no ride of its own, so the sign-in cannot start an upload.
-3. **Server.** One scope set for every sign-in, with the path for older
-   app versions behind the deployment switch of section 1; granted-scope
+3. **Server.** One scope set for every sign-in the new app names, with
+   every other sign-in served as today until that path is removed
+   (section 1); granted-scope
    reporting; grants and tokens only for a phone whose sign-in was
    confirmed; an ID for each authorization; one ride and one open grant
    enforced by the database; send
@@ -1072,9 +1075,11 @@ Steps 3 and 6 are high risk: step 3 changes authorization and runs a job for
 every rider, step 6 runs unattended.
 
 Before release: the app that confirms sign-ins is in the App Store (then
-PR 1088's switch goes, and with it the sign-in path for older versions),
-Strava's review has accepted the one sign-in, and its limits and access
-tier fit the number of riders (section 1; API Policy 3.3).
+PR 1088's switch goes), Strava's review has accepted the one sign-in, and
+its limits and access tier fit the number of riders (section 1; API
+Policy 3.3). After release, once the app that accepts the full permission
+list is in the App Store, the sign-in path for older versions goes too
+(section 1).
 
 Chris's go-ahead on this plan is the direction `REVIEW.md` asks for before
 the stopped steps get new review rounds. Each rebuilt step starts its own
@@ -1142,10 +1147,10 @@ review judges them again.
   - a sign-in started from **Import from Strava** and one started from the
     switch ask for the same permissions, on a linked phone and on a new
     one;
-  - while the deployment switch stands, a sign-in of an older app version
-    is served as today, and one for routes only stops upload on the
-    rider's other phone; once the switch is removed, such a sign-in is
-    refused;
+  - while the path for older versions stands, a sign-in of an older app
+    version is served as today, and one for routes only from a phone that
+    is not linked stops upload on the rider's other phone; once the path
+    is removed, an older version can no longer complete a sign-in;
   - turning the switch on opens no sign-in when the authorization holds
     `activity:write` and the phone's sign-in was confirmed, and opens one
     when either is missing;
@@ -1159,8 +1164,9 @@ review judges them again.
   - the switch turns off after a revocation, after **Disconnect
     everywhere** from another phone, after the 180-day rule and after a
     sign-in to another Strava account; a sign-in from **Import from
-    Strava** then sends nothing until the rider turns the switch on
-    again, and after that only rides that end later;
+    Strava** then takes no ride that is not already waiting in the record
+    until the rider turns the switch on again, and after that only rides
+    that end later;
   - the switch turned on three months after the sign-in takes no ride that
     ended before, and lists those rides with **Upload**;
   - activity events for a rider who has sent no ride are dropped, with
