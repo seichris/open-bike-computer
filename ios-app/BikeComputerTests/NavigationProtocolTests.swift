@@ -1118,6 +1118,7 @@ struct NavigationProtocolTests {
         testBikeMapStreamArtifactValidation()
         testOfflineMapArtifactSelectionAndProtocolNegotiation()
         MapCompatibilityContractTests.run()
+        MapKitStepLanguageTests.run()
         testSavedMapArtifactMetadataRoundTrip()
         testSavedMapRendererCompatibilityPolicy()
         testBackgroundMapUploadRestorationState()

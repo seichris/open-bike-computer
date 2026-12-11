@@ -1,0 +1,324 @@
+import Foundation
+
+/// MapKit writes route steps in the phone's system language, and
+/// `MKDirections.Request` has no way to ask for another one. The rest of the
+/// app needs English steps: `ManeuverV1.infer` reads English keywords, the
+/// Bicino's fonts are Latin-only, spoken directions use an English voice, and
+/// route text from the other providers is English (`RouteInstructionLanguage`).
+///
+/// A step that is already English is kept exactly as MapKit wrote it. Any
+/// other step gets its maneuver from MapKit's wording in the app's languages
+/// (plus Japanese and Korean), then
+/// from the route's own turn angle where that wording is unknown, and is
+/// rewritten as an English instruction that keeps the street name.
+nonisolated enum MapKitStepLanguageV1 {
+    static func normalized(
+        _ steps: [NavigationRouteStepV1],
+        points: [RouteCoordinateV1]
+    ) -> [NavigationRouteStepV1] {
+        // A lone step is built from the route's name, not from an instruction.
+        guard steps.count > 1 else { return steps }
+        let lastIndex = steps.count - 1
+        return steps.enumerated().map { index, step in
+            let street = streetName(in: step.instruction)
+            var wording = step.instruction
+            if let street, let range = wording.range(of: street, options: .backwards) {
+                wording.removeSubrange(range)
+            }
+            if isEnglish(wording) { return step }
+            let maneuver: ManeuverV1
+            if index == lastIndex {
+                // MapKit always ends a route with the arrival.
+                maneuver = .arrive
+            } else if let worded = Self.maneuver(fromWording: wording) {
+                maneuver = worded
+            } else if let degrees = Self.turnDegrees(at: step.geometryEndIndex, in: points) {
+                maneuver = Self.maneuver(forTurnDegrees: degrees)
+            } else {
+                maneuver = .straight
+            }
+            return NavigationRouteStepV1(
+                id: step.id,
+                geometryStartIndex: step.geometryStartIndex,
+                geometryEndIndex: step.geometryEndIndex,
+                instruction: englishInstruction(
+                    for: maneuver,
+                    street: street,
+                    isFirstStep: index == 0
+                ),
+                maneuver: maneuver,
+                distanceMeters: step.distanceMeters
+            )
+        }
+    }
+
+    // MARK: English detection
+
+    private static let englishWords: Set<String> = [
+        "turn", "left", "right", "continue", "arrive", "onto", "keep", "make",
+        "take", "slight", "sharp", "roundabout", "start", "head", "exit",
+        "u-turn"
+    ]
+
+    /// Whole English words only, so French "Continuez" or "destination" and a
+    /// street name removed beforehand cannot make a step look English.
+    static func isEnglish(_ text: String) -> Bool {
+        words(in: text.lowercased()).contains { englishWords.contains($0) }
+    }
+
+    private static func words(in text: String) -> [String] {
+        text.split { !($0.isLetter || $0 == "-") }.map(String.init)
+    }
+
+    // MARK: Maneuver from wording
+
+    /// Ordered like `ManeuverV1.infer`: the first rule that matches wins.
+    private static let wordingRules: [(ManeuverV1, [String])] = [
+        (.uTurn, [
+            "cambio de sentido", "media vuelta", "demi-tour", "wenden",
+            "inversione a u", "掉头", "掉頭", "调头", "調頭", "迴轉", "回转", "uターン",
+            "유턴"
+        ]),
+        (.roundabout, [
+            "rotonda", "glorieta", "rond-point", "kreisverkehr", "kreisel",
+            "rotatoria", "环岛", "環島", "圓環", "迴旋處", "转盘", "轉盤", "環状交差点",
+            "ロータリー", "회전교차로", "로터리"
+        ]),
+        (.arrive, [
+            "destino", "has llegado", "destination", "arrivé", "arrivée",
+            "arriverez", "ziel", "ankunft", "destinazione", "目的地", "到达",
+            "到達", "抵达", "抵達", "到着", "도착"
+        ]),
+        (.slightLeft, [
+            "curva abierta a la izquierda", "ligeramente a la izquierda",
+            "légèrement à gauche", "halb links", "leicht links",
+            "leggermente a sinistra", "稍向左", "稍微向左", "向左前方", "微向左",
+            "斜め左", "완만히 좌회전"
+        ]),
+        (.sharpLeft, [
+            "curva cerrada a la izquierda", "fuertemente a la izquierda",
+            "fortement à gauche", "serré à gauche", "scharf links",
+            "tutto a sinistra", "向左急转", "向左急轉", "急左", "急な左", "大きく左",
+            "급좌회전", "급격히 좌회전"
+        ]),
+        (.left, [
+            "izquierda", "gauche", "links", "sinistra", "左转", "左轉",
+            "向左", "靠左", "左方向", "左折", "좌회전", "왼쪽"
+        ]),
+        (.slightRight, [
+            "curva abierta a la derecha", "ligeramente a la derecha",
+            "légèrement à droite", "halb rechts", "leicht rechts",
+            "leggermente a destra", "稍向右", "稍微向右", "向右前方", "微向右",
+            "斜め右", "완만히 우회전"
+        ]),
+        (.sharpRight, [
+            "curva cerrada a la derecha", "fuertemente a la derecha",
+            "fortement à droite", "serré à droite", "scharf rechts",
+            "tutto a destra", "向右急转", "向右急轉", "急右", "急な右", "大きく右",
+            "급우회전", "급격히 우회전"
+        ]),
+        (.right, [
+            "derecha", "droite", "rechts", "destra", "右转", "右轉", "向右",
+            "靠右", "右方向", "右折", "우회전", "오른쪽"
+        ]),
+        (.straight, [
+            "continúa", "sigue", "recto", "inicia", "continuez", "tout droit",
+            "traversez", "départ", "weiter", "geradeaus", "starten",
+            "continua", "dritto", "prosegui", "parti", "继续", "繼續", "直行",
+            "出发", "出發", "前进", "前進", "このまま", "直進", "出発", "進む", "계속",
+            "직진", "출발"
+        ])
+    ]
+
+    static func maneuver(fromWording text: String) -> ManeuverV1? {
+        let lowercased = text.lowercased()
+        for (maneuver, phrases) in wordingRules
+        where phrases.contains(where: { contains(lowercased, phrase: $0) }) {
+            return maneuver
+        }
+        return nil
+    }
+
+    /// Latin phrases must stand as whole words ("links" is not "Linkstraße");
+    /// Chinese has no word spaces, so its phrases match anywhere.
+    private static func contains(_ text: String, phrase: String) -> Bool {
+        guard phrase.unicodeScalars.allSatisfy({ $0.value < 0x2E80 }) else {
+            return text.contains(phrase)
+        }
+        var searchStart = text.startIndex
+        while let range = text.range(of: phrase, range: searchStart..<text.endIndex) {
+            let before = range.lowerBound == text.startIndex
+                ? nil : text[text.index(before: range.lowerBound)]
+            let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
+            if before?.isLetter != true, after?.isLetter != true { return true }
+            searchStart = text.index(after: range.lowerBound)
+        }
+        return false
+    }
+
+    // MARK: Maneuver from geometry
+
+    /// The turn at a step's end, where MapKit puts the step's maneuver, in
+    /// degrees clockwise (right turns positive). Each side is measured over
+    /// about 20 m so a short kink at the junction cannot decide it.
+    static func turnDegrees(
+        at index: Int,
+        in points: [RouteCoordinateV1],
+        window: Double = 20
+    ) -> Double? {
+        guard index > 0, index < points.count - 1 else { return nil }
+        let junction = points[index]
+        var before = index - 1
+        while before > 0,
+              NavigationGeometryV1.distance(from: points[before], to: junction) < window {
+            before -= 1
+        }
+        var after = index + 1
+        while after < points.count - 1,
+              NavigationGeometryV1.distance(from: junction, to: points[after]) < window {
+            after += 1
+        }
+        guard NavigationGeometryV1.distance(from: points[before], to: junction) > 2,
+              NavigationGeometryV1.distance(from: junction, to: points[after]) > 2 else {
+            return nil
+        }
+        let turn = bearing(from: junction, to: points[after]) -
+            bearing(from: points[before], to: junction)
+        let normalized = (turn + 540).truncatingRemainder(dividingBy: 360) - 180
+        return normalized == -180 ? 180 : normalized
+    }
+
+    static func maneuver(forTurnDegrees degrees: Double) -> ManeuverV1 {
+        let magnitude = abs(degrees)
+        let isRight = degrees > 0
+        switch magnitude {
+        case ..<20: return .straight
+        case ..<50: return isRight ? .slightRight : .slightLeft
+        case ..<135: return isRight ? .right : .left
+        case ..<170: return isRight ? .sharpRight : .sharpLeft
+        default: return .uTurn
+        }
+    }
+
+    private static func bearing(from start: RouteCoordinateV1, to end: RouteCoordinateV1) -> Double {
+        let lat1 = start.latitude * .pi / 180
+        let lat2 = end.latitude * .pi / 180
+        let deltaLon = (end.longitude - start.longitude) * .pi / 180
+        let y = sin(deltaLon) * cos(lat2)
+        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(deltaLon)
+        return atan2(y, x) * 180 / .pi
+    }
+
+    // MARK: Street names
+
+    private static let genericWays: Set<String> = [
+        "道路", "小道", "步道", "橋樑", "桥梁", "天桥", "天橋", "人行道",
+        "自行车道", "自行車道", "遊歩道", "歩道", "橋", "도로", "다리", "길"
+    ]
+
+    /// The street a step leads onto, from MapKit's wording in the app's
+    /// languages and in Japanese and Korean: "… por X", "… sur X", "… auf X",
+    /// "… su X", "…进入X", "从X出发", "繼續往X前進", "Xを左方向", "X(으)로 좌회전"
+    /// and the first step's "Inicia en X" forms.
+    /// Generic ways ("la carretera", "道路") are not names and return nil.
+    static func streetName(in instruction: String) -> String? {
+        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        var candidate: Substring?
+        if let range = text.range(of: "进入", options: .backwards) ??
+            text.range(of: "進入", options: .backwards) {
+            candidate = text[range.upperBound...]
+        } else if let name = between(text, ["从", "從"], ["出发", "出發"]) ??
+            between(text, ["继续往", "繼續往", "往"], ["前进", "前進"]) {
+            candidate = name
+        } else if let name = before(text, ["(으)로 ", "에서 출발", "を出発", "を左", "を右", "を斜め", "に進む"]) {
+            candidate = name
+        } else if let range = [" por ", " sur ", " auf ", " su "]
+            .compactMap({ text.range(of: $0, options: [.backwards, .caseInsensitive]) })
+            .max(by: { $0.lowerBound < $1.lowerBound }) {
+            candidate = text[range.upperBound...]
+        } else if let prefix = ["Inicia en ", "Départ ", "Starten auf ", "Parti da "]
+            .first(where: { text.range(of: $0, options: [.anchored, .caseInsensitive]) != nil }) {
+            candidate = text.dropFirst(prefix.count)
+        }
+        guard let candidate else { return nil }
+        let name = candidate.trimmingCharacters(
+            in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:，。、"))
+        )
+        guard let first = name.first,
+              !first.isLowercase,
+              !genericWays.contains(name) else {
+            return nil
+        }
+        return name
+    }
+
+    /// Japanese and Korean put the street before the verb. The name starts
+    /// after the previous clause ("…そして", "…して", "그리고 …").
+    private static let clauseEnds = ["そして", "このまま", "して", "で", "を", "。", "、", "그리고 ", "에서 "]
+
+    private static func before(_ text: String, _ markers: [String]) -> Substring? {
+        for marker in markers {
+            guard let range = text.range(of: marker), range.lowerBound > text.startIndex else {
+                continue
+            }
+            var name = text[..<range.lowerBound]
+            if let clause = clauseEnds
+                .compactMap({ name.range(of: $0, options: .backwards) })
+                .max(by: { $0.upperBound < $1.upperBound }) {
+                name = name[clause.upperBound...]
+            }
+            return name
+        }
+        return nil
+    }
+
+    private static func between(
+        _ text: String,
+        _ openings: [String],
+        _ closings: [String]
+    ) -> Substring? {
+        for opening in openings {
+            guard let open = text.range(of: opening) else { continue }
+            for closing in closings {
+                if let close = text.range(of: closing, range: open.upperBound..<text.endIndex),
+                   open.upperBound < close.lowerBound {
+                    return text[open.upperBound..<close.lowerBound]
+                }
+            }
+        }
+        return nil
+    }
+
+    // MARK: English instruction
+
+    static func englishInstruction(
+        for maneuver: ManeuverV1,
+        street: String?,
+        isFirstStep: Bool
+    ) -> String {
+        let onto = street.map { " onto \($0)" } ?? ""
+        switch maneuver {
+        case .arrive:
+            return "Arrive at the destination"
+        case .uTurn:
+            return "Make a U-turn"
+        case .roundabout:
+            return street.map { "At the roundabout, continue onto \($0)" } ?? "Enter the roundabout"
+        case .straight, .unknown:
+            if isFirstStep { return street.map { "Start on \($0)" } ?? "Start" }
+            return "Continue\(onto)"
+        case .left:
+            return "Turn left\(onto)"
+        case .right:
+            return "Turn right\(onto)"
+        case .slightLeft:
+            return "Take a slight left turn\(onto)"
+        case .slightRight:
+            return "Take a slight right turn\(onto)"
+        case .sharpLeft:
+            return "Take a sharp left turn\(onto)"
+        case .sharpRight:
+            return "Take a sharp right turn\(onto)"
+        }
+    }
+}
