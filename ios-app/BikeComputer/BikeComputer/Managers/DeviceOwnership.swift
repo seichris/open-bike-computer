@@ -991,7 +991,9 @@ enum BLESystemHeldLinkPolicy {
 }
 
 enum BLEBondLossPolicy {
-    static let message = "Your Bicino no longer has this iPhone's Bluetooth pairing. In the iPhone's Settings, open Bluetooth, tap the info button next to your Bicino, then Forget This Device, and connect again here."
+    static var message: String {
+        String(localized: "Your Bicino no longer has this iPhone's Bluetooth pairing. In the iPhone's Settings, open Bluetooth, tap the info button next to your Bicino, then Forget This Device, and connect again here.")
+    }
 
     /// `CBErrorDomain` and `CBError.Code.peerRemovedPairingInformation`,
     /// spelled out because host test builds see a CoreBluetooth stand-in.

@@ -81226,6 +81226,46 @@
         }
       }
     },
+    "Your Bicino no longer has this iPhone's Bluetooth pairing. In the iPhone's Settings, open Bluetooth, tap the info button next to your Bicino, then Forget This Device, and connect again here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Bicino hat die Bluetooth-Kopplung mit diesem iPhone nicht mehr. Öffne in den Einstellungen des iPhone „Bluetooth“, tippe neben deinem Bicino auf die Infotaste, dann auf „Dieses Gerät ignorieren“, und verbinde es hier erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu Bicino ya no tiene la vinculación Bluetooth con este iPhone. En Ajustes del iPhone, abre Bluetooth, toca el botón de información junto a tu Bicino, luego Omitir este dispositivo, y vuelve a conectarlo aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre Bicino n’a plus le jumelage Bluetooth de cet iPhone. Dans les Réglages de l’iPhone, ouvrez Bluetooth, touchez le bouton d’informations à côté de votre Bicino, puis Oublier cet appareil, et reconnectez-le ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tuo Bicino non ha più l’abbinamento Bluetooth con questo iPhone. Nelle Impostazioni dell’iPhone apri Bluetooth, tocca il pulsante Info accanto al tuo Bicino, poi Dissocia questo dispositivo, e ricollegalo qui."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Bicino 已不再保存与此 iPhone 的蓝牙配对。请在 iPhone 的“设置”中打开“蓝牙”，轻点 Bicino 旁边的信息按钮，再轻点“忽略此设备”，然后在这里重新连接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Bicino 已不再保有與此 iPhone 的藍牙配對。請在 iPhone 的「設定」中打開「藍牙」，點一下 Bicino 旁邊的資訊按鈕，再點一下「忘記此裝置」，然後在這裡重新連線。"
+          }
+        }
+      }
+    },
     "Your Bicino rejected the Apple Watch change: %@." : {
       "localizations" : {
         "de" : {
