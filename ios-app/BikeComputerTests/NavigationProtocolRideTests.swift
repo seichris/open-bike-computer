@@ -1889,7 +1889,7 @@ extension NavigationProtocolTests {
         assertEqual(material.comparisonCode, 983668, "pairing comparison code matches the firmware vector")
         let leadingZeroPrompt = BikeComputerPairingPrompt(
             peripheralIdentifier: peripheralID,
-            deviceName: "My bike",
+            deviceName: "My Bicino",
             shortIdentifier: "1234",
             comparisonCode: 42,
             isReplacingExistingRegistration: false
@@ -2326,7 +2326,7 @@ extension NavigationProtocolTests {
             "an unchanged stable identity remains current"
         )
 
-        assertEqual(DeviceOwnershipProtocol.normalizedName("   "), "My bike", "empty names use the privacy-safe default")
+        assertEqual(DeviceOwnershipProtocol.normalizedName("   "), "My Bicino", "empty names use the privacy-safe default")
         assertEqual(DeviceOwnershipProtocol.normalizedName("Road|Bike"), "RoadBike", "names remove protocol delimiters")
         assert(DeviceOwnershipProtocol.normalizedName(String(repeating: "🚲", count: 10)).utf8.count <= 24,
                "device names are truncated on Character boundaries to the firmware limit")
