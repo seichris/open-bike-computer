@@ -969,7 +969,7 @@ enum BLEServiceChangeAction: Equatable {
 /// Service, so the Bicino stays connected and never advertises, and a trusted
 /// reconnect that waits for an advertisement waits forever. When none arrives
 /// within the grace period and iOS lists the trusted Bicino as connected, the
-/// app connects to that link. Its plaintext OWNER then makes the Bicino end the
+/// app connects to that link. Its plaintext INFO then makes the Bicino end the
 /// old session and the link, and the ordinary reconnect follows the next
 /// advertisement, so a session is still only ever built on a fresh link.
 enum BLESystemHeldLinkPolicy {

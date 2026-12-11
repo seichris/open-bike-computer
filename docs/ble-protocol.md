@@ -209,6 +209,23 @@ The app does not send a plaintext
 handshake on the retained authenticated link or weaken firmware frame checks.
 Restored pending connections remain owned by CoreBluetooth until they connect.
 
+An iPhone bonded for the Music screen can keep the physical link after the app
+process that signed in on it has ended: iOS holds it for the Apple Media
+Service, the device never sees a disconnect, and so it never advertises. iOS
+sends the device nothing when the app process goes (no subscription changes),
+and a restarted app that waited for an advertisement would wait forever.
+Therefore, when a trusted-reconnect scan has seen no advertisement for five
+seconds and `retrieveConnectedPeripherals(withServices:)` lists the trusted
+Bicino, the app connects to that link and starts over as on any new link. On a
+signed-in link the device treats a plaintext `INFO` or `OWNER|…` on the auth
+characteristic (which a signed-in app never sends unprotected) as a new app
+process: it ends the old session and the link without acting on the message,
+then advertises, and the app signs in on a fresh link. The handshake is still
+only ever completed on a link whose old session the device has ended. Checked
+on a 1.75-inch board with an iPhone 13 Pro (2026-12-11): an app restarted while
+iOS held the link was signed in again about eight seconds later, Music
+included.
+
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
    `SERVER2|<DeviceID>|<ClientNonce>|<ServerNonce>|<HMAC-SHA256(OwnerKey, "server2|<DeviceID>|<OwnerID>|<ClientNonce>|<ServerNonce>")>`.
