@@ -813,6 +813,34 @@ private struct MainFirmwareUpdateSection: View {
                     Label("Install Update", systemImage: "arrow.up.forward.app")
                 }
                 .disabled(manager.isBusy || !bleManager.isNavigationReady)
+
+                ForgetUnfinishedFirmwareUpdateButton(manager: manager)
+            }
+        }
+    }
+}
+
+/// Lets the rider drop an earlier unfinished update that belongs to another
+/// Bicino, or to no known Bicino, when it blocks installing on this one.
+private struct ForgetUnfinishedFirmwareUpdateButton: View {
+    @EnvironmentObject private var bleManager: BLEManager
+    @ObservedObject var manager: FirmwareUpdateManager
+    @State private var isConfirming = false
+
+    var body: some View {
+        if manager.canForgetPendingUpdate(bleManager: bleManager) {
+            Button(role: .destructive) {
+                isConfirming = true
+            } label: {
+                Label("Forget Unfinished Update", systemImage: "xmark.circle")
+            }
+            .alert("Forget Unfinished Update?", isPresented: $isConfirming) {
+                Button("Forget Update", role: .destructive) {
+                    manager.forgetPendingUpdate(bleManager: bleManager)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The app stops tracking the earlier firmware update. The Bicino it belongs to keeps its own firmware safety checks.")
             }
         }
     }
@@ -2370,6 +2398,8 @@ private struct FirmwareUpdateSettingsSection: View {
                 Label("Install Firmware Update", systemImage: "arrow.up.forward.app")
             }
             .disabled(!canInstall)
+
+            ForgetUnfinishedFirmwareUpdateButton(manager: manager)
         }
     }
 

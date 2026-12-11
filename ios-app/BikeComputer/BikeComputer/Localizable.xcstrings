@@ -6108,6 +6108,46 @@
         }
       }
     },
+    "An earlier firmware update didn't finish and can't be matched to a Bicino. Forget it to install this update." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein früheres Firmware-Update wurde nicht abgeschlossen und lässt sich keinem Bicino zuordnen. Verwirf es, um dieses Update zu installieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una actualización de firmware anterior no terminó y no se puede asociar a ningún Bicino. Olvídala para instalar esta actualización."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une ancienne mise à jour du firmware n’a pas abouti et ne correspond à aucun Bicino. Oubliez-la pour installer cette mise à jour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un aggiornamento firmware precedente non è stato completato e non è associabile a nessun Bicino. Dimenticalo per installare questo aggiornamento."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先前的固件更新未完成，且无法对应到任何 Bicino。忽略它即可安装此更新。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先前的韌體更新未完成，且無法對應到任何 Bicino。忽略它即可安裝此更新。"
+          }
+        }
+      }
+    },
     "An interrupted iPhone workout needs attention. Choose End and Save or Discard; Bicino will not start a second session." : {
       "localizations" : {
         "de" : {
@@ -6144,6 +6184,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "一個中斷的 iPhone 體能訓練需要處理。請選擇「結束並儲存」或「放棄」；Bicino 不會開始第二個工作階段。"
+          }
+        }
+      }
+    },
+    "Another Bicino has an unfinished firmware update. Connect that Bicino to finish it, or forget the unfinished update." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein anderes Bicino hat ein unvollständiges Firmware-Update. Verbinde dieses Bicino, um es abzuschließen, oder verwirf das unvollständige Update."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otro Bicino tiene una actualización de firmware sin terminar. Conecta ese Bicino para terminarla u olvida la actualización sin terminar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un autre Bicino a une mise à jour du firmware inachevée. Connectez ce Bicino pour la terminer, ou oubliez la mise à jour inachevée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un altro Bicino ha un aggiornamento firmware non completato. Collega quel Bicino per completarlo oppure dimentica l’aggiornamento non completato."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一台 Bicino 有未完成的固件更新。请连接那台 Bicino 完成更新，或忽略这次未完成的更新。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "另一台 Bicino 有未完成的韌體更新。請連接那台 Bicino 完成更新，或忽略這次未完成的更新。"
           }
         }
       }
@@ -31217,6 +31297,126 @@
         }
       }
     },
+    "Forget Unfinished Update" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unvollständiges Update verwerfen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Olvidar actualización sin terminar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oublier la mise à jour inachevée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimentica aggiornamento non completato"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忽略未完成的更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忽略未完成的更新"
+          }
+        }
+      }
+    },
+    "Forget Unfinished Update?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unvollständiges Update verwerfen?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Olvidar la actualización sin terminar?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oublier la mise à jour inachevée ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimenticare l’aggiornamento non completato?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要忽略未完成的更新吗？"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要忽略未完成的更新嗎？"
+          }
+        }
+      }
+    },
+    "Forget Update" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update verwerfen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Olvidar actualización"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oublier la mise à jour"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dimentica aggiornamento"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忽略更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "忽略更新"
+          }
+        }
+      }
+    },
     "Forget device on this iPhone" : {
       "localizations" : {
         "de" : {
@@ -51085,46 +51285,6 @@
         }
       }
     },
-    "Reconcile the pending firmware operation before starting another update" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kläre den ausstehenden Firmware-Vorgang, bevor du ein weiteres Update startest"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Resuelve la operación de firmware pendiente antes de iniciar otra actualización"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Réglez l’opération firmware en attente avant de lancer une autre mise à jour"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Risolvi l’operazione firmware in sospeso prima di avviare un altro aggiornamento"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "请先处理待处理的固件操作，再开始其他更新"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "請先處理待處理的韌體操作，再開始其他更新"
-          }
-        }
-      }
-    },
     "Reconnect" : {
       "localizations" : {
         "de" : {
@@ -67870,6 +68030,46 @@
         }
       }
     },
+    "The app stops tracking the earlier firmware update. The Bicino it belongs to keeps its own firmware safety checks." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die App verfolgt das frühere Firmware-Update nicht mehr. Das zugehörige Bicino behält seine eigenen Firmware-Sicherheitsprüfungen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La app deja de seguir la actualización de firmware anterior. El Bicino al que pertenece conserva sus propias comprobaciones de seguridad del firmware."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’app cesse de suivre l’ancienne mise à jour du firmware. Le Bicino concerné conserve ses propres contrôles de sécurité du firmware."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’app smette di seguire l’aggiornamento firmware precedente. Il Bicino a cui appartiene mantiene i propri controlli di sicurezza del firmware."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 将不再跟踪先前的固件更新。所属的 Bicino 仍会保留自身的固件安全检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 將不再追蹤先前的韌體更新。所屬的 Bicino 仍會保留自身的韌體安全檢查。"
+          }
+        }
+      }
+    },
     "The calculated legs could not be combined into one route." : {
       "localizations" : {
         "de" : {
@@ -69552,6 +69752,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法在此 iPhone 上儲存問題標記。"
+          }
+        }
+      }
+    },
+    "The last firmware update on this Bicino hasn't finished yet. Keep it connected and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das letzte Firmware-Update auf diesem Bicino ist noch nicht abgeschlossen. Lass es verbunden und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La última actualización de firmware de este Bicino aún no ha terminado. Mantenlo conectado e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La dernière mise à jour du firmware de ce Bicino n’est pas encore terminée. Gardez-le connecté et réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’ultimo aggiornamento firmware di questo Bicino non è ancora completato. Tienilo collegato e riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Bicino 上次的固件更新尚未完成。请保持连接后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Bicino 上次的韌體更新尚未完成。請保持連線後重試。"
           }
         }
       }
@@ -84290,6 +84530,46 @@
         }
       }
     },
+    "earlier unfinished firmware update cleared" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Früheres unvollständiges Firmware-Update entfernt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "actualización de firmware anterior sin terminar eliminada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ancienne mise à jour du firmware inachevée supprimée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "aggiornamento firmware precedente non completato rimosso"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已清除先前未完成的固件更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已清除先前未完成的韌體更新"
+          }
+        }
+      }
+    },
     "elapsed" : {
       "localizations" : {
         "de" : {
@@ -89086,6 +89366,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已折返"
+          }
+        }
+      }
+    },
+    "unfinished firmware update forgotten" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unvollständiges Firmware-Update verworfen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "actualización de firmware sin terminar descartada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mise à jour du firmware inachevée oubliée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "aggiornamento firmware non completato dimenticato"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已忽略未完成的固件更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已忽略未完成的韌體更新"
           }
         }
       }

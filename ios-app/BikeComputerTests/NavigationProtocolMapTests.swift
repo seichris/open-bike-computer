@@ -8710,6 +8710,106 @@ extension NavigationProtocolTests {
     }
 
     @MainActor
+    static func testFirmwareStalePendingRecordRecovery() async {
+        let suite = "firmware-stale-pending.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "firmware.pendingUpdate"
+        // The record seen on a real phone: written before records named their
+        // board, by an interrupted 0.3.4 (96) update.
+        let legacy = PendingFirmwareUpdate(target: "WAVESHARE_AMOLED_175", version: "0.3.4", build: 96,
+            gitSha: String(repeating: "c", count: 40), startedAt: Date(timeIntervalSince1970: 1_790_000_000),
+            status: "firmware update status unresolved", transactionStage: .unresolved)
+        func board(build: Int, target: String = "WAVESHARE_AMOLED_175",
+                   device: String = "device-b", maintenance: Bool = false) -> BLEManager {
+            let ble = BLEManager()
+            ble.setConnectedDeviceIDForTesting(device)
+            ble.isNavigationReady = true
+            ble.firmwareTarget = target
+            ble.firmwareVersion = "0.3.6"
+            ble.firmwareBuild = build
+            ble.firmwareGitSha = String(repeating: "a", count: 40)
+            ble.setFirmwareBootCheckpointForTesting(normalReady: !maintenance, maintenance: maintenance)
+            return ble
+        }
+        func store(_ pending: PendingFirmwareUpdate) -> Data {
+            let data = try! JSONEncoder().encode(pending)
+            defaults.set(data, forKey: key)
+            return data
+        }
+
+        // A strictly newer build of the same target in normal mode retires it.
+        _ = store(legacy)
+        let retiring = FirmwareUpdateManager(defaults: defaults)
+        retiring.reconcilePendingUpdate(bleManager: board(build: 110))
+        assert(defaults.data(forKey: key) == nil, "a superseded unbound record is retired")
+        assertEqual(retiring.statusMessage, "earlier unfinished firmware update cleared",
+                    "the rider sees that the earlier record was cleared")
+
+        // Anything short of that proof keeps the record.
+        var withReceipt = legacy; withReceipt.requiresOperationReceipt = true
+        var withCorrelation = legacy; withCorrelation.maintenanceCorrelation = 9
+        var bound = legacy; bound.deviceID = "device-b"
+        let kept: [(PendingFirmwareUpdate, BLEManager, String)] = [
+            (legacy, board(build: 96), "same build"),
+            (legacy, board(build: 90), "older build"),
+            (legacy, board(build: 110, target: "WAVESHARE_AMOLED_206"), "other target"),
+            (legacy, board(build: 110, maintenance: true), "board in maintenance"),
+            (withReceipt, board(build: 110), "receipt-bearing record"),
+            (bound, board(build: 110), "bound record keeps device reconciliation")
+        ]
+        for (pending, ble, reason) in kept {
+            _ = store(pending)
+            FirmwareUpdateManager(defaults: defaults).reconcilePendingUpdate(bleManager: ble)
+            assert(defaults.data(forKey: key) != nil, "record kept: \(reason)")
+        }
+        _ = store(withCorrelation)
+        FirmwareUpdateManager(defaults: defaults).reconcilePendingUpdate(bleManager: board(build: 110))
+        let correlated = try! JSONDecoder().decode(PendingFirmwareUpdate.self, from: defaults.data(forKey: key)!)
+        assertEqual(correlated.transactionStage, .rolledBack,
+                    "a correlated record keeps its own rollback resolution, which no longer blocks installs")
+
+        // A refused install names the reason and leaves the record untouched.
+        var forOtherBoard = legacy; forOtherBoard.deviceID = "device-a"
+        var forThisBoard = legacy; forThisBoard.deviceID = "device-b"
+        let refusals: [(PendingFirmwareUpdate, FirmwareUpdateError, Bool)] = [
+            (legacy, .unfinishedUpdateWithoutBicino, true),
+            (forOtherBoard, .unfinishedUpdateOnAnotherBicino, true),
+            (forThisBoard, .unfinishedUpdateOnThisBicino, false)
+        ]
+        for (pending, expected, forgettable) in refusals {
+            let before = store(pending)
+            let manager = FirmwareUpdateManager(defaults: defaults)
+            let ble = board(build: 90)
+            ble.isConnected = true
+            manager.installLatest(bleManager: ble)
+            for _ in 0..<200 where manager.errorMessage == nil || manager.isBusy {
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }
+            assert(manager.errorMessage != nil && !manager.isBusy,
+                   "the refused install finishes: \(expected)")
+            assertEqual(manager.errorMessage, expected.errorDescription,
+                        "the blocking reason stays visible instead of a silent no-op")
+            assertEqual(defaults.data(forKey: key), before, "the earlier record is not rewritten")
+            assertEqual(manager.canForgetPendingUpdate(bleManager: ble), forgettable,
+                        "only a record that is not this board's can be forgotten")
+            manager.forgetPendingUpdate(bleManager: ble)
+            assertEqual(defaults.data(forKey: key) == nil, forgettable,
+                        "forget drops exactly the forgettable records")
+            if forgettable {
+                assertEqual(manager.statusMessage, "unfinished firmware update forgotten", "forget reports itself")
+                assertEqual(manager.errorMessage, nil, "forget clears the blocking error")
+            }
+        }
+
+        // A record that no longer blocks installs offers nothing to forget.
+        var failed = forOtherBoard; failed.transactionStage = .failed
+        _ = store(failed)
+        assert(!FirmwareUpdateManager(defaults: defaults).canForgetPendingUpdate(bleManager: board(build: 90)),
+               "a failed record does not block, so there is nothing to forget")
+    }
+
+    @MainActor
     static func testFirmwarePendingIdentityReconciliation() async {
         let suiteName = "FirmwarePendingIdentity.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
