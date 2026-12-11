@@ -1,8 +1,8 @@
 # Strava ride upload plan
 
-- Status: version 2 of the design, 2026-12-11, revised after its first review
-  (findings PL-1 to PL-10). The first server step (PR 1077) and the app core
-  (PR 1087) are merged; the server step is deployed. The screens and
+- Status: version 2 of the design, 2026-12-11, revised after two review
+  passes (findings PL-1 to PL-18). The first server step (PR 1077) and the
+  app core (PR 1087) are merged; the server step is deployed. The screens and
   automatic-upload steps stopped after their last allowed review (`REVIEW.md`,
   "needs-rethink") and are rebuilt on this design. Their reviewed fixes carry
   over, and their open findings are listed under "Carried from the stopped
@@ -112,13 +112,17 @@ Lessons WorkoutPort paid for, which this plan adopts:
 7. **TCX is confirmed**, so FIT waits until Bicino has its own manufacturer
    number mapped on Strava.
 8. **A ride whose route never arrives waits for the rider**, with a short
-   note of its state. It is never sent without a map by itself. (A ride for
-   which no route was recorded at all is a different case; see section 3.)
+   note of its state. It is never sent without a map by itself.
 9. **Wake-ups:** Health background delivery plus a scheduled background
    refresh for retries. No background upload session.
 10. **Unclear uploads are settled without the rider** wherever proof allows
     (section 5). Chris asked for a better long-term answer than "check
     Strava".
+11. **A ride for which no route was recorded is sent without a map by
+    itself.** This narrows decision 8. The plan's review proposed it
+    (finding PL-5: such a ride would otherwise never upload by itself), and
+    Chris accepted the review's fixes on 2026-12-11. It applies only when the
+    recorder knows it saved no route points.
 
 **Weighed again for version 2, and not chosen: handing the file to Bicino's
 server.** Now that the server takes part in every send, the phone could give
@@ -188,18 +192,23 @@ and never for a ride without GPS. iPhone rides do not have this gap, because
 Bicino writes their route itself.
 
 The phone must know which case it has. When a recording ends, the recorder
-(Watch and iPhone) writes on the workout whether it saved any route points.
+(Watch and iPhone) writes on the workout what it knows: route points were
+saved, none were saved, or it cannot tell (a recording recovered after a
+crash, a write that failed).
 
-- **A route was recorded, or the workout does not say** (a ride from an older
-  Watch app): the ride waits for its route. Its row says "Waiting for the
-  route from Apple Watch". After two hours it also offers **Send without
-  map**; for a ride the rider picks by hand that ended more than two hours
-  ago, the offer is there at once. The ride never goes without its map unless
-  the rider taps that, because a ride sent without its map cannot be
-  completed later: Strava would take the full ride for a duplicate until the
-  first one is deleted.
-- **No route was recorded** (location or route access was off): there is
-  nothing to wait for. The ride is sent at once, without a map.
+- **Route points were saved, the recorder cannot tell, or the workout does
+  not say** (a ride from an older Watch app): the ride waits for its route.
+  Its row says "Waiting for the route from Apple Watch". After two hours it
+  also offers **Send without map**; for a ride the rider picks by hand that
+  ended more than two hours ago, the offer is there at once. The ride never
+  goes without its map unless the rider taps that, because a ride sent
+  without its map cannot be completed later: Strava would take the full ride
+  for a duplicate until the first one is deleted.
+- **No route points were saved** (location or route access was off): there is
+  no route to wait for. The ride is sent without a map as soon as the heart
+  rate its statistics promise is on the phone, for the same reason: what is
+  sent is what Strava keeps. A ride with neither route nor heart rate has
+  nothing Strava can show. It is not sent, and its row says so.
 
 ### 4. The file
 
@@ -219,20 +228,43 @@ Strava's webhooks, and see the whole app's share of Strava's limits.
 
 **Sending.**
 
-1. The app asks the server for a send: workout UUID, start and end time. The
-   server answers with an access token and an attempt number, or "already on
-   Strava" or "being confirmed", or "wait until". Nothing leaves the phone
-   without that answer. The server counts the sends it grants against
-   Strava's limits and says "wait until" before Strava would refuse.
+1. The app asks the server for a send: the workout UUID, its start and end
+   time, the ID of the phone's own record file, and whether that record shows
+   an earlier send of this ride as started. The server answers with a grant
+   (an access token and an attempt number), or "already on Strava", "being
+   confirmed", "couldn't confirm" or "wait until". Nothing leaves the phone
+   without a grant.
+   - A grant belongs to the phone and record file that asked.
+   - A ride of the same rider with the same start and end time is the same
+     ride, whatever its UUID, so two phones of one rider cannot both send it.
+   - If the phone says it started a send and the server has no row for the
+     ride, the answer is "couldn't confirm", never a new grant.
+   - The server counts the grants it gives against Strava's limits and says
+     "wait until" before Strava would refuse.
 2. The app stores "sending", then posts the file:
    `POST https://www.strava.com/api/v3/uploads`, multipart, `data_type=tcx.gz`,
    `external_id=bicino-<workout uuid>`, `sport_type=Ride`. No name,
    description, trainer or commute.
-3. The app reports what happened: the upload ID; Strava's refusal and its
-   reason; "nothing was sent" when the connection failed before any byte of
-   the file left; or the kind of unclear result. "Nothing was sent" frees the
-   ride at once, and the server accepts that report late. If no report ever
-   arrives, the server still has the send and treats it as unclear.
+3. The app reports what happened, and repeats the report until the server has
+   it:
+   - the upload ID;
+   - Strava's answer when it turns the file down, word for word, a duplicate
+     answer included. The phone never decides by itself that a ride is on
+     Strava;
+   - "never started": no byte of the file left. The connection failed first,
+     background time ran out, the record could not be saved, or the grant
+     never reached the phone. The phone may also say this with its next
+     request for the ride. The server believes it only from the record file
+     the grant was given to: that file gets its "sending" mark before any
+     byte leaves, and a reinstalled or restored phone starts a new file
+     (section 6), so it cannot say it. "Never started" frees the ride at
+     once;
+   - otherwise the kind of unclear result: a timeout, a lost connection, or
+     any server error, 503 included. Strava does not say whether it kept the
+     file in those cases.
+
+   If no report ever arrives, the server still has the grant and treats the
+   send as unclear.
 
 **Webhook events are prompts, not proof.** Strava does not sign them, so
 anyone who learns the callback address could post one.
@@ -244,9 +276,14 @@ anyone who learns the callback address could post one.
   that ride. It is the one event taken at its word: forging it needs the
   secret address and a live upload ID, and the worst outcome is one ride
   wrongly shown as on Strava.
-- Every other event only makes the server ask Strava. A delete event counts
-  once reading that activity answers "not found". A revoked-access event
-  counts once Strava refuses the rider's token.
+- A create event for a rider who has an open send without a known upload ID
+  makes the server read that activity once and compare its `external_id` and
+  `upload_id`.
+- Every other event only makes the server ask Strava. A revoked-access event
+  counts once Strava refuses the rider's token. A delete event counts once
+  reading that activity answers "not found", and only for a rider who granted
+  `activity:read_all`: without it, "not found" can also mean the rider set
+  the activity to Only You, so the event changes nothing.
 
 **Settling** (server, strongest evidence first; a near match never counts):
 
@@ -255,30 +292,37 @@ anyone who learns the callback address could post one.
 - `GET /uploads/{id}`, if the send has an upload ID and no event arrived: 1,
   5, 15 and 30 minutes after the send, then hourly for three days.
   - an activity ID: done;
-  - "duplicate of activity N": the server reads N once. If N carries the
-    ride's workout UUID or upload ID, done, as N. If not, the ride becomes
-    "Strava already has an activity at this time", with a link to N, and is
-    never sent again by itself;
   - "The created activity has been deleted.": deleted on Strava, never sent
     again by itself;
   - any other error: failed, with Strava's reason;
   - not found: settled by the list read below, never taken as a refusal.
+- "Duplicate of activity N", wherever it arrives: in the answer to the post,
+  as the phone reports it, or in the upload status. If N is the activity the
+  server already holds for this ride, done. Otherwise the server reads N
+  once. If N carries the ride's workout UUID or upload ID, done, as N. If it
+  does not, or N cannot be read, the ride becomes "Strava already has an
+  activity at this time", with a link to N, and is never sent again by
+  itself.
 - A list read, if the send has no upload ID: `GET /athlete/activities` from
   48 hours before the ride's start to 24 hours after its end, every page, at
-  3 minutes, 30 minutes, 2 hours and 6 hours. The window is that wide because
-  a hidden start time comes back as midnight. A match is an activity whose
+  3 minutes, 30 minutes and 2 hours, and a last time once 6 hours have passed
+  and the grant's access token has expired. The window is that wide because a
+  hidden start time comes back as midnight. A match is an activity whose
   `upload_id` is one of the ride's, or whose lowercased `external_id` contains
-  the workout UUID.
+  the workout UUID. A rider who granted no activity reading at all gets
+  "Couldn't confirm" at once.
 
 **Sending again by itself happens at most once per ride.** The server has no
-file, so it marks the ride "send again" and the phone does it at its next
-wake. The rider's own **Send again** is not counted. It happens only when all
-of these hold:
+file, so it marks the ride "send again", and a phone of that rider does it at
+its next wake. The rider's own **Send again** is not counted. It happens only
+when all of these hold:
 
 - no send of the ride ever got an upload ID (an upload ID is Strava's receipt);
 - `activity:read_all` is granted, and the same athlete is still connected;
-- complete list reads from 15 minutes to at least 6 hours after the send found
-  nothing carrying the workout UUID or one of its upload IDs;
+- complete list reads found nothing carrying the workout UUID or one of its
+  upload IDs, the last of them at least 6 hours after the grant and after its
+  access token expired. A token lives six hours, so by then the file can no
+  longer arrive; neither number is shortened without the other;
 - no activity in the window overlaps the ride's time, and none has a hidden
   start time, because then overlap cannot be judged;
 - no delete event arrived for that athlete since the send that the server
@@ -290,45 +334,56 @@ of these hold:
 When nothing settles a ride, the rider sees "Couldn't confirm this ride on
 Strava", one reason, **Open Strava** and **Send again**. This should be rare.
 
-**Strava's limits.** 429 and 503 mean Strava took nothing. On 429 the wait is
-as long as Strava says, within one minute and one day; on 503, half an hour.
-The wait is app-wide: the server records it, and every send request is told
-to wait until it is over. It should seldom come to that, because the server
-already holds sends back before the limit. The settle job uses at most a
-fifth of each read window and backs off on 429. A file Strava answers without
-taking is tried five times at most; having no network or a refused token does
-not count.
+**Strava's limits.** Strava counts requests per app, in quarter-hour windows
+and per day (UTC). A 429 means the limit is reached and Strava took nothing,
+so the ride is pending again. The server keeps the app-wide picture from what
+it knows itself: the grants it gave, and the usage numbers Strava returns on
+the server's own calls. While a window is full, send requests are answered
+"wait until" its end. A phone's report of a 429 holds only that rider's
+sends, until the next quarter hour; no phone can hold another rider's rides.
+The settle job uses at most a fifth of each read window and backs off on 429.
+A ride that Strava turns away with 429 is tried five times at most.
 
 **A refused token.** When Strava answers 401 or 403, the app reports it and
 the server checks the connection with Strava. A revoked connection becomes
-"not connected" for that rider's apps; reconnecting releases every ride held
-for it at once.
+"not connected" on that rider's phones. The server keeps the rider's rows and
+each phone keeps its record. When the same rider reconnects, rides held for
+the permission are released at once, and rides that were being confirmed go
+on being confirmed. If a different Strava account is connected instead, rides
+sent under the old account are never sent again by themselves.
 
 ### 6. Records
 
 **Phone**, one small JSON file readable after the first unlock, per Health
 workout UUID: state (pending, waiting for route, sending, confirming, done,
 deleted on Strava, another activity on Strava, couldn't confirm, failed,
-skipped), the creator label used,
-the next allowed attempt, the reason shown. The app learns each ride's state
+skipped), the creator label used, the Strava account it was sent under, the
+next allowed attempt (never more than a day ahead), the reason shown. The
+file has its own random ID and is left out of backups, so a reinstalled or
+restored phone starts a new one. The app learns each ride's state
 from the server when it opens, wakes or finishes a send. Finished rides are
 dropped after 90 days or past 200, and the file keeps the end time of the
 newest dropped ride so it never takes those rides again (with a one-second
 margin, because stored dates come back a fraction off).
 
-**Server**, per athlete and workout UUID: start and end time, sends with
-their attempt numbers, upload IDs and outcomes, the activity ID, the state.
-Deleted 90 days after a ride is settled, the same time the phone keeps it,
-so a ride the rider can still act on is never unknown to the server. Deleted
-at once when the rider disconnects Strava.
+**Server**, per rider (Strava athlete) and workout UUID, shared by that
+rider's phones: start and end time, each grant with its attempt number and
+the phone and record file it was given to, upload IDs and outcomes, the
+activity ID, the state. Deleted 90 days after a ride is settled, or after its
+last send if it never is. The phone keeps a ride as long, so a ride the rider
+can still act on is not unknown to the server. Deleted at once when the rider
+disconnects Strava in Bicino on the last phone still connected; a phone that
+disconnects clears its own record. Revoking Bicino on strava.com deletes
+nothing: the rows run out as above.
 
 **Webhook.** One subscription for Bicino's Strava app, on production;
 development forwards to it as it does for sign-ins. Events are acknowledged
 within two seconds and handled after. Strava retries an event only three
-times, and riders report missed events, so every event has a fallback read
-above. Section 5 says what each event may do: a create event can settle a
-ride, a delete event and an `authorized = "false"` event act only after
-Strava confirms them.
+times, and riders report missed events, so no ride depends on an event
+alone: whatever an event can settle, the reads above settle too. A delete
+event lost after a ride is settled is not looked for. Section 5 says what
+each event may do: a create event can settle a ride; a delete event and an
+`authorized = "false"` event act only after Strava confirms them.
 
 ### 7. Automatic upload
 
@@ -354,9 +409,9 @@ In the existing Strava section of the app:
 - **Minimum distance** and **minimum duration**.
 - **Recent rides**, each with a short state note: "Waiting for the route from
   Apple Watch", "Sending", "Confirming with Strava", "On Strava", "Waiting for
-  Strava", "Strava already has an activity at this time", "Couldn't confirm",
-  "Not sent" with its reason; and the action that fits: Upload, Send again,
-  Send without map, Open on Strava.
+  Strava", "Strava already has an activity at this time", "Deleted on
+  Strava", "Couldn't confirm", "Not sent" with its reason; and the action
+  that fits: Upload, Send again, Send without map, Open on Strava.
 
 ### 9. The device label
 
@@ -373,12 +428,14 @@ no device. Rides without a Bicino are still uploaded.
 ### 10. Privacy
 
 - With the rider's consent, the ride goes to Strava.
-- Bicino's server stores each uploaded ride's workout ID and start and end
-  time, and Strava's IDs for it, until 90 days after the ride is confirmed.
-  It never sees the ride file.
+- Bicino's server stores, with the rider's Strava athlete number, each
+  uploaded ride's workout ID and start and end time, and Strava's IDs for it,
+  until 90 days after the ride is settled, or after its last send if it never
+  is. It never sees the ride file.
 - Update the App Store privacy answers, the privacy policy on bicino.com and
   the Health permission text (PR 1085).
-- Disconnecting Strava stops uploads at once and deletes the server's rows.
+- Disconnecting Strava in Bicino stops uploads at once and deletes the
+  server's rows once no phone of the rider is connected.
   Activities already on Strava stay there; the app says so.
 
 ## Strava test, before building on the unknowns
@@ -389,7 +446,9 @@ with the app's own token, so the token never leaves the phone, and writes
 what Strava answered to the log. It is built from a branch and not merged.
 Test rides are made-up tracks with shifted times, private
 (`visibility=only_me`), and each one is asked for first. Strava's API cannot
-delete an activity, so Chris deletes them on strava.com afterwards.
+delete an activity, so Chris deletes them on strava.com afterwards. Webhook
+answers (questions 3 and 7) are read from the server's log, not the probe's.
+Every answer is written into "What we know" in this plan.
 
 1. What `external_id` comes back for a `tcx.gz` upload: in the upload answer,
    the upload status, the list and the detail.
@@ -405,17 +464,21 @@ delete an activity, so Chris deletes them on strava.com afterwards.
    still arrive.
 8. How long Strava takes from upload to activity in practice.
 9. A second phone signs in for routes only while the first has upload on:
-   does the first phone's token keep its permissions?
+   does the first phone's token keep its permissions? The probe keeps the
+   first token to try it afterwards. This shows what happens to that token,
+   not to the next one the server fetches.
 10. With "hide start time" on: what start time does the rider's own token
     see, and does the list read still find the ride?
 11. A ride sent while an activity from another source covers the same time:
     does Strava answer "duplicate", and of which activity?
 12. Bicino's athlete capacity and limits, read by Chris from Strava's API
     settings page.
+13. Does a ride that Health brings to the rider's second phone keep its
+    workout UUID? (The same-times rule in section 5 covers both answers.)
 
 Part 1 runs against the server as deployed today (the token can upload but
-not read activities): questions 1 (answer and status), 4, 5, 8, 9 and 12, and
-the first half of 11. Part 2 runs once the server asks for the read
+not read activities): questions 1 (answer and status), 4, 5, 8, 9, 12 and
+13, and the first half of 11. Part 2 runs once the server asks for the read
 permissions and the webhook exists: questions 1 (list and detail), 2, 3, 6,
 7, 10 and the rest of 11.
 
@@ -442,10 +505,12 @@ Each step is its own pull request and follows `REVIEW.md`.
    stays off until its answers confirm section 5.
 4. **App core changes.** New states, send requests and reports, ride states
    from the server; the "route recorded" mark written by the Watch and iPhone
-   recorders; fixes for two bugs in the merged core: a "not found" upload
-   status is taken as Strava refusing the file
-   (`StravaRideUploadAPI.swift:137-140`), and "The created activity has been
-   deleted." is taken as still processing (`:119-129`).
+   recorders; and three things the merged core gets wrong
+   (`StravaRideUploadAPI.swift`): a "not found" upload status is taken as
+   Strava refusing the file (`:136-139`); "The created activity has been
+   deleted." is taken as still processing (`:119-128`); and a duplicate
+   answer is taken as "on Strava" by the phone itself (`:124`, `:138`), where
+   it must be reported to the server.
 5. **Screens**, rebuilt from the stopped screens branch on this design: the
    state notes and actions of section 8, the route rule of section 3.
 6. **Automatic upload**: observer, background time, the scheduled background
@@ -459,6 +524,10 @@ Before release: the app that confirms sign-ins is in the App Store (then
 PR 1088's switch goes), and Strava's review and limits fit the number of
 riders (section 1).
 
+Chris's go-ahead on this plan is the direction `REVIEW.md` asks for before
+the stopped steps get new review rounds. Each rebuilt step starts its own
+count of three.
+
 ## Carried from the stopped reviews
 
 The screens and automatic-upload branches (`feature/strava-ride-upload-screens`
@@ -469,16 +538,16 @@ rebuild:
 
 | ID | What was open | Closed by |
 | --- | --- | --- |
-| S19 | After the rider revokes Bicino on strava.com and reconnects, a waiting ride stays held | Section 5: a refused token is reported, the server confirms it with Strava, and reconnecting releases held rides |
+| S19 | After the rider revokes Bicino on strava.com and reconnects, a waiting ride stays held | Section 5, "A refused token": the server confirms the refusal with Strava and keeps its rows; reconnecting releases held rides, and rides being confirmed stay so |
 | S20 | A ride picked by hand that never had a route waits six hours | Section 3: the offer is there at once, and a ride marked "no route recorded" does not wait |
 | S21 | With the automatic switch off, a ride that has to wait is not tried again until the app is opened | Steps 5 and 6: a waiting ride is tried again on schedule whether or not the switch is on |
-| S22 | A wait stored while the phone's clock was wrong can hold every ride | Section 5: the wait lives on the server; the phone never keeps one longer than a day |
+| S22 | A wait stored while the phone's clock was wrong can hold every ride | Section 5: the app-wide wait lives on the server. Section 6: the phone keeps no wait more than a day ahead |
 | S23 | German wording of "Waiting for Strava" | Step 5 |
 | S24 | A pass started by returning permission can send during a recording | Step 5: nothing is sent while a ride is being recorded, whatever started the pass |
 | S25 | A refused token counts as one of the five tries | Section 5: only an answer from Strava about the file counts as a try |
 | S26 | A ride keeps showing an old reason after its state changed | Step 4: the reason is cleared with every state change |
 | B7 | A Health wake queued behind a pass that ran out of time has no deadline for its answer | Step 6 |
-| B8 | A send can start when background time ran out during the Health read or the server request | Step 6: time is checked again right before the file leaves |
+| B8 | A send can start when background time ran out during the Health read or the server request | Step 6: time is checked again right before the file leaves; a grant not used is reported as "never started" |
 
 S8 to S18 were minor notes from the first screens review. The rebuild's own
 review judges them again.
@@ -490,14 +559,21 @@ review judges them again.
 - Server: every settle path (event, status, list read, automatic second send
   and each condition that blocks it); forged events (wrong address, wrong
   subscription, unknown athlete, a delete or revoke that Strava does not
-  confirm); a duplicate answer that names someone else's activity; a hidden
-  start time in the window; "nothing was sent"; the send budget and the
-  app-wide wait; revoked access; narrower permissions after another sign-in;
-  retention.
+  confirm; a delete event for a rider without `activity:read_all`); a
+  duplicate answer that names someone else's activity, in the post's answer
+  and in the upload status; a hidden start time in the window; "never
+  started" from the granted record file, from another one, and for a grant
+  that never arrived; a second phone with the same ride under another UUID; a
+  phone that says it sent a ride the server has no row for; the send budget;
+  a phone's 429 report holding only its own rider; revoked access and
+  reconnecting, as the same rider and as another; narrower permissions after
+  another sign-in; retention.
 - Upload record: every state change, including app restart in the middle of
   sending and a server that never answers.
 - Recorders: the "route recorded" mark for a ride with a route, a ride with
-  route access off, and a ride with no GPS fix.
+  route access off, a ride with no GPS fix, and a recovered recording.
+- A ride with no route: sent once its heart rate is there; not sent when it
+  has neither.
 - On a real phone: a Watch ride and an iPhone ride each reach Strava without
   Bicino being opened (after the phone is unlocked), show Bicino One, and
   arrive exactly once; a ride ended with no network; a ride whose route
