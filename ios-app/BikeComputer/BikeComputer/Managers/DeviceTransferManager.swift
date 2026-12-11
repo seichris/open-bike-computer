@@ -81,9 +81,9 @@ enum DeviceTransferSecurityError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .secureTransferRequired:
-            return "This transfer requires newer Bicino firmware with BLE-pinned HTTPS. Update the device firmware and try again."
+            return String(localized: "This transfer requires newer Bicino firmware with BLE-pinned HTTPS. Update the device firmware and try again.")
         case .signedMapStreamRequired:
-            return "Unsigned map archives are no longer supported. Update the device firmware and regenerate this map as a signed stream."
+            return String(localized: "Unsigned map archives are no longer supported. Update the device firmware and regenerate this map as a signed stream.")
         }
     }
 }
@@ -824,8 +824,7 @@ enum DeviceNetworkJoinPolicy {
             code: configurationApplyTimeoutCode,
             userInfo: [
                 NSLocalizedDescriptionKey:
-                    "Device Wi-Fi configuration did not complete within " +
-                    "\(Int(configurationApplyTimeout)) seconds."
+                    String(localized: "Device Wi-Fi configuration did not complete within \(Int(configurationApplyTimeout)) seconds.")
             ]
         )
     }
@@ -1682,7 +1681,7 @@ final class DeviceTransferManager {
         status: @escaping @MainActor (String) -> Void
     ) async throws -> DeviceTransferSession {
         record(mode: .map, event: "transfer_requested")
-        status("requesting device transfer mode")
+        status(String(localized: "requesting device transfer mode"))
         guard bleManager.isNavigationReady else {
             throw OfflineMapPlatformError.missingTransferBaseURL
         }
@@ -1868,19 +1867,17 @@ final class DeviceTransferManager {
             return .deviceSDCardUnavailable
         }
         if failure.code.hasPrefix("wifi_") {
-            let step: String
+            let message: String
             switch failure.code {
-            case "wifi_owner_create": step = "device memory"
-            case "wifi_owner_dispatch": step = "device transfer service"
-            case "wifi_memory": step = "device memory"
-            case "wifi_mode": step = "Wi-Fi mode"
-            case "wifi_ram_storage": step = "Wi-Fi configuration"
-            case "wifi_softap": step = "device hotspot"
-            default: step = "Wi-Fi"
+            case "wifi_owner_create": message = String(localized: "device memory could not start. The map is still on your iPhone. Restart your Bicino before retrying.")
+            case "wifi_owner_dispatch": message = String(localized: "device transfer service could not start. The map is still on your iPhone. Restart your Bicino before retrying.")
+            case "wifi_memory": message = String(localized: "device memory could not start. The map is still on your iPhone. Restart your Bicino before retrying.")
+            case "wifi_mode": message = String(localized: "Wi-Fi mode could not start. The map is still on your iPhone. Restart your Bicino before retrying.")
+            case "wifi_ram_storage": message = String(localized: "Wi-Fi configuration could not start. The map is still on your iPhone. Restart your Bicino before retrying.")
+            case "wifi_softap": message = String(localized: "device hotspot could not start. The map is still on your iPhone. Restart your Bicino before retrying.")
+            default: message = String(localized: "Wi-Fi could not start. The map is still on your iPhone. Restart your Bicino before retrying.")
             }
-            return .deviceMapTransferRejected(
-                "\(step) could not start. The map is still on your iPhone. Restart your Bicino before retrying."
-            )
+            return .deviceMapTransferRejected(message)
         }
         return .deviceMapTransferRejected(failure.message)
     }
@@ -1982,7 +1979,7 @@ final class DeviceTransferManager {
         status: @escaping @MainActor (String) -> Void
     ) async throws -> DeviceTransferSession {
         record(mode: .firmware, event: "transfer_requested")
-        status("requesting firmware transfer mode")
+        status(String(localized: "requesting firmware transfer mode"))
         guard bleManager.isNavigationReady else {
             throw FirmwareUpdateError.deviceNotReady
         }
@@ -2192,7 +2189,7 @@ final class DeviceTransferManager {
         }
         let initialRevision = bleManager.deviceTransferStatusRevision
         let initialErrorSequence = bleManager.deviceTransferLastErrorSequence
-        status("requesting firmware maintenance")
+        status(String(localized: "requesting firmware maintenance"))
         guard bleManager.requestFirmwareMaintenancePreparation() else {
             throw FirmwareUpdateError.transferCommandNotSent
         }
@@ -2233,7 +2230,7 @@ final class DeviceTransferManager {
             throw FirmwareUpdateError.maintenanceReconnectFailed
         }
 
-        status("waiting for firmware maintenance")
+        status(String(localized: "waiting for firmware maintenance"))
         var sawDisconnect = !bleManager.isNavigationReady
         for attempt in 0..<120 {
             if !bleManager.isNavigationReady {
@@ -2250,7 +2247,7 @@ final class DeviceTransferManager {
                 if bleManager.firmwareMaintenanceActive,
                    bleManager.firmwareMaintenanceCorrelation ==
                     expectedCorrelation {
-                    status("firmware maintenance ready")
+                    status(String(localized: "firmware maintenance ready"))
                     return expectedCorrelation
                 }
             }
@@ -2285,7 +2282,7 @@ final class DeviceTransferManager {
         status: @escaping @MainActor (String) -> Void
     ) async throws -> DeviceTransferSession {
         record(mode: .diagnostics, event: "transfer_requested")
-        status("requesting device diagnostics")
+        status(String(localized: "requesting device diagnostics"))
         guard bleManager.isNavigationReady else {
             throw RemoteDeviceDebugError.deviceNotReady
         }
@@ -2311,14 +2308,14 @@ final class DeviceTransferManager {
                 afterErrorSequence: initialErrorSequence
             )
             if session.networkTransport == "lan" {
-                status("checking local Wi-Fi")
+                status(String(localized: "checking local Wi-Fi"))
                 let probeResult = try await waitForTransferServer(
                     session: session,
                     statusPath: "device-diagnostics/v1/status",
                     timeout: 4
                 )
                 if !probeResult.isReady {
-                    status("switching to device hotspot")
+                    status(String(localized: "switching to device hotspot"))
                     try await stopDiagnostics(bleManager: bleManager)
                     session = try await enterDiagnosticsHotspotFallback(
                         bleManager: bleManager,
@@ -2400,7 +2397,7 @@ final class DeviceTransferManager {
                       ) else {
                     throw error
                 }
-                status("retrying device hotspot")
+                status(String(localized: "retrying device hotspot"))
                 record(
                     mode: .diagnostics,
                     event: "hotspot_fallback_retry"
@@ -2591,7 +2588,7 @@ final class DeviceTransferManager {
                 // the LAN and published the debug endpoint; the iPhone's own
                 // route must not tear down a session another LAN client can
                 // already reach.
-                status("local Wi-Fi ready")
+                status(String(localized: "local Wi-Fi ready"))
                 record(
                     mode: .debug,
                     event: "transfer_ready",
@@ -2738,7 +2735,7 @@ final class DeviceTransferManager {
         var rejoinAfterStaleAssociation = false
         if initialNetworkObservation == .target {
             joinedAccessPointSSID = ssid
-            status("checking device transfer server")
+            status(String(localized: "checking device transfer server"))
             let probe = try await waitForTransferServerOrStaleAssociation(
                 session: session,
                 statusPath: statusPath,
@@ -2763,9 +2760,9 @@ final class DeviceTransferManager {
             staleRejoinsUsed += 1
             rejoinAfterStaleAssociation = true
             joinedAccessPointSSID = nil
-            status("rejoining device Wi-Fi")
+            status(String(localized: "rejoining device Wi-Fi"))
         } else {
-            status("joining device Wi-Fi")
+            status(String(localized: "joining device Wi-Fi"))
         }
         var lastApplyError: NSError?
         var lastDiagnostic: String?
@@ -2916,7 +2913,7 @@ final class DeviceTransferManager {
                 lastApplyError = nil
             } else if associationAccepted || networkObservation == .target {
                 joinedAccessPointSSID = ssid
-                status("waiting for device transfer server")
+                status(String(localized: "waiting for device transfer server"))
                 let probe = try await waitForTransferServerOrStaleAssociation(
                     session: session,
                     statusPath: statusPath,

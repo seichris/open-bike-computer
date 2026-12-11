@@ -52,7 +52,7 @@ enum SocialInvitePreview {
             (ride.title as NSString).draw(in: CGRect(x: 36, y: 497, width: 1128, height: 45), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 34, weight: .bold), .foregroundColor: UIColor.black, .paragraphStyle: paragraph])
             let km = String(format: "%.1f km", (ride.route.distanceMeters ?? archive.route.distanceMeters) / 1000)
-            ("\(km) · Join the group ride" as NSString).draw(in: CGRect(x: 36, y: 552, width: 1128, height: 45), withAttributes: [
+            (String(localized: "\(km) · Join the group ride") as NSString).draw(in: CGRect(x: 36, y: 552, width: 1128, height: 45), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 29, weight: .semibold), .foregroundColor: UIColor.systemBlue])
             ("Map: Apple Maps" as NSString).draw(at: CGPoint(x: 1035, y: 605), withAttributes: [
                 .font: UIFont.systemFont(ofSize: 16), .foregroundColor: UIColor.darkGray])

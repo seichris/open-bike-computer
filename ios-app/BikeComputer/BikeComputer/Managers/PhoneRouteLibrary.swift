@@ -1171,7 +1171,7 @@ final class PhoneRouteLibrary: ObservableObject {
         }
         let imported = try GPXRouteImporterV1.importRoute(
             data: data,
-            fallbackName: "Strava route",
+            fallbackName: String(localized: "Strava route"),
             routeID: routeID,
             revision: revision,
             source: .strava(receipt: receipt)

@@ -1,0 +1,37 @@
+/* Siri phrases for App Shortcuts. Every phrase names ${applicationName}. */
+
+"${applicationName} ${screen} screen" = "${applicationName}${screen}屏幕";
+"${applicationName} end ride" = "${applicationName}结束骑行";
+"${applicationName} end workout" = "${applicationName}结束体能训练";
+"${applicationName} find a ${place}" = "${applicationName}查找${place}";
+"${applicationName} finish ride" = "${applicationName}完成骑行";
+"${applicationName} finish workout" = "${applicationName}完成体能训练";
+"${applicationName} lap" = "${applicationName}计圈";
+"${applicationName} mark segment" = "${applicationName}标记分段";
+"${applicationName} new segment" = "${applicationName}新分段";
+"${applicationName} next screen" = "${applicationName}切换到下一个屏幕";
+"${applicationName} pause ride" = "${applicationName}暂停骑行";
+"${applicationName} pause workout" = "${applicationName}暂停体能训练";
+"${applicationName} previous screen" = "${applicationName}切换到上一个屏幕";
+"${applicationName} resume ride" = "${applicationName}继续骑行";
+"${applicationName} resume workout" = "${applicationName}继续体能训练";
+"${applicationName} segment" = "${applicationName}分段";
+"${applicationName} start ride" = "${applicationName}开始骑行";
+"${applicationName} start workout" = "${applicationName}开始体能训练";
+"${applicationName} stop ride" = "${applicationName}停止骑行";
+"${applicationName} stop workout" = "${applicationName}停止体能训练";
+"Find a ${place} on my route in ${applicationName}" = "在${applicationName}中查找我路线上的${place}";
+"Find a ${place} on my route with ${applicationName}" = "用${applicationName}在我的路线上查找${place}";
+"Mark a segment with ${applicationName}" = "用${applicationName}标记一个分段";
+"Next screen on ${applicationName}" = "${applicationName}下一个屏幕";
+"Open ${screen} screen on ${applicationName}" = "在${applicationName}上打开${screen}屏幕";
+"Open the ${screen} screen in ${applicationName}" = "打开${applicationName}的${screen}屏幕";
+"Pause my ride on ${applicationName}" = "在${applicationName}上暂停我的骑行";
+"Previous screen on ${applicationName}" = "${applicationName}上一个屏幕";
+"Resume my ride on ${applicationName}" = "在${applicationName}上继续我的骑行";
+"Show ${screen} on ${applicationName}" = "在${applicationName}上显示${screen}";
+"Show the next ${applicationName} screen" = "显示${applicationName}的下一个屏幕";
+"Start a ride with ${applicationName}" = "用${applicationName}开始骑行";
+"Start a workout with ${applicationName}" = "用${applicationName}开始体能训练";
+"Switch ${applicationName} to ${screen}" = "将${applicationName}切换到${screen}";
+"Where's the nearest ${place} on ${applicationName}" = "${applicationName}上最近的${place}在哪里";

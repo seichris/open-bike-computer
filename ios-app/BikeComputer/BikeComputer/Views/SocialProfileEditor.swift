@@ -164,8 +164,8 @@ struct SocialProfileEditor: View {
         guard value != submitted else { return }
         guard (field == .name && !value.isEmpty && value.count <= 80)
             || (field == .username && value.range(of: "^[a-z][a-z0-9_]{2,29}$", options: .regularExpression) != nil) else {
-            error = field == .name ? "Enter a name of 1–80 characters."
-                : "Usernames use 3–30 letters, numbers or underscores and start with a letter."
+            error = field == .name ? String(localized: "Enter a name of 1–80 characters.")
+                : String(localized: "Usernames use 3–30 letters, numbers or underscores and start with a letter.")
             return
         }
         if field == .name { submittedName = value } else { submittedUsername = value }
@@ -188,7 +188,7 @@ struct SocialProfileEditor: View {
                 if field == .name, submittedName == value { submittedName = store.profile?.displayName ?? "" }
                 if field == .username, submittedUsername == value { submittedUsername = store.profile?.username ?? "" }
                 guard store.session.generation == generation, !SocialFailure.isCancellation(error) else { return }
-                self.error = "Couldn’t save this change. \(error.localizedDescription)"
+                self.error = String(localized: "Couldn’t save this change. \(error.localizedDescription)")
                 store.error = self.error
             }
         }
@@ -205,7 +205,7 @@ struct SocialProfileEditor: View {
             guard store.session.generation == generation, store.profile?.id == profile.id else { throw SocialFailure.accountChanged }
             try await store.setPhoto(data)
         } catch where SocialFailure.isCancellation(error) {
-        } catch { self.error = "Couldn’t save this photo. \(error.localizedDescription)" }
+        } catch { self.error = String(localized: "Couldn’t save this photo. \(error.localizedDescription)") }
     }
 
     private func removePhoto() {
@@ -221,7 +221,7 @@ struct SocialProfileEditor: View {
                 try await store.removePhoto()
             }
             catch where SocialFailure.isCancellation(error) { }
-            catch { self.error = "Couldn’t remove this photo. \(error.localizedDescription)" }
+            catch { self.error = String(localized: "Couldn’t remove this photo. \(error.localizedDescription)") }
         }
     }
 }

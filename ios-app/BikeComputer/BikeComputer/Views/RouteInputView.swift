@@ -121,7 +121,7 @@ struct RouteSearchPanel: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundColor(.secondary)
 
-                Text(destinationAddress.isEmpty ? "Search destination" : destinationAddress)
+                Text(destinationAddress.isEmpty ? String(localized: "Search destination") : destinationAddress)
                     .foregroundColor(destinationAddress.isEmpty ? .secondary : .primary)
                     .lineLimit(1)
 
@@ -359,7 +359,7 @@ struct RouteSearchPanel: View {
         .frame(maxHeight: 260)
     }
 
-    private func savedDestinationSectionHeader(_ title: String) -> some View {
+    private func savedDestinationSectionHeader(_ title: LocalizedStringKey) -> some View {
         Text(title)
             .font(.caption)
             .foregroundColor(.secondary)
@@ -965,7 +965,7 @@ private struct SavedDestinationRow: View {
 
 struct TransportButton: View {
     let icon: String
-    let label: String
+    let label: LocalizedStringKey
     let isSelected: Bool
     let action: () -> Void
     

@@ -13,21 +13,21 @@ nonisolated enum StravaRouteContractError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL:
-            "Paste a Strava route URL in the form https://www.strava.com/routes/123."
+            String(localized: "Paste a Strava route URL in the form https://www.strava.com/routes/123.")
         case .invalidReceiptDate:
-            "The Strava route response contains an invalid timestamp."
+            String(localized: "The Strava route response contains an invalid timestamp.")
         case .invalidCacheLifetime:
-            "The Strava route response does not use Bicino's seven-day cache window."
+            String(localized: "The Strava route response does not use Bicino's seven-day cache window.")
         case .invalidResponseContract:
-            "Bicino received an invalid Strava route response."
+            String(localized: "Bicino received an invalid Strava route response.")
         case .emptyResponse:
-            "Strava returned an empty route."
+            String(localized: "Strava returned an empty route.")
         case .responseTooLarge:
-            "This Strava route is too large to import."
+            String(localized: "This Strava route is too large to import.")
         case .invalidBookmark:
-            "The saved Strava reload reference is invalid."
+            String(localized: "The saved Strava reload reference is invalid.")
         case .revisionExhausted:
-            "This saved route cannot be revised again. Delete it and import it again."
+            String(localized: "This saved route cannot be revised again. Delete it and import it again.")
         }
     }
 }

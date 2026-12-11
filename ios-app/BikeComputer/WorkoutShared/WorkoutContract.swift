@@ -229,10 +229,10 @@ nonisolated enum WorkoutDiscardDisclosureV1 {
         case confirmDiscard
     }
 
-    static let title = "Discard Ride?"
-    static let message = "Discarding can't be undone."
-    static let cancelTitle = "Keep Riding"
-    static let confirmTitle = "Discard Workout"
+    static let title = String(localized: "Discard Ride?")
+    static let message = String(localized: "Discarding can't be undone.")
+    static let cancelTitle = String(localized: "Keep Riding")
+    static let confirmTitle = String(localized: "Discard Workout")
 
     private static func perform(_ choice: Choice, discard: () -> Void) {
         guard case .confirmDiscard = choice else { return }

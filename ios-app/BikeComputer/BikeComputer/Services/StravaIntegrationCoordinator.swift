@@ -641,7 +641,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
                     self.routeCatalogState = .authorizationExpired
                 } else {
                     let message = (error as? LocalizedError)?.errorDescription ??
-                        "The Strava routes could not be loaded."
+                        String(localized: "The Strava routes could not be loaded.")
                     self.routeCatalogState = .failed(message)
                 }
             }
@@ -775,7 +775,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
     private func fail(_ error: Error) {
         if error is CancellationError { return }
         errorMessage = (error as? LocalizedError)?.errorDescription ??
-            "The Strava request could not be completed."
+            String(localized: "The Strava request could not be completed.")
         activity = .idle
     }
 }

@@ -127,8 +127,8 @@ enum OfflineNavigationStartError: LocalizedError {
     case alreadyAtDestination
     var errorDescription: String? {
         switch self {
-        case .navigationActive: "Stop the current navigation before starting an offline route."
-        case .alreadyAtDestination: "You are already at the end of this saved route."
+        case .navigationActive: String(localized: "Stop the current navigation before starting an offline route.")
+        case .alreadyAtDestination: String(localized: "You are already at the end of this saved route.")
         }
     }
 }
@@ -268,6 +268,9 @@ class BikeComputerCoordinator: ObservableObject {
     private var transportType: MKDirectionsTransportType = RouteTransportTypes.cycling
     private var deviceCapabilityRefreshGeneration: UInt = 0
     private var routeCalculationGeneration: UInt = 0
+    /// English reason an endpoint lookup failed, for the Bicino's
+    /// destination status (the device stays English).
+    private var endpointFailureMessage = ""
     private var detourProviders: (any BicycleDetourProviding)?
     private var detourTask: Task<Void, Never>?
     private var detourRequestID: UInt64?
@@ -1085,7 +1088,7 @@ class BikeComputerCoordinator: ObservableObject {
                       $0.contentHash == active.contentHash
               }) else {
             stopNavigation()
-            alert.message = "The offline route was deleted, replaced, expired or could not be verified. Navigation stopped."
+            alert.message = String(localized: "The offline route was deleted, replaced, expired or could not be verified. Navigation stopped.")
             alert.isShowing = true
             return
         }
@@ -1127,7 +1130,7 @@ class BikeComputerCoordinator: ObservableObject {
         providers.cancel()
         detourRequestID = request.id
         let query = BicycleDetourQueryV1(
-            request: request, routeSource: routeSource, localeIdentifier: Locale.current.identifier
+            request: request, routeSource: routeSource, localeIdentifier: RouteInstructionLanguage.localeIdentifier
         )
         detourTask = Task { @MainActor [weak self] in
             let outcome = await providers.detour(for: query)
@@ -1160,15 +1163,16 @@ class BikeComputerCoordinator: ObservableObject {
     ) -> String? {
         switch phase {
         case .requesting?:
-            return "Finding a bike detour back to the saved route"
+            return String(localized: "Finding a bike detour back to the saved route")
         case .unavailable(.offline)?:
-            return "Offline: no bike detour, follow the saved route"
+            return String(localized: "Offline: no bike detour, follow the saved route")
         case .unavailable(.noBicycleRoute)?:
-            return "No bike detour found: follow the saved route"
+            return String(localized: "No bike detour found: follow the saved route")
         case .unavailable(.serviceError)?:
-            return "Bike detour unavailable right now: follow the saved route"
+            return String(localized: "Bike detour unavailable right now: follow the saved route")
         case .onRoute? where !skippedStops.isEmpty:
-            return "Back on the saved route after skipping \(skippedStops.joined(separator: ", "))"
+            let stops = skippedStops.joined(separator: ", ")
+            return String(localized: "Back on the saved route after skipping \(stops)")
         default:
             return nil
         }
@@ -1195,13 +1199,13 @@ class BikeComputerCoordinator: ObservableObject {
 
     func handleDestinationSelection(destination: SavedDestination, mapLocation: CLLocation?) {
         guard let sourceLocation = currentLocation ?? mapLocation else {
-            alert.message = "Unable to determine your current location. Please enable location services."
+            alert.message = String(localized: "Unable to determine your current location. Please enable location services.")
             alert.isShowing = true
             return
         }
 
         guard let coordinate = destination.coordinate else {
-            alert.message = "Unable to use the selected map location. Please choose another destination."
+            alert.message = String(localized: "Unable to use the selected map location. Please choose another destination.")
             alert.isShowing = true
             return
         }
@@ -1653,28 +1657,29 @@ extension BikeComputerCoordinator {
         }
 
         routeCalculation.isCalculating = true
-        routeCalculation.status = "Searching for locations..."
+        routeCalculation.status = String(localized: "Searching for locations...")
+        endpointFailureMessage = ""
 
         resolveEndpoint(source, role: "Starting location", generation: generation) { [weak self] sourceItem in
             guard let self, self.routeCalculationGeneration == generation else { return }
             guard let sourceItem else {
-                self.completeNavigationStart(.failed(self.routeCalculation.status.isEmpty
+                self.completeNavigationStart(.failed(self.endpointFailureMessage.isEmpty
                     ? "Starting location unavailable"
-                    : self.routeCalculation.status), generation: generation)
+                    : self.endpointFailureMessage), generation: generation)
                 return
             }
 
-            self.routeCalculation.status = "Finding destination..."
+            self.routeCalculation.status = String(localized: "Finding destination...")
             self.resolveEndpoint(destination, role: "Destination", generation: generation) { [weak self] destinationItem in
                 guard let self, self.routeCalculationGeneration == generation else { return }
                 guard let destinationItem else {
-                    self.completeNavigationStart(.failed(self.routeCalculation.status.isEmpty
+                    self.completeNavigationStart(.failed(self.endpointFailureMessage.isEmpty
                         ? "Destination unavailable"
-                        : self.routeCalculation.status), generation: generation)
+                        : self.endpointFailureMessage), generation: generation)
                     return
                 }
 
-                self.routeCalculation.status = "Calculating route..."
+                self.routeCalculation.status = String(localized: "Calculating route...")
                 self.requestDirections(
                     from: sourceItem,
                     to: destinationItem,
@@ -1696,8 +1701,9 @@ extension BikeComputerCoordinator {
         switch endpoint {
         case .currentLocation:
             guard let currentLoc = currentLocation else {
-                routeCalculation.status = "Current location unavailable"
-                alert.message = "Unable to determine your current location. Please enable location services."
+                routeCalculation.status = String(localized: "Current location unavailable")
+                endpointFailureMessage = "Current location unavailable"
+                alert.message = String(localized: "Unable to determine your current location. Please enable location services.")
                 alert.isShowing = true
                 finishRouteCalculationAfterDelay(generation: generation)
                 completion(nil)
@@ -1744,7 +1750,8 @@ extension BikeComputerCoordinator {
 
                 if let error = error {
                     print("Error searching for \(role): \(error.localizedDescription)")
-                    self.routeCalculation.status = "\(role) not found"
+                    self.routeCalculation.status = Self.endpointNotFoundStatus(role: role)
+                    self.endpointFailureMessage = "\(role) not found"
                     self.finishRouteCalculationAfterDelay(generation: generation)
                     completion(nil)
                     return
@@ -1752,7 +1759,8 @@ extension BikeComputerCoordinator {
 
                 guard let item = response?.mapItems.first else {
                     print("No results for \(role)")
-                    self.routeCalculation.status = "\(role) not found"
+                    self.routeCalculation.status = Self.endpointNotFoundStatus(role: role)
+                    self.endpointFailureMessage = "\(role) not found"
                     self.finishRouteCalculationAfterDelay(generation: generation)
                     completion(nil)
                     return
@@ -1762,6 +1770,12 @@ extension BikeComputerCoordinator {
                 completion(item)
             }
         }
+    }
+
+    private static func endpointNotFoundStatus(role: String) -> String {
+        role == "Starting location"
+            ? String(localized: "Starting location not found")
+            : String(localized: "Destination not found")
     }
 
     private func finishRouteCalculationAfterDelay(generation: UInt) {
@@ -1809,7 +1823,7 @@ extension BikeComputerCoordinator {
             case .failure(let error):
                 print("Error calculating route: \(error.localizedDescription)")
                 // SHOW ERROR ON SCREEN
-                self.routeCalculation.status = "Err: \(error.localizedDescription)"
+                self.routeCalculation.status = String(localized: "Err: \(error.localizedDescription)")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                     guard self.routeCalculationGeneration == generation else { return }
                     self.routeCalculation.isCalculating = false
@@ -1823,7 +1837,7 @@ extension BikeComputerCoordinator {
             case .success(let routes):
                 guard let route = routes.first else {
                     print("No routes found")
-                    self.routeCalculation.status = "No route available"
+                    self.routeCalculation.status = String(localized: "No route available")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                         guard self.routeCalculationGeneration == generation else { return }
                         self.routeCalculation.isCalculating = false
@@ -1886,7 +1900,7 @@ extension BikeComputerCoordinator {
                             canonicalRoute: entry.canonical,
                             calculatedAt: self.now(),
                             title: entry.name.isEmpty
-                                ? "Route \(displayIndex + 1)"
+                                ? String(localized: "Route \(displayIndex + 1)")
                                 : entry.name,
                             distanceMeters: entry.candidate.distance,
                             expectedTravelTime: entry.candidate.expectedTravelTime,
@@ -1894,9 +1908,9 @@ extension BikeComputerCoordinator {
                         )
                     }
                     guard let selected = alternatives.first else {
-                        self.routeCalculation.status = "No usable route available"
+                        self.routeCalculation.status = String(localized: "No usable route available")
                         self.routeCalculation.isCalculating = false
-                        self.alert.message = "The returned routes could not be prepared safely."
+                        self.alert.message = String(localized: "The returned routes could not be prepared safely.")
                         self.alert.isShowing = true
                         return
                     }
@@ -1921,9 +1935,9 @@ extension BikeComputerCoordinator {
                 print("Steps: \(route.steps.count)")
 
                 if usedCarDirections, let notice = route.advisoryNotices.first {
-                    self.routeCalculation.status = "\(notice). Starting navigation..."
+                    self.routeCalculation.status = String(localized: "\(notice). Starting navigation...")
                 } else {
-                    self.routeCalculation.status = "Starting navigation..."
+                    self.routeCalculation.status = String(localized: "Starting navigation...")
                 }
 
                 self.beginNavigation(

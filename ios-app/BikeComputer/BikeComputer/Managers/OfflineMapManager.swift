@@ -1451,7 +1451,7 @@ enum OfflineMapJobPoller {
             if job.isTerminal {
                 throw OfflineMapPlatformError.mapJobFailed(
                     code: job.errorCode,
-                    message: job.error ?? "Map job ended with status \(job.status)"
+                    message: job.error ?? String(localized: "Map job ended with status \(job.status)")
                 )
             }
             try await sleep(pollIntervalNanoseconds)
@@ -1695,7 +1695,7 @@ nonisolated enum OfflineMapInstallationCredentialStoreError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .persistenceFailure(let status):
-            "Could not securely save the map service installation credential (\(status))."
+            String(localized: "Could not securely save the map service installation credential (\(status)).")
         }
     }
 }
@@ -2432,17 +2432,14 @@ nonisolated enum SavedMapRemovalPolicy {
         displayName: String,
         libraryCopyRemains: Bool
     ) -> String {
-        var message = "This removes \(displayName) from Saved Maps on this iPhone."
         if libraryCopyRemains {
-            message += " The copy in your Map Library remains and can be removed separately."
+            return String(localized: "This removes \(displayName) from Saved Maps on this iPhone. The copy in your Map Library remains and can be removed separately. A copy already installed on your Bicino remains there.")
         }
-        return message + " A copy already installed on your Bicino remains there."
+        return String(localized: "This removes \(displayName) from Saved Maps on this iPhone. A copy already installed on your Bicino remains there.")
     }
 
     static func libraryRemovalMessage(displayName: String) -> String {
-        "This removes \(displayName) from your Map Library. Copies already " +
-            "downloaded to an iPhone, installed on a Bicino, or added " +
-            "by friends are unaffected."
+        String(localized: "This removes \(displayName) from your Map Library. Copies already downloaded to an iPhone, installed on a Bicino, or added by friends are unaffected.")
     }
 }
 
@@ -2594,7 +2591,7 @@ final class OfflineMapManager: ObservableObject {
 #if canImport(UIKit) && canImport(MapKit)
     @Published private(set) var topographyOverlay: MKTileOverlay?
     @Published private(set) var topographyOverlayStatus =
-        "Download a topographic map to show offline contours."
+        String(localized: "Download a topographic map to show offline contours.")
 #endif
     @Published private var pendingCatalogAliases: [
         String: OfflineMapCatalogPendingAlias
@@ -2894,13 +2891,13 @@ final class OfflineMapManager: ObservableObject {
     func createJobFromSelectedMapArea(bleManager: BLEManager) {
         guard canStartNewMapJob() else { return }
         guard !includeTopographyInNewMaps || canRequestTopographicMap else {
-            errorMessage = "This map server does not support topographic map creation."
+            errorMessage = String(localized: "This map server does not support topographic map creation.")
             return
         }
         guard !includeTopographyInNewMaps ||
                 !bleManager.hasReceivedDeviceCapabilities ||
                 bleManager.supportsTopographicContours else {
-            errorMessage = "Update your Bicino's firmware before creating a topographic map."
+            errorMessage = String(localized: "Update your Bicino's firmware before creating a topographic map.")
             return
         }
         guard let selectedMapBounds else {
@@ -2942,7 +2939,7 @@ final class OfflineMapManager: ObservableObject {
               }),
               let manifest = OfflineMapPackPreviewReader.manifest(for: packURL),
               let bounds = manifest.previewBounds else {
-            errorMessage = "The active map area is unavailable. Choose the area again in Saved Maps."
+            errorMessage = String(localized: "The active map area is unavailable. Choose the area again in Saved Maps.")
             return
         }
         // The POI action and every active target-5 map require POIs; a label
@@ -2953,8 +2950,8 @@ final class OfflineMapManager: ObservableObject {
         )
         guard poiRequirement == .opportunistic || bleManager.supportsMapPois else {
             errorMessage = bleManager.hasReceivedDeviceCapabilities
-                ? "Update your Bicino's firmware to add points of interest."
-                : "Connect your Bicino to check point-of-interest support."
+                ? String(localized: "Update your Bicino's firmware to add points of interest.")
+                : String(localized: "Connect your Bicino to check point-of-interest support.")
             return
         }
         installBoundsMap(
@@ -2978,14 +2975,14 @@ final class OfflineMapManager: ObservableObject {
         let includeContours = includeTopographyInNewMaps || preserveContours
         guard canStartNewMapJob() else { return }
         guard !includeContours || canRequestTopographicMap else {
-            errorMessage = "This map server does not support topographic map creation."
+            errorMessage = String(localized: "This map server does not support topographic map creation.")
             return
         }
         guard !includeContours ||
                 bleManager.supportsTopographicContours else {
             errorMessage = bleManager.hasReceivedDeviceCapabilities
-                ? "Update your Bicino's firmware to install topographic maps."
-                : "Connect your Bicino to check topographic map support."
+                ? String(localized: "Update your Bicino's firmware to install topographic maps.")
+                : String(localized: "Connect your Bicino to check topographic map support.")
             return
         }
 
@@ -3022,7 +3019,7 @@ final class OfflineMapManager: ObservableObject {
             manager.downloadProgress = 0
             manager.downloadByteProgress = nil
             manager.transferProgress = 0
-            manager.statusMessage = "creating map"
+            manager.statusMessage = String(localized: "creating map")
 
             try await manager.waitForReadyMap(client: client)
             try await manager.downloadReadyPack(client: client)
@@ -3182,8 +3179,8 @@ final class OfflineMapManager: ObservableObject {
             downloadByteProgress = nil
             errorMessage = nil
             statusMessage = currentJob?.mapId == nil
-                ? "resuming map preparation"
-                : "retrying map download"
+                ? String(localized: "resuming map preparation")
+                : String(localized: "retrying map download")
 
             await runBusy {
                 try await self.recoverPendingMapJob(bleManager: bleManager)
@@ -3200,8 +3197,8 @@ final class OfflineMapManager: ObservableObject {
         guard mapJobTask != nil else { return }
         mapJobTask?.cancel()
         statusMessage = currentJob?.mapId == nil
-            ? "map preparation paused"
-            : "map download paused"
+            ? String(localized: "map preparation paused")
+            : String(localized: "map download paused")
     }
 
     func forgetPendingMapJob() {
@@ -3223,7 +3220,7 @@ final class OfflineMapManager: ObservableObject {
         downloadProgress = 0
         downloadByteProgress = nil
         transferProgress = 0
-        statusMessage = "pending map forgotten"
+        statusMessage = String(localized: "pending map forgotten")
         errorMessage = nil
     }
 
@@ -3264,7 +3261,7 @@ final class OfflineMapManager: ObservableObject {
                     client: self.makeClient()
                 )
                 self.downloadURL = try await client.downloadURL(mapId: mapId, jobId: jobId)
-                self.statusMessage = "download ready"
+                self.statusMessage = String(localized: "download ready")
             }
         }
     }
@@ -3322,7 +3319,7 @@ final class OfflineMapManager: ObservableObject {
     ) async throws {
         guard deviceID == bleManager.activeDeviceID,
               connectionEpoch == bleManager.transferConnectionEpoch else {
-            throw OfflineMapPlatformError.deviceMapLibraryCommandFailed("The connection changed before the map action started. Reconnect and try again.")
+            throw OfflineMapPlatformError.deviceMapLibraryCommandFailed(String(localized: "The connection changed before the map action started. Reconnect and try again."))
         }
         let pending = try deviceMapOperationStore.records().contains {
             $0.deviceID == deviceID && $0.blocksNewTransfer(
@@ -3337,16 +3334,16 @@ final class OfflineMapManager: ObservableObject {
            library.selectedSessionID == map.sessionID,
            library.installed(mapID: map.mapID, manifestReceipt: map.manifestReceipt,
                              signedManifestReceipt: map.signedManifestReceipt) == map {
-            statusMessage = "map already in use"
+            statusMessage = String(localized: "map already in use")
             transferProgress = 1
             return
         }
-        statusMessage = action == "select" ? "selecting installed map" : "removing installed map"
+        statusMessage = action == "select" ? String(localized: "selecting installed map") : String(localized: "removing installed map")
         transferProgress = 0
         activationProgress = nil
         do {
             try await bleManager.performDeviceMapLibraryCommand(action, map: map)
-            statusMessage = action == "select" ? "map selected" : "map removed from SD card"
+            statusMessage = action == "select" ? String(localized: "map selected") : String(localized: "map removed from SD card")
             transferProgress = 1
         } catch {
             statusMessage = ""
@@ -4316,9 +4313,9 @@ final class OfflineMapManager: ObservableObject {
         guard let pending = pendingCatalogAliases[mapEntryID] else { return nil }
         switch pending.state {
         case .pending:
-            return "Name change pending; retries automatically"
+            return String(localized: "Name change pending; retries automatically")
         case .conflict:
-            return "Name changed in another app; rename again to apply this name"
+            return String(localized: "Name changed in another app; rename again to apply this name")
         }
     }
 
@@ -4415,7 +4412,7 @@ final class OfflineMapManager: ObservableObject {
         guard let mapEntryID = item.catalogMap?.mapEntryId ?? item.localRecord.flatMap({ record in
             SavedMapArtifactMetadataStore.load(for: record.packURL)?.catalogMapEntryID
         }) else {
-            errorMessage = "This map is still syncing to the shared library."
+            errorMessage = String(localized: "This map is still syncing to the shared library.")
             syncDownloadedMapInventoryIfNeeded()
             return
         }
@@ -4436,7 +4433,7 @@ final class OfflineMapManager: ObservableObject {
                 ) {
                     self.catalogShares = shares
                 }
-                self.statusMessage = "share link ready"
+                self.statusMessage = String(localized: "share link ready")
             }
         }
     }
@@ -4463,7 +4460,7 @@ final class OfflineMapManager: ObservableObject {
                     credential: credential.credential
                 )
                 self.refreshCachedPacks()
-                self.statusMessage = "removed from map library"
+                self.statusMessage = String(localized: "removed from map library")
             }
         }
     }
@@ -4498,7 +4495,7 @@ final class OfflineMapManager: ObservableObject {
                 self.catalogShares = try await client.shares(
                     credential: credential.credential
                 )
-                self.statusMessage = "share link revoked"
+                self.statusMessage = String(localized: "share link revoked")
             }
         }
     }
@@ -4514,7 +4511,7 @@ final class OfflineMapManager: ObservableObject {
                 self.libraryLinkCode = try await client.createLinkCode(
                     credential: credential.credential
                 )
-                self.statusMessage = "one-time link code ready"
+                self.statusMessage = String(localized: "one-time link code ready")
             }
         }
     }
@@ -4544,7 +4541,7 @@ final class OfflineMapManager: ObservableObject {
                     credential: linked.credential
                 )
                 self.refreshCachedPacks()
-                self.statusMessage = "map libraries linked"
+                self.statusMessage = String(localized: "map libraries linked")
             }
         }
     }
@@ -4558,7 +4555,7 @@ final class OfflineMapManager: ObservableObject {
             from: url,
             catalogHost: catalogHost
         ) else {
-            errorMessage = "That is not a valid Bicino map share link."
+            errorMessage = String(localized: "That is not a valid Bicino map share link.")
             return
         }
         Task { [weak self] in
@@ -4570,7 +4567,7 @@ final class OfflineMapManager: ObservableObject {
                 let preview = try await client.previewShare(token: token)
                 self.pendingShareToken = token
                 self.pendingSharePreview = preview
-                self.statusMessage = "shared map preview ready"
+                self.statusMessage = String(localized: "shared map preview ready")
             }
         }
     }
@@ -4622,7 +4619,7 @@ final class OfflineMapManager: ObservableObject {
     ) {
         let availability = catalogAvailability(for: map)
         guard availability.canDownload else {
-            statusMessage = availability.statusText ?? "shared map is unavailable"
+            statusMessage = availability.statusText ?? String(localized: "shared map is unavailable")
             return
         }
         Task { [weak self] in
@@ -4703,7 +4700,7 @@ final class OfflineMapManager: ObservableObject {
             throw OfflineMapTopographyCompanionError.undeclared
         }
         downloadURL = grant.downloadURL
-        statusMessage = "downloading shared map"
+        statusMessage = String(localized: "downloading shared map")
         downloadProgress = 0
         downloadByteProgress = nil
         guard let catalogHost = client.downloadHost(for: grant.downloadURL),
@@ -4854,7 +4851,7 @@ final class OfflineMapManager: ObservableObject {
 #endif
         downloadProgress = 1
         downloadByteProgress = nil
-        statusMessage = "shared map downloaded"
+        statusMessage = String(localized: "shared map downloaded")
     }
 
     /// Cached per file revision: Saved Maps renders this for every row.
@@ -4955,11 +4952,11 @@ final class OfflineMapManager: ObservableObject {
             let record = try self.deviceMapOperationStore.requestCancellation(operationID: current.operationID)
             guard !record.isTerminal else { return }
             if record.lastReceipt?.phase == "accepted" {
-                statusMessage = "Device already accepted this map. Waiting for installation to finish."
+                statusMessage = String(localized: "Device already accepted this map. Waiting for installation to finish.")
                 startActivationReconciliationMonitor(bleManager: bleManager)
                 return
             }
-            statusMessage = "Cancelling map upload; checking the device result"
+            statusMessage = String(localized: "Cancelling map upload; checking the device result")
             updateLastTransferOutcome("unconfirmed")
 #if os(iOS)
             // Cancel only the exact OS upload. The durable cancellation intent
@@ -4976,7 +4973,7 @@ final class OfflineMapManager: ObservableObject {
             }
             startActivationReconciliationMonitor(bleManager: bleManager)
         } catch {
-            errorMessage = "Could not save the cancellation request. The map result remains unresolved."
+            errorMessage = String(localized: "Could not save the cancellation request. The map result remains unresolved.")
         }
     }
 
@@ -5022,10 +5019,10 @@ final class OfflineMapManager: ObservableObject {
                 throw OfflineMapPlatformError.invalidResponse
             }
             if requested.cancellationRequestedAt != nil, updated.lastReceipt?.phase == "accepted" {
-                statusMessage = "Device already accepted this map. Waiting for installation to finish."
+                statusMessage = String(localized: "Device already accepted this map. Waiting for installation to finish.")
             }
             if updated.lastReceipt?.phase == "accepted", requested.cancellationRequestedAt == nil {
-                statusMessage = "Device accepted the map. Waiting for renderer confirmation."
+                statusMessage = String(localized: "Device accepted the map. Waiting for renderer confirmation.")
             }
             return updated
         } catch {
@@ -5123,7 +5120,7 @@ final class OfflineMapManager: ObservableObject {
     // signed stream produce a fresh terminal result. Never infer from a pointer.
     private func resolveUnboundLegacyResult(sessionID: String, bleManager: BLEManager) {
         guard bleManager.hasFreshMapTransferStatus else {
-            statusMessage = "Waiting for device map status"
+            statusMessage = String(localized: "Waiting for device map status")
             startActivationReconciliationMonitor(bleManager: bleManager)
             return
         }
@@ -5131,26 +5128,26 @@ final class OfflineMapManager: ObservableObject {
            ["receiving", "paused", "finalizing", "ready", "activating", "recovering"]
             .contains(bleManager.mapTransferActivationStatus) {
             statusMessage = bleManager.mapTransferActivationStatus == "paused"
-                ? "Map upload paused. Tap Upload to resume."
-                : "Activation continues on device"
+                ? String(localized: "Map upload paused. Tap Upload to resume.")
+                : String(localized: "Activation continues on device")
             errorMessage = nil
             startActivationReconciliationMonitor(bleManager: bleManager)
             return
         }
         updateLastTransferOutcome("unknown")
-        statusMessage = "The device result for this map was not observed. Send it again to verify the installation."
+        statusMessage = String(localized: "The device result for this map was not observed. Send it again to verify the installation.")
         errorMessage = nil
     }
 
     private func reconcileDurableMapOperation(bleManager: BLEManager) -> Bool {
         guard let record = currentDeviceMapOperation else {
             guard defaults.string(forKey: "offlineMap.deviceOperationID") != nil else { return false }
-            statusMessage = "Saved map operation needs recovery before its result can be confirmed"
+            statusMessage = String(localized: "Saved map operation needs recovery before its result can be confirmed")
             return true
         }
         guard record.mapID == lastTransferMapId else { return false }
         guard record.deviceID == bleManager.activeDeviceID else {
-            statusMessage = "Reconnect the device that started this map transfer"
+            statusMessage = String(localized: "Reconnect the device that started this map transfer")
             return true
         }
         guard record.usesDurableProtocol else {
@@ -5169,13 +5166,13 @@ final class OfflineMapManager: ObservableObject {
         }
         if record.isRetiredUnknown {
             updateLastTransferOutcome("unknown")
-            statusMessage = "The previous map result is unknown. Send the map again to verify installation."
+            statusMessage = String(localized: "The previous map result is unknown. Send the map again to verify installation.")
             errorMessage = nil
             return true
         }
         if record.observation == "installed_confirmed", record.lastReceipt?.phase == "installed" {
             updateLastTransferOutcome("installed")
-            statusMessage = "map installed: \(displayName(forMapId: record.mapID))"
+            statusMessage = String(localized: "map installed: \(displayName(forMapId: record.mapID))")
             errorMessage = nil
             cleanupTerminalMapOperationInBackground(bleManager: bleManager)
             return true
@@ -5183,10 +5180,10 @@ final class OfflineMapManager: ObservableObject {
         if record.isTerminal {
             updateLastTransferOutcome(record.observation == "cancelled_before_commit" ? "cancelled" : "failed")
             if record.observation == "cancelled_before_commit" {
-                statusMessage = "Map upload cancelled before installation"
+                statusMessage = String(localized: "Map upload cancelled before installation")
                 errorMessage = nil
             } else {
-                errorMessage = "Device reported \(record.lastReceipt?.phase ?? "failed") for this map operation"
+                errorMessage = String(localized: "Device reported \(record.lastReceipt?.phase ?? "failed") for this map operation")
             }
             cleanupTerminalMapOperationInBackground(bleManager: bleManager)
             return true
@@ -5197,15 +5194,15 @@ final class OfflineMapManager: ObservableObject {
             switch updated.observation {
             case "installed_confirmed":
                 updateLastTransferOutcome("installed")
-                statusMessage = "map installed: \(displayName(forMapId: updated.mapID))"
+                statusMessage = String(localized: "map installed: \(displayName(forMapId: updated.mapID))")
                 errorMessage = nil
                 cleanupTerminalMapOperationInBackground(bleManager: bleManager)
                 return true
             case "failed_or_rolled_back", "cancelled_before_commit":
                 updateLastTransferOutcome(updated.observation == "cancelled_before_commit" ? "cancelled" : "failed")
-                statusMessage = updated.observation == "cancelled_before_commit" ? "Map upload cancelled before installation" : ""
+                statusMessage = updated.observation == "cancelled_before_commit" ? String(localized: "Map upload cancelled before installation") : ""
                 errorMessage = updated.observation == "cancelled_before_commit" ? nil :
-                    "Device reported \(receipt.phase ?? "failed") for this map operation"
+                    String(localized: "Device reported \(receipt.phase ?? "failed") for this map operation")
                 cleanupTerminalMapOperationInBackground(bleManager: bleManager)
                 return true
             default:
@@ -5230,8 +5227,8 @@ final class OfflineMapManager: ObservableObject {
         guard !isDeviceTransferBusy else { return true }
         _ = bleManager.requestMapOperationStatus(operationID: record.wireOperationID)
         statusMessage = currentDeviceMapOperation?.lastReceipt?.phase == "accepted"
-            ? "Device accepted this map. Waiting for installation to finish."
-            : "Waiting for the device's saved map result"
+            ? String(localized: "Device accepted this map. Waiting for installation to finish.")
+            : String(localized: "Waiting for the device's saved map result")
         return true
     }
 
@@ -5299,7 +5296,7 @@ final class OfflineMapManager: ObservableObject {
                     defaults.set(pending[0].operationID.uuidString, forKey: "offlineMap.deviceOperationID")
                 }
             } catch {
-                statusMessage = "Saved map operation needs recovery before its result can be confirmed"
+                statusMessage = String(localized: "Saved map operation needs recovery before its result can be confirmed")
                 return
             }
         }
@@ -5333,7 +5330,7 @@ final class OfflineMapManager: ObservableObject {
             lastTransferObservedIdleOnAnotherMap = false
             if lastTransferOutcome == "unconfirmed", !lastTransferMapId.isEmpty {
                 activationProgress = nil
-                statusMessage = "Waiting for device map status"
+                statusMessage = String(localized: "Waiting for device map status")
                 errorMessage = nil
             }
             return
@@ -5419,7 +5416,7 @@ final class OfflineMapManager: ObservableObject {
             recordLegacyTerminalProof("installed_confirmed", mapID: lastTransferMapId, sessionID: sessionId, bleManager: bleManager)
             lastTransferObservedIdleOnAnotherMap = false
             updateLastTransferOutcome("installed")
-            statusMessage = "map installed: \(displayName(forMapId: lastTransferMapId))"
+            statusMessage = String(localized: "map installed: \(displayName(forMapId: lastTransferMapId))")
             errorMessage = nil
         case .failed(let message):
             recordLegacyTerminalProof("failed_or_rolled_back", mapID: lastTransferMapId, sessionID: sessionId, bleManager: bleManager)
@@ -5445,15 +5442,15 @@ final class OfflineMapManager: ObservableObject {
             lastTransferObservedIdleOnAnotherMap = deviceIsIdleOnAnotherMap
             switch bleManager.mapTransferActivationStatus {
             case "receiving":
-                statusMessage = "Map upload continues on device"
+                statusMessage = String(localized: "Map upload continues on device")
             case "paused":
-                statusMessage = "Map upload paused. Tap Upload to resume."
+                statusMessage = String(localized: "Map upload paused. Tap Upload to resume.")
             case "finalizing", "ready", "activating", "recovering":
-                statusMessage = "Activation continues on device"
+                statusMessage = String(localized: "Activation continues on device")
             default:
                 statusMessage = deviceIsIdleOnAnotherMap
-                    ? "Activation paused. Tap Upload to resume."
-                    : "Waiting for device map status"
+                    ? String(localized: "Activation paused. Tap Upload to resume.")
+                    : String(localized: "Waiting for device map status")
             }
             errorMessage = nil
             startActivationReconciliationMonitor(bleManager: bleManager)
@@ -5495,7 +5492,7 @@ final class OfflineMapManager: ObservableObject {
             manager.downloadProgress = 0
             manager.downloadByteProgress = nil
             manager.transferProgress = 0
-            manager.statusMessage = "creating map job"
+            manager.statusMessage = String(localized: "creating map job")
 
             let identifiedRequest = try await manager.negotiatedGenerationRequest(
                 request.identified(
@@ -5562,7 +5559,7 @@ final class OfflineMapManager: ObservableObject {
         var shouldInstallOnDevice = persistedInstallIntent
 
         if jobId == nil {
-            statusMessage = "checking for server maps"
+            statusMessage = String(localized: "checking for server maps")
             let jobs = try await listJobsWithRetry(client: client)
             if consumeForgottenDiscovery(
                 jobs: jobs,
@@ -5618,7 +5615,7 @@ final class OfflineMapManager: ObservableObject {
                 try await Task.sleep(nanoseconds: nanoseconds)
             },
             onRetry: { [weak self] in
-                self?.statusMessage = "reconnecting to map server"
+                self?.statusMessage = String(localized: "reconnecting to map server")
             }
         )
     }
@@ -5752,7 +5749,7 @@ final class OfflineMapManager: ObservableObject {
         adoptRecoveredJob(recovered)
         let installOnDevice = recovered.installOnDevice == true
         persistCurrentJob(installOnDevice: installOnDevice)
-        statusMessage = "resuming previous map"
+        statusMessage = String(localized: "resuming previous map")
         try await finishRecoveredJob(
             jobId: recovered.jobId,
             installOnDevice: installOnDevice,
@@ -6295,7 +6292,7 @@ final class OfflineMapManager: ObservableObject {
                 artifact,
                 allowedDownloadHosts: allowedDownloadHosts
             )
-        statusMessage = "downloading topographic contours"
+        statusMessage = String(localized: "downloading topographic contours")
         let temporaryURL = try await watchedPackDownload(
             url,
             constraints,
@@ -6376,7 +6373,7 @@ final class OfflineMapManager: ObservableObject {
         }
         downloadURL = url
 
-        statusMessage = "downloading map"
+        statusMessage = String(localized: "downloading map")
         downloadProgress = 0
         downloadByteProgress = nil
         var temporaryURL: URL?
@@ -6603,7 +6600,7 @@ final class OfflineMapManager: ObservableObject {
         downloadProgress = 1
         downloadByteProgress = nil
         transferProgress = 0
-        statusMessage = "map downloaded"
+        statusMessage = String(localized: "map downloaded")
     }
 
     func replaceDownloadedArtifact(
@@ -6683,7 +6680,7 @@ final class OfflineMapManager: ObservableObject {
             if FileManager.default.fileExists(atPath: cachedURL.path) {
                 downloadedPackURL = cachedURL
                 downloadProgress = 1
-                statusMessage = "pack downloaded"
+                statusMessage = String(localized: "pack downloaded")
             } else {
                 try await downloadReadyPack(client: client)
             }
@@ -6694,7 +6691,7 @@ final class OfflineMapManager: ObservableObject {
             guard let bleManager,
                   bleManager.isConnected,
                   bleManager.isNavigationReady else {
-                statusMessage = "map downloaded; reconnect device to install"
+                statusMessage = String(localized: "map downloaded; reconnect device to install")
                 return
             }
             if let downloadedPackURL {
@@ -6703,11 +6700,11 @@ final class OfflineMapManager: ObservableObject {
                     bleManager: bleManager
                 )
                 if deviceState == .pending {
-                    statusMessage = "map activation is still running on device"
+                    statusMessage = String(localized: "map activation is still running on device")
                     return
                 }
                 if deviceState == .installed {
-                    statusMessage = "map installed: \(displayName(forCachedPack: downloadedPackURL))"
+                    statusMessage = String(localized: "map installed: \(displayName(forCachedPack: downloadedPackURL))")
                     updateLastTransferOutcome("installed")
                     clearPersistedJob(markHandled: true)
                     return
@@ -6725,14 +6722,14 @@ final class OfflineMapManager: ObservableObject {
     ) async throws -> Bool {
         if !installOnDevice, restoreDownloadedPackIfAvailable(jobId: jobId) {
             clearPersistedJob(markHandled: true)
-            statusMessage = "map downloaded"
+            statusMessage = String(localized: "map downloaded")
             return true
         }
         if installOnDevice, restoreDownloadedPackIfAvailable(jobId: jobId) {
             guard let bleManager,
                   bleManager.isConnected,
                   bleManager.isNavigationReady else {
-                statusMessage = "map downloaded; reconnect device to install"
+                statusMessage = String(localized: "map downloaded; reconnect device to install")
                 return true
             }
             if let downloadedPackURL {
@@ -6741,11 +6738,11 @@ final class OfflineMapManager: ObservableObject {
                     bleManager: bleManager
                 )
                 if deviceState == .pending {
-                    statusMessage = "map activation is still running on device"
+                    statusMessage = String(localized: "map activation is still running on device")
                     return true
                 }
                 if deviceState == .installed {
-                    statusMessage = "map installed: \(displayName(forCachedPack: downloadedPackURL))"
+                    statusMessage = String(localized: "map installed: \(displayName(forCachedPack: downloadedPackURL))")
                     updateLastTransferOutcome("installed")
                     clearPersistedJob(markHandled: true)
                     return true
@@ -6838,7 +6835,7 @@ final class OfflineMapManager: ObservableObject {
         downloadedPackURL = cachedURL
         downloadProgress = 1
         downloadByteProgress = nil
-        statusMessage = "pack downloaded"
+        statusMessage = String(localized: "pack downloaded")
         return true
     }
 
@@ -6879,7 +6876,7 @@ final class OfflineMapManager: ObservableObject {
 
     private func canStartNewMapJob() -> Bool {
         guard !hasPendingMapJob else {
-            errorMessage = "Resume the pending map before starting another download."
+            errorMessage = String(localized: "Resume the pending map before starting another download.")
             return false
         }
         return true
@@ -6952,7 +6949,7 @@ final class OfflineMapManager: ObservableObject {
                     ? .deviceReaderUnsupported : .deviceReaderUnknown
             )
         }
-        statusMessage = "preparing transfer"
+        statusMessage = String(localized: "preparing transfer")
         transferProgress = 0
         activationProgress = resumeProgressFloor > 0
             ? MapActivationProgressPresentation(
@@ -7182,7 +7179,7 @@ final class OfflineMapManager: ObservableObject {
         }
         do {
             if resumePausedUpload, deviceOperation?.usesDurableProtocol != true {
-                statusMessage = "restarting device transfer mode"
+                statusMessage = String(localized: "restarting device transfer mode")
                 await deviceTransferManager.exitMapTransfer(bleManager: bleManager)
             }
             let transferSession: DeviceTransferSession
@@ -7385,7 +7382,7 @@ final class OfflineMapManager: ObservableObject {
                     return
                 }
                 transferProgress = 0
-                statusMessage = "uploading \(displayName(forMapId: expectedMapId)) to device"
+                statusMessage = String(localized: "uploading \(displayName(forMapId: expectedMapId)) to device")
                 recordTransfer(
                     mapId: expectedMapId,
                     sessionId: sessionId,
@@ -7495,9 +7492,9 @@ final class OfflineMapManager: ObservableObject {
                     defaults: defaults
                 )?.succeeded == true
                 statusMessage = currentDeviceMapOperation?.cancellationRequestedAt != nil
-                    ? "Cancellation requested. Waiting for the device's saved result."
-                    : (uploadSucceeded ? "Activation confirmation delayed. Reconnecting to device…"
-                       : "Map upload paused. Tap Upload to resume.")
+                    ? String(localized: "Cancellation requested. Waiting for the device's saved result.")
+                    : (uploadSucceeded ? String(localized: "Activation confirmation delayed. Reconnecting to device…")
+                       : String(localized: "Map upload paused. Tap Upload to resume."))
                 if case OfflineMapPlatformError.mapStreamCompatibilityRejected = error {
                     errorMessage = diagnosticMessage(for: error)
                 } else if DeviceMapLibrary.requiresLibraryAction(error) {
@@ -7573,11 +7570,11 @@ final class OfflineMapManager: ObservableObject {
         switch disposition {
         case .installed:
             transferProgress = 1
-            statusMessage = "map installed: \(displayName(forMapId: mapID))"
+            statusMessage = String(localized: "map installed: \(displayName(forMapId: mapID))")
         case .awaitDevice:
             statusMessage = activationStatus == "receiving"
-                ? "Map upload continues on device"
-                : "Activation continues on device"
+                ? String(localized: "Map upload continues on device")
+                : String(localized: "Activation continues on device")
             startActivationReconciliationMonitor(bleManager: bleManager)
         case .upload:
             break
@@ -7670,22 +7667,22 @@ final class OfflineMapManager: ObservableObject {
         switch confirmation {
         case .retiredUnknown:
             updateLastTransferOutcome("unknown")
-            statusMessage = "The previous map result is unknown. Send the map again to verify installation."
+            statusMessage = String(localized: "The previous map result is unknown. Send the map again to verify installation.")
             errorMessage = nil
         case .cancelled:
             updateLastTransferOutcome("cancelled")
-            statusMessage = "Map upload cancelled before installation"
+            statusMessage = String(localized: "Map upload cancelled before installation")
             errorMessage = nil
         case .installed:
-            statusMessage = "map installed: \(displayName(forMapId: expectedMapID))"
+            statusMessage = String(localized: "map installed: \(displayName(forMapId: expectedMapID))")
             updateLastTransferOutcome("installed")
         case .continuesOnDevice:
             if currentDeviceMapOperation?.lastReceipt?.phase == "accepted" {
-                statusMessage = "Device accepted this map. Waiting for installation to finish."
+                statusMessage = String(localized: "Device accepted this map. Waiting for installation to finish.")
             } else if currentDeviceMapOperation?.cancellationRequestedAt != nil {
-                statusMessage = "Cancellation requested. Waiting for the device's saved result."
+                statusMessage = String(localized: "Cancellation requested. Waiting for the device's saved result.")
             } else {
-                statusMessage = "Activation continues on device"
+                statusMessage = String(localized: "Activation continues on device")
             }
             updateLastTransferOutcome("unconfirmed")
             startActivationReconciliationMonitor(bleManager: bleManager)
@@ -8044,7 +8041,7 @@ final class OfflineMapManager: ObservableObject {
             }
 
             statusMessage = activationProgress?.label ??
-                "activating \(displayName(forMapId: expectedMapId))"
+                String(localized: "activating \(displayName(forMapId: expectedMapId))")
             try await sleep(pollIntervalNanoseconds)
         }
 
@@ -8080,22 +8077,22 @@ final class OfflineMapManager: ObservableObject {
                 durableObservation: operation.observation
             ) {
                 activationProgress = nil
-                statusMessage = "Map upload result unknown. Waiting for the device's saved result."
+                statusMessage = String(localized: "Map upload result unknown. Waiting for the device's saved result.")
                 return
             }
             if operation.lastReceipt?.phase == "accepted" {
                 activationProgress = nil
-                statusMessage = "Device accepted this map. Waiting for installation to finish."
+                statusMessage = String(localized: "Device accepted this map. Waiting for installation to finish.")
                 return
             }
             if operation.cancellationRequestedAt != nil {
                 activationProgress = nil
-                statusMessage = "Cancellation requested. Waiting for the device's saved result."
+                statusMessage = String(localized: "Cancellation requested. Waiting for the device's saved result.")
                 return
             }
             if operation.lastReceipt?.phase == "prepared" {
                 activationProgress = nil
-                statusMessage = "Map prepared. Waiting to confirm installation."
+                statusMessage = String(localized: "Map prepared. Waiting to confirm installation.")
                 return
             }
         }
@@ -8126,25 +8123,25 @@ final class OfflineMapManager: ObservableObject {
                 percentage: percentage
             )
             if upload.completedAt == nil {
-                statusMessage = "Map upload continues on device"
+                statusMessage = String(localized: "Map upload continues on device")
             } else if upload.succeeded == true {
-                statusMessage = "Activation continues on device"
+                statusMessage = String(localized: "Activation continues on device")
             } else {
-                statusMessage = "Map upload paused. Tap Upload to resume."
+                statusMessage = String(localized: "Map upload paused. Tap Upload to resume.")
             }
             return
         }
         switch metadata.lastDeviceState {
         case "receiving":
-            statusMessage = "Map upload continues on device"
+            statusMessage = String(localized: "Map upload continues on device")
         case "paused":
-            statusMessage = "Map upload paused. Tap Upload to resume."
+            statusMessage = String(localized: "Map upload paused. Tap Upload to resume.")
         case "finalizing", "ready", "activating", "recovering":
-            statusMessage = "Activation continues on device"
+            statusMessage = String(localized: "Activation continues on device")
         case "failed":
-            statusMessage = "Map installation needs attention"
+            statusMessage = String(localized: "Map installation needs attention")
         default:
-            statusMessage = "Checking device map transfer"
+            statusMessage = String(localized: "Checking device map transfer")
         }
     }
 
@@ -8306,9 +8303,9 @@ final class OfflineMapManager: ObservableObject {
         lastTransferOutcome = outcome
         defaults.set(outcome, forKey: OfflineMapDefaults.lastTransferOutcomeKey)
         if outcome == "failed" {
-            statusMessage = "Map installation failed"
+            statusMessage = String(localized: "Map installation failed")
         } else if outcome == "cancelled" {
-            statusMessage = "Map upload cancelled before installation"
+            statusMessage = String(localized: "Map upload cancelled before installation")
         }
         if changed {
             diagnosticsRecorder?.record(
@@ -8679,12 +8676,12 @@ final class OfflineMapManager: ObservableObject {
         topographyOverlayTask = nil
         guard topographicMapsEnabled else {
             topographyOverlay = nil
-            topographyOverlayStatus = "Topographic contours are turned off."
+            topographyOverlayStatus = String(localized: "Topographic contours are turned off.")
             return
         }
         guard (try? cachedPackDirectory()) != nil else {
             topographyOverlay = nil
-            topographyOverlayStatus = "Topographic map storage is unavailable."
+            topographyOverlayStatus = String(localized: "Topographic map storage is unavailable.")
             return
         }
         let selected: (URL, SavedTopographyCompanionAssociation)
@@ -8692,17 +8689,17 @@ final class OfflineMapManager: ObservableObject {
         case .none:
             topographyOverlay = nil
             topographyOverlayStatus =
-                "Download a topographic map to show offline contours."
+                String(localized: "Download a topographic map to show offline contours.")
             return
         case .unavailable:
             topographyOverlay = nil
             topographyOverlayStatus =
-                "The saved map's contour file is missing or outdated. Download the map again to show offline contours."
+                String(localized: "The saved map's contour file is missing or outdated. Download the map again to show offline contours.")
             return
         case .ready(_, let companionURL, let association):
             selected = (companionURL, association)
         }
-        topographyOverlayStatus = "Verifying topographic contours…"
+        topographyOverlayStatus = String(localized: "Verifying topographic contours…")
         topographyOverlayTask = Task { [weak self] in
             do {
                 let overlay = try await BicinoTopographyTileOverlay.open(
@@ -8716,7 +8713,7 @@ final class OfflineMapManager: ObservableObject {
                 }
                 self.topographyOverlay = overlay
                 self.topographyOverlayStatus =
-                    "Offline contours are shown for the selected saved map."
+                    String(localized: "Offline contours are shown for the selected saved map.")
             } catch is CancellationError {
                 return
             } catch {
@@ -8726,7 +8723,7 @@ final class OfflineMapManager: ObservableObject {
                 }
                 self.topographyOverlay = nil
                 self.topographyOverlayStatus =
-                    "The saved contour file could not be verified. Download the map again to show offline contours."
+                    String(localized: "The saved contour file could not be verified. Download the map again to show offline contours.")
             }
         }
     }
@@ -9090,7 +9087,7 @@ final class OfflineMapManager: ObservableObject {
     /// An attempt to reach the map server failed and will be made again.
     private func noteMapServerRetry() {
         mapServerFailureStreak += 1
-        statusMessage = "reconnecting to map server"
+        statusMessage = String(localized: "reconnecting to map server")
         refreshMapServerWait()
     }
 

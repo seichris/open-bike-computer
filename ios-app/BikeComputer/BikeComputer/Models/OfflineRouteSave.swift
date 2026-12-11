@@ -184,8 +184,8 @@ struct OfflineRouteSaveResult: Equatable {
     let alreadySaved: Bool
 
     var message: String {
-        alreadySaved ? "Already saved on this iPhone. The existing route was kept." :
-            "Saved on this iPhone. You can start this route without an internet connection."
+        alreadySaved ? String(localized: "Already saved on this iPhone. The existing route was kept.") :
+            String(localized: "Saved on this iPhone. You can start this route without an internet connection.")
     }
 }
 
@@ -197,10 +197,10 @@ nonisolated enum OfflineRouteSaveError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidName: "Enter a route name of at most 512 UTF-8 bytes."
-        case .sourceNotApproved: "This route cannot be saved offline. Select a valid planned or saved route, or import a GPX file."
-        case .noSelection: "Select or import a route first."
-        case .storageFailure: "The route could not be saved. Check available iPhone storage and try again."
+        case .invalidName: String(localized: "Enter a route name of at most 512 UTF-8 bytes.")
+        case .sourceNotApproved: String(localized: "This route cannot be saved offline. Select a valid planned or saved route, or import a GPX file.")
+        case .noSelection: String(localized: "Select or import a route first.")
+        case .storageFailure: String(localized: "The route could not be saved. Check available iPhone storage and try again.")
         }
     }
 }

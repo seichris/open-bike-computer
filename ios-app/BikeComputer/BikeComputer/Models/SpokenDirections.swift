@@ -19,10 +19,8 @@ nonisolated enum SpokenDirectionsPreference {
 
     static func settingsFooter(speaksInBackground: Bool) -> String {
         speaksInBackground
-            ? "Reads turn-by-turn directions aloud on iPhone while navigating, "
-                + "and lowers other audio while speaking."
-            : "Reads turn-by-turn directions aloud on iPhone while navigating "
-                + "with Bicino open on screen, and lowers other audio while speaking."
+            ? String(localized: "Reads turn-by-turn directions aloud on iPhone while navigating, and lowers other audio while speaking.")
+            : String(localized: "Reads turn-by-turn directions aloud on iPhone while navigating with Bicino open on screen, and lowers other audio while speaking.")
     }
 }
 

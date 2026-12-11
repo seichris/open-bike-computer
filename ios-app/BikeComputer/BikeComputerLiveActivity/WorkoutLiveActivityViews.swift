@@ -157,8 +157,8 @@ private struct WorkoutLiveActivityMetric: View {
     let value: String
     var unit: String? = nil
     var valueSymbol: String? = nil
-    var accessibilityUnit: String? = nil
-    let label: String
+    var accessibilityUnit: LocalizedStringResource? = nil
+    let label: LocalizedStringResource
     let compact: Bool
 
     var body: some View {
@@ -183,7 +183,7 @@ private struct WorkoutLiveActivityMetric: View {
                 }
             }
             if !compact {
-                Text(label.uppercased())
+                Text(String(localized: label).uppercased())
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -192,7 +192,7 @@ private struct WorkoutLiveActivityMetric: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(label), \(value) \(accessibilityUnit ?? unit ?? "")"
+            "\(String(localized: label)), \(value) \(accessibilityUnit.map { String(localized: $0) } ?? unit ?? "")"
         )
     }
 }
@@ -311,12 +311,21 @@ extension WorkoutLiveActivityAttributes.ContentState {
 
     var elapsedAccessibilityLabel: String {
         let elapsed = elapsedWallSeconds.map {
-            "Elapsed \(WorkoutLiveActivityFormatting.duration($0))"
+            WorkoutLiveActivityFormatting.duration($0)
         }
         let moving = elapsedActiveSeconds.map {
-            "moving \(WorkoutLiveActivityFormatting.duration($0))"
+            WorkoutLiveActivityFormatting.duration($0)
         }
-        return [elapsed, moving].compactMap { $0 }.joined(separator: ", ")
+        switch (elapsed, moving) {
+        case let (elapsed?, moving?):
+            return String(localized: "Elapsed \(elapsed), moving \(moving)")
+        case let (elapsed?, nil):
+            return String(localized: "Elapsed \(elapsed)")
+        case let (nil, moving?):
+            return String(localized: "moving \(moving)")
+        case (nil, nil):
+            return ""
+        }
     }
 
     var statusColor: Color {
@@ -335,23 +344,23 @@ extension WorkoutLiveActivityAttributes.ContentState {
     var statusTitle: String {
         switch phase {
         case .running:
-            return "Riding"
+            return String(localized: "Riding")
         case .paused:
-            return pauseOrigin == .automatic ? "Auto-Paused" : "Paused"
+            return pauseOrigin == .automatic ? String(localized: "Auto-Paused") : String(localized: "Paused")
         case .stale:
-            return "Delayed"
+            return String(localized: "Delayed")
         case .disconnected:
-            return "Watch disconnected"
+            return String(localized: "Watch disconnected")
         case .ending:
-            return "Finishing"
+            return String(localized: "Finishing")
         case .final:
             switch finalOutcome {
             case .saved:
-                return "Ride saved"
+                return String(localized: "Ride saved")
             case .discarded:
-                return "Ride discarded"
+                return String(localized: "Ride discarded")
             case .none:
-                return "Ride finished"
+                return String(localized: "Ride finished")
             }
         }
     }
@@ -359,13 +368,13 @@ extension WorkoutLiveActivityAttributes.ContentState {
     var statusDetail: String? {
         switch displayError {
         case .segmentRejected:
-            return "Segment wasn’t marked"
+            return String(localized: "Segment wasn’t marked")
         case .segmentUnconfirmed:
-            return "Segment confirmation pending"
+            return String(localized: "Segment confirmation pending")
         case .controlsUnavailable:
-            return "Ride continues on Apple Watch"
+            return String(localized: "Ride continues on Apple Watch")
         case .finalSummaryUnavailable:
-            return "Final summary unavailable"
+            return String(localized: "Final summary unavailable")
         case .none:
             break
         }
@@ -376,7 +385,7 @@ extension WorkoutLiveActivityAttributes.ContentState {
         ) {
             return segment
         }
-        return "Segment \(currentSegmentIndex)"
+        return String(localized: "Segment \(currentSegmentIndex)")
     }
 
     var statusAccessibilityLabel: String {

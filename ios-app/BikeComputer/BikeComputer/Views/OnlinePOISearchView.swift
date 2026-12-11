@@ -125,7 +125,7 @@ struct OnlinePOIResultsView: View {
             Image(systemName: session.selectedItem === item ? "mappin.circle.fill" : "mappin.circle")
                 .foregroundStyle(.blue).font(.title2)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name ?? "Place").font(.body).foregroundStyle(.primary)
+                Text(item.name ?? String(localized: "Place")).font(.body).foregroundStyle(.primary)
                 if let address = item.placemark.title {
                     Text(address).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -145,7 +145,7 @@ struct OnlinePOIResultsView: View {
 
     private func detailCard(_ item: MKMapItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(item.name ?? "Place").font(.headline)
+            Text(item.name ?? String(localized: "Place")).font(.headline)
             if let address = item.placemark.title {
                 Text(address).font(.subheadline).foregroundStyle(.secondary)
             }

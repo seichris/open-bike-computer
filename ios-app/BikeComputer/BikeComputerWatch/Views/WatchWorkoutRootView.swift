@@ -113,14 +113,14 @@ private struct PendingWorkoutLaunchConfirmationView: View {
     private var sourceDescription: String {
         switch request.source {
         case .complicationURL:
-            return "Requested from your complication."
+            return String(localized: "Requested from your complication.")
         }
     }
 
     private var workoutTitle: String {
         switch request.workoutType {
         case .outdoorCycling:
-            return "Start Outdoor Cycling?"
+            return String(localized: "Start Outdoor Cycling?")
         }
     }
 }

@@ -10,26 +10,26 @@ struct CyclingSensorCapabilities: OptionSet, Codable, Hashable, Sendable {
     var displayName: String {
         switch intersection(.supported) {
         case [.cadence, .power]:
-            return "Cadence + Power"
+            return String(localized: "Cadence + Power")
         case .cadence:
-            return "Cadence"
+            return String(localized: "Cadence")
         case .power:
-            return "Power"
+            return String(localized: "Power")
         default:
-            return "Cycling"
+            return String(localized: "Cycling")
         }
     }
 
     var suggestedSensorName: String {
         switch intersection(.supported) {
         case [.cadence, .power]:
-            return "Cadence + Power Sensor"
+            return String(localized: "Cadence + Power Sensor")
         case .cadence:
-            return "Cadence Sensor"
+            return String(localized: "Cadence Sensor")
         case .power:
-            return "Power Sensor"
+            return String(localized: "Power Sensor")
         default:
-            return "Cycling Sensor"
+            return String(localized: "Cycling Sensor")
         }
     }
 }
@@ -76,22 +76,22 @@ struct CyclingSensorPrompt: Equatable, Sendable {
     var title: String {
         switch capabilities.intersection(.supported) {
         case .cadence:
-            return "Cadence sensor detected"
+            return String(localized: "Cadence sensor detected")
         case .power:
-            return "Power sensor detected"
+            return String(localized: "Power sensor detected")
         default:
-            return "Cycling sensor detected"
+            return String(localized: "Cycling sensor detected")
         }
     }
 
     var actionTitle: String {
         switch action {
         case .connect:
-            return "Connect sensor?"
+            return String(localized: "Connect sensor?")
         case .enable:
-            return "Enable sensor?"
+            return String(localized: "Enable sensor?")
         case .review:
-            return "Review sensors"
+            return String(localized: "Review sensors")
         }
     }
 }

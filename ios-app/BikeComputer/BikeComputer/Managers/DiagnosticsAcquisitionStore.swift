@@ -68,7 +68,7 @@ nonisolated enum DiagnosticsAcquisitionFailureReporting {
         if (error as? DiagnosticsAcquisitionStore.Failure) == .storageFull {
             return error.localizedDescription
         }
-        return "Partial evidence retained. Resume with the original device: \(error.localizedDescription)"
+        return String(localized: "Partial evidence retained. Resume with the original device: \(error.localizedDescription)")
     }
 
     static func fields(for error: Error, acquisitionID: UUID?, phase: String) -> [String: String] {
@@ -205,10 +205,10 @@ actor DiagnosticsAcquisitionStore {
         var errorDescription: String? {
             switch self {
             case .storageFull:
-                return "Diagnostics cache is full (64 MiB limit). This collection could not retain more evidence. Incomplete collections and their saved evidence were preserved."
-            case .invalidManifest: return "Retained diagnostics evidence could not be validated."
-            case .inventoryChanged: return "Diagnostics evidence does not match the saved collection."
-            case .notFound: return "The saved diagnostics collection could not be found."
+                return String(localized: "Diagnostics cache is full (64 MiB limit). This collection could not retain more evidence. Incomplete collections and their saved evidence were preserved.")
+            case .invalidManifest: return String(localized: "Retained diagnostics evidence could not be validated.")
+            case .inventoryChanged: return String(localized: "Diagnostics evidence does not match the saved collection.")
+            case .notFound: return String(localized: "The saved diagnostics collection could not be found.")
             }
         }
     }

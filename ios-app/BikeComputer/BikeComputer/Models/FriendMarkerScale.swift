@@ -21,7 +21,7 @@ nonisolated enum FriendMarkerScale: Int, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .normal: "Normal (1×)"
+        case .normal: String(localized: "Normal (1×)")
         case .oneAndQuarter: "1.25×"
         case .oneAndHalf: "1.5×"
         case .double: "2×"

@@ -15,7 +15,7 @@ struct SocialRideMemberRow: View {
                 }
                 if let rider {
                     if let speed = rider.speed { Text(String(format: "%.1f km/h", speed * 3.6)) }
-                    if let distance = rider.distanceMeters { Text(String(format: "Ride distance: %.1f km", distance / 1000)) }
+                    if let distance = rider.distanceMeters { Text("Ride distance: \(String(format: "%.1f", distance / 1000)) km") }
                     if let moving = rider.movingSeconds { Text("Moving: \(duration(moving))") }
                     if let elapsed = rider.elapsedSeconds { Text("Elapsed: \(duration(elapsed))") }
                     if let own = store.live.riders.first(where: { $0.id == store.profile?.id }),
@@ -23,7 +23,10 @@ struct SocialRideMemberRow: View {
                        let ownProgress = own.routeProgressMeters, let progress = rider.routeProgressMeters,
                        own.routeHash == rider.routeHash {
                         let gap = progress - ownProgress
-                        Text("\(Int(abs(gap))) m \(gap >= 0 ? "ahead" : "behind") along the route").font(.caption)
+                        let meters = Int(abs(gap))
+                        Text(gap >= 0
+                            ? String(localized: "\(meters) m ahead along the route")
+                            : String(localized: "\(meters) m behind along the route")).font(.caption)
                     }
                 } else {
                     Text("Waiting for live location").font(.caption).foregroundStyle(.secondary)
