@@ -147,6 +147,7 @@
         "ios-app/BikeComputer/WorkoutShared/WorkoutRuntimeLogic.swift",
         "ios-app/BikeComputerTests/NavigationProtocolMapTests.swift",
         "ios-app/BikeComputerTests/MapCompatibilityContractTests.swift",
+        "ios-app/BikeComputerTests/MapKitStepLanguageTests.swift",
         "ios-app/BikeComputerTests/NavigationProtocolRideTests.swift",
         "ios-app/BikeComputerTests/BLERestorationAdapterTests.swift"
       ],
@@ -477,6 +478,7 @@
         "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/RideShared/CyclingDirectionsFallback.swift",
         "ios-app/BikeComputer/RideShared/MapKitNavigationRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/MapKitStepLanguage.swift",
         "ios-app/BikeComputer/BikeComputerWatch/Managers/WatchOnlineRouteProvider.swift",
         "ios-app/BikeComputerTests/WatchOnlineNavigationTests.swift"
       ],
@@ -1011,6 +1013,7 @@
       "sources": [
         "ios-app/BikeComputer/RideShared/CyclingDirectionsFallback.swift",
         "ios-app/BikeComputer/RideShared/MapKitNavigationRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/MapKitStepLanguage.swift",
         "ios-app/BikeComputer/RideShared/SavedRouteDetour.swift",
         "ios-app/BikeComputer/RideShared/BicycleDetourServiceContract.swift",
         "ios-app/BikeComputer/RideShared/BicycleDetourProvider.swift",
