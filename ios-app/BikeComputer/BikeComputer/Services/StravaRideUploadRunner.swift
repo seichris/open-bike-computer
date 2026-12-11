@@ -97,20 +97,42 @@ nonisolated enum StravaRideUploadRunner {
 
     /// One step for one ride: ask Strava about a file it already has, or
     /// build and send the file. Never sends a ride that is not pending.
+    /// A step whose outcome could not be stored ends the pass with
+    /// `.storage`: the record on disk would otherwise send the pass straight
+    /// back to Strava with the same question.
     @discardableResult
     static func advance(
         _ workoutID: UUID,
         in ledger: inout StravaRideUploadLedger,
         environment: StravaRideUploadEnvironment
     ) async -> StravaRideUploadBlocker? {
+        var stored = true
+        let blocker = await step(workoutID, in: &ledger, environment: environment, stored: &stored)
+        return stored ? blocker : .storage
+    }
+
+    private static func step(
+        _ workoutID: UUID,
+        in ledger: inout StravaRideUploadLedger,
+        environment: StravaRideUploadEnvironment,
+        stored: inout Bool
+    ) async -> StravaRideUploadBlocker? {
         guard let record = ledger[workoutID] else { return nil }
         @discardableResult
         func apply(_ event: StravaRideUploadEvent) -> Bool {
             ledger.apply(event, to: workoutID, now: environment.now())
-            return environment.save(ledger)
+            let saved = environment.save(ledger)
+            if !saved { stored = false }
+            return saved
         }
         func postpone(_ seconds: TimeInterval, _ detail: String?) {
             apply(.postponed(until: environment.now().addingTimeInterval(seconds), detail: detail))
+        }
+        /// Strava's limit and service are shared by every ride: when Strava
+        /// says wait, no ride asks it anything until then.
+        func stravaAsksToWait(_ seconds: TimeInterval) {
+            ledger.stravaAskedToWait(until: environment.now().addingTimeInterval(seconds))
+            postpone(seconds, nil)
         }
 
         switch record.state {
@@ -142,7 +164,7 @@ nonisolated enum StravaRideUploadRunner {
                 postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava again.")
                 return .permissionNeeded
             case .rateLimited(let retry):
-                postpone(wait(retry, otherwise: rateLimitRetrySeconds), nil)
+                stravaAsksToWait(wait(retry, otherwise: rateLimitRetrySeconds))
                 return .waiting
             case .unavailable:
                 postpone(networkRetrySeconds, nil)
@@ -170,11 +192,17 @@ nonisolated enum StravaRideUploadRunner {
                 apply(.routeMissing)
                 return nil
             }
-            let creator = environment.creator(ride.startDate, ride.endDate)
-            guard let document = StravaRideFileWriter.document(
-                for: ride, format: environment.format, creator: creator
-            ), let file = StravaRideFileWriter.gzip(document),
-                  file.count <= StravaRideUploadAPI.maximumFileBytes else {
+            // A ride sent before keeps the name of its first send; the log of
+            // connections does not reach back as far as the upload record.
+            let creator = record.creator ?? environment.creator(ride.startDate, ride.endDate)
+            let format = environment.format
+            // A long ride's file takes a noticeable moment to write and
+            // compress; never on the caller's thread, which may be the main one.
+            let built = await Task.detached(priority: .utility) {
+                StravaRideFileWriter.document(for: ride, format: format, creator: creator)
+                    .flatMap { StravaRideFileWriter.gzip($0) }
+            }.value
+            guard let file = built, file.count <= StravaRideUploadAPI.maximumFileBytes else {
                 apply(.refused("This ride has nothing Strava can show."))
                 return nil
             }
@@ -227,14 +255,14 @@ nonisolated enum StravaRideUploadRunner {
                 postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava.")
                 return .permissionNeeded
             case .rateLimited(let retry):
-                postpone(wait(retry, otherwise: rateLimitRetrySeconds), nil)
+                stravaAsksToWait(wait(retry, otherwise: rateLimitRetrySeconds))
                 return .waiting
             case .unavailable:
                 // 503 says the service did not handle the request, so nothing
                 // was taken. Any other failure, Strava's own 500 included,
                 // leaves that open, like no answer at all.
                 if response.status == 503 {
-                    postpone(serviceRetrySeconds, nil)
+                    stravaAsksToWait(serviceRetrySeconds)
                 } else {
                     apply(.noAnswer)
                 }

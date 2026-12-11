@@ -20,6 +20,17 @@ struct StravaRideUploadSettingsView: View {
                     )
                 )
                 .disabled(uploads.isTurningOn || strava.activity.isBusy)
+                if strava.activity == .authorizing {
+                    // The sign-in may have been left in Strava or the browser.
+                    HStack {
+                        ProgressView()
+                        Text("Waiting for Strava")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Cancel") { strava.cancelUserOperation() }
+                            .buttonStyle(.borderless)
+                    }
+                }
             } footer: {
                 // One literal, so the catalog holds the whole paragraph.
                 Text("Finished rides recorded with Bicino on iPhone or Apple Watch are sent to your Strava account: route, time, distance, elevation and heart rate. Bicino reads them from Apple Health and sends them straight to Strava. Only rides that end after you turn this on are sent automatically.")
@@ -103,7 +114,7 @@ struct StravaRideUploadSettingsView: View {
                 )
                 .foregroundStyle(.orange)
                 Button("Connect Strava and Allow Uploads") {
-                    strava.connectForRideUpload()
+                    uploads.connectForUploads()
                 }
                 .disabled(strava.activity.isBusy)
             }
@@ -156,11 +167,16 @@ struct StravaRideUploadSettingsView: View {
             }
         case .sending, .accepted:
             ProgressView()
+        case .pending, .waitingForRoute:
+            // Already on its way out; it goes when its wait is over.
+            Image(systemName: "clock")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
         case .checkStrava, .failed:
             Button("Send Again") { uploads.upload(ride) }
                 .buttonStyle(.borderless)
                 .disabled(uploads.isWorking)
-        case .pending, .waitingForRoute, .skipped, nil:
+        case .skipped, nil:
             Button("Upload") { uploads.upload(ride) }
                 .buttonStyle(.borderless)
                 .disabled(uploads.isWorking)

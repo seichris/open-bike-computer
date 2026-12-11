@@ -41,6 +41,10 @@ nonisolated struct StravaRideUploadRecord: Codable, Equatable, Identifiable, Sen
     var notBefore: Date?
     /// When Strava took the file; its processing is waited for from then.
     var acceptedAt: Date?
+    /// When Bicino first found the route missing. Its wait counts from
+    /// then, not from the ride's end: a Watch ride can reach the phone hours
+    /// after it ended, and its route later still.
+    var routeWaitStartedAt: Date?
 
     var id: UUID { workoutID }
 }
@@ -81,7 +85,8 @@ nonisolated enum StravaRideUploadEvent: Equatable, Sendable {
 /// Every ride Bicino knows about for Strava, and the rules for moving one on.
 nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     static let currentSchemaVersion = 1
-    /// How long a missing route is waited for before the ride goes without one.
+    /// How long a missing route is waited for, from when Bicino first found
+    /// it missing, before the ride goes without one.
     static let routeWaitSeconds: TimeInterval = 6 * 60 * 60
     /// Finished rides are forgotten after this long; Health still has them.
     static let retentionSeconds: TimeInterval = 90 * 24 * 60 * 60
@@ -103,6 +108,10 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// been forgotten. Health still lists them, so without this line they
     /// would be taken for new rides and sent a second time.
     var forgottenThrough: Date?
+    /// Strava asked to wait (its request limit, which all riders share, or
+    /// its service is down). Until then no ride sends anything to Strava,
+    /// whoever asks.
+    var stravaWaitsUntil: Date?
 
     subscript(workoutID: UUID) -> StravaRideUploadRecord? {
         records.first { $0.workoutID == workoutID }
@@ -155,30 +164,54 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     }
 
     /// The rides that may be worked on now without the rider asking, oldest
-    /// first. A ride with no answer from Strava is never among them.
+    /// first. A ride with no answer from Strava is never among them, and none
+    /// is while Strava asked to wait.
     func automaticWork(now: Date) -> [StravaRideUploadRecord] {
-        records.filter { record in
+        if let stravaWaitsUntil, stravaWaitsUntil > now { return [] }
+        return records.filter { record in
             guard [.pending, .waitingForRoute, .accepted].contains(record.state) else { return false }
             if let notBefore = record.notBefore, notBefore > now { return false }
             return true
         }.sorted { $0.endDate < $1.endDate }
     }
 
-    /// Whether a missing route has been waited for long enough.
+    /// Strava asked every request to wait until then.
+    mutating func stravaAskedToWait(until: Date) {
+        stravaWaitsUntil = max(stravaWaitsUntil ?? until, until)
+    }
+
+    /// When the next ride may be worked on without the rider asking, if one
+    /// is waiting for a time.
+    func nextWorkTime(now: Date) -> Date? {
+        let waiting = records.filter { [.pending, .waitingForRoute, .accepted].contains($0.state) }
+        guard !waiting.isEmpty else { return nil }
+        var next = waiting.compactMap(\.notBefore).min()
+        if let stravaWaitsUntil, stravaWaitsUntil > now {
+            // A ride with no time of its own goes when Strava's wait is over.
+            next = waiting.contains { $0.notBefore == nil }
+                ? stravaWaitsUntil : max(next ?? stravaWaitsUntil, stravaWaitsUntil)
+        }
+        return next
+    }
+
+    /// Whether a missing route has been waited for long enough. A ride
+    /// whose route has not been found missing yet has not waited at all.
     func shouldSendWithoutRoute(_ workoutID: UUID, now: Date) -> Bool {
-        guard let record = self[workoutID] else { return false }
-        return now.timeIntervalSince(record.endDate) >= Self.routeWaitSeconds
+        guard let started = self[workoutID]?.routeWaitStartedAt else { return false }
+        return now.timeIntervalSince(started) >= Self.routeWaitSeconds
     }
 
     /// The rider asked for this ride to be sent (again). Returns false when
-    /// there is nothing to do: the ride is unknown, done, or on its way.
+    /// there is nothing to do: the ride is unknown, done, on its way, or
+    /// already waiting to go. A ride that waits keeps its wait and its count
+    /// of tries, so asking again cannot send the file early or more often.
     @discardableResult
     mutating func requestByRider(_ workoutID: UUID, now: Date) -> Bool {
         guard let index = index(of: workoutID) else { return false }
         switch records[index].state {
-        case .done, .sending, .accepted:
+        case .done, .sending, .accepted, .pending, .waitingForRoute:
             return false
-        case .pending, .waitingForRoute, .checkStrava, .failed, .skipped:
+        case .checkStrava, .failed, .skipped:
             records[index].state = .pending
             records[index].detail = nil
             records[index].notBefore = nil
@@ -233,6 +266,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         switch (event, record.state) {
         case (.routeMissing, .pending), (.routeMissing, .waitingForRoute):
             record.state = .waitingForRoute
+            record.routeWaitStartedAt = record.routeWaitStartedAt ?? now
             record.notBefore = now.addingTimeInterval(10 * 60)
         case (.sendStarted(let creator), .pending), (.sendStarted(let creator), .waitingForRoute):
             record.state = .sending
@@ -354,8 +388,11 @@ nonisolated struct BicinoConnectionLog: Codable, Equatable, Sendable {
         var firmwareTarget: String
     }
 
-    static let maximumSpans = 400
-    static let retentionSeconds: TimeInterval = 14 * 24 * 60 * 60
+    static let maximumSpans = 1_000
+    /// A little longer than the 30 days of rides the rider can pick from, so
+    /// a ride sent by hand late still gets the label it earned. A ride sent
+    /// before keeps the label of its first send.
+    static let retentionSeconds: TimeInterval = 35 * 24 * 60 * 60
     /// A connection shorter than this during a ride does not earn the label.
     static let minimumOverlapSeconds: TimeInterval = 30
     /// Two sightings further apart than this are separate connections.

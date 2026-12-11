@@ -26,6 +26,11 @@ final class StravaRideUploadCoordinator: ObservableObject {
 
     static let listedDays: TimeInterval = 30 * 24 * 60 * 60
     static let listedRides = 12
+    /// The shortest wait before the app looks at the record again by itself.
+    /// No real wait is shorter (Strava is first asked about a file five
+    /// seconds after taking it); this keeps a record that cannot move on
+    /// from turning into a stream of requests.
+    static let shortestFollowUpSeconds: TimeInterval = 5
 
     @Published private(set) var settings = StravaRideUploadSettings()
     @Published private(set) var rides: [Ride] = []
@@ -64,10 +69,19 @@ final class StravaRideUploadCoordinator: ObservableObject {
         self.makeStore = makeStore
         self.send = send
         self.now = now
+        // A published value arrives before the property holds it. Looking a
+        // moment later lets the pass read the new connection, not the old one.
         strava.$connectionStatus
             .map { $0.connected && $0.canUploadActivities }
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] canUpload in self?.uploadPermissionChanged(canUpload) }
+            .store(in: &cancellables)
+        // Taken as it comes: a sign-in ends with the new connection already
+        // set, and a later look could see a sign-in the switch started since.
+        strava.$activity
+            .removeDuplicates()
+            .sink { [weak self] activity in self?.stravaActivityChanged(activity) }
             .store(in: &cancellables)
     }
 
@@ -95,6 +109,9 @@ final class StravaRideUploadCoordinator: ObservableObject {
         guard strava.canUploadRides else {
             turnOnAfterSignIn = true
             strava.connectForRideUpload()
+            // Another Strava task is running and no sign-in started: nothing
+            // is waited for, and the rider can flip the switch again.
+            if strava.activity != .authorizing { turnOnAfterSignIn = false }
             return
         }
         turnOn()
@@ -116,7 +133,25 @@ final class StravaRideUploadCoordinator: ObservableObject {
             return
         }
         let candidate = ride.candidate
-        changeLedger { ledger, moment in ledger.requestByRider(candidate, now: moment) }
+        Task {
+            // The ride's route and heart rate are read like those of an
+            // automatic upload. Health asks the rider once; after that this
+            // returns at once.
+            do {
+                try await self.reader.requestReadAccess()
+            } catch {
+                self.notice = .healthUnavailable
+                return
+            }
+            self.changeLedger { ledger, moment in ledger.requestByRider(candidate, now: moment) }
+        }
+    }
+
+    /// The notice's button: signs in to Strava again to allow uploads. This
+    /// sign-in is for sending rides by hand and never turns the switch on.
+    func connectForUploads() {
+        turnOnAfterSignIn = false
+        strava.connectForRideUpload()
     }
 
     /// Reads the list of recent rides again, for the screen.
@@ -178,6 +213,14 @@ final class StravaRideUploadCoordinator: ObservableObject {
         let state = box?.current ?? StravaRideUploadStoredState()
         settings = state.settings
         rides = rides.map { Ride(candidate: $0.candidate, record: state.ledger[$0.id]) }
+    }
+
+    /// A sign-in that the switch started has ended without the upload
+    /// permission: cancelled, refused or failed. The switch stays off, and a
+    /// later sign-in started for something else does not turn it on.
+    private func stravaActivityChanged(_ activity: StravaIntegrationActivityV1) {
+        guard activity == .idle, turnOnAfterSignIn, !strava.canUploadRides else { return }
+        turnOnAfterSignIn = false
     }
 
     private func uploadPermissionChanged(_ canUpload: Bool) {
@@ -260,6 +303,8 @@ final class StravaRideUploadCoordinator: ObservableObject {
         let sendsUnasked = !isRecordingRide() && mayUpload &&
             (stored.settings.automatic || !stored.ledger.automaticWork(now: now()).isEmpty)
         if !mayUpload, stored.settings.automatic { notice = .allowUploads }
+        // Upload is allowed again; a pass that finds otherwise says so.
+        if strava.canUploadRides, notice == .allowUploads { notice = nil }
         guard !changes.isEmpty || sendsUnasked else { return }
         ledgerChanges = []
         stopsSending = false
@@ -272,13 +317,15 @@ final class StravaRideUploadCoordinator: ObservableObject {
             var ledger = stored.ledger
             let before = ledger
             for change in changes { change(&ledger, environment.now()) }
-            if ledger != before { box.storeLedger(ledger, fromEpoch: epoch) }
             var blocker: StravaRideUploadBlocker?
-            if sendsUnasked, stored.settings.automatic, let since = stored.settings.enabledSince {
+            // Nothing is sent on a record that is not on disk.
+            if ledger != before, !box.storeLedger(ledger, fromEpoch: epoch) { blocker = .storage }
+            if blocker == nil, sendsUnasked, stored.settings.automatic, let since = stored.settings.enabledSince {
                 do {
                     let candidates = try await reader.candidates(endingFrom: since)
-                    if ledger.note(candidates, settings: stored.settings, now: environment.now()) {
-                        box.storeLedger(ledger, fromEpoch: epoch)
+                    if ledger.note(candidates, settings: stored.settings, now: environment.now()),
+                       !box.storeLedger(ledger, fromEpoch: epoch) {
+                        blocker = .storage
                     }
                 } catch StravaRideUploadSourceError.phoneLocked {
                     blocker = .phoneLocked
@@ -338,11 +385,8 @@ final class StravaRideUploadCoordinator: ObservableObject {
     private func scheduleFollowUp() {
         guard let box, blockerFree else { return }
         let moment = now()
-        let waiting = box.current.ledger.records.filter {
-            [.pending, .waitingForRoute, .accepted].contains($0.state)
-        }
-        guard let next = waiting.compactMap(\.notBefore).min() else { return }
-        let delay = min(max(next.timeIntervalSince(moment), 1), 10 * 60)
+        guard let next = box.current.ledger.nextWorkTime(now: moment) else { return }
+        let delay = min(max(next.timeIntervalSince(moment), Self.shortestFollowUpSeconds), 10 * 60)
         followUp = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled else { return }

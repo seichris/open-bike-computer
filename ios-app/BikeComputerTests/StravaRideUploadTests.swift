@@ -177,6 +177,9 @@ struct StravaRideUploadTests {
         await testRunnerStopsAskingAboutAFileStravaNeverFinishes()
         await testAFailedQuestionNeverSendsTheFileAgain()
         await testRunnerEndsThePassAndGivesUpInTime()
+        await testStravaWaitHoldsEveryRideAndEveryTap()
+        await testAStepThatCannotBeStoredEndsThePass()
+        await testAResendKeepsItsDeviceName()
         await testTransportOnlyTalksToStravaAndKnowsWhatWasNotSent()
         testTokenAnswerIsCheckedAndNeverPrintedOrStored()
         testErasedRecordsAreNotBroughtBackByARunningPass()
@@ -318,14 +321,14 @@ struct StravaRideUploadTests {
         expectEqual(ledger[id]?.state, .waitingForRoute, "Health has not delivered the route yet")
         expect(world.requests.isEmpty, "nothing is sent without it")
 
-        world.now = at(120 + 6 * 3_600 + 1)
+        world.now = at(700 + 6 * 3_600 + 1)
         world.token = .failure(.permissionNeeded)
         blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: environment)
         expectEqual(blocker, .permissionNeeded, "the rider has to allow uploads")
         expectEqual(ledger[id]?.state, .waitingForRoute, "the ride keeps waiting")
         expect(world.requests.isEmpty, "and nothing is sent without a token")
 
-        world.now = at(120 + 7 * 3_600)
+        world.now = at(700 + 7 * 3_600)
         world.token = .success("token")
         world.creator = .appOnly
         world.answer(201, #"{"id":8,"activity_id":9}"#)
@@ -512,10 +515,115 @@ struct StravaRideUploadTests {
         await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: ids[0]))
         expectEqual(ledger[ids[0]]?.state, .waitingForRoute, "half a route is not sent")
         expect(world.requests.isEmpty, "nothing leaves")
-        world.now = at(120 + StravaRideUploadLedger.routeWaitSeconds + 1)
+        world.now = at(700 + StravaRideUploadLedger.routeWaitSeconds + 1)
         world.answer(201, #"{"id":3,"activity_id":4}"#)
         await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: ids[0]))
         expectEqual(ledger[ids[0]]?.state, .done, "after six hours it goes with what there is")
+    }
+
+    static func testStravaWaitHoldsEveryRideAndEveryTap() async {
+        // Strava's request limit is shared by all riders. Once it says wait,
+        // no ride asks it anything until then, and a tap on a waiting ride
+        // neither sends it early nor starts its count of tries again.
+        let ids = (0..<3).map { _ in UUID() }
+        let world = UploadWorld()
+        var ledger = ledgerWithRides(ids)
+        world.answer(429, "{}", retryAfter: "900")
+        var blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: ids[0]))
+        expectEqual(blocker, .waiting, "the pass ends")
+        expectEqual(world.saved?.stravaWaitsUntil, at(700 + 900), "the wait is on disk")
+        expect(ledger.automaticWork(now: at(700 + 899)).isEmpty, "no ride may go during the wait")
+        expectEqual(ledger.nextWorkTime(now: at(701)), at(700 + 900), "the app looks again when it is over")
+        let tried = ledger[ids[0]]
+        expect(!ledger.requestByRider(ids[0], now: at(710)), "a tap on the ride that was tried changes nothing")
+        expectEqual(ledger[ids[0]], tried, "its wait and its tries stay")
+        expect(!ledger.requestByRider(ids[1], now: at(710)), "nor on one that waits its turn")
+        world.now = at(1_000)
+        blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: ids[1]))
+        expectEqual(world.requests.count, 1, "a pass during the wait asks Strava nothing")
+
+        world.now = at(700 + 901)
+        for _ in ids { world.answer(201, #"{"id":3,"activity_id":4}"#) }
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: ids[0]))
+        expectEqual(world.uploads, 4, "after it, each ride goes once more")
+        expectEqual(ledger.records.filter { $0.state == .done }.count, 3, "and all three are on Strava")
+
+        // A question about a file Strava already has waits the same way.
+        let processing = #"{"id":3,"error":null,"status":"Your activity is still being processed.","activity_id":null}"#
+        let other = UploadWorld()
+        ledger = ledgerWithRides([ids[0], ids[1]])
+        other.answer(201, processing)
+        other.answer(429, "{}")
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: other.environment(for: ids[0]))
+        expectEqual(ledger[ids[0]]?.state, .accepted, "the first file was taken")
+        expectEqual(other.uploads, 2, "the second was answered with Strava's limit")
+        other.now = at(700 + 61)
+        other.answer(429, "{}")
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: other.environment(for: ids[0]))
+        expectEqual(other.requests.count, 2, "the question waits for the limit too")
+        expectEqual(ledger[ids[0]]?.state, .accepted, "and the file stays with Strava")
+
+        // Strava's own service being down holds every ride as well.
+        let down = UploadWorld()
+        ledger = ledgerWithRides([ids[0], ids[1]])
+        down.answer(503, "{}")
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: down.environment(for: ids[0]))
+        expect(ledger.automaticWork(now: at(700 + StravaRideUploadRunner.serviceRetrySeconds - 1)).isEmpty,
+               "nothing goes while Strava is down")
+    }
+
+    static func testAResendKeepsItsDeviceName() async {
+        // A ride sent again weeks later, when the log of connections no longer
+        // reaches back to it, keeps the name it was first sent with.
+        let id = sampleRide().workoutID
+        let world = UploadWorld()
+        var ledger = ledgerWithOneRide(id)
+        world.answer(400, #"{"message":"Bad Request","errors":[{"code":"invalid"}]}"#)
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: id))
+        expectEqual(ledger[id]?.state, .failed, "Strava refused the first file")
+        expectEqual(ledger[id]?.creator, .bicinoOne, "which was sent as Bicino One")
+        world.creator = .appOnly
+        world.now = at(20 * 24 * 3_600)
+        expect(ledger.requestByRider(id, now: world.now), "the rider sends it again")
+        world.answer(201, #"{"id":3,"activity_id":4}"#)
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: id))
+        expectEqual(ledger[id]?.state, .done, "it is on Strava")
+        expectEqual(ledger[id]?.creator, .bicinoOne, "with the same device name")
+        let body = text(world.requests.last?.body.flatMap { body -> Data? in
+            // The gzip file sits between its part header and the closing boundary.
+            guard let start = body.range(of: Data([0x1F, 0x8B]))?.lowerBound,
+                  let end = body.range(of: Data("\r\n--".utf8), in: start..<body.count)?.lowerBound else { return nil }
+            return gunzip(body.subdata(in: start..<end))
+        })
+        expect(body.contains("Bicino One"), "and the file says so")
+    }
+
+    static func testAStepThatCannotBeStoredEndsThePass() async {
+        // A step whose outcome is not on disk would send the next pass
+        // straight back to Strava with the same question.
+        let id = sampleRide().workoutID
+        let world = UploadWorld()
+        var ledger = ledgerWithOneRide(id)
+        let processing = #"{"id":3,"error":null,"status":"Your activity is still being processed.","activity_id":null}"#
+        world.answer(201, processing)
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: id))
+        expectEqual(ledger[id]?.state, .accepted, "Strava took the file")
+        world.storeWorks = false
+        world.now = at(700 + 6)
+        world.answer(200, processing)
+        var blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: id))
+        expectEqual(blocker, .storage, "a question whose answer cannot be stored ends the pass")
+
+        // The same for a ride whose route is still missing.
+        let other = UploadWorld()
+        ledger = ledgerWithOneRide(id)
+        var bare = sampleRide()
+        bare.locations = []
+        other.ride = .success(bare)
+        other.storeWorks = false
+        blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: other.environment(for: id))
+        expectEqual(blocker, .storage, "a route wait that cannot be stored ends the pass")
+        expect(other.requests.isEmpty, "and nothing was sent")
     }
 
     static func testTransportOnlyTalksToStravaAndKnowsWhatWasNotSent() async {
@@ -858,7 +966,7 @@ struct StravaRideUploadTests {
         // was turned on. Nothing but that request takes such a ride.
         expect(ledger.requestByRider(before, now: at(6_100)), "the rider picks an earlier ride")
         expectEqual(ledger[before.workoutID]?.state, .pending, "it waits to be sent")
-        expect(ledger.requestByRider(before, now: at(6_200)), "asking twice keeps one record")
+        expect(!ledger.requestByRider(before, now: at(6_200)), "asking twice changes nothing")
         expectEqual(ledger.records.filter { $0.workoutID == before.workoutID }.count, 1, "one record per ride")
         let notOver = StravaRideUploadCandidate(
             workoutID: UUID(), startDate: at(6_000), endDate: at(9_000), activeDuration: 10, distanceMeters: 10
@@ -928,8 +1036,22 @@ struct StravaRideUploadTests {
         expectEqual(ledger[id]?.state, .waitingForRoute, "waits for Health to deliver the route")
         expect(ledger.automaticWork(now: at(800)).isEmpty, "not asked again at once")
         expectEqual(ledger.automaticWork(now: at(700 + 601)).count, 1, "asked again ten minutes later")
-        expect(!ledger.shouldSendWithoutRoute(id, now: at(600 + 3_600)), "an hour is not long enough")
-        expect(ledger.shouldSendWithoutRoute(id, now: at(600 + 6 * 3_600)), "after six hours it goes without a route")
+        expect(!ledger.shouldSendWithoutRoute(id, now: at(700 + 3_600)), "an hour is not long enough")
+        expect(!ledger.shouldSendWithoutRoute(id, now: at(600 + 6 * 3_600)), "six hours after the ride ended is not either")
+        expect(ledger.shouldSendWithoutRoute(id, now: at(700 + 6 * 3_600)), "six hours after the route was found missing it goes without one")
+        ledger.apply(.routeMissing, to: id, now: at(700 + 601))
+        expectEqual(ledger[id]?.routeWaitStartedAt, at(700), "asking again does not restart the wait")
+
+        // A Watch ride that reaches the phone long after it ended still
+        // waits for its route.
+        let late = UUID()
+        var synced = StravaRideUploadLedger()
+        synced.note([.init(workoutID: late, startDate: at(0), endDate: at(800), activeDuration: 800, distanceMeters: 4_000)],
+                    settings: settings, now: at(800 + 8 * 3_600))
+        expect(!synced.shouldSendWithoutRoute(late, now: at(800 + 8 * 3_600)), "a ride seen late has not waited yet")
+        synced.apply(.routeMissing, to: late, now: at(800 + 8 * 3_600))
+        expect(!synced.shouldSendWithoutRoute(late, now: at(800 + 13 * 3_600)), "its wait starts when it is seen")
+        expect(synced.shouldSendWithoutRoute(late, now: at(800 + 14 * 3_600)), "and lasts six hours")
 
         ledger.apply(.sendStarted(creator: .appOnly), to: id, now: at(2_000))
         ledger.apply(.postponed(until: at(2_900), detail: "Strava is busy."), to: id, now: at(2_001))
@@ -1118,8 +1240,11 @@ struct StravaRideUploadTests {
         expect(BicinoConnectionLog.isBicinoOne("WAVESHARE_AMOLED_175_GNSS"), "and the 1.75 with GNSS")
         expect(!BicinoConnectionLog.isBicinoOne(""), "an unknown board is not")
 
-        other.noteConnected(firmwareTarget: "WAVESHARE_AMOLED_206", at: at(15 * 24 * 3_600))
-        expectEqual(other.spans.count, 1, "old connections are forgotten")
+        other.noteConnected(firmwareTarget: "WAVESHARE_AMOLED_206", at: at(31 * 24 * 3_600))
+        expectEqual(other.spans.count, 2, "connections from the 30 days of listed rides are kept")
+        expectEqual(other.creator(from: at(0), to: at(600)), .appOnly, "and still decide those rides")
+        other.noteConnected(firmwareTarget: "WAVESHARE_AMOLED_206", at: at(36 * 24 * 3_600))
+        expectEqual(other.spans.count, 2, "older ones are forgotten")
     }
 
     static func testUploadRequestAndBody() {
