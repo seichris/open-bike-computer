@@ -2423,6 +2423,19 @@ extension NavigationProtocolTests {
             hadPendingTransport: true,
             hasSuccessor: true
         ), "forgetting with a successor keeps reconnection available")
+        assert(BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: CBErrorDomain,
+            code: CBError.Code.peerRemovedPairingInformation.rawValue
+        )), "a Bicino that lost its bond asks the rider to forget it")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: CBErrorDomain,
+            code: CBError.Code.connectionTimeout.rawValue
+        )), "an ordinary link loss is not a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "HostTransport",
+            code: CBError.Code.peerRemovedPairingInformation.rawValue
+        )), "only CoreBluetooth reports a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(nil))
         let serviceChangeWindow = BLEServiceChangePolicy.repeatWindow
         assertEqual(
             BLEServiceChangePolicy.action(

@@ -959,6 +959,21 @@ enum BLEServiceChangeAction: Equatable {
 /// reads it again when the Bicino indicates Service Changed. The Bicino sends
 /// that only for its whole table, so every report means the characteristics
 /// this session was built on may be gone, whichever services iOS lists.
+/// A Bicino that lost its Bluetooth bond (firmware without the Music screen
+/// erases bonds at boot, and so does a USB flash that clears its storage) is
+/// still paired on the iPhone. iOS then refuses each link it tries to encrypt
+/// with `peerRemovedPairingInformation` until the rider forgets the Bicino in
+/// the iPhone's Bluetooth settings; the app cannot do that for them.
+enum BLEBondLossPolicy {
+    static let message = "Your Bicino no longer has this iPhone's Bluetooth pairing. In the iPhone's Settings, open Bluetooth, tap the info button next to your Bicino, then Forget This Device, and connect again here."
+
+    static func indicatesLostBond(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        return error.domain == CBErrorDomain &&
+            error.code == CBError.Code.peerRemovedPairingInformation.rawValue
+    }
+}
+
 enum BLEServiceChangePolicy {
     static let repeatWindow: TimeInterval = 30
     /// A Bicino that restarts into maintenance and straight back changes its

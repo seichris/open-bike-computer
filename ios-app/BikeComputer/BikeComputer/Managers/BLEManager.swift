@@ -1198,6 +1198,9 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var observedIdentityMismatchDeviceIDs: Set<String> = []
     @Published private(set) var activeDeviceID: String?
     @Published private(set) var connectedDeviceID: String?
+    /// The Bicino iOS last refused to connect to because that Bicino lost its
+    /// Bluetooth bond with this iPhone (`BLEBondLossPolicy`).
+    @Published private(set) var bluetoothPairingLostDeviceID: String?
     @Published private(set) var pairingPrompt: BikeComputerPairingPrompt?
     @Published private(set) var isPairingConfirmationSubmitting = false
     @Published private(set) var completedPairingGeneration: UInt64 = 0
@@ -9201,6 +9204,7 @@ class BLEManager: NSObject, ObservableObject {
         autoReconnect = true
         reconcileScanning(reason: "authentication completed")
         log("BLE peripheral authenticated")
+        bluetoothPairingLostDeviceID = nil
         diagnosticsRecorder?.record(
             category: .ble,
             event: "authenticated",
@@ -10885,6 +10889,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         if let error = error {
             log("Disconnect error: \(error.localizedDescription)")
         }
+        noteBondLossIfReported(error)
         // Consume the release-race attribution on this link's one callback.
         let yieldedToWatch = watchDirectRidePreparedDeviceID != nil ||
             watchDirectHandoffDisconnectPeripheralID == peripheral.identifier
@@ -11018,6 +11023,21 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         reconnectAttempts = 0
     }
 
+    private func noteBondLossIfReported(_ error: Error?) {
+        guard BLEBondLossPolicy.indicatesLostBond(error),
+              let deviceID = activeDeviceID else { return }
+        if bluetoothPairingLostDeviceID != deviceID {
+            log("Bicino lost its Bluetooth pairing with this iPhone; Forget This Device is needed")
+            diagnosticsRecorder?.record(
+                level: .warning,
+                category: .ble,
+                event: "connection_failed",
+                fields: ["reason": "bond_lost"]
+            )
+        }
+        bluetoothPairingLostDeviceID = deviceID
+    }
+
     private func stopMonitoringRSSI() {
         rssiTimer?.invalidate()
         rssiTimer = nil
@@ -11050,6 +11070,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         if let error = error {
             log("Connection error: \(error.localizedDescription)")
         }
+        noteBondLossIfReported(error)
 
         if let nextIdentifier = BLEPendingHandoffPolicy.consume(
             &pendingConnectionAfterDisconnect

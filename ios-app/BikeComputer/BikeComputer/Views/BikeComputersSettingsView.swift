@@ -618,6 +618,17 @@ private struct BikeComputerDetailView: View {
                     )
                 }
 
+                if bleManager.bluetoothPairingLostDeviceID == device.deviceID,
+                   !bleManager.isConnected(to: device) {
+                    Section {
+                        Label(
+                            BLEBondLossPolicy.message,
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(.orange)
+                    }
+                }
+
                 if !device.isLegacy {
                     watchControllerSection(device: device)
                 }

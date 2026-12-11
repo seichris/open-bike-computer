@@ -52,10 +52,9 @@ constexpr bool RIDE_GAUGES_ENABLED = true;
 constexpr bool CLOCK_FACE_ENABLED = true;
 // The Music screen reads the iPhone's Apple Media Service, which needs a bonded
 // link and the GATT client (include/nimble_connection_config.h compiles both
-// under the same condition). Development profiles with a stable identity
-// only; a board without a touch panel shows that the screen needs one.
-#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS && \
-    !defined(BLE_DEV_RANDOM_IDENTITY)
+// under the same condition). Every profile with a stable identity, production
+// included; a board without a touch panel shows that the screen needs one.
+#if !defined(BLE_DEV_RANDOM_IDENTITY)
 constexpr bool MUSIC_SCREEN_ENABLED = true;
 #else
 constexpr bool MUSIC_SCREEN_ENABLED = false;
