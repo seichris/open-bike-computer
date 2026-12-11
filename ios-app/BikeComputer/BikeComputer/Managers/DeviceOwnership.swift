@@ -967,10 +967,15 @@ enum BLEServiceChangeAction: Equatable {
 enum BLEBondLossPolicy {
     static let message = "Your Bicino no longer has this iPhone's Bluetooth pairing. In the iPhone's Settings, open Bluetooth, tap the info button next to your Bicino, then Forget This Device, and connect again here."
 
+    /// `CBErrorDomain` and `CBError.Code.peerRemovedPairingInformation`,
+    /// spelled out because host test builds see a CoreBluetooth stand-in.
+    static let coreBluetoothErrorDomain = "CBErrorDomain"
+    static let peerRemovedPairingInformationCode = 14
+
     static func indicatesLostBond(_ error: Error?) -> Bool {
         guard let error = error as NSError? else { return false }
-        return error.domain == CBErrorDomain &&
-            error.code == CBError.Code.peerRemovedPairingInformation.rawValue
+        return error.domain == coreBluetoothErrorDomain &&
+            error.code == peerRemovedPairingInformationCode
     }
 }
 
