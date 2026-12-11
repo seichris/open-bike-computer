@@ -168,9 +168,11 @@ Decision 1 stands for that reason.
 - Bicino's server gives each authorization an ID of its own: a random value,
   not derived from anything of Strava's. A sign-in by the same athlete while
   the server still holds that authorization keeps the ID. A sign-in after
-  the authorization ended (a disconnect on the last phone, or a confirmed
-  revocation) gets a new ID, same athlete or not, because the server has
-  deleted what could tell. Section 5 binds waiting rides to this ID.
+  the authorization ended gets a new ID, same athlete or not, because the
+  server has deleted what could tell. It ends in four ways (section 6): a
+  disconnect on the last phone, **Disconnect everywhere**, the last phone
+  counted as disconnected after 180 days, and a confirmed revocation.
+  Section 5 binds waiting rides to this ID.
 - A phone that is not linked yet cannot know the rider, so its route sign-in
   asks for `read,read_all` only. What Strava then does to the rider's
   existing permissions is tested (case T8). If the new token has fewer
@@ -324,7 +326,8 @@ current on that phone.
 
 - The same authorization: nothing to ask. A rider who signs in again while
   the authorization still exists, to widen permissions or on a second phone,
-  keeps the ID, and rides waiting for the permission go on by themselves.
+  keeps the ID, and rides waiting for the permission go on by themselves,
+  unless they ended more than 90 days ago (section 7).
 - Another authorization: nothing goes out without the rider's answer. That
   is the case after another Strava account was connected on this phone, and
   after a revocation followed by a new sign-in, because the server deleted
@@ -365,12 +368,16 @@ current on that phone.
    the rider chose the account connected now for it. The
    server answers with a grant (an access token, an attempt number and the
    `external_id` to use), or with "already on Strava", "being sent", "being
-   confirmed", "couldn't confirm", "needs the rider's OK" or "wait until".
-   Nothing leaves the phone without a grant.
+   confirmed", "couldn't confirm", "needs the rider's OK", "too old to send
+   unasked" or "wait until". Nothing leaves the phone without a grant.
    - A grant belongs to the phone and record file that asked.
    - If the record shows an earlier send and the server has no row for the
      ride, the answer is "couldn't confirm". Only the rider's own request
      gets a grant then.
+   - A ride that ended more than 90 days before the request reached the
+     server gets a grant only when the request says the rider asked for
+     this send, or chose the account connected now for it. Otherwise the
+     answer is "too old to send unasked" (section 7).
    - The server counts the grants it gives against Strava's limits and says
      "wait until" before Strava would refuse.
 2. The app stores "sending", then posts the file:
@@ -446,9 +453,10 @@ anyone who learns the callback address could post one.
 - A create event for a rider who has a send without a known upload ID makes
   the server read that activity once and compare its `external_id` and
   `upload_id`.
-- Every other event only makes the server ask Strava. The one thing it does
-  before the answer can do no harm: a delete event hides the link of the
-  claim it names ("What Bicino says about Strava is looked at again").
+- Every other event only makes the server ask Strava. The two things it
+  does before the answer can do no harm: a delete event hides the link of
+  the claim it names, and ends a claim about another activity, which no
+  check could renew ("What Bicino says about Strava is looked at again").
   - A revoked-access event counts once Strava definitely refuses the rider's
     refresh token. An error that may pass is asked again.
   - A delete event counts once the ride's upload status says the created
@@ -620,7 +628,7 @@ the same file. The file has its own random ID and is left out of backups, so
 a reinstalled or restored phone starts a new one; the ID also changes
 whenever the record is cleared or rebuilt. The app learns each ride's state
 from the server when it opens, wakes or finishes a send. Finished rides are
-dropped after 90 days or past 200, and the file keeps the end time of the
+dropped after 180 days or past 200, and the file keeps the end time of the
 newest dropped ride so it never takes those rides again (with a one-second
 margin, because stored dates come back a fraction off).
 
@@ -637,9 +645,12 @@ confirmed it, the state.
 - Nothing else Strava returns is stored, and none of its wording. List and
   activity reads are compared and thrown away. Outcomes are kept as Bicino's
   own codes, in rows and in logs.
-- A row is deleted 90 days after its ride is settled, or after its last send
-  if it never is. The phone keeps a ride as long, so a ride the rider can
-  still act on is not unknown to the server.
+- A row is deleted 180 days after its ride is settled, or after its last
+  send if it never is. That is twice the 90 days in which a ride can go out
+  without the rider (section 7). So a phone that asks by itself for a ride
+  another phone sent always finds the row, however long it was away and
+  whatever the two phones know of each other. The phone keeps a ride as
+  long, so a ride the rider can still act on is not unknown to the server.
 
 **Disconnecting and revoking, and what the rider is told.** Removing records
 from one phone and deleting them on the server are two events, and each has
@@ -665,8 +676,17 @@ its own confirmation.
   - A phone that comes back later reads "not connected", for route import
     as well, and says why: "Strava was disconnected because Bicino was not
     used on this iPhone for six months." It keeps its record without
-    Strava's numbers. A new sign-in is a new authorization, so rides that
-    were waiting are held for the rider's answer (section 5).
+    Strava's numbers.
+  - Its new sign-in makes a new link, and the phone starts again like one
+    connected for the first time: of the rides that are not in its record,
+    it takes by itself only those that end after that sign-in (section 7).
+  - Rides its record holds as waiting follow the rules for every phone. If
+    another phone kept the authorization alive, the sign-in keeps its ID
+    (section 1): a waiting ride that ended in the last 90 days goes on by
+    itself and meets the server's row if another phone sent it, and an
+    older one goes out only when the rider asks (section 7). If no phone
+    kept it alive, it is a new authorization, and the waiting rides are
+    held for the rider's answer (section 5).
   - 180 days is long enough for a winter without riding. It is a number
     Chris can change.
 - When the last connected phone disconnects or is counted as disconnected,
@@ -708,7 +728,24 @@ it; an `authorized = "false"` event acts only after Strava confirms it.
   (section 5). Older rides are listed with **Upload**. So a phone that
   reconnects after a revocation sends nothing by itself that another phone
   of the rider may have sent before. Rides it held go out only on the
-  rider's answer (section 5, "Whose Strava account").
+  rider's answer (section 5, "Whose Strava account"). A phone that was
+  counted as disconnected (section 6) is connected anew by its next
+  sign-in, so this rule starts again from there.
+- Nothing older than 90 days goes out by itself, on any phone. A ride that
+  ended more than 90 days ago is sent only when the rider asks: with
+  **Upload**, **Send again** or **Send without map**, or with **Send** to
+  the question about another Strava account.
+  - Such a ride that is not in the record yet is listed with **Upload**.
+  - One the record holds as waiting keeps its note and its actions. When
+    it could go out at last, it reads "Not sent: waited longer than 90
+    days", with **Upload**, instead.
+  - The server enforces the same limit by its own clock (section 5), and
+    keeps a sent ride's row for 180 days (section 6). So a request that
+    comes without the rider always meets the row of a ride that another
+    phone sent.
+  - Past 180 days the row may be gone. A ride that old still goes out
+    only when the rider asks, and then Strava's duplicate check is the
+    guard, as it is for rides from before the connection.
 - Pending rides are also tried when a Bicino recording finishes, when the app
   comes to the foreground and when the phone is unlocked.
 - A scheduled background refresh retries rides that are waiting: no network
@@ -740,7 +777,8 @@ In the existing Strava section of the app:
     "Uploaded" with its date and no link; "Deleted on Strava"; "Strava
     already has an activity at this time", also for 24 hours; "Couldn't
     confirm"; "Not sent" with its reason; "Not uploaded" for a ride below
-    the minimums or from before upload was turned on.
+    the minimums, from before upload was turned on, or more than 90 days
+    old when this phone first saw it.
 - The action that fits: Allow, Check Health access, Upload, Send again, Send
   without map, Open on Strava, Open Strava.
 - The question about rides waiting for another Strava account, the two
@@ -763,7 +801,7 @@ no device. Rides without a Bicino are still uploaded.
 
 - With the rider's consent, the ride goes to Strava.
 - Bicino's server stores, with the rider's Strava athlete number, each
-  uploaded ride's workout ID, start and end time and state until 90 days
+  uploaded ride's workout ID, start and end time and state until 180 days
   after the ride is settled, or after its last send if it never is, and
   Strava's upload and activity IDs for seven days. It never sees the ride
   file and stores nothing else Strava returns, and none of its wording.
@@ -841,7 +879,7 @@ cannot read activities.
 | Case | Sends | Pass | A fail means |
 | --- | --- | --- | --- |
 | T1 `only-you` | Ride A, once | Strava creates an activity. Its `external_id` comes back containing the UUID that was sent. The answers carry the usage headers for both windows. Chris sees the ride as Only You, with the device Bicino One | No activity, or not Only You: no further live case, and the probe is fixed first. A missing `external_id` breaks the list-read match. Missing headers leave the doubling wait as the only rule after a 429 |
-| T2 `same-again` | Ride A again | No new activity, and the answer names ride A's activity as the duplicate. Records where the answer came (post or status) and whether its text was escaped | Strava's duplicate check is no guard: the warning before **Send again** is the only protection, and the outcome table gets the new wording |
+| T2 `same-again` | Ride A again | No new activity, and the answer names ride A's activity as the duplicate. Records where the answer came (post or status) and whether its text was escaped | Strava's duplicate check is no guard: the warning before **Send again** is the only protection, **Upload** on a ride older than 180 days or from before the connection then needs a warning too, and the outcome table gets the new wording |
 | T3 `twice-at-once` | Ride C twice, at the same moment | Both sends get a final answer, and there is exactly one activity | Two sends that overlap can both land, so the one-open-grant rule is the only protection |
 | T4 `heart-rate-only` | Ride E: heart rate, no positions | Strava creates an activity. Chris sees a ride without a map, with heart rate, and notes whether Strava shows it as an indoor or stationary ride | Decision 11 cannot use this file. A ride without a route is then not sent, and its row says why |
 | T4b `map-after` | Ride E again, now with positions | INFO: refused as a duplicate of ride E, or accepted as a second activity | Accepted: sending the full ride later makes a second activity beside the first, which only the rider can delete, so **Send without map** says so. Refused: a ride sent without its map stays without it until the rider deletes it on Strava. Section 3's waits stand in both cases |
@@ -888,20 +926,24 @@ Each step is its own pull request and follows `REVIEW.md`.
    no ride of its own, so the sign-in cannot start an upload.
 3. **Server.** Scopes and granted-scope reporting; an ID for each
    authorization; one ride and one open grant enforced by the database; send
-   requests with the send budget, reports and ride states; the outcome table
-   with its shared test answers; **Disconnect everywhere** and the 180-day
-   rule for phones that are gone; the settle job and the look-again rule in
+   requests with the send budget, reports and ride states; no grant without
+   the rider for a ride older than 90 days; the outcome table with its
+   shared test answers; **Disconnect everywhere** and the 180-day rule for
+   phones that are gone; the settle job and the look-again rule in
    the maintenance loop (control-plane image, so the signed map worker does
    not move); the two limit windows; the webhook endpoint at its secret
    address and its one subscription; deleting a rider's data on disconnect
    and on confirmed revoked access, with the server's confirmation;
-   retention, seven days for Strava's IDs. Ships through the usual image and
+   retention, seven days for Strava's IDs and 180 days for a ride's row.
+   Ships through the usual image and
    promotion pull requests. Creating the Strava webhook subscription is a
    production change made with Chris's go-ahead. Part 2 of the Strava test
    runs once this is deployed.
 4. **App core changes.** New states, send requests and reports, ride states
    from the server; the outcome table on the app's side; rides bound to
-   their authorization; the 24-hour rule for claims about Strava; the "route
+   their authorization; the 24-hour rule for claims about Strava; nothing
+   older than 90 days taken by itself, and finished rides kept for 180 days
+   where the merged core keeps them for 90; the "route
    recorded" mark written by the Watch and iPhone recorders, and the waits
    for route and heart rate of section 3; and six things the merged core
    gets wrong: a "not found" upload status is taken as Strava refusing the
@@ -920,7 +962,8 @@ Each step is its own pull request and follows `REVIEW.md`.
    confirmations after a disconnect, and **Disconnect everywhere**.
 6. **Automatic upload**: observer, background time, the scheduled background
    refresh.
-7. **Privacy texts and release**, then TestFlight.
+7. **Privacy texts and release**, then TestFlight. The texts of the stopped
+   PR 1085 say 90 days for the upload record; they change to 180 days.
 
 Steps 3 and 6 are high risk: step 3 changes authorization and runs a job for
 every rider, step 6 runs unattended.
@@ -1017,7 +1060,8 @@ review judges them again.
   text in a record of the old format is dropped.
 - Server, the rest: the send budget; narrower permissions after another
   sign-in; retention: Strava's IDs gone after seven days and at once on
-  "Deleted on Strava", the row after 90 days, nothing kept from a list read.
+  "Deleted on Strava", the row 180 days after the ride was settled and not
+  a day before, nothing kept from a list read.
 - Upload record: every state change, including app restart in the middle of
   sending and a server that never answers.
 - Recorders: the "route recorded" mark for a ride with a route, a ride with
@@ -1030,6 +1074,25 @@ review judges them again.
   ride with neither.
 - Forward only: a phone that reconnects after a revocation does not take a
   ride that ended before and is not in its record.
+- Server and app, old rides (finding A18 of this plan's own review):
+  - the server refuses a grant without the rider for a ride that ended 91
+    days ago and gives one for 89 days, by its own clock; with the rider's
+    request it gives one for both;
+  - a second phone that was silent for 120 days asks by itself for two
+    rides the first phone sent: the one from 60 days ago is "already on
+    Strava", the one from 100 days ago is not sent and is listed with
+    **Upload**, and **Upload** on it is answered "already on Strava";
+  - a ride that waited for its route for 95 days reads "Not sent: waited
+    longer than 90 days" when the route arrives, and until then keeps its
+    note and actions;
+  - a ride waiting for the permission goes on after a new sign-in when it
+    ended 30 days ago, and not when it ended 100 days ago;
+  - a phone back after 180 days to an authorization another phone kept:
+    the same ID, nothing taken that ended before the new sign-in and is not
+    in its record, a waiting ride of the last 90 days answered from the
+    server's row, an older one only with **Upload**;
+  - a held ride that ended 100 days ago goes out on **Send** to the account
+    question, and not before.
 - On a real phone: a Watch ride and an iPhone ride each reach Strava without
   Bicino being opened (after the phone is unlocked), show Bicino One, and
   arrive exactly once; a ride ended with no network; a ride whose route
@@ -1044,7 +1107,7 @@ product code (decision 13).
 
 | ID | Finding | Closed by |
 | --- | --- | --- |
-| R1 | Two phones could get competing grants: rides were matched by time, but only the Health UUID was unique | Section 5, "One ride, one grant": the ride row and its single open grant are guaranteed by the database, and one `external_id` serves every phone |
+| R1 | Two phones could get competing grants: rides were matched by time, but only the Health UUID was unique | Section 5, "One ride, one grant": the ride row and its single open grant are guaranteed by the database, and one `external_id` serves every phone. Section 7: nothing older than 90 days goes out without the rider, and a ride's row lives 180 days, so a phone that was away cannot be granted a second send unasked |
 | R2 | An empty search was taken as proof that a send never landed, and allowed a second send | Section 5, "Settling" and "Nothing is sent again because a search came back empty": only positive evidence settles; the rest goes to "Couldn't confirm" and the rider. Probe cases T11 and T12 |
 | R3 | Rides released after a reconnect could go to another athlete | Sections 1 and 5, "Whose Strava account": rides are bound to Bicino's own authorization ID and held for the rider's answer under any other |
 | R4 | A lost delete event left "On Strava" for seven days; one confirmation covered two different deletions | Section 5, "What Bicino says about Strava is looked at again": every claim with a link holds 24 hours and fails closed. Section 6: one confirmation for the phone, one for the server, and **Disconnect everywhere** |
