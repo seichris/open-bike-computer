@@ -30,7 +30,23 @@ enum FirmwareUpdateError: LocalizedError, Equatable {
     case imageExceedsDeviceSlot(imageBytes: Int, slotBytes: Int)
     case layoutMigrationRequired(version: String, build: Int)
     case notPublished
+    case unfinishedUpdateOnAnotherBicino
+    case unfinishedUpdateWithoutBicino
+    case unfinishedUpdateOnThisBicino
     case serverError(String)
+
+    /// The install was refused because of an earlier operation's record, not
+    /// because this attempt started. Such errors must reach the rider and must
+    /// never rewrite that earlier record.
+    var isPendingRecordBlock: Bool {
+        switch self {
+        case .unfinishedUpdateOnAnotherBicino, .unfinishedUpdateWithoutBicino,
+             .unfinishedUpdateOnThisBicino:
+            return true
+        default:
+            return false
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -77,6 +93,12 @@ enum FirmwareUpdateError: LocalizedError, Equatable {
             return String(localized: "Firmware \(version) (\(build)) needs a one-time USB update of the device storage layout at bicino.com/update. No firmware was written.")
         case .notPublished:
             return String(localized: "Firmware is not published at this address")
+        case .unfinishedUpdateOnAnotherBicino:
+            return String(localized: "Another Bicino has an unfinished firmware update. Connect that Bicino to finish it, or forget the unfinished update.")
+        case .unfinishedUpdateWithoutBicino:
+            return String(localized: "An earlier firmware update didn't finish and can't be matched to a Bicino. Forget it to install this update.")
+        case .unfinishedUpdateOnThisBicino:
+            return String(localized: "The last firmware update on this Bicino hasn't finished yet. Keep it connected and try again.")
         case .serverError(let message):
             return message
         }
@@ -480,6 +502,9 @@ final class FirmwareUpdateManager: ObservableObject {
         let requestedDeviceID = bleManager.connectedDeviceID
         let requestedEpoch = bleManager.transferConnectionEpoch
         let requestedConnectionReady = bleManager.isNavigationReady
+        // Retire an obsolete unbound record first, so it cannot block this
+        // install. Every other record keeps its stage untouched here.
+        if !isBusy { _ = retireObsoleteUnboundRecord(bleManager: bleManager) }
         Task {
             await runBusy {
                 guard requestedConnectionReady, let requestedDeviceID else {
@@ -493,9 +518,13 @@ final class FirmwareUpdateManager: ObservableObject {
                     }
                 }
                 try requireRequestedConnection()
-                if let pending = self.loadPendingUpdate(),
-                   pending.transactionStage != .cancelled && pending.transactionStage != .failed && pending.transactionStage != .rolledBack {
-                    throw FirmwareUpdateError.serverError(String(localized: "Reconcile the pending firmware operation before starting another update"))
+                if let pending = self.loadPendingUpdate(), Self.blocksNewInstall(pending) {
+                    if pending.deviceID == nil {
+                        throw FirmwareUpdateError.unfinishedUpdateWithoutBicino
+                    }
+                    throw pending.deviceID == requestedDeviceID
+                        ? FirmwareUpdateError.unfinishedUpdateOnThisBicino
+                        : FirmwareUpdateError.unfinishedUpdateOnAnotherBicino
                 }
                 let manifest: FirmwareReleaseManifest
                 if let latestManifest = self.latestManifest {
@@ -1007,6 +1036,7 @@ final class FirmwareUpdateManager: ObservableObject {
             clearPendingUpdate()
             return
         }
+        if retireObsoleteUnboundRecord(bleManager: bleManager) { return }
         if let expectedDeviceID = pending.deviceID,
            bleManager.connectedDeviceID != expectedDeviceID {
             statusMessage = String(localized: "firmware update status unresolved")
@@ -1073,6 +1103,70 @@ final class FirmwareUpdateManager: ObservableObject {
             statusMessage = String(localized: "firmware update status unresolved")
             updatePending(status: statusMessage, stage: .unresolved)
         }
+    }
+
+    nonisolated static func blocksNewInstall(_ pending: PendingFirmwareUpdate) -> Bool {
+        switch pending.transactionStage {
+        case .cancelled, .failed, .rolledBack:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// A record written before records named their board can never be matched
+    /// to a device. When the connected board runs a strictly newer build of the
+    /// same target in normal mode, with no maintenance in progress, that update
+    /// is over (or was overtaken) and the record only blocks future installs.
+    /// Receipt- or correlation-bearing records keep their own reconciliation.
+    static func isObsoleteUnboundRecord(_ pending: PendingFirmwareUpdate,
+                                        bleManager: BLEManager) -> Bool {
+        pending.deviceID == nil &&
+            pending.requiresOperationReceipt != true &&
+            pending.maintenanceCorrelation == nil &&
+            blocksNewInstall(pending) &&
+            bleManager.isNavigationReady &&
+            bleManager.firmwareBootNormalReady &&
+            !bleManager.firmwareBootMaintenance &&
+            !bleManager.firmwareMaintenanceActive &&
+            !bleManager.firmwareTarget.isEmpty &&
+            bleManager.firmwareTarget == pending.target &&
+            bleManager.firmwareBuild > pending.build
+    }
+
+    private func retireObsoleteUnboundRecord(bleManager: BLEManager) -> Bool {
+        guard let pending = loadPendingUpdate(),
+              Self.isObsoleteUnboundRecord(pending, bleManager: bleManager) else { return false }
+        print("Firmware pending update retired: unbound record for \(pending.target) " +
+              "\(pending.version) (\(pending.build)) superseded by running build " +
+              "\(bleManager.firmwareBuild)")
+        statusMessage = String(localized: "earlier unfinished firmware update cleared")
+        clearPendingUpdate()
+        return true
+    }
+
+    /// The rider may drop a blocking record that does not belong to the
+    /// connected board: one for another Bicino, or one with no board at all.
+    /// A record for the connected board stays with its device reconciliation.
+    func canForgetPendingUpdate(bleManager: BLEManager) -> Bool {
+        guard !isBusy,
+              let connectedDeviceID = bleManager.connectedDeviceID,
+              let pending = loadPendingUpdate(),
+              !pending.isLocalPreparation,
+              Self.blocksNewInstall(pending) else { return false }
+        return pending.deviceID != connectedDeviceID
+    }
+
+    func forgetPendingUpdate(bleManager: BLEManager) {
+        guard canForgetPendingUpdate(bleManager: bleManager),
+              let pending = loadPendingUpdate() else { return }
+        print("Firmware pending update forgotten by rider: \(pending.target) " +
+              "\(pending.version) (\(pending.build)) device=\(pending.deviceID ?? "none") " +
+              "stage=\(pending.transactionStage?.rawValue ?? "none")")
+        // Receipt-bearing results stay retained per device for acknowledgement.
+        clearPendingUpdate()
+        errorMessage = nil
+        statusMessage = String(localized: "unfinished firmware update forgotten")
     }
 
     private func isDeviceRunning(_ manifest: FirmwareReleaseManifest,
@@ -1201,7 +1295,10 @@ final class FirmwareUpdateManager: ObservableObject {
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             statusMessage = errorMessage ?? String(localized: "firmware update failed")
-            if let pending = loadPendingUpdate() {
+            if (error as? FirmwareUpdateError)?.isPendingRecordBlock == true {
+                // Refused before this attempt began: show why and leave the
+                // earlier record exactly as it was.
+            } else if let pending = loadPendingUpdate() {
                 if pending.isLocalPreparation {
                     clearPendingUpdate()
                     if error is CancellationError {

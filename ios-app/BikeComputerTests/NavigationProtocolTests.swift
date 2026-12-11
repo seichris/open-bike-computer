@@ -864,6 +864,7 @@ struct NavigationProtocolTests {
         }
         if CommandLine.arguments.contains("--firmware-install-intent-only") {
             testFirmwareLocalPreparationRecovery()
+            await testFirmwareStalePendingRecordRecovery()
             await testFirmwareInstallRetainsOriginalDevice()
             await testFirmwareMaintenancePreparationFlow()
             print("Firmware install intent regressions passed")
@@ -1259,6 +1260,7 @@ struct NavigationProtocolTests {
         testFirmwareOperationReceiptReconciliation()
         await testFirmwarePendingIdentityReconciliation()
         testFirmwareLocalPreparationRecovery()
+        await testFirmwareStalePendingRecordRecovery()
         await testFirmwareInstallRetainsOriginalDevice()
         await testOfflineMapRecoveryRoutes()
         print("NavigationProtocolTests passed")
