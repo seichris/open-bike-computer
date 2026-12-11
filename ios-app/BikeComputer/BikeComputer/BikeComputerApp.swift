@@ -182,6 +182,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
             callbackScheme: callbackScheme
         )
         self.stravaIntegrationCoordinator = stravaIntegrationCoordinator
+        #if DEBUG
+        StravaUploadProbe.startIfRequested(client: stravaClient)
+        #endif
         let workoutStore = workoutSessionCoordinator.store
         let stravaHealthStore = HKHealthStore()
         stravaRideUpload = StravaRideUploadCoordinator(
