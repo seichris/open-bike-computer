@@ -37,7 +37,6 @@ extension RideBLEScreenTypeV1: Identifiable {
         case .speed: return String(localized: "Speed")
         case .powerCadence: return String(localized: "Power & Cadence")
         case .clock: return String(localized: "Clock")
-        case .music: return String(localized: "Music")
         case .nearby: return String(localized: "Nearby")
         }
     }
