@@ -73,6 +73,9 @@ final class StravaUploadProbe {
         Case(id: "T6", name: "after-delete", part: 1,
              sends: "one status read, then ride A again; run after ride A's activity was deleted",
              pass: "ride A's upload status says the created activity was deleted"),
+        Case(id: "T6b", name: "after-delete-settled", part: 1,
+             sends: "one status read, then ride A again; only once ride A's upload status says deleted",
+             pass: "no right answer: the same file becomes a new activity, or is still refused as a duplicate"),
         Case(id: "T7", name: "status", part: 1, sends: "nothing; one status read per remembered upload",
              pass: "every upload status still answers (run after 1 h, 1 d, 3 d and 6 d)"),
         Case(id: "T8", name: "second-phone", part: 1,
@@ -233,6 +236,7 @@ final class StravaUploadProbe {
             case "map-after": try await mapAfter()
             case "same-time": try await sameTime()
             case "after-delete": try await afterDelete()
+            case "after-delete-settled": try await afterDeleteSettled()
             case "status": try await status()
             case "second-phone": try await secondPhone()
             case "second-phone-later": try await secondPhoneLater()
@@ -473,6 +477,36 @@ final class StravaUploadProbe {
             result(.info, "the same file became a new activity after the deletion; it needs deleting")
         } else if final.isFinal {
             result(.info, "the same file was not accepted after the deletion: \(outcome(final, state))")
+        } else {
+            result(.undecided, pending(final))
+        }
+    }
+
+    /// T6b. Ride A once more, once Strava's own upload status says that its
+    /// activity is deleted. For a T6 that ran while the activity still existed.
+    private func afterDeleteSettled() async throws {
+        var state = try sendingState(for: "after-delete-settled")
+        guard let first = state.uploads.first(where: { $0.label == "first" }) else {
+            throw ProbeError.missing("ride A was never sent")
+        }
+        let token = try await client.rideUploadToken()
+        let now = try await read(first.uploadID, token: token, kind: "A settled")
+        say("upload status of ride A: \(outcome(now, state)) says_deleted=\(now.saysDeleted ? "yes" : "no")")
+        guard now.http == 200, now.saysDeleted else {
+            // Nothing is sent, so the case can run again.
+            result(.blocked, "ride A's upload status does not say deleted (http \(now.http)): delete ride A on "
+                + "strava.com, or run the case again later")
+            return
+        }
+        guard let posted = await send(
+            "after-delete-settled", ride: "A", file: try file(for: rideA(state)), rideID: state.rideA,
+            token: token, state: &state
+        ) else { return }
+        let final = try await settle(posted, token: token, kind: "A settled", state: &state).answer
+        if final.activityID != nil {
+            result(.info, "accepted: the same file became a new activity after the deletion; it needs deleting")
+        } else if final.isFinal {
+            result(.info, "not accepted after the deletion: \(outcome(final, state))")
         } else {
             result(.undecided, pending(final))
         }
