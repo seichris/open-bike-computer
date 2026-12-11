@@ -1,9 +1,13 @@
 # Two BLE links, one control session (follow-up plan)
 
-Status: proposed, not started. Follow-up to the Music production work in
+Status: accepted, not started. Follow-up to the Music production work in
 PR 1079, which keeps the firmware's single BLE connection and works around it.
 Implement this in its own change. Do not add it to PR 1079 or to its
 stale-deadline fix.
+
+Decision (maintainer, 2026-12-11): Music stays out of production (PR 1079 on
+hold) until this lands, together with "Auto-sleep follows the app" and
+"Removing Music removes the bond" below. Music then ships on top of it.
 
 ## Why
 
@@ -86,6 +90,31 @@ stays free for the app or the Watch.
    applies to that link only. The maintenance boot stays single-link unless
    there is a reason to change it.
 
+8. **Auto-sleep follows the app, not the radio link.** "Disconnected Sleep
+   After" (`processDisconnectedShutdown()` in `main.cpp`) counts down only
+   while `bleNavServer.isConnected()` is false, so any physical link keeps the
+   Bicino awake. With a Music bond, iOS keeps or retakes the link even when
+   Bicino Dev isn't running. A Bicino parked near the phone could then never
+   sleep (not yet measured). Count the timeout from the last signed-in
+   control session or ride-lease activity instead. A bonded media link alone
+   must not hold the Bicino awake. This also changes the behaviour without
+   Music: today a backgrounded app that holds the link keeps the Bicino
+   awake too. Decide what an idle signed-in app should count as (for example
+   no ride and no transfer), and keep the GNSS motion hold.
+9. **Removing Music removes the bond.** Today, removing the Music screen only
+   stops the media client (`apple_media::setWanted(false)`). The bond stays
+   on both sides, so the link behaviour stays with none of the benefit.
+   Erasing the Bicino's bond alone leaves the iPhone failing every connection
+   with `peerRemovedPairingInformation`, and the app cannot remove an iOS
+   bond. So the order is:
+   1. When the rider removes Music, the app shows how to forget the Bicino in
+      Bluetooth settings.
+   2. The app waits until the link comes back unencrypted.
+   3. The app sends a protected command, and the Bicino deletes the owner's
+      bond.
+   Deregistration erases the bond the same way. A rider who never sets up
+   Music stays as before Music: bonding is off, and pairing stores nothing.
+
 ## iOS and Watch work
 
 - Bicino Dev: prefer the control slot when the Bicino advertises, even with a
@@ -121,6 +150,10 @@ Per board (1.75 and 2.06 are separate qualification targets; e-paper and the
   - iPhone sign-in and Music after handback.
   - Switching to another saved Bicino.
   - Deregister with the media link up.
+  - Auto-sleep with the phone nearby: app force-quit, app in the background,
+    Music screen on and removed. Compare with firmware before Music.
+  - Removing the Music screen: guided Forget, bond erased on both sides, then
+    the same behaviour as a Bicino that never had Music.
 
 ## Out of scope
 
