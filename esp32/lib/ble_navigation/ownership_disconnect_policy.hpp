@@ -72,4 +72,23 @@ inline bool isSignedInTakeoverHandshake(bool handshake,
           frame.compare(0, 6, "PROOF|") == 0);
 }
 
+// After LINK_END ends a bonded iPhone's link, iOS itself reconnects to the
+// device within a second, holds the single connection without writing
+// anything, and tries again after each drop (about four times, 12 s apart, on
+// iOS 26). Meanwhile a Watch or another phone cannot connect. For a minute
+// after LINK_END, a connection from that same iPhone that has written nothing
+// to the auth characteristic after 3 s is dropped. The app's own reconnect
+// writes INFO about 1.2 s after connecting, and any other central is
+// unaffected.
+constexpr uint32_t kReleasedPeerWindowMs = 60000;
+constexpr uint32_t kReleasedPeerSilenceMs = 3000;
+
+constexpr bool releasedPeerSilenceDue(uint32_t nowMs, uint32_t releasedAtMs,
+                                      bool samePeer, bool authWritten,
+                                      uint32_t connectedAtMs) {
+  return releasedAtMs != 0 && samePeer && !authWritten &&
+         !due(nowMs, releasedAtMs, kReleasedPeerWindowMs) &&
+         due(nowMs, connectedAtMs, kReleasedPeerSilenceMs);
+}
+
 } // namespace ownership_disconnect_policy

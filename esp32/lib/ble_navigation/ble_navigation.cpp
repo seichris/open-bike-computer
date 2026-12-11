@@ -707,6 +707,20 @@ static bool transferProfileApplied = false;
 // when a link is accepted, and under the ownership lock when CONFIRM registers
 // ownership on it, in the same critical section that clears the pairing.
 static std::atomic<uint32_t> unauthenticatedWindowStartMs{0};
+// ownership_disconnect_policy::releasedPeerSilenceDue. Peers are identity
+// addresses packed as type << 48 | address.
+static std::atomic<uint64_t> activePeerKey{0};
+static std::atomic<uint64_t> linkReleasedPeerKey{0};
+static std::atomic<uint32_t> linkReleasedAtMs{0};
+static std::atomic<bool> authWrittenOnConnection{false};
+
+static uint64_t peerKey(const ble_addr_t &address) {
+  uint64_t key = static_cast<uint64_t>(address.type) << 48;
+  for (size_t i = 0; i < 6; ++i) {
+    key |= static_cast<uint64_t>(address.val[i]) << (8 * i);
+  }
+  return key;
+}
 #if BLE_RADIO_CHARACTERIZATION
 static std::atomic<bool> radioNavigationActive{false};
 static std::atomic<bool> radioUserWakePending{false};
@@ -2655,6 +2669,7 @@ static void notifyAuthResponse(const char *response) {
 // `ownerSession` is false for a scoped Apple Watch ride session, which never
 // reaches the iPhone's media service.
 static void completeBleSessionAuthentication(bool ownerSession) {
+  linkReleasedAtMs.store(0, std::memory_order_release);
   // Every authentication mechanism opens the same transactional workout
   // replacement boundary. This prevents staged frames from crossing BLE
   // connections and lets a complete current pair replace a retained terminal
@@ -3325,6 +3340,17 @@ static void handleAuthPayload(const std::string &frame) {
                             ? deviceOwnership.handleSignedInTakeover(value,
                                                                      millis())
                             : deviceOwnership.handle(value, millis());
+      if (!signedInTakeover && value == "LINK_END" &&
+          ownershipResult.matched && ownershipResult.response.empty() &&
+          !deviceOwnership.isSessionAuthenticated()) {
+        const uint32_t releasedAtMs = millis();
+        linkReleasedPeerKey.store(
+            activePeerKey.load(std::memory_order_acquire),
+            std::memory_order_release);
+        linkReleasedAtMs.store(releasedAtMs == 0 ? 1 : releasedAtMs,
+                               std::memory_order_release);
+        Serial.println("BLE: App ended its link (LINK_END)");
+      }
       // The plaintext answer, before any protection below: the controller
       // still holds its ride lease, so its last ride totals stay live.
       if (ownershipResult.matched && ownershipResult.response == "LEASE_OK") {
@@ -7378,6 +7404,7 @@ public:
       return;
     }
     radioConnectionHandle.store(desc->conn_handle, std::memory_order_release);
+    activePeerKey.store(peerKey(desc->peer_id_addr), std::memory_order_release);
     activePeerMtu.store(23, std::memory_order_release);
     rideNotificationSubscriptions.store(0, std::memory_order_release);
 #if BLE_RADIO_CHARACTERIZATION
@@ -7402,6 +7429,7 @@ public:
   void acceptConnection() {
     // Before `connected`: the deadline must never pair this link with the
     // previous link's start.
+    authWrittenOnConnection.store(false, std::memory_order_release);
     unauthenticatedWindowStartMs.store(millis(), std::memory_order_release);
     clearAuthenticatedBleGpsRideObservation();
     social_riders::reset();
@@ -8513,6 +8541,7 @@ public:
     if (shutdownWritesClosed.load()) return;
     std::string value = pChar->getValue();
     if (!value.empty()) {
+      authWrittenOnConnection.store(true, std::memory_order_release);
       power_metrics::noteBlePacket(power_metrics::BlePacketClass::Auth);
       handleAuthPayload(value);
       ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
@@ -9016,6 +9045,35 @@ void BLENavigationServer::process() {
   syncTransferConnectionProfile();
   const uint32_t windowStartMs =
       unauthenticatedWindowStartMs.load(std::memory_order_acquire);
+  {
+    const uint32_t releasedAtMs =
+        linkReleasedAtMs.load(std::memory_order_acquire);
+    const uint32_t nowMs = millis();
+    if (releasedAtMs != 0 &&
+        ownership_disconnect_policy::due(
+            nowMs, releasedAtMs,
+            ownership_disconnect_policy::kReleasedPeerWindowMs)) {
+      linkReleasedAtMs.store(0, std::memory_order_release);
+    } else if (connected && !bleSessionAuthenticated &&
+               !unauthTimeoutDisconnectRequested &&
+               ownership_disconnect_policy::unauthenticatedDeadlineApplies(
+                   ownershipDisconnectPending) &&
+               ownership_disconnect_policy::releasedPeerSilenceDue(
+                   nowMs, releasedAtMs,
+                   activePeerKey.load(std::memory_order_acquire) ==
+                       linkReleasedPeerKey.load(std::memory_order_acquire),
+                   authWrittenOnConnection.load(std::memory_order_acquire),
+                   windowStartMs)) {
+      Serial.println(
+          "BLE: Dropping a silent reconnect from the iPhone that ended its link");
+      unauthTimeoutDisconnectRequested = true;
+      noteLocalDisconnectCause(
+          ble_disconnect_diagnostics::LocalCause::UnauthenticatedDeadline);
+      if (pServer != nullptr && activeConnHandle != BLE_HS_CONN_HANDLE_NONE) {
+        pServer->disconnect(activeConnHandle);
+      }
+    }
+  }
   if (deadlineStateRead && connected && !bleSessionAuthenticated &&
       !unauthTimeoutDisconnectRequested &&
       ownership_disconnect_policy::unauthenticatedDeadlineApplies(
