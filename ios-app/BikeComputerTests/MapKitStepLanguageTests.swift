@@ -9,6 +9,7 @@ enum MapKitStepLanguageTests {
         testEnglishStepsStayExactlyAsMapKitWroteThem()
         testAppLanguagesClassifyLikeEnglish()
         testJapaneseAndKoreanWording()
+        testRoundaboutExitsAndDirections()
         testStreetNames()
         testTurnAngleFallbackForUnknownWording()
         testLastStepArrivesAndLoneStepIsKept()
@@ -152,7 +153,7 @@ enum MapKitStepLanguageTests {
             "Turn left",
             "Continue onto Falmouth Place",
             "Turn right",
-            "Enter the roundabout",
+            "At the roundabout, continue straight",
             "Take a slight right turn onto Pear Tree Lane",
             "Take a sharp left turn onto Ebertstraße",
             "Arrive at the destination"
@@ -201,6 +202,73 @@ enum MapKitStepLanguageTests {
                     "a street name keeps its full stop")
     }
 
+    /// Swindon's Magic Roundabout and a Milton Keynes roundabout, from MapKit.
+    private static let roundabouts: [String: [String]] = [
+        "es": [
+            "En la rotonda, toma la segunda salida por Saxon Street",
+            "En la rotonda, gira a la izquierda por The Magic Roundabout en dirección a Marlborough, Burford",
+            "En la rotonda, gira a la derecha por The Magic Roundabout"
+        ],
+        "fr": [
+            "Au rond-point, prenez la deuxième sortie sur Saxon Street",
+            "Au rond-point, tournez à gauche sur The Magic Roundabout vers Marlborough, Burford",
+            "Au rond-point, tournez à droite sur The Magic Roundabout"
+        ],
+        "de": [
+            "Den Kreisverkehr an der zweiten Ausfahrt auf Saxon Street verlassen",
+            "Am Kreisverkehr links abbiegen auf The Magic Roundabout Richtung Marlborough, Burford",
+            "Am Kreisverkehr rechts abbiegen auf The Magic Roundabout"
+        ],
+        "it": [
+            "Alla rotonda, prendi la seconda uscita su Saxon Street",
+            "Alla rotonda, gira a sinistra su The Magic Roundabout verso Marlborough, Burford",
+            "Alla rotonda, gira a destra su The Magic Roundabout"
+        ],
+        "zh-Hans": [
+            "驶出环岛第2个出口，进入Saxon Street",
+            "在环岛处，左转，朝Marlborough、Burford方向进入The Magic Roundabout",
+            "在环岛处，右转进入The Magic Roundabout"
+        ],
+        "zh-Hant": [
+            "從第2個出口離開圓環，進入Saxon Street",
+            "在圓環，左轉進入The Magic Roundabout，朝Marlborough、Burford前進",
+            "在圓環，右轉進入The Magic Roundabout"
+        ],
+        "ja": [
+            "環状交差点で2番目の出口を出てSaxon Streetへ",
+            "環状交差点で左方向 The Magic Roundabout（Marlborough、Burford方面）へ",
+            "環状交差点でthe Magic Roundaboutを右方向"
+        ],
+        "ko": [
+            "회전교차로에서 두 번째 출구로 나가서 Saxon Street(으)로 진입",
+            "회전교차로에서 marlborough, Burford 방면 The Magic Roundabout(으)로 좌회전",
+            "회전교차로에서 the Magic Roundabout(으)로 우회전"
+        ]
+    ]
+
+    static func testRoundaboutExitsAndDirections() {
+        for (language, wording) in roundabouts.sorted(by: { $0.key < $1.key }) {
+            let output = normalize(["Start"] + wording + ["Has llegado al destino"])
+            assertEqual(Array(output[1...3].map(\.maneuver)), [.roundabout, .roundabout, .roundabout],
+                        "\(language) roundabout steps stay roundabouts")
+            assertEqual(output[1].instruction, "At the roundabout, take the second exit onto Saxon Street",
+                        "\(language) keeps the roundabout exit")
+            assertEqual(output[2].instruction, "At the roundabout, turn left onto The Magic Roundabout",
+                        "\(language) keeps the turn inside the roundabout and drops the heading")
+            // Japanese and Korean MapKit lowercase this street, so it is not used as a name.
+            let rightTurn = ["ja", "ko"].contains(language)
+                ? "At the roundabout, turn right"
+                : "At the roundabout, turn right onto The Magic Roundabout"
+            assertEqual(output[3].instruction, rightTurn, "\(language) keeps a right turn in the roundabout")
+        }
+        assertEqual(MapKitStepLanguageV1.roundaboutExit(in: "toma la tercera salida"), 3, "Spanish ordinal")
+        assertEqual(MapKitStepLanguageV1.roundaboutExit(in: "从第4个出口驶出"), 4, "Chinese ordinal")
+        assertEqual(MapKitStepLanguageV1.englishInstruction(for: .roundabout, street: "Drove Road",
+                                                            isFirstStep: false),
+                    "At the roundabout, exit onto Drove Road",
+                    "a roundabout with no exit or direction never says continue")
+    }
+
     static func testStreetNames() {
         assertEqual(MapKitStepLanguageV1.streetName(
             in: "Cruza por el paso de peatones y gira a la izquierda por Museumbrug"
@@ -216,6 +284,12 @@ enum MapKitStepLanguageTests {
         let righted = normalize(["Inicia en A", "Gira a la izquierda por Right Lane", "Has llegado al destino"])
         assertEqual(righted[1].maneuver, .left, "an English word in the street name does not decide the turn")
         assertEqual(righted[1].instruction, "Turn left onto Right Lane", "the street keeps its English name")
+        let crossing = normalize([
+            "Inicia en A",
+            "Cruza por el paso de peatones y realiza un cambio de sentido",
+            "Has llegado al destino"
+        ])
+        assertEqual(crossing[1].maneuver, .uTurn, "a rejected street place keeps the maneuver it carries")
         assertEqual(MapKitStepLanguageV1.maneuver(fromWording: "Rechts abbiegen auf Linkstraße"), .right,
                     "German links must be a whole word")
     }

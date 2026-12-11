@@ -21,11 +21,15 @@ nonisolated enum MapKitStepLanguageV1 {
         let lastIndex = steps.count - 1
         return steps.enumerated().map { index, step in
             let street = streetName(in: step.instruction)
-            var wording = step.instruction
-            if let street, let range = wording.range(of: street, options: .backwards) {
-                wording.removeSubrange(range)
+            // The language check ignores everything in the street's place,
+            // even text not usable as a name, so an English word there ("the
+            // Magic Roundabout") cannot make a step look English. The
+            // maneuver ignores only a real name: a rejected place such as "el
+            // paso de peatones y realiza un cambio de sentido" carries the turn.
+            if isEnglish(removing(streetCandidate(in: step.instruction), from: step.instruction)) {
+                return step
             }
-            if isEnglish(wording) { return step }
+            let wording = removing(street, from: step.instruction)
             let maneuver: ManeuverV1
             if index == lastIndex {
                 // MapKit always ends a route with the arrival.
@@ -44,12 +48,21 @@ nonisolated enum MapKitStepLanguageV1 {
                 instruction: englishInstruction(
                     for: maneuver,
                     street: street,
-                    isFirstStep: index == 0
+                    isFirstStep: index == 0,
+                    roundaboutExit: maneuver == .roundabout ? roundaboutExit(in: wording) : nil,
+                    roundaboutDirection: maneuver == .roundabout ? turnDirection(fromWording: wording) : nil
                 ),
                 maneuver: maneuver,
                 distanceMeters: step.distanceMeters
             )
         }
+    }
+
+    private static func removing(_ part: String?, from text: String) -> String {
+        guard let part, let range = text.range(of: part, options: .backwards) else { return text }
+        var result = text
+        result.removeSubrange(range)
+        return result
     }
 
     // MARK: English detection
@@ -139,6 +152,46 @@ nonisolated enum MapKitStepLanguageV1 {
         return nil
     }
 
+    /// The direction inside a roundabout step ("En la rotonda, gira a la
+    /// izquierda", "Am Kreisverkehr weiter geradeaus").
+    static func turnDirection(fromWording text: String) -> ManeuverV1? {
+        let lowercased = text.lowercased()
+        let directions: Set<ManeuverV1> = [
+            .slightLeft, .sharpLeft, .left, .slightRight, .sharpRight, .right, .straight
+        ]
+        for (maneuver, phrases) in wordingRules where directions.contains(maneuver) &&
+            phrases.contains(where: { contains(lowercased, phrase: $0) }) {
+            return maneuver
+        }
+        return nil
+    }
+
+    private static let ordinalWords: [Int: [String]] = [
+        1: ["primera", "première", "ersten", "prima", "첫 번째"],
+        2: ["segunda", "deuxième", "zweiten", "seconda", "두 번째"],
+        3: ["tercera", "troisième", "dritten", "terza", "세 번째"],
+        4: ["cuarta", "quatrième", "vierten", "quarta", "네 번째"],
+        5: ["quinta", "cinquième", "fünften", "다섯 번째"],
+        6: ["sexta", "sixième", "sechsten", "sesta", "여섯 번째"],
+        7: ["séptima", "septième", "siebten", "settima", "일곱 번째"],
+        8: ["octava", "huitième", "achten", "ottava", "여덟 번째"]
+    ]
+
+    /// The exit a roundabout step names: "la segunda salida", "der zweiten
+    /// Ausfahrt", "第2个出口", "2番目の出口", "두 번째 출구".
+    static func roundaboutExit(in text: String) -> Int? {
+        let lowercased = text.lowercased()
+        for number in 1...9 where ["第\(number)个", "第\(number)個", "\(number)番目"]
+            .contains(where: lowercased.contains) {
+            return number
+        }
+        for (number, words) in ordinalWords.sorted(by: { $0.key < $1.key })
+        where words.contains(where: { contains(lowercased, phrase: $0) }) {
+            return number
+        }
+        return nil
+    }
+
     /// Latin phrases must stand as whole words ("links" is not "Linkstraße");
     /// Chinese has no word spaces, so its phrases match anywhere.
     private static func contains(_ text: String, phrase: String) -> Bool {
@@ -222,6 +275,17 @@ nonisolated enum MapKitStepLanguageV1 {
     /// and the first step's "Inicia en X" forms.
     /// Generic ways ("la carretera", "道路") are not names and return nil.
     static func streetName(in instruction: String) -> String? {
+        guard let name = streetCandidate(in: instruction),
+              let first = name.first,
+              !first.isLowercase,
+              !genericWays.contains(name) else {
+            return nil
+        }
+        return name
+    }
+
+    /// Where a step names its street, before deciding whether it is a name.
+    static func streetCandidate(in instruction: String) -> String? {
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         var candidate: Substring?
         if let range = text.range(of: "进入", options: .backwards) ??
@@ -230,7 +294,10 @@ nonisolated enum MapKitStepLanguageV1 {
         } else if let name = between(text, ["从", "從"], ["出发", "出發"]) ??
             between(text, ["继续往", "繼續往", "往"], ["前进", "前進"]) {
             candidate = name
-        } else if let name = before(text, ["(으)로 ", "에서 출발", "を出発", "を左", "を右", "を斜め", "に進む"]) {
+        } else if let name = before(
+            text,
+            ["(으)로 ", "에서 출발", "を出発", "を左", "を右", "を斜め", "に進む", "へ"]
+        ) {
             candidate = name
         } else if let range = [" por ", " sur ", " auf ", " su "]
             .compactMap({ text.range(of: $0, options: [.backwards, .caseInsensitive]) })
@@ -240,28 +307,40 @@ nonisolated enum MapKitStepLanguageV1 {
             .first(where: { text.range(of: $0, options: [.anchored, .caseInsensitive]) != nil }) {
             candidate = text.dropFirst(prefix.count)
         }
-        guard let candidate else { return nil }
+        guard var candidate else { return nil }
+        candidate = withoutHeading(candidate)
+        for verb in [" verlassen", " abbiegen", " einbiegen", " fahren"] where candidate.hasSuffix(verb) {
+            candidate = candidate.dropLast(verb.count)
+        }
         let name = candidate.trimmingCharacters(
             in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:，。、"))
         )
-        guard let first = name.first,
-              !first.isLowercase,
-              !genericWays.contains(name) else {
-            return nil
+        return name.isEmpty ? nil : name
+    }
+
+    /// Drops a "toward …" tail: "… en dirección a Marlborough", "… Richtung
+    /// Marlborough", "…，朝Marlborough前進", "…（Marlborough方面）".
+    private static func withoutHeading(_ text: Substring) -> Substring {
+        let headings = [" en dirección a ", " vers ", " Richtung ", " verso ", " toward ", "，", "（", " ("]
+        guard let cut = headings.compactMap({ text.range(of: $0) }).min(by: { $0.lowerBound < $1.lowerBound }) else {
+            return text
         }
-        return name
+        return text[..<cut.lowerBound]
     }
 
     /// Japanese and Korean put the street before the verb. The name starts
     /// after the previous clause ("…そして", "…して", "그리고 …").
-    private static let clauseEnds = ["そして", "このまま", "して", "で", "を", "。", "、", "그리고 ", "에서 "]
+    private static let clauseEnds = [
+        "そして", "このまま", "して", "出て", "方向", "で", "を", "。", "、", "그리고 ", "에서 ",
+        "나가서 ", "방면 "
+    ]
 
     private static func before(_ text: String, _ markers: [String]) -> Substring? {
         for marker in markers {
             guard let range = text.range(of: marker), range.lowerBound > text.startIndex else {
                 continue
             }
-            var name = text[..<range.lowerBound]
+            var name = withoutHeading(text[..<range.lowerBound])
             if let clause = clauseEnds
                 .compactMap({ name.range(of: $0, options: .backwards) })
                 .max(by: { $0.upperBound < $1.upperBound }) {
@@ -294,7 +373,9 @@ nonisolated enum MapKitStepLanguageV1 {
     static func englishInstruction(
         for maneuver: ManeuverV1,
         street: String?,
-        isFirstStep: Bool
+        isFirstStep: Bool,
+        roundaboutExit: Int? = nil,
+        roundaboutDirection: ManeuverV1? = nil
     ) -> String {
         let onto = street.map { " onto \($0)" } ?? ""
         switch maneuver {
@@ -303,7 +384,15 @@ nonisolated enum MapKitStepLanguageV1 {
         case .uTurn:
             return "Make a U-turn"
         case .roundabout:
-            return street.map { "At the roundabout, continue onto \($0)" } ?? "Enter the roundabout"
+            if let roundaboutExit {
+                return "At the roundabout, take the \(ordinal(roundaboutExit)) exit\(onto)"
+            }
+            switch roundaboutDirection {
+            case .straight?: return "At the roundabout, continue straight\(onto)"
+            case .left?, .slightLeft?, .sharpLeft?: return "At the roundabout, turn left\(onto)"
+            case .right?, .slightRight?, .sharpRight?: return "At the roundabout, turn right\(onto)"
+            default: return street.map { "At the roundabout, exit onto \($0)" } ?? "Enter the roundabout"
+            }
         case .straight, .unknown:
             if isFirstStep { return street.map { "Start on \($0)" } ?? "Start" }
             return "Continue\(onto)"
@@ -320,5 +409,10 @@ nonisolated enum MapKitStepLanguageV1 {
         case .sharpRight:
             return "Take a sharp right turn\(onto)"
         }
+    }
+
+    private static func ordinal(_ number: Int) -> String {
+        let words = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"]
+        return (1...words.count).contains(number) ? words[number - 1] : "\(number)th"
     }
 }
