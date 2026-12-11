@@ -1152,18 +1152,18 @@ nonisolated enum WorkoutCrossAppTakeoverCopyV1 {
     static func live(disposition: WorkoutFinishDisposition) -> String {
         switch disposition {
         case .save:
-            "Another workout app took over. Bicino is saving the partial ride."
+            String(localized: "Another workout app took over. Bicino is saving the partial ride.")
         case .discard:
-            "Another workout app took over. Bicino is discarding the partial ride as requested."
+            String(localized: "Another workout app took over. Bicino is discarding the partial ride as requested.")
         }
     }
 
     static func summary(disposition: WorkoutFinishDisposition) -> String {
         switch disposition {
         case .save:
-            "Another workout app took over. This is the partial Bicino ride saved before the handoff."
+            String(localized: "Another workout app took over. This is the partial Bicino ride saved before the handoff.")
         case .discard:
-            "Another workout app took over. The partial Bicino ride was discarded as requested."
+            String(localized: "Another workout app took over. The partial Bicino ride was discarded as requested.")
         }
     }
 }

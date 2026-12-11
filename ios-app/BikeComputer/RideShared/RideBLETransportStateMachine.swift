@@ -76,7 +76,7 @@ enum RideBLERecoveryPhaseV1: String, Equatable, Sendable {
 
 struct RideBLERecoveryPolicyV1 {
     static let cancellationTimeoutSeconds: TimeInterval = 5
-    static let blockedMessage = "Bicino recovery is blocked. Turn Bluetooth off and on in Settings to reconnect."
+    static let blockedMessage = String(localized: "Bicino recovery is blocked. Turn Bluetooth off and on in Settings to reconnect.")
 }
 
 enum RideBLEWriterStateV1: Equatable, Sendable {

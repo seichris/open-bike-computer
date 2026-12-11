@@ -4,7 +4,7 @@ import Foundation
 
 /// A sharing choice this iPhone could not save, reported instead of a Keychain status.
 struct FriendSharingSaveFailure: LocalizedError {
-    var errorDescription: String? { "Your sharing change could not be saved on this iPhone. Try again." }
+    var errorDescription: String? { String(localized: "Your sharing change could not be saved on this iPhone. Try again.") }
 }
 
 /// Route-independent, one-way friend sharing. This installation remembers explicit
@@ -37,7 +37,7 @@ final class FriendLiveService: ObservableObject {
         /// Keychain items can survive deleting the app; the marker in its container cannot.
         let installation: String
     }
-    private static let unsavedChange = "Your sharing change could not be saved on this iPhone."
+    private static let unsavedChange = String(localized: "Your sharing change could not be saved on this iPhone.")
     private var remembered: [String: RememberedConsent] = [:]
     private var reservedSequence = 0
     private var persistenceKey: String? { owner.map { "friend-sharing.v1.\(SocialSecret.digest($0))" } }
@@ -123,7 +123,7 @@ final class FriendLiveService: ObservableObject {
         } catch {
             // Fail closed for good: a record reported as lost must not resume on a later launch.
             discardSaved(key)
-            self.error = "Your previous friend sharing could not be restored. Turn sharing on again."
+            self.error = String(localized: "Your previous friend sharing could not be restored. Turn sharing on again.")
         }
     }
 
@@ -331,7 +331,7 @@ final class FriendLiveService: ObservableObject {
             guard sequence < 9_007_199_254_740_928 else { return }
             reservedSequence = sequence + 64
             do { try persist() }
-            catch { reservedSequence = sequence; self.error = "Your friend location update could not be saved for sharing."; return }
+            catch { reservedSequence = sequence; self.error = String(localized: "Your friend location update could not be saved for sharing."); return }
         }
         sequence += 1 // A lost reply must never lead to sequence reuse.
         do {
@@ -361,7 +361,7 @@ final class FriendLiveService: ObservableObject {
             guard !Task.isCancelled, !Self.isCancellation(error) else { return }
             // A fresher fix from this phone was just accepted; nothing was lost.
             if case SocialFailure.server(let code) = error, code == "publish_rate" { return }
-            self.error = "Your last friend location update could not be shared."
+            self.error = String(localized: "Your last friend location update could not be shared.")
         }
     }
 

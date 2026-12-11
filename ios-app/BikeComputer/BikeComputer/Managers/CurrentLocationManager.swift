@@ -89,9 +89,9 @@ nonisolated enum LocationAuthorizationRemediationPolicy {
     ) -> String? {
         switch action(for: status) {
         case .requestInApp:
-            "Continue"
+            String(localized: "Continue")
         case .openSettings:
-            "Open iPhone Settings"
+            String(localized: "Open iPhone Settings")
         case .none:
             nil
         }
@@ -132,13 +132,13 @@ nonisolated enum RideDetectionLocationStatus: Equatable {
 
     var label: String {
         switch self {
-        case .disabled: "Disabled"
-        case .waitingForCompatibleDevice: "Waiting for compatible device"
-        case .permissionNeeded: "Permission needed"
-        case .foregroundOnly: "Foreground only"
-        case .waitingForPreciseLocation: "Waiting for precise location"
-        case .sending: "Sending"
-        case .stale: "Location stale"
+        case .disabled: String(localized: "Disabled")
+        case .waitingForCompatibleDevice: String(localized: "Waiting for compatible device")
+        case .permissionNeeded: String(localized: "Permission needed")
+        case .foregroundOnly: String(localized: "Foreground only")
+        case .waitingForPreciseLocation: String(localized: "Waiting for precise location")
+        case .sending: String(localized: "Sending")
+        case .stale: String(localized: "Location stale")
         }
     }
 }
@@ -337,7 +337,7 @@ final class CoreLocationManagerClient: LocationManagerClient {
 
 class CurrentLocationManager: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var currentLocation: CLLocation?
-    @Published var currentAddress: String = "Current Location"
+    @Published var currentAddress: String = String(localized: "Current Location")
     @Published var authorizationStatus: CLAuthorizationStatus
     @Published var accuracyAuthorization: CLAccuracyAuthorization
 
@@ -791,7 +791,7 @@ class CurrentLocationManager: NSObject, ObservableObject, CLLocationManagerDeleg
         geocoder.reverseGeocodeLocation(location) { [weak self] placemarks, error in
             if let error = error {
                 print("Reverse geocoding error: \(error.localizedDescription)")
-                self?.currentAddress = "Current Location"
+                self?.currentAddress = String(localized: "Current Location")
                 return
             }
             
@@ -814,7 +814,7 @@ class CurrentLocationManager: NSObject, ObservableObject, CLLocationManagerDeleg
                     addressComponents.append(city)
                 }
                 
-                self?.currentAddress = addressComponents.isEmpty ? "Current Location" : addressComponents.joined(separator: ", ")
+                self?.currentAddress = addressComponents.isEmpty ? String(localized: "Current Location") : addressComponents.joined(separator: ", ")
                 print("Current location address: \(self?.currentAddress ?? "Unknown")")
             }
         }

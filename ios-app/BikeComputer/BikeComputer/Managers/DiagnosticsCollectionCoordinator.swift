@@ -9,7 +9,7 @@ import Foundation
 final class DiagnosticsCollectionCoordinator: ObservableObject {
     static let shared = DiagnosticsCollectionCoordinator()
     @Published private(set) var isRunning = false
-    @Published private(set) var status = "No collection requested."
+    @Published private(set) var status = String(localized: "No collection requested.")
     @Published private(set) var manifest: DiagnosticsAcquisitionManifest?
     @Published private(set) var automaticPostRideCollection = UserDefaults.standard.bool(forKey: "diagnostics.post-ride-collection.v2")
     private weak var recorder: RideDiagnosticsRecorder?
@@ -62,12 +62,12 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                 if manifest?.failureCode == "cache_full" {
                     status = DiagnosticsAcquisitionFailureReporting.status(for: DiagnosticsAcquisitionStore.Failure.storageFull)
                 } else if manifest != nil {
-                    status = "Interrupted collection retained; waiting for the original device."
+                    status = String(localized: "Interrupted collection retained; waiting for the original device.")
                 }
                 restoreFinished = true
                 resumeIfPossible()
             } catch {
-                status = "The collection journal cannot be read. Existing evidence was left unchanged."
+                status = String(localized: "The collection journal cannot be read. Existing evidence was left unchanged.")
                 restoreFailed = true
                 automaticRetryAllowed = false
                 restoreFinished = true
@@ -101,7 +101,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                 operationGeneration &+= 1
                 selectionTask?.cancel()
                 if isRunning {
-                    status = "Pausing collection for the ride; partial evidence will be retained."
+                    status = String(localized: "Pausing collection for the ride; partial evidence will be retained.")
                     task?.cancel()
                 }
             }
@@ -113,7 +113,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
             let key = digest + ":" + capture.uuidString
             guard rideContexts[key] == nil else { return }
             guard rideContexts.count < 8 else {
-                status = "Post-ride queue reached its eight-context limit. Other logs remain available for manual collection."
+                status = String(localized: "Post-ride queue reached its eight-context limit. Other logs remain available for manual collection.")
                 return
             }
             rideContexts[key] = RideContext(requestID: UUID(), captureID: capture, deviceDigest: digest)
@@ -146,7 +146,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                                                        deviceDigest: $0.deviceDigest)
                 }, store: store, appEvidence: appEvidence)
             } catch {
-                status = "Collection journal write failed; completeness is unknown."
+                status = String(localized: "Collection journal write failed; completeness is unknown.")
                 automaticRetryAllowed = false
                 return
             }
@@ -158,7 +158,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
             if let failure = journaled.failures.last {
                 status = DiagnosticsAcquisitionFailureReporting.status(for: failure.error)
             } else if !isRunning {
-                status = "Post-ride collection queued durably; waiting for the original device and a non-riding foreground session."
+                status = String(localized: "Post-ride collection queued durably; waiting for the original device and a non-riding foreground session.")
             }
             // Enqueuing new work is deliberate; failed attempts otherwise
             // remain stopped until a manual retry, not a Wi-Fi retry loop.
@@ -217,7 +217,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                 manifest = pending
                 start(newCutoff: false, automatic: true)
             } catch {
-                status = "The collection journal cannot be read. No automatic transfer started."
+                status = String(localized: "The collection journal cannot be read. No automatic transfer started.")
                 automaticRetryAllowed = false
             }
         }
@@ -226,7 +226,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
     func start(newCutoff: Bool = false, automatic: Bool = false) {
         guard !deleting else { return }
         guard restoreFinished, !restoreFailed else {
-            if !automatic { status = "Collection journal is not ready. Existing evidence was left unchanged." }
+            if !automatic { status = String(localized: "Collection journal is not ready. Existing evidence was left unchanged.") }
             return
         }
         guard !isRunning, let recorder, let bleManager else { return }
@@ -234,13 +234,13 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
         guard canCollect(), bleManager.isNavigationReady, bleManager.supportsRideDiagnostics,
               let deviceID = bleManager.connectedDeviceID else {
             if automatic { recordResumeDeferral("collection_conditions_not_ready") }
-            if !automatic { status = "Stop the ride and connect the original Bicino before collecting." }
+            if !automatic { status = String(localized: "Stop the ride and connect the original Bicino before collecting.") }
             return
         }
         let digest = recorder.deviceDigest(for: deviceID)
         if let manifest, !manifest.deliveryComplete, !newCutoff,
            manifest.deviceDigest != digest {
-            status = "Waiting for the device that owns this collection."
+            status = String(localized: "Waiting for the device that owns this collection.")
             return
         }
         operationGeneration &+= 1
@@ -275,7 +275,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                 try Task.checkCancellation()
                 guard canCollect(), bleManager.connectedDeviceID == deviceID,
                       bleManager.isNavigationReady else {
-                    throw RideDiagnosticsError.unavailable("Collection conditions changed while saving capture evidence.")
+                    throw RideDiagnosticsError.unavailable(String(localized: "Collection conditions changed while saving capture evidence."))
                 }
                 failurePhase = "device_download"
                 _ = try await DeviceDiagnosticsTransferManager().downloadDeviceLogs(
@@ -284,7 +284,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                     status: { [weak self] in self?.status = $0 })
                 manifest = try await store.load(id)
                 automaticRetryAllowed = true
-                status = "Device evidence verified for the saved cutoff. Export the support bundle for Codex."
+                status = String(localized: "Device evidence verified for the saved cutoff. Export the support bundle for Codex.")
             } catch {
                 let failure = error
                 if failurePhase != "device_download" {
@@ -299,14 +299,14 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                                 : DiagnosticsAcquisitionFailureReporting.code(for: failure))
                         manifest = try await store.load(id)
                     } catch {
-                        status = "Collection journal write failed; completeness is unknown."
+                        status = String(localized: "Collection journal write failed; completeness is unknown.")
                         automaticRetryAllowed = false
                         return
                     }
                 }
                 status = manifest?.deliveryComplete == true
                     && DiagnosticsAcquisitionFailureReporting.code(for: failure) != "cache_full"
-                    ? "Evidence was verified, but transfer cleanup needs attention. Reconnect before another operation."
+                    ? String(localized: "Evidence was verified, but transfer cleanup needs attention. Reconnect before another operation.")
                     : DiagnosticsAcquisitionFailureReporting.status(for: failure)
                 // A ride interruption is resumable when riding stops; an
                 // explicit cancellation or transport error requires user retry.
@@ -391,7 +391,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
         try recorder.deleteLocalLogs()
         manifest = nil
         rideContexts.removeAll()
-        status = "Retained iPhone diagnostics, acquisition cache and pending handoffs deleted."
+        status = String(localized: "Retained iPhone diagnostics, acquisition cache and pending handoffs deleted.")
     }
 
     func releaseIncompleteCollection() {
@@ -404,7 +404,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
                 try Task.checkCancellation()
                 try await store.interrupt(id, cancelled: true, code: "cancelled")
                 manifest = try await store.load(id)
-                status = "Collection released. Saved evidence remains exportable until cache reclamation. Start a new cutoff to collect again."
+                status = String(localized: "Collection released. Saved evidence remains exportable until cache reclamation. Start a new cutoff to collect again.")
             } catch { status = error.localizedDescription }
         }
     }
@@ -414,7 +414,7 @@ final class DiagnosticsCollectionCoordinator: ObservableObject {
         operationGeneration &+= 1
         selectionTask?.cancel()
         automaticRetryAllowed = false
-        status = "Cancelling collection and releasing its transport…"
+        status = String(localized: "Cancelling collection and releasing its transport…")
         task?.cancel()
     }
 }

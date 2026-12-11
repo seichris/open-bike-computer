@@ -115,15 +115,15 @@ enum RouteElevationText {
     static func summary(_ profile: RouteElevationProfileV1) -> String {
         let statistics = profile.statistics
         var parts = [
-            "Total ascent \(total(statistics.totalAscentM, complete: statistics.complete))",
-            "descent \(total(statistics.totalDescentM, complete: statistics.complete))",
-            "highest \(meters(statistics.maximumElevationM))",
-            "lowest \(meters(statistics.minimumElevationM))",
+            String(localized: "Total ascent \(total(statistics.totalAscentM, complete: statistics.complete))"),
+            String(localized: "descent \(total(statistics.totalDescentM, complete: statistics.complete))"),
+            String(localized: "highest \(meters(statistics.maximumElevationM))"),
+            String(localized: "lowest \(meters(statistics.minimumElevationM))"),
         ]
         if profile.quality.status == RouteElevationContractV1.qualityPartial {
-            parts.append("partial profile")
+            parts.append(String(localized: "partial profile"))
         }
-        if statistics.includesEstimated { parts.append("includes estimated sections") }
+        if statistics.includesEstimated { parts.append(String(localized: "includes estimated sections")) }
         return parts.joined(separator: ", ")
     }
 
@@ -131,13 +131,13 @@ enum RouteElevationText {
         var notes: [String] = []
         if profile.quality.status == RouteElevationContractV1.qualityPartial {
             let percent = Int((profile.quality.coverage * 100).rounded(.down))
-            notes.append("Partial profile: elevation data covers \(percent)% of this route.")
+            notes.append(String(localized: "Partial profile: elevation data covers \(percent)% of this route."))
         }
         if profile.statistics.includesEstimated {
-            notes.append("Dashed sections are estimated, such as bridges, tunnels or short gaps.")
+            notes.append(String(localized: "Dashed sections are estimated, such as bridges, tunnels or short gaps."))
         }
         if profile.hasAmbiguousStructures {
-            notes.append("Some bridge or tunnel levels could not be determined and are left unknown.")
+            notes.append(String(localized: "Some bridge or tunnel levels could not be determined and are left unknown."))
         }
         return notes
     }
@@ -145,7 +145,7 @@ enum RouteElevationText {
     static func source(_ profile: RouteElevationProfileV1) -> [String] {
         var lines: [String]
         switch profile.source.kind {
-        case "gpx": lines = ["Elevation from the GPX file"]
+        case "gpx": lines = [String(localized: "Elevation from the GPX file")]
         default: lines = profile.source.attribution
         }
         lines.append(contentsOf: profile.structureCorrection.attribution)
@@ -155,19 +155,19 @@ enum RouteElevationText {
     static func unavailable(_ reason: RouteElevationUnavailableReasonV1) -> (title: String, detail: String?) {
         switch reason {
         case .sourceNotPermitted:
-            ("Elevation isn't available for this route source.",
-             "Import the route as a GPX file to see its elevation.")
+            (String(localized: "Elevation isn't available for this route source."),
+             String(localized: "Import the route as a GPX file to see its elevation."))
         case .offline:
-            ("Elevation needs an internet connection.",
-             "A saved route keeps its elevation for offline rides once loaded.")
+            (String(localized: "Elevation needs an internet connection."),
+             String(localized: "A saved route keeps its elevation for offline rides once loaded."))
         case .serviceUnavailable:
-            ("Elevation is temporarily unavailable.", nil)
+            (String(localized: "Elevation is temporarily unavailable."), nil)
         case .rateLimited:
-            ("Elevation lookups are paused for now.", "Try again later.")
+            (String(localized: "Elevation lookups are paused for now."), String(localized: "Try again later."))
         case .noCoverage:
-            ("No elevation data covers this route.", nil)
+            (String(localized: "No elevation data covers this route."), nil)
         case .routeNotSupported:
-            ("This route is too long or complex for an elevation profile.", nil)
+            (String(localized: "This route is too long or complex for an elevation profile."), nil)
         }
     }
 
@@ -181,10 +181,10 @@ enum RouteElevationText {
     static func device(_ status: RouteElevationDeviceStatusV1) -> String? {
         switch status {
         case .notConnected, .connecting, .showingState: nil
-        case .unsupportedFirmware: "This Bicino firmware doesn't show route elevation."
-        case .sending: "Sending elevation to Bicino…"
-        case .delivered: "Elevation sent to Bicino."
-        case .failed: "Couldn't send elevation to Bicino."
+        case .unsupportedFirmware: String(localized: "This Bicino firmware doesn't show route elevation.")
+        case .sending: String(localized: "Sending elevation to Bicino…")
+        case .delivered: String(localized: "Elevation sent to Bicino.")
+        case .failed: String(localized: "Couldn't send elevation to Bicino.")
         }
     }
 }
@@ -196,11 +196,11 @@ struct RouteElevationStatisticsRow: View {
         let statistics = profile.statistics
         HStack(spacing: 12) {
             item("arrow.up.right", RouteElevationText.total(statistics.totalAscentM, complete: statistics.complete),
-                 "Ascent")
+                 String(localized: "Ascent"))
             item("arrow.down.right", RouteElevationText.total(statistics.totalDescentM, complete: statistics.complete),
-                 "Descent")
-            item("arrow.up.to.line", RouteElevationText.meters(statistics.maximumElevationM), "Highest")
-            item("arrow.down.to.line", RouteElevationText.meters(statistics.minimumElevationM), "Lowest")
+                 String(localized: "Descent"))
+            item("arrow.up.to.line", RouteElevationText.meters(statistics.maximumElevationM), String(localized: "Highest"))
+            item("arrow.down.to.line", RouteElevationText.meters(statistics.minimumElevationM), String(localized: "Lowest"))
         }
         .font(.caption)
     }
@@ -308,10 +308,10 @@ struct NavigationElevationSection: View {
             if let profile = presentation.state.profile {
                 HStack(spacing: 18) {
                     value(RouteElevationText.meters(presentation.position?.elevationMeters),
-                          label: "elevation", estimated: presentation.position?.elevationEstimated == true)
+                          label: String(localized: "elevation"), estimated: presentation.position?.elevationEstimated == true)
                     value(RouteElevationText.grade(presentation.position?.gradePercent),
-                          label: "grade", estimated: presentation.position?.gradeEstimated == true)
-                    value(remaining(profile), label: "to climb", estimated: false)
+                          label: String(localized: "grade"), estimated: presentation.position?.gradeEstimated == true)
+                    value(remaining(profile), label: String(localized: "to climb"), estimated: false)
                 }
                 if !presentation.onRoute {
                     Text("Off route: elevation resumes when you rejoin the route.")
@@ -345,6 +345,6 @@ struct NavigationElevationSection: View {
             Text(label).font(.caption).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label) \(text)\(estimated ? ", estimated" : "")")
+        .accessibilityLabel(estimated ? Text("\(label) \(text), estimated") : Text("\(label) \(text)"))
     }
 }

@@ -69,7 +69,7 @@ private struct SocialHubContent: View {
                             VStack(alignment: .leading) {
                                 if let profile = store.profile {
                                     Text(profile.displayName)
-                                    Text(profile.username.map { "@\($0)" } ?? "Complete your profile").font(.caption)
+                                    Text(profile.username.map { "@\($0)" } ?? String(localized: "Complete your profile")).font(.caption)
                                 } else {
                                     Text("Your Profile")
                                 }
@@ -168,7 +168,7 @@ private struct SocialHubContent: View {
                 if !store.invitations.isEmpty {
                     Section("Ride invitations") {
                         ForEach(store.invitations) { invite in
-                            NavigationLink(invite.title ?? "Group Ride") {
+                            NavigationLink(invite.title ?? String(localized: "Group Ride")) {
                                 SocialInvitationDetail(store: store, invite: invite)
                             }
                         }
@@ -273,7 +273,7 @@ struct SocialAvatar: View {
 private struct SocialRequestIdentity: View {
     @ObservedObject var store: SocialCoordinator
     let id: String
-    @State private var name = "Bicino rider"
+    @State private var name = String(localized: "Bicino rider")
     var body: some View {
         Text(name).task {
             if let data = try? await store.client.request("profiles/\(id)"),
@@ -422,7 +422,9 @@ private struct SocialLiveControls: View {
     var body: some View {
         if let ride = store.live.ride {
             Text(ride.title).font(.headline)
-            Text("\(ride.members.count) \(ride.members.count == 1 ? "rider" : "riders")")
+            Text(ride.members.count == 1
+                ? String(localized: "\(ride.members.count) rider")
+                : String(localized: "\(ride.members.count) riders"))
             if store.live.isSharing {
                 Button("Stop sharing", role: .destructive) { Task { await store.live.stopSharing() } }
             } else {
@@ -460,10 +462,10 @@ private struct SocialLiveControls: View {
             }
             Menu("Send status") {
                 ForEach(["waiting", "mechanical", "turned_around", "regroup", "meet_at_stop"], id: \.self) { status in
-                    Button(status.replacingOccurrences(of: "_", with: " ").capitalized) { run { try await store.live.send(status) } }
+                    Button(socialLiveStatusTitle(status)) { run { try await store.live.send(status) } }
                 }
             }
-            ForEach(store.live.messages) { message in Text(message.status.replacingOccurrences(of: "_", with: " ")).font(.caption) }
+            ForEach(store.live.messages) { message in Text(socialLiveStatusMessage(message.status)).font(.caption) }
             Button("Leave ride", role: .destructive) { run { try await store.live.leave() } }
             if let error = store.live.error { Text(error).font(.caption).foregroundStyle(.secondary) }
         }
@@ -505,7 +507,7 @@ private struct SocialInvitationDetail: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         List {
-            Text(invite.title ?? "Group Ride").font(.headline)
+            Text(invite.title ?? String(localized: "Group Ride")).font(.headline)
             if let start = invite.startsAt { Text(Date(timeIntervalSince1970: start).formatted(date: .abbreviated, time: .shortened)) }
             if let route = invite.route { SocialTrackPreview(content: route).frame(height: 250) }
             Text("Joining shares your live location, speed, distance and times with riders in this group.").font(.caption).foregroundStyle(.secondary)
@@ -523,5 +525,30 @@ private struct SocialInvitationDetail: View {
                 from: await store.client.request("ride-invites/\(invite.id)")) }
             catch { store.reportError(error) }
         }
+    }
+}
+
+/// A live ride status as the Send status menu shows it. The raw status is
+/// what is sent; one this app doesn't know is shown as it arrived.
+private func socialLiveStatusTitle(_ status: String) -> String {
+    switch status {
+    case "waiting": String(localized: "Waiting")
+    case "mechanical": String(localized: "Mechanical")
+    case "turned_around": String(localized: "Turned Around")
+    case "regroup": String(localized: "Regroup")
+    case "meet_at_stop": String(localized: "Meet At Stop")
+    default: status.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+}
+
+/// A received live ride status as the message list shows it.
+private func socialLiveStatusMessage(_ status: String) -> String {
+    switch status {
+    case "waiting": String(localized: "waiting")
+    case "mechanical": String(localized: "mechanical")
+    case "turned_around": String(localized: "turned around")
+    case "regroup": String(localized: "regroup")
+    case "meet_at_stop": String(localized: "meet at stop")
+    default: status.replacingOccurrences(of: "_", with: " ")
     }
 }

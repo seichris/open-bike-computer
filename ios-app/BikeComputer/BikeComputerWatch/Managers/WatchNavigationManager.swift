@@ -40,15 +40,15 @@ enum WatchOnlineRoutingStatusV1: Equatable {
     var userDescription: String {
         switch self {
         case .idle: ""
-        case .offlinePolicy: "Offline"
-        case .waitingForLocation: "Waiting for GPS"
-        case .calculating: "Calculating route"
-        case .routeFailed: "Route calculation failed"
-        case .online: "Online"
-        case .noConnection: "No Watch internet connection"
-        case .continuingCachedRoute: "Offline - continuing route"
-        case .rerouting: "Rerouting"
-        case .rerouteFailed: "Reroute failed - continuing route"
+        case .offlinePolicy: String(localized: "Offline")
+        case .waitingForLocation: String(localized: "Waiting for GPS")
+        case .calculating: String(localized: "Calculating route")
+        case .routeFailed: String(localized: "Route calculation failed")
+        case .online: String(localized: "Online")
+        case .noConnection: String(localized: "No Watch internet connection")
+        case .continuingCachedRoute: String(localized: "Offline - continuing route")
+        case .rerouting: String(localized: "Rerouting")
+        case .rerouteFailed: String(localized: "Reroute failed - continuing route")
         }
     }
 }
@@ -249,10 +249,10 @@ final class WatchNavigationManager: ObservableObject {
             if let activatedIdentity {
                 routeLibrary.deactivate(activatedIdentity)
             }
-            recoveryError = "Navigation recovery could not validate its route"
+            recoveryError = String(localized: "Navigation recovery could not validate its route")
             try? journalStore.clear()
             routeLibrary.applyPendingDeletionIfInactive()
-            state = .unavailable("Route not installed on this Watch")
+            state = .unavailable(String(localized: "Route not installed on this Watch"))
         }
     }
 
@@ -274,13 +274,13 @@ final class WatchNavigationManager: ObservableObject {
 
     func startOnline(destination: SyncedCoordinateFavoriteV1) {
         guard settingsStore.policy == .onlineAllowed else {
-            state = .unavailable("Online routing is disabled")
+            state = .unavailable(String(localized: "Online routing is disabled"))
             onlineStatus = .offlinePolicy
             return
         }
         guard let destination = try? destination.validated() else {
             if runtime.route == nil {
-                state = .unavailable("Navigation unavailable")
+                state = .unavailable(String(localized: "Navigation unavailable"))
             }
             return
         }
@@ -332,8 +332,8 @@ final class WatchNavigationManager: ObservableObject {
         do {
             try journalStore.clear()
         } catch {
-            recoveryError = "Navigation could not stop safely. Try again."
-            state = .unavailable("Navigation could not stop safely")
+            recoveryError = String(localized: "Navigation could not stop safely. Try again.")
+            state = .unavailable(String(localized: "Navigation could not stop safely"))
             return false
         }
         let identity = activeRecord.map {
@@ -395,8 +395,8 @@ final class WatchNavigationManager: ObservableObject {
         deviceLink.endNavigationDemandAfterClearing()
         if activeMatches { routeLibrary.deactivate(identity) }
         onlineStatus = .idle
-        recoveryError = "This Strava route expired. Reload it in Bicino on iPhone."
-        state = .unavailable("Route expired — reload on iPhone")
+        recoveryError = String(localized: "This Strava route expired. Reload it in Bicino on iPhone.")
+        state = .unavailable(String(localized: "Route expired — reload on iPhone"))
         advanceLifecycleGeneration()
     }
 
@@ -445,9 +445,9 @@ final class WatchNavigationManager: ObservableObject {
                 receive([location])
             }
         } catch WatchRouteLibraryError.nearExpiry {
-            state = .unavailable("Route expires soon — reload on iPhone")
+            state = .unavailable(String(localized: "Route expires soon — reload on iPhone"))
         } catch {
-            state = .unavailable("Route not installed on this Watch")
+            state = .unavailable(String(localized: "Route not installed on this Watch"))
         }
     }
 
@@ -523,7 +523,7 @@ final class WatchNavigationManager: ObservableObject {
         providers.cancel()
         detourRequestID = request.id
         let query = BicycleDetourQueryV1(request: request, routeSource: source,
-                                         localeIdentifier: Locale.current.identifier)
+                                         localeIdentifier: RouteInstructionLanguage.localeIdentifier)
         detourTask = Task { [weak self] in
             let outcome = await providers.detour(for: query)
             guard let self, !Task.isCancelled, self.detourRequestID == request.id else { return }
@@ -616,7 +616,7 @@ final class WatchNavigationManager: ObservableObject {
                 requestReroute(explicit: false)
             }
         } catch {
-            state = .unavailable("Navigation unavailable")
+            state = .unavailable(String(localized: "Navigation unavailable"))
         }
     }
 
@@ -649,7 +649,7 @@ final class WatchNavigationManager: ObservableObject {
             )
         } catch {
             pendingAcceptsFarStart = false
-            state = .unavailable("Route not installed on this Watch")
+            state = .unavailable(String(localized: "Route not installed on this Watch"))
         }
     }
 
@@ -690,11 +690,11 @@ final class WatchNavigationManager: ObservableObject {
         } catch WatchRouteLibraryError.nearExpiry {
             if didActivate { routeLibrary.deactivate(identity) }
             pendingAcceptsFarStart = false
-            state = .unavailable("Route expires soon — reload on iPhone")
+            state = .unavailable(String(localized: "Route expires soon — reload on iPhone"))
         } catch {
             if didActivate { routeLibrary.deactivate(identity) }
             pendingAcceptsFarStart = false
-            state = .unavailable("Navigation unavailable")
+            state = .unavailable(String(localized: "Navigation unavailable"))
         }
     }
 
@@ -723,7 +723,7 @@ final class WatchNavigationManager: ObservableObject {
                             label: "Current Location"
                         ),
                         destination: endpoint,
-                        localeIdentifier: Locale.current.identifier,
+                        localeIdentifier: RouteInstructionLanguage.localeIdentifier,
                         transportType: .cycling,
                         requestAlternatives: false
                     )
@@ -765,8 +765,8 @@ final class WatchNavigationManager: ObservableObject {
                     : .routeFailed
                 state = .unavailable(
                     networkMonitor.availability == .unavailable
-                        ? "No Watch internet connection"
-                        : "Navigation unavailable"
+                        ? String(localized: "No Watch internet connection")
+                        : String(localized: "Navigation unavailable")
                 )
                 locationService.setNavigationConsumer(
                     active: false,
@@ -811,7 +811,7 @@ final class WatchNavigationManager: ObservableObject {
                             label: "Current Location"
                         ),
                         destination: activeDestination,
-                        localeIdentifier: Locale.current.identifier,
+                        localeIdentifier: RouteInstructionLanguage.localeIdentifier,
                         transportType: .cycling,
                         requestAlternatives: false
                     )
@@ -945,7 +945,7 @@ final class WatchNavigationManager: ObservableObject {
         }
         guard runtime.route != nil else {
             if policy == .offlineOnly, pendingFavorite != nil {
-                state = .unavailable("Online routing is disabled")
+                state = .unavailable(String(localized: "Online routing is disabled"))
                 onlineStatus = .offlinePolicy
                 locationService.setNavigationConsumer(
                     active: false,
@@ -953,7 +953,7 @@ final class WatchNavigationManager: ObservableObject {
                 )
                 deviceLink.endNavigationDemandAfterClearing()
             } else if policy == .onlineAllowed, pendingFavorite != nil {
-                state = .unavailable("Navigation unavailable")
+                state = .unavailable(String(localized: "Navigation unavailable"))
                 onlineStatus = networkMonitor.availability == .unavailable
                     ? .noConnection
                     : .routeFailed
@@ -990,7 +990,7 @@ final class WatchNavigationManager: ObservableObject {
         guard settingsStore.policy == .onlineAllowed else { return }
         guard runtime.route != nil else {
             if pendingFavorite != nil, availability == .available {
-                state = .unavailable("Navigation unavailable")
+                state = .unavailable(String(localized: "Navigation unavailable"))
                 onlineStatus = .routeFailed
             }
             return
@@ -1072,7 +1072,7 @@ final class WatchNavigationManager: ObservableObject {
             lastJournalStepIndex = snapshot.currentStepIndex
             recoveryError = nil
         } catch {
-            recoveryError = "Navigation recovery state could not be saved"
+            recoveryError = String(localized: "Navigation recovery state could not be saved")
         }
     }
 

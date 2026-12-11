@@ -117,9 +117,9 @@ struct CyclingSensorConnectionSection: View {
 
     private var discoveryFooter: String {
         if detectionCoordinator.hasActiveWorkout {
-            return "Keep pedaling so Apple Watch continues receiving cadence or power data."
+            return String(localized: "Keep pedaling so Apple Watch continues receiving cadence or power data.")
         }
-        return "On Apple Watch, pair the sensor in Settings > Bluetooth > Health Devices. Wake the sensor, then start a Bicino cycling workout."
+        return String(localized: "On Apple Watch, pair the sensor in Settings > Bluetooth > Health Devices. Wake the sensor, then start a Bicino cycling workout.")
     }
 }
 
@@ -338,13 +338,13 @@ private struct CyclingSensorDetailView: View {
                 Section("Sensor") {
                     TextField("Name", text: $editedName)
                     CyclingSensorValueRow(
-                        title: "Measures",
+                        title: String(localized: "Measures"),
                         value: profile.capabilities.displayName
                     )
                     TimelineView(.periodic(from: Date(), by: 2)) {
                         context in
                         CyclingSensorValueRow(
-                            title: "Status",
+                            title: String(localized: "Status"),
                             value: statusText(
                                 profile: profile,
                                 at: context.date
@@ -414,7 +414,7 @@ private struct CyclingSensorDetailView: View {
                 }
             }
         }
-        .navigationTitle(profile?.name ?? "Sensor")
+        .navigationTitle(profile?.name ?? String(localized: "Sensor"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             editedName = profile?.name ?? ""
@@ -443,17 +443,17 @@ private struct CyclingSensorDetailView: View {
             capabilities: profile.capabilities,
             at: date
         ) {
-            return "Data received now"
+            return String(localized: "Data received now")
         }
         guard let lastObservedAt =
             detectionCoordinator.lastObservedAt(
                 for: profile.capabilities
             ) ?? profile.lastObservedAt else {
-            return "Not currently reporting"
+            return String(localized: "Not currently reporting")
         }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
-        return "Last seen \(formatter.localizedString(for: lastObservedAt, relativeTo: date))"
+        return String(localized: "Last seen \(formatter.localizedString(for: lastObservedAt, relativeTo: date))")
     }
 }
 
