@@ -1,7 +1,10 @@
 # Strava ride upload plan
 
-- Status: plan only. Nothing is implemented.
-- Updated: 2026-12-10.
+- Status: step 1 (server) is merged and deployed to development and
+  production. Steps 2 to 4 (app core, screens, automatic upload) are built
+  and in review, one pull request each; step 5's texts are drafted. The rules
+  below describe the code as built.
+- Updated: 2026-12-11.
 - Source baseline: `open-bike-computer` main at `780425e1`; WorkoutPort
   (`/Users/chris/Documents/Workspace/WorkoutPort`, Apache-2.0) at `0bff8301`.
 - Goal: a ride recorded with Bicino, on the Watch or on the iPhone, appears on
@@ -74,7 +77,8 @@ Lessons WorkoutPort paid for, which this plan adopts:
   connection lost after part of the file left, or any server error other than
   503. Mark it "check Strava"; the rider decides. 429 and 503 say Strava took
   nothing, so the ride waits and goes later.
-- Wait for the route. Do not upload a ride without its map automatically.
+- Wait for the route. A ride goes without its map only after six hours of
+  waiting, counted from when Bicino first finds the route missing.
 - Do not send `trainer=0` or `commute=0`. Strava reads them as claims.
 - Keep upload state in files that stay readable while the phone is locked.
 
@@ -155,14 +159,19 @@ Lessons WorkoutPort paid for, which this plan adopts:
   `data_type`, `external_id` = `bicino-<health workout uuid>`,
   `sport_type=Ride`. No name, description, trainer or commute.
 - Poll `GET /uploads/{id}` for the activity ID: once a minute for ten minutes,
-  then every quarter of an hour. After six hours without an activity the ride
-  becomes "check Strava" and is not asked about again.
+  then every quarter of an hour. When Strava has still not finished the file
+  after six hours, the ride becomes "check Strava" and is not asked about
+  again. When the question itself keeps failing, the ride stays accepted and
+  is asked again every ten minutes; the file is never sent again.
 - "duplicate of activity N" counts as done, with N as the activity ID.
-- On 429, wait as long as Strava says, within one minute to one day; the other
-  rides of that pass wait too. Strava's limits are per app, shared by all
-  riders.
+- On 429, wait as long as Strava says, within one minute to one day; on 503,
+  half an hour. The wait is stored once for all rides: none asks Strava
+  anything until it is over, and the rider's tap on a waiting ride changes
+  nothing. Strava's limits are per app, shared by all riders.
 - A file that Strava answers without taking (429, 503, a refused token) is
   tried five times at most. Having no network does not count as a try.
+- A ride held because Strava or Bicino's server refused the upload waits half
+  an hour, or until the rider allows uploads again, whichever comes first.
 - The file leaves only after "sending" is stored on the phone. If that cannot
   be stored, nothing is sent.
 
@@ -175,7 +184,9 @@ One small JSON file, readable after the first unlock. Per Health workout UUID:
 - Times of the last attempt and the next allowed attempt.
 - Finished rides are dropped after 90 days, or when there are more than 200.
   The file keeps the end time of the newest dropped ride and never takes a
-  ride from before it, because Health goes on listing those rides.
+  ride from before it, because Health goes on listing those rides. A ride
+  ending up to one second after that time counts as dropped too: dates come
+  back from the stored file a fraction of a millisecond off.
 
 The record is cleared when the rider disconnects Strava.
 
@@ -192,6 +203,11 @@ answer counts as done.
   entitlement files.
 - Pending rides are also processed when a Bicino recording finishes, when the
   app comes to the foreground, and when the phone is unlocked.
+- Every upload pass holds background time from the system until it ends. In
+  the background a file is not started with less than 20 seconds of that time
+  left. When the time runs out, nothing more is started and Health gets its
+  answer at once, so it goes on waking the app; a file cut off on its way
+  becomes "check Strava" and is never sent again unasked.
 - Not in version 1: background refresh tasks, a Shortcuts action, a background
   upload session.
 
@@ -212,8 +228,10 @@ Both boards count, the 1.75 and the 2.06 (decided 2026-12-10). Otherwise the
 creator is `Bicino`, and Strava shows no device. Rides without a Bicino are
 still uploaded.
 
-- Version 1: the iPhone keeps a short log of when a Bicino was connected and
-  authenticated. A ride gets the label when its time overlaps the log.
+- Version 1: the iPhone keeps a log of when a Bicino was connected and
+  authenticated, for 35 days (a little longer than the 30 days of rides the
+  rider can pick from). A ride gets the label when its time overlaps the log.
+  A ride sent again keeps the label of its first send.
 - Known gap: a Watch connected directly to the Bicino with no iPhone nearby
   gets no label. That errs toward claiming too little.
 
