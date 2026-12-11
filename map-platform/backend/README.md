@@ -149,13 +149,9 @@ hands the app a short-lived token:
   has it. Without `purpose` the request is exactly `read,read_all`: apps
   released before ride upload send none and reject any other scope list in the
   sign-in address.
-- A sign-in that asked for uploads returns to the app with a one-time
-  `uploadConfirmation` beside `result` and `sessionId`. Uploads stay off until
-  the app sends it back within five minutes:
-  `POST /v1/integrations/strava/oauth/confirm-upload?sessionId=...` with the
-  value in the `X-Bicino-Strava-Upload-Confirmation` header. The answer is the
-  connection status. A wrong, repeated or late value answers 409
-  `strava_oauth_session_invalid`, and the rider signs in again.
+- A sign-in that asks for uploads, or keeps an upload consent, is always held
+  until the app confirms it ([sign-in confirmation](#strava-sign-in-confirmation)).
+  The same confirmation turns uploads on, if Strava granted `activity:write`.
 - `GET /v1/integrations/strava/connection` reports `activityUploadAvailable`
   (this caller may ask for the permission) and `canUploadActivities` (the rider
   gave it to this installation and the app confirmed it). `grantedScopes` still
@@ -168,15 +164,6 @@ hands the app a short-lived token:
   It answers 403 `strava_activity_scope_required` until the rider allows
   uploads, and 404 `strava_activity_upload_unavailable` where the feature is
   off.
-
-The confirmation exists because Strava's redirect ends in whichever browser
-opened the sign-in link, which need not be on the phone that asked for it.
-Someone could start a sign-in and send its link to another rider; that rider's
-browser, not the sender's app, then receives the confirmation, so the sender's
-installation gets no token. Every sign-in starts with uploads off and needs its
-own confirmation, and a later sign-in on the same installation ends any that is
-still pending, in the same database step that stores its tokens. Sign-ins for
-routes are linked as before.
 
 Outside the shared development setup a connection belongs to one installation
 and is rewritten in place by that installation's next sign-in. Its consent is
@@ -199,8 +186,48 @@ installations until one of them reconnects.
 deployment with its own registration) or `on`. Set it to `off` to stop issuing
 tokens and requesting the scope without a new image. Token requests are limited
 by `MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR` (60) per installation and
-per IP; confirmations share the sign-in limit,
+per IP; sign-in confirmations share the sign-in limit,
 `MAP_PLATFORM_STRAVA_OAUTH_START_LIMIT_PER_HOUR`.
+
+### Strava sign-in confirmation
+
+Strava's redirect ends in whichever browser opened the sign-in link, which need
+not be on the phone that asked for it. Someone could start a sign-in and send
+its link to another rider. Applied at the callback, that rider's approval would
+link the sender's installation to the rider's authorization (their routes,
+private ones included) and rewrite the rider's shared grant with the scopes the
+sender asked for. So a sign-in is **held** until the app that started it
+confirms it:
+
+- The callback consumes the state but does not exchange the code. It stores
+  the code and the returned scopes encrypted with the token key ring, bound to
+  the session, and returns
+  `<scheme>://strava/oauth-complete?result=connected&sessionId=...&confirmation=...`.
+  No athlete is known, nothing is asked of Strava, and no grant, link or
+  consent changes.
+- The app sends the value back within five minutes:
+  `POST /v1/integrations/strava/oauth/confirm?sessionId=...` with it in the
+  `X-Bicino-Strava-Sign-In-Confirmation` header, authenticated as the
+  installation that started the sign-in. Only then is the code exchanged and
+  the sign-in applied, with the upload consent it asked for. The answer is the
+  connection status.
+- A wrong, repeated or late value answers 409 `strava_oauth_session_invalid`;
+  a sign-in gets one attempt, so the rider signs in again. Another
+  installation's attempt finds nothing and leaves the sign-in intact. Errors
+  from Strava's token exchange end the sign-in as well (503 or 429 when Strava
+  is unavailable or rate limiting).
+- A sign-in nobody confirms expires with its session, and maintenance deletes
+  the encrypted code with it.
+
+`MAP_PLATFORM_STRAVA_SIGN_IN_CONFIRMATION` selects the callers whose every
+sign-in is held: `development` (the default: Bicino Dev installations, and a
+development deployment with its own registration) or `on` (everyone). Those
+callers must name a `purpose`, because apps that send none cannot confirm: a
+start without it answers 403 `strava_app_update_required` before anyone reaches
+Strava. Elsewhere, sign-ins that do not involve uploads are applied at the
+callback as before and their return carries no `confirmation`, which released
+apps reject. The switch, not anything the caller sends, closes the hole for
+production; set it to `on` once the App Store app confirms sign-ins.
 
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,

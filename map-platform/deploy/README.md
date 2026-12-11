@@ -255,6 +255,22 @@ false. Strava must also allow the
 registration to upload activities; see the
 [backend notes](../backend/README.md#strava-ride-upload).
 
+`MAP_PLATFORM_STRAVA_SIGN_IN_CONFIRMATION` on the Production API selects whose
+Strava sign-ins wait for the app that started them to confirm them:
+`development` (the default when unset) holds Bicino Dev sign-ins only, `on`
+holds every sign-in. Any other value fails startup; there is no `off`. While it
+is `development`, a sign-in link that a production installation forwards to
+another rider still links that installation to the rider's Strava
+authorization. Set it to `on` once the App Store app confirms sign-ins: from
+then on, released apps without the confirmation can no longer start a Strava
+sign-in (their existing connections keep working). Like the upload switch, it
+reaches the API through Coolify's application environment, is not listed in the
+Compose manifests, and takes effect when the application is redeployed. To
+check it, a start without `purpose`
+(`POST /v1/integrations/strava/oauth/start?clientInstallationId=...` with a
+production installation's token) answers 403 `strava_app_update_required` when
+it is `on`. See the [backend notes](../backend/README.md#strava-sign-in-confirmation).
+
 Promote the backend image through the normal immutable digest workflow below;
 do not edit the live Coolify Compose or image digest as an untracked enablement
 step. Verify `/healthz` reports `stravaIntegration: enabled`, then verify the
