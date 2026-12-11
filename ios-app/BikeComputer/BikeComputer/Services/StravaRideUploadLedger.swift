@@ -236,7 +236,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
             // a limit that all riders share.
             if record.attempts >= Self.maximumAttempts {
                 record.state = .failed
-                record.detail = "Strava did not take this ride after \(record.attempts) tries."
+                record.detail = "Strava did not take this ride after several tries."
                 record.notBefore = nil
             } else {
                 record.state = .pending
