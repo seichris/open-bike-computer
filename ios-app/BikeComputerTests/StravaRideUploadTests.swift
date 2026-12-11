@@ -180,6 +180,7 @@ struct StravaRideUploadTests {
         await testStravaWaitHoldsEveryRideAndEveryTap()
         await testAStepThatCannotBeStoredEndsThePass()
         await testAResendKeepsItsDeviceName()
+        await testAllowingUploadsAgainEndsThePermissionWait()
         await testTransportOnlyTalksToStravaAndKnowsWhatWasNotSent()
         testTokenAnswerIsCheckedAndNeverPrintedOrStored()
         testErasedRecordsAreNotBroughtBackByARunningPass()
@@ -570,6 +571,30 @@ struct StravaRideUploadTests {
         await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: down.environment(for: ids[0]))
         expect(ledger.automaticWork(now: at(700 + StravaRideUploadRunner.serviceRetrySeconds - 1)).isEmpty,
                "nothing goes while Strava is down")
+    }
+
+    static func testAllowingUploadsAgainEndsThePermissionWait() async {
+        // A ride held because Strava or Bicino's server refused the upload
+        // goes as soon as the rider allows uploads again, not half an hour
+        // later; a ride held by Strava's own wait does not.
+        let ids = [UUID(), UUID()]
+        let world = UploadWorld()
+        var ledger = ledgerWithRides(ids)
+        world.token = .failure(.permissionNeeded)
+        let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: ids[0]))
+        expectEqual(blocker, .permissionNeeded, "the server refused the token")
+        expectEqual(ledger[ids[0]]?.detail, StravaRideUploadLedger.uploadNotAllowed, "the ride says why it waits")
+        expect(ledger.automaticWork(now: at(710)).map(\.workoutID) == [ids[1]], "and waits")
+        expect(ledger.uploadsAllowedAgain(now: at(720)), "the rider allows uploads again")
+        expectEqual(ledger.automaticWork(now: at(721)).count, 2, "both rides may go now")
+        expect(ledger[ids[0]]?.detail == nil, "with the reason gone")
+        expect(!ledger.uploadsAllowedAgain(now: at(730)), "a second time changes nothing")
+
+        world.token = .success("token")
+        world.answer(429, "{}", retryAfter: "900")
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: ids[0]))
+        ledger.uploadsAllowedAgain(now: at(740))
+        expect(ledger.automaticWork(now: at(741)).isEmpty, "Strava's own wait is not lifted")
     }
 
     static func testAResendKeepsItsDeviceName() async {

@@ -226,12 +226,13 @@ final class StravaRideUploadCoordinator: ObservableObject {
     private func uploadPermissionChanged(_ canUpload: Bool) {
         if canUpload {
             if notice == .allowUploads { notice = nil }
+            // Rides held only for the permission go with the next pass.
+            ledgerChanges.append { ledger, moment in ledger.uploadsAllowedAgain(now: moment) }
             if turnOnAfterSignIn {
                 turnOnAfterSignIn = false
                 turnOn()
-            } else {
-                runPass()
             }
+            runPass()
         } else if settings.automatic, strava.connectionStatus.enabled {
             // The connection is known and upload is not allowed on it.
             notice = .allowUploads

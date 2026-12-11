@@ -142,7 +142,7 @@ nonisolated enum StravaRideUploadRunner {
             switch await accessToken(environment) {
             case .success(let value): token = value
             case .failure(.permissionNeeded):
-                postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava again.")
+                postpone(serviceRetrySeconds, StravaRideUploadLedger.uploadNoLongerAllowed)
                 return .permissionNeeded
             case .failure(.unavailable(let retry)):
                 postpone(wait(retry, otherwise: networkRetrySeconds), nil)
@@ -161,7 +161,7 @@ nonisolated enum StravaRideUploadRunner {
             case .finished(let activityID): apply(.finished(activityID: activityID))
             case .refused(let reason): apply(.refused(reason))
             case .unauthorized:
-                postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava again.")
+                postpone(serviceRetrySeconds, StravaRideUploadLedger.uploadNoLongerAllowed)
                 return .permissionNeeded
             case .rateLimited(let retry):
                 stravaAsksToWait(wait(retry, otherwise: rateLimitRetrySeconds))
@@ -210,7 +210,7 @@ nonisolated enum StravaRideUploadRunner {
             switch await accessToken(environment) {
             case .success(let value): token = value
             case .failure(.permissionNeeded):
-                postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava.")
+                postpone(serviceRetrySeconds, StravaRideUploadLedger.uploadNotAllowed)
                 return .permissionNeeded
             case .failure(.unavailable(let retry)):
                 postpone(wait(retry, otherwise: networkRetrySeconds), nil)
@@ -252,7 +252,7 @@ nonisolated enum StravaRideUploadRunner {
             case .finished(let activityID): apply(.finished(activityID: activityID))
             case .refused(let reason): apply(.refused(reason))
             case .unauthorized:
-                postpone(serviceRetrySeconds, "Allow Bicino to upload to Strava.")
+                postpone(serviceRetrySeconds, StravaRideUploadLedger.uploadNotAllowed)
                 return .permissionNeeded
             case .rateLimited(let retry):
                 stravaAsksToWait(wait(retry, otherwise: rateLimitRetrySeconds))

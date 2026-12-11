@@ -101,6 +101,10 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// in, so the end of a forgotten ride as Health reports it can lie just
     /// after the stored mark. Rides of one rider end much further apart.
     static let forgottenMarginSeconds: TimeInterval = 1
+    /// The reasons a ride waits for the rider to allow uploads. Such a wait
+    /// ends as soon as uploads are allowed again.
+    static let uploadNotAllowed = "Allow Bicino to upload to Strava."
+    static let uploadNoLongerAllowed = "Allow Bicino to upload to Strava again."
 
     var schemaVersion = currentSchemaVersion
     var records: [StravaRideUploadRecord] = []
@@ -178,6 +182,23 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// Strava asked every request to wait until then.
     mutating func stravaAskedToWait(until: Date) {
         stravaWaitsUntil = max(stravaWaitsUntil ?? until, until)
+    }
+
+    /// The rider allowed uploads again: rides that wait only for that go
+    /// now, not when their wait would have ended. Strava's own wait stays.
+    /// Returns true when anything changed.
+    @discardableResult
+    mutating func uploadsAllowedAgain(now: Date) -> Bool {
+        var changed = false
+        for index in records.indices
+        where [.pending, .waitingForRoute, .accepted].contains(records[index].state)
+            && [Self.uploadNotAllowed, Self.uploadNoLongerAllowed].contains(records[index].detail) {
+            records[index].notBefore = nil
+            records[index].detail = nil
+            records[index].updatedAt = now
+            changed = true
+        }
+        return changed
     }
 
     /// When the next ride may be worked on without the rider asking, if one
