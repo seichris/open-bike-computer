@@ -182,9 +182,6 @@ class AppDelegate: NSObject, UIApplicationDelegate {
             callbackScheme: callbackScheme
         )
         self.stravaIntegrationCoordinator = stravaIntegrationCoordinator
-        #if DEBUG
-        StravaUploadProbe.startIfRequested(client: stravaClient)
-        #endif
         let workoutStore = workoutSessionCoordinator.store
         let stravaHealthStore = HKHealthStore()
         stravaRideUpload = StravaRideUploadCoordinator(
@@ -198,6 +195,15 @@ class AppDelegate: NSObject, UIApplicationDelegate {
             // A ride still being recorded is not finished in Health yet.
             isRecordingRide: { workoutStore.presentation.isWorkoutActive }
         )
+        #if DEBUG
+        StravaUploadProbe.startIfRequested(
+            client: stravaClient,
+            reader: StravaRideHealthReader(
+                healthStore: stravaHealthStore,
+                appBundleID: Bundle.main.bundleIdentifier ?? ""
+            )
+        )
+        #endif
         routeElevationService = RouteElevationService(
             fetcher: RouteElevationClient(serviceSession: bicinoServiceSession),
             sidecars: routeLibrary

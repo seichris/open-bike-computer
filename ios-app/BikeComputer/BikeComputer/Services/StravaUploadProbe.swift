@@ -1,48 +1,119 @@
 #if DEBUG
+import CryptoKit
 import Foundation
 
-/// The upload plan's "Strava test", part 1. Debug builds only, built from a
-/// branch and never merged.
+/// The upload plan's "Strava test" (docs/plans/strava-ride-upload-plan.md).
+/// Debug builds only, built from a branch and never merged.
 ///
-/// Started with `--strava-upload-probe=<scenario>`. A scenario that sends a
-/// ride is run only after the account's owner agreed to it. The rides are
-/// made-up loops at ten past three at night, uploaded as Only You and named
-/// so they can be found and deleted on strava.com.
+/// Started with `--strava-upload-probe=<case>`. Started alone, a case is dry:
+/// it prints what it would send and what counts as a pass, and contacts
+/// nobody. It runs for real only with `--strava-upload-probe-approved=<case>`
+/// as well, which is added after the account's owner agreed to that case.
 ///
-/// The console gets one finding per question, without Strava's numbers or
-/// anything about the account. Strava's full answers stay in a file inside
-/// the app's own folder on this phone.
+/// The first live case sends one ride and stops. Nothing else is sent until
+/// the owner has seen on strava.com that the ride is Only You.
+///
+/// The console gets result lines without Strava's numbers, without the token
+/// and without anything about the account. Strava's full answers stay in a
+/// file inside the app's own folder on this phone, for seven days at most.
 @MainActor
 final class StravaUploadProbe {
     static let argumentPrefix = "--strava-upload-probe="
+    static let approvalPrefix = "--strava-upload-probe-approved="
     private static var running: StravaUploadProbe?
 
-    static func startIfRequested(client: StravaIntegrationClient) {
-        guard let argument = ProcessInfo.processInfo.arguments.first(where: {
-            $0.hasPrefix(argumentPrefix)
-        }) else { return }
-        let probe = StravaUploadProbe(client: client)
+    static func startIfRequested(client: StravaIntegrationClient, reader: StravaRideHealthReader) {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let argument = arguments.first(where: { $0.hasPrefix(argumentPrefix) }) else { return }
+        let approval = arguments.first(where: { $0.hasPrefix(approvalPrefix) })
+        let probe = StravaUploadProbe(client: client, reader: reader)
         running = probe
-        Task { await probe.run(String(argument.dropFirst(argumentPrefix.count))) }
+        Task {
+            await probe.run(
+                String(argument.dropFirst(argumentPrefix.count)),
+                approvedFor: approval.map { String($0.dropFirst(approvalPrefix.count)) }
+            )
+        }
     }
+
+    // MARK: - The cases
+
+    private struct Case {
+        var id: String
+        var name: String
+        var part: Int
+        var sends: String
+        var pass: String
+    }
+
+    private static let cases: [Case] = [
+        Case(id: "T1", name: "only-you", part: 1, sends: "ride A, once",
+             pass: "activity created; external_id comes back with the sent UUID; usage headers for both "
+                + "windows; then the owner sees it as Only You with device Bicino One"),
+        Case(id: "T1", name: "only-you-confirmed", part: 1, sends: "nothing; contacts nobody",
+             pass: "records that the owner saw ride A as Only You, which lets the other cases send"),
+        Case(id: "T2", name: "same-again", part: 1, sends: "ride A again, once",
+             pass: "no new activity, and the answer names ride A's activity as the duplicate"),
+        Case(id: "T3", name: "twice-at-once", part: 1, sends: "ride C twice, at the same moment",
+             pass: "exactly one activity"),
+        Case(id: "T4", name: "heart-rate-only", part: 1, sends: "ride E: heart rate, no positions",
+             pass: "activity created; then the owner sees a ride without a map, with heart rate"),
+        Case(id: "T5", name: "same-time", part: 1, sends: "ride D: another track at ride A's time",
+             pass: "no right answer: accepted, or refused as a duplicate and of which test ride"),
+        Case(id: "T6", name: "after-delete", part: 1,
+             sends: "one status read, then ride A again; run after ride A's activity was deleted",
+             pass: "ride A's upload status says the created activity was deleted"),
+        Case(id: "T7", name: "status", part: 1, sends: "nothing; one status read per remembered upload",
+             pass: "every upload status still answers (run after 1 h, 1 d, 3 d and on day 7)"),
+        Case(id: "T8", name: "second-phone", part: 1,
+             sends: "nothing; holds one token for 8 minutes, 17 status reads",
+             pass: "no right answer: whether the held token and the server's next token still work"),
+        Case(id: "T8", name: "second-phone-later", part: 1, sends: "nothing; one status read",
+             pass: "no right answer: whether the token the server refreshed still works"),
+        Case(id: "T9", name: "health-ids", part: 1,
+             sends: "nothing to Strava; reads the newest Bicino rides from Health",
+             pass: "the same ride shows the same UUID fingerprint on both phones"),
+        Case(id: "T11", name: "lost-receipt", part: 2, sends: "ride F, once",
+             pass: "a list read finds the ride by external_id and its row carries the hidden upload ID"),
+        Case(id: "T12", name: "lost-receipt-deleted", part: 2,
+             sends: "ride G, once; run again after its activity was deleted",
+             pass: "the search finds nothing, the upload status says deleted, nothing is sent again"),
+        Case(id: "T13", name: "verify", part: 2, sends: "nothing; reads test activities A and E",
+             pass: "ride A is only_me; ride E has heart rate and no map; device name Bicino One"),
+        Case(id: "-", name: "forget", part: 1, sends: "nothing; contacts nobody",
+             pass: "removes what this phone remembers of the test"),
+    ]
 
     // MARK: - What is remembered between runs
 
     private struct State: Codable {
         struct Upload: Codable {
             var label: String
+            var ride: String
             var uploadID: Int64
             var activityID: Int64?
             var sentAt: Date
         }
 
-        var rideID = UUID()
-        var overlapRideID = UUID()
+        var rideA = UUID()
+        var rideC = UUID()
+        var rideD = UUID()
+        var rideE = UUID()
+        var rideF = UUID()
+        var rideG = UUID()
         var start: Date
         var createdAt = Date()
+        var onlyYouConfirmed = false
+        var heldTokenExpiry: Date?
+        var waitsForDeletionOfG = false
         var uploads: [Upload] = []
+
+        func activity(of ride: String) -> Int64? {
+            uploads.first(where: { $0.ride == ride && $0.activityID != nil })?.activityID
+        }
     }
 
+    /// One answer from Strava, reduced to what the cases look at.
     private struct Answer {
         var http: Int
         var uploadID: Int64?
@@ -50,208 +121,497 @@ final class StravaUploadProbe {
         var error: String?
         var status: String?
         var activityID: Int64?
+        var json: Any?
+        /// "both" when Strava gave usage and limit for both windows.
+        var overallHeaders: String
+        var readHeaders: String
 
-        init(_ response: StravaRideUploadResponse) {
-            http = response.status
-            let json = (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any] ?? [:]
-            uploadID = (json["id"] as? NSNumber)?.int64Value
-            externalID = json["external_id"] as? String
-            status = json["status"] as? String
-            activityID = (json["activity_id"] as? NSNumber)?.int64Value
-            var text = (json["error"] as? String) ?? ""
-            if text.isEmpty, let message = json["message"] as? String {
-                // A refusal: {"message": "...", "errors": [{"resource", "field", "code"}]}.
-                let details = (json["errors"] as? [[String: Any]] ?? []).map { item in
-                    ["resource", "field", "code"].compactMap { item[$0] as? String }.joined(separator: "/")
-                }
-                text = ([message] + details).joined(separator: " | ")
+        /// "Deleted", in either field, whatever the escaping.
+        var saysDeleted: Bool {
+            [status, error].compactMap { $0 }.contains {
+                StravaUploadProbe.unescaped($0).range(of: "has been deleted", options: .caseInsensitive) != nil
             }
-            error = text.isEmpty ? nil : text
         }
     }
 
     private enum ProbeError: Error {
         case noState
         case noFile
-        case noUploadID
+        case missing(String)
+    }
+
+    private enum Result: String {
+        case pass = "PASS"
+        case fail = "FAIL"
+        case info = "INFO"
+        case blocked = "BLOCKED"
+        case needsOwner = "NEEDS-CHRIS"
     }
 
     private let client: StravaIntegrationClient
-    private let send = StravaRideUploadTransport.send(using: StravaRideUploadTransport.makeSession())
-    private var scenario = ""
+    private let reader: StravaRideHealthReader
+    private let session = StravaRideUploadTransport.makeSession()
+    private var tag = ""
 
-    private init(client: StravaIntegrationClient) {
+    private init(client: StravaIntegrationClient, reader: StravaRideHealthReader) {
         self.client = client
+        self.reader = reader
     }
 
-    // MARK: - Scenarios
+    // MARK: - Running
 
-    private func run(_ name: String) async {
-        scenario = name
+    private func run(_ name: String, approvedFor approval: String?) async {
+        tag = name
         // The app's own start-up comes first.
         try? await Task.sleep(for: .seconds(4))
-        say("start")
+        expireOldFiles()
+        if name == "plan" {
+            for item in Self.cases { sayDry(item) }
+            say("not run live: a real 429 (it would use up the app's shared limit)")
+            return
+        }
+        guard let item = Self.cases.first(where: { $0.name == name }) else {
+            say("unknown case. Start with 'plan' to list them")
+            return
+        }
+        tag = "\(item.id) \(item.name)"
+        guard approval == name else {
+            sayDry(item)
+            say("dry run: nothing was sent and nobody was contacted")
+            return
+        }
+        say("start, live")
         do {
             switch name {
-            case "first": try await first()
-            case "overlap": try await overlap()
+            case "only-you": try await onlyYou()
+            case "only-you-confirmed": try onlyYouConfirmed()
+            case "same-again": try await sameAgain()
+            case "twice-at-once": try await twiceAtOnce()
+            case "heart-rate-only": try await heartRateOnly()
+            case "same-time": try await sameTime()
             case "after-delete": try await afterDelete()
             case "status": try await status()
-            case "hold-token": try await holdToken()
+            case "second-phone": try await secondPhone()
+            case "second-phone-later": try await secondPhoneLater()
+            case "health-ids": try await healthIDs()
+            case "lost-receipt": try await lostReceipt()
+            case "lost-receipt-deleted": try await lostReceiptDeleted()
+            case "verify": try await verify()
             case "forget": forget()
-            default: say("unknown scenario")
+            default: break
             }
         } catch {
-            say("stopped: \(describe(error))")
+            result(.blocked, describe(error))
         }
         say("end")
     }
 
-    /// Questions 1, 4 (first two cases) and 8: one made-up ride, the same file
-    /// again while Strava is still working on it, and again once it is done.
-    private func first() async throws {
+    /// T1. One ride, then stop until the owner has looked at it.
+    private func onlyYou() async throws {
         if loadState() != nil {
-            say("already run. Use 'forget' to start over; earlier test rides stay on Strava until deleted")
+            result(.blocked, "already run. 'forget' starts over; earlier test rides stay on Strava until deleted")
             return
         }
         var state = State(start: Self.nightStart())
         let token = try await client.rideUploadToken()
-        let file = try file(for: ride(id: state.rideID, start: state.start, shift: 0, radius: 600))
-        let sent = StravaRideUploadAPI.externalID(for: state.rideID)
-
-        let one = try await post(file, rideID: state.rideID, token: token, kind: "first")
-        say("Q1 answer to the post: http=\(one.http) upload_id=\(yesNo(one.uploadID)) "
-            + "external_id=\(echo(sent: sent, returned: one.externalID)) status=\(scrub(one.status)) "
-            + "error=\(scrub(one.error)) activity_in_answer=\(yesNo(one.activityID))")
-        remember(one, as: "first", in: &state)
-
-        let two = try await post(file, rideID: state.rideID, token: token, kind: "same-while-processing")
-        say("Q4 same file while the first is processing, answer to the post: http=\(two.http) "
-            + "upload_id=\(yesNo(two.uploadID)) status=\(scrub(two.status)) "
-            + "error=\(duplicateOrText(two.error, state))")
-        remember(two, as: "same-while-processing", in: &state)
-
-        if let id = one.uploadID {
-            let done = try await poll(id, token: token, kind: "first")
-            update(done.answer, uploadID: id, in: &state)
-            say("Q8 first send: \(done.answer.activityID == nil ? "no activity" : "activity") after "
-                + "\(done.seconds)s and \(done.reads) reads, status=\(scrub(done.answer.status)) "
-                + "error=\(duplicateOrText(done.answer.error, state))")
-            say("Q1 upload status: external_id=\(echo(sent: sent, returned: done.answer.externalID))")
+        let sent = StravaRideUploadAPI.externalID(for: state.rideA)
+        let posted = try await post(try file(for: rideA(state)), rideID: state.rideA, token: token, kind: "A")
+        remember(posted, as: "first", ride: "A", in: &state)
+        say("answer to the post: http=\(posted.http) upload_id=\(yesNo(posted.uploadID)) "
+            + "external_id=\(echo(sent: sent, returned: posted.externalID)) status=\(scrub(posted.status)) "
+            + "error=\(duplicateOrText(posted.error, state)) "
+            + "usage_headers=overall:\(posted.overallHeaders),read:\(posted.readHeaders)")
+        guard let uploadID = posted.uploadID else {
+            result(.fail, "Strava gave no upload to ask about")
+            return
         }
-        if let id = two.uploadID {
-            let done = try await poll(id, token: token, kind: "same-while-processing")
-            update(done.answer, uploadID: id, in: &state)
-            say("Q4 same file while the first is processing, upload status: "
-                + "\(sameActivity(done.answer.activityID, state)) status=\(scrub(done.answer.status)) "
-                + "error=\(duplicateOrText(done.answer.error, state))")
+        let done = try await poll(uploadID, token: token, kind: "A")
+        update(done.answer, uploadID: uploadID, in: &state)
+        say("upload status: activity=\(yesNo(done.answer.activityID)) after \(done.seconds)s and "
+            + "\(done.reads) reads, external_id=\(echo(sent: sent, returned: done.answer.externalID)) "
+            + "status=\(scrub(done.answer.status)) error=\(duplicateOrText(done.answer.error, state)) "
+            + "usage_headers=overall:\(done.answer.overallHeaders),read:\(done.answer.readHeaders)")
+        var missing: [String] = []
+        if done.answer.activityID == nil { missing.append("no activity was created") }
+        let echoes = [posted.externalID, done.answer.externalID].map { echo(sent: sent, returned: $0) }
+        if !echoes.contains(where: { $0.hasPrefix("as-sent") }) { missing.append("external_id did not come back") }
+        if posted.overallHeaders != "both" || done.answer.readHeaders != "both" {
+            missing.append("usage headers incomplete")
         }
-
-        let three = try await post(file, rideID: state.rideID, token: token, kind: "same-after-done")
-        say("Q4 same file after the first is done, answer to the post: http=\(three.http) "
-            + "upload_id=\(yesNo(three.uploadID)) status=\(scrub(three.status)) "
-            + "error=\(duplicateOrText(three.error, state))")
-        remember(three, as: "same-after-done", in: &state)
-        if let id = three.uploadID {
-            let done = try await poll(id, token: token, kind: "same-after-done")
-            update(done.answer, uploadID: id, in: &state)
-            say("Q4 same file after the first is done, upload status: "
-                + "\(sameActivity(done.answer.activityID, state)) status=\(scrub(done.answer.status)) "
-                + "error=\(duplicateOrText(done.answer.error, state))")
+        if missing.isEmpty {
+            result(.needsOwner, "automatic checks passed. On strava.com, is 'Bicino test ride (delete me)' "
+                + "Only You, with device Bicino One? If so, run 'only-you-confirmed'")
+        } else {
+            result(.fail, missing.joined(separator: "; "))
         }
-        save(state)
-        sayActivityCount(state)
     }
 
-    /// Question 11, first half: another ride at the same time, under another
-    /// name, as if it came from another app.
-    private func overlap() async throws {
+    private func onlyYouConfirmed() throws {
         guard var state = loadState() else { throw ProbeError.noState }
-        let token = try await client.rideUploadToken()
-        let file = try file(for: ride(id: state.overlapRideID, start: state.start, shift: 0.02, radius: 400))
-        let answer = try await post(file, rideID: state.overlapRideID, token: token, kind: "overlap")
-        say("Q11 another ride at the same time, answer to the post: http=\(answer.http) "
-            + "upload_id=\(yesNo(answer.uploadID)) status=\(scrub(answer.status)) "
-            + "error=\(duplicateOrText(answer.error, state))")
-        remember(answer, as: "overlap", in: &state)
-        if let id = answer.uploadID {
-            let done = try await poll(id, token: token, kind: "overlap")
-            update(done.answer, uploadID: id, in: &state)
-            say("Q11 another ride at the same time, upload status: "
-                + "\(sameActivity(done.answer.activityID, state)) status=\(scrub(done.answer.status)) "
-                + "error=\(duplicateOrText(done.answer.error, state))")
-        }
+        guard state.activity(of: "A") != nil else { throw ProbeError.missing("ride A has no activity yet") }
+        state.onlyYouConfirmed = true
         save(state)
-        sayActivityCount(state)
+        result(.pass, "recorded: the owner saw ride A as Only You. The other cases may send now")
     }
 
-    /// Questions 4 (last case) and 5: run after the test activities were
-    /// deleted on strava.com.
-    private func afterDelete() async throws {
-        guard var state = loadState() else { throw ProbeError.noState }
+    /// T2. The same file once more, after the first is done.
+    private func sameAgain() async throws {
+        var state = try sendingState()
+        guard let first = state.activity(of: "A") else { throw ProbeError.missing("ride A has no activity yet") }
         let token = try await client.rideUploadToken()
-        try await sayStatuses(state, token: token, moment: "after the activity was deleted")
-        let file = try file(for: ride(id: state.rideID, start: state.start, shift: 0, radius: 600))
-        let answer = try await post(file, rideID: state.rideID, token: token, kind: "same-after-delete")
-        say("Q4 same file after the activity was deleted, answer to the post: http=\(answer.http) "
-            + "upload_id=\(yesNo(answer.uploadID)) status=\(scrub(answer.status)) "
-            + "error=\(duplicateOrText(answer.error, state))")
-        let known = Set(state.uploads.compactMap(\.activityID))
-        remember(answer, as: "same-after-delete", in: &state)
-        if let id = answer.uploadID {
-            let done = try await poll(id, token: token, kind: "same-after-delete")
-            update(done.answer, uploadID: id, in: &state)
-            let outcome = done.answer.activityID.map { known.contains($0) ? "the deleted activity" : "a new activity" }
-            say("Q4 same file after the activity was deleted, upload status: "
-                + "result=\(outcome ?? "no activity") status=\(scrub(done.answer.status)) "
-                + "error=\(duplicateOrText(done.answer.error, state))")
-            if let outcome, outcome == "a new activity" {
-                say("one more test activity is on Strava now and needs deleting")
+        let posted = try await post(try file(for: rideA(state)), rideID: state.rideA, token: token, kind: "A again")
+        remember(posted, as: "same-again", ride: "A", in: &state)
+        var final = posted
+        var place = "post"
+        if let uploadID = posted.uploadID, posted.error == nil, posted.activityID == nil {
+            final = try await poll(uploadID, token: token, kind: "A again").answer
+            update(final, uploadID: uploadID, in: &state)
+            place = "status"
+        }
+        say("answer came in the \(place): http=\(final.http) status=\(scrub(final.status)) "
+            + "error=\(duplicateOrText(final.error, state)) text_form=\(textForm(final.error))")
+        if let activity = final.activityID, activity != first {
+            result(.fail, "a second activity was created from the same file; it needs deleting")
+        } else if final.activityID == first {
+            result(.pass, "no new activity: Strava answered with ride A's own activity")
+        } else if duplicateTarget(final.error, state).hasPrefix("ride A") {
+            result(.pass, "no new activity: duplicate of ride A's activity, in the \(place)")
+        } else if StravaRideUploadAPI.duplicateActivity(in: Self.unescaped(final.error ?? "")) != nil {
+            result(.fail, "duplicate answer, but it does not name ride A's activity")
+        } else {
+            result(.fail, "no new activity seen, and no duplicate answer either: the outcome is unclear")
+        }
+    }
+
+    /// T3. One file twice at the same moment.
+    private func twiceAtOnce() async throws {
+        var state = try sendingState()
+        let token = try await client.rideUploadToken()
+        let payload = try self.file(
+            for: self.ride(id: state.rideC, start: state.start + 3_600, shift: 0.01, radius: 500)
+        )
+        let rideC = state.rideC
+        async let left = post(payload, rideID: rideC, token: token, kind: "C left")
+        async let right = post(payload, rideID: rideC, token: token, kind: "C right")
+        let answers = try await [left, right]
+        var activities = Set<Int64>()
+        for (index, posted) in answers.enumerated() {
+            let label = index == 0 ? "twice-left" : "twice-right"
+            remember(posted, as: label, ride: "C", in: &state)
+            var final = posted
+            if let uploadID = posted.uploadID, posted.error == nil, posted.activityID == nil {
+                final = try await poll(uploadID, token: token, kind: label).answer
+                update(final, uploadID: uploadID, in: &state)
             }
+            if let activity = final.activityID { activities.insert(activity) }
+            say("\(label): post http=\(posted.http) upload_id=\(yesNo(posted.uploadID)) "
+                + "activity=\(yesNo(final.activityID)) status=\(scrub(final.status)) "
+                + "error=\(duplicateOrText(final.error, state))")
         }
-        save(state)
+        switch activities.count {
+        case 1: result(.pass, "exactly one activity")
+        case 0: result(.fail, "no activity at all")
+        default: result(.fail, "\(activities.count) activities from one file; the extra one needs deleting")
+        }
     }
 
-    /// Question 5: what the upload status says now. Costs one read per upload.
+    /// T4. A ride with heart rate and no positions.
+    private func heartRateOnly() async throws {
+        var state = try sendingState()
+        let token = try await client.rideUploadToken()
+        var noRoute = self.ride(id: state.rideE, start: state.start + 2 * 3_600, shift: 0, radius: 600)
+        noRoute.locations = []
+        let posted = try await post(try self.file(for: noRoute), rideID: state.rideE, token: token, kind: "E")
+        remember(posted, as: "heart-rate-only", ride: "E", in: &state)
+        var final = posted
+        if let uploadID = posted.uploadID, posted.error == nil, posted.activityID == nil {
+            final = try await poll(uploadID, token: token, kind: "E").answer
+            update(final, uploadID: uploadID, in: &state)
+        }
+        say("post http=\(posted.http) activity=\(yesNo(final.activityID)) status=\(scrub(final.status)) "
+            + "error=\(duplicateOrText(final.error, state))")
+        if final.activityID != nil {
+            result(.needsOwner, "Strava created an activity. On strava.com, does the newest 'Bicino test ride "
+                + "(delete me)' show no map, and heart rate?")
+        } else {
+            result(.fail, "Strava did not make an activity from a file without positions")
+        }
+    }
+
+    /// T5. Another ride at ride A's time, as if from another app.
+    private func sameTime() async throws {
+        var state = try sendingState()
+        let token = try await client.rideUploadToken()
+        let payload = try self.file(
+            for: self.ride(id: state.rideD, start: state.start, shift: 0.02, radius: 400)
+        )
+        let posted = try await post(payload, rideID: state.rideD, token: token, kind: "D")
+        remember(posted, as: "same-time", ride: "D", in: &state)
+        var final = posted
+        if let uploadID = posted.uploadID, posted.error == nil, posted.activityID == nil {
+            final = try await poll(uploadID, token: token, kind: "D").answer
+            update(final, uploadID: uploadID, in: &state)
+        }
+        if final.activityID != nil {
+            result(.info, "accepted: Strava made a second activity at the same time; it needs deleting")
+        } else {
+            result(.info, "not accepted: status=\(scrub(final.status)) error=\(duplicateOrText(final.error, state))")
+        }
+    }
+
+    /// T6. After ride A's activity was deleted on strava.com.
+    private func afterDelete() async throws {
+        var state = try sendingState()
+        guard let first = state.uploads.first(where: { $0.label == "first" }) else {
+            throw ProbeError.missing("ride A was never sent")
+        }
+        let token = try await client.rideUploadToken()
+        let now = try await read(first.uploadID, token: token, kind: "A after delete")
+        say("upload status of ride A: http=\(now.http) status=\(scrub(now.status)) "
+            + "error=\(duplicateOrText(now.error, state)) "
+            + "activity_in_answer=\(yesNo(now.activityID))")
+        if now.saysDeleted {
+            result(.pass, "the upload status says the created activity was deleted")
+        } else {
+            result(.fail, "the upload status does not say deleted. Was ride A's activity deleted on strava.com?")
+            return
+        }
+        let posted = try await post(try file(for: rideA(state)), rideID: state.rideA, token: token, kind: "A after delete")
+        remember(posted, as: "after-delete", ride: "A", in: &state)
+        var final = posted
+        if let uploadID = posted.uploadID, posted.error == nil, posted.activityID == nil {
+            final = try await poll(uploadID, token: token, kind: "A after delete").answer
+            update(final, uploadID: uploadID, in: &state)
+        }
+        if final.activityID != nil {
+            result(.info, "the same file became a new activity after the deletion; it needs deleting")
+        } else {
+            result(.info, "the same file was not accepted after the deletion: status=\(scrub(final.status)) "
+                + "error=\(duplicateOrText(final.error, state))")
+        }
+    }
+
+    /// T7. What each upload status says now.
     private func status() async throws {
         guard let state = loadState() else { throw ProbeError.noState }
+        guard !state.uploads.isEmpty else { throw ProbeError.missing("nothing was sent yet") }
         let token = try await client.rideUploadToken()
         let hours = Int(Date().timeIntervalSince(state.createdAt) / 3_600)
-        try await sayStatuses(state, token: token, moment: "\(hours) h after sending")
-        if hours > 7 * 24 {
-            say("the remembered uploads are older than seven days: run 'forget'")
+        var answering = 0
+        for upload in state.uploads {
+            let answer = try await read(upload.uploadID, token: token, kind: "status")
+            if answer.http == 200 { answering += 1 }
+            say("'\(upload.label)' \(hours) h after the first send: http=\(answer.http) "
+                + "status=\(scrub(answer.status)) error=\(duplicateOrText(answer.error, state)) "
+                + "activity_in_answer=\(yesNo(answer.activityID)) says_deleted=\(answer.saysDeleted ? "yes" : "no")")
+        }
+        if answering == state.uploads.count {
+            result(.pass, "all \(answering) upload statuses still answer after \(hours) h")
+        } else {
+            result(.fail, "\(state.uploads.count - answering) of \(state.uploads.count) no longer answer after \(hours) h")
         }
     }
 
-    /// Question 9: keeps one token for eight minutes and asks Strava with it
-    /// every half minute, while a second phone signs in for routes only.
-    private func holdToken() async throws {
-        guard let state = loadState() else { throw ProbeError.noState }
-        guard let uploadID = state.uploads.first?.uploadID else { throw ProbeError.noUploadID }
+    /// T8. Keeps one token for eight minutes and asks Strava with it every
+    /// half minute, while a second phone signs in for routes only.
+    private func secondPhone() async throws {
+        guard var state = loadState() else { throw ProbeError.noState }
+        guard let uploadID = state.uploads.first?.uploadID else { throw ProbeError.missing("nothing was sent yet") }
         let token = try await client.rideUploadToken()
-        say("Q9 holding one token for eight minutes: sign in on the second phone now")
+        state.heldTokenExpiry = token.expiresAt
+        save(state)
+        say("holding one token for eight minutes: sign in on the second phone now, for routes only")
         var last: Int?
         for round in 0..<16 {
-            let answer = try await read(uploadID, token: token, kind: "hold-token")
+            let answer = try await read(uploadID, token: token, kind: "held token")
             if answer.http != last {
-                say("Q9 held token after \(round * 30)s: http=\(answer.http) error=\(scrub(answer.error))")
+                say("held token after \(round * 30)s: http=\(answer.http) error=\(scrub(answer.error))")
                 last = answer.http
             }
             try await Task.sleep(for: .seconds(30))
         }
-        say("Q9 held token at the end: http=\(last.map(String.init) ?? "none")")
+        result(.info, "held token at the end: \(last == 200 ? "still works" : "refused (http \(last ?? 0))")")
         do {
             let fresh = try await client.rideUploadToken()
-            let answer = try await read(uploadID, token: fresh, kind: "hold-token-fresh")
-            say("Q9 a new token from Bicino's server: http=\(answer.http) error=\(scrub(answer.error))")
+            let answer = try await read(uploadID, token: fresh, kind: "next token")
+            result(.info, "the server's next token: \(answer.http == 200 ? "works" : "refused (http \(answer.http))"), "
+                + "newer_than_held=\(fresh.expiresAt > token.expiresAt.addingTimeInterval(60) ? "yes" : "no")")
         } catch {
-            say("Q9 a new token from Bicino's server: \(describe(error))")
+            result(.info, "the server gave no next token: \(describe(error))")
+        }
+    }
+
+    /// T8, later: the token the server has refreshed since.
+    private func secondPhoneLater() async throws {
+        guard let state = loadState() else { throw ProbeError.noState }
+        guard let uploadID = state.uploads.first?.uploadID, let held = state.heldTokenExpiry else {
+            throw ProbeError.missing("'second-phone' has not run")
+        }
+        guard Date() > held else {
+            result(.blocked, "the held token has not expired yet, so the server has not refreshed")
+            return
+        }
+        do {
+            let fresh = try await client.rideUploadToken()
+            let answer = try await read(uploadID, token: fresh, kind: "refreshed token")
+            result(.info, "the refreshed token: \(answer.http == 200 ? "works" : "refused (http \(answer.http))"), "
+                + "refreshed=\(fresh.expiresAt > held.addingTimeInterval(60) ? "yes" : "no")")
+        } catch {
+            result(.info, "the server gave no token: \(describe(error))")
+        }
+    }
+
+    /// T9. Fingerprints of the newest rides, to compare between two phones.
+    private func healthIDs() async throws {
+        let rides = try await reader.candidates(endingFrom: Date().addingTimeInterval(-30 * 24 * 3_600))
+            .sorted { $0.endDate > $1.endDate }
+            .prefix(5)
+        guard !rides.isEmpty else {
+            result(.blocked, "Health shows no Bicino ride of the last 30 days on this phone")
+            return
+        }
+        for (index, ride) in rides.enumerated() {
+            let time = "\(Int(ride.startDate.timeIntervalSince1970.rounded()))-\(Int(ride.endDate.timeIntervalSince1970.rounded()))"
+            say("ride \(index + 1): time=\(fingerprint(time)) uuid=\(fingerprint(ride.workoutID.uuidString.lowercased()))")
+        }
+        result(.info, "compare with the other phone: the same time fingerprint should carry the same uuid fingerprint")
+    }
+
+    /// T11. A send whose answer is treated as lost: can a list read find it?
+    private func lostReceipt() async throws {
+        var state = try sendingState()
+        let token = try await client.rideUploadToken()
+        guard try await canReadActivities(token) else { return }
+        let start = state.start + 3 * 3_600
+        let posted = try await post(
+            try file(for: ride(id: state.rideF, start: start, shift: 0.03, radius: 450)),
+            rideID: state.rideF, token: token, kind: "F"
+        )
+        remember(posted, as: "lost-receipt", ride: "F", in: &state)
+        guard let hidden = posted.uploadID else {
+            result(.fail, "Strava gave no upload: post http=\(posted.http) "
+                + "error=\(duplicateOrText(posted.error, state))")
+            return
+        }
+        // From here the search behaves as if the answer above never arrived.
+        var readyRound: Int?
+        var listedRound: Int?
+        var rowHasUploadID = false
+        var rowMatchesHidden = false
+        var waited = 0
+        for (round, wait) in [2, 3, 5, 10, 20, 40, 60].enumerated() {
+            try await Task.sleep(for: .seconds(wait))
+            waited += wait
+            if readyRound == nil {
+                let now = try await read(hidden, token: token, kind: "F status")
+                update(now, uploadID: hidden, in: &state)
+                if now.activityID != nil { readyRound = round }
+            }
+            let row = try await searchList(for: state.rideF, around: start, token: token)
+            if let row {
+                listedRound = round
+                rowHasUploadID = row.uploadID != nil
+                rowMatchesHidden = row.uploadID == hidden
+                break
+            }
+        }
+        say("ready_in_status_round=\(readyRound.map(String.init) ?? "never") "
+            + "listed_round=\(listedRound.map(String.init) ?? "never") waited=\(waited)s "
+            + "row_has_upload_id=\(rowHasUploadID ? "yes" : "no")")
+        if listedRound != nil, rowMatchesHidden {
+            result(.pass, "the list read found the ride by its external_id, with the hidden upload ID")
+        } else if listedRound != nil {
+            result(.fail, "found by external_id, but the row does not carry the upload ID")
+        } else {
+            result(.fail, "not found in the list within \(waited)s (an Only You ride is listed only "
+                + "with the permission to read private activities)")
+        }
+    }
+
+    /// T12. A ride deleted before it is searched for. First run sends it;
+    /// the run after the owner deleted it searches.
+    private func lostReceiptDeleted() async throws {
+        var state = try sendingState()
+        let token = try await client.rideUploadToken()
+        guard try await canReadActivities(token) else { return }
+        let start = state.start + 4 * 3_600
+        if !state.waitsForDeletionOfG {
+            let posted = try await post(
+                try file(for: ride(id: state.rideG, start: start, shift: 0.04, radius: 550)),
+                rideID: state.rideG, token: token, kind: "G"
+            )
+            remember(posted, as: "lost-receipt-deleted", ride: "G", in: &state)
+            guard let uploadID = posted.uploadID else {
+                result(.fail, "Strava gave no upload: post http=\(posted.http) "
+                + "error=\(duplicateOrText(posted.error, state))")
+                return
+            }
+            let done = try await poll(uploadID, token: token, kind: "G")
+            update(done.answer, uploadID: uploadID, in: &state)
+            guard done.answer.activityID != nil else {
+                result(.fail, "Strava made no activity to delete: status=\(scrub(done.answer.status))")
+                return
+            }
+            state.waitsForDeletionOfG = true
+            save(state)
+            result(.needsOwner, "delete the newest 'Bicino test ride (delete me)' on strava.com, then run this case again")
+            return
+        }
+        guard let upload = state.uploads.first(where: { $0.label == "lost-receipt-deleted" }) else {
+            throw ProbeError.missing("ride G was never sent")
+        }
+        let row = try await searchList(for: state.rideG, around: start, token: token)
+        let now = try await read(upload.uploadID, token: token, kind: "G status")
+        say("found_in_list=\(row == nil ? "no" : "yes") upload_status_says_deleted=\(now.saysDeleted ? "yes" : "no") "
+            + "status=\(scrub(now.status)) error=\(duplicateOrText(now.error, state))")
+        state.waitsForDeletionOfG = false
+        save(state)
+        if row == nil, now.saysDeleted {
+            result(.pass, "the search finds nothing and the upload status says deleted; the probe sent nothing again")
+        } else if row != nil {
+            result(.fail, "the ride is still in the list. Was it deleted on strava.com?")
+        } else {
+            result(.fail, "the search finds nothing, and the upload status does not say deleted")
+        }
+    }
+
+    /// T13. Reads test activities A and E back.
+    private func verify() async throws {
+        guard let state = loadState() else { throw ProbeError.noState }
+        let token = try await client.rideUploadToken()
+        guard try await canReadActivities(token) else { return }
+        var failures: [String] = []
+        for (ride, wantsMap) in [("A", true), ("E", false)] {
+            guard let activity = state.activity(of: ride) else {
+                failures.append("ride \(ride) has no activity")
+                continue
+            }
+            let answer = try await get("activities/\(activity)", token: token, kind: "activity \(ride)")
+            guard answer.http == 200, let fields = answer.json as? [String: Any] else {
+                failures.append("ride \(ride) could not be read (http \(answer.http))")
+                continue
+            }
+            let visibility = fields["visibility"] as? String ?? "missing"
+            let heartRate = fields["has_heartrate"] as? Bool ?? false
+            let polyline = ((fields["map"] as? [String: Any])?["summary_polyline"] as? String) ?? ""
+            let device = fields["device_name"] as? String ?? ""
+            say("ride \(ride): visibility=\(visibility) has_heartrate=\(heartRate ? "yes" : "no") "
+                + "map=\(polyline.isEmpty ? "none" : "yes") device_is_bicino_one=\(device == "Bicino One" ? "yes" : "no")")
+            if visibility != "only_me" { failures.append("ride \(ride) is not only_me") }
+            if device != "Bicino One" { failures.append("ride \(ride) does not show Bicino One") }
+            if polyline.isEmpty == wantsMap { failures.append("ride \(ride): map \(wantsMap ? "missing" : "present")") }
+            if !heartRate { failures.append("ride \(ride) has no heart rate") }
+        }
+        if failures.isEmpty {
+            result(.pass, "rides A and E read back as expected")
+        } else {
+            result(.fail, failures.joined(separator: "; "))
         }
     }
 
     private func forget() {
         try? FileManager.default.removeItem(at: Self.folder)
-        say("forgot the remembered uploads and Strava's answers on this phone")
+        result(.pass, "forgot the remembered uploads and Strava's answers on this phone")
     }
 
     // MARK: - Talking to Strava
@@ -283,17 +643,77 @@ final class StravaUploadProbe {
         let request = StravaRideUploadAPI.uploadRequest(
             accessToken: token.accessToken, workoutID: rideID, format: .tcx, boundary: boundary
         )
-        let response = try await send(request, body)
-        keep(kind: "post " + kind, response)
-        return Answer(response)
+        return try await call(request, body: body, kind: "post " + kind)
     }
 
     private func read(_ uploadID: Int64, token: StravaRideUploadToken, kind: String) async throws -> Answer {
-        let response = try await send(
-            StravaRideUploadAPI.statusRequest(accessToken: token.accessToken, uploadID: uploadID), nil
+        try await call(
+            StravaRideUploadAPI.statusRequest(accessToken: token.accessToken, uploadID: uploadID),
+            body: nil, kind: "status " + kind
         )
-        keep(kind: "status " + kind, response)
-        return Answer(response)
+    }
+
+    private func get(_ path: String, token: StravaRideUploadToken, kind: String) async throws -> Answer {
+        guard let url = URL(string: "https://\(StravaRideUploadAPI.host)/api/v3/\(path)") else {
+            throw ProbeError.missing("a request could not be built")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        request.httpShouldHandleCookies = false
+        return try await call(request, body: nil, kind: "get " + kind)
+    }
+
+    /// Sends one request to Strava's own address, follows no redirect, and
+    /// keeps the full answer on this phone only.
+    private func call(_ request: URLRequest, body: Data?, kind: String) async throws -> Answer {
+        guard let url = request.url, StravaRideUploadTransport.isStrava(url) else {
+            throw StravaRideUploadTransportError.notSent
+        }
+        let watch = StravaRideUploadTaskWatch()
+        let data: Data
+        let response: URLResponse
+        do {
+            if let body {
+                (data, response) = try await session.upload(for: request, from: body, delegate: watch)
+            } else {
+                (data, response) = try await session.data(for: request, delegate: watch)
+            }
+        } catch {
+            throw StravaRideUploadTransport.failure(for: error, bodyBytesSent: watch.bodyBytesSent)
+        }
+        guard let http = response as? HTTPURLResponse else { throw StravaRideUploadTransportError.noAnswer }
+        keep(kind: kind, status: http.statusCode, body: data)
+        let json = try? JSONSerialization.jsonObject(with: data)
+        let fields = json as? [String: Any] ?? [:]
+        var text = (fields["error"] as? String) ?? ""
+        if text.isEmpty, let message = fields["message"] as? String {
+            // A refusal: {"message": "...", "errors": [{"resource", "field", "code"}]}.
+            let details = (fields["errors"] as? [[String: Any]] ?? []).map { item in
+                ["resource", "field", "code"].compactMap { item[$0] as? String }.joined(separator: "/")
+            }
+            text = ([message] + details).joined(separator: " | ")
+        }
+        func windows(_ usage: String, _ limit: String) -> String {
+            let both = [usage, limit].allSatisfy { name in
+                let parts = (http.value(forHTTPHeaderField: name) ?? "").split(separator: ",")
+                return parts.count == 2 && parts.allSatisfy { Int($0.trimmingCharacters(in: .whitespaces)) != nil }
+            }
+            return both ? "both" : "missing"
+        }
+        return Answer(
+            http: http.statusCode,
+            uploadID: (fields["id"] as? NSNumber)?.int64Value,
+            externalID: fields["external_id"] as? String,
+            error: text.isEmpty ? nil : text,
+            status: fields["status"] as? String,
+            activityID: (fields["activity_id"] as? NSNumber)?.int64Value,
+            json: json,
+            overallHeaders: windows("X-RateLimit-Usage", "X-RateLimit-Limit"),
+            readHeaders: windows("X-ReadRateLimit-Usage", "X-ReadRateLimit-Limit")
+        )
     }
 
     /// Asks a few times, further and further apart, so the app's shared read
@@ -311,20 +731,43 @@ final class StravaUploadProbe {
             answer = next
             if next.http != 200 || next.activityID != nil || next.error != nil { break }
         }
-        guard let answer else { throw ProbeError.noUploadID }
+        guard let answer else { throw ProbeError.missing("no status was read") }
         return (answer, Int(Date().timeIntervalSince(started).rounded()), reads)
     }
 
-    private func sayStatuses(_ state: State, token: StravaRideUploadToken, moment: String) async throws {
-        for upload in state.uploads {
-            let answer = try await read(upload.uploadID, token: token, kind: "status")
-            say("Q5 upload status of '\(upload.label)' \(moment): http=\(answer.http) "
-                + "status=\(scrub(answer.status)) error=\(duplicateOrText(answer.error, state)) "
-                + "activity_in_answer=\(yesNo(answer.activityID))")
-        }
+    /// One read that tells whether this token may read activities at all.
+    /// The cases of part 2 stop here until the server asks for that.
+    private func canReadActivities(_ token: StravaRideUploadToken) async throws -> Bool {
+        let answer = try await get("athlete/activities?per_page=1", token: token, kind: "may read")
+        if answer.http == 200 { return true }
+        result(.blocked, "this token may not read activities (http \(answer.http)): part 2 waits for the server step")
+        return false
     }
 
-    // MARK: - The made-up ride
+    /// Searches the rider's activities round the ride's time for its UUID in
+    /// `external_id`, as the server's list read will.
+    private func searchList(
+        for rideID: UUID, around start: Date, token: StravaRideUploadToken
+    ) async throws -> (uploadID: Int64?, activityID: Int64?)? {
+        let after = Int(start.timeIntervalSince1970) - 48 * 3_600
+        let before = Int(start.timeIntervalSince1970) + 15 * 60 + 24 * 3_600
+        let answer = try await get(
+            "athlete/activities?after=\(after)&before=\(before)&per_page=200", token: token, kind: "list"
+        )
+        guard answer.http == 200, let rows = answer.json as? [[String: Any]] else {
+            throw ProbeError.missing("the list could not be read (http \(answer.http))")
+        }
+        let wanted = rideID.uuidString.lowercased()
+        for row in rows {
+            guard let externalID = row["external_id"] as? String, externalID.lowercased().contains(wanted) else {
+                continue
+            }
+            return ((row["upload_id"] as? NSNumber)?.int64Value, (row["id"] as? NSNumber)?.int64Value)
+        }
+        return nil
+    }
+
+    // MARK: - The made-up rides
 
     /// Ten past three at night, three days ago, in this phone's time zone.
     private static func nightStart() -> Date {
@@ -334,6 +777,10 @@ final class StravaUploadProbe {
         parts.hour = 3
         parts.minute = 10
         return calendar.date(from: parts) ?? day
+    }
+
+    private func rideA(_ state: State) -> StravaRideUploadRide {
+        ride(id: state.rideA, start: state.start, shift: 0, radius: 600)
     }
 
     /// A quarter of an hour round a circle, a point every five seconds.
@@ -365,10 +812,18 @@ final class StravaUploadProbe {
         return file
     }
 
-    // MARK: - Findings, without Strava's numbers
+    // MARK: - Result lines, without Strava's numbers
 
     private func say(_ text: String) {
-        print("STRAVA-PROBE [\(scenario)] \(text)")
+        print("STRAVA-PROBE [\(tag)] \(text)")
+    }
+
+    private func result(_ result: Result, _ evidence: String) {
+        say("RESULT=\(result.rawValue) \(evidence)")
+    }
+
+    private func sayDry(_ item: Case) {
+        print("STRAVA-PROBE [\(item.id) \(item.name)] DRY part=\(item.part) sends: \(item.sends). pass: \(item.pass)")
     }
 
     private func yesNo(_ value: Int64?) -> String { value == nil ? "no" : "yes" }
@@ -398,38 +853,54 @@ final class StravaUploadProbe {
         return "\"\(result)\""
     }
 
-    /// For a duplicate answer, which activity it names: one of this test's, or
-    /// another one.
-    private func duplicateOrText(_ text: String?, _ state: State) -> String {
-        guard let text, let duplicate = StravaRideUploadAPI.duplicateActivity(in: text) else {
-            return scrub(text)
+    /// Undoes the HTML escapes Strava's error text may carry.
+    private static func unescaped(_ text: String) -> String {
+        var result = text
+        for (escape, plain) in [
+            ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"),
+            ("&#x2F;", "/"), ("&#47;", "/"), ("&amp;", "&"),
+        ] {
+            result = result.replacingOccurrences(of: escape, with: plain, options: .caseInsensitive)
         }
-        guard let id = duplicate.id else { return "duplicate, no activity named" }
+        return result
+    }
+
+    private func textForm(_ text: String?) -> String {
+        guard let text, !text.isEmpty else { return "none" }
+        if Self.unescaped(text) != text { return "html-escaped" }
+        return text.contains("<a ") ? "has-link" : "plain"
+    }
+
+    /// For a duplicate answer, which test ride's activity it names.
+    private func duplicateTarget(_ text: String?, _ state: State) -> String {
+        guard let text, let duplicate = StravaRideUploadAPI.duplicateActivity(in: Self.unescaped(text)) else {
+            return "no duplicate answer"
+        }
+        guard let id = duplicate.id else { return "a duplicate, no activity named" }
+        let needsUnescape = StravaRideUploadAPI.duplicateActivity(in: text)?.id != id
         if let upload = state.uploads.first(where: { $0.activityID == id }) {
-            return "duplicate of the activity from '\(upload.label)'"
+            return "ride \(upload.ride)'s activity" + (needsUnescape ? " (only after unescaping)" : "")
         }
-        return "duplicate of an activity this test does not know"
+        return "an activity this test does not know"
     }
 
-    private func sameActivity(_ activityID: Int64?, _ state: State) -> String {
-        guard let activityID else { return "result=no activity" }
-        let first = state.uploads.first(where: { $0.label == "first" })?.activityID
-        return activityID == first ? "result=the first send's activity" : "result=a new activity"
+    private func duplicateOrText(_ text: String?, _ state: State) -> String {
+        let target = duplicateTarget(text, state)
+        return target == "no duplicate answer" ? scrub(text) : "duplicate of \(target)"
     }
 
-    private func sayActivityCount(_ state: State) {
-        let count = Set(state.uploads.compactMap(\.activityID)).count
-        say("test activities on Strava from this test: \(count), named 'Bicino test ride (delete me)'")
+    private func fingerprint(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(3).map { String(format: "%02x", $0) }.joined()
     }
 
     private func describe(_ error: Error) -> String {
         switch error {
-        case ProbeError.noState: return "nothing remembered yet: run 'first' before this"
+        case ProbeError.noState: return "nothing remembered yet: run 'only-you' first"
         case ProbeError.noFile: return "the test file could not be built"
-        case ProbeError.noUploadID: return "the first send has no upload to ask about"
+        case ProbeError.missing(let what): return what
         case StravaIntegrationClientError.notConnected: return "this phone is not connected to Strava"
         case StravaIntegrationClientError.activityScopeRequired, StravaIntegrationClientError.scopeRequired:
-            return "upload is not allowed yet: turn on Upload rides to Strava and sign in"
+            return "upload is not allowed yet: turn on Upload Rides to Strava and sign in"
         case StravaIntegrationClientError.activityUploadUnavailable:
             return "Bicino's server does not offer upload to this app"
         case StravaRideUploadTransportError.notSent: return "nothing left the phone (no connection)"
@@ -444,6 +915,16 @@ final class StravaUploadProbe {
         URL.applicationSupportDirectory.appending(path: "StravaUploadProbe", directoryHint: .isDirectory)
     }
 
+    /// The state every sending case but the first needs: ride A sent, and
+    /// seen by the owner as Only You.
+    private func sendingState() throws -> State {
+        guard let state = loadState() else { throw ProbeError.noState }
+        guard state.onlyYouConfirmed else {
+            throw ProbeError.missing("ride A is not confirmed as Only You yet: nothing else may be sent")
+        }
+        return state
+    }
+
     private func loadState() -> State? {
         guard let data = try? Data(contentsOf: Self.folder.appending(path: "state.json")) else { return nil }
         return try? JSONDecoder().decode(State.self, from: data)
@@ -456,10 +937,13 @@ final class StravaUploadProbe {
         }
     }
 
-    private func remember(_ answer: Answer, as label: String, in state: inout State) {
+    private func remember(_ answer: Answer, as label: String, ride: String, in state: inout State) {
+        // Saved even without an upload, so a second 'only-you' cannot start.
+        defer { save(state) }
         guard let uploadID = answer.uploadID else { return }
-        state.uploads.append(.init(label: label, uploadID: uploadID, activityID: answer.activityID, sentAt: Date()))
-        save(state)
+        state.uploads.append(.init(
+            label: label, ride: ride, uploadID: uploadID, activityID: answer.activityID, sentAt: Date()
+        ))
     }
 
     private func update(_ answer: Answer, uploadID: Int64, in state: inout State) {
@@ -468,11 +952,21 @@ final class StravaUploadProbe {
         save(state)
     }
 
+    /// Strava's numbers are kept seven days at most, here as everywhere.
+    private func expireOldFiles() {
+        let folder = Self.folder
+        let created = loadState()?.createdAt
+            ?? (try? FileManager.default.attributesOfItem(atPath: folder.path)[.creationDate] as? Date)
+        guard let created, Date().timeIntervalSince(created) > 7 * 24 * 3_600 else { return }
+        try? FileManager.default.removeItem(at: folder)
+        say("what this phone remembered of the test was older than seven days and is removed")
+    }
+
     /// Strava's full answer, kept on this phone only.
-    private func keep(kind: String, _ response: StravaRideUploadResponse) {
+    private func keep(kind: String, status: Int, body: Data) {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let text = String(data: response.body, encoding: .utf8) ?? ""
-        let line = "\(Date().ISO8601Format()) [\(scenario)] \(kind) http=\(response.status) \(text)\n"
+        let text = String(data: body.prefix(64 * 1_024), encoding: .utf8) ?? ""
+        let line = "\(Date().ISO8601Format()) [\(tag)] \(kind) http=\(status) \(text)\n"
         let url = Self.folder.appending(path: "answers.log")
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
