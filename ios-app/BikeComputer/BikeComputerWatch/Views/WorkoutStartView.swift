@@ -160,27 +160,27 @@ struct WorkoutStartView: View {
     private var failureMessage: String {
         switch manager.snapshot.errorCode {
         case .authorizationDenied:
-            "Health access was denied. No workout was saved."
+            String(localized: "Health access was denied. No workout was saved.")
         case .anotherWorkoutActive:
-            "Another app took over the Watch workout session. Check the Watch before starting again."
+            String(localized: "Another app took over the Watch workout session. Check the Watch before starting again.")
         case .setupRequired:
-            "Finish workout setup before starting."
+            String(localized: "Finish workout setup before starting.")
         case .watchUnavailable:
-            "This Watch is unavailable for workouts."
+            String(localized: "This Watch is unavailable for workouts.")
         case .finalSummaryUnavailable:
-            "The final workout summary was not available. Check Health before starting again."
+            String(localized: "The final workout summary was not available. Check Health before starting again.")
         case .terminalChoiceConflict:
-            "The other finish choice was already committed."
+            String(localized: "The other finish choice was already committed.")
         case .terminalChoiceUnconfirmed:
-            "The requested finish choice could not be confirmed."
+            String(localized: "The requested finish choice could not be confirmed.")
         case .segmentMarkFailed:
-            "A segment could not be marked. The workout itself is unchanged."
+            String(localized: "A segment could not be marked. The workout itself is unchanged.")
         case .segmentMarkUnconfirmed:
-            "A segment is still being confirmed. Check the live workout."
+            String(localized: "A segment is still being confirmed. Check the live workout.")
         case .segmentFinalizationPending:
-            "Open the live workout to finish saving a pending segment."
+            String(localized: "Open the live workout to finish saving a pending segment.")
         case .sessionFailed, .unknown, nil:
-            "The workout couldn’t be started or recovered."
+            String(localized: "The workout couldn’t be started or recovered.")
         }
     }
 }

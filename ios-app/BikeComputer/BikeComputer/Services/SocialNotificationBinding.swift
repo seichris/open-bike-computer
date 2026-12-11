@@ -70,9 +70,9 @@ final class SocialNotificationBinding {
                 status = .registered
                 return true
             } catch SocialFailure.server("notification_binding_in_use") {
-                status = .unavailable("Alerts for this phone are linked to another Bicino installation.")
+                status = .unavailable(String(localized: "Alerts for this phone are linked to another Bicino installation."))
             } catch {
-                status = .unavailable("Request and invitation alerts are temporarily unavailable.")
+                status = .unavailable(String(localized: "Request and invitation alerts are temporarily unavailable."))
             }
             return false
         }

@@ -212,10 +212,10 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
                     record = nil
                 } else {
                     do { try persistence.clear(sessionID: current.sessionID); record = nil }
-                    catch { message = "Workout setup failed and its recovery record could not be cleared. Reopen Bicino before starting again." }
+                    catch { message = String(localized: "Workout setup failed and its recovery record could not be cleared. Reopen Bicino before starting again.") }
                 }
             }
-            message = message ?? "iPhone workout could not start. Allow Workouts in Settings › Health › Apps › Bicino, then try again."
+            message = message ?? String(localized: "iPhone workout could not start. Allow Workouts in Settings › Health › Apps › Bicino, then try again.")
             // As before the reducer, a failed start always ends failed, even if a
             // discard during startup already ended the recording.
             if !applyLifecycle(.fail) { adoptLifecycle(.failed) }
@@ -312,7 +312,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
                 return
             }
             adoptLifecycle(.ending)
-            message = "The iPhone recording could not be recovered. Its save status is unknown; check Apple Health. Bicino will not create a duplicate recording."
+            message = String(localized: "The iPhone recording could not be recovered. Its save status is unknown; check Apple Health. Bicino will not create a duplicate recording.")
             var unresolved = expected
             unresolved.phase = .unresolved
             try persist(unresolved)
@@ -393,7 +393,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
         if let choice = next.finishChoice {
             finish(choice)
         } else if state == .ending || state == .starting {
-            message = "An interrupted iPhone workout needs attention. Choose End and Save or Discard; Bicino will not start a second session."
+            message = String(localized: "An interrupted iPhone workout needs attention. Choose End and Save or Discard; Bicino will not start a second session.")
             store.recordingMessage = message
         }
     }
@@ -417,7 +417,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
                   store.presentation.pendingControl == control else { return }
             pendingTransitionOrigin = nil
             store.failPendingControl(control, error: .sessionFailed)
-            message = "iPhone did not confirm the workout control. Check the current state before trying again."
+            message = String(localized: "iPhone did not confirm the workout control. Check the current state before trying again.")
             store.recordingMessage = message
         }
     }
@@ -463,12 +463,12 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
               finalization == nil, store.presentation.pendingControl != .markSegment else { return }
         if choice == .save,
            record.pendingNativeTransitions?.isEmpty == false || store.presentation.pendingControl != nil {
-            message = "The workout transition is still being recorded. Wait or reopen Bicino to recover it before saving."
+            message = String(localized: "The workout transition is still being recorded. Wait or reopen Bicino to recover it before saving.")
             store.recordingMessage = message
             return
         }
         if choice == .save, !collectionStarted {
-            message = "This recording has not started collecting. Wait for startup, or explicitly discard the interrupted setup."
+            message = String(localized: "This recording has not started collecting. Wait for startup, or explicitly discard the interrupted setup.")
             store.recordingMessage = message
             return
         }
@@ -481,7 +481,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
         }
         do { try persist(admitted) }
         catch {
-            message = "The finish choice could not be stored safely. The workout has not been stopped. Try again after unlocking iPhone."
+            message = String(localized: "The finish choice could not be stored safely. The workout has not been stopped. Try again after unlocking iPhone.")
             store.recordingMessage = message
             return
         }
@@ -497,7 +497,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
             // No collected workout exists to save. A discard remains explicit.
             if choice == .discard { beginFinalization() }
             else {
-                message = "The recovered workout never started collecting. Discard it after checking Health."
+                message = String(localized: "The recovered workout never started collecting. Discard it after checking Health.")
                 store.recordingMessage = message
             }
         case .running, .paused: session.stopActivity(with: endDate)
@@ -570,7 +570,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
                 if choice == .discard || savedWorkout != nil { publish() }
             } catch {
                 guard self.record?.sessionID == id else { return }
-                message = "iPhone could not confirm the finish. Unlock it and retry the same finish choice. Check Apple Health before recording again."
+                message = String(localized: "iPhone could not confirm the finish. Unlock it and retry the same finish choice. Check Apple Health before recording again.")
                 store.recordingMessage = message
                 // Keep the original session/builder and immutable disposition.
                 // A failed save never enables a new recording or a discard.
@@ -586,7 +586,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
         // Recovery can complete a recording it never saw running.
         if !lifecycle.apply(.sessionEnded) { adoptLifecycle(.ended, choice: choice) }
         message = choice == .save && (routeWriteFailed || distanceWriteFailed || cyclingMetricsWriteFailed)
-            ? "Workout saved, but some GPS data could not be written. Review the ride in Apple Health."
+            ? String(localized: "Workout saved, but some GPS data could not be written. Review the ride in Apple Health.")
             : nil
         publish()
     }
@@ -833,7 +833,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
         guard locationQueue.append(contentsOf: [LocationWrite(location: location, distance: sample)]) else {
             routeWriteFailed = true
             distanceWriteFailed = true
-            message = "GPS writing fell behind. The workout continues, but its route or distance may be incomplete."
+            message = String(localized: "GPS writing fell behind. The workout continues, but its route or distance may be incomplete.")
             store.recordingMessage = message
             return
         }
@@ -859,7 +859,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
                 guard generation == expectedGeneration else { return }
                 locationQueue.markInserted(count: batch.count)
                 if routeWriteFailed || distanceWriteFailed {
-                    message = "Some GPS samples could not be written. The workout continues, but its route or distance may be incomplete."
+                    message = String(localized: "Some GPS samples could not be written. The workout continues, but its route or distance may be incomplete.")
                 }
                 publish()
             }
@@ -1071,7 +1071,7 @@ extension PhoneWorkoutRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDe
                         try await recordNativeTransition(paused: toState == .paused, at: date)
                     } catch {
                         guard session === workoutSession else { return }
-                        message = "The workout transition could not be recorded. Reopen Bicino to retry this original workout before saving."
+                        message = String(localized: "The workout transition could not be recorded. Reopen Bicino to retry this original workout before saving.")
                         store.recordingMessage = message
                         store.failPendingControl(toState == .paused ? .pause : .resume, error: .sessionFailed)
                         return
@@ -1091,7 +1091,7 @@ extension PhoneWorkoutRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDe
                 if var next = record {
                     next.phase = state == .running ? .running : .paused
                     do { try persist(next) }
-                    catch { message = "Workout continues, but recovery bookkeeping could not be updated. Keep Bicino running." }
+                    catch { message = String(localized: "Workout continues, but recovery bookkeeping could not be updated. Keep Bicino running.") }
                 }
                 store.confirmSessionState(state, at: date)
                 publish()
@@ -1105,13 +1105,13 @@ extension PhoneWorkoutRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDe
                 publish()
                 if record?.finishChoice != nil { beginFinalization() }
                 else {
-                    message = "The iPhone session stopped. Choose End and Save or Discard to finish it."
+                    message = String(localized: "The iPhone session stopped. Choose End and Save or Discard to finish it.")
                     store.recordingMessage = message
                 }
             case .ended:
                 if record?.phase != .finished, finalization == nil {
                     _ = lifecycle.apply(.sessionStopped)
-                    message = "iPhone ended the session without a confirmed saved result. Check Health before recording again."
+                    message = String(localized: "iPhone ended the session without a confirmed saved result. Check Health before recording again.")
                     publish(error: .finalSummaryUnavailable)
                 }
             case .notStarted, .prepared: break
@@ -1124,7 +1124,7 @@ extension PhoneWorkoutRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDe
         Task { @MainActor [weak self] in
             guard let self, session === workoutSession, record?.phase != .finished else { return }
             _ = lifecycle.apply(.sessionStopped)
-            message = "The iPhone workout was interrupted. Review this recording before starting another; Bicino has not saved or discarded it automatically."
+            message = String(localized: "The iPhone workout was interrupted. Review this recording before starting another; Bicino has not saved or discarded it automatically.")
             publish(error: Self.safeError(error))
         }
     }

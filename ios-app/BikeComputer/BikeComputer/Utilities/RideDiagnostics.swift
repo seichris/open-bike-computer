@@ -210,11 +210,11 @@ enum RideIssueCode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .navigationWrong: return "Navigation looked wrong"
-        case .deviceBlank: return "Device screen went blank"
-        case .connectionDrop: return "Connection dropped"
-        case .sensorMissing: return "Sensor data disappeared"
-        case .other: return "Other issue"
+        case .navigationWrong: return String(localized: "Navigation looked wrong")
+        case .deviceBlank: return String(localized: "Device screen went blank")
+        case .connectionDrop: return String(localized: "Connection dropped")
+        case .sensorMissing: return String(localized: "Sensor data disappeared")
+        case .other: return String(localized: "Other issue")
         }
     }
 }

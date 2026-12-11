@@ -147,7 +147,7 @@ private struct UnconfirmedWatchWorkoutView: View {
     @State private var showsConfirmation = false
 
     private var resolutionTitle: String {
-        coordinator.phoneSupported ? "Start on iPhone" : "Clear Watch Attempt"
+        coordinator.phoneSupported ? String(localized: "Start on iPhone") : String(localized: "Clear Watch Attempt")
     }
 
     var body: some View {
@@ -269,9 +269,9 @@ struct WorkoutRideContinuationSummaryView: View {
 
     private static func phoneDetail(_ phone: WorkoutRideContinuationSummary.Part) -> String {
         switch phone.outcome {
-        case .saved: return "Saved in Fitness as its own workout"
-        case .discarded: return "Discarded. Apple Watch’s part is unaffected."
-        case nil: return phone.endedAt == nil ? "Recording on iPhone" : "Ended"
+        case .saved: return String(localized: "Saved in Fitness as its own workout")
+        case .discarded: return String(localized: "Discarded. Apple Watch’s part is unaffected.")
+        case nil: return phone.endedAt == nil ? String(localized: "Recording on iPhone") : String(localized: "Ended")
         }
     }
 
@@ -279,17 +279,17 @@ struct WorkoutRideContinuationSummaryView: View {
     /// showed it saved; a discard on Apple Watch is never described as kept.
     private var watchDetail: String {
         if summary.watchDiscarded {
-            return "Discarded on Apple Watch, so it isn’t in Fitness. This ride keeps its last report from before the handoff."
+            return String(localized: "Discarded on Apple Watch, so it isn’t in Fitness. This ride keeps its last report from before the handoff.")
         }
         switch (summary.watchSaved, summary.watchRecordedPastHandoff) {
         case (true, true):
-            return "Apple Watch kept recording after the handoff. Its own Fitness workout keeps all of it; this ride counts it only up to its last data before the handoff."
+            return String(localized: "Apple Watch kept recording after the handoff. Its own Fitness workout keeps all of it; this ride counts it only up to its last data before the handoff.")
         case (true, false):
-            return "Saved in Fitness as its own workout"
+            return String(localized: "Saved in Fitness as its own workout")
         case (false, true):
-            return "Apple Watch kept recording after the handoff. This ride counts it only up to its last data before the handoff. End that workout on Apple Watch to keep it in Fitness."
+            return String(localized: "Apple Watch kept recording after the handoff. This ride counts it only up to its last data before the handoff. End that workout on Apple Watch to keep it in Fitness.")
         case (false, false):
-            return "Apple Watch saves its part when it can; the totals here are its last report."
+            return String(localized: "Apple Watch saves its part when it can; the totals here are its last report.")
         }
     }
 
@@ -342,7 +342,7 @@ struct WorkoutRideContinuationSummaryView: View {
 
     private static func range(_ part: WorkoutRideContinuationSummary.Part) -> String {
         if let end = part.endedAt { return "\(clock(part.startedAt))–\(clock(end))" }
-        return "From \(clock(part.startedAt))"
+        return String(localized: "From \(clock(part.startedAt))")
     }
 
     private static func clock(_ date: Date) -> String {

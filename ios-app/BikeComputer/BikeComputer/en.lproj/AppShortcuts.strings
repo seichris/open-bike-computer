@@ -1,0 +1,37 @@
+/* Siri phrases for App Shortcuts. Every phrase names ${applicationName}. */
+
+"${applicationName} ${screen} screen" = "${applicationName} ${screen} screen";
+"${applicationName} end ride" = "${applicationName} end ride";
+"${applicationName} end workout" = "${applicationName} end workout";
+"${applicationName} find a ${place}" = "${applicationName} find a ${place}";
+"${applicationName} finish ride" = "${applicationName} finish ride";
+"${applicationName} finish workout" = "${applicationName} finish workout";
+"${applicationName} lap" = "${applicationName} lap";
+"${applicationName} mark segment" = "${applicationName} mark segment";
+"${applicationName} new segment" = "${applicationName} new segment";
+"${applicationName} next screen" = "${applicationName} next screen";
+"${applicationName} pause ride" = "${applicationName} pause ride";
+"${applicationName} pause workout" = "${applicationName} pause workout";
+"${applicationName} previous screen" = "${applicationName} previous screen";
+"${applicationName} resume ride" = "${applicationName} resume ride";
+"${applicationName} resume workout" = "${applicationName} resume workout";
+"${applicationName} segment" = "${applicationName} segment";
+"${applicationName} start ride" = "${applicationName} start ride";
+"${applicationName} start workout" = "${applicationName} start workout";
+"${applicationName} stop ride" = "${applicationName} stop ride";
+"${applicationName} stop workout" = "${applicationName} stop workout";
+"Find a ${place} on my route in ${applicationName}" = "Find a ${place} on my route in ${applicationName}";
+"Find a ${place} on my route with ${applicationName}" = "Find a ${place} on my route with ${applicationName}";
+"Mark a segment with ${applicationName}" = "Mark a segment with ${applicationName}";
+"Next screen on ${applicationName}" = "Next screen on ${applicationName}";
+"Open ${screen} screen on ${applicationName}" = "Open ${screen} screen on ${applicationName}";
+"Open the ${screen} screen in ${applicationName}" = "Open the ${screen} screen in ${applicationName}";
+"Pause my ride on ${applicationName}" = "Pause my ride on ${applicationName}";
+"Previous screen on ${applicationName}" = "Previous screen on ${applicationName}";
+"Resume my ride on ${applicationName}" = "Resume my ride on ${applicationName}";
+"Show ${screen} on ${applicationName}" = "Show ${screen} on ${applicationName}";
+"Show the next ${applicationName} screen" = "Show the next ${applicationName} screen";
+"Start a ride with ${applicationName}" = "Start a ride with ${applicationName}";
+"Start a workout with ${applicationName}" = "Start a workout with ${applicationName}";
+"Switch ${applicationName} to ${screen}" = "Switch ${applicationName} to ${screen}";
+"Where's the nearest ${place} on ${applicationName}" = "Where's the nearest ${place} on ${applicationName}";

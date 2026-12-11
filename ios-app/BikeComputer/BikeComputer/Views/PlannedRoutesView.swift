@@ -144,7 +144,7 @@ struct SavedRoutesSettingsSection: View {
         ) {
             Button("OK", role: .cancel) { errorMessage = nil }
         } message: {
-            Text(errorMessage ?? "Unknown error")
+            Text(errorMessage ?? String(localized: "Unknown error"))
         }
         .onAppear {
             routeLibrary.reload()
@@ -184,7 +184,7 @@ struct SavedRoutesSettingsSection: View {
             let cocoa = error as NSError
             if cocoa.domain == NSCocoaErrorDomain && cocoa.code == NSUserCancelledError { return }
             errorMessage = (error as? LocalizedError)?.errorDescription ??
-                "The GPX route could not be imported."
+                String(localized: "The GPX route could not be imported.")
         }
     }
 
@@ -207,7 +207,7 @@ struct SavedRoutesSettingsSection: View {
             try routeLibrary.delete(route)
         } catch {
             errorMessage =
-                "Deletion could not be completed safely. Reopen Saved Routes to retry cleanup."
+                String(localized: "Deletion could not be completed safely. Reopen Saved Routes to retry cleanup.")
         }
     }
 
@@ -433,7 +433,7 @@ struct SavedRoutesSettingsSection: View {
     private func expiredStravaRow(
         _ bookmark: StravaRouteReloadBookmarkV1
     ) -> some View {
-        let displayName = bookmark.localAlias ?? "Strava route"
+        let displayName = bookmark.localAlias ?? String(localized: "Strava route")
         return VStack(alignment: .leading, spacing: 6) {
             if layout == .grid {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -492,7 +492,7 @@ struct SavedRoutesSettingsSection: View {
             do {
                 try routeLibrary.deleteExpiredStravaBookmark(bookmark)
             } catch {
-                errorMessage = "The expired route reference could not be deleted safely."
+                errorMessage = String(localized: "The expired route reference could not be deleted safely.")
             }
         } label: {
             Image(systemName: "trash")
@@ -641,11 +641,11 @@ struct SavedRoutesSettingsSection: View {
     ) -> (label: String, icon: String, color: Color)? {
         switch status {
         case .transferring:
-            ("Queued", "clock", .secondary)
+            (String(localized: "Queued"), "clock", .secondary)
         case .deleting:
-            ("Deleting", "clock", .secondary)
+            (String(localized: "Deleting"), "clock", .secondary)
         case .rejected(let reason):
-            (reason == "watch_update_required" ? "Update Watch app" : "Sync failed",
+            (reason == "watch_update_required" ? String(localized: "Update Watch app") : String(localized: "Sync failed"),
              "exclamationmark.triangle.fill", .red)
         case .localOnly, .ready:
             nil

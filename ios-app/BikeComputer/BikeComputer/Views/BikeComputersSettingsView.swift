@@ -112,7 +112,7 @@ struct BikeComputersSettingsView: View {
                       !bleManager.isDiscoveringDevices {
                 Section {
                     HStack(spacing: 12) {
-                        if !status.contains("deregistered") {
+                        if status != String(localized: "Bicino deregistered.") {
                             ProgressView()
                         }
                         Text(status)
@@ -366,7 +366,9 @@ private struct KnownBikeComputerRow: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(device.name), \(isConnected ? "Connected" : "Not connected")"
+            isConnected
+                ? String(localized: "\(device.name), Connected")
+                : String(localized: "\(device.name), Not connected")
         )
     }
 }
@@ -453,7 +455,7 @@ struct BikeComputerPairingFlow: View {
                     Section {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text(bleManager.pairingStatusMessage ?? "Preparing secure pairing…")
+                            Text(bleManager.pairingStatusMessage ?? String(localized: "Preparing secure pairing…"))
                         }
                     }
                 } else {
@@ -611,10 +613,10 @@ private struct BikeComputerDetailView: View {
                             )
                         }
                     }
-                    DeviceValueRow(title: "Device ID", value: device.shortIdentifier)
+                    DeviceValueRow(title: String(localized: "Device ID"), value: device.shortIdentifier)
                     DeviceValueRow(
-                        title: "Status",
-                        value: bleManager.isConnected(to: device) ? "Connected" : "Disconnected"
+                        title: String(localized: "Status"),
+                        value: bleManager.isConnected(to: device) ? String(localized: "Connected") : String(localized: "Disconnected")
                     )
                 }
 
@@ -632,7 +634,7 @@ private struct BikeComputerDetailView: View {
                           let status = bleManager.pairingStatusMessage {
                     Section {
                         HStack(spacing: 12) {
-                            if !status.contains("deregistered") { ProgressView() }
+                            if status != String(localized: "Bicino deregistered.") { ProgressView() }
                             Text(status)
                         }
                     }
@@ -714,13 +716,13 @@ private struct BikeComputerDetailView: View {
             return name
         }
         if !state.isSupported {
-            return "Unavailable"
+            return String(localized: "Unavailable")
         }
         if !state.isPaired {
-            return "Not paired"
+            return String(localized: "Not paired")
         }
         if !state.isWatchAppInstalled {
-            return "Bicino not installed"
+            return String(localized: "Bicino not installed")
         }
         return "Apple Watch"
     }
@@ -731,32 +733,32 @@ private struct BikeComputerDetailView: View {
         let isCurrentDevice = bleManager.connectedDeviceID == device.deviceID
         if isCurrentDevice,
            bleManager.watchControllerOperationStatus != nil {
-            return "Setting up…"
+            return String(localized: "Setting up…")
         }
         if isCurrentDevice,
            bleManager.watchControllerOperationError != nil {
-            return "Needs attention"
+            return String(localized: "Needs attention")
         }
         if bleManager.isWatchControllerConfigured(for: device) {
-            return "Ready"
+            return String(localized: "Ready")
         }
         guard bleManager.isConnected(to: device) else {
-            return "Connect Bicino to set up"
+            return String(localized: "Connect Bicino to set up")
         }
         guard bleManager.supportsScopedWatchController else {
-            return "Update firmware"
+            return String(localized: "Update firmware")
         }
         let state = bleManager.watchConnectivityState
         if !state.isPaired {
-            return "Pair an Apple Watch"
+            return String(localized: "Pair an Apple Watch")
         }
         if !state.isWatchAppInstalled {
-            return "Install Bicino on Watch"
+            return String(localized: "Install Bicino on Watch")
         }
         if !state.isReachable {
-            return "Open Watch app"
+            return String(localized: "Open Watch app")
         }
-        return "Setting up…"
+        return String(localized: "Setting up…")
     }
 
     @ViewBuilder
@@ -765,11 +767,11 @@ private struct BikeComputerDetailView: View {
     ) -> some View {
         Section {
             DeviceValueRow(
-                title: "Watch",
+                title: String(localized: "Watch"),
                 value: watchDisplayName()
             )
             DeviceValueRow(
-                title: "Direct rides",
+                title: String(localized: "Direct rides"),
                 value: directRideStatus(for: device)
             )
             if bleManager.watchConnectivityState.pendingControllerCleanupDeviceIDs.contains(device.deviceID) {
@@ -808,18 +810,18 @@ private struct BikeComputerDetailView: View {
         let isCurrentDevice = bleManager.connectedDeviceID == device.deviceID
         if bleManager.isWatchControllerConfigured(for: device),
            (!isCurrentDevice || bleManager.watchControllerOperationError == nil) {
-            return "Direct workout data and navigation switch to Apple Watch automatically when the iPhone is unavailable."
+            return String(localized: "Direct workout data and navigation switch to Apple Watch automatically when the iPhone is unavailable.")
         }
         if !bleManager.isConnected(to: device) {
-            return "Connect this Bicino to set up direct rides automatically."
+            return String(localized: "Connect this Bicino to set up direct rides automatically.")
         }
         if !bleManager.supportsScopedWatchController {
-            return "Install firmware with scoped Apple Watch controller support."
+            return String(localized: "Install firmware with scoped Apple Watch controller support.")
         }
         if !bleManager.watchConnectivityState.isReachable {
-            return "Unlock Apple Watch and open its Bicino app to finish automatic setup."
+            return String(localized: "Unlock Apple Watch and open its Bicino app to finish automatic setup.")
         }
-        return "The Watch receives ride-only access automatically. It cannot rename, reconfigure, transfer maps to, or deregister this Bicino."
+        return String(localized: "The Watch receives ride-only access automatically. It cannot rename, reconfigure, transfer maps to, or deregister this Bicino.")
     }
 }
 
@@ -844,9 +846,9 @@ private struct BicinoHardwareSettingsSections: View {
 
     private var displayInactivityFooter: String {
         guard bleManager.supportsDisplayInactivityTimeouts else {
-            return "When enabled, the display dims after 15 seconds and turns off after 45 seconds unless navigation, workout, transfer, or attention activity is active."
+            return String(localized: "When enabled, the display dims after 15 seconds and turns off after 45 seconds unless navigation, workout, transfer, or attention activity is active.")
         }
-        return "When enabled, the display dims after \(bleManager.displayDimTimeout.title) and turns off after \(bleManager.displayOffTimeout.title) unless navigation, workout, transfer, or attention activity is active."
+        return String(localized: "When enabled, the display dims after \(bleManager.displayDimTimeout.title) and turns off after \(bleManager.displayOffTimeout.title) unless navigation, workout, transfer, or attention activity is active.")
     }
 
     var body: some View {

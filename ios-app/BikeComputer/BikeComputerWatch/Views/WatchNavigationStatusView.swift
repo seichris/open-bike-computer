@@ -3,7 +3,7 @@ import SwiftUI
 struct WatchNavigationStatusView: View {
     @ObservedObject var navigationManager: WatchNavigationManager
     @ObservedObject var deviceLink: WatchDeviceLink
-    let farStartCancelTitle: String
+    let farStartCancelTitle: LocalizedStringKey
 
     @ViewBuilder
     var body: some View {
@@ -76,15 +76,15 @@ struct WatchNavigationStatusView: View {
                 HStack(spacing: 8) {
                     navigationTile(
                         text: offRouteDistance.map {
-                            "Off route by \(compactDistance($0))"
-                        } ?? "On route",
+                            String(localized: "Off route by \(compactDistance($0))")
+                        } ?? String(localized: "On route"),
                         icon: offRouteDistance == nil
                             ? "checkmark.circle.fill"
                             : "location.slash.fill",
                         color: offRouteDistance == nil ? .green : .orange
                     )
                     navigationTile(
-                        text: "\(compactDistance(snapshot.routeRemainingDistanceMeters)) left",
+                        text: String(localized: "\(compactDistance(snapshot.routeRemainingDistanceMeters)) left"),
                         icon: "point.topleft.down.to.point.bottomright.curvepath",
                         color: .green
                     )
@@ -146,13 +146,13 @@ struct WatchNavigationStatusView: View {
     private var deviceFailureMessage: String? {
         switch deviceLink.state {
         case .notEnrolled:
-            "Set up Apple Watch for this Bicino on iPhone"
+            String(localized: "Set up Apple Watch for this Bicino on iPhone")
         case .bluetoothUnavailable:
-            "Bicino Bluetooth unavailable"
+            String(localized: "Bicino Bluetooth unavailable")
         case .busy:
-            deviceLink.lastError ?? "Bicino is controlled by iPhone"
+            deviceLink.lastError ?? String(localized: "Bicino is controlled by iPhone")
         case .failed:
-            deviceLink.lastError ?? "Bicino connection failed"
+            deviceLink.lastError ?? String(localized: "Bicino connection failed")
         case .idle, .scanning, .connecting, .discovering, .authenticating,
                 .claimingLease, .stopping, .ready:
             nil

@@ -76,13 +76,13 @@ nonisolated enum CyclingDirectionsFallback {
     static func notice(hasHighways: Bool, hasTolls: Bool) -> String {
         switch (hasHighways, hasTolls) {
         case (false, false):
-            "No cycling directions here: car route without highways or tolls"
+            String(localized: "No cycling directions here: car route without highways or tolls")
         case (true, false):
-            "No cycling directions here: car route uses highways; check it suits a bike"
+            String(localized: "No cycling directions here: car route uses highways; check it suits a bike")
         case (false, true):
-            "No cycling directions here: car route uses toll roads; check it suits a bike"
+            String(localized: "No cycling directions here: car route uses toll roads; check it suits a bike")
         case (true, true):
-            "No cycling directions here: car route uses highways and toll roads; check it suits a bike"
+            String(localized: "No cycling directions here: car route uses highways and toll roads; check it suits a bike")
         }
     }
 
@@ -92,16 +92,21 @@ nonisolated enum CyclingDirectionsFallback {
         totalLegs: Int,
         carLegsWithHighwaysOrTolls: Int
     ) -> String {
-        let scope = carLegs == totalLegs
-            ? "No cycling directions here"
-            : "No cycling directions for \(carLegs) of \(totalLegs) legs"
-        guard carLegsWithHighwaysOrTolls > 0 else {
-            return "\(scope): car directions without highways or tolls"
+        let affected = carLegsWithHighwaysOrTolls
+        if carLegs == totalLegs {
+            if affected <= 0 {
+                return String(localized: "No cycling directions here: car directions without highways or tolls")
+            }
+            return affected == 1
+                ? String(localized: "No cycling directions here: car directions; 1 car leg uses highways or toll roads, check they suit a bike")
+                : String(localized: "No cycling directions here: car directions; \(affected) car legs use highways or toll roads, check they suit a bike")
         }
-        let affected = carLegsWithHighwaysOrTolls == 1
-            ? "1 car leg uses"
-            : "\(carLegsWithHighwaysOrTolls) car legs use"
-        return "\(scope): car directions; \(affected) highways or toll roads, check they suit a bike"
+        if affected <= 0 {
+            return String(localized: "No cycling directions for \(carLegs) of \(totalLegs) legs: car directions without highways or tolls")
+        }
+        return affected == 1
+            ? String(localized: "No cycling directions for \(carLegs) of \(totalLegs) legs: car directions; 1 car leg uses highways or toll roads, check they suit a bike")
+            : String(localized: "No cycling directions for \(carLegs) of \(totalLegs) legs: car directions; \(affected) car legs use highways or toll roads, check they suit a bike")
     }
 
     static func cyclingTravelTime(forDistance distance: CLLocationDistance) -> TimeInterval {

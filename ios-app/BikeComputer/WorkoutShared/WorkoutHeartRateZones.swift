@@ -102,7 +102,7 @@ nonisolated struct WorkoutHeartRateZoneBreakdownRowV1: Equatable, Sendable {
     let fractionOfLongestDuration: Double
 
     var accessibilityLabel: String {
-        "Zone \(zone), \(durationLabel), \(bpmRangeLabel)"
+        String(localized: "Zone \(zone), \(durationLabel), \(bpmRangeLabel)")
     }
 }
 
@@ -145,7 +145,7 @@ nonisolated struct WorkoutHeartRateZoneBreakdownPresentationV1:
                 durationLabel: WorkoutValueFormatter.duration(duration),
                 bpmRangeLabel: profile.map {
                     rangeLabel($0.bpmRange(for: UInt8(zone)))
-                } ?? "Range unavailable",
+                } ?? String(localized: "Range unavailable"),
                 fractionOfLongestDuration: fraction
             )
         }

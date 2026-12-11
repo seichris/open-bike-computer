@@ -1,0 +1,174 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSBluetoothAlwaysUsageDescription" : {
+      "comment" : "Bicino connects directly from Apple Watch to show your live route, position, and workout metrics on your Bicino bike computer.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verbindet sich direkt von der Apple Watch, um deine Route, Position und Trainingswerte live auf deinem Bicino-Fahrradcomputer anzuzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino se conecta directamente desde el Apple Watch para mostrar tu ruta, tu posición y las métricas del entrenamiento en vivo en tu ciclocomputador Bicino."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino se connecte directement depuis l’Apple Watch pour afficher en direct votre itinéraire, votre position et les données de la séance sur votre compteur vélo Bicino."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino si connette direttamente da Apple Watch per mostrare in tempo reale percorso, posizione e metriche dell’allenamento sul tuo ciclocomputer Bicino."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 直接从 Apple Watch 连接，在你的 Bicino 自行车码表上显示实时路线、位置和体能训练数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 直接從 Apple Watch 連接，在你的 Bicino 自行車碼錶上顯示即時路線、位置和體能訓練資料。"
+          }
+        }
+      }
+    },
+    "NSHealthShareUsageDescription" : {
+      "comment" : "Bicino reads live cycling metrics from Apple Watch and connected cycling sensors during your workout.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino liest während deines Trainings Live-Radwerte von der Apple Watch und verbundenen Radsensoren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino lee las métricas de ciclismo en vivo del Apple Watch y de los sensores de ciclismo conectados durante tu entrenamiento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino lit en direct les données de vélo de l’Apple Watch et des capteurs de vélo connectés pendant votre séance."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino legge le metriche in tempo reale da Apple Watch e dai sensori per bici connessi durante l’allenamento."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你进行体能训练时，Bicino 会读取 Apple Watch 和已连接的骑行传感器提供的实时骑行数据。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你進行體能訓練時，Bicino 會讀取 Apple Watch 和已連接的騎行感應器提供的即時騎行資料。"
+          }
+        }
+      }
+    },
+    "NSHealthUpdateUsageDescription" : {
+      "comment" : "Bicino saves cycling workouts, cycling speed, elevation gain, and permitted routes to HealthKit when you record a ride with the Bicino Watch app.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino speichert Radtrainings, Radgeschwindigkeit, Höhenmeter und erlaubte Routen in HealthKit, wenn du eine Fahrt mit der Bicino-App auf der Watch aufzeichnest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino guarda en HealthKit los entrenamientos de ciclismo, la velocidad en bicicleta, el desnivel positivo y las rutas permitidas cuando registras un recorrido con la app Bicino del Watch."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino enregistre dans HealthKit les séances de vélo, la vitesse à vélo, le dénivelé positif et les itinéraires autorisés lorsque vous enregistrez une sortie avec l’app Bicino sur la Watch."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino salva in HealthKit gli allenamenti in bici, la velocità in bici, il dislivello positivo e i percorsi consentiti quando registri un’uscita con l’app Bicino su Watch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当你使用 Bicino Watch App 记录骑行时，Bicino 会将骑行体能训练、骑行速度、爬升高度和允许的路线存储到 HealthKit。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當你使用 Bicino Watch App 記錄騎行時，Bicino 會將騎行體能訓練、騎行速度、爬升高度和允許的路線儲存到 HealthKit。"
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription" : {
+      "comment" : "Bicino uses Watch location to record your outdoor ride route, drive navigation, and provide speed and elevation when cycling sensors are unavailable.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verwendet den Standort der Watch, um die Route deiner Outdoor-Fahrt aufzuzeichnen, die Navigation zu steuern und Geschwindigkeit und Höhe anzugeben, wenn keine Radsensoren verfügbar sind."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la ubicación del Watch para registrar la ruta de tu recorrido al aire libre, guiar la navegación y ofrecer velocidad y altitud cuando no hay sensores de ciclismo disponibles."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino utilise la position de la Watch pour enregistrer l’itinéraire de votre sortie en extérieur, assurer la navigation et fournir la vitesse et l’altitude lorsque les capteurs de vélo ne sont pas disponibles."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la posizione di Watch per registrare il percorso della tua uscita all’aperto, gestire la navigazione e fornire velocità e altitudine quando i sensori per bici non sono disponibili."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用 Watch 的位置来记录你的户外骑行路线、进行导航，并在骑行传感器不可用时提供速度和海拔。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用 Watch 的位置來記錄你的戶外騎行路線、進行導航，並在騎行感應器無法使用時提供速度和海拔。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

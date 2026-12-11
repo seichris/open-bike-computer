@@ -9,10 +9,10 @@ nonisolated enum BicycleRouteProfileV1: String, CaseIterable, Codable, Sendable 
 
     var title: String {
         switch self {
-        case .road: "Road"
-        case .gravel: "Gravel"
-        case .everyday: "Everyday"
-        case .mountain: "Mountain"
+        case .road: String(localized: "Road")
+        case .gravel: String(localized: "Gravel")
+        case .everyday: String(localized: "Everyday")
+        case .mountain: String(localized: "Mountain")
         }
     }
 }
@@ -84,7 +84,12 @@ nonisolated extension RouteSurfaceBreakdownV1 {
         shares.map { share in
             let percent = (share.fraction * 100).rounded()
             let value = percent < 1 ? "<1%" : "\(Int(percent))%"
-            return "\(value) \(share.kind.title)"
+            return switch share.kind {
+            case .paved: String(localized: "\(value) paved")
+            case .gravel: String(localized: "\(value) gravel")
+            case .unpaved: String(localized: "\(value) unpaved")
+            case .unknown: String(localized: "\(value) unknown")
+            }
         }.joined(separator: " · ")
     }
 }

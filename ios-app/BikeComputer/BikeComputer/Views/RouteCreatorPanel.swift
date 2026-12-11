@@ -226,7 +226,7 @@ struct RouteCreatorPanel: View {
     private var sourceFooter: String {
         usesBicycleRouteService
             ? "© OpenStreetMap contributors"
-            : "Calculated with Apple Maps. Save keeps the route and its instructions on this iPhone for offline navigation. Offline map tiles and Watch transfer are not included."
+            : String(localized: "Calculated with Apple Maps. Save keeps the route and its instructions on this iPhone for offline navigation. Offline map tiles and Watch transfer are not included.")
     }
 
     private var header: some View {
@@ -318,7 +318,7 @@ struct RouteCreatorPanel: View {
                         Text(role.title)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Text(stop.place?.label ?? "Search or hold the map")
+                        Text(stop.place?.label ?? String(localized: "Search or hold the map"))
                             .foregroundStyle(stop.place == nil ? .secondary : .primary)
                             .lineLimit(1)
                     }
@@ -386,7 +386,9 @@ struct RouteCreatorPanel: View {
                 ))
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
-                Text("\(plan.legs.count) \(plan.legs.count == 1 ? "leg" : "legs") · \(plan.route.steps.count) instructions")
+                Text(plan.legs.count == 1
+                    ? String(localized: "\(plan.legs.count) leg · \(plan.route.steps.count) instructions")
+                    : String(localized: "\(plan.legs.count) legs · \(plan.route.steps.count) instructions"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let stretches = RouteStretchFormat.summary(of: plan.stretches) {
@@ -441,14 +443,14 @@ struct RouteCreatorPanel: View {
         if session.planner.request == session.request,
            case .calculating(let completed, let total) = session.planner.state,
            total > 1 {
-            return "Calculating leg \(min(completed + 1, total)) of \(total)…"
+            return String(localized: "Calculating leg \(min(completed + 1, total)) of \(total)…")
         }
-        return "Calculating route…"
+        return String(localized: "Calculating route…")
     }
 
     private var routeTitle: String {
         let labels = session.draft.stops.compactMap(\.place?.label)
-        guard labels.count == session.draft.stops.count else { return "Create Route" }
+        guard labels.count == session.draft.stops.count else { return String(localized: "Create Route") }
         return MultiStopRouteNaming.defaultName(stopLabels: labels)
     }
 
@@ -655,7 +657,7 @@ struct RouteSurfaceSummary: View {
             }
             .padding(.top, 2)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Surfaces: " + surfaces.summary)
+            .accessibilityLabel("Surfaces: \(surfaces.summary)")
             .accessibilityIdentifier("createdRouteSurfaces")
         }
     }
@@ -782,7 +784,7 @@ private struct RouteStopSearchContent: View {
                         icon: "location.fill",
                         iconColor: .blue,
                         title: MultiStopRoutePlace.currentLocationLabel,
-                        subtitle: currentLocationPlace == nil ? "Location unavailable" : nil,
+                        subtitle: currentLocationPlace == nil ? String(localized: "Location unavailable") : nil,
                         isResolving: false
                     )
                 }
@@ -820,7 +822,7 @@ private struct RouteStopSearchContent: View {
 
     @ViewBuilder
     private func savedSection(
-        _ title: String,
+        _ title: LocalizedStringKey,
         _ destinations: [SavedDestination],
         icon: String
     ) -> some View {

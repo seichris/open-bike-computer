@@ -35,9 +35,9 @@ enum WorkoutLiveActivityIntentError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidSession:
-            return "This workout control is no longer valid."
+            return String(localized: "This workout control is no longer valid.")
         case .commandRejected:
-            return "The workout control could not be sent to Apple Watch."
+            return String(localized: "The workout control could not be sent to Apple Watch.")
         }
     }
 }

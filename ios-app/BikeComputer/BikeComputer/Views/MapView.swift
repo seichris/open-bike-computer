@@ -548,7 +548,7 @@ struct MapViewContainer: UIViewRepresentable {
             } else {
                 let annotation = SimulatedPositionAnnotation()
                 annotation.coordinate = simPos
-                annotation.title = "Simulated Position"
+                annotation.title = String(localized: "Simulated Position")
                 uiView.addAnnotation(annotation)
             }
         } else {
@@ -1178,7 +1178,7 @@ struct MapViewContainer: UIViewRepresentable {
 
                 let finishAnnotation = SavedRouteFinishAnnotation()
                 finishAnnotation.coordinate = preview.finishCoordinate
-                finishAnnotation.title = "Finish"
+                finishAnnotation.title = String(localized: "Finish")
                 displayedSavedRouteFinishAnnotation = finishAnnotation
                 mapView.addAnnotation(finishAnnotation)
             }
@@ -1530,8 +1530,8 @@ struct MapViewContainer: UIViewRepresentable {
             // Add new annotation
             let annotation = DestinationAnnotation()
             annotation.coordinate = coordinate
-            annotation.title = "Navigate Here"
-            annotation.calloutAddress = "Finding address…"
+            annotation.title = String(localized: "Navigate Here")
+            annotation.calloutAddress = String(localized: "Finding address…")
             annotation.destination = SavedDestination(
                 name: coordinateFallbackName(coordinate),
                 coordinate: coordinate
@@ -1759,7 +1759,7 @@ struct MapViewContainer: UIViewRepresentable {
                 view.canShowCallout = true
                 view.markerTintColor = .systemOrange
                 view.glyphImage = UIImage(systemName: "mappin")
-                view.accessibilityLabel = place.item.name ?? "Nearby place"
+                view.accessibilityLabel = place.item.name ?? String(localized: "Nearby place")
                 return view
             }
             if let rider = annotation as? SocialRiderAnnotation {
@@ -1787,7 +1787,7 @@ struct MapViewContainer: UIViewRepresentable {
                     annotationView?.glyphImage = UIImage(systemName: "flag.checkered")
                         ?? UIImage(systemName: "flag.fill")
                     annotationView?.displayPriority = .required
-                    annotationView?.accessibilityLabel = "Route finish"
+                    annotationView?.accessibilityLabel = String(localized: "Route finish")
                 } else {
                     annotationView?.annotation = annotation
                 }

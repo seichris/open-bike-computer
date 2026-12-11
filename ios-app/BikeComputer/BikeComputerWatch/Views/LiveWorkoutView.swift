@@ -229,7 +229,7 @@ struct LiveWorkoutView: View {
 
                 Text(
                     manager.snapshot.nativeZones?.heartRate?.configuration.source.label
-                        ?? "Bicino zones · configured maximum heart rate"
+                        ?? String(localized: "Bicino zones · configured maximum heart rate")
                 )
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -393,17 +393,18 @@ struct LiveWorkoutView: View {
     }
 
     private func metric(
-        title: String,
+        title: LocalizedStringResource,
         value: String,
         unit: String,
         icon: String,
         color: Color
     ) -> some View {
         VStack(spacing: 2) {
-            Label(title, systemImage: icon)
+            Label(String(localized: title), systemImage: icon)
                 .font(.caption2)
                 .foregroundStyle(color)
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Text(value)
                 .font(.system(.body, design: .rounded, weight: .semibold))
                 .monospacedDigit()
@@ -417,7 +418,7 @@ struct LiveWorkoutView: View {
         .padding(.vertical, 5)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(value) \(unit)")
+        .accessibilityLabel("\(String(localized: title)), \(value) \(unit)")
     }
 
     private func segmentToastView(
@@ -465,12 +466,12 @@ struct LiveWorkoutView: View {
 
     private var heartRateZoneUnit: String {
         if let native = manager.snapshot.nativeZones?.heartRate {
-            return "OF \(native.configuration.ranges.count)"
+            return String(localized: "OF \(native.configuration.ranges.count)")
         }
         guard let count = manager.snapshot.heartRateZoneCount else {
-            return "ZONE"
+            return String(localized: "ZONE")
         }
-        return "OF \(count)"
+        return String(localized: "OF \(count)")
     }
 
     private var altitudeValue: String {
@@ -483,19 +484,19 @@ struct LiveWorkoutView: View {
 
     private var stateLabel: String? {
         switch manager.state {
-        case .starting: "STARTING"
+        case .starting: String(localized: "STARTING")
         case .running: nil
         case .paused:
             manager.snapshot.pauseOrigin == .automatic
-                ? "AUTO-PAUSED"
-                : "PAUSED"
-        case .ending: manager.isDiscarding ? "DISCARDING" : "SAVING"
-        case .idle, .ended, .failed: "WORKOUT"
+                ? String(localized: "AUTO-PAUSED")
+                : String(localized: "PAUSED")
+        case .ending: manager.isDiscarding ? String(localized: "DISCARDING") : String(localized: "SAVING")
+        case .idle, .ended, .failed: String(localized: "WORKOUT")
         }
     }
 
     private func workoutTime(
-        _ label: String,
+        _ label: LocalizedStringResource,
         _ seconds: TimeInterval?
     ) -> some View {
         VStack(spacing: 1) {
@@ -514,7 +515,7 @@ struct LiveWorkoutView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(label) \(WorkoutValueFormatter.duration(seconds))"
+            "\(String(localized: label)) \(WorkoutValueFormatter.duration(seconds))"
         )
     }
 
@@ -533,17 +534,17 @@ struct LiveWorkoutView: View {
     ) -> String {
         switch error {
         case .persistenceFailed:
-            "Couldn’t end the ride. It’s still active—try again."
+            String(localized: "Couldn’t end the ride. It’s still active—try again.")
         case .terminalErrorPersistenceFailed:
-            "Couldn’t preserve why this ride ended. Retry recovery."
+            String(localized: "Couldn’t preserve why this ride ended. Retry recovery.")
         case .saveFailed:
-            "Couldn’t save the ride yet. Retry safely."
+            String(localized: "Couldn’t save the ride yet. Retry safely.")
         case .reconciliationFailed:
-            "Couldn’t verify whether this ride was saved. Retry safely."
+            String(localized: "Couldn’t verify whether this ride was saved. Retry safely.")
         case .identityMetadataFailed:
-            "Couldn’t finish the ride safely yet. Retry recovery."
+            String(localized: "Couldn’t finish the ride safely yet. Retry recovery.")
         case .segmentConfirmationPending:
-            "A segment is still pending. Retry, or save now without guaranteeing it."
+            String(localized: "A segment is still pending. Retry, or save now without guaranteeing it.")
         }
     }
 
@@ -552,11 +553,11 @@ struct LiveWorkoutView: View {
     ) -> String {
         switch error {
         case .unavailable:
-            "Resume the ride before marking a segment."
+            String(localized: "Resume the ride before marking a segment.")
         case .healthKitWriteFailed:
-            "Couldn’t mark that segment. The ride is still running."
+            String(localized: "Couldn’t mark that segment. The ride is still running.")
         case .confirmationPending:
-            "Still confirming that segment. You can pause or end the ride."
+            String(localized: "Still confirming that segment. You can pause or end the ride.")
         }
     }
 }

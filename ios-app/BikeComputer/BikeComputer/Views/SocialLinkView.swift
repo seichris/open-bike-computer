@@ -56,7 +56,7 @@ struct SocialLinkView: View {
                 List {
                     if let profile {
                         Text(profile.displayName).font(.headline)
-                        Text(profile.username.map { "@\($0)" } ?? "Bicino rider")
+                        Text(profile.username.map { "@\($0)" } ?? String(localized: "Bicino rider"))
                         Button("Send friend request") { run { try await store.mutate("friend-requests", body: ["profileID": profile.id]); completed = true } }.disabled(completed)
                     }
                     if let preview {

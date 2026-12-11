@@ -10,7 +10,7 @@ nonisolated enum WorkoutNativeZoneMetricV1: String, Codable, Sendable {
         self == .heartRate ? .beatsPerMinute : .watts
     }
 
-    var title: String { self == .heartRate ? "Heart-rate zones" : "Power zones" }
+    var title: String { self == .heartRate ? String(localized: "Heart-rate zones") : String(localized: "Power zones") }
     var unitLabel: String { self == .heartRate ? "BPM" : "W" }
 }
 
@@ -23,9 +23,9 @@ nonisolated enum WorkoutNativeZoneSourceV1: String, Codable, Sendable {
 
     var label: String {
         switch self {
-        case .system: "Apple Health · automatic"
-        case .user: "Apple Health · user configured"
-        case .app: "HealthKit · app configured"
+        case .system: String(localized: "Apple Health · automatic")
+        case .user: String(localized: "Apple Health · user configured")
+        case .app: String(localized: "HealthKit · app configured")
         case .unknown: "Apple Health"
         }
     }

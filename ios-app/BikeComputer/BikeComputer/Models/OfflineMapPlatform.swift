@@ -355,8 +355,8 @@ struct OfflineMapJob: Decodable, Equatable {
 
     var queueDescription: String? {
         guard status == "queued" || queuePosition != nil else { return nil }
-        guard let queuePosition, queuePosition > 0 else { return "Waiting in map queue" }
-        return "Estimated queue position: \(queuePosition)"
+        guard let queuePosition, queuePosition > 0 else { return String(localized: "Waiting in map queue") }
+        return String(localized: "Estimated queue position: \(queuePosition)")
     }
 
     var mayBeLegacyRetryTransition: Bool {
@@ -376,7 +376,7 @@ struct OfflineMapJob: Decodable, Equatable {
         case "failed":
             return .mapJobFailed(
                 code: errorCode,
-                message: error ?? "Map job ended with status \(status)"
+                message: error ?? String(localized: "Map job ended with status \(status)")
             )
         default:
             return nil
@@ -424,15 +424,15 @@ struct OfflineMapBuildingProgress: Decodable, Equatable {
     var detail: String {
         var parts: [String] = []
         if let completedBlocks, let totalBlocks, totalBlocks > 0 {
-            parts.append("\(completedBlocks) of \(totalBlocks) map blocks")
+            parts.append(String(localized: "\(completedBlocks) of \(totalBlocks) map blocks"))
         }
         if let readyChunks, let totalChunks, totalChunks > 0 {
-            parts.append("\(readyChunks) of \(totalChunks) chunks ready")
+            parts.append(String(localized: "\(readyChunks) of \(totalChunks) chunks ready"))
         }
         if let activeChunks, activeChunks > 0 {
-            parts.append("\(activeChunks) active")
+            parts.append(String(localized: "\(activeChunks) active"))
         }
-        return parts.isEmpty ? "Planning map chunks" : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "Planning map chunks") : parts.joined(separator: " · ")
     }
 }
 
@@ -722,16 +722,16 @@ struct OfflineMapJobProgress: Decodable, Equatable {
     var detail: String {
         if phase == "building_preprocessing" {
             switch unit {
-            case "source_cache_wait": return "Waiting for the verified map source"
-            case "source_index": return "Indexing source buildings and relations"
-            case "relation_closure": return "Resolving boundary building relations"
+            case "source_cache_wait": return String(localized: "Waiting for the verified map source")
+            case "source_index": return String(localized: "Indexing source buildings and relations")
+            case "relation_closure": return String(localized: "Resolving boundary building relations")
             case "calibration_cells", "calibration_cache":
-                return "Preparing deterministic building heights"
-            case "scope_plan": return "Planning the selected map area"
-            default: return "Preparing 3D buildings"
+                return String(localized: "Preparing deterministic building heights")
+            case "scope_plan": return String(localized: "Planning the selected map area")
+            default: return String(localized: "Preparing 3D buildings")
             }
         }
-        return "\(completedBlocks) of \(totalBlocks) map blocks"
+        return String(localized: "\(completedBlocks) of \(totalBlocks) map blocks")
     }
 }
 
@@ -816,7 +816,7 @@ struct MapActivationProgressPresentation: Equatable {
     }
 
     var label: String {
-        "Step \(step)/\(stepCount) - \(percentage)%"
+        String(localized: "Step \(step)/\(stepCount) - \(percentage)%")
     }
 
     static func make(
@@ -857,7 +857,7 @@ nonisolated enum MapActivationFailureText {
         let code = failure.split(separator: ":", maxSplits: 1).first.map(String.init) ?? failure
         switch code {
         case "activation_retry_limit":
-            return "Your Bicino could not install this map after several tries. Upload it again."
+            return String(localized: "Your Bicino could not install this map after several tries. Upload it again.")
         default:
             return nil
         }
@@ -926,8 +926,8 @@ nonisolated enum PausedMapUploadResumePolicy {
         }
         return lastDeviceState == "paused" ||
             lastDeviceState == "idle" ||
-            statusMessage == "Map upload paused. Tap Upload to resume." ||
-            statusMessage == "Activation paused. Tap Upload to resume."
+            statusMessage == String(localized: "Map upload paused. Tap Upload to resume.") ||
+            statusMessage == String(localized: "Activation paused. Tap Upload to resume.")
     }
 }
 
@@ -1078,8 +1078,8 @@ struct OfflineMapPreparationEstimatePresentation: Equatable {
     ) -> Self? {
         guard !job.isTerminal else { return nil }
         let title = job.status == "queued"
-            ? "Estimated Preparation"
-            : "Estimated Remaining"
+            ? String(localized: "Estimated Preparation")
+            : String(localized: "Estimated Remaining")
         if let estimate = job.preparationEstimate {
             if let jobAttempt = job.attempts,
                let estimateAttempt = estimate.attempt,
@@ -1124,8 +1124,8 @@ struct OfflineMapPreparationEstimatePresentation: Equatable {
         }
         return Self(
             title: job.status == "queued"
-                ? "Estimated Preparation"
-                : "Estimated Remaining",
+                ? String(localized: "Estimated Preparation")
+                : String(localized: "Estimated Remaining"),
             value: description(for: range)
         )
     }
@@ -1134,7 +1134,7 @@ struct OfflineMapPreparationEstimatePresentation: Equatable {
         for range: OfflineMapPreparationEstimateRange
     ) -> String {
         if range.upperSeconds < 60 {
-            return "Less than a minute"
+            return String(localized: "Less than a minute")
         }
         let step: Int
         switch range.upperSeconds {
@@ -1154,12 +1154,12 @@ struct OfflineMapPreparationEstimatePresentation: Equatable {
             ((range.upperSeconds + step - 1) / step) * step
         )
         if lower == upper {
-            return "About \(durationDescription(lower)) remaining"
+            return String(localized: "About \(durationDescription(lower)) remaining")
         }
         if lower == 0 {
-            return "Up to \(durationDescription(upper)) remaining"
+            return String(localized: "Up to \(durationDescription(upper)) remaining")
         }
-        return "About \(durationDescription(lower))–\(durationDescription(upper)) remaining"
+        return String(localized: "About \(durationDescription(lower))–\(durationDescription(upper)) remaining")
     }
 
     static func date(from value: String) -> Date? {
@@ -1174,28 +1174,28 @@ struct OfflineMapPreparationEstimatePresentation: Equatable {
 
     private static func durationDescription(_ seconds: Int) -> String {
         if seconds < 3_600 {
-            return "\(max(1, seconds / 60)) min"
+            return String(localized: "\(max(1, seconds / 60)) min")
         }
         if seconds >= 86_400 {
             let days = seconds / 86_400
             let hours = (seconds % 86_400) / 3_600
             let minutes = (seconds % 3_600) / 60
-            var parts = [days == 1 ? "1 day" : "\(days) days"]
+            var parts = [days == 1 ? String(localized: "1 day") : String(localized: "\(days) days")]
             if hours > 0 {
-                parts.append(hours == 1 ? "1 hr" : "\(hours) hr")
+                parts.append(hours == 1 ? String(localized: "1 hr") : String(localized: "\(hours) hr"))
             }
             if minutes > 0 {
-                parts.append("\(minutes) min")
+                parts.append(String(localized: "\(minutes) min"))
             }
             return parts.joined(separator: " ")
         }
         if seconds % 3_600 == 0 {
             let hours = seconds / 3_600
-            return hours == 1 ? "1 hr" : "\(hours) hr"
+            return hours == 1 ? String(localized: "1 hr") : String(localized: "\(hours) hr")
         }
         let hours = seconds / 3_600
         let minutes = (seconds % 3_600) / 60
-        return "\(hours) hr \(minutes) min"
+        return String(localized: "\(hours) hr \(minutes) min")
     }
 }
 
@@ -1226,7 +1226,7 @@ struct OfflineMapGenerationCapabilities: Decodable, Equatable {
             throw OfflineMapPlatformError.unsupportedRendererTarget(
                 requestedRendererFormatVersion: rendererFormatVersion,
                 supportedRendererFormatVersions: supported,
-                message: "Renderer format \(rendererFormatVersion) generation is not available in the \(deploymentChannel) map service."
+                message: String(localized: "Renderer format \(rendererFormatVersion) generation is not available in the \(deploymentChannel) map service.")
             )
         }
     }
@@ -1319,22 +1319,22 @@ enum OfflineMapPoiRequestPolicy {
         let baseFormat = base.target?.rendererFormatVersion
         let unavailable: String?
         if !deviceSupportsMapPois {
-            unavailable = "Update your Bicino's firmware to add points of interest."
+            unavailable = String(localized: "Update your Bicino's firmware to add points of interest.")
         } else if baseFormat != 3 && baseFormat != 4 {
-            unavailable = "Points of interest require a street-label and 3D-building map."
+            unavailable = String(localized: "Points of interest require a street-label and 3D-building map.")
         } else if base.target?.terrainProfileVersion != nil {
             // Target 5 carries the independent contour layer, not the target-4
             // terrain experiment; never drop a requested layer silently.
-            unavailable = "Points of interest cannot be combined with terrain experiments."
+            unavailable = String(localized: "Points of interest cannot be combined with terrain experiments.")
         } else if capabilities == nil {
-            unavailable = "This map service does not report point-of-interest map support."
+            unavailable = String(localized: "This map service does not report point-of-interest map support.")
         } else if let profile {
             unavailable = baseFormat == 4 &&
                 !(profile.optionalFeatures ?? []).contains("contours")
-                ? "This map service cannot add points of interest while keeping this map's contours."
+                ? String(localized: "This map service cannot add points of interest while keeping this map's contours.")
                 : nil
         } else {
-            unavailable = "Points of interest are not available from this map service for this app installation."
+            unavailable = String(localized: "Points of interest are not available from this map service for this app installation.")
         }
         guard let unavailable else { return base.withMapPois(true) }
         guard requirement == .opportunistic else {
@@ -1387,132 +1387,132 @@ nonisolated enum OfflineMapPlatformError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidBaseURL:
-            return "Invalid map server URL"
+            return String(localized: "Invalid map server URL")
         case .missingMapId:
-            return "Map pack is not ready"
+            return String(localized: "Map pack is not ready")
         case .missingDownloadURL:
-            return "Download URL is not ready"
+            return String(localized: "Download URL is not ready")
         case .transferCommandNotSent:
-            return "Device did not accept the map transfer command over BLE"
+            return String(localized: "Device did not accept the map transfer command over BLE")
         case .missingTransferBaseURL:
-            return "Device map transfer mode is not ready"
+            return String(localized: "Device map transfer mode is not ready")
         case .deviceSDCardUnavailable:
-            return "Device SD card is unavailable. Insert a microSD card, then restart the device."
+            return String(localized: "Device SD card is unavailable. Insert a microSD card, then restart the device.")
         case .deviceMapTransferRejected(let message):
-            return "Device could not start map transfer mode: \(message)"
+            return String(localized: "Device could not start map transfer mode: \(message)")
         case .firmwareMapStreamUnsupported:
-            return "This saved map cannot be installed securely. Update the device firmware and regenerate the map as a signed stream."
+            return String(localized: "This saved map cannot be installed securely. Update the device firmware and regenerate the map as a signed stream.")
         case .mapStreamCompatibilityRejected(let rejection):
             switch rejection {
             case .readerRequirementsUnsupported:
-                return "This map uses a format this app does not support. Update Bicino and try again."
+                return String(localized: "This map uses a format this app does not support. Update Bicino and try again.")
             case .deviceReaderUnsupported:
-                return "This Bicino's firmware can't read this map's features. Install firmware that supports them, or download the area without them."
+                return String(localized: "This Bicino's firmware can't read this map's features. Install firmware that supports them, or download the area without them.")
             case .deviceReaderUnknown:
-                return "Reconnect your Bicino so the app can check which maps the device can read, then try again."
+                return String(localized: "Reconnect your Bicino so the app can check which maps the device can read, then try again.")
             case .deviceProtocolUnsupported:
-                return "This map needs compatible Bicino firmware. Update the device firmware and try again."
+                return String(localized: "This map needs compatible Bicino firmware. Update the device firmware and try again.")
             case .firmwareIdentityIncomplete, .firmwareIdentityMismatch:
                 // Only maps outside the durable contract carry an exact
                 // firmware identity.
-                return "This isn't a durable map, so it only installs on the firmware it was approved for. Download the area again with current firmware to get a copy that keeps working after updates."
+                return String(localized: "This isn't a durable map, so it only installs on the firmware it was approved for. Download the area again with current firmware to get a copy that keeps working after updates.")
             case .signingKeyNotTrusted:
-                return "Your Bicino does not trust this map's signing key. Update its firmware and try again."
+                return String(localized: "Your Bicino does not trust this map's signing key. Update its firmware and try again.")
             case .notSignedStream, .missingSignatureCapability:
-                return "This map could not be verified. Download it again and try again."
+                return String(localized: "This map could not be verified. Download it again and try again.")
             }
         case .backgroundMapUploadInProgress:
-            return "Another map upload is already in progress. Wait for it to finish before transferring a different map."
+            return String(localized: "Another map upload is already in progress. Wait for it to finish before transferring a different map.")
         case .mapActivationFailed(let message):
             return MapActivationFailureText.readable(for: message) ??
-                "Map activation failed: \(message)"
+                String(localized: "Map activation failed: \(message)")
         case .deviceMapLibraryCommandFailed(let message):
             return message
         case .transferWiFiJoinFailed(let ssid, let message):
-            return "Could not join device Wi-Fi \(ssid): \(message)"
+            return String(localized: "Could not join device Wi-Fi \(ssid): \(message)")
         case .transferServerProbeFailed(let ssid, let message):
-            return "Device transfer over \(ssid) failed: \(message)"
+            return String(localized: "Device transfer over \(ssid) failed: \(message)")
         case .invalidPack(let message):
-            return "Invalid map pack: \(message)"
+            return String(localized: "Invalid map pack: \(message)")
         case .unsupportedPackCompression(let path):
-            return "Map pack entry is compressed and cannot be transferred: \(path)"
+            return String(localized: "Map pack entry is compressed and cannot be transferred: \(path)")
         case .invalidResponse:
-            return "Map server returned an invalid response"
+            return String(localized: "Map server returned an invalid response")
         case .unsupportedRendererTarget(_, _, let message):
             return message
         case .mapJobCancelled:
-            return "This map download was cancelled. Start a new download when you're ready."
+            return String(localized: "This map download was cancelled. Start a new download when you're ready.")
         case .mapJobExpired:
-            return "This map download expired. Start a new download to build it again."
+            return String(localized: "This map download expired. Start a new download to build it again.")
         case .mapJobFailed(let code, _):
             switch code {
             case "building_scope_exceeded":
-                return "This selection is too large for 3D buildings. Choose a smaller area and try again. The processing limit includes the required buffer, and water inside the selection counts."
+                return String(localized: "This selection is too large for 3D buildings. Choose a smaller area and try again. The processing limit includes the required buffer, and water inside the selection counts.")
             case "building_source_snapshot_changed":
-                return "Map data changed while your map was being built. Retry the same area."
+                return String(localized: "Map data changed while your map was being built. Retry the same area.")
             case "source_cache_unavailable":
-                return "Map data for this area is temporarily unavailable. Try again later."
+                return String(localized: "Map data for this area is temporarily unavailable. Try again later.")
             case "building_relation_incomplete":
-                return "Some buildings could not be included completely. Adjust the selected area slightly and try again."
+                return String(localized: "Some buildings could not be included completely. Adjust the selected area slightly and try again.")
             case "building_calibration_unavailable":
-                return "3D building data could not be prepared. Try again later."
+                return String(localized: "3D building data could not be prepared. Try again later.")
             case "building_scope_policy_invalid":
-                return "The map service is temporarily misconfigured. Try again later."
+                return String(localized: "The map service is temporarily misconfigured. Try again later.")
             case "map_build_failed":
-                return "We couldn't build this map after several attempts. Try again. If it keeps failing, report the problem."
+                return String(localized: "We couldn't build this map after several attempts. Try again. If it keeps failing, report the problem.")
             case "map_stream_format_invalid":
-                return "The generated map data was invalid. Try again. If it keeps failing, report the problem."
+                return String(localized: "The generated map data was invalid. Try again. If it keeps failing, report the problem.")
             case "map_stream_build_failed":
-                return "The map file could not be prepared. Try again later."
+                return String(localized: "The map file could not be prepared. Try again later.")
             case "map_stream_signing_failed":
-                return "The map file could not be secured for download. Try again later."
+                return String(localized: "The map file could not be secured for download. Try again later.")
             case "artifact_storage_failed":
-                return "The finished map could not be stored for download. Try again later."
+                return String(localized: "The finished map could not be stored for download. Try again later.")
             default:
-                return "We couldn't build this map. Try again. If it keeps failing, report the problem."
+                return String(localized: "We couldn't build this map. Try again. If it keeps failing, report the problem.")
             }
         case .serverStatus(let status, let body):
             if body.contains("\"library_full\"") || body.contains("\"stream_sd_full\"") {
-                return "The SD card needs space. Remove a map in Settings → Saved Maps (swipe left on the map), then try again."
+                return String(localized: "The SD card needs space. Remove a map in Settings → Saved Maps (swipe left on the map), then try again.")
             }
             if body.contains("\"stream_storage_unavailable\"") {
-                return "The SD card is busy or unavailable. Try again shortly."
+                return String(localized: "The SD card is busy or unavailable. Try again shortly.")
             }
             if body.contains("\"stream_repair_requires_removal\"") {
-                return "This map's copy on your Bicino is damaged. Remove it in Settings → Saved Maps (swipe left on the map), then install it again."
+                return String(localized: "This map's copy on your Bicino is damaged. Remove it in Settings → Saved Maps (swipe left on the map), then install it again.")
             }
             if body.contains("\"stream_session_conflict\"") {
-                return "Another copy of this map is on your Bicino. Choose another map first if this copy is in use. Then swipe left on it in Settings → Saved Maps, remove it from your Bicino, and try again."
+                return String(localized: "Another copy of this map is on your Bicino. Choose another map first if this copy is in use. Then swipe left on it in Settings → Saved Maps, remove it from your Bicino, and try again.")
             }
             if body.contains("\"library_busy\"") {
-                return "Your Bicino is finishing a map switch. Try again shortly."
+                return String(localized: "Your Bicino is finishing a map switch. Try again shortly.")
             }
             // The Bike Computer keeps one verified upload until it is installed.
             // Firmware resumes that installation when it starts.
             if body.contains("\"stream_ready_pending\"") {
-                return "Another map is still waiting to finish installing on your Bicino. Restart your Bicino to finish it, then try again."
+                return String(localized: "Another map is still waiting to finish installing on your Bicino. Restart your Bicino to finish it, then try again.")
             }
             // The previous map's cleanup keeps failing; each later upload
             // retries it, and choosing that map again lets uploads resume.
             if body.contains("\"stream_settle_previous\"") {
-                return "Your Bicino is still cleaning up the map it used before. Try again shortly. If this keeps happening, choose that earlier map again in Settings → Saved Maps, then retry."
+                return String(localized: "Your Bicino is still cleaning up the map it used before. Try again shortly. If this keeps happening, choose that earlier map again in Settings → Saved Maps, then retry.")
             }
             if body.contains("\"activation_busy\"") || body.contains("\"operation_busy\"") {
-                return "Your Bicino is still installing another map. Wait for it to finish, then try again."
+                return String(localized: "Your Bicino is still installing another map. Wait for it to finish, then try again.")
             }
             if status == 429,
                let data = body.data(using: .utf8),
                let envelope = try? JSONDecoder().decode(OfflineMapAPIErrorEnvelope.self, from: data) {
                 switch envelope.detail.code {
                 case "map_queue_full":
-                    return "The map queue is full. Try again after a map starts."
+                    return String(localized: "The map queue is full. Try again after a map starts.")
                 case "installation_queue_full":
-                    return "You already have maps waiting in the queue. Try again after one starts."
+                    return String(localized: "You already have maps waiting in the queue. Try again after one starts.")
                 default:
                     break
                 }
             }
-            return "Map server returned \(status): \(body)"
+            return String(localized: "Map server returned \(status): \(body)")
         }
     }
 }
@@ -1857,19 +1857,19 @@ nonisolated struct DeviceMapLibrary: Codable, Equatable, Sendable {
     static func errorDescription(_ code: String) -> String {
         switch code {
         case "library_in_use":
-            return "That map is in use or retained for recovery and cannot be removed yet."
+            return String(localized: "That map is in use or retained for recovery and cannot be removed yet.")
         case "library_operation_pending":
-            return "A map installation on your Bicino is still pending. Resume it, or cancel the map installation, then try again."
+            return String(localized: "A map installation on your Bicino is still pending. Resume it, or cancel the map installation, then try again.")
         case "library_policy_write":
-            return "Your Bicino could not save the map choice yet. It keeps the choice and retries; refresh to check."
+            return String(localized: "Your Bicino could not save the map choice yet. It keeps the choice and retries; refresh to check.")
         case "library_owner":
-            return "Your Bicino is busy with another map task and updates its saved maps when it finishes. If this does not clear, restart your Bicino."
+            return String(localized: "Your Bicino is busy with another map task and updates its saved maps when it finishes. If this does not clear, restart your Bicino.")
         case "stream_settle_previous":
-            return "Your Bicino is still cleaning up the map it used before. Try again shortly, or choose that earlier map again first."
+            return String(localized: "Your Bicino is still cleaning up the map it used before. Try again shortly, or choose that earlier map again first.")
         case "library_storage_unavailable":
-            return "Your Bicino has no usable microSD card, so it cannot show or store maps. Insert or reseat the card, then restart your Bicino."
+            return String(localized: "Your Bicino has no usable microSD card, so it cannot show or store maps. Insert or reseat the card, then restart your Bicino.")
         default:
-            return "Could not update the device maps. Refresh and try again."
+            return String(localized: "Could not update the device maps. Refresh and try again.")
         }
     }
     /// Device upload refusals that need an SD-library action rather than a resume.

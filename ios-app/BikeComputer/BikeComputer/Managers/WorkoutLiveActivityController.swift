@@ -744,8 +744,7 @@ final class WorkoutLiveActivityController {
         guard authorization.areActivitiesEnabled else {
             cancelPendingMetricUpdate()
             reportIssue(
-                "Live Activity unavailable: iOS reports that Live Activities "
-                    + "are disabled for Bicino."
+                String(localized: "Live Activity unavailable: iOS reports that Live Activities are disabled for Bicino.")
             )
             return
         }
@@ -826,8 +825,7 @@ final class WorkoutLiveActivityController {
                 mapped.attributes.sessionID
             ) else {
                 reportIssue(
-                    "Live Activity hidden because it was dismissed for this "
-                        + "workout. Start a new workout to try again."
+                    String(localized: "Live Activity hidden because it was dismissed for this workout. Start a new workout to try again.")
                 )
                 return
             }
@@ -835,8 +833,7 @@ final class WorkoutLiveActivityController {
                 mapped.attributes.sessionID
             ) else {
                 reportIssue(
-                    "Live Activity unavailable because iOS already ended it "
-                        + "for this workout. Start a new workout to try again."
+                    String(localized: "Live Activity unavailable because iOS already ended it for this workout. Start a new workout to try again.")
                 )
                 return
             }
@@ -889,8 +886,7 @@ final class WorkoutLiveActivityController {
         } catch {
             let nsError = error as NSError
             reportIssue(
-                "Live Activity failed: \(error.localizedDescription) "
-                    + "(\(nsError.domain) \(nsError.code))."
+                String(localized: "Live Activity failed: \(error.localizedDescription) (\(nsError.domain) \(nsError.code)).")
             )
         }
     }

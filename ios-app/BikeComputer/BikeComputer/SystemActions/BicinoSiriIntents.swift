@@ -85,11 +85,11 @@ nonisolated enum BicinoScreenChoice: String, AppEnum {
 
     var spokenName: String {
         switch self {
-        case .map: return "Map"
-        case .workout: return "Workout"
-        case .navigation: return "Navigation"
-        case .elevation: return "Elevation"
-        case .battery: return "Battery"
+        case .map: return String(localized: "Map")
+        case .workout: return String(localized: "Workout")
+        case .navigation: return String(localized: "Navigation")
+        case .elevation: return String(localized: "Elevation")
+        case .battery: return String(localized: "Battery")
         }
     }
 }

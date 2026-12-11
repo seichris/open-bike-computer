@@ -63,29 +63,29 @@ nonisolated enum StravaIntegrationClientError: Error, Equatable,
     var errorDescription: String? {
         switch self {
         case .invalidResponse:
-            "Strava connection error. Please log into Strava again."
+            String(localized: "Strava connection error. Please log into Strava again.")
         case .responseTooLarge:
-            "This Strava route is too large to import."
+            String(localized: "This Strava route is too large to import.")
         case .unavailable:
-            "Strava route import is temporarily unavailable."
+            String(localized: "Strava route import is temporarily unavailable.")
         case .notConnected:
-            "Connect Bicino to Strava to continue."
+            String(localized: "Connect Bicino to Strava to continue.")
         case .scopeRequired:
-            "Reconnect Strava and allow private-route access to import this route."
+            String(localized: "Reconnect Strava and allow private-route access to import this route.")
         case .routeNotImportable:
-            "This route is not a cycling route available to Bicino."
+            String(localized: "This route is not a cycling route available to Bicino.")
         case .routeUnavailable:
-            "This Strava route is unavailable."
+            String(localized: "This Strava route is unavailable.")
         case .oauthSessionInvalid:
-            "The Strava authorization session expired. Try again."
+            String(localized: "The Strava authorization session expired. Try again.")
         case .rateLimited(let retryAfterSeconds):
             if let retryAfterSeconds {
-                "Strava is rate limiting requests. Try again in \(retryAfterSeconds) seconds."
+                String(localized: "Strava is rate limiting requests. Try again in \(retryAfterSeconds) seconds.")
             } else {
-                "Strava is rate limiting requests. Try again later."
+                String(localized: "Strava is rate limiting requests. Try again later.")
             }
         case .server:
-            "The Strava request could not be completed."
+            String(localized: "The Strava request could not be completed.")
         }
     }
 

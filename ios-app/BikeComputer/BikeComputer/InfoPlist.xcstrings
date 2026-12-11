@@ -1,0 +1,384 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSBluetoothAlwaysUsageDescription" : {
+      "comment" : "Bicino uses Bluetooth to connect to your Bicino bike computer.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verwendet Bluetooth, um sich mit deinem Bicino-Fahrradcomputer zu verbinden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa Bluetooth para conectarse a tu ciclocomputador Bicino."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino utilise le Bluetooth pour se connecter à votre compteur vélo Bicino."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa il Bluetooth per connettersi al tuo ciclocomputer Bicino."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用蓝牙连接你的 Bicino 自行车码表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用藍牙連接你的 Bicino 自行車碼錶。"
+          }
+        }
+      }
+    },
+    "NSBluetoothPeripheralUsageDescription" : {
+      "comment" : "Bicino uses Bluetooth to communicate with your Bicino bike computer.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verwendet Bluetooth, um mit deinem Bicino-Fahrradcomputer zu kommunizieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa Bluetooth para comunicarse con tu ciclocomputador Bicino."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino utilise le Bluetooth pour communiquer avec votre compteur vélo Bicino."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa il Bluetooth per comunicare con il tuo ciclocomputer Bicino."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用蓝牙与你的 Bicino 自行车码表通信。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用藍牙與你的 Bicino 自行車碼錶通訊。"
+          }
+        }
+      }
+    },
+    "NSHealthShareUsageDescription" : {
+      "comment" : "Bicino reads live and completed cycling workout metrics from your selected recorder: iPhone or Apple Watch. Heart rate on iPhone requires a compatible external monitor.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino liest Live- und abgeschlossene Messwerte von Radtrainings von deinem gewählten Aufzeichnungsgerät: iPhone oder Apple Watch. Herzfrequenz auf dem iPhone erfordert einen kompatiblen externen Sensor."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino lee las métricas en vivo y finalizadas de los entrenamientos de ciclismo desde el dispositivo de registro que elijas: iPhone o Apple Watch. La frecuencia cardiaca en el iPhone requiere un sensor externo compatible."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino lit les données en direct et terminées des séances de vélo depuis l’enregistreur choisi : iPhone ou Apple Watch. La fréquence cardiaque sur iPhone nécessite un capteur externe compatible."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino legge le metriche in tempo reale e completate degli allenamenti in bici dal dispositivo di registrazione scelto: iPhone o Apple Watch. La frequenza cardiaca su iPhone richiede un sensore esterno compatibile."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 从你选择的记录设备（iPhone 或 Apple Watch）读取实时和已完成的骑行体能训练数据。在 iPhone 上获取心率需要兼容的外部心率监测器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 從你選擇的記錄裝置（iPhone 或 Apple Watch）讀取即時和已完成的騎行體能訓練資料。在 iPhone 上取得心率需要相容的外部心率監測器。"
+          }
+        }
+      }
+    },
+    "NSHealthUpdateUsageDescription" : {
+      "comment" : "Bicino saves cycling workouts, cycling distance and speed, elevation gain, and permitted workout routes to HealthKit from your selected recorder: iPhone or Apple Watch.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino speichert Radtrainings, Raddistanz und -geschwindigkeit, Höhenmeter und erlaubte Trainingsrouten von deinem gewählten Aufzeichnungsgerät (iPhone oder Apple Watch) in HealthKit."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino guarda en HealthKit los entrenamientos de ciclismo, la distancia y la velocidad en bicicleta, el desnivel positivo y las rutas de entrenamiento permitidas desde el dispositivo de registro que elijas: iPhone o Apple Watch."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino enregistre dans HealthKit les séances de vélo, la distance et la vitesse à vélo, le dénivelé positif et les itinéraires autorisés depuis l’enregistreur choisi : iPhone ou Apple Watch."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino salva in HealthKit gli allenamenti in bici, la distanza e la velocità in bici, il dislivello positivo e i percorsi consentiti dal dispositivo di registrazione scelto: iPhone o Apple Watch."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 会将你选择的记录设备（iPhone 或 Apple Watch）上的骑行体能训练、骑行距离和速度、爬升高度以及允许的体能训练路线存储到 HealthKit。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 會將你選擇的記錄裝置（iPhone 或 Apple Watch）上的騎行體能訓練、騎行距離和速度、爬升高度以及允許的體能訓練路線儲存到 HealthKit。"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "comment" : "Bicino connects to your Bicino bike computer over local Wi-Fi for device transfers and diagnostics.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verbindet sich über das lokale WLAN mit deinem Bicino-Fahrradcomputer, um Daten zu übertragen und Diagnosen durchzuführen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino se conecta a tu ciclocomputador Bicino mediante Wi-Fi local para transferencias al dispositivo y diagnósticos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino se connecte à votre compteur vélo Bicino via le Wi-Fi local pour les transferts vers l’appareil et les diagnostics."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino si connette al tuo ciclocomputer Bicino tramite Wi-Fi locale per i trasferimenti sul dispositivo e la diagnostica."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 通过本地无线局域网连接你的 Bicino 自行车码表，用于设备传输和诊断。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 透過本地 Wi-Fi 連接你的 Bicino 自行車碼錶，用於裝置傳輸和診斷。"
+          }
+        }
+      }
+    },
+    "NSLocationAlwaysAndWhenInUseUsageDescription" : {
+      "comment" : "Bicino uses background location for navigation, iPhone cycling workout routes, and optional ride detection while the app is not visible.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verwendet den Standort im Hintergrund für die Navigation, die Routen von Radtrainings auf dem iPhone und die optionale Fahrterkennung, während die App nicht sichtbar ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la ubicación en segundo plano para la navegación, las rutas de los entrenamientos de ciclismo en el iPhone y la detección opcional de recorridos mientras la app no está visible."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino utilise la localisation en arrière-plan pour la navigation, les itinéraires des séances de vélo sur iPhone et la détection facultative des sorties lorsque l’app n’est pas visible."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la posizione in background per la navigazione, i percorsi degli allenamenti in bici su iPhone e il rilevamento facoltativo delle uscite quando l’app non è visibile."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 会在后台使用你的位置，用于导航、iPhone 骑行体能训练路线，以及可选的骑行检测（在 App 不可见时）。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 會在背景使用你的位置，用於導航、iPhone 騎行體能訓練路線，以及可選的騎行偵測（在 App 不可見時）。"
+          }
+        }
+      }
+    },
+    "NSLocationAlwaysUsageDescription" : {
+      "comment" : "Bicino uses background location to continue navigation, iPhone workout routes, and optional ride detection when the app is not visible.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verwendet den Standort im Hintergrund, um Navigation, Trainingsrouten auf dem iPhone und die optionale Fahrterkennung fortzusetzen, wenn die App nicht sichtbar ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la ubicación en segundo plano para continuar la navegación, las rutas de los entrenamientos en el iPhone y la detección opcional de recorridos cuando la app no está visible."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino utilise la localisation en arrière-plan pour poursuivre la navigation, les itinéraires des séances sur iPhone et la détection facultative des sorties lorsque l’app n’est pas visible."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la posizione in background per continuare la navigazione, i percorsi degli allenamenti su iPhone e il rilevamento facoltativo delle uscite quando l’app non è visibile."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 会在后台使用你的位置，以便在 App 不可见时继续导航、记录 iPhone 体能训练路线，以及进行可选的骑行检测。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 會在背景使用你的位置，以便在 App 不可見時繼續導航、記錄 iPhone 體能訓練路線，以及進行可選的騎行偵測。"
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription" : {
+      "comment" : "Bicino uses your location for navigation, iPhone cycling workout routes and distance, and optional ride detection.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verwendet deinen Standort für die Navigation, Routen und Distanz von Radtrainings auf dem iPhone und die optionale Fahrterkennung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa tu ubicación para la navegación, las rutas y la distancia de los entrenamientos de ciclismo en el iPhone y la detección opcional de recorridos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino utilise votre position pour la navigation, les itinéraires et la distance des séances de vélo sur iPhone, et la détection facultative des sorties."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la tua posizione per la navigazione, i percorsi e la distanza degli allenamenti in bici su iPhone e il rilevamento facoltativo delle uscite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用你的位置进行导航、记录 iPhone 骑行体能训练的路线和距离，以及可选的骑行检测。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用你的位置進行導航、記錄 iPhone 騎行體能訓練的路線和距離，以及可選的騎行偵測。"
+          }
+        }
+      }
+    },
+    "Navigation" : {
+      "comment" : "Bicino uses precise location for accurate navigation and ride detection.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino verwendet den genauen Standort für eine präzise Navigation und Fahrterkennung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la ubicación exacta para una navegación y una detección de recorridos precisas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino utilise la position exacte pour une navigation et une détection des sorties précises."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino usa la posizione esatta per una navigazione e un rilevamento delle uscite accurati."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用精确位置，以实现准确的导航和骑行检测。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 使用精確位置，以實現準確的導航和騎行偵測。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
