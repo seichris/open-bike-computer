@@ -91,6 +91,11 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     static let processingPatienceSeconds: TimeInterval = 6 * 60 * 60
     /// Files Strava answered without taking them, before the ride is given up.
     static let maximumAttempts = 5
+    /// How far past the forgotten time a ride still counts as forgotten. A
+    /// date comes back from the store a hair earlier or later than it went
+    /// in, so the end of a forgotten ride as Health reports it can lie just
+    /// after the stored mark. Rides of one rider end much further apart.
+    static let forgottenMarginSeconds: TimeInterval = 1
 
     var schemaVersion = currentSchemaVersion
     var records: [StravaRideUploadRecord] = []
@@ -118,7 +123,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         for candidate in candidates.sorted(by: { $0.endDate < $1.endDate }) {
             guard candidate.endDate >= enabledSince, candidate.endDate <= now,
                   candidate.endDate >= candidate.startDate,
-                  forgottenThrough.map({ candidate.endDate > $0 }) ?? true,
+                  !endedInForgottenTime(candidate.endDate),
                   self[candidate.workoutID] == nil else { continue }
             var record = StravaRideUploadRecord(
                 workoutID: candidate.workoutID,
@@ -140,6 +145,13 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         }
         if changed { prune(now: now) }
         return changed
+    }
+
+    /// Whether a ride that ended then belongs to the time whose records have
+    /// been forgotten, and so must not be taken for a new ride.
+    func endedInForgottenTime(_ endDate: Date) -> Bool {
+        guard let forgottenThrough else { return false }
+        return endDate <= forgottenThrough.addingTimeInterval(Self.forgottenMarginSeconds)
     }
 
     /// The rides that may be worked on now without the rider asking, oldest

@@ -189,6 +189,7 @@ struct StravaRideUploadTests {
         testLedgerNeverResendsARideWithoutAnAnswer()
         testLedgerRouteWaitAndPostponement()
         testLedgerForgetsOldRidesForGood()
+        testForgottenRidesStayForgottenThroughTheStore()
         testPausesFromWorkoutEvents()
         testConnectionLogDecidesTheDeviceName()
         testUploadRequestAndBody()
@@ -937,6 +938,81 @@ struct StravaRideUploadTests {
         expectEqual(ledger.automaticWork(now: at(end + 900)).map(\.workoutID), [next.workoutID], "only the new ride is sent")
         let data = try! JSONEncoder().encode(ledger)
         expectEqual(try! JSONDecoder().decode(StravaRideUploadLedger.self, from: data), ledger, "survives being stored")
+
+        // The mark only ever moves forward.
+        var later = StravaRideUploadLedger()
+        let small = candidate(UUID(), endingAt: 2_000)
+        later.note([small], settings: settings, now: at(2_100))
+        later.apply(.sendStarted(creator: .appOnly), to: small.workoutID, now: at(2_100))
+        later.apply(.finished(activityID: 3), to: small.workoutID, now: at(2_100))
+        later.forgottenThrough = at(100 * day)
+        later.note([candidate(UUID(), endingAt: 200 * day)], settings: settings, now: at(200 * day + 60))
+        expect(later[small.workoutID] == nil, "an older ride is dropped later")
+        expectEqual(later.forgottenThrough, at(100 * day), "and the mark does not move back for it")
+    }
+
+    static func testForgottenRidesStayForgottenThroughTheStore() {
+        // The store does not hand a date back exactly as it got it: about one
+        // end time in four returns a hair earlier. A forgotten ride must stay
+        // forgotten all the same, with the real store between every step.
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("strava-ride-upload-forgotten-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StravaRideUploadStore(fileURL: directory.appendingPathComponent("state.json"))
+        func throughTheStore(_ ledger: StravaRideUploadLedger) -> StravaRideUploadLedger {
+            var state = StravaRideUploadStoredState()
+            state.ledger = ledger
+            try! store.save(state)
+            return try! store.load().ledger
+        }
+        let day: TimeInterval = 86_400
+        var settings = StravaRideUploadSettings()
+        settings.enabledSince = at(-60)
+        var shifted = 0
+        var earlier = 0
+        var returned = 0
+        var newRidesLost = 0
+        // The first is the review's example; the rest are spread over the
+        // fractions of a second, as Health's end times are.
+        let ends: [TimeInterval] = [815_000_000.1 - at(0).timeIntervalSinceReferenceDate]
+            + (1...600).map { 600 + Double($0) * 0.618_033_988_749_895 }
+        for end in ends {
+            let ride = StravaRideUploadCandidate(
+                workoutID: UUID(), startDate: at(end - 600), endDate: at(end), activeDuration: 600, distanceMeters: 4_000
+            )
+            var ledger = StravaRideUploadLedger()
+            ledger.note([ride], settings: settings, now: at(end + 60))
+            ledger.apply(.sendStarted(creator: .bicinoOne), to: ride.workoutID, now: at(end + 60))
+            ledger.apply(.finished(activityID: 1), to: ride.workoutID, now: at(end + 61))
+            ledger = throughTheStore(ledger)
+            if let stored = ledger[ride.workoutID]?.endDate, stored != ride.endDate {
+                shifted += 1
+                if stored < ride.endDate { earlier += 1 }
+            }
+
+            // Three months on a new ride arrives and the old one is dropped.
+            let next = StravaRideUploadCandidate(
+                workoutID: UUID(), startDate: at(end + 91 * day - 600), endDate: at(end + 91 * day),
+                activeDuration: 600, distanceMeters: 4_000
+            )
+            ledger.note([ride, next], settings: settings, now: at(end + 91 * day + 60))
+            ledger = throughTheStore(ledger)
+            // Health lists both again, with the end times it always had.
+            ledger.note([ride, next], settings: settings, now: at(end + 91 * day + 120))
+            if ledger[ride.workoutID] != nil { returned += 1 }
+            if ledger[next.workoutID]?.state != .pending { newRidesLost += 1 }
+        }
+        expect(earlier > 50, "the store does hand dates back earlier (\(earlier) of \(ends.count), \(shifted) changed); otherwise this proves nothing")
+        expectEqual(returned, 0, "no forgotten ride returns")
+        expectEqual(newRidesLost, 0, "and every new ride is still taken")
+
+        // The margin is small: a ride that ended two seconds after the mark is new.
+        var ledger = StravaRideUploadLedger()
+        ledger.forgottenThrough = at(1_000)
+        expect(ledger.endedInForgottenTime(at(1_000.9)), "within the margin")
+        expect(!ledger.endedInForgottenTime(at(1_002)), "past it")
+        ledger.forgottenThrough = nil
+        expect(!ledger.endedInForgottenTime(at(0)), "nothing forgotten, nothing hidden")
     }
 
     static func testPausesFromWorkoutEvents() {
