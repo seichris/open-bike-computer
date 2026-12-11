@@ -168,10 +168,11 @@ final class SystemSpokenDirectionsSpeaker: NSObject, SpokenDirectionsSpeaking, A
         releaseSessionIfIdle()
     }
 
-    /// The app is English: an English voice in the rider's regional variant
-    /// when there is one, matching the phrasing and the Apple Maps text.
+    /// Spoken directions are English in every app language (see
+    /// `RouteInstructionLanguage`): an English voice in the rider's regional
+    /// variant when there is one, matching the phrasing and the route text.
     private static var voice: AVSpeechSynthesisVoice? {
-        let appLanguage = Bundle.main.preferredLocalizations.first ?? "en"
+        let appLanguage = "en"
         let current = AVSpeechSynthesisVoice.currentLanguageCode()
         let code = current.hasPrefix(appLanguage) ? current : appLanguage
         return AVSpeechSynthesisVoice(language: code) ?? AVSpeechSynthesisVoice(language: "en-US")

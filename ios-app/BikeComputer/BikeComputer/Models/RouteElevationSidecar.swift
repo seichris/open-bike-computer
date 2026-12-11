@@ -51,7 +51,9 @@ nonisolated struct RouteClimbV1: Codable, Equatable, Sendable {
     ) -> String {
         let value = usesMetricSystem ? ascentMeters : ascentMeters * Self.feetPerMeter
         let number = Int(value.rounded()).formatted(.number.locale(locale))
-        return "\(number) \(usesMetricSystem ? "m" : "ft") climb"
+        return usesMetricSystem
+            ? String(localized: "\(number) m climb")
+            : String(localized: "\(number) ft climb")
     }
 }
 
@@ -131,18 +133,23 @@ nonisolated enum RouteStretchFormat {
         let walked = lengths.filter { $0.kind == .walk }.reduce(0) { $0 + $1.meters }
         let ferries = lengths.filter { $0.kind == .ferry }
         let ferried = ferries.reduce(0) { $0 + $1.meters }
-        var parts: [String] = []
-        if walked > 0 {
-            parts.append("\(length(walked, usesMetricSystem: usesMetricSystem, locale: locale)) on foot")
+        let foot = length(walked, usesMetricSystem: usesMetricSystem, locale: locale)
+        let ferry = length(ferried, usesMetricSystem: usesMetricSystem, locale: locale)
+        let ferryCount = ferries.count
+        switch (walked > 0, ferryCount) {
+        case (false, 0):
+            return nil
+        case (true, 0):
+            return String(localized: "Includes \(foot) on foot.")
+        case (true, 1):
+            return String(localized: "Includes \(foot) on foot and a \(ferry) ferry.")
+        case (true, _):
+            return String(localized: "Includes \(foot) on foot and \(ferryCount) ferries (\(ferry)).")
+        case (false, 1):
+            return String(localized: "Includes a \(ferry) ferry.")
+        case (false, _):
+            return String(localized: "Includes \(ferryCount) ferries (\(ferry)).")
         }
-        if ferries.count == 1 {
-            parts.append("a \(length(ferried, usesMetricSystem: usesMetricSystem, locale: locale)) ferry")
-        } else if ferries.count > 1 {
-            parts.append(
-                "\(ferries.count) ferries (\(length(ferried, usesMetricSystem: usesMetricSystem, locale: locale)))"
-            )
-        }
-        return parts.isEmpty ? nil : "Includes \(parts.joined(separator: " and "))."
     }
 }
 

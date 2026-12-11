@@ -127,7 +127,7 @@ final class DurableMapDownloadCoordinator: NSObject, URLSessionDownloadDelegate 
         let tasks = await session.allTasks
         try Task.checkCancellation()
         guard waiters[key] == nil else {
-            throw OfflineMapPlatformError.invalidPack("this map is already downloading")
+            throw OfflineMapPlatformError.invalidPack(String(localized: "this map is already downloading"))
         }
         let complete = try descriptor.file("download", directory: directoryOverride)
         // The caller still checks the full artifact digest/signature before
@@ -278,12 +278,12 @@ final class DurableMapDownloadCoordinator: NSObject, URLSessionDownloadDelegate 
         }
         let activeOthers = tasks.filter { $0.state != .completed && $0.state != .canceling && Descriptor.read($0)?.key != descriptor.key }
         guard activeOthers.count < 2 else {
-            throw OfflineMapPlatformError.invalidPack("wait for the other map downloads to finish")
+            throw OfflineMapPlatformError.invalidPack(String(localized: "wait for the other map downloads to finish"))
         }
         let attributes = try FileManager.default.attributesOfFileSystem(forPath: root.path)
         let available = (attributes[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
         guard available >= (descriptor.constraints.exactBytes ?? 0) + 32 * 1024 * 1024 else {
-            throw OfflineMapPlatformError.invalidPack("not enough free space to download this map")
+            throw OfflineMapPlatformError.invalidPack(String(localized: "not enough free space to download this map"))
         }
     }
 

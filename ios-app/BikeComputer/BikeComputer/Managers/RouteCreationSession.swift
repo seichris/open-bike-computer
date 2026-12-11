@@ -20,7 +20,7 @@ enum RouteCreatorTravelMode: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .road, .gravel, .everyday, .mountain: bicycleProfile?.title ?? ""
-        case .walking: "Walk"
+        case .walking: String(localized: "Walk")
         }
     }
 
@@ -57,7 +57,7 @@ final class RouteCreationSession: ObservableObject {
     typealias PlaceNamer = @MainActor (CLLocationCoordinate2D) async -> RouteDroppedPinName?
 
     static var stopLimitNotice: String {
-        "A route can have up to \(MultiStopRouteDraft.maximumStops - MultiStopRouteDraft.minimumStops) stops between the start and destination."
+        String(localized: "A route can have up to \(MultiStopRouteDraft.maximumStops - MultiStopRouteDraft.minimumStops) stops between the start and destination.")
     }
 
     @Published private(set) var isActive = false
@@ -270,7 +270,7 @@ final class RouteCreationSession: ObservableObject {
         draft = updated
     }
 
-    static let alreadyShortestNotice = "The stops are already in the shortest order."
+    static let alreadyShortestNotice = String(localized: "The stops are already in the shortest order.")
 
     /// Tapping a lighter route on the map uses it for its leg. One that
     /// would make the route too long to save keeps the current route.
@@ -279,7 +279,7 @@ final class RouteCreationSession: ObservableObject {
         notice = planner.selectAlternative(routeID: routeID) == nil ? nil : Self.unusableAlternativeNotice
     }
 
-    static let unusableAlternativeNotice = "That route can't be saved, so the current route is kept."
+    static let unusableAlternativeNotice = String(localized: "That route can't be saved, so the current route is kept.")
 
     func retry() {
         planner.retry()

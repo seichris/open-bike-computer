@@ -89,7 +89,10 @@ final class SocialRiderBadge: UIView {
             distance.text = (stale ? "~" : "") + (meters < 1000 ? "\(Int(meters.rounded())) m" : String(format: "%.1f km", meters/1000))
         }
         alpha = stale ? 0.45 : 1
-        accessibilityLabel = "\(rider.profile.displayName), \(distance.text ?? ""), \(stale ? "stale location" : "live location")"
+        let name = rider.profile.displayName, distanceText = distance.text ?? ""
+        accessibilityLabel = stale
+            ? String(localized: "\(name), \(distanceText), stale location")
+            : String(localized: "\(name), \(distanceText), live location")
     }
 }
 
@@ -161,8 +164,12 @@ final class SocialMapLayer {
                      meters: nil, stale: annotation.rider.age(at: Date()) >= SocialRiderMapMotion.freshAge)
         let detail = UILabel()
         detail.numberOfLines = 0
-        let speed = annotation.rider.speed.map { String(format: " · %.1f km/h", $0*3.6) } ?? ""
-        detail.text = "Updated \(Int(annotation.rider.age(at: Date()))) s ago\(speed)"
+        let age = Int(annotation.rider.age(at: Date()))
+        if let speed = annotation.rider.speed.map({ String(format: "%.1f", $0*3.6) }) {
+            detail.text = String(localized: "Updated \(age) s ago · \(speed) km/h")
+        } else {
+            detail.text = String(localized: "Updated \(age) s ago")
+        }
         view.detailCalloutAccessoryView = detail
         view.accessibilityLabel = badge.accessibilityLabel
         return view

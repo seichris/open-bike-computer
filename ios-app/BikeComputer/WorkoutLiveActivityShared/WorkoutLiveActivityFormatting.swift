@@ -56,7 +56,7 @@ nonisolated enum WorkoutLiveActivityFormatting {
         distanceMeters: Double?
     ) -> String? {
         guard let index else { return nil }
-        var parts = ["SEG \(index)"]
+        var parts = [String(localized: "SEG \(index)")]
         if let duration, duration.isFinite, duration >= 0 {
             parts.append(Self.duration(duration))
         }

@@ -40,8 +40,7 @@ struct StravaRouteImportView: View {
                         .disabled(coordinator.activity.isBusy)
                     } footer: {
                         Text(
-                            "This removes every Strava route and reload reference " +
-                                "from Bicino on iPhone and Apple Watch."
+                            "This removes every Strava route and reload reference from Bicino on iPhone and Apple Watch."
                         )
                     }
                 } else {
@@ -85,8 +84,7 @@ struct StravaRouteImportView: View {
             }
         } message: {
             Text(
-                "Bicino will remove its Strava connection, cached routes, " +
-                    "and reload references. This does not delete routes on Strava."
+                "Bicino will remove its Strava connection, cached routes, and reload references. This does not delete routes on Strava."
             )
         }
     }
@@ -287,11 +285,7 @@ struct StravaRouteImportView: View {
     private var privacySection: some View {
         Section {
             Text(
-                "Bicino reads the selected route's name and geometry, " +
-                    "keeps it on this iPhone and paired Apple Watch for " +
-                    "seven days for offline navigation, then deletes the " +
-                    "route data. You can reload it or disconnect and " +
-                    "delete it sooner."
+                "Bicino reads the selected route's name and geometry, keeps it on this iPhone and paired Apple Watch for seven days for offline navigation, then deletes the route data. You can reload it or disconnect and delete it sooner."
             )
             Link("Bicino Privacy Policy", destination: AppPrivacyPolicy.url)
         } header: {

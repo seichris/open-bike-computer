@@ -214,25 +214,25 @@ nonisolated enum WorkoutErrorCopyV1 {
     static func title(_ code: WorkoutSafeErrorCodeV1?) -> String {
         switch code {
         case .authorizationDenied, .setupRequired:
-            return "Finish setup on Apple Watch"
+            return String(localized: "Finish setup on Apple Watch")
         case .anotherWorkoutActive:
-            return "Workout session changed"
+            return String(localized: "Workout session changed")
         case .watchUnavailable:
-            return "Apple Watch unavailable"
+            return String(localized: "Apple Watch unavailable")
         case .finalSummaryUnavailable:
-            return "Final Watch summary unavailable"
+            return String(localized: "Final Watch summary unavailable")
         case .terminalChoiceConflict:
-            return "Finish choice not applied"
+            return String(localized: "Finish choice not applied")
         case .terminalChoiceUnconfirmed:
-            return "Finish choice unconfirmed"
+            return String(localized: "Finish choice unconfirmed")
         case .segmentMarkFailed:
-            return "Segment wasn’t marked"
+            return String(localized: "Segment wasn’t marked")
         case .segmentMarkUnconfirmed:
-            return "Segment confirmation pending"
+            return String(localized: "Segment confirmation pending")
         case .segmentFinalizationPending:
-            return "Segment is delaying save"
+            return String(localized: "Segment is delaying save")
         case .sessionFailed, .unknown, nil:
-            return "Workout needs attention"
+            return String(localized: "Workout needs attention")
         }
     }
 
@@ -242,32 +242,32 @@ nonisolated enum WorkoutErrorCopyV1 {
     ) -> String {
         switch code {
         case .authorizationDenied, .setupRequired:
-            return "Open Bicino on Apple Watch and allow Health access, then try again."
+            return String(localized: "Open Bicino on Apple Watch and allow Health access, then try again.")
         case .anotherWorkoutActive:
-            return "Another app may now own the workout session. Check your Apple Watch before starting or resuming a ride."
+            return String(localized: "Another app may now own the workout session. Check your Apple Watch before starting or resuming a ride.")
         case .watchUnavailable:
             switch context {
             case .activeWorkout:
-                return "Keep your paired Apple Watch nearby, unlocked, and wearing Bicino. A current workout continues on Watch."
+                return String(localized: "Keep your paired Apple Watch nearby, unlocked, and wearing Bicino. A current workout continues on Watch.")
             case .workoutLaunch:
-                return "Bicino could not confirm the start on Apple Watch. Open Bicino on Watch and check whether a workout is running before retrying or choosing iPhone."
+                return String(localized: "Bicino could not confirm the start on Apple Watch. Open Bicino on Watch and check whether a workout is running before retrying or choosing iPhone.")
             case .general:
-                return "Bicino could not communicate with Apple Watch. Check Bicino on Watch and verify the workout state."
+                return String(localized: "Bicino could not communicate with Apple Watch. Check Bicino on Watch and verify the workout state.")
             }
         case .finalSummaryUnavailable:
-            return "Apple Watch reported that the ride ended, but the final saved or discarded result was not received. Check Bicino on Watch or Health before dismissing."
+            return String(localized: "Apple Watch reported that the ride ended, but the final saved or discarded result was not received. Check Bicino on Watch or Health before dismissing.")
         case .terminalChoiceConflict:
-            return "Apple Watch had already committed the other finish choice. The saved or discarded result shown above is authoritative."
+            return String(localized: "Apple Watch had already committed the other finish choice. The saved or discarded result shown above is authoritative.")
         case .terminalChoiceUnconfirmed:
-            return "Bicino could not confirm whether your Save or Discard choice was applied. Check Bicino on Apple Watch; if the ride ended, verify the result in Health."
+            return String(localized: "Bicino could not confirm whether your Save or Discard choice was applied. Check Bicino on Apple Watch; if the ride ended, verify the result in Health.")
         case .segmentMarkFailed:
-            return "Apple Watch couldn’t add that segment to the workout. The ride is still running, so you can try again."
+            return String(localized: "Apple Watch couldn’t add that segment to the workout. The ride is still running, so you can try again.")
         case .segmentMarkUnconfirmed:
-            return "Apple Watch is still confirming that segment. You can pause or end the ride, but wait before marking another segment."
+            return String(localized: "Apple Watch is still confirming that segment. You can pause or end the ride, but wait before marking another segment.")
         case .segmentFinalizationPending:
-            return "Open Bicino on Apple Watch to retry the pending segment or save the ride anyway."
+            return String(localized: "Open Bicino on Apple Watch to retry the pending segment or save the ride anyway.")
         case .sessionFailed, .unknown, nil:
-            return "Check Bicino on Apple Watch. No workout is saved or ended by iPhone alone."
+            return String(localized: "Check Bicino on Apple Watch. No workout is saved or ended by iPhone alone.")
         }
     }
 

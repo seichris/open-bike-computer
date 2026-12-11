@@ -106,17 +106,17 @@ nonisolated struct WorkoutLiveActivityAttributes:
         }
 
         var segmentControlTitle: String {
-            pendingAction == .segment ? "Marking…" : "Segment"
+            pendingAction == .segment ? String(localized: "Marking…") : String(localized: "Segment")
         }
 
         var pauseControlTitle: String {
             switch pendingAction {
             case .pause:
-                return "Pausing…"
+                return String(localized: "Pausing…")
             case .resume:
-                return "Resuming…"
+                return String(localized: "Resuming…")
             default:
-                return phase == .paused ? "Resume" : "Pause"
+                return phase == .paused ? String(localized: "Resume") : String(localized: "Pause")
             }
         }
 

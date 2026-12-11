@@ -93,7 +93,7 @@ struct KomootRouteImportView: View {
             if http.statusCode == 401 && !retry { continue }
             guard (200..<300).contains(http.statusCode) else {
                 let error = try? JSONDecoder().decode([String: String].self, from: data)
-                throw KomootImportFailure(status: http.statusCode, message: error?["detail"] ?? "Komoot import is unavailable.")
+                throw KomootImportFailure(status: http.statusCode, message: error?["detail"] ?? String(localized: "Komoot import is unavailable."))
             }
             return data
         }
@@ -147,7 +147,7 @@ struct KomootRouteImportView: View {
                 challenge = nil
                 return
             }
-            failure = "The connection code expired. Connect again."
+            failure = String(localized: "The connection code expired. Connect again.")
         } catch {
             if Task.isCancelled { return }
             failure = error.localizedDescription

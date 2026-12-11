@@ -162,7 +162,7 @@ struct OfflineMapOnboardingView: View {
             VStack(spacing: 12) {
                 if manager.isBusy {
                     ProgressView(value: manager.transferProgress > 0 ? manager.transferProgress : nil)
-                    Text(manager.statusMessage.isEmpty ? "Preparing map" : manager.statusMessage)
+                    Text(manager.statusMessage.isEmpty ? String(localized: "Preparing map") : manager.statusMessage)
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -240,11 +240,11 @@ private extension OfflineMapOnboardingStep {
     var title: String {
         switch self {
         case .welcome:
-            return "Welcome to Bicino"
+            return String(localized: "Welcome to Bicino")
         case .location:
-            return "Allow Location Access"
+            return String(localized: "Allow Location Access")
         case .download:
-            return "Download Map"
+            return String(localized: "Download Map")
         }
     }
 
@@ -253,24 +253,24 @@ private extension OfflineMapOnboardingStep {
     ) -> String {
         switch self {
         case .welcome:
-            return "Set up your Bicino One, or continue with your iPhone as a cycling computer."
+            return String(localized: "Set up your Bicino One, or continue with your iPhone as a cycling computer.")
         case .location:
             switch locationAuthorizationAction {
             case .requestInApp:
-                return "Bicino uses your location for maps, navigation, and ride tracking."
+                return String(localized: "Bicino uses your location for maps, navigation, and ride tracking.")
             case .openSettings:
-                return "Location access is needed for maps, navigation, and ride tracking. You can grant access in iPhone Settings."
+                return String(localized: "Location access is needed for maps, navigation, and ride tracking. You can grant access in iPhone Settings.")
             case .none:
-                return "Location access is ready for maps, navigation, and ride tracking."
+                return String(localized: "Location access is ready for maps, navigation, and ride tracking.")
             }
         case .download:
             switch locationAuthorizationAction {
             case .requestInApp:
-                return "Your current location is used to prepare the right offline map for your Bicino."
+                return String(localized: "Your current location is used to prepare the right offline map for your Bicino.")
             case .openSettings:
-                return "Location access is needed to prepare a map for your current area. You can grant access in iPhone Settings."
+                return String(localized: "Location access is needed to prepare a map for your current area. You can grant access in iPhone Settings.")
             case .none:
-                return "Choose an area to download to your Bicino."
+                return String(localized: "Choose an area to download to your Bicino.")
             }
         }
     }

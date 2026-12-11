@@ -266,7 +266,7 @@ struct SavedRouteMapPreviewCard<Actions: View>: View {
 }
 
 struct SavedRouteActionLabel: View {
-    let title: String
+    let title: LocalizedStringKey
     let icon: String
 
     var body: some View {

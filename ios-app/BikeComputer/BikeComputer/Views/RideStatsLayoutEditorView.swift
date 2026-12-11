@@ -86,13 +86,13 @@ struct RideStatsLayoutEditorView: View {
 
     private func slotName(_ index: Int) -> String {
         switch index {
-        case 0: return "Hero"
-        case 1: return "Top Left"
-        case 2: return "Top Right"
-        case 3: return "Middle Left"
-        case 4: return "Middle Right"
-        case 5: return "Bottom Left"
-        default: return "Bottom Right"
+        case 0: return String(localized: "Hero")
+        case 1: return String(localized: "Top Left")
+        case 2: return String(localized: "Top Right")
+        case 3: return String(localized: "Middle Left")
+        case 4: return String(localized: "Middle Right")
+        case 5: return String(localized: "Bottom Left")
+        default: return String(localized: "Bottom Right")
         }
     }
 

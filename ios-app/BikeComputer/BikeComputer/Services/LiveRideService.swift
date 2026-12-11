@@ -187,7 +187,7 @@ final class LiveRideService: ObservableObject {
                     guard !Task.isCancelled, epoch == self.localEpoch else { return }
                     self.riders.removeAll { $0.age(at: Date()) >= 60 }
                     self.onRidersChanged?(self.riders)
-                    self.show(.reconnecting, "Reconnecting. Older rider positions expire automatically.")
+                    self.show(.reconnecting, String(localized: "Reconnecting. Older rider positions expire automatically."))
                     // Re-fetching checks membership; an explicit revoked/ended result
                     // clears the room, while transport loss can reconnect safely.
                     do {
@@ -224,9 +224,9 @@ final class LiveRideService: ObservableObject {
             guard selection == localEpoch else { return }
             if case SocialFailure.server("location_access_required") = error {
                 awaitingLocationAuthorization = true
-                show(.sharingEnded, "You joined the ride. Allow location access in iPhone Settings, then return to Bicino to share your live ride.")
+                show(.sharingEnded, String(localized: "You joined the ride. Allow location access in iPhone Settings, then return to Bicino to share your live ride."))
             } else {
-                show(.sharingEnded, "You joined the ride, but live sharing could not start. \(error.localizedDescription)")
+                show(.sharingEnded, String(localized: "You joined the ride, but live sharing could not start. \(error.localizedDescription)"))
             }
         }
     }
@@ -305,7 +305,7 @@ final class LiveRideService: ObservableObject {
                 if self.uptime() >= self.sharingDeadline {
                     await self.stopSharing()
                     guard epoch == self.localEpoch, !self.isSharing else { return }
-                    self.show(.sharingEnded, "Location sharing ended.")
+                    self.show(.sharingEnded, String(localized: "Location sharing ended."))
                     return
                 }
                 if let location = self.latestLocation,
@@ -340,10 +340,10 @@ final class LiveRideService: ObservableObject {
                         if error as? SocialFailure == .server("sharing_disabled") {
                             await self.stopSharing()
                             guard epoch == self.localEpoch, !self.isSharing else { return }
-                            self.show(.sharingEnded, "Location sharing ended.")
+                            self.show(.sharingEnded, String(localized: "Location sharing ended."))
                             return
                         }
-                        self.show(.publishFailed, "Your last location update could not be shared.")
+                        self.show(.publishFailed, String(localized: "Your last location update could not be shared."))
                     }
                 }
                 try? await Task.sleep(nanoseconds: self.pollNanoseconds)

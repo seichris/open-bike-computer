@@ -45,24 +45,24 @@ enum DeviceDiagnosticsTransferError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .deviceIdentityUnavailable:
-            return "The connected Bicino's identity is unavailable."
+            return String(localized: "The connected Bicino's identity is unavailable.")
         case .invalidIndex:
-            return "The device returned an invalid diagnostics index."
+            return String(localized: "The device returned an invalid diagnostics index.")
         case .requestFailed(let status):
-            return "The device diagnostics request failed (HTTP \(status))."
+            return String(localized: "The device diagnostics request failed (HTTP \(status)).")
         case .deviceRejected(let code, let message):
             return DeviceDiagnosticsRejectionPolicy.message(
                 code: code,
                 fallback: message
             )
         case .transportInterrupted(let receivedBytes, let expectedBytes, let code):
-            return "The device diagnostics connection ended after \(receivedBytes) of \(expectedBytes) bytes (network error \(code))."
+            return String(localized: "The device diagnostics connection ended after \(receivedBytes) of \(Int(expectedBytes)) bytes (network error \(code)).")
         case .oversizedChunk:
-            return "The device diagnostics chunk exceeded the safety limit."
+            return String(localized: "The device diagnostics chunk exceeded the safety limit.")
         case .hashMismatch:
-            return "A device diagnostics chunk failed its integrity check."
+            return String(localized: "A device diagnostics chunk failed its integrity check.")
         case .malformedChunk:
-            return "A device diagnostics chunk contained malformed evidence."
+            return String(localized: "A device diagnostics chunk contained malformed evidence.")
         }
     }
 }
@@ -214,7 +214,7 @@ final class DeviceDiagnosticsTransferManager {
                 status: status
             )
             openedSession = session
-            status("reading device diagnostics index")
+            status(String(localized: "reading device diagnostics index"))
             let freshIndexData = try await request(
                 session: session,
                 path: "device-diagnostics/v1/index",
@@ -306,9 +306,9 @@ final class DeviceDiagnosticsTransferManager {
                         $0.bytes == chunk.bytes && $0.sha256.lowercased() == chunk.sha256.lowercased()
                     }) else {
                         throw DeviceDiagnosticsTransferError.deviceRejected(
-                            code: "retention_expired", message: "A required diagnostic chunk is no longer on the device. Export the partial evidence before starting a new collection.")
+                            code: "retention_expired", message: String(localized: "A required diagnostic chunk is no longer on the device. Export the partial evidence before starting a new collection."))
                     }
-                    status("downloading device chunk \(offset + 1) of \(chunks.count)")
+                    status(String(localized: "downloading device chunk \(offset + 1) of \(chunks.count)"))
                     data = try await request(
                         session: session,
                         path: "device-diagnostics/v1/chunks/\(chunk.bootSequence)/\(chunk.chunk)",
@@ -363,7 +363,7 @@ final class DeviceDiagnosticsTransferManager {
             }
             try await recorder.enforceRetentionAsync()
 
-            status("closing device diagnostics session")
+            status(String(localized: "closing device diagnostics session"))
             try await closeSession(session, bleManager: bleManager)
             recorder.record(
                 category: .transfer,

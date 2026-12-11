@@ -200,8 +200,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private var phoneBusyActivity: WatchDirectRidePhoneActivityV1?
     private var phoneBusyMessage: String {
         phoneBusyActivity == .recording
-            ? "Bicino is recording a ride on iPhone"
-            : "Bicino is controlled by iPhone navigation"
+            ? String(localized: "Bicino is recording a ride on iPhone")
+            : String(localized: "Bicino is controlled by iPhone navigation")
     }
     // While deferring, only the retry backoff may ask the phone again. Each
     // workout snapshot would otherwise resubmit about once a second.
@@ -258,7 +258,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         do {
             incoming = try WatchSelectedBikeComputerV1.decode(data)
         } catch {
-            failClosedSelection("Selected Bicino sync is invalid")
+            failClosedSelection(String(localized: "Selected Bicino sync is invalid"))
             return
         }
         if let current = selectedBikeComputerEnvelope {
@@ -266,7 +266,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             if incoming.revision == current.revision {
                 guard incoming == current else {
                     failClosedSelection(
-                        "Selected Bicino sync conflicts"
+                        String(localized: "Selected Bicino sync conflicts")
                     )
                     return
                 }
@@ -338,7 +338,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         do {
             refreshed = try credentialStore.allActiveCredentials()
         } catch {
-            fail("Watch credential could not be read")
+            fail(String(localized: "Watch credential could not be read"))
             return
         }
 
@@ -389,7 +389,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             resetTransport(keepingPeripheral: false)
             state = refreshed.isEmpty
                 ? .notEnrolled
-                : .failed("Watch controller enrollment changed")
+                : .failed(String(localized: "Watch controller enrollment changed"))
         }
 
         guard hasDemand else { return }
@@ -467,13 +467,13 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         case WatchDirectRidePreparationResponseV1.phoneBusyCode:
             message = phoneBusyMessage
         case "device_transfer_active":
-            message = "Bicino is busy transferring data from iPhone"
+            message = String(localized: "Bicino is busy transferring data from iPhone")
         case "device_admin_active":
-            message = "Bicino setup is active on iPhone"
+            message = String(localized: "Bicino setup is active on iPhone")
         case "different_device":
-            message = "Select the same Bicino on iPhone"
+            message = String(localized: "Select the same Bicino on iPhone")
         default:
-            message = "Bicino is controlled by iPhone"
+            message = String(localized: "Bicino is controlled by iPhone")
         }
         // A negative handoff retires the platform connection through the same
         // cancellation boundary as any other failed attempt. A timer cannot
@@ -707,7 +707,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             requestPhonePreparationIfNeeded()
         }
         guard !phonePreparationReleasePending else {
-            let message = "Previous iPhone handoff is pending. Open Bicino on iPhone and Watch."
+            let message = String(localized: "Previous iPhone handoff is pending. Open Bicino on iPhone and Watch.")
             lastError = message
             state = .failed(message)
             return
@@ -724,7 +724,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 from: try credentialStore.allActiveCredentials()
             )
         } catch {
-            fail("Watch credential could not be read")
+            fail(String(localized: "Watch credential could not be read"))
             return
         }
         guard !credentials.isEmpty else {
@@ -1119,7 +1119,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 // A same-peripheral reconnect before cancellation completes can
                 // misattribute the old callback to the new link. Fail visibly
                 // instead; disconnect or a radio boundary can still complete it.
-                let message = "Bicino disconnect did not complete. Toggle Bluetooth to reconnect."
+                let message = String(localized: "Bicino disconnect did not complete. Toggle Bluetooth to reconnect.")
                 self.lastError = message
                 self.state = .failed(message)
             } else {
@@ -1232,7 +1232,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
               authentication == nil else { return }
         guard let credential,
               let nonce = Self.randomNonce() else {
-            fail("Could not begin Watch authentication")
+            fail(String(localized: "Could not begin Watch authentication"))
             return
         }
         do {
@@ -1245,7 +1245,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             startOperationTimeout(generation: connectionGeneration)
             writeRawAuth(authentication.hello)
         } catch {
-            fail("Watch credential is invalid")
+            fail(String(localized: "Watch credential is invalid"))
         }
     }
 
@@ -1259,7 +1259,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                     channel: .auth
                   ),
                   let message = String(data: payload, encoding: .utf8) else {
-                fail("Bicino sent invalid protected auth data")
+                fail(String(localized: "Bicino sent invalid protected auth data"))
                 return
             }
             handleProtectedAuthMessage(message)
@@ -1271,7 +1271,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             encoding: .utf8
         ), let authentication else {
             failAuthentication(
-                "Bicino sent invalid authentication data"
+                String(localized: "Bicino sent invalid authentication data")
             )
             return
         }
@@ -1292,11 +1292,11 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 state = .claimingLease
                 writeProtectedAuth("LEASE_CLAIM")
             } else if message.hasPrefix("DENIED|") {
-                failAuthentication("Watch controller was rejected")
+                failAuthentication(String(localized: "Watch controller was rejected"))
             }
         } catch {
             failAuthentication(
-                "Bicino authentication proof was invalid"
+                String(localized: "Bicino authentication proof was invalid")
             )
         }
     }
@@ -1330,14 +1330,14 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 reason: .leaseBusy
             ))
             state = .busy
-            lastError = "Bicino is controlled by iPhone"
+            lastError = String(localized: "Bicino is controlled by iPhone")
             disconnectingForBusyLease = true
             if let peripheral {
                 central.cancelPeripheralConnection(peripheral)
             }
         case "ERROR|lease_not_held", "ERROR|lease_rejected":
             fail(
-                "Bicino ride lease was lost",
+                String(localized: "Bicino ride lease was lost"),
                 reason: .leaseLost
             )
         default:
@@ -1369,14 +1369,14 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 from: raw,
                 channel: .navigation
               ) else {
-            fail("Bicino sent invalid protected navigation data")
+            fail(String(localized: "Bicino sent invalid protected navigation data"))
             return
         }
         if payload.starts(with: RideBLEApplicationAcknowledgementV1.prefix) {
             guard let acknowledgement =
                     RideBLEApplicationAcknowledgementV1.decode(payload) else {
                 fail(
-                    "Bicino sent malformed ride acknowledgement",
+                    String(localized: "Bicino sent malformed ride acknowledgement"),
                     reason: .applicationRejected
                 )
                 return
@@ -1391,7 +1391,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   let framePayload = WatchRideAutomationTransportV1
                     .decodeNavigationFallback(payload),
                   let frame = RideAutomationFrame(framePayload) else {
-                fail("Bicino sent invalid ride automation fallback")
+                fail(String(localized: "Bicino sent invalid ride automation fallback"))
                 return
             }
             onRideAutomationFrame?(frame)
@@ -1402,19 +1402,19 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         case .ignoredDeviceRequest:
             return
         case .invalidCapabilities:
-            fail("Bicino sent invalid capability data")
+            fail(String(localized: "Bicino sent invalid capability data"))
             return
         case .capabilities(let decoded):
             capabilities = decoded
         }
         guard capabilities.supportsScopedController else {
-            fail("Bicino firmware does not support Watch navigation")
+            fail(String(localized: "Bicino firmware does not support Watch navigation"))
             return
         }
         if demand.requiresWorkoutChannel {
             guard capabilities.supportsWorkoutTelemetry,
                   workoutCharacteristic != nil else {
-                fail("Bicino firmware lacks Watch workout telemetry")
+                fail(String(localized: "Bicino firmware lacks Watch workout telemetry"))
                 return
             }
         }
@@ -1448,7 +1448,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 channel: .rideAutomation
               ),
               let frame = RideAutomationFrame(payload) else {
-            fail("Bicino sent invalid ride automation data")
+            fail(String(localized: "Bicino sent invalid ride automation data"))
             return
         }
         onRideAutomationFrame?(frame)
@@ -1705,7 +1705,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         guard admission.admitted else {
             if disposition == .critical {
                 fail(
-                    "Critical Watch BLE command is waiting for resync",
+                    String(localized: "Critical Watch BLE command is waiting for resync"),
                     reason: .criticalAdmissionFailed
                 )
             }
@@ -1752,7 +1752,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 continue
             }
             guard let characteristic = characteristic(for: write.target) else {
-                fail("Bicino characteristic disappeared")
+                fail(String(localized: "Bicino characteristic disappeared"))
                 return
             }
             let writeType: CBCharacteristicWriteType
@@ -1772,7 +1772,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 withoutResponseWatchdogTask = nil
                 writeType = .withoutResponse
             } else {
-                fail("Bicino characteristic is not writable")
+                fail(String(localized: "Bicino characteristic is not writable"))
                 return
             }
             var payload = write.gpsDispatch?.payload() ?? write.payload
@@ -1796,7 +1796,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 stateGeneration: group.stateGeneration,
                 payload: payload
                       ).encoded() else {
-                    fail("Could not encode critical Watch BLE command")
+                    fail(String(localized: "Could not encode critical Watch BLE command"))
                     return
                 }
                 payload = wrapped
@@ -1807,7 +1807,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 frame = payload
             case .protected:
                 guard let session = protectedSession else {
-                    fail("Protected Watch writer is not authenticated")
+                    fail(String(localized: "Protected Watch writer is not authenticated"))
                     return
                 }
                 do {
@@ -1816,13 +1816,13 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                         channel: write.target.channel
                     )
                 } catch {
-                    fail("Could not protect Watch BLE data")
+                    fail(String(localized: "Could not protect Watch BLE data"))
                     return
                 }
             }
             let maximum = peripheral.maximumWriteValueLength(for: writeType)
             guard frame.count <= maximum else {
-                fail("Watch ride packet exceeds the BLE write limit")
+                fail(String(localized: "Watch ride packet exceeds the BLE write limit"))
                 return
             }
             writeWithResponseInFlight = writeType == .withResponse
@@ -1927,7 +1927,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             // connection could let a late callback complete the wrong retry,
             // so reconnect and regenerate retained logical state instead.
             self.fail(
-                "Watch BLE acknowledged write timed out",
+                String(localized: "Watch BLE acknowledged write timed out"),
                 reason: .attTimeout
             )
         }
@@ -1950,7 +1950,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   self.activeWriteGroup != nil else { return }
             self.withoutResponseWatchdogTask = nil
             self.fail(
-                "Watch BLE write backpressure timed out",
+                String(localized: "Watch BLE write backpressure timed out"),
                 reason: .writeBackpressure
             )
         }
@@ -1999,7 +1999,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             case .recoverTransport:
                 self.applicationAckStartedAtUptime = nil
                 self.fail(
-                    "Bicino did not acknowledge critical state",
+                    String(localized: "Bicino did not acknowledge critical state"),
                     reason: .applicationTimeout
                 )
             }
@@ -2043,7 +2043,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             return
         case .invalidLeaseGeneration:
             fail(
-                "Bicino returned an invalid lease acknowledgement",
+                String(localized: "Bicino returned an invalid lease acknowledgement"),
                 reason: .applicationRejected
             )
         case .completed:
@@ -2070,22 +2070,22 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             switch result {
             case .busy:
                 fail(
-                    "Bicino ride lease became busy",
+                    String(localized: "Bicino ride lease became busy"),
                     reason: .leaseBusy
                 )
             case .unauthorized:
                 fail(
-                    "Bicino rejected the Watch ride lease",
+                    String(localized: "Bicino rejected the Watch ride lease"),
                     reason: .leaseLost
                 )
             case .malformed:
                 fail(
-                    "Bicino rejected malformed critical state",
+                    String(localized: "Bicino rejected malformed critical state"),
                     reason: .applicationRejected
                 )
             case .resourceRejected:
                 fail(
-                    "Bicino lacked resources for critical state",
+                    String(localized: "Bicino lacked resources for critical state"),
                     reason: .applicationRejected
                 )
             case .success, .stale:
@@ -2123,7 +2123,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private func writeRawAuth(_ message: String) {
         guard let data = message.data(using: .utf8),
               authCharacteristic != nil else {
-            fail("Watch auth characteristic is unavailable")
+            fail(String(localized: "Watch auth characteristic is unavailable"))
             return
         }
         guard enqueueGroup(
@@ -2303,7 +2303,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   self.connectionGeneration == generation,
                   !self.transportStateMachine.isReady else { return }
             self.operationTimeoutTask = nil
-            self.fail("Bicino connection timed out")
+            self.fail(String(localized: "Bicino connection timed out"))
         }
     }
 
@@ -2417,7 +2417,7 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
         }
         guard matches.count == 1, let matched = matches.first else {
             if matches.count > 1 {
-                fail("Two enrolled Bicino devices share an ambiguous code")
+                fail(String(localized: "Two enrolled Bicino devices share an ambiguous code"))
             }
             return
         }
@@ -2457,7 +2457,7 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
             generation: transportStateMachine.generation
         ))
         resetTransport(keepingPeripheral: false)
-        state = .failed("Could not connect to Bicino")
+        state = .failed(String(localized: "Could not connect to Bicino"))
         scheduleReconnect()
     }
 
@@ -2489,7 +2489,7 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
             state = .busy
             disconnectingForBusyLease = false
         } else {
-            state = .failed("Bicino disconnected")
+            state = .failed(String(localized: "Bicino disconnected"))
         }
         scheduleReconnect()
     }
@@ -2506,7 +2506,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
               let service = peripheral.services?.first(where: {
                   $0.uuid == serviceUUID
               }) else {
-            fail("Bicino navigation service is unavailable")
+            fail(String(localized: "Bicino navigation service is unavailable"))
             return
         }
         peripheral.discoverCharacteristics(
@@ -2530,7 +2530,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
         guard self.peripheral?.identifier == peripheral.identifier,
               transportStateMachine.phase == .authenticating else { return }
         guard error == nil else {
-            fail("Bicino characteristics are unavailable")
+            fail(String(localized: "Bicino characteristics are unavailable"))
             return
         }
         for characteristic in service.characteristics ?? [] {
@@ -2549,7 +2549,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
               let navigationCharacteristic,
               routeCharacteristic != nil,
               gpsCharacteristic != nil else {
-            fail("Bicino firmware is missing Watch ride channels")
+            fail(String(localized: "Bicino firmware is missing Watch ride channels"))
             return
         }
         peripheral.setNotifyValue(true, for: authCharacteristic)
@@ -2567,7 +2567,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
         guard self.peripheral?.identifier == peripheral.identifier,
               transportStateMachine.phase == .authenticating else { return }
         guard error == nil, characteristic.isNotifying else {
-            fail("Bicino notifications could not be enabled")
+            fail(String(localized: "Bicino notifications could not be enabled"))
             return
         }
         if authCharacteristic?.isNotifying == true,
@@ -2620,7 +2620,7 @@ extension WatchDeviceLink: @preconcurrency CBPeripheralDelegate {
             ) * 1_000))
         )
         if error != nil {
-            fail("Bicino rejected a Watch BLE write")
+            fail(String(localized: "Bicino rejected a Watch BLE write"))
             return
         }
         _ = reduceTransport(.writerChanged(
