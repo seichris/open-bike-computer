@@ -1,4 +1,4 @@
-# Two BLE links, one control session (follow-up plan)
+# Two BLE links, one ride writer (follow-up plan)
 
 Status: accepted, not started. Follow-up to the Music production work in
 PR 1079, which keeps the firmware's single BLE connection and works around it.
@@ -32,61 +32,94 @@ stays free for the app or the Watch.
 
 ## Target model
 
-- **Up to two physical links.** One can be the bonded media peer (the iPhone
-  that AMS uses). The other, or the first when no media peer is connected, is
-  the control link. Raise the NimBLE limit to 2 and replace the `#error` with
-  the new invariant.
-- **One authenticated control session.** Only one link at a time carries an
-  owner or scoped-Watch session (`DeviceOwnership`). The existing session,
-  replay and takeover rules apply to that link only.
-- **One ride writer.** Use the existing exclusive ride lease (`LEASE_CLAIM`,
-  `LEASE_RENEW`, `LEASE_HEARTBEAT`, `LEASE_RELEASE`; 15 s) to decide which
-  controller writes ride state. Don't add a second arbitration mechanism.
-- **Advertise while a control slot is free.** Advertising stops only when both
-  links are in use, or when the one link in use is an unbonded control
-  client. A connected media peer with no control session must not keep the
-  Bicino hidden.
+- **Up to two physical links.** Raise the NimBLE limit to 2 and replace the
+  `#error` with the invariants below.
+- **The bonded iPhone has one link.** CoreBluetooth keeps one LE link per
+  peripheral, and Bicino Dev's `connect` attaches to the system's existing
+  link. So on the bonded iPhone, the Music link and Bicino Dev's control
+  session are the same physical link. The second slot is for the Watch, or
+  for another phone.
+- **Roles per link.** A link starts as *unknown*, under the normal sign-in
+  deadline. It becomes *media* only once it is encrypted with the stored
+  owner bond. It gains a *session* when it signs in. A link can be both.
+- **Sessions.** At most one owner session and one scoped-Watch session, each
+  on its own link. A new owner proof takes over the owner session, as in
+  PR 1079: on the same link it replaces the session, and on the other link
+  it ends the old one. A Watch sign-in never ends the owner session. Both can
+  be signed in at once.
+- **One ride writer.** The existing exclusive ride lease (`LEASE_CLAIM`,
+  `LEASE_RENEW`, `LEASE_HEARTBEAT`, `LEASE_RELEASE`; 15 s) is the only thing
+  that decides who writes ride state. A signed-in controller without the
+  lease can read but not write ride state. Don't add a second arbitration
+  mechanism. Keep owner-only commands (settings, maps, firmware) owner-only,
+  whichever link carries them.
+- **Advertise while a slot is free, and keep room for Music.** Advertise
+  whenever fewer than two links exist. If one link is up and it isn't the
+  media peer, keep advertising so the bonded iPhone can come back. Without
+  this, a Watch that connected first (after a Bicino boot, or after the media
+  link dropped mid-ride) would keep Music off for the rest of the ride. A
+  second unknown link that neither encrypts with the bond nor signs in is
+  dropped at the normal deadline. Accept-list advertising for the bonded
+  identity, once one slot is taken, is an option to evaluate; it needs
+  controller privacy (IRK resolution) for the iPhone's resolvable address.
 
 ## Firmware work
 
 1. **Per-link state.** Replace the single `activeConnHandle`,
    `radioConnectionHandle` and the `ble_link_snapshot::Registry` record with a
    two-entry table. Each entry has a handle, a generation, a peer identity
-   address, a bonded flag, a role (unknown, media, control) and its own
-   unauthenticated window. Every GATT callback looks up the entry by the
-   connection handle in its `ble_gap_conn_desc`, never by a global "current"
-   link. Disconnect cleanup runs for the entry whose handle *and* generation
-   match the event, so a late event for a reused handle cannot tear down its
-   successor. PR 1079's stale-deadline fix and `test_ble_link_snapshot.cpp`
-   are the starting point.
-2. **Admitting the media peer.** A bonded peer whose identity address matches
-   the owner's Music bond is admitted as the media peer. AMS runs on that
-   entry only. It does not need a control session and is exempt from the
-   unauthenticated deadline while it is the media peer. A second bonded link
-   from the same identity is refused. A media peer that later signs in
-   (Bicino Dev on that iPhone) becomes the control link too, on the same
-   physical link.
-3. **Control admission.** An unbonded or second link must sign in within the
-   existing deadline (12 s, or 120 s while pairing). Only one link can be
-   signed in. A new owner proof on the other link takes over the session,
-   using the same rules as the held-link takeover in PR 1079. The old link
-   loses the session; it is disconnected unless it is the media peer.
-4. **Stale phone session recovery.** When Bicino Dev restarts while iOS holds
-   the media link, the app signs in again on that link (as it does now) or
-   opens the control link. Either path must end the stale session, release
-   its ride lease, and must not disconnect the media link.
-5. **Watch without iPhone cooperation.** The Watch connects to the free control
-   slot even when the iPhone app is closed or unresponsive and the media link
-   is up. The ride lease decides who writes. Once the old controller's lease
-   expires, the Watch can claim it. `LINK_END`, the released-peer drop and the
-   app's yield remain as optional fast paths. Watch-direct rides must not
-   depend on them.
-6. **Notifications.** Ride, status and transfer notifications go to the
-   control link only. AMS traffic stays on the media link. Check the
-   subscription bookkeeping (`rideNotificationSubscriptions`, CCCD state),
-   which is global today, per entry.
+   address, its security state, a role (unknown, media, with or without a
+   session) and its own sign-in window. Every GATT callback looks up the
+   entry by the connection handle in its `ble_gap_conn_desc`, never by a
+   global "current" link. Disconnect cleanup runs for the entry whose handle
+   *and* generation match the event, so a late event for a reused handle
+   cannot tear down its successor. PR 1079's stale-deadline fix and
+   `test_ble_link_snapshot.cpp` are the starting point.
+2. **Admitting the media peer.** A matching identity address alone is not
+   proof: NimBLE resolves it before encryption, and a resolvable private
+   address can be replayed. So:
+   - When a link's identity matches the owner's Music bond, the Bicino starts
+     encryption at once (`ble_gap_security_initiate`).
+   - The link gets the media role only when `BLE_GAP_EVENT_ENC_CHANGE`
+     succeeds with the stored bond: bonded and encrypted.
+   - Until then it stays unknown, under the normal deadline.
+   - A failed encryption leaves it unknown. The Bicino records the lost bond
+     for the app to explain, as `BLEBondLossPolicy` does today.
+
+   AMS runs on the media link only. That link is exempt from the sign-in
+   deadline while it is media. A second link that encrypts with the same
+   bond replaces the first; there is only one.
+3. **Control admission.** Any link that isn't media must sign in within the
+   existing deadline (12 s, or 120 s while pairing). The session rules are in
+   the target model: one owner session and one Watch session. An owner proof
+   on the other link takes over the owner session; that old link is
+   disconnected unless it is the media link.
+4. **Stale phone session.** When Bicino Dev's process ends, its owner session
+   stays signed in on the media link, and iOS sends nothing. Two things end
+   it, neither of which disconnects the media link:
+   - Bicino Dev restarts and signs in again on the same link: the PR 1079
+     owner-proof takeover, kept. On the bonded iPhone this is the only path,
+     because there is no second link from it.
+   - Idle expiry: an owner session with no protected command, heartbeat or
+     ride write for a set time (to be chosen, longer than the 15 s lease and
+     than iOS's background gaps) is cleared. Its lease has already lapsed by
+     then.
+5. **Watch without iPhone cooperation.** The Watch connects to the free slot
+   and signs in with its scoped credential. That works even when the
+   iPhone's owner session is stale or Bicino Dev is closed, because a Watch
+   sign-in does not need the owner session to end. It then sends
+   `LEASE_CLAIM`. If a live iPhone holds the lease, the claim is refused
+   until the iPhone releases it or it lapses (15 s without renewal). A stale
+   session has stopped renewing, so its lease lapses on its own. `LINK_END`,
+   the released-peer drop and the app's yield remain optional fast paths.
+   Watch-direct rides must not depend on them.
+6. **Notifications.** Ride and status notifications go to each signed-in
+   link that is subscribed and allowed to see them. Transfer status goes to
+   the session that owns the transfer. AMS traffic stays on the media link.
+   The subscription bookkeeping (`rideNotificationSubscriptions`, CCCD state)
+   is global today; make it per entry.
 7. **Transfers and maintenance.** Map, diagnostics and firmware transfers bind
-   to the control session's link generation. The transfer link-grace window
+   to the owner session's link generation. The transfer link-grace window
    applies to that link only. The maintenance boot stays single-link unless
    there is a reason to change it.
 
@@ -117,9 +150,12 @@ stays free for the app or the Watch.
 
 ## iOS and Watch work
 
-- Bicino Dev: prefer the control slot when the Bicino advertises, even with a
-  held media link; keep the held-link sign-in as a fallback. `LINK_END` stays
-  as the explicit release.
+- Bicino Dev on the bonded iPhone: sign in on the link iOS holds
+  (`BLESystemHeldLinkPolicy`, already in PR 1079). That is its only path.
+  Send `LEASE_RELEASE`, not `LINK_END`, when handing the ride to the Watch,
+  so Music stays up. `LINK_END` stays for Disconnect and for switching
+  Bicinos.
+- Another phone (not bonded) uses the free slot like the Watch.
 - Watch: stop treating "Bicino not advertising" as "busy" when the phone holds
   only the media link.
 - Update `docs/ble-protocol.md`, `BLEManager.swift`, `NavigationProtocol.swift`
@@ -143,7 +179,14 @@ Per board (1.75 and 2.06 are separate qualification targets; e-paper and the
   timeouts (the `-1005` transfer deaths) and for transfer throughput.
 - **Behaviour.**
   - Music play/pause during a ride with the Watch as the controller.
-  - App restart while the media link is held.
+  - App restart while the media link is held: takeover on the same link,
+    Music not interrupted.
+  - A stale owner session on the media link (app force-quit): idle expiry
+    clears it, and the media link stays up.
+  - Media admission: a link whose identity matches the bond but doesn't
+    encrypt stays unknown and is dropped at the deadline.
+  - A Watch connected first, then the iPhone: Music comes up on the second
+    slot. The same check with the media link dropped mid-ride.
   - Watch acquisition with the iPhone app closed, phone unlocked and locked.
   - Time from starting the Watch ride to the first accepted ride update.
   - Brief Watch link loss mid-ride, then recovery.
@@ -157,6 +200,6 @@ Per board (1.75 and 2.06 are separate qualification targets; e-paper and the
 
 ## Out of scope
 
-- More than one simultaneous control session.
+- More than one owner session, or more than one Watch session.
 - Bonding without Music (bonding stays tied to the Music screen).
 - Changes to the ownership credential model.
