@@ -177,8 +177,8 @@ Lessons WorkoutPort paid for, which this plan adopts:
     minimums. **Import from Strava** still connects Strava for a rider who
     is not signed in to Bicino. Section 8 fills in the rest and lists, at
     its end, what it adds to these words. One point there is open until
-    Chris decides: whether **Upload** and the switch may open Strava's
-    sign-in for a rider who is not signed in to Bicino.
+    Chris decides: what **Upload** and the switch do for a rider who has
+    neither a Strava connection nor a Bicino account.
 
 **Weighed again for version 2, and not chosen: handing the file to Bicino's
 server.** Now that the server takes part in every send, the phone could give
@@ -894,17 +894,18 @@ it; an `authorized = "false"` event acts only after Strava confirms it.
 
 ### 8. Where Strava sits in the app
 
-Strava has no row of its own on the Settings screen that opens a Strava
-screen (decision 15). It has three places: the profile page for the
-connection, a section of the Settings screen for the rides, and a menu in
-that section's heading for the upload settings. Chris set these places.
-What this section adds to his words is listed at its end.
+The Settings screen has no "Strava" row that opens a Strava screen, as the
+stopped branch had (decision 15). Strava has three places: the profile
+page for the connection, a section of the Settings screen for the rides,
+and a menu in that section's heading for the upload settings. Chris set
+these places. What this section adds to his words is listed at its end.
 
 **The connect sheet.** Every way in shows the same two things: the text of
 section 1, and the **Connect with Strava** button, which leads straight to
-Strava's authorize page. The import sheet shows them today while Strava is
-not connected (`StravaRouteImportView.swift:102-107`); the other ways in
-open a sheet with the same content. Below, both are "the connect sheet".
+Strava's authorize page. The import sheet has that button today
+(`StravaRouteImportView.swift:102-107`) and gets the text with it; the
+other ways in open a sheet with the same content. Below, both are "the
+connect sheet".
 
 **The connection: the profile page** ("Profile, Friends & Group Rides").
 
@@ -933,7 +934,7 @@ open a sheet with the same content. Below, both are "the connect sheet".
   6 has to tell the rider then is a note: why Strava is not connected (a
   revocation, **Disconnect everywhere** on another phone, six months
   without use), and the server's confirmation that its data is deleted,
-  when that arrives after the disconnect. The note shows above the rows of
+  when that arrives later. The note shows above the rows of
   the Rides section, under **Connect Strava** on the profile page and in
   the import sheet, until the rider dismisses it. So a rider without a
   Bicino account sees it too.
@@ -968,20 +969,23 @@ choice of those two sections.
   Strava's mark, the one **Import from Strava** uses.
 - **Show More** can reach a ride whose record has run out (180 days,
   section 6). It is listed like a ride Bicino never sent, with **Upload**.
-  If it is still on Strava, Strava's duplicate answer settles it as on
-  Strava (section 5).
-- **The footer says what is sent.** It names what an upload sends to the
-  rider's Strava account (the ride's route, time, distance and heart
-  rate), and says in one line whether rides are sent by themselves and
-  with which minimums. So a ride sent by hand is always sent from a screen
-  that says what is sent (section 1), and the switch's state shows without
-  opening the menu.
+  If it is still on Strava, Strava refuses it as a duplicate, and the
+  duplicate rule of section 5 says what the row reads then.
+- **The footer says what is sent.** It names everything the file of
+  section 4 carries to the rider's Strava account: the route with its
+  elevation, the time, distance, heart rate and calories, and the device
+  name of section 9. It also says in one line whether rides are sent by
+  themselves and with which minimums. So a ride sent by hand is always
+  sent from a screen that says what is sent (section 1), and the switch's
+  state shows without opening the menu.
 - **Without a Strava connection**, **Upload**, **Send again** and **Send
-  without map** open the connect sheet. No sign-in sends a ride: after it
-  the row still offers its action, and the rider taps it again. So the
-  sheet's text stays true, and nothing goes to Strava that the rider did
-  not send from this section. If the rider leaves the sheet, nothing is
-  queued.
+  without map** open the connect sheet. The sign-in it leads to does not
+  itself send that ride: afterwards the row still offers its action, and
+  the rider taps it again. If the rider leaves the sheet, nothing is
+  queued. Rides that were already waiting for the permission are another
+  matter: they go on after a sign-in as sections 1 and 5 say. For a rider
+  without a Bicino account, this bullet and the switch's sign-in are the
+  open point at the end of this section.
 - Above the rows, when there is one: a note that concerns every ride
   (Health is locked, the record cannot be saved, upload is paused), the
   note about an ended connection, "Upload is off. Turn it on to send new
@@ -989,8 +993,9 @@ choice of those two sections.
   heart-rate note of section 3, and the question about rides waiting for
   another Strava account.
 - While the server's `off` switch is set (section 1), the rows keep their
-  notes, and the Strava actions and the upload switch are disabled. The
-  note above the rows says that upload is paused.
+  notes, and **Upload**, **Send again** and **Send without map** are
+  disabled. The upload switch can be turned off and not on. The note above
+  the rows says that upload is paused.
 
 **The upload settings: a gear icon** at the right of the section's heading.
 It opens a menu with three entries:
@@ -1023,13 +1028,19 @@ It opens a menu with three entries:
 - the "Strava" row and the Strava page, and the import sheet's row to it;
 - the heading "Rides", its place, and rows instead of a grid;
 - the footer and the notes above the rows;
-- "View on Strava" for the link to an activity;
-- that no sign-in sends a ride;
-- **Open, for Chris to decide:** **Upload**, **Send again**, **Send
-  without map** and the switch open the connect sheet for a rider who is
-  not signed in to Bicino as well. He ruled out **Connect Strava** for
-  such a rider and kept **Import from Strava**; he was not asked about
-  these. The other choice is to ask for the Bicino sign-in first. Step 5
+- what the section shows with no ride, for a ride whose record ran out,
+  and while upload is paused;
+- "View on Strava" for the link to an activity, and the fallback "Upload
+  to Strava";
+- one disconnect for imported routes and upload records;
+- that a sign-in opened from a row does not itself send that ride;
+- **Open, for Chris to decide:** what **Upload**, **Send again**, **Send
+  without map** and the switch do for a rider who has neither a Strava
+  connection nor a Bicino account. They can open the connect sheet, as
+  they do for a rider with an account, or ask for the Bicino sign-in
+  first. He ruled out **Connect Strava** for such a rider and kept
+  **Import from Strava**; he was not asked about these. Either way, a
+  rider who connected through **Import from Strava** can upload. Step 5
   builds neither before he has decided.
 
 ### 9. The device label
@@ -1060,15 +1071,15 @@ no device. Rides without a Bicino are still uploaded.
   After a deletion it keeps, for 90 days, only its own ID of the ended
   connection and the time of the deletion.
 - Disconnecting Strava in Bicino stops uploads at once, removes the records
-  and the imported Strava routes on that phone, and deletes what the
-  server holds for the rider once no phone of the rider is connected. A
-  phone that has not used Bicino's server for 180 days counts as
-  disconnected. Revoking Bicino on strava.com deletes the server's data as
-  soon as Strava confirms it. The app says in writing what was removed on
-  the phone, and separately, once the server has answered, that the
-  server's data was deleted (section 6). Activities already on Strava stay
-  there; the app says so. **Disconnect everywhere** does this from any one
-  phone.
+  on that phone and the imported Strava routes on it and on its Apple
+  Watch, and deletes what the server holds for the rider once no phone of
+  the rider is connected. A phone that has not used Bicino's server for
+  180 days counts as disconnected. Revoking Bicino on strava.com deletes
+  the server's data as soon as Strava confirms it. The app says in writing
+  what was removed on the phone, and separately, once the server has
+  answered, that the server's data was deleted (section 6). Activities
+  already on Strava stay there; the app says so. **Disconnect everywhere**
+  does this from any one phone.
 - Strava's API Policy also asks for a consent text that names what is
   collected, how, how to withdraw and how to ask for deletion (2.1), a link
   to the rider's Strava account and a support contact (2.4), and Strava's
@@ -1255,9 +1266,9 @@ Each step is its own pull request and follows `REVIEW.md`.
    what is sent, **Check Health access** and the question about rides
    waiting for another Strava account; the menu behind the gear icon with
    the switch that needs no second sign-in and the minimums. The Strava
-   row of the stopped branch's Settings screen is not rebuilt. What a
-   rider without a Bicino account gets from **Upload** and the switch
-   waits for Chris's decision (section 8).
+   row of the stopped branch's Settings screen is not rebuilt. What
+   **Upload** and the switch do for a rider with neither a Strava
+   connection nor a Bicino account waits for Chris's decision (section 8).
 6. **Automatic upload**: observer, background time, the scheduled background
    refresh.
 7. **Privacy texts and release**, then TestFlight. The texts of the stopped
@@ -1365,7 +1376,7 @@ review judges them again.
   - activity events for a rider who has sent no ride are dropped, with
     nothing read and nothing kept.
 - App, where Strava sits (decision 15):
-  - the Settings screen has no row that opens a Strava screen;
+  - the Settings screen has no "Strava" row;
   - the profile page shows **Connect Strava** to a rider signed in to
     Bicino and not to one who is not, and the "Strava" row in its place
     once Strava is connected;
@@ -1382,15 +1393,16 @@ review judges them again.
     there when it arrives later;
   - the Rides section shows ten rides and ten more for each **Show More**,
     also without a Strava connection and without a Bicino account;
-  - its footer says what an upload sends, and follows the switch and the
-    minimums;
+  - its footer names everything the file carries, and follows the switch
+    and the minimums;
   - **Upload** on a row opens the connect sheet when Strava is not
-    connected; no sign-in sends a ride, and the row keeps its action after
-    one and after the rider leaves the sheet;
+    connected; the sign-in does not send that ride, and the row keeps its
+    action after it and after the rider leaves the sheet;
   - a ride whose record ran out is listed with **Upload**, and a duplicate
-    answer for it settles it as on Strava;
-  - with the server's `off` switch set, the Strava actions and the switch
-    are disabled and the note says that upload is paused;
+    answer for it follows the duplicate rule;
+  - with the server's `off` switch set, **Upload**, **Send again** and
+    **Send without map** are disabled, the switch turns off and not on,
+    and the note says that upload is paused;
   - the menu behind the gear icon holds the switch and the two minimums;
   - the link to a ride's activity reads "View on Strava".
 - Server and app, deletion (R4): a deletion whose event is lost shows at the
