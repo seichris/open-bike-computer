@@ -4,8 +4,9 @@
   passes (findings PL-1 to PL-20) and after Carbon's and Neon's reviews of
   the merged plan (findings R1 to R6, listed under "Reviews of the merged
   plan"). Since decision 14, route import and upload share one Strava
-  sign-in (section 1). Part 1 of the Strava test ran on 2026-12-11; its
-  results are under "Strava test". The first server step (PR 1077) and the
+  sign-in (section 1), and decision 15 sets where Strava sits in the app
+  (section 8). Part 1 of the Strava test ran on 2026-12-11; its results
+  are under "Strava test". The first server step (PR 1077) and the
   app core (PR 1087) are merged; the server step is deployed. The screens
   and automatic-upload steps stopped after their last allowed review
   (`REVIEW.md`, "needs-rethink") and are rebuilt on this design. Their
@@ -63,6 +64,7 @@ workout and a tagged Strava activity, once:
 | An activity whose start time the rider hides comes back with `start_date` set to midnight plus one second. Not known: whether that also holds for the rider's own token, and which time `before` and `after` filter on | Changelog 2024-07-03 |
 | `activity:write` also allows editing the activities the app can see. The API has no call that deletes an activity | Authentication page; swagger (no delete operation) |
 | On Strava's consent page the rider can untick any permission an app asks for. Strava asks apps to check which ones were granted, to request only the permissions they need to function normally, and to make clear before and after the sign-in which ones they rely on. Activity webhooks need `activity:read` | Authentication page, read 2026-12-11 |
+| Strava's brand guidelines: its Connect with Strava button, where an app uses it, must lead to Strava's authorize page; Strava's logos may not be changed or animated, must stand apart from the app's own name and logo and may not be more prominent; a link to Strava data must read "View on Strava", legible and marked as a link; an app describes working with Strava only as "Powered by Strava" or "Compatible with Strava" | Brand guidelines page (revised 2025-09-29), read 2026-12-11 |
 | With the server as deployed on 2026-12-11, a sign-in on a second phone decides what the rider's first phone may do. One that asked for upload left upload working on the first phone. One for routes only (`read,read_all`), from a phone that was not linked, ended it: the server reported the first phone as not allowed to upload and gave it no new token. The token that phone already held still answered an upload status seven minutes after that sign-in. The server stores the newest sign-in's token and permissions for the athlete (`strava_integrations.py:1556-1600`). Not learned: what Strava itself does to the earlier token when it is refreshed, because the server hands none out any more | Strava test T8, two runs on 2026-12-11: the iPhone 13 Pro, and a second phone with Bicino Dev |
 | A TCX file posted from the phone with `visibility=only_me` and the creator `Bicino One` became an activity that the rider sees as Only You, with the device Bicino One. The upload's `external_id` comes back as sent with `.tcx` appended, in the answer to the post and in the upload status. The answer to the post carried the usage headers for both overall windows and none for reads; the status read carried both sets. The activity was there at the first status read, two seconds after the post | Strava test T1, 2026-12-11; the activity seen by Chris on strava.com |
 | The same file sent again makes no second activity while the first exists. The refusal comes in the upload status, not in the answer to the post: "There was an error processing your activity.", with an error that names the first activity as the duplicate and carries a link | Strava test T2, 2026-12-11 |
@@ -166,6 +168,14 @@ Lessons WorkoutPort paid for, which this plan adopts:
       connected rider, and uses that only for rides the rider sends;
     - Strava asks apps to request only the permissions they need, so
       Strava's review has to accept it (section 1, release gate).
+15. **Where Strava sits in the app** (2026-12-11). Strava is not a row in
+    the Settings menu. **Connect Strava** is on the profile page, for a
+    rider signed in to Bicino. The rides are a section of the Settings
+    screen, like Saved Maps and Saved Routes: ten rides, a row that shows
+    ten more, and an upload button with Strava's mark in each row. A gear
+    icon in the section's heading opens the upload switch and the two
+    minimums. **Import from Strava** still connects Strava for a rider who
+    is not signed in to Bicino (section 8).
 
 **Weighed again for version 2, and not chosen: handing the file to Bicino's
 server.** Now that the server takes part in every send, the phone could give
@@ -180,8 +190,9 @@ Decision 1 stands for that reason.
 ### 1. Strava permission
 
 - **One sign-in.** Every Strava sign-in the app starts asks for the same
-  permissions, from **Import from Strava** and from the upload switch
-  alike: `read,read_all,activity:read,activity:read_all,activity:write`.
+  permissions, from **Connect Strava**, **Import from Strava**, a ride's
+  **Upload** and the upload switch alike:
+  `read,read_all,activity:read,activity:read_all,activity:write`.
   The rider authorizes Bicino once, and route import and upload both work
   from it (decision 14).
 - Before the sign-in the app says what it asks for and why: to import the
@@ -356,7 +367,7 @@ ended in a long pause.
 - Otherwise the ride waits, reading again at every wake from Health, until
   30 minutes after its other pieces were ready. Then it goes with the
   samples that are there. A ride with a route and no readable samples goes
-  without heart rate then, and the upload screen says so once, with **Check
+  without heart rate then, and the rides section says so once, with **Check
   Health access**.
 - A ride without a route needs heart rate to show anything. With no samples
   its row says "Waiting for heart rate from Apple Watch", and after two
@@ -644,7 +655,7 @@ claims: "On Strava", and "Strava already has an activity at this time".
   Strava had another activity at this time", without a link, and offers
   **Send again**. The server and the phone then drop that other activity's
   number.
-- When the rider opens the upload screen, the server looks again at that
+- When the rides section comes on screen, the server looks again at that
   rider's rides whose confirmation is older, while it still holds their IDs
   (section 6): one upload-status read each, the newest ten, each at most
   once an hour. "Ready" renews the 24 hours. "Deleted" makes the ride
@@ -772,7 +783,7 @@ its own confirmation.
 - While other phones of the rider stay connected, the server keeps the
   authorization and its rows for them. The phone says so, "Strava is still
   connected on 1 other iPhone", and offers **Disconnect everywhere**. The
-  same button is in the Strava section of every connected phone.
+  same button is on the Strava page of every connected phone (section 8).
 - **Disconnect everywhere** ends the authorization for all phones: the
   server asks Strava to withdraw Bicino's access and deletes everything it
   holds for the rider. The other phones read "not connected" when they next
@@ -875,22 +886,44 @@ it; an `authorized = "false"` event acts only after Strava confirms it.
   left. When the time runs out, nothing more is started and Health gets its
   answer at once.
 
-### 8. Settings
+### 8. Where Strava sits in the app
 
-In the existing Strava section of the app:
+Strava is not a row in the Settings menu (decision 15). It has three
+places: the profile page for the connection, a section of the Settings
+screen for the rides, and a menu in that section's heading for the upload
+settings.
 
-- **Connect Strava**, the one sign-in of section 1, with its text. **Import
-  from Strava** opens the same sign-in when Strava is not connected. After
-  it, the section shows which permissions were granted. While one is
-  missing, or this phone's own sign-in is not confirmed, it says what that
-  costs and offers **Reconnect Strava**, which opens the sign-in again.
-- **Upload rides to Strava**, off by default. Turning it on explains what is
-  sent and asks for the Health route permission. It opens Strava's sign-in
-  only in the cases of section 1. When the switch turned off by itself
-  (section 1), the section says after the next sign-in: "Upload is off.
-  Turn it on to send new rides to Strava."
-- **Minimum distance** and **minimum duration**.
-- **Recent rides**, each with a short state note in Bicino's own words:
+**The connection: the profile page** ("Profile, Friends & Group Rides").
+
+- A rider signed in to Bicino sees **Connect Strava** there: a button with
+  Strava's mark that reads "Connect with Strava", as the import sheet has
+  today (`StravaRouteImportView.swift:102-107`). It opens the one sign-in
+  of section 1, with its text. A rider who is not signed in to Bicino does
+  not see the button.
+- Once Strava is connected, a row "Strava" stands in the button's place
+  and opens the Strava page. That page shows which permissions were
+  granted. While one is missing, or this phone's own sign-in is not
+  confirmed, it says what that costs and offers **Reconnect Strava**, which
+  opens the sign-in again. It also has the link to the rider's Strava
+  account and the support contact (section 10), **Disconnect Strava** with
+  the two confirmations of section 6, and **Disconnect everywhere**.
+- **Import from Strava**, in Saved Routes, is the other way in, for every
+  rider: it opens the same sign-in when Strava is not connected. So a rider
+  without a Bicino account can connect, import routes and upload rides.
+  The import sheet opens the same Strava page, in place of its own
+  **Disconnect Strava and Delete Data** button, so that rider reaches it
+  too.
+
+**The rides: a section of the Settings screen**, built like Saved Maps and
+Saved Routes and placed after them. Its heading is "Rides".
+
+- It lists the rider's Bicino rides from Health, newest first: ten, and a
+  **Show More** row that adds ten more each time. Every rider sees it,
+  with or without a Strava connection or a Bicino account. With no ride to
+  show it says "No rides yet", with **Check Health access** (section 3).
+- A row shows the ride's date, distance and time, a short state note in
+  Bicino's own words, and the action that fits.
+- The state notes:
   - waiting for a piece: "Allow Bicino to read workout routes", "Waiting for
     the route from Apple Watch", "Can't read this ride's route", "Waiting
     for heart rate from Apple Watch", "Can't read this ride's heart rate";
@@ -904,11 +937,35 @@ In the existing Strava section of the app:
     confirm"; "Not sent" with its reason; "Not uploaded" for a ride below
     the minimums, from before upload was turned on, or more than 90 days
     old when this phone first saw it.
-- The action that fits: Allow, Check Health access, Reconnect Strava,
-  Upload, Send again, Send without map, Open on Strava, Open Strava.
-- The question about rides waiting for another Strava account, the two
-  confirmations of section 6 after a disconnect or a revocation, and
-  **Disconnect everywhere**.
+- The actions: Allow, Check Health access, Reconnect Strava, Upload, Send
+  again, Send without map, View on Strava, Open Strava. **Upload** carries
+  Strava's mark, the one **Import from Strava** uses. The link to a ride's
+  activity reads "View on Strava", as Strava's brand guidelines ask and as
+  the links to imported routes already do.
+- **Upload**, **Send again** and **Send without map** open the sign-in of
+  section 1, with its text, when Strava is not connected. That holds for a
+  rider who is not signed in to Bicino too. If the rider leaves the
+  sign-in, nothing is queued and the row keeps its action.
+- Above the rows, when there is one: a note that concerns every ride (Health
+  is locked, the record cannot be saved), and the question about rides
+  waiting for another Strava account.
+
+**The upload settings: a gear icon** at the right of the section's heading.
+It opens a menu:
+
+- **Upload Rides to Strava**, off by default. Turning it on explains what is
+  sent and asks for the Health route permission. It opens Strava's sign-in
+  only in the cases of section 1. When the switch turned off by itself
+  (section 1), the section says after the next sign-in: "Upload is off.
+  Turn it on to send new rides to Strava."
+- **Minimum Distance** and **Minimum Time**.
+- The section's footer says in one line whether upload is on and with which
+  minimums, so the state shows without opening the menu.
+
+**Strava's marks.** The button, the mark beside **Upload** and the link
+wording are checked against Strava's brand guidelines in step 7. If
+Strava's review objects to the mark beside **Upload**, the button reads
+"Upload to Strava" without it.
 
 ### 9. The device label
 
@@ -1123,11 +1180,15 @@ Each step is its own pull request and follows `REVIEW.md`.
    (`StravaRideUploadLedger.swift:238`); and a ride is given up after five
    tries (`:93`, `:249`). The record gets a new format, and reason text in
    a record of the old format is dropped when it is first read.
-5. **Screens**, rebuilt from the stopped screens branch on this design:
-   **Connect Strava** with its text, and the switch that needs no second
-   sign-in; the state notes and actions of section 8, **Check Health
-   access**, the question about rides waiting for another Strava account,
-   the two confirmations after a disconnect, and **Disconnect everywhere**.
+5. **Screens**, rebuilt from the stopped screens branch on this design
+   and laid out as section 8 says: **Connect Strava** on the profile page
+   with its text, and the Strava page behind it with **Disconnect
+   everywhere** and the two confirmations after a disconnect; the Rides
+   section of the Settings screen with **Show More**, the state notes and
+   actions, **Check Health access** and the question about rides waiting
+   for another Strava account; the menu behind the gear icon with the
+   switch that needs no second sign-in and the minimums. The Strava row of
+   the Settings menu in the stopped branch is not rebuilt.
 6. **Automatic upload**: observer, background time, the scheduled background
    refresh.
 7. **Privacy texts and release**, then TestFlight. The texts of the stopped
@@ -1234,6 +1295,20 @@ review judges them again.
     ended before, and lists those rides with **Upload**;
   - activity events for a rider who has sent no ride are dropped, with
     nothing read and nothing kept.
+- App, where Strava sits (decision 15):
+  - the Settings menu has no Strava row;
+  - the profile page shows **Connect Strava** to a rider signed in to
+    Bicino and not to one who is not, and the "Strava" row in its place
+    once Strava is connected;
+  - the import sheet connects Strava for a rider without a Bicino account
+    and opens the Strava page;
+  - the Rides section shows ten rides and ten more for each **Show More**,
+    also without a Strava connection and without a Bicino account;
+  - **Upload** on a row opens the sign-in when Strava is not connected,
+    queues nothing when the rider leaves it, and sends that ride after it;
+  - the menu behind the gear icon holds the switch and the two minimums,
+    and the section's footer follows them;
+  - the link to a ride's activity reads "View on Strava".
 - Server and app, deletion (R4): a deletion whose event is lost shows at the
   next look, and as "Uploaded" on an offline phone after 24 hours; the
   claim about another activity runs out after 24 hours, and ends at once
@@ -1341,7 +1416,7 @@ What is not done, and why:
 - Strava's new API address `https://api-v3.strava.com` is available from
   2027-01-04 (changelog 2026-05-21; the old address is not announced to end).
   Move once it is live.
-- **Open on Strava** after the seven days, by looking the activity up again
+- **View on Strava** after the seven days, by looking the activity up again
   when the rider taps. Or ask Strava, in its review, whether an app may keep
   the ID of an activity it uploaded.
 - One Strava activity for a ride continued from Watch to iPhone.
