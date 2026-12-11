@@ -70,8 +70,10 @@ Lessons WorkoutPort paid for, which this plan adopts:
   that Health wakes in the background never builds its views.
 - Do the upload inside the background wake. A background download session
   started from the background was seen waiting nine minutes.
-- Never send the same ride again after an unclear result (timeout, 429, 5xx).
-  Mark it "check Strava" and look up the upload ID later.
+- Never send the same ride again unasked after an unclear result: a timeout, a
+  connection lost after part of the file left, or any server error other than
+  503. Mark it "check Strava"; the rider decides. 429 and 503 say Strava took
+  nothing, so the ride waits and goes later.
 - Wait for the route. Do not upload a ride without its map automatically.
 - Do not send `trainer=0` or `commute=0`. Strava reads them as claims.
 - Keep upload state in files that stay readable while the phone is locked.
@@ -139,8 +141,9 @@ Lessons WorkoutPort paid for, which this plan adopts:
 ### 4. The file
 
 - TCX (decided 2026-12-10), with `<Creator><Name>Bicino One</Name></Creator>`,
-  one lap per stretch between pauses, and position, elevation, time, distance
-  and heart rate per point. It also carries Health's distance and calories.
+  one lap for the ride with one track per stretch between pauses, and
+  position, elevation, time, distance and heart rate per point. The lap
+  carries Health's distance and calories and the time spent moving.
 - The TCX device tag still needs its one manual test upload (step 0). GPX 1.1
   with `creator="Bicino One"` is the fallback: it is the format seen tagged on
   strava.com.
@@ -151,11 +154,17 @@ Lessons WorkoutPort paid for, which this plan adopts:
 - `POST https://www.strava.com/api/v3/uploads`, multipart: `file`,
   `data_type`, `external_id` = `bicino-<health workout uuid>`,
   `sport_type=Ride`. No name, description, trainer or commute.
-- Poll `GET /uploads/{id}` a few times for the activity ID. Check again on the
-  next wake if it is not ready.
+- Poll `GET /uploads/{id}` for the activity ID: once a minute for ten minutes,
+  then every quarter of an hour. After six hours without an activity the ride
+  becomes "check Strava" and is not asked about again.
 - "duplicate of activity N" counts as done, with N as the activity ID.
-- On 429 or a nearly used rate limit, wait. Strava's limits are per app, shared
-  by all riders.
+- On 429, wait as long as Strava says, within one minute to one day; the other
+  rides of that pass wait too. Strava's limits are per app, shared by all
+  riders.
+- A file that Strava answers without taking (429, 503, a refused token) is
+  tried five times at most. Having no network does not count as a try.
+- The file leaves only after "sending" is stored on the phone. If that cannot
+  be stored, nothing is sent.
 
 ### 6. The upload record
 
@@ -164,6 +173,9 @@ One small JSON file, readable after the first unlock. Per Health workout UUID:
 - State: pending, waiting for route, sending, accepted (upload ID), done
   (activity ID), check Strava, failed (reason), skipped (reason).
 - Times of the last attempt and the next allowed attempt.
+- Finished rides are dropped after 90 days, or when there are more than 200.
+  The file keeps the end time of the newest dropped ride and never takes a
+  ride from before it, because Health goes on listing those rides.
 
 The record is cleared when the rider disconnects Strava.
 

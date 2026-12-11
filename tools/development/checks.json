@@ -218,6 +218,29 @@
       ]
     },
     {
+      "id": "ios-fast-strava-ride-upload-contracts",
+      "name": "Strava ride upload file, ledger and request contracts",
+      "component": "ios",
+      "cwd": "ios-app",
+      "command": "./scripts/run-strava-ride-upload-tests.sh",
+      "tools": [
+        "python3",
+        "xcrun"
+      ],
+      "host": [
+        "Darwin"
+      ],
+      "probes": [
+        {
+          "command": [
+            "xcrun",
+            "--find",
+            "swiftc"
+          ]
+        }
+      ]
+    },
+    {
       "id": "ios-fast-run-shared-route-and-watch-ble-contract-tests",
       "name": "Run shared route and Watch BLE contract tests",
       "component": "ios",
