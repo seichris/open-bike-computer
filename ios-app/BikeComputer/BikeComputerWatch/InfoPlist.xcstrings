@@ -11,6 +11,12 @@
             "value" : "Bicino verbindet sich direkt von der Apple Watch, um deine Route, Position und Trainingswerte live auf deinem Bicino-Fahrradcomputer anzuzeigen."
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino connects directly from Apple Watch to show your live route, position, and workout metrics on your Bicino bike computer."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -51,6 +57,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bicino liest während deines Trainings Live-Radwerte von der Apple Watch und verbundenen Radsensoren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino reads live cycling metrics from Apple Watch and connected cycling sensors during your workout."
           }
         },
         "es" : {
@@ -95,6 +107,12 @@
             "value" : "Bicino speichert Radtrainings, Radgeschwindigkeit, Höhenmeter und erlaubte Routen in HealthKit, wenn du eine Fahrt mit der Bicino-App auf der Watch aufzeichnest."
           }
         },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino saves cycling workouts, cycling speed, elevation gain, and permitted routes to HealthKit when you record a ride with the Bicino Watch app."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -135,6 +153,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bicino verwendet den Standort der Watch, um die Route deiner Outdoor-Fahrt aufzuzeichnen, die Navigation zu steuern und Geschwindigkeit und Höhe anzugeben, wenn keine Radsensoren verfügbar sind."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino uses Watch location to record your outdoor ride route, drive navigation, and provide speed and elevation when cycling sensors are unavailable."
           }
         },
         "es" : {
