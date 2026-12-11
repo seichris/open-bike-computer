@@ -76,8 +76,10 @@ Stage 0 answers these before any refactoring starts.
 - A new owner proof replaces the owner session, on the same link (the app
   restarted) or from the other link.
 - There is no idle expiry. A stale owner session (the app died on a link iOS
-  keeps) holds no lease after 15 s, does not keep the Bicino awake, and is
-  replaced when the app signs in again.
+  keeps) holds no lease after 15 s and is replaced when the app signs in
+  again. It does not keep the Bicino awake: under either sleep rule in "Open
+  decisions", a link counts only while its signed-in controller is still
+  being heard from.
 
 **One ride writer: the lease, with new rules**
 
@@ -87,11 +89,14 @@ code assume one link and change:
 1. **Sign-in never claims the lease and never fails because it is busy.**
    Today an owner sign-in fails when the claim is refused
    (`beginAuthenticatedSession`).
-2. **Only `LEASE_CLAIM` takes the lease.** The owner's implicit reclaim on
-   its first ride write goes (`authorizeRideWrite`). It exists for app
-   versions older than the lease commands, which this project does not
-   support. With two links it would let a connected phone take the ride from
-   a Watch whose link dropped for more than 15 s.
+2. **Only `LEASE_CLAIM` takes the lease, for apps that say they claim.**
+   Today an owner's first ride write takes a free lease
+   (`authorizeRideWrite`), and the iPhone app relies on that: only the Watch
+   app sends lease commands. With two links that rule would let a connected
+   phone take the ride from a Watch whose link dropped for more than 15 s.
+   The rule stays only for owner sessions whose declared client version
+   predates explicit claims. Those apps have no Music and yield by
+   disconnecting, so they are never connected during a Watch ride.
 3. **The lease gates ride state only:** navigation, route, GPS, workout and
    ride automation. Settings, screen configuration, maps, transfers, firmware
    and ownership commands need the owner session and no lease. Today the
@@ -124,17 +129,21 @@ model the bonded iPhone's link is wanted, and dropping it would stop Music.
 
 - Advertise only when a slot is free and something could use it:
   - no link at all;
-  - one link, and the Bicino has a registered Watch that isn't connected;
-  - one link that isn't the bonded iPhone, while Music is configured.
+  - the only link is the owner's phone, and the Bicino has a registered
+    Watch;
+  - the only link is not the owner's phone. The phone must always be able to
+    come back, with or without Music: for settings during a Watch ride, for
+    the handback, and for Music.
 - A rider with no Watch and the phone connected sees no change: no
   advertising, as today.
 - Advertise slowly while one link is up. The interval comes from Stage 0
   (Watch connect time against current draw). The app may ask for a short fast
   window when a Watch ride is being prepared.
 - A second link that neither signs in nor encrypts with the bond is dropped
-  at a short deadline, a few seconds, set from Stage 0. The app writes its
-  first message about 1.2 s after connecting. This limits how long a stranger
-  can hold the slot. The 120 s pairing window applies only to an unclaimed
+  at a short deadline, set from Stage 0 for the slowest legitimate client.
+  The iPhone app writes its first message about 1.2 s after connecting; the
+  Watch has not been measured. This limits how long a stranger can hold the
+  slot. The 120 s pairing window applies only to an unclaimed
   Bicino, which has one link.
 
 ## Stages
@@ -157,10 +166,14 @@ measures:
 5. With the iPhone on one slot, does the Watch connect on the other? Time to
    connect at each candidate advertising interval. The same with the Watch
    first.
-6. Current draw: one link plus advertising at each interval, and two links.
-7. Free notification buffers and heap with two links
+6. Time from connect to the first sign-in write, for the Watch (app in front,
+   and wrist down or in the background) and for the iPhone app (in front, and
+   relaunched in the background). The second-slot deadline is set from the
+   slowest of these, with margin.
+7. Current draw: one link plus advertising at each interval, and two links.
+8. Free notification buffers and heap with two links
    (`CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT` is 12).
-8. What a security request does on an iPhone that has forgotten the Bicino.
+9. What a security request does on an iPhone that has forgotten the Bicino.
 
 If 1 to 3 fail, Music works only while the app is alive. The model still
 holds, but "Music without the app" is not promised. If 5 fails, stop and
@@ -199,9 +212,19 @@ No protocol change and no intended behaviour change.
 
 ### Stage 2: lease, channel and session-end rules (BLE contract change)
 
-Firmware, app, Watch, tests and `docs/ble-protocol.md` in one change.
+Two parts, in this order.
 
-- The three lease rules above.
+**2a, app first.** The iPhone app sends `LEASE_CLAIM` after sign-in and
+whenever it takes the ride, keeps the lease alive, handles a refused claim,
+and declares a client version that says so. Released firmware already
+accepts lease commands from an owner session, so this app works with it. It
+goes out in an App Store release before any firmware with 2b.
+
+**2b, firmware, with the matching app, Watch, tests and
+`docs/ble-protocol.md`.**
+
+- The three lease rules above. Sessions from older clients keep the claim on
+  their first ride write.
 - `SESSION_END`.
 - A capability the app and Watch can read before acting, saying whether the
   firmware keeps the phone connected during a Watch ride.
@@ -287,9 +310,15 @@ It does not merge as it is. From it:
   and Watch keep today's flow for it: the phone yields by disconnecting,
   which works without a bond. They choose the flow from the Stage 2
   capability.
-- The app release with two-link support goes out before the firmware
-  release that needs it. Firmware does not support app versions older than
-  that.
+- App releases go out before the firmware that needs them: explicit claims
+  (2a) before 2b, and two-link support before Stage 6.
+- Released app versions can still install any published firmware: the update
+  manifest has no minimum app version, and an app already released could not
+  honour one. So new firmware keeps working with them. They have no Music and
+  no bond, they yield by disconnecting, and their sessions keep the claim on
+  the first ride write. A flashed board cannot be rolled back from a server,
+  so this is checked on a board with the released app before each firmware
+  release.
 - The number of links is a compile-time setting, so a release can be cut
   with one link if two misbehave. A board returns to earlier firmware
   through the app or over USB.
@@ -342,13 +371,17 @@ Per board:
     encrypt is dropped at the deadline.
   - A stranger connecting to the second slot repeatedly: the Watch still
     gets in.
+  - Without Music: the phone's link drops during a Watch ride and comes
+    back while the Watch stays connected.
+  - The released app on this firmware: sign-in, a ride, navigation, and a
+    Watch-direct ride with the phone yielding by disconnect.
   - A pairing attempt on the other link during the pairing window stores
     nothing.
   - Removing Music: guided Forget, bond erased on both sides, then the same
     behaviour as a Bicino that never had Music.
   - Deregister with the media link up, then the old phone nearby.
-  - The sleep rule: phone nearby with the app force-quit, in the background,
-    and during a stop mid-ride.
+  - The sleep rule: phone nearby with the app force-quit (with and without
+    Music), in the background, and during a stop mid-ride.
   - Switching to another saved Bicino.
 
 ## Open decisions
@@ -363,10 +396,13 @@ Per board:
    - the rider touching the screen or a button;
    - movement (GNSS, or speed from the phone's GPS).
 
-   The fallback is to keep today's rule and only stop a media-only link from
-   holding the board awake. That leaves a board beside a phone with the app
-   in the background awake, as today. The app cannot wake a sleeping board
-   either way.
+   The fallback keeps today's rule with one change: a link holds the board
+   awake only while its signed-in controller has sent a message within the
+   configured time, or while a ride, navigation or transfer is in progress.
+   A media-only link, or a link whose session has gone quiet, does not. This
+   covers a force-quit app on a link iOS keeps. A board beside a phone with a
+   live app in the background stays awake, as today. The app cannot wake a
+   sleeping board either way.
 2. **Advertising interval with one link up, and the second-slot deadline.**
    Set from Stage 0.
 3. **Whether Stage 0 changes the promise.** If iOS will not hold a link
