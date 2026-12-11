@@ -98,49 +98,49 @@
       }
     },
     "NSHealthShareUsageDescription" : {
-      "comment" : "Bicino reads live and completed cycling workout metrics from your selected recorder: iPhone or Apple Watch. Heart rate on iPhone requires a compatible external monitor.",
+      "comment" : "Bicino reads live and completed cycling workout metrics from your selected recorder: iPhone or Apple Watch. Heart rate on iPhone requires a compatible external monitor. If you turn on Strava upload, Bicino also reads your finished rides and their routes to send them to Strava.",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicino liest Live- und abgeschlossene Messwerte von Radtrainings von deinem gewählten Aufzeichnungsgerät: iPhone oder Apple Watch. Herzfrequenz auf dem iPhone erfordert einen kompatiblen externen Sensor."
+            "value" : "Bicino liest Live- und abgeschlossene Messwerte von Radtrainings von deinem gewählten Aufzeichnungsgerät: iPhone oder Apple Watch. Herzfrequenz auf dem iPhone erfordert einen kompatiblen externen Sensor. Wenn du den Strava-Upload einschaltest, liest Bicino außerdem deine abgeschlossenen Fahrten und ihre Routen, um sie an Strava zu senden."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicino reads live and completed cycling workout metrics from your selected recorder: iPhone or Apple Watch. Heart rate on iPhone requires a compatible external monitor."
+            "value" : "Bicino reads live and completed cycling workout metrics from your selected recorder: iPhone or Apple Watch. Heart rate on iPhone requires a compatible external monitor. If you turn on Strava upload, Bicino also reads your finished rides and their routes to send them to Strava."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicino lee las métricas en vivo y finalizadas de los entrenamientos de ciclismo desde el dispositivo de registro que elijas: iPhone o Apple Watch. La frecuencia cardiaca en el iPhone requiere un sensor externo compatible."
+            "value" : "Bicino lee las métricas en vivo y finalizadas de los entrenamientos de ciclismo desde el dispositivo de registro que elijas: iPhone o Apple Watch. La frecuencia cardiaca en el iPhone requiere un sensor externo compatible. Si activas la subida a Strava, Bicino también lee tus recorridos terminados y sus rutas para enviarlos a Strava."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicino lit les données en direct et terminées des séances de vélo depuis l’enregistreur choisi : iPhone ou Apple Watch. La fréquence cardiaque sur iPhone nécessite un capteur externe compatible."
+            "value" : "Bicino lit les données en direct et terminées des séances de vélo depuis l’enregistreur choisi : iPhone ou Apple Watch. La fréquence cardiaque sur iPhone nécessite un capteur externe compatible. Si vous activez l’envoi vers Strava, Bicino lit aussi vos sorties terminées et leurs itinéraires pour les envoyer à Strava."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicino legge le metriche in tempo reale e completate degli allenamenti in bici dal dispositivo di registrazione scelto: iPhone o Apple Watch. La frequenza cardiaca su iPhone richiede un sensore esterno compatibile."
+            "value" : "Bicino legge le metriche in tempo reale e completate degli allenamenti in bici dal dispositivo di registrazione scelto: iPhone o Apple Watch. La frequenza cardiaca su iPhone richiede un sensore esterno compatibile. Se attivi il caricamento su Strava, Bicino legge anche le tue uscite concluse e i loro percorsi per inviarli a Strava."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicino 从你选择的记录设备（iPhone 或 Apple Watch）读取实时和已完成的骑行体能训练数据。在 iPhone 上获取心率需要兼容的外部心率监测器。"
+            "value" : "Bicino 从你选择的记录设备（iPhone 或 Apple Watch）读取实时和已完成的骑行体能训练数据。在 iPhone 上获取心率需要兼容的外部心率监测器。如果你打开 Strava 上传，Bicino 还会读取你已结束的骑行及其路线，以发送到 Strava。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bicino 從你選擇的記錄裝置（iPhone 或 Apple Watch）讀取即時和已完成的騎行體能訓練資料。在 iPhone 上取得心率需要相容的外部心率監測器。"
+            "value" : "Bicino 從你選擇的記錄裝置（iPhone 或 Apple Watch）讀取即時和已完成的騎行體能訓練資料。在 iPhone 上取得心率需要相容的外部心率監測器。如果你開啟 Strava 上傳，Bicino 還會讀取你已結束的騎行及其路線，以傳送到 Strava。"
           }
         }
       }
