@@ -94,7 +94,7 @@ enum DeviceOwnershipProtocol {
     static let ownerKeyLength = 32
     static let publicKeyLength = 65
     static let maximumNameBytes = 24
-    static let defaultDeviceName = "My bike"
+    static let defaultDeviceName = "My Bicino"
     /// A Bicino without an owner advertises this word and the last four
     /// digits of its device ID, for example "Bicino 158D".
     static let unregisteredDeviceName = "Bicino"

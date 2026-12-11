@@ -134,6 +134,7 @@ from .topography_sources import (
 from .strava_client import StravaTransport
 from .strava_development import DEVELOPMENT_HEADER, StravaDevelopmentBridge
 from .strava_integrations import (
+    STRAVA_UPLOAD_CONFIRMATION_HEADER,
     StravaIntegrationError,
     StravaIntegrationService,
 )
@@ -366,6 +367,27 @@ def create_app(
     strava_route_validation_installation_policy = RateLimitPolicy(
         "strava-route-validation-installation",
         int(os.environ.get("MAP_PLATFORM_STRAVA_ROUTE_VALIDATION_LIMIT_PER_HOUR", "60")),
+        3_600,
+    )
+    # At most one confirmation follows each sign-in, so they share its limit.
+    strava_upload_confirmation_ip_policy = RateLimitPolicy(
+        "strava-upload-confirmation-ip",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_OAUTH_START_LIMIT_PER_HOUR", "10")),
+        3_600,
+    )
+    strava_upload_confirmation_installation_policy = RateLimitPolicy(
+        "strava-upload-confirmation-installation",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_OAUTH_START_LIMIT_PER_HOUR", "10")),
+        3_600,
+    )
+    strava_upload_token_ip_policy = RateLimitPolicy(
+        "strava-upload-token-ip",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR", "60")),
+        3_600,
+    )
+    strava_upload_token_installation_policy = RateLimitPolicy(
+        "strava-upload-token-installation",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR", "60")),
         3_600,
     )
     strava_disconnect_ip_policy = RateLimitPolicy(
@@ -1419,11 +1441,18 @@ def create_app(
         return installation_id, False
 
     def forward_strava_request(
-        request: Request, installation_id: str, *, page: int | None = None,
+        request: Request,
+        installation_id: str,
+        *,
+        page: int | None = None,
+        purpose: str | None = None,
+        session_id: str | None = None,
+        upload_confirmation: str | None = None,
     ) -> Response:
         assert strava_bridge is not None and strava_forwarding
         reply = strava_bridge.forward(
             request.method, request.url.path, installation_id=installation_id, page=page,
+            purpose=purpose, session_id=session_id, upload_confirmation=upload_confirmation,
         )
         headers = {"Cache-Control": "private, no-store"}
         for name in (
@@ -1443,6 +1472,9 @@ def create_app(
         request: Request,
         response: Response,
         clientInstallationId: str,
+        # Absent from apps released before ride upload, which accept only the
+        # two route scopes in the authorization URL.
+        purpose: Literal["routeImport", "rideUpload"] | None = None,
         x_installation_token: str | None = Header(
             default=None,
             alias="X-Installation-Token",
@@ -1456,8 +1488,10 @@ def create_app(
             (strava_oauth_start_installation_policy, installation_id),
         )
         if strava_forwarding:
-            return forward_strava_request(request, installation_id)
-        started = strava_integration.start_oauth(installation_id, development=development)
+            return forward_strava_request(request, installation_id, purpose=purpose)
+        started = strava_integration.start_oauth(
+            installation_id, development=development, purpose=purpose,
+        )
         response.headers["Cache-Control"] = "private, no-store"
         return {
             "sessionId": started.session_id,
@@ -1513,6 +1547,10 @@ def create_app(
         query: dict[str, str] = {"result": result_code}
         if session_id is not None:
             query["sessionId"] = session_id
+        if result is not None and result.upload_confirmation is not None:
+            # Only a sign-in that asked for ride upload carries this, so apps
+            # released before ride upload never see a parameter they reject.
+            query["uploadConfirmation"] = result.upload_confirmation
         return_scheme = result.return_scheme if result is not None else None
         return_url = (
             f"{return_scheme or strava_integration.config.return_scheme}://strava/oauth-complete?"
@@ -1558,6 +1596,75 @@ def create_app(
         if strava_forwarding:
             return forward_strava_request(request, installation_id)
         return strava_integration.connection_status(installation_id, development=development)
+
+    @app.post("/v1/integrations/strava/oauth/confirm-upload", response_model=None)
+    def confirm_strava_activity_upload(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        # Checked only after the caller is authenticated.
+        sessionId: str = "",
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, object]:
+        # Strava's redirect ends in whichever browser opened the sign-in link.
+        # Uploads start only when the app that began the sign-in presents the
+        # value that browser's return carried, so a link opened by someone
+        # else gives this installation nothing.
+        installation_id, development = verify_strava_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        enforce_rate_limits(
+            (strava_upload_confirmation_ip_policy, client_ip(request)),
+            (strava_upload_confirmation_installation_policy, installation_id),
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        presented = request.headers.getlist(STRAVA_UPLOAD_CONFIRMATION_HEADER)
+        confirmation = presented[0] if len(presented) == 1 else ""
+        if strava_forwarding:
+            return forward_strava_request(
+                request, installation_id,
+                session_id=sessionId, upload_confirmation=confirmation,
+            )
+        return strava_integration.confirm_activity_upload(
+            installation_id,
+            session_id=sessionId,
+            confirmation=confirmation,
+            development=development,
+        )
+
+    @app.post("/v1/integrations/strava/activity-upload-token", response_model=None)
+    def issue_strava_activity_upload_token(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, str]:
+        # The app sends the ride straight to Strava. This hands it the rider's
+        # own short-lived access token; the ride itself never reaches us.
+        installation_id, development = verify_strava_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        enforce_rate_limits(
+            (strava_upload_token_ip_policy, client_ip(request)),
+            (strava_upload_token_installation_policy, installation_id),
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        if strava_forwarding:
+            return forward_strava_request(request, installation_id)
+        token = strava_integration.activity_upload_token(
+            installation_id, development=development,
+        )
+        return {
+            "tokenType": "Bearer",
+            "accessToken": token.access_token,
+            "expiresAt": token.expires_at,
+        }
 
     @app.delete("/v1/integrations/strava/connection", response_model=None)
     def disconnect_strava(

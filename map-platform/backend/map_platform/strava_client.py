@@ -190,16 +190,21 @@ class StravaClient:
         self._transport = transport or UrllibStravaTransport()
         self._timeout_seconds = timeout_seconds
 
-    def authorization_urls(self, state: str) -> StravaAuthorizationURLs:
+    def authorization_urls(
+        self, state: str, *, activity_upload: bool = False,
+    ) -> StravaAuthorizationURLs:
         if re.fullmatch(r"[A-Za-z0-9_-]{32,256}", state) is None:
             raise ValueError("Strava OAuth state is invalid")
+        # Route import needs only the read scopes. Uploading a ride needs
+        # activity:write, which is requested only when the rider asked for it.
+        scope = "read,read_all,activity:write" if activity_upload else "read,read_all"
         query = urlencode(
             {
                 "client_id": self.client_id,
                 "redirect_uri": self.redirect_uri,
                 "response_type": "code",
                 "approval_prompt": "auto",
-                "scope": "read,read_all",
+                "scope": scope,
                 "state": state,
             }
         )

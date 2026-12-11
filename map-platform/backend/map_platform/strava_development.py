@@ -16,6 +16,9 @@ from .strava_client import (
 )
 from .strava_integrations import (
     STRAVA_INSTALLATION_ID_PATTERN,
+    STRAVA_SESSION_ID_PATTERN,
+    STRAVA_UPLOAD_CONFIRMATION_HEADER,
+    STRAVA_UPLOAD_CONFIRMATION_PATTERN,
     StravaIntegrationError,
 )
 
@@ -23,7 +26,9 @@ DEVELOPMENT_HEADER = "X-Bicino-Strava-Development"
 PRODUCTION_ORIGIN = "https://maps.8o.vc"
 ROUTE_PREFIX = "/v1/integrations/strava"
 _FORWARDED_PATH = re.compile(
-    ROUTE_PREFIX + r"/(?:oauth/start|connection|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
+    ROUTE_PREFIX
+    + r"/(?:oauth/start|oauth/confirm-upload|connection|activity-upload-token"
+    + r"|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
 )
 
 
@@ -75,7 +80,15 @@ class StravaDevelopmentBridge:
         )
 
     def forward(
-        self, method: str, path: str, *, installation_id: str, page: int | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        installation_id: str,
+        page: int | None = None,
+        purpose: str | None = None,
+        session_id: str | None = None,
+        upload_confirmation: str | None = None,
     ) -> StravaHTTPResponse:
         if (
             self.channel != "development"
@@ -83,15 +96,30 @@ class StravaDevelopmentBridge:
             or _FORWARDED_PATH.fullmatch(path) is None
         ):
             raise StravaIntegrationError("strava_route_unavailable", status_code=404)
+        if (
+            (session_id is not None and STRAVA_SESSION_ID_PATTERN.fullmatch(session_id) is None)
+            or (
+                upload_confirmation is not None
+                and STRAVA_UPLOAD_CONFIRMATION_PATTERN.fullmatch(upload_confirmation) is None
+            )
+        ):
+            raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
         query: dict[str, str | int] = {"clientInstallationId": installation_id}
         if page is not None:
             query["page"] = page
+        if purpose is not None:
+            query["purpose"] = purpose
+        if session_id is not None:
+            query["sessionId"] = session_id
+        headers = {DEVELOPMENT_HEADER: self.secret}
+        if upload_confirmation is not None:
+            headers[STRAVA_UPLOAD_CONFIRMATION_HEADER] = upload_confirmation
         url = f"{PRODUCTION_ORIGIN}{path}?{urlencode(query)}"
         try:
             response = UrllibStravaTransport().request(
                 method=method,
                 url=url,
-                headers={DEVELOPMENT_HEADER: self.secret},
+                headers=headers,
                 body=None,
                 timeout_seconds=30,
                 maximum_body_bytes=MAXIMUM_STRAVA_GPX_BYTES,

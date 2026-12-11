@@ -66,6 +66,17 @@ class StravaClientTests(unittest.TestCase):
         self.assertNotIn("client-secret", urls.web_url)
         self.assertNotIn("client-secret", urls.app_url)
 
+    def test_upload_permission_is_requested_only_when_asked_for(self):
+        client = self.client(FakeTransport([]))
+        urls = client.authorization_urls("a" * 48, activity_upload=True)
+        for url in (urls.web_url, urls.app_url):
+            self.assertEqual(
+                parse_qs(urlparse(url).query)["scope"], ["read,read_all,activity:write"],
+            )
+        self.assertNotIn(
+            "activity", client.authorization_urls("a" * 48, activity_upload=False).web_url,
+        )
+
     def test_token_exchange_and_refresh_validate_rotated_tokens(self):
         exchange = response(
             STRAVA_OAUTH_TOKEN_URL,
