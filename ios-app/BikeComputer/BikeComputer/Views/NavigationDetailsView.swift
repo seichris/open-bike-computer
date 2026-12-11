@@ -357,7 +357,7 @@ struct RideMetricsPanel: View {
     }
 
     private func sheetSectionTitle(
-        _ title: String,
+        _ title: LocalizedStringKey,
         systemImage: String
     ) -> some View {
         Label(title, systemImage: systemImage)
@@ -380,7 +380,7 @@ struct RideMetricsPanel: View {
 
     private var navigationMetrics: some View {
         HStack(alignment: .center, spacing: 0) {
-            NavigationMetricColumn(value: formattedArrival, label: "arrival")
+            NavigationMetricColumn(value: formattedArrival, label: String(localized: "arrival"))
             NavigationMetricColumn(value: formattedTime, label: timeUnit)
             NavigationMetricColumn(value: formattedDistance, label: distanceUnit)
         }
@@ -397,7 +397,7 @@ struct RideMetricsPanel: View {
         ) {
             NavigationMetricColumn(
                 value: formattedArrival,
-                label: "arrival",
+                label: String(localized: "arrival"),
                 isExpanded: true
             )
             NavigationMetricColumn(
@@ -635,9 +635,9 @@ struct RideMetricsPanel: View {
     private var workoutStatusBanner: some View {
         let presentation = workoutStore.presentation
         if presentation.connectionState == .launchingWatch {
-            workoutStatus("Starting workout on Apple Watch", color: .orange)
+            workoutStatus(String(localized: "Starting workout on Apple Watch"), color: .orange)
         } else if presentation.connectionState == .awaitingFirstSnapshot {
-            workoutStatus("Waiting for Watch metrics", color: .orange)
+            workoutStatus(String(localized: "Waiting for Watch metrics"), color: .orange)
         } else if presentation.connectionState == .stale {
             TimelineView(.periodic(from: Date(), by: 1)) { context in
                 workoutStatus(
@@ -848,18 +848,18 @@ struct RideMetricsPanel: View {
     }
 
     private func delayedWorkoutStatus(at date: Date) -> String {
-        ageQualifiedStatus("Workout data delayed", at: date)
+        ageQualifiedStatus(String(localized: "Workout data delayed"), at: date)
     }
 
     private func disconnectedWorkoutStatus(at date: Date) -> String {
-        ageQualifiedStatus("Apple Watch disconnected", at: date)
+        ageQualifiedStatus(String(localized: "Apple Watch disconnected"), at: date)
     }
 
     private func ageQualifiedStatus(_ prefix: String, at date: Date) -> String {
         guard let age = workoutStore.presentation.captureAge(at: date) else {
             return prefix
         }
-        return "\(prefix) · \(Int(age.rounded(.down)))s old"
+        return String(localized: "\(prefix) · \(Int(age.rounded(.down)))s old")
     }
 
     private var formattedArrival: String {
@@ -878,8 +878,8 @@ struct RideMetricsPanel: View {
     }
 
     private var timeUnit: String {
-        guard let remainingTime, remainingTime >= 60 * 60 else { return "min" }
-        return "time"
+        guard let remainingTime, remainingTime >= 60 * 60 else { return String(localized: "min") }
+        return String(localized: "time")
     }
 
     private var formattedDistance: String {
@@ -916,10 +916,10 @@ struct RideMetricsPanel: View {
 }
 
 private struct RideControlLabel: View {
-    let title: String
+    let title: LocalizedStringKey
     let systemImage: String
 
-    init(_ title: String, systemImage: String) {
+    init(_ title: LocalizedStringKey, systemImage: String) {
         self.title = title
         self.systemImage = systemImage
     }
@@ -957,24 +957,25 @@ private struct RideMetric: Identifiable {
     let accessibilityUnit: String?
     let showsHeartInLabel: Bool
     let label: String
+    /// The English label names the metric in code; `label` is shown.
+    let id: String
 
     init(
         value: String,
         unit: String? = nil,
         valueSymbol: String? = nil,
-        accessibilityUnit: String? = nil,
+        accessibilityUnit: LocalizedStringResource? = nil,
         showsHeartInLabel: Bool = false,
-        label: String
+        label: LocalizedStringResource
     ) {
         self.value = value
         self.unit = unit
         self.valueSymbol = valueSymbol
-        self.accessibilityUnit = accessibilityUnit
+        self.accessibilityUnit = accessibilityUnit.map { String(localized: $0) }
         self.showsHeartInLabel = showsHeartInLabel
-        self.label = label
+        self.label = String(localized: label)
+        self.id = label.key
     }
-
-    var id: String { label }
 }
 
 private struct RideMetricColumn: View {

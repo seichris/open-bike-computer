@@ -153,7 +153,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
         catch {
             storageFailed = true
             notice = WorkoutRecordingNotice(kind: .recovery,
-                message: "Bicino cannot read the recording owner. Unlock iPhone and retry recovery before starting a workout.")
+                message: String(localized: "Bicino cannot read the recording owner. Unlock iPhone and retry recovery before starting a workout."))
         }
         store.recordingOwner = record?.owner ?? .watch
         // Read before observing the Watch, so a continued session is
@@ -316,7 +316,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
         receiveWatch(watch.store.presentation)
         let reason = phoneMessage.map { " \($0)" } ?? ""
         notice = WorkoutRecordingNotice(kind: .information,
-            message: "iPhone could not start recording, so Apple Watch is still the recorder for this ride.\(reason)")
+            message: String(localized: "iPhone could not start recording, so Apple Watch is still the recorder for this ride.") + reason)
     }
 
     private func rememberHandoff(of watchSessionID: UUID, at date: Date) {
@@ -360,9 +360,9 @@ final class WorkoutSessionCoordinator: ObservableObject {
     }
 
     private static let watchStillRecordingMessage =
-        "Apple Watch reconnected and is still recording. iPhone stays the recorder for this ride, and Bicino counts the Watch only up to the handoff. End the workout on Apple Watch to keep its part in Fitness."
+        String(localized: "Apple Watch reconnected and is still recording. iPhone stays the recorder for this ride, and Bicino counts the Watch only up to the handoff. End the workout on Apple Watch to keep its part in Fitness.")
     private static let handedOffWatchBusyMessage =
-        "Apple Watch is still recording the ride you continued on iPhone. End that workout on Apple Watch before starting another ride there."
+        String(localized: "Apple Watch is still recording the ride you continued on iPhone. End that workout on Apple Watch before starting another ride there.")
 
     /// Late data from the Watch session this ride continues. It can extend
     /// the Watch part up to the handoff but never switches the recorder back.
@@ -441,7 +441,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
         watchPartFitnessAttemptID = attempt
         if requestReadAccess {
             isCheckingFitnessOnRequest = true
-            fitnessCheckMessage = "Checking Fitness…"
+            fitnessCheckMessage = String(localized: "Checking Fitness…")
         }
         let delays: [UInt64] = requestReadAccess ? [0] : [0, 5, 15, 40]
         watchPartFitnessTask = Task { @MainActor [weak self, watch] in
@@ -472,7 +472,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
                     return
                 }
                 if requestReadAccess {
-                    fitnessCheckMessage = "Apple Watch’s part isn’t in Fitness yet. It appears after Apple Watch saves and syncs it."
+                    fitnessCheckMessage = String(localized: "Apple Watch’s part isn’t in Fitness yet. It appears after Apple Watch saves and syncs it.")
                 }
             }
         }
@@ -525,7 +525,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
         fitnessCheckAttemptID = attempt
         if requestReadAccess {
             isCheckingFitnessOnRequest = true
-            fitnessCheckMessage = "Checking Fitness…"
+            fitnessCheckMessage = String(localized: "Checking Fitness…")
         }
         // A Watch save can reach iPhone after mirroring disconnects.
         let delays: [UInt64] = requestReadAccess ? [0] : [0, 5, 15, 40]
@@ -553,7 +553,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
                     return
                 }
                 if requestReadAccess {
-                    fitnessCheckMessage = "Bicino couldn’t verify this ride in Fitness yet."
+                    fitnessCheckMessage = String(localized: "Bicino couldn’t verify this ride in Fitness yet.")
                 }
             }
         }
@@ -654,7 +654,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
                     followPhone()
                 }
                 notice = WorkoutRecordingNotice(kind: .recovery,
-                    message: phone?.message ?? "Bicino could not reconcile the existing workout. Unlock iPhone and retry; no new recording has been started.")
+                    message: phone?.message ?? String(localized: "Bicino could not reconcile the existing workout. Unlock iPhone and retry; no new recording has been started."))
                 recoveryComplete = false
                 pendingAutomaticChoice = nil
                 pendingWatchRetrySessionID = nil
@@ -720,7 +720,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
         case .waitForRecovery:
             pendingAutomaticChoice = explicitOwner == nil
                 ? PendingAutomaticStart(recorderChoiceAnchor: recorderChoiceAnchor) : nil
-            notice = WorkoutRecordingNotice(kind: .recovery, message: "Checking for an existing workout before starting another.")
+            notice = WorkoutRecordingNotice(kind: .recovery, message: String(localized: "Checking for an existing workout before starting another."))
             recoverIfNeeded()
         case .waitForWatchActivation:
             pendingAutomaticChoice = PendingAutomaticStart(recorderChoiceAnchor: recorderChoiceAnchor)
@@ -728,13 +728,14 @@ final class WorkoutSessionCoordinator: ObservableObject {
         case .chooseRecorder:
             pendingAutomaticChoice = nil
             notice = WorkoutRecordingNotice(kind: .chooseRecorder,
-                message: "Choose where to record this workout.", recorderChoiceAnchor: recorderChoiceAnchor)
+                message: String(localized: "Choose where to record this workout."), recorderChoiceAnchor: recorderChoiceAnchor)
         case .phoneUnsupported:
-            notice = WorkoutRecordingNotice(kind: .information, message: "Recording without Apple Watch requires iOS 26 or later. Watch workouts and navigation keep their existing requirements.")
+            notice = WorkoutRecordingNotice(kind: .information, message: String(localized: "Recording without Apple Watch requires iOS 26 or later. Watch workouts and navigation keep their existing requirements."))
         case .blockedByExistingRecording:
             if record?.owner != .watch || record?.phase != .unresolved {
                 notice = WorkoutRecordingNotice(kind: .information,
-                    message: "This ride belongs to \(record?.owner.displayName ?? "its selected recorder"). Finish or recover it before starting another.")
+                    message: record.map { String(localized: "This ride belongs to \($0.owner.displayName). Finish or recover it before starting another.") }
+                        ?? String(localized: "This ride belongs to its selected recorder. Finish or recover it before starting another."))
             }
         case .start(let owner):
             pendingAutomaticChoice = nil
@@ -898,7 +899,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
             if let id = presentation.sessionID, handoffLedger.contains(id) { return }
             if hasActiveEvidence {
                 notice = WorkoutRecordingNotice(kind: .conflict,
-                    message: "A separate Watch workout was detected. This iPhone ride remains selected; Bicino has not stopped, discarded, or merged either recording. Review the Watch workout separately.")
+                    message: String(localized: "A separate Watch workout was detected. This iPhone ride remains selected; Bicino has not stopped, discarded, or merged either recording. Review the Watch workout separately."))
             }
             return
         }
@@ -1000,7 +1001,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
     private func persistenceError() {
         storageFailed = true
         notice = WorkoutRecordingNotice(kind: .recovery,
-            message: "Recording ownership could not be stored. Existing workouts are left untouched. Unlock iPhone and retry recovery before starting another.")
+            message: String(localized: "Recording ownership could not be stored. Existing workouts are left untouched. Unlock iPhone and retry recovery before starting another."))
     }
 
     /// Call after the rider checks Bicino on Apple Watch and confirms it is idle.

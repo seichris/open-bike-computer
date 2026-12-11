@@ -64,7 +64,7 @@ struct SavedRouteSocialActions: View {
 
     private func refreshAvailability() {
         guard let route else {
-            unavailable = "This saved route has changed. Open it again from Saved Routes."
+            unavailable = String(localized: "This saved route has changed. Open it again from Saved Routes.")
             return
         }
         unavailable = store.sharingUnavailableReason(for: route, in: library)
@@ -89,7 +89,7 @@ struct SavedRouteSocialActions: View {
             }
         } catch {
             guard store.session.generation == generation else { return }
-            self.error = "Couldn’t load route sharing. \(error.localizedDescription)"
+            self.error = String(localized: "Couldn’t load route sharing. \(error.localizedDescription)")
             return
         }
         loaded = true
@@ -141,7 +141,7 @@ struct SavedRouteSocialActions: View {
                 try await operation(route)
             } catch {
                 guard store.session.generation == generation else { return }
-                self.error = "Couldn’t complete this change. \(error.localizedDescription)"
+                self.error = String(localized: "Couldn’t complete this change. \(error.localizedDescription)")
             }
         }
     }

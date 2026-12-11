@@ -60,24 +60,24 @@ struct BicinoDeviceIntroductionView: View {
                     .accessibilityLabel("Bicino bike computer")
 
                 introductionTitle(
-                    "Use the buttons",
-                    subtitle: "Everything you need while riding is on the device."
+                    String(localized: "Use the buttons"),
+                    subtitle: String(localized: "Everything you need while riding is on the device.")
                 )
 
                 instructionRow(
                     icon: "button.programmable",
-                    title: "Left button",
-                    detail: "Press it to move through your enabled screens."
+                    title: String(localized: "Left button"),
+                    detail: String(localized: "Press it to move through your enabled screens.")
                 )
                 instructionRow(
                     icon: "speaker.wave.2.fill",
-                    title: "Right button",
-                    detail: "It confirms pairing and can honk when that option is enabled in settings."
+                    title: String(localized: "Right button"),
+                    detail: String(localized: "It confirms pairing and can honk when that option is enabled in settings.")
                 )
                 instructionRow(
                     icon: "power",
-                    title: "Sleep and wake",
-                    detail: "Bicino sleeps automatically after it is disconnected. Press the left button to wake it."
+                    title: String(localized: "Sleep and wake"),
+                    detail: String(localized: "Bicino sleeps automatically after it is disconnected. Press the left button to wake it.")
                 )
             }
             .padding(.horizontal, 20)
@@ -103,24 +103,24 @@ struct BicinoDeviceIntroductionView: View {
                 }
 
                 introductionTitle(
-                    "Ride with Bicino",
-                    subtitle: "Choose the screen that matches the moment."
+                    String(localized: "Ride with Bicino"),
+                    subtitle: String(localized: "Choose the screen that matches the moment.")
                 )
 
                 instructionRow(
                     icon: "arrow.triangle.turn.up.right.diamond.fill",
-                    title: "Navigate",
-                    detail: "See your map and turn instructions without reaching for your phone."
+                    title: String(localized: "Navigate"),
+                    detail: String(localized: "See your map and turn instructions without reaching for your phone.")
                 )
                 instructionRow(
                     icon: "figure.outdoor.cycle",
-                    title: "Follow your workout",
-                    detail: "View live ride stats during your workout."
+                    title: String(localized: "Follow your workout"),
+                    detail: String(localized: "View live ride stats during your workout.")
                 )
                 instructionRow(
                     icon: "rectangle.3.group.fill",
-                    title: "Make it yours",
-                    detail: "Choose enabled screens and customize Ride Stats in My Bicino."
+                    title: String(localized: "Make it yours"),
+                    detail: String(localized: "Choose enabled screens and customize Ride Stats in My Bicino.")
                 )
             }
             .padding(.horizontal, 20)
@@ -255,23 +255,23 @@ struct BicinoDeviceIntroductionView: View {
 
     private var mapStatusTitle: String {
         switch mapReadiness {
-        case .checking: return "Checking your map"
-        case .ready: return "Your map is ready"
-        case .needsMap: return "Download a map"
-        case .needsSDCard: return "Insert a microSD card"
+        case .checking: return String(localized: "Checking your map")
+        case .ready: return String(localized: "Your map is ready")
+        case .needsMap: return String(localized: "Download a map")
+        case .needsSDCard: return String(localized: "Insert a microSD card")
         }
     }
 
     private var mapStatusDetail: String {
         switch mapReadiness {
         case .checking:
-            return "Bicino is checking whether the current area is available offline."
+            return String(localized: "Bicino is checking whether the current area is available offline.")
         case .ready:
-            return "The current area is available on your Bicino."
+            return String(localized: "The current area is available on your Bicino.")
         case .needsMap:
-            return "Download the current area in the Bicino app before you ride."
+            return String(localized: "Download the current area in the Bicino app before you ride.")
         case .needsSDCard:
-            return "Insert a microSD card, then restart Bicino before downloading an offline map."
+            return String(localized: "Insert a microSD card, then restart Bicino before downloading an offline map.")
         }
     }
 }

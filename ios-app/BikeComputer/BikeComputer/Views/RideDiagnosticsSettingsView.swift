@@ -45,13 +45,13 @@ struct RideDiagnosticsSettingsView: View {
                     Text(recorder.oldestRetainedAt?.formatted(
                         date: .abbreviated,
                         time: .shortened
-                    ) ?? "None")
+                    ) ?? String(localized: "None"))
                 }
                 LabeledContent("Newest retained") {
                     Text(recorder.newestRetainedAt?.formatted(
                         date: .abbreviated,
                         time: .shortened
-                    ) ?? "None")
+                    ) ?? String(localized: "None"))
                 }
                 LabeledContent("Connected Bicino") {
                     Text(deviceDiagnosticsSupportLabel)
@@ -63,7 +63,7 @@ struct RideDiagnosticsSettingsView: View {
                     Text(recorder.lastDeviceImportAt?.formatted(
                         date: .abbreviated,
                         time: .shortened
-                    ) ?? "Never")
+                    ) ?? String(localized: "Never"))
                 }
                 if let error = recorder.lastError {
                     Text(error)
@@ -85,19 +85,19 @@ struct RideDiagnosticsSettingsView: View {
                 Button {
                     let incidentID = UUID()
                     guard recorder.markIssue(selectedIssue, incidentID: incidentID) else {
-                        localMarkerStatus = "Failed"
+                        localMarkerStatus = String(localized: "Failed")
                         deviceMarkerIncidentID = nil
-                        deviceMarkerStatus = "Not attempted"
-                        statusMessage = "The issue marker could not be saved on this iPhone."
+                        deviceMarkerStatus = String(localized: "Not attempted")
+                        statusMessage = String(localized: "The issue marker could not be saved on this iPhone.")
                         return
                     }
-                    localMarkerStatus = "Saved"
+                    localMarkerStatus = String(localized: "Saved")
                     let deviceMarked = bleManager.sendDiagnosticsIssueMarker(selectedIssue, incidentID: incidentID)
                     deviceMarkerIncidentID = deviceMarked ? incidentID : nil
-                    deviceMarkerStatus = deviceMarked ? nil : "Failed — device not ready"
+                    deviceMarkerStatus = deviceMarked ? nil : String(localized: "Failed — device not ready")
                     statusMessage = deviceMarked
-                        ? "Issue marker saved on the iPhone and queued for Bicino."
-                        : "Issue marker saved on this iPhone; Bicino was not ready."
+                        ? String(localized: "Issue marker saved on the iPhone and queued for Bicino.")
+                        : String(localized: "Issue marker saved on this iPhone; Bicino was not ready.")
                 } label: {
                     Label("Mark Issue Now", systemImage: "flag.fill")
                 }
@@ -191,7 +191,7 @@ struct RideDiagnosticsSettingsView: View {
                 )
                 if collection.isRunning {
                     Button("Cancel Device Download", role: .cancel) {
-                        statusMessage = "Cancelling device log download…"
+                        statusMessage = String(localized: "Cancelling device log download…")
                         collection.cancel()
                     }
                 }
@@ -201,7 +201,7 @@ struct RideDiagnosticsSettingsView: View {
                 if let manifest = collection.manifest {
                     LabeledContent("Collection requested", value: manifest.createdAt.formatted(date: .abbreviated, time: .shortened))
                     LabeledContent("Verified chunks", value: "\(manifest.verified.count) / \(manifest.expected.count)")
-                    LabeledContent("Delivery", value: manifest.deliveryComplete ? "Complete" : "Incomplete")
+                    LabeledContent("Delivery", value: manifest.deliveryComplete ? String(localized: "Complete") : String(localized: "Incomplete"))
                     firmwareEvidenceRows(manifest)
                     Text("Recording coverage is evaluated separately by the host validator.")
                         .font(.footnote)
@@ -253,7 +253,7 @@ struct RideDiagnosticsSettingsView: View {
                     Button("Unpair Mac", role: .destructive) {
                         Task {
                             do { try await broker.unpair() }
-                            catch { statusMessage = "Mac pairing could not be removed." }
+                            catch { statusMessage = String(localized: "Mac pairing could not be removed.") }
                         }
                     }
                 }
@@ -273,7 +273,7 @@ struct RideDiagnosticsSettingsView: View {
         }
         .fileImporter(isPresented: $importingPairing, allowedContentTypes: [.json]) { result in
             do { try broker.pair(from: result.get()) }
-            catch { statusMessage = "The pairing file is invalid, expired or unavailable. No credentials were sent." }
+            catch { statusMessage = String(localized: "The pairing file is invalid, expired or unavailable. No credentials were sent.") }
         }
         .navigationTitle("Diagnostics")
         .navigationBarTitleDisplayMode(.inline)
@@ -288,7 +288,7 @@ struct RideDiagnosticsSettingsView: View {
                     defer { isExporting = false }
                     do {
                         try await collection.deleteRetainedDiagnostics(recorder: recorder)
-                        statusMessage = "iPhone diagnostics, cached acquisitions and pending handoffs deleted."
+                        statusMessage = String(localized: "iPhone diagnostics, cached acquisitions and pending handoffs deleted.")
                     } catch { statusMessage = error.localizedDescription }
                 }
             }
@@ -328,9 +328,9 @@ struct RideDiagnosticsSettingsView: View {
             return deviceMarkerStatus
         }
         switch delivery.state {
-        case .pending: return "Pending"
-        case .sent: return "Sent to Bicino"
-        case .notDelivered: return "Not delivered"
+        case .pending: return String(localized: "Pending")
+        case .sent: return String(localized: "Sent to Bicino")
+        case .notDelivered: return String(localized: "Not delivered")
         }
     }
 
@@ -344,9 +344,9 @@ struct RideDiagnosticsSettingsView: View {
             }
         }
         if !manifest.deliveryComplete {
-            LabeledContent("Firmware log dates", value: "Download incomplete")
+            LabeledContent("Firmware log dates", value: String(localized: "Download incomplete"))
         } else if manifest.expected.isEmpty {
-            LabeledContent("Firmware log dates", value: "No retained firmware logs")
+            LabeledContent("Firmware log dates", value: String(localized: "No retained firmware logs"))
         } else if let dates = manifest.firmwareLogDates {
             if let oldest = dates.oldest, let newest = dates.newest {
                 LabeledContent("Oldest dated firmware event",
@@ -359,20 +359,20 @@ struct RideDiagnosticsSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
-                LabeledContent("Firmware log dates", value: "No dated firmware events")
+                LabeledContent("Firmware log dates", value: String(localized: "No dated firmware events"))
             }
         } else {
-            LabeledContent("Firmware log dates", value: "Unavailable for this collection")
+            LabeledContent("Firmware log dates", value: String(localized: "Unavailable for this collection"))
         }
     }
 
     private var deviceDiagnosticsSupportLabel: String {
         guard bleManager.isConnected, bleManager.isNavigationReady else {
-            return "Not connected"
+            return String(localized: "Not connected")
         }
         return bleManager.supportsRideDiagnostics
-            ? "Diagnostics supported"
-            : "Firmware unsupported"
+            ? String(localized: "Diagnostics supported")
+            : String(localized: "Firmware unsupported")
     }
 
     private func formatRemaining(seconds: Int) -> String {
@@ -380,14 +380,14 @@ struct RideDiagnosticsSettingsView: View {
         let minutes = (seconds % 3_600) / 60
         let remainingSeconds = seconds % 60
         return hours > 0
-            ? "\(hours)h \(minutes)m \(remainingSeconds)s"
-            : "\(minutes)m \(remainingSeconds)s"
+            ? String(localized: "\(hours)h \(minutes)m \(remainingSeconds)s")
+            : String(localized: "\(minutes)m \(remainingSeconds)s")
     }
 
     private func exportSupportBundle(recorderHistoryOnly: Bool = false) {
         guard !isExporting else { return }
         isExporting = true
-        statusMessage = "Preparing the support bundle…"
+        statusMessage = String(localized: "Preparing the support bundle…")
         exportTask = Task { @MainActor in
             defer { isExporting = false }
             do {
@@ -402,7 +402,7 @@ struct RideDiagnosticsSettingsView: View {
                     try? FileManager.default.removeItem(at: exportURL)
                 }
                 exportURL = completedURL
-                statusMessage = "Support bundle ready to share."
+                statusMessage = String(localized: "Support bundle ready to share.")
             } catch {
                 if !Task.isCancelled {
                     statusMessage = error.localizedDescription

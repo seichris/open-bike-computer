@@ -48,7 +48,7 @@ struct RideStatsDevicePreview: View {
             }
             .aspectRatio(CGFloat(board.width) / CGFloat(board.height), contentMode: .fit)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(board.round ? "Round 1.75-inch" : "2.06-inch") Ride Stats preview")
+            .accessibilityLabel(board.round ? "Round 1.75-inch Ride Stats preview" : "2.06-inch Ride Stats preview")
             .accessibilityValue(layout.slots.map(\.title).joined(separator: ", "))
             .accessibilityIdentifier("ride-stats-device-preview")
         } else {

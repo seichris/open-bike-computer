@@ -1313,10 +1313,9 @@ MaximumDocumentBytes: UInt16LE (=4096)
 
 Screen types are `0=Map`, `1=Navigation`, `2=Ride Stats`, `3=Map +
 Navigation`, `4=Battery Status`, optional `5=World Radio`, `6=Elevation`,
-`7=Nearby`, `8=Speed`, `9=Power & Cadence`, `10=Clock`, and `11=Music`. Development firmware advertises the two
-gauge screens as opt-in instances with version-only payloads. Production
-firmware excludes both pending per-board display and sensor qualification. Legacy settings 13 and 14
-cannot select them. Speed displays the current and average speed in km/h. Power &
+`7=Nearby`, `8=Speed`, `9=Power & Cadence`, `10=Clock`, and `11=Music`. Every firmware profile, production
+included, advertises the two gauge screens as opt-in instances with
+version-only payloads. Legacy settings 13 and 14 cannot select them. Speed displays the current and average speed in km/h. Power &
 Cadence displays current watts and rpm, elapsed time, and the mean of the
 cadence readings received by the device while running (one per workout second
 with data, including zero). Gauge ranges are 50 km/h, 600 W, and 140 rpm.
@@ -1324,8 +1323,7 @@ Above those ranges the ring stays full while the number continues to update.
 Missing live metrics show a dash and an empty ring.
 
 Clock (`10`) is an opt-in configurable instance with a version-only payload,
-advertised by the same development profiles as the gauges; production firmware
-excludes it until each panel is checked, and legacy settings 13 and 14 cannot
+advertised by every profile like the gauges; legacy settings 13 and 14 cannot
 select it. The face shows the local time, the weekday and date, and today's
 sunrise and sunset. Local time is the UTC system clock plus the offset from map
 setting `41`; until a phone has sent one the face shows UTC and labels it. An

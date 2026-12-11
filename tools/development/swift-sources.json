@@ -74,6 +74,7 @@
         "ios-app/BikeComputer/BikeComputer/Models/DeviceLocalTime.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/BLEManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/BikeComputerCoordinator.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/BikeComputer/Services/SpokenDirectionsController.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/CurrentLocationManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/DeviceTransferSecurity.swift",
@@ -146,6 +147,7 @@
         "ios-app/BikeComputer/WorkoutShared/WorkoutRuntimeLogic.swift",
         "ios-app/BikeComputerTests/NavigationProtocolMapTests.swift",
         "ios-app/BikeComputerTests/MapCompatibilityContractTests.swift",
+        "ios-app/BikeComputerTests/MapKitStepLanguageTests.swift",
         "ios-app/BikeComputerTests/NavigationProtocolRideTests.swift",
         "ios-app/BikeComputerTests/BLERestorationAdapterTests.swift"
       ],
@@ -249,6 +251,7 @@
         "ios-app/BikeComputer/BikeComputer/Managers/DiagnosticsAcquisitionStore.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/FirmwareUpdateManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/MapKitRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/NavigationEngine.swift",
         "ios-app/BikeComputer/BikeComputer/Models/SpokenDirections.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/OfflineMapManager.swift",
@@ -323,6 +326,7 @@
         "ios-app/BikeComputer/BikeComputer/Models/DeviceLocalTime.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/BLEManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/BikeComputerCoordinator.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/BikeComputer/Services/SpokenDirectionsController.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/CurrentLocationManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/DeviceTransferSecurity.swift",
@@ -471,8 +475,10 @@
         "ios-app/BikeComputer/BikeComputerWatch/Managers/WatchFavoriteStore.swift",
         "ios-app/BikeComputer/BikeComputerWatch/Managers/WatchNetworkPathMonitor.swift",
         "ios-app/BikeComputer/BikeComputerWatch/Managers/WatchNavigationManager.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/RideShared/CyclingDirectionsFallback.swift",
         "ios-app/BikeComputer/RideShared/MapKitNavigationRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/MapKitStepLanguage.swift",
         "ios-app/BikeComputer/BikeComputerWatch/Managers/WatchOnlineRouteProvider.swift",
         "ios-app/BikeComputerTests/WatchOnlineNavigationTests.swift"
       ],
@@ -551,6 +557,7 @@
         "ios-app/BikeComputer/BikeComputer/Managers/DeviceTransferSecurity.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/FirmwareUpdateManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/MapKitRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/NavigationEngine.swift",
         "ios-app/BikeComputer/BikeComputer/Models/SpokenDirections.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/OfflineMapManager.swift",
@@ -670,6 +677,7 @@
     "common-5": {
       "sources": [
         "ios-app/BikeComputer/BikeComputer/Managers/BikeComputerCoordinator.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/BikeComputer/Services/SpokenDirectionsController.swift",
         "ios-app/BikeComputer/RideShared/CyclingDirectionsFallback.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/CurrentLocationManager.swift",
@@ -695,6 +703,7 @@
     "common-6": {
       "sources": [
         "ios-app/BikeComputer/RideShared/GPXRouteImporter.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/RideShared/RideBLEProtocol.generated.swift",
         "ios-app/BikeComputer/RideShared/RideBLETransportStateMachine.swift",
         "ios-app/BikeComputer/RideShared/RideGPSPacket.swift",
@@ -805,6 +814,7 @@
         "ios-app/BikeComputer/BikeComputer/Managers/DiagnosticsAcquisitionStore.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/FirmwareUpdateManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/MapKitRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/NavigationEngine.swift",
         "ios-app/BikeComputer/BikeComputer/Models/SpokenDirections.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/OfflineMapManager.swift",
@@ -879,6 +889,7 @@
         "ios-app/BikeComputer/BikeComputer/Managers/DiagnosticsAcquisitionStore.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/FirmwareUpdateManager.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/MapKitRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/NavigationEngine.swift",
         "ios-app/BikeComputer/BikeComputer/Models/SpokenDirections.swift",
         "ios-app/BikeComputer/BikeComputer/Managers/OfflineMapManager.swift",
@@ -989,6 +1000,7 @@
     "saved-route-detour-acceptance": {
       "sources": [
         "ios-app/BikeComputer/RideShared/GPXRouteImporter.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
         "ios-app/BikeComputer/RideShared/StravaRouteURL.swift",
         "ios-app/BikeComputer/RideShared/StravaAthleteRoutes.swift",
         "ios-app/tests/saved-route-detour-acceptance/main.swift"
@@ -1001,6 +1013,7 @@
       "sources": [
         "ios-app/BikeComputer/RideShared/CyclingDirectionsFallback.swift",
         "ios-app/BikeComputer/RideShared/MapKitNavigationRouteAdapter.swift",
+        "ios-app/BikeComputer/RideShared/MapKitStepLanguage.swift",
         "ios-app/BikeComputer/RideShared/SavedRouteDetour.swift",
         "ios-app/BikeComputer/RideShared/BicycleDetourServiceContract.swift",
         "ios-app/BikeComputer/RideShared/BicycleDetourProvider.swift",

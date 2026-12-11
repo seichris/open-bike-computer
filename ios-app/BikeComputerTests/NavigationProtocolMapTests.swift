@@ -3918,7 +3918,7 @@ extension NavigationProtocolTests {
                     "manager.hasTerminalMapJobFailure\n? \"This Map Download Has Ended\"\n: \"A Map Download Is Pending\","
                 ) &&
                 normalizedSource.contains(
-                    "manager.hasTerminalMapJobFailure\n? \"This map download has ended and cannot be retried. \" +"
+                    "manager.hasTerminalMapJobFailure\n? \"This map download has ended and cannot be retried. Discard it before choosing another area.\""
                 ),
             "the retry dialog offers no Retry Existing Map for a download that has ended for good, and says that it ended"
         )
@@ -3947,7 +3947,7 @@ extension NavigationProtocolTests {
                 savedMapsSectionSource.contains("PendingSavedMapRow(") &&
                 source.contains("private struct PendingSavedMapRow") &&
                 !savedMapsSectionSource.contains(".listRowBackground(") &&
-                source.contains("title: \"Progress\"") &&
+                source.contains("title: String(localized: \"Progress\")") &&
                 source.contains("let progressFraction = manager.activityProgress") &&
                 !source.contains("title: \"Feature Conversion\"") &&
                 !source.contains("title: \"Download Progress\"") &&
@@ -4088,7 +4088,7 @@ extension NavigationProtocolTests {
         )
         assert(
             source.contains("let uploadProgress = packURL.flatMap") &&
-                source.contains("title: \"Uploading to your Bicino\"") &&
+                source.contains("title: String(localized: \"Uploading to your Bicino\")") &&
                 source.contains("title: manager.lastTransferOutcome == \"uploading\"") &&
                 source.contains("\"Installing on your Bicino\""),
             "the matching Saved Maps row shows upload and activation progress beneath its name"
@@ -4568,7 +4568,7 @@ extension NavigationProtocolTests {
         let compactDeviceSection = deviceSection.filter { !$0.isWhitespace }
         assert(
             compactDeviceSection.contains(
-                "HStack(spacing:4){Text(screen.title)mapStyleLink(for:screen)Spacer()screenToggle(screen)}"
+                "HStack(spacing:4){Text(screen.wireType.displayTitle)mapStyleLink(for:screen)Spacer()screenToggle(screen)}"
             ),
             "list rows place the map gear beside the name and the switch at the trailing edge"
         )
@@ -4584,7 +4584,7 @@ extension NavigationProtocolTests {
         )
         assert(
             compactDeviceSection.contains(
-                "Toggle(screen.title,isOn:Binding(get:{bleManager.isDeviceScreenEnabled(screen)},set:{bleManager.setDeviceScreen(screen,enabled:$0)})).labelsHidden()"
+                "Toggle(screen.wireType.displayTitle,isOn:Binding(get:{bleManager.isDeviceScreenEnabled(screen)},set:{bleManager.setDeviceScreen(screen,enabled:$0)})).labelsHidden()"
             ) &&
                 compactDeviceSection.contains(".disabled(bleManager.isOnlyEnabledDeviceScreen(screen))"),
             "the switch updates its own screen and keeps the last enabled screen visible"
@@ -4665,9 +4665,9 @@ extension NavigationProtocolTests {
             "Developer Settings explicitly selects production or development maps"
         )
         assert(
-            !rootSettingsSource.contains("title: \"App Version\"") &&
+            !rootSettingsSource.contains("title: String(localized: \"App Version\")") &&
                 developerSource.contains("Section(header: Text(\"App\"))") &&
-                developerSource.contains("title: \"App Version\"") &&
+                developerSource.contains("title: String(localized: \"App Version\")") &&
                 developerSource.contains("value: appVersionText"),
             "App Version appears only in Developer Settings"
         )
@@ -7963,7 +7963,8 @@ extension NavigationProtocolTests {
         assertEqual(status?.satellites, 13, "satellites used are parsed")
         assertEqual(status?.fixes, 182, "delivered fixes are parsed")
         assertEqual(status?.fixLabel, "valid", "a valid fix reads as valid")
-        assertEqual(status?.sentencesLabel, "2975 valid, 0 invalid", "sentence counts are labelled")
+        assertEqual(status?.sentencesLabel, "\(2975.formatted()) valid, 0 invalid",
+                    "sentence counts are labelled, grouped for the locale")
         assertEqual(status?.lastFixLabel, "now", "a fresh fix reads as now")
         apply([
             "active": "phone", "gnssFitted": true, "module": "lc76g",

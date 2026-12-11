@@ -12,7 +12,7 @@ enum MapKitRouteAdapter {
         revision: UInt32 = 1,
         sourceLabel: String = "Route start",
         destinationLabel: String = "Destination",
-        localeIdentifier: String = Locale.current.identifier
+        localeIdentifier: String = RouteInstructionLanguage.localeIdentifier
     ) throws -> NavigationRouteV1 {
         // Read in order from where the route was requested, so a route near a
         // mainland-China border keeps to its own side.
@@ -101,6 +101,8 @@ enum MapKitRouteAdapter {
                 distanceMeters: distance
             )]
         }
+
+        routeSteps = MapKitStepLanguageV1.normalized(routeSteps, points: routePoints)
 
         let route = NavigationRouteV1(
             id: routeID,

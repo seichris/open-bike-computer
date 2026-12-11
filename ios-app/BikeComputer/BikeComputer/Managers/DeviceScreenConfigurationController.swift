@@ -238,7 +238,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
         guard maximumPlaintextWriteBytes >
                 DeviceScreenConfigurationFrameCodec.chunkHeaderBytes else {
             self.capabilities = capabilities
-            state = .failed("The negotiated Bluetooth packet size is too small for screen settings.")
+            state = .failed(String(localized: "The negotiated Bluetooth packet size is too small for screen settings."))
             return
         }
         connectedDeviceID = deviceID
@@ -273,7 +273,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
         guard deviceID == connectedDeviceID,
               generation == connectionGeneration else { return }
         clearSession(preserveDraft: true)
-        state = .failed("Reconnect to save screen settings.")
+        state = .failed(String(localized: "Reconnect to save screen settings."))
     }
 
     func receive(_ payload: Data, deviceID: String, generation: UInt64) {
@@ -315,14 +315,14 @@ final class DeviceScreenConfigurationController: ObservableObject {
                 state = .ready
                 scheduleAutosaveIfNeeded()
             } catch {
-                failSnapshot("The device returned invalid screen settings.")
+                failSnapshot(String(localized: "The device returned invalid screen settings."))
             }
         }
     }
 
     func requestSnapshot() {
         guard let sendFrames else {
-            state = .failed("Reconnect to load screen settings.")
+            state = .failed(String(localized: "Reconnect to load screen settings."))
             return
         }
         do {
@@ -332,7 +332,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
             guard let frame = DeviceScreenConfigurationFrameCodec.request(
                 requestID: requestID
             ) else {
-                state = .failed("Screen settings could not be requested.")
+                state = .failed(String(localized: "Screen settings could not be requested."))
                 return
             }
             cancelRequestTimeout()
@@ -348,14 +348,14 @@ final class DeviceScreenConfigurationController: ObservableObject {
             }, { [weak self] in
                 Task { @MainActor in
                     guard self?.snapshotRequestID == requestID else { return }
-                    self?.failSnapshot("Screen settings could not be requested.")
+                    self?.failSnapshot(String(localized: "Screen settings could not be requested."))
                 }
             }) else {
-                failSnapshot("Screen settings could not be requested.")
+                failSnapshot(String(localized: "Screen settings could not be requested."))
                 return
             }
         } catch {
-            state = .failed("A secure screen-settings request could not be created.")
+            state = .failed(String(localized: "A secure screen-settings request could not be created."))
         }
     }
 
@@ -378,7 +378,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
                 document: encoded,
                 maximumPlaintextBytes: maximumPlaintextWriteBytes
             ) else {
-                state = .failed("The complete screen configuration could not be queued.")
+                state = .failed(String(localized: "The complete screen configuration could not be queued."))
                 return
             }
             cancelRequestTimeout()
@@ -398,10 +398,10 @@ final class DeviceScreenConfigurationController: ObservableObject {
             }, { [weak self] in
                 Task { @MainActor in
                     guard self?.saveRequestID == requestID else { return }
-                    self?.failSave("The Bluetooth write failed. Reload before retrying.")
+                    self?.failSave(String(localized: "The Bluetooth write failed. Reload before retrying."))
                 }
             }) else {
-                failSave("The complete screen configuration could not be queued.")
+                failSave(String(localized: "The complete screen configuration could not be queued."))
                 return
             }
         } catch {
@@ -568,7 +568,7 @@ final class DeviceScreenConfigurationController: ObservableObject {
                   let baseRevision = saveBaseRevision,
                   acknowledgement.revision == nextRevision(after: baseRevision),
                   let deviceID = connectedDeviceID else {
-                failSave("The device acknowledgement did not match this save.")
+                failSave(String(localized: "The device acknowledgement did not match this save."))
                 return
             }
             acknowledgedDocument = document
@@ -587,15 +587,15 @@ final class DeviceScreenConfigurationController: ObservableObject {
             snapshotRequestID = nil
             requestSnapshot()
         case .busy:
-            failSave("The device is busy. Reload and try again.")
+            failSave(String(localized: "The device is busy. Reload and try again."))
         case .malformed:
-            failSave("The device rejected invalid screen settings.")
+            failSave(String(localized: "The device rejected invalid screen settings."))
         case .unsupported:
-            failSave("The device does not support one of these screen settings.")
+            failSave(String(localized: "The device does not support one of these screen settings."))
         case .persistenceFailed:
-            failSave("The device could not save the screen settings.")
+            failSave(String(localized: "The device could not save the screen settings."))
         case .unauthorized:
-            failSave("Only the owner iPhone can change screen settings.")
+            failSave(String(localized: "Only the owner iPhone can change screen settings."))
         }
         saveRequestID = nil
         saveDocument = nil
@@ -636,10 +636,10 @@ final class DeviceScreenConfigurationController: ObservableObject {
     private func handleRequestTimeout(requestID: UInt32, saving: Bool) {
         if saving {
             guard saveRequestID == requestID else { return }
-            failSave("Timed out waiting for your Bicino to save screen settings.")
+            failSave(String(localized: "Timed out waiting for your Bicino to save screen settings."))
         } else {
             guard snapshotRequestID == requestID else { return }
-            failSnapshot("Timed out waiting for screen settings from your Bicino.")
+            failSnapshot(String(localized: "Timed out waiting for screen settings from your Bicino."))
         }
     }
 

@@ -52,72 +52,80 @@ nonisolated enum BicinoWorkoutReplyText {
         switch outcome {
         case .done(let command, let owner):
             switch command {
-            case .start: return "Your ride started on \(owner.displayName)."
-            case .pause: return "Ride paused."
-            case .resume: return "Ride resumed."
-            case .segment: return "Segment marked."
-            case .finish: return "Ride finished and saved."
+            case .start: return String(localized: "Your ride started on \(owner.displayName).")
+            case .pause: return String(localized: "Ride paused.")
+            case .resume: return String(localized: "Ride resumed.")
+            case .segment: return String(localized: "Segment marked.")
+            case .finish: return String(localized: "Ride finished and saved.")
             }
         case .sent(let command, let owner):
             switch command {
-            case .start: return "Starting your ride on \(owner.displayName)."
-            case .pause: return "Pausing your ride on \(owner.displayName)."
-            case .resume: return "Resuming your ride on \(owner.displayName)."
-            case .segment: return "Marking a segment on \(owner.displayName)."
-            case .finish: return "Finishing and saving your ride on \(owner.displayName)."
+            case .start: return String(localized: "Starting your ride on \(owner.displayName).")
+            case .pause: return String(localized: "Pausing your ride on \(owner.displayName).")
+            case .resume: return String(localized: "Resuming your ride on \(owner.displayName).")
+            case .segment: return String(localized: "Marking a segment on \(owner.displayName).")
+            case .finish: return String(localized: "Finishing and saving your ride on \(owner.displayName).")
             }
         case .needsConfirmation(let owner, _):
-            return "Finish and save your ride on \(owner.displayName)?"
+            return String(localized: "Finish and save your ride on \(owner.displayName)?")
         case .rideChanged:
-            return "Your ride changed before you answered, so Bicino didn't finish it."
+            return String(localized: "Your ride changed before you answered, so Bicino didn't finish it.")
         case .noRide:
-            return "No ride is recording."
+            return String(localized: "No ride is recording.")
         case .alreadyRecording(let owner):
-            return "Bicino is already recording a ride on \(owner.displayName)."
+            return String(localized: "Bicino is already recording a ride on \(owner.displayName).")
         case .unconfirmedRide(.watch):
-            return "Bicino can't confirm whether Apple Watch is still recording. Check Bicino on your Watch."
+            return String(localized: "Bicino can't confirm whether Apple Watch is still recording. Check Bicino on your Watch.")
         case .unconfirmedRide(.iphone):
-            return "Bicino can't confirm the last ride on iPhone. Open Bicino to check it."
+            return String(localized: "Bicino can't confirm the last ride on iPhone. Open Bicino to check it.")
         case .alreadyPaused:
-            return "Your ride is already paused."
+            return String(localized: "Your ride is already paused.")
         case .notPaused:
-            return "Your ride isn't paused."
+            return String(localized: "Your ride isn't paused.")
         case .segmentNeedsRunningRide:
-            return "Resume your ride to mark a segment."
+            return String(localized: "Resume your ride to mark a segment.")
         case .segmentsUnsupported:
-            return "Update Bicino on Apple Watch to mark segments from iPhone."
+            return String(localized: "Update Bicino on Apple Watch to mark segments from iPhone.")
         case .finishing(let owner):
-            return "Your ride is already finishing on \(owner.displayName)."
+            return String(localized: "Your ride is already finishing on \(owner.displayName).")
         case .busy(let owner):
-            return "Bicino is still waiting for \(owner.displayName). Try again in a moment."
+            return String(localized: "Bicino is still waiting for \(owner.displayName). Try again in a moment.")
         case .unreachable(.watch):
-            return "Bicino can't reach Apple Watch right now. Use Bicino on your Watch."
+            return String(localized: "Bicino can't reach Apple Watch right now. Use Bicino on your Watch.")
         case .unreachable(.iphone):
-            return "Bicino can't control this ride right now. Open Bicino to check it."
+            return String(localized: "Bicino can't control this ride right now. Open Bicino to check it.")
         case .previousRideSaving:
-            return "Bicino is still saving your last ride. Try again in a moment."
+            return String(localized: "Bicino is still saving your last ride. Try again in a moment.")
         case .checkingForRide:
             // Recovery can also fail until the iPhone is unlocked.
-            return "Bicino is still checking for an unfinished ride. If this keeps happening, unlock iPhone and open Bicino."
+            return String(localized: "Bicino is still checking for an unfinished ride. If this keeps happening, unlock iPhone and open Bicino.")
         case .waitingForWatch:
-            return "Bicino is checking your Apple Watch and will start the ride when it answers."
+            return String(localized: "Bicino is checking your Apple Watch and will start the ride when it answers.")
         case .iPhoneRecordingUnsupported:
-            return "Recording without Apple Watch needs iOS 26 or later."
+            return String(localized: "Recording without Apple Watch needs iOS 26 or later.")
         case .healthAccessNeeded(.watch):
             return WorkoutErrorCopyV1.detail(.setupRequired)
         case .healthAccessNeeded(.iphone):
-            return "Allow Workouts for Bicino in Health on iPhone, then try again."
+            return String(localized: "Allow Workouts for Bicino in Health on iPhone, then try again.")
         case .failed(let command, let owner):
-            let place = owner.map { " on \($0.displayName)" } ?? ""
+            if let device = owner?.displayName {
+                switch command {
+                case .start: return String(localized: "Bicino couldn't start a ride on \(device). Open Bicino to check it.")
+                case .pause: return String(localized: "Bicino couldn't pause your ride on \(device). Try again.")
+                case .resume: return String(localized: "Bicino couldn't resume your ride on \(device). Try again.")
+                case .segment: return String(localized: "Bicino couldn't mark a segment on \(device). Try again.")
+                case .finish: return String(localized: "Bicino couldn't finish your ride on \(device). Open Bicino to check it.")
+                }
+            }
             switch command {
-            case .start: return "Bicino couldn't start a ride\(place). Open Bicino to check it."
-            case .pause: return "Bicino couldn't pause your ride\(place). Try again."
-            case .resume: return "Bicino couldn't resume your ride\(place). Try again."
-            case .segment: return "Bicino couldn't mark a segment\(place). Try again."
-            case .finish: return "Bicino couldn't finish your ride\(place). Open Bicino to check it."
+            case .start: return String(localized: "Bicino couldn't start a ride. Open Bicino to check it.")
+            case .pause: return String(localized: "Bicino couldn't pause your ride. Try again.")
+            case .resume: return String(localized: "Bicino couldn't resume your ride. Try again.")
+            case .segment: return String(localized: "Bicino couldn't mark a segment. Try again.")
+            case .finish: return String(localized: "Bicino couldn't finish your ride. Open Bicino to check it.")
             }
         case .unavailable:
-            return "Bicino isn't ready yet. Open Bicino and try again."
+            return String(localized: "Bicino isn't ready yet. Open Bicino and try again.")
         }
     }
 }

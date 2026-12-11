@@ -7,8 +7,8 @@ nonisolated enum StravaAthleteRouteTypeV1: String, Codable, Equatable,
 
     var displayName: String {
         switch self {
-        case .ride: "Ride"
-        case .run: "Run"
+        case .ride: String(localized: "Ride")
+        case .run: String(localized: "Run")
         }
     }
 

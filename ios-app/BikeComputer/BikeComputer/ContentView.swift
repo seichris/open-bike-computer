@@ -622,7 +622,7 @@ struct ContentView: View {
             Button(
                 offlineMapManager.pendingSharePreview.map {
                     offlineMapManager.catalogAvailability(for: $0).claimActionTitle
-                } ?? "Add Map"
+                } ?? String(localized: "Add Map")
             ) {
                 offlineMapManager.claimPendingShare(
                     deviceStreamTrust: coordinator.bleManager.mapTransferStreamTrust
@@ -997,15 +997,15 @@ struct ContentView: View {
     ) -> String {
         switch error {
         case .watchUnavailable:
-            return "Open Bicino on iPhone and make sure Apple Watch is reachable."
+            return String(localized: "Open Bicino on iPhone and make sure Apple Watch is reachable.")
         case .sessionMismatch:
-            return "The detected ride no longer matches the active workout."
+            return String(localized: "The detected ride no longer matches the active workout.")
         case .rejected:
-            return "The ride action was not accepted."
+            return String(localized: "The ride action was not accepted.")
         case .stale:
-            return "The ride action expired before it could be confirmed."
+            return String(localized: "The ride action expired before it could be confirmed.")
         case .none, .accepted:
-            return "The ride action could not be completed."
+            return String(localized: "The ride action could not be completed.")
         }
     }
 
@@ -1521,7 +1521,7 @@ struct ContentView: View {
         } catch {
             destination = .openedGPXFailure(
                 (error as? LocalizedError)?.errorDescription ??
-                    "The GPX route could not be imported."
+                    String(localized: "The GPX route could not be imported.")
             )
         }
         if presentedSheet != nil || isSheetDismissalInFlight {
@@ -2206,13 +2206,24 @@ struct ContentView: View {
             Bicino3DTerrainView(loadTerrain: offlineMapManager.load3DTerrain)
         }
         .accessibilityLabel("Layers")
-        .accessibilityValue(
-            "\(mapAppearance.baseStyle.title), Realistic Elevation \(realisticTerrainBinding.wrappedValue ? "on" : "off"), " +
-            (offlineMapManager.topographicMapsEnabled
-                ? "Topographic Contours on"
-                : "Topographic Contours off") +
-            (bikeLanesTileSource == nil ? "" : ", Bike Lanes \(showsBikeLanes ? "on" : "off")")
-        )
+        .accessibilityValue(layersAccessibilityValue)
+    }
+
+    private var layersAccessibilityValue: String {
+        let elevation = realisticTerrainBinding.wrappedValue
+            ? String(localized: "Realistic Elevation on")
+            : String(localized: "Realistic Elevation off")
+        let contours = offlineMapManager.topographicMapsEnabled
+            ? String(localized: "Topographic Contours on")
+            : String(localized: "Topographic Contours off")
+        let bikeLanes: String? = bikeLanesTileSource == nil
+            ? nil
+            : showsBikeLanes
+                ? String(localized: "Bike Lanes on")
+                : String(localized: "Bike Lanes off")
+        return [mapAppearance.baseStyle.title, elevation, contours, bikeLanes]
+            .compactMap { $0 }
+            .joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -2570,7 +2581,7 @@ struct ContentView: View {
         formatter.unitOptions = .providedUnit
         formatter.numberFormatter.maximumFractionDigits = 1
         let minutes = max(Int((alternative.expectedTravelTime / 60).rounded()), 1)
-        return "\(formatter.string(from: distance)) · \(minutes) min"
+        return String(localized: "\(formatter.string(from: distance)) · \(minutes) min")
     }
 
     private var shouldShowWorkoutRecoveryStatus: Bool {
@@ -2652,7 +2663,7 @@ struct ContentView: View {
     private var offlineMapStatusChip: some View {
         ActionStatusChip(
             title: offlineMapStatusTitle,
-            subtitle: "Open Map Settings",
+            subtitle: String(localized: "Open Map Settings"),
             systemImage: offlineMapManager.downloadedPackURL == nil
                 ? "map"
                 : "checkmark.circle.fill",
@@ -2672,18 +2683,18 @@ struct ContentView: View {
     private var offlineMapStatusTitle: String {
         if let error = offlineMapManager.errorMessage, !error.isEmpty {
             return offlineMapManager.isCheckingForServerMaps
-                ? "Map server check needs attention"
-                : "Map download needs attention"
+                ? String(localized: "Map server check needs attention")
+                : String(localized: "Map download needs attention")
         }
         if offlineMapManager.downloadedPackURL != nil {
-            return "Map is ready to upload to your Bicino"
+            return String(localized: "Map is ready to upload to your Bicino")
         }
         if offlineMapManager.isBusy ||
             offlineMapManager.hasPendingMapJob ||
             offlineMapManager.currentJob != nil {
-            return "Map is downloading"
+            return String(localized: "Map is downloading")
         }
-        return "Preparing offline map"
+        return String(localized: "Preparing offline map")
     }
     
     // MARK: - Map View

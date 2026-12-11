@@ -117,7 +117,7 @@ struct SocialProfileSetupView: View {
             // A newer selection owns the preview.
         } catch {
             guard selectedPhoto == selection else { return }
-            self.error = "This photo couldn’t be loaded. Choose another photo or continue without one."
+            self.error = String(localized: "This photo couldn’t be loaded. Choose another photo or continue without one.")
         }
     }
 
@@ -138,7 +138,7 @@ struct SocialProfileSetupView: View {
                 dismiss()
             } catch {
                 self.error = didSaveName
-                    ? "Your name and username were saved. The photo wasn’t saved. Try again or choose Not now."
+                    ? String(localized: "Your name and username were saved. The photo wasn’t saved. Try again or choose Not now.")
                     : error.localizedDescription
             }
         }
