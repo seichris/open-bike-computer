@@ -144,9 +144,9 @@ The exclusive ride lease stays the only arbiter. *Ride state* below means the
 navigation, route, workout and ride-automation channels.
 
 1. **Sign-in never claims the lease and never fails because it is busy.**
-2. **A claim is explicit.** `LEASE_CLAIM` takes a free lease, from the owner
-   or the Watch. A ride-state write from a session that does not hold the
-   lease is refused.
+2. **A claim is explicit.** `LEASE_CLAIM` takes a free, unreserved lease,
+   from the owner or the Watch. A ride-state write from a session that does
+   not hold the lease is refused.
 3. **Older apps keep one exception.** An owner session from an app that
    predates explicit claims takes a free, unreserved lease with its first
    write that belongs to a ride it leads: a ride-state write, or a position
@@ -169,8 +169,13 @@ navigation, route, workout and ride-automation channels.
    replacement), the lease is reserved for that Watch for a bounded time.
    While it is reserved:
    - the Watch's `LEASE_CLAIM` is granted at once;
-   - the owner's `LEASE_CLAIM` is granted and ends the reservation. That is a
-     deliberate handback: the rider chose Continue on iPhone;
+   - the owner's ordinary `LEASE_CLAIM` is refused with `lease_reserved`. The
+     app sends that claim on its own when it resumes a ride, so it must not
+     end a reservation;
+   - the owner's handback claim, `LEASE_CLAIM|handback`, is granted and ends
+     the reservation. The app sends it only when the rider chooses Continue
+     on iPhone. It never takes a live lease: that is refused with
+     `lease_busy`, and the app asks the Watch to release, as today;
    - a ride-state write from an older app does not claim;
    - position without a lease is refused.
 
@@ -183,24 +188,35 @@ ends, or after 15 s without activity from its holder.
 
 **When the lease mode is set**
 
-- An owner session's mode is fixed when its capability request arrives:
-  explicit from a new client version (`EXPLICIT_LEASE_CLIENT_VERSION`),
-  legacy below it.
-- The app sends that request first after sign-in and holds its ride-state
-  writes until the answer. The released app already sends it before its
-  first settings, which the released-app check confirms on a board.
-- Until the request arrives, no ride-state write claims the lease, from any
-  app. `LEASE_CLAIM` works in every mode.
-- A Watch session is always explicit.
+- An owner session starts in legacy mode. It becomes explicit when a
+  capability request with a new client version
+  (`EXPLICIT_LEASE_CLIENT_VERSION`) arrives, and stays explicit.
+- So the firmware never refuses an older app's write for arriving early. The
+  released app's order of writes after a reconnect in the middle of a ride
+  has not been established, and the rule must not depend on it.
+- The new app sends that request first after sign-in and holds its
+  ride-state writes until the answer, so its sessions are explicit before
+  their first ride-state write. An app test pins this.
+- Protecting the Watch's ride does not depend on the mode. In legacy mode a
+  write claims only a free, unreserved lease, and a plain position never
+  claims. The mode decides one thing: whether a free lease can be taken
+  without `LEASE_CLAIM`.
+- `LEASE_CLAIM` works in every mode. A Watch session is always explicit.
 - A maintenance reconnect sends no capability request and needs none: no
   ride runs in maintenance.
 
 **Who claims**
 
 - The phone app claims when it starts or resumes a ride it leads (a workout,
-  navigation or route it runs), and when it takes a handback: the Watch's
-  exact release arrived, or the rider chose Continue on iPhone. It does not
-  claim because it signed in. An idle phone holds no lease.
+  navigation or route it runs), and when the Watch's exact release has
+  arrived. It does not claim because it signed in. An idle phone holds no
+  lease.
+- A refused claim (`lease_busy` or `lease_reserved`) means the Watch leads.
+  The app then behaves as yielded: it stops sending ride state and position
+  and offers Continue on iPhone. This covers an app that restarts and
+  restores a ride it led earlier, with no stored yield, while the Watch's
+  ride is live or reserved.
+- Only the rider's Continue on iPhone sends the handback claim.
 - While the phone has yielded to the Watch it stays connected and signed in,
   and sends no ride state, no position and no lease command. The yield is
   the preparation the app already stores, so it survives an app restart: the
@@ -256,14 +272,20 @@ How they are used:
 | Screen configuration: adding, removing or reordering screens | Refused with `ride_active` |
 | Starting a map transfer, install or delete | Refused with `ride_active` |
 | Firmware update, maintenance boot, any restart | Refused with `ride_active` |
+| Opening the Music pairing window | Refused with `ride_active` |
 | Revoking the Watch; deregistration | Always allowed; they end the Watch session, its lease and the reservation |
 
 - The app says the change waits until the ride ends. Nothing is queued on
   the Bicino.
-- The reverse holds too. While the owner has a transfer, a firmware update,
-  a pairing or an ownership change in progress, including a transfer's
-  link-grace time, a Watch's `LEASE_CLAIM` is refused with `owner_busy`. The
-  phone app already rejects the Watch's prepare request in those cases.
+- The reverse holds for a ride that is starting. While the owner has a
+  transfer, a firmware update, a pairing or an ownership change in progress,
+  including a transfer's link-grace time, a Watch's claim on a free,
+  unreserved lease is refused with `owner_busy`. The phone app already
+  rejects the Watch's prepare request in those cases.
+- **A reserved Watch's claim always wins.** It is never refused with
+  `owner_busy`. The two should not meet, because each of those owner
+  operations is refused during a Watch ride, but the order is fixed here so
+  that recovery never waits on the phone.
 - A ride the phone leads is unchanged from today.
 - Refusing every screen-configuration change is the simple rule. Allowing
   the ones that leave the shown screen alone is deferred (D5).
@@ -447,15 +469,18 @@ The board is put back on a normal build afterwards.
 
 ### Stage 1: split link and session state, still one link
 
-No protocol change and no intended behaviour change.
+No protocol change. One intended change in behaviour: work queued for a
+session that has ended is dropped instead of sent. It was sealed with that
+session's key before it was queued, so no client could have read it.
 
 - **Two role slots in `DeviceOwnership`.** Today it has one set of write
-  and notify keys, sequence counters, role, controller ID and session ID,
-  and every sign-in begins by ending the current session. Each slot gets its
-  own copy and is bound to a link. A sign-in changes only its own slot, and
-  only after its proof validates.
+  and notify keys, sequence counters, role, controller ID and session ID.
+  Each slot gets its own copy and is bound to a link.
 - **Handshake state per link and generation.** The pending nonces, role and
   controller ID, and the takeover nonces, move into the link's entry.
+- **Sign-in behaves as today.** A handshake that starts on a link still ends
+  the session on that link. The rule that a slot changes only after a
+  validated proof changes the sign-in contract, so it comes with Stage 2b.
 - **A link table** replaces `activeConnHandle`, `radioConnectionHandle` and
   the single `ble_link_snapshot::Registry` record: handle, generation, peer
   identity, security state, role, sign-in window, MTU, subscriptions. Only
@@ -498,11 +523,13 @@ Two parts, in this order.
 **2a, app first.** It works with released firmware and goes out in an App
 Store release before any firmware with 2b.
 
-- The iPhone app claims when it starts or resumes a ride it leads and when
-  it takes a handback, renews while it leads, and releases when its ride
+- The iPhone app claims when it starts or resumes a ride it leads and after
+  the Watch's release, renews while it leads, and releases when its ride
   ends and when it yields. It does not claim after sign-in.
-- It handles a refused claim: it shows that the Watch leads and offers
-  Continue on iPhone. It does not retry in a loop.
+- Continue on iPhone sends the handback claim where `explicitLease` is
+  reported, and an ordinary claim on released firmware.
+- It handles a refused claim: it shows that the Watch leads, behaves as
+  yielded and offers Continue on iPhone. It does not retry in a loop.
 - The stored yield governs after an app restart: while yielded, no ride
   state, no position and no lease command.
 - It sends the capability request first after sign-in, with the new client
@@ -513,7 +540,13 @@ Store release before any firmware with 2b.
 **2b, firmware, with the matching app, Watch, tests and
 `docs/ble-protocol.md`.**
 
-- The six lease rules, the lease mode and the reservation.
+- The six lease rules, the lease mode, the reservation and the handback
+  claim. The 2a app already carries the handback claim and uses it only
+  where `explicitLease` is reported.
+- **A role slot changes only after a validated proof** (the Sessions rules
+  above). Today a started handshake ends the session, so this changes the
+  sign-in contract between firmware, app and Watch: `docs/ble-protocol.md`
+  and the Swift contract tests change with it.
 - `SESSION_END`.
 - The two capabilities, `explicitLease` and `connectedYield`. On a one-link
   build `connectedYield` is always false, so the phone still yields by
@@ -579,12 +612,19 @@ being interrupted. The Bicino stores one of three states: *none*, *active*,
 - **Start-up check.** The stored state is compared with the key store.
   *Active* or *retiring* without keys becomes *none*. That is the state
   after a downgrade to firmware without Music and a later upgrade.
-- **Deregistration erases at once.** It ends both sessions and every
-  pending handshake, the lease and its reservation, the Watch's
-  registration, the bond and the retirement state, then delivers its receipt
-  and drops both links. It cannot wait for the iPhone. The app then shows
-  the Forget step, and a phone that keeps its bond gets the lost-pairing
-  message.
+- **Deregistration erases at once**, in this order:
+  1. The receipt is sealed with the caller's session and queued for the
+     caller's link, before any key is cleared. As a final message it is
+     bound to that link's handle and generation only, and is exempt from the
+     ended-session check in Stage 1.
+  2. Both sessions and every pending handshake end, with the lease and its
+     reservation, the Watch's registration, the bond and the retirement
+     state.
+  3. Both links are dropped once the receipt has been sent, or after the
+     existing delay.
+
+  It cannot wait for the iPhone. The app then shows the Forget step, and a
+  phone that keeps its bond gets the lost-pairing message.
 
 ### Stage 5: two links, development profiles only
 
@@ -722,12 +762,7 @@ Host tests, added with the stage that introduces the behaviour.
 
 - Link table: admission, generations and handle reuse, role changes, a
   deadline per link.
-- A handshake on one link while a session lives on the other: the session
-  survives the start, a failed proof and an abandoned handshake.
-- Owner replacement on the same link and from the other link: the old keys
-  are rejected, the old lease ends at once, and work queued for the old
-  session is dropped.
-- Replacement of a stale Watch session by a new proof.
+- A handshake on one link leaves the other link's session alone.
 - A frame sealed for the other slot is rejected; sequence windows are
   independent.
 - Notifications: one link cannot take a notification and the other link's
@@ -740,10 +775,20 @@ Host tests, added with the stage that introduces the behaviour.
 - Music: a Watch disconnect leaves its state; the media link's disconnect
   resets it.
 
-**Lease (Stage 2)**
+**Sign-in and lease (Stage 2)**
 
+- A session survives a handshake that starts, fails or is abandoned, on its
+  own link and on the other.
+- Owner replacement on the same link and from the other link: the old keys
+  are rejected, the old lease ends at once, and work queued for the old
+  session is dropped.
+- Replacement of a stale Watch session by a new proof.
+- Deregistration: the receipt reaches the caller although its session has
+  ended, and nothing else queued for that session is sent.
 - No claim at sign-in, and a sign-in while the lease is busy succeeds.
-- Before the capability request, no ride-state write claims.
+- A session starts in legacy mode, becomes explicit at a capability request
+  with the new client version, and stays legacy after one with an older
+  version.
 - Explicit mode: a ride-state write without the lease is refused.
 - Legacy mode: the first ride-state write claims a free lease, and so does
   a position that carries ride totals. Both are refused while a Watch holds
@@ -752,10 +797,13 @@ Host tests, added with the stage that introduces the behaviour.
   or renews, refused while another controller holds or has reserved it. An
   idle phone sending position does not delay a Watch's claim.
 - Reservation: created by a Watch timeout, link loss and replacement, not
-  by a release; the Watch reclaims at once; the owner's explicit claim ends
-  it; it expires.
+  by a release; the Watch reclaims at once; the owner's ordinary claim is
+  refused with `lease_reserved`; the handback claim ends it; the handback
+  claim does not take a live lease; it expires.
 - Settings without the lease. `ride_active` for each operation in the
-  table, and `owner_busy` for a Watch claim during an owner transfer.
+  table, pairing included. `owner_busy` for a Watch claim on a free lease
+  during an owner transfer, and a reserved Watch's claim granted in the same
+  state.
 - `connectedYield` is false on a one-link build and in maintenance.
 
 **Other stages**
@@ -763,11 +811,13 @@ Host tests, added with the stage that introduces the behaviour.
 - Sleep rule as a policy test.
 - Bond rules, and the retirement state through every step with a restart
   at each one, the cancel path and the start-up check.
-- App, with the CoreBluetooth double: claims only for a ride it leads or a
-  handback; an app restart while yielded sends no ride state and no lease
-  command; the flow follows the two capabilities; a refused claim;
-  `SESSION_END`. Watch: `lease_busy`, `owner_busy` and the reconnect after a
-  loss.
+- App, with the CoreBluetooth double: claims only for a ride it leads or
+  after the Watch's release; the handback claim only from Continue on
+  iPhone; an app restart while yielded sends no ride state and no lease
+  command; a restored ride whose claim is refused leaves the app yielded;
+  no ride-state write before the capability answer; the flow follows the
+  two capabilities; `SESSION_END`.
+- Watch: `lease_busy`, `owner_busy` and the reconnect after a loss.
 
 ## Checks before production
 
@@ -800,8 +850,11 @@ traces per state and the connection intervals iOS picks recorded.
   with its message.
 - App restart while yielded: it signs in and stays yielded.
 - Watch link loss for more than 15 s mid-ride: the phone does not take the
-  ride, and the Watch claims again. The same with the released phone app
-  relaunched during the loss.
+  ride, and the Watch claims again. The same with the phone app relaunched
+  during the loss: the released app, and the two-link app restoring a ride
+  it led earlier, whose claim is refused.
+- Continue on iPhone inside a reservation: the two-link app takes the ride
+  with the handback claim, and the released app waits until it ends.
 - Watch gone for longer than the reservation, then Continue on iPhone, with
   the two-link app and with the released app.
 - A Watch claim during a map transfer is refused, and the transfer finishes.
@@ -814,8 +867,9 @@ traces per state and the connection intervals iOS picks recorded.
   gets in.
 - Without Music: the phone's link drops during a Watch ride and comes
   back while the Watch stays connected.
-- The released apps on this firmware: sign-in, a ride, navigation, and a
-  Watch-direct ride with the phone yielding by disconnect.
+- The released apps on this firmware: sign-in, a ride, navigation, a
+  reconnect in the middle of navigation and of a workout with ride state
+  resuming, and a Watch-direct ride with the phone yielding by disconnect.
 - A pairing attempt on the other link during the pairing window stores
   nothing.
 - Removing Music: guided Forget, bond erased on both sides, then the same
@@ -866,7 +920,7 @@ plan.
 | D1 | Per-board budgets as absolute current and memory values | No baseline exists yet. The budgets are set relative to a one-link baseline until then | Stage 0 baselines; each board at Stage 6 |
 | D2 | Bench checks of an interrupted Forget, a downgrade and upgrade, and iOS's reconnects after an erase | They need Stage 4's build. M13 gives the first data on iOS's side | Stage 4; "Checks before production" |
 | D3 | A live phone app and the Watch both signed in: connected yield end to end, two notification recipients, a transfer beside a Watch session | The probe has one session path | Stage 5; the production handoff gate |
-| D4 | An older app's Continue on iPhone waits out a reservation | Without an explicit claim the firmware cannot tell a rider's choice from a relaunched app. Protecting the Watch's ride wins | Checked with the released apps; closed when 2a is the oldest app in use |
+| D4 | The released app's Continue on iPhone waits out a reservation | It has no handback claim, so the firmware cannot tell a rider's choice from a relaunched app. Protecting the Watch's ride wins | Checked with the released apps; closed when 2a is the oldest app in use |
 | D5 | Screen configuration changes during a Watch ride that leave the shown screen alone | It needs a comparison against the shown screen. Refusing all is no worse than today, when the phone is disconnected | After Stage 6, if riders ask |
 | D6 | Probe numbers for the 2.06 board | The 2.06 unit is in use by other work, and iOS's behaviour does not depend on the board | Stage 5 and 6 on that board |
 | D7 | A reservation that survives a Bicino restart | It would add a stored write on every Watch lapse. After a restart the Watch claims when it reconnects | Revisit if a restart mid-ride proves common |
