@@ -243,6 +243,19 @@ itself one second later if the link is still up; a new connection attempt in
 between supersedes that cancel. `LINK_END` on a link that is not signed in is
 answered with `ERROR|link_end_rejected`.
 
+iOS then reconnects to the paired Bicino on its own, within a second of each
+advertisement, and holds the single connection without writing anything; it
+gives up after about four attempts (iOS 26 on an iPhone 13 Pro, 2026-12-11).
+Ending the link with reason "remote device powering off" did not change that.
+With the ordinary 12-second sign-in deadline that kept a Watch or another
+phone out for about 50 seconds. So for 60 seconds after `LINK_END`, a
+connection from the same peer identity address that has written nothing to
+the auth characteristic after 3 seconds is dropped (the app writes `INFO` about
+1.2 seconds after connecting; other centrals keep the 12-second deadline), and
+a signed-in session ends that window. On the board, iOS's four reconnects were
+done 14 seconds after `LINK_END`, and the Bicino then stayed free and
+advertising.
+
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
    `SERVER2|<DeviceID>|<ClientNonce>|<ServerNonce>|<HMAC-SHA256(OwnerKey, "server2|<DeviceID>|<OwnerID>|<ClientNonce>|<ServerNonce>")>`.
