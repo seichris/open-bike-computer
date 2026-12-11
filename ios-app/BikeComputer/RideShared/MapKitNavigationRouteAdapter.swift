@@ -87,6 +87,8 @@ enum MapKitNavigationRouteAdapterV1 {
             )]
         }
 
+        steps = MapKitStepLanguageV1.normalized(steps, points: points)
+
         let route = NavigationRouteV1(
             id: UUID(),
             revision: 1,
