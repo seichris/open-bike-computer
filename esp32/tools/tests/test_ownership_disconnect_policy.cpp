@@ -55,5 +55,23 @@ int main() {
               beforeWrap, unpairedHoldMs));
   assert(due(static_cast<uint32_t>(beforeWrap + unpairedHoldMs), beforeWrap,
              unpairedHoldMs));
+
+  // A new app process on a link iOS kept open starts with a plaintext OWNER:
+  // that ends the signed-in session and the link instead of being ignored.
+  const std::string owner = "OWNER|0123456789abcdef|00112233445566778899aabbccddeeff";
+  assert(restartsSignedInLink(true, true, false, owner));
+  // Only on a signed-in link: before sign-in OWNER is the ordinary handshake.
+  assert(!restartsSignedInLink(true, false, false, owner));
+  // A protected frame that decodes is the current session's own traffic.
+  assert(!restartsSignedInLink(true, true, true, owner));
+  // Only the auth characteristic's handshake path, and only OWNER: another
+  // invalid frame (a stale protected frame, INFO, a Watch handshake) is still
+  // just rejected.
+  assert(!restartsSignedInLink(false, true, false, owner));
+  assert(!restartsSignedInLink(true, true, false, "INFO"));
+  assert(!restartsSignedInLink(true, true, false, "WATCH|00|11"));
+  assert(!restartsSignedInLink(true, true, false, "S2garbage"));
+  assert(!restartsSignedInLink(true, true, false, "OWNER"));
+  assert(!restartsSignedInLink(true, true, false, ""));
   return 0;
 }

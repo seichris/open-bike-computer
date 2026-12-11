@@ -2156,7 +2156,7 @@ static bool decodeSessionPayload(
     return handshake && !deviceOwnershipReady;
   }
   const bool requiresFrame = deviceOwnership.isSessionAuthenticated();
-  const bool authenticationStateDiverged =
+  bool authenticationStateDiverged =
       bleSessionAuthenticated && !requiresFrame;
   const bool validFrame =
       !authenticationStateDiverged &&
@@ -2164,6 +2164,16 @@ static bool decodeSessionPayload(
                                         bleSessionAuthenticated, requiresFrame) &&
       (!requiresFrame ||
        deviceOwnership.unwrapAuthenticatedPayload(channel, frame, payload));
+  // A new app process on a link iOS kept open for a bonded phone
+  // (ownership_disconnect_policy::restartsSignedInLink): end the old session
+  // here and the link below, without acting on the handshake.
+  const bool restartedSignedInLink =
+      ownership_disconnect_policy::restartsSignedInLink(
+          handshake, requiresFrame, validFrame, frame);
+  if (restartedSignedInLink) {
+    deviceOwnership.resetConnection();
+    authenticationStateDiverged = bleSessionAuthenticated.load();
+  }
   const uint32_t nowMs = millis();
   const bool accepted =
       validFrame &&
@@ -2218,7 +2228,10 @@ static bool decodeSessionPayload(
         ble_disconnect_diagnostics::LocalCause::OwnershipLost,
         ownership_disconnect_policy::holdMs(false,
                                             firmware_maintenance::active()));
-    Serial.println("BLE: Ownership session was lost; disconnect requested");
+    Serial.println(restartedSignedInLink
+                       ? "BLE: New sign-in on a signed-in link; ending the "
+                         "old session and the link"
+                       : "BLE: Ownership session was lost; disconnect requested");
   }
   if (!accepted) {
     bleDebugStats.updateWith([](BLEDebugStats &stats) {

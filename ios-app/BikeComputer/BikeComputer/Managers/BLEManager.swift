@@ -1712,6 +1712,7 @@ class BLEManager: NSObject, ObservableObject {
     private var rideRecoveryCancellationTimeout = RideBLERecoveryPolicyV1.cancellationTimeoutSeconds
     private var navigationWriteStallRecoveryForTesting: (() -> Void)?
     private var connectionTimeoutTimer: Timer?
+    private var systemHeldLinkTimer: Timer?
     private var pendingScannedConnectionTimeoutTimer: Timer?
     private var authRetryTimer: Timer?
     private var authTimeoutTimer: Timer?
@@ -2977,6 +2978,45 @@ class BLEManager: NSObject, ObservableObject {
             allowsDuplicates: purpose.allowsDuplicateAdvertisements
         )
         log("BLE scan started for \(purpose.logDescription): \(reason)")
+        if case .trustedReconnect = purpose {
+            scheduleSystemHeldLinkCheck()
+        }
+    }
+
+    /// `BLESystemHeldLinkPolicy`: a trusted reconnect that sees no
+    /// advertisement checks whether iOS itself still holds the link.
+    private func scheduleSystemHeldLinkCheck() {
+        guard systemHeldLinkTimer == nil else { return }
+        systemHeldLinkTimer = Timer.scheduledOnMainActor(
+            withTimeInterval: BLESystemHeldLinkPolicy.advertisementGrace,
+            repeats: false
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.systemHeldLinkTimer = nil
+            self.connectToSystemHeldLinkIfNeeded()
+        }
+    }
+
+    private func connectToSystemHeldLinkIfNeeded() {
+        guard watchDirectRidePreparedDeviceID == nil,
+              isScanDriverPoweredOn,
+              case .trustedReconnect = currentScanPurpose else { return }
+#if !HOST_TESTING
+        let held = centralManager.retrieveConnectedPeripherals(withServices: [serviceUUID])
+        guard BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: lastConnectedPeripheralIdentifier,
+            systemConnectedIdentifiers: held.map(\.identifier),
+            hasActiveSession: hasActiveBLESession,
+            reconnectsAutomatically: autoReconnect
+        ), let peripheral = held.first(where: {
+            $0.identifier == lastConnectedPeripheralIdentifier
+        }) else { return }
+        log("iOS still holds the link to \(peripheral.name ?? "the Bicino"); connecting so it ends the old session")
+        if restoredSessionAwaitingAdvertisement == peripheral.identifier {
+            restoredSessionAwaitingAdvertisement = nil
+        }
+        connectToPeripheral(peripheral)
+#endif
     }
 
     private func stopPhysicalScan(reason: String) {

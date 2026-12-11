@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 // When the firmware ends a BLE link whose secure session is no longer valid.
 //
@@ -51,6 +52,20 @@ constexpr bool due(uint32_t nowMs, uint32_t requestedMs, uint32_t heldForMs) {
 
 constexpr bool restartDue(uint32_t nowMs, uint32_t requestedMs) {
   return due(nowMs, requestedMs, kDeregistrationRestartDelayMs);
+}
+
+// An iPhone bonded for the Music screen can keep this link open after the app
+// process that signed in on it has ended: iOS holds the link for the Apple
+// Media Service, so the device never sees a disconnect and never advertises.
+// The next app process has none of that session's keys and starts over with a
+// plaintext OWNER handshake, which an authenticated link does not accept. Such
+// a handshake therefore ends the old session and the link: the device then
+// advertises, and the app connects again and signs in on a fresh link, as
+// after any other disconnect. The handshake itself is never acted on.
+inline bool restartsSignedInLink(bool handshake, bool sessionAuthenticated,
+                                 bool validFrame, const std::string &frame) {
+  return handshake && sessionAuthenticated && !validFrame &&
+         frame.compare(0, 6, "OWNER|") == 0;
 }
 
 } // namespace ownership_disconnect_policy

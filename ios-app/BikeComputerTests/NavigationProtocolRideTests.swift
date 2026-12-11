@@ -2436,6 +2436,37 @@ extension NavigationProtocolTests {
             code: 14
         )), "only CoreBluetooth reports a lost bond")
         assert(!BLEBondLossPolicy.indicatesLostBond(nil))
+        let heldBicino = UUID()
+        assert(BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID(), heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "a Bicino iOS keeps connected is reached through that link")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID()],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "another connected accessory is never adopted")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: true,
+            reconnectsAutomatically: true
+        ), "a session in progress is left alone")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: false
+        ), "no reconnect after the rider disconnected")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: nil,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "nothing to adopt without a saved Bicino")
         let serviceChangeWindow = BLEServiceChangePolicy.repeatWindow
         assertEqual(
             BLEServiceChangePolicy.action(
