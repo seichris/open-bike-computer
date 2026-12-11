@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import os
 
 /// Wakes ride upload when Apple Health receives a workout or its route, also
 /// while Bicino is not open. A ride recorded on Apple Watch arrives this way.
@@ -7,6 +8,7 @@ import HealthKit
 final class StravaRideHealthObserver {
     private let healthStore: HKHealthStore
     private var queries: [HKObserverQuery] = []
+    nonisolated private static let log = Logger(subsystem: "LetItRide.BikeComputer", category: "StravaRideUpload")
 
     static var observedTypes: [HKSampleType] {
         [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
@@ -16,23 +18,25 @@ final class StravaRideHealthObserver {
         self.healthStore = healthStore
     }
 
-    var isObserving: Bool { !queries.isEmpty }
-
     /// Starts listening. After a launch in the background, Health expects
     /// these queries to be running again before the app has finished
     /// launching, and delivers the change that caused the launch to them.
-    func start(onChange: @escaping @MainActor @Sendable () async -> Void) {
+    /// `onChange` gets the answer for Health and must call it exactly once.
+    func start(onChange: @escaping @MainActor (_ answer: @escaping () -> Void) -> Void) {
         guard queries.isEmpty, HKHealthStore.isHealthDataAvailable() else { return }
         for type in Self.observedTypes {
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, answer, error in
-                guard error == nil else {
+                if let error {
+                    Self.log.error("Health observer failed: \(error.localizedDescription, privacy: .public)")
                     answer()
                     return
                 }
                 Task { @MainActor in
-                    await onChange()
-                    // Health stops waking an app that does not answer.
-                    answer()
+                    onChange {
+                        // Health stops waking an app that does not answer.
+                        answer()
+                        Self.log.info("Answered Health")
+                    }
                 }
             }
             healthStore.execute(query)
@@ -49,10 +53,15 @@ final class StravaRideHealthObserver {
     func setBackgroundDelivery(_ on: Bool) async {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         for type in Self.observedTypes {
-            if on {
-                try? await healthStore.enableBackgroundDelivery(for: type, frequency: .immediate)
-            } else {
-                try? await healthStore.disableBackgroundDelivery(for: type)
+            do {
+                if on {
+                    try await healthStore.enableBackgroundDelivery(for: type, frequency: .immediate)
+                } else {
+                    try await healthStore.disableBackgroundDelivery(for: type)
+                }
+                Self.log.info("Background delivery \(on ? "on" : "off", privacy: .public) for \(type.identifier, privacy: .public)")
+            } catch {
+                Self.log.error("Background delivery \(on ? "on" : "off", privacy: .public) for \(type.identifier, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
     }

@@ -1,16 +1,20 @@
 import Combine
 import Foundation
 import HealthKit
+import os
 import UIKit
 
-/// A little background time from the system, given back as soon as the
-/// upload pass ends or the system asks for it.
+/// A little background time from the system for one upload pass, given back
+/// as soon as the pass ends or the system asks for it. When the system asks,
+/// `onExpiry` runs first, so the pass stops sending and Health is answered
+/// before the app is frozen.
 @MainActor
 private final class StravaRideUploadBackgroundTime {
     private var identifier = UIBackgroundTaskIdentifier.invalid
 
-    init() {
+    init(onExpiry: @escaping @MainActor () -> Void) {
         identifier = UIApplication.shared.beginBackgroundTask(withName: "Strava ride upload") { [weak self] in
+            onExpiry()
             self?.end()
         }
     }
@@ -51,6 +55,11 @@ final class StravaRideUploadCoordinator: ObservableObject {
     /// seconds after taking it); this keeps a record that cannot move on
     /// from turning into a stream of requests.
     static let shortestFollowUpSeconds: TimeInterval = 5
+    /// In the background a file is only sent with at least this much of the
+    /// system's time left. One cut off half way can no longer be sent unasked.
+    static let backgroundTimeNeededToSend: TimeInterval = 20
+
+    private static let log = Logger(subsystem: "LetItRide.BikeComputer", category: "StravaRideUpload")
 
     @Published private(set) var settings = StravaRideUploadSettings()
     @Published private(set) var rides: [Ride] = []
@@ -117,17 +126,23 @@ final class StravaRideUploadCoordinator: ObservableObject {
     }
 
     /// Health received a workout or a route, perhaps while Bicino was not
-    /// open. Returns when the passes this starts have ended, because Health
-    /// waits for the answer.
-    func healthChanged() async {
-        guard openStore(quietly: true) else { return }
-        // Ask for the time one upload needs; the wake-up alone gives little.
-        let hold = StravaRideUploadBackgroundTime()
-        defer { hold.end() }
-        // A route that was missing may be there now.
+    /// open. `answer` tells Health the change was handled. It is called when
+    /// the passes this starts have ended, or at once when the system's
+    /// background time runs out: Health stops waking an app that does not
+    /// answer, and a frozen app answers nothing.
+    func healthChanged(answer: @escaping () -> Void) {
+        guard openStore(quietly: true) else {
+            answer()
+            return
+        }
+        Self.log.info("Health reported a change")
+        // A route that was missing may be there now. This starts a pass,
+        // which holds the background time it needs.
         changeLedger { ledger, moment in ledger.routeMayHaveArrived(now: moment) }
         if work != nil {
-            await withCheckedContinuation { idleWaiters.append($0) }
+            healthAnswers.append(answer)
+        } else {
+            answer()
         }
     }
 
@@ -256,7 +271,10 @@ final class StravaRideUploadCoordinator: ObservableObject {
         guard followsHealth != wanted else { return }
         followsHealth = wanted
         if wanted {
-            observer.start { [weak self] in await self?.healthChanged() }
+            observer.start { [weak self] answer in
+                guard let self else { return answer() }
+                self.healthChanged(answer: answer)
+            }
         } else {
             observer.stop()
         }
@@ -264,7 +282,7 @@ final class StravaRideUploadCoordinator: ObservableObject {
     }
 
     private var followsHealth: Bool?
-    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    private var healthAnswers: [() -> Void] = []
 
     private func publish() {
         let state = box?.current ?? StravaRideUploadStoredState()
@@ -369,6 +387,12 @@ final class StravaRideUploadCoordinator: ObservableObject {
         stopsSending = false
         followUp?.cancel()
         isWorking = true
+        // Wherever the pass started (a Health wake, an unlock, a Bluetooth
+        // wake, the follow-up timer), it holds background time until it ends.
+        // The new hold begins before the previous one is given back.
+        let previousTime = backgroundTime
+        backgroundTime = StravaRideUploadBackgroundTime { [weak self] in self?.backgroundTimeEnded() }
+        previousTime?.end()
         let epoch = box.currentEpoch
         let environment = makeEnvironment(box, epoch: epoch)
         let reader = self.reader
@@ -394,8 +418,10 @@ final class StravaRideUploadCoordinator: ObservableObject {
             // the rest, oldest first.
             if sendsUnasked || !changes.isEmpty, mayUpload {
                 for record in ledger.automaticWork(now: environment.now()) {
-                    // The rider turned upload off, or disconnected Strava.
+                    // The rider turned upload off, or disconnected Strava, or
+                    // the system is about to freeze the app.
                     if blocker != nil || Task.isCancelled || self?.stopsSending != false { break }
+                    if record.state != .accepted, self?.lacksTimeToSend != false { break }
                     blocker = await StravaRideUploadRunner.advance(
                         record.workoutID, in: &ledger, environment: environment
                     )
@@ -411,6 +437,29 @@ final class StravaRideUploadCoordinator: ObservableObject {
     private var ledgerChanges: [LedgerChange] = []
     private var stopsSending = false
     private var listsRides = false
+    private var backgroundTime: StravaRideUploadBackgroundTime?
+
+    /// In the background, whether too little time is left to send a file.
+    private var lacksTimeToSend: Bool {
+        guard UIApplication.shared.applicationState == .background else { return false }
+        return UIApplication.shared.backgroundTimeRemaining < Self.backgroundTimeNeededToSend
+    }
+
+    /// The system takes the background time back. Nothing more is started;
+    /// a file already on its way is marked as sending, so it is never sent a
+    /// second time unasked. Health gets its answer now, before the app is
+    /// frozen, not after it wakes again.
+    private func backgroundTimeEnded() {
+        Self.log.info("Background time ended during an upload pass")
+        stopsSending = true
+        answerHealth()
+    }
+
+    private func answerHealth() {
+        let answers = healthAnswers
+        healthAnswers = []
+        answers.forEach { $0() }
+    }
 
     private func passEnded(blocker: StravaRideUploadBlocker?) {
         work = nil
@@ -435,9 +484,9 @@ final class StravaRideUploadCoordinator: ObservableObject {
             runPass()
         }
         guard work == nil else { return }
-        let waiters = idleWaiters
-        idleWaiters = []
-        waiters.forEach { $0.resume() }
+        backgroundTime?.end()
+        backgroundTime = nil
+        answerHealth()
         scheduleFollowUp()
     }
 
