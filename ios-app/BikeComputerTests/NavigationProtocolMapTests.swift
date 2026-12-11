@@ -8746,17 +8746,35 @@ extension NavigationProtocolTests {
         assertEqual(retiring.statusMessage, "earlier unfinished firmware update cleared",
                     "the rider sees that the earlier record was cleared")
 
+        // The connected board's own record, left behind when the board was
+        // recovered to a newer build (for example over USB), retires the same
+        // way; a receipt-bearing one keeps its result for acknowledgement.
+        var bound = legacy; bound.deviceID = "device-b"
+        var boundReceipt = bound
+        boundReceipt.requiresOperationReceipt = true
+        boundReceipt.operationID = String(repeating: "a", count: 32)
+        boundReceipt.imageSHA256 = String(repeating: "b", count: 64)
+        for (pending, retains) in [(bound, false), (boundReceipt, true)] {
+            defaults.removeObject(forKey: "firmware.retainedResult")
+            _ = store(pending)
+            FirmwareUpdateManager(defaults: defaults).reconcilePendingUpdate(bleManager: board(build: 110))
+            assert(defaults.data(forKey: key) == nil, "a superseded record of the connected board is retired")
+            assertEqual(defaults.data(forKey: "firmware.retainedResult") != nil, retains,
+                        "only a receipt-bearing result stays retained for device acknowledgement")
+        }
+
         // Anything short of that proof keeps the record.
         var withReceipt = legacy; withReceipt.requiresOperationReceipt = true
         var withCorrelation = legacy; withCorrelation.maintenanceCorrelation = 9
-        var bound = legacy; bound.deviceID = "device-b"
+        var otherBoard = legacy; otherBoard.deviceID = "device-a"
         let kept: [(PendingFirmwareUpdate, BLEManager, String)] = [
             (legacy, board(build: 96), "same build"),
             (legacy, board(build: 90), "older build"),
             (legacy, board(build: 110, target: "WAVESHARE_AMOLED_206"), "other target"),
             (legacy, board(build: 110, maintenance: true), "board in maintenance"),
-            (withReceipt, board(build: 110), "receipt-bearing record"),
-            (bound, board(build: 110), "bound record keeps device reconciliation")
+            (withReceipt, board(build: 110), "unbound receipt has no device to retain it under"),
+            (bound, board(build: 96), "connected board's record at the same build"),
+            (otherBoard, board(build: 110), "another board's record")
         ]
         for (pending, ble, reason) in kept {
             _ = store(pending)
@@ -8800,6 +8818,18 @@ extension NavigationProtocolTests {
                 assertEqual(manager.statusMessage, "unfinished firmware update forgotten", "forget reports itself")
                 assertEqual(manager.errorMessage, nil, "forget clears the blocking error")
             }
+        }
+
+        // Forget needs an idle board, and never takes unbound operation evidence.
+        _ = store(forOtherBoard)
+        assert(!FirmwareUpdateManager(defaults: defaults)
+                   .canForgetPendingUpdate(bleManager: board(build: 90, maintenance: true)),
+               "nothing is forgotten while the connected board is in maintenance")
+        for evidence in [withReceipt, withCorrelation] {
+            var unbound = evidence; unbound.transactionStage = .unresolved
+            _ = store(unbound)
+            assert(!FirmwareUpdateManager(defaults: defaults).canForgetPendingUpdate(bleManager: board(build: 90)),
+                   "an unbound record with operation evidence may describe this board and is not forgettable")
         }
 
         // A record that no longer blocks installs offers nothing to forget.

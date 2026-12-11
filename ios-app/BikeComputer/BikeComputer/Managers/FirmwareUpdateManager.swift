@@ -502,9 +502,9 @@ final class FirmwareUpdateManager: ObservableObject {
         let requestedDeviceID = bleManager.connectedDeviceID
         let requestedEpoch = bleManager.transferConnectionEpoch
         let requestedConnectionReady = bleManager.isNavigationReady
-        // Retire an obsolete unbound record first, so it cannot block this
+        // Retire an obsolete record first, so it cannot block this
         // install. Every other record keeps its stage untouched here.
-        if !isBusy { _ = retireObsoleteUnboundRecord(bleManager: bleManager) }
+        if !isBusy { _ = retireObsoleteRecord(bleManager: bleManager) }
         Task {
             await runBusy {
                 guard requestedConnectionReady, let requestedDeviceID else {
@@ -1036,7 +1036,7 @@ final class FirmwareUpdateManager: ObservableObject {
             clearPendingUpdate()
             return
         }
-        if retireObsoleteUnboundRecord(bleManager: bleManager) { return }
+        if retireObsoleteRecord(bleManager: bleManager) { return }
         if let expectedDeviceID = pending.deviceID,
            bleManager.connectedDeviceID != expectedDeviceID {
             statusMessage = String(localized: "firmware update status unresolved")
@@ -1114,32 +1114,46 @@ final class FirmwareUpdateManager: ObservableObject {
         }
     }
 
-    /// A record written before records named their board can never be matched
-    /// to a device. When the connected board runs a strictly newer build of the
-    /// same target in normal mode, with no maintenance in progress, that update
-    /// is over (or was overtaken) and the record only blocks future installs.
-    /// Receipt- or correlation-bearing records keep their own reconciliation.
-    static func isObsoleteUnboundRecord(_ pending: PendingFirmwareUpdate,
-                                        bleManager: BLEManager) -> Bool {
-        pending.deviceID == nil &&
-            pending.requiresOperationReceipt != true &&
-            pending.maintenanceCorrelation == nil &&
-            blocksNewInstall(pending) &&
-            bleManager.isNavigationReady &&
+    /// The connected board is running normally, with no maintenance in
+    /// progress: no firmware operation can be under way on it.
+    static func isBoardIdle(_ bleManager: BLEManager) -> Bool {
+        bleManager.isNavigationReady &&
             bleManager.firmwareBootNormalReady &&
             !bleManager.firmwareBootMaintenance &&
-            !bleManager.firmwareMaintenanceActive &&
+            !bleManager.firmwareMaintenanceActive
+    }
+
+    /// A blocking record is obsolete when the idle connected board runs a
+    /// strictly newer build of the record's target: the update is over, or was
+    /// overtaken (for example by a USB recovery), and reconciliation can never
+    /// match it again. It must be the connected board's own record, or one
+    /// written before records named their board. Correlation-bearing records
+    /// resolve through their own rollback path; an unbound receipt has no
+    /// device under which its result could stay retained.
+    static func isObsoleteRecord(_ pending: PendingFirmwareUpdate,
+                                 bleManager: BLEManager) -> Bool {
+        let ownedHere: Bool
+        if let deviceID = pending.deviceID {
+            ownedHere = deviceID == bleManager.connectedDeviceID
+        } else {
+            ownedHere = pending.requiresOperationReceipt != true
+        }
+        return ownedHere &&
+            pending.maintenanceCorrelation == nil &&
+            !pending.isLocalPreparation &&
+            blocksNewInstall(pending) &&
+            isBoardIdle(bleManager) &&
             !bleManager.firmwareTarget.isEmpty &&
             bleManager.firmwareTarget == pending.target &&
             bleManager.firmwareBuild > pending.build
     }
 
-    private func retireObsoleteUnboundRecord(bleManager: BLEManager) -> Bool {
+    private func retireObsoleteRecord(bleManager: BLEManager) -> Bool {
         guard let pending = loadPendingUpdate(),
-              Self.isObsoleteUnboundRecord(pending, bleManager: bleManager) else { return false }
-        print("Firmware pending update retired: unbound record for \(pending.target) " +
-              "\(pending.version) (\(pending.build)) superseded by running build " +
-              "\(bleManager.firmwareBuild)")
+              Self.isObsoleteRecord(pending, bleManager: bleManager) else { return false }
+        print("Firmware pending update retired: record for \(pending.target) " +
+              "\(pending.version) (\(pending.build)) device=\(pending.deviceID ?? "none") " +
+              "superseded by running build \(bleManager.firmwareBuild)")
         statusMessage = String(localized: "earlier unfinished firmware update cleared")
         clearPendingUpdate()
         return true
@@ -1148,13 +1162,20 @@ final class FirmwareUpdateManager: ObservableObject {
     /// The rider may drop a blocking record that does not belong to the
     /// connected board: one for another Bicino, or one with no board at all.
     /// A record for the connected board stays with its device reconciliation.
+    /// The connected board must be idle, and an unbound record must not carry
+    /// operation evidence that could describe work on this very board.
     func canForgetPendingUpdate(bleManager: BLEManager) -> Bool {
         guard !isBusy,
               let connectedDeviceID = bleManager.connectedDeviceID,
+              Self.isBoardIdle(bleManager),
               let pending = loadPendingUpdate(),
               !pending.isLocalPreparation,
               Self.blocksNewInstall(pending) else { return false }
-        return pending.deviceID != connectedDeviceID
+        guard let deviceID = pending.deviceID else {
+            return pending.requiresOperationReceipt != true &&
+                pending.maintenanceCorrelation == nil
+        }
+        return deviceID != connectedDeviceID
     }
 
     func forgetPendingUpdate(bleManager: BLEManager) {
