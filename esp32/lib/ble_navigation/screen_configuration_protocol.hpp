@@ -46,14 +46,10 @@ constexpr uint32_t screenTypeBit(ScreenType type) {
   return 1UL << static_cast<uint8_t>(type);
 }
 
-// Keep gauge pages in development firmware until each panel is qualified.
-#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS
+// Speed, Power & Cadence and the clock face are drawn by every profile,
+// production included.
 constexpr bool RIDE_GAUGES_ENABLED = true;
-#else
-constexpr bool RIDE_GAUGES_ENABLED = false;
-#endif
-// The clock face follows the same per-panel qualification.
-constexpr bool CLOCK_FACE_ENABLED = RIDE_GAUGES_ENABLED;
+constexpr bool CLOCK_FACE_ENABLED = true;
 // The Music screen reads the iPhone's Apple Media Service, which needs a bonded
 // link and the GATT client (include/nimble_connection_config.h compiles both
 // under the same condition). Development profiles with a stable identity
