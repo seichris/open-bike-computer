@@ -25,12 +25,12 @@ enum SocialFailure: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "Social riding is not configured for this build."
-        case .signedOut: "Sign in to use social riding."
-        case .cancelled: "Sign-in was cancelled."
-        case .accountChanged: "Your account changed. Try again."
-        case .invalidResponse: "Bicino returned an invalid response."
-        case .identityMissing: "This Bicino sign-in is no longer available."
+        case .unavailable: String(localized: "Social riding is not configured for this build.")
+        case .signedOut: String(localized: "Sign in to use social riding.")
+        case .cancelled: String(localized: "Sign-in was cancelled.")
+        case .accountChanged: String(localized: "Your account changed. Try again.")
+        case .invalidResponse: String(localized: "Bicino returned an invalid response.")
+        case .identityMissing: String(localized: "This Bicino sign-in is no longer available.")
         case .server(let code): code.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }

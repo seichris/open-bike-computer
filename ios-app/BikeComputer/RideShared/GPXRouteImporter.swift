@@ -10,12 +10,12 @@ enum GPXRouteImporterError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .fileTooLarge: "The GPX file exceeds the 4 MiB route limit."
-        case .malformedXML: "The GPX file is malformed."
-        case .invalidCoordinate: "The GPX file contains an invalid coordinate."
-        case .tooManyPoints: "The GPX route contains too many points."
-        case .noUsableRoute: "The GPX file has no usable route or track segment."
-        case .invalidRoute: "The GPX geometry cannot be used by Bicino."
+        case .fileTooLarge: String(localized: "The GPX file exceeds the 4 MiB route limit.")
+        case .malformedXML: String(localized: "The GPX file is malformed.")
+        case .invalidCoordinate: String(localized: "The GPX file contains an invalid coordinate.")
+        case .tooManyPoints: String(localized: "The GPX route contains too many points.")
+        case .noUsableRoute: String(localized: "The GPX file has no usable route or track segment.")
+        case .invalidRoute: String(localized: "The GPX geometry cannot be used by Bicino.")
         }
     }
 }
@@ -92,7 +92,7 @@ enum GPXRouteImporterV1 {
         fallbackName: String,
         routeID: UUID = UUID(),
         createdAt: Date = Date(),
-        localeIdentifier: String = Locale.current.identifier
+        localeIdentifier: String = RouteInstructionLanguage.localeIdentifier
     ) throws -> NavigationRouteArchiveV1 {
         try importRoute(
             data: data,
@@ -110,7 +110,7 @@ enum GPXRouteImporterV1 {
         routeID: UUID,
         revision: UInt32,
         source importSource: GPXRouteImportSourceV1,
-        localeIdentifier: String = Locale.current.identifier
+        localeIdentifier: String = RouteInstructionLanguage.localeIdentifier
     ) throws -> NavigationRouteArchiveV1 {
         try importRoute(
             data: data,
@@ -128,7 +128,7 @@ enum GPXRouteImporterV1 {
         routeID: UUID = UUID(),
         revision: UInt32 = 1,
         source importSource: GPXRouteImportSourceV1,
-        localeIdentifier: String = Locale.current.identifier
+        localeIdentifier: String = RouteInstructionLanguage.localeIdentifier
     ) throws -> GPXRouteImportV1 {
         guard !data.isEmpty, data.count <= maximumInputBytes else {
             throw GPXRouteImporterError.fileTooLarge
@@ -339,7 +339,7 @@ enum GPXRouteImporterV1 {
 
     private static func normalizedFallbackName(_ value: String) -> String {
         let base = (value as NSString).deletingPathExtension
-        return normalizedLabel(base, fallback: "Imported GPX route")
+        return normalizedLabel(base, fallback: String(localized: "Imported GPX route"))
     }
 
     private static func normalizedLabel(

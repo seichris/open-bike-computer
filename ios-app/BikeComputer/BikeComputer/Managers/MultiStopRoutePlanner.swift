@@ -311,11 +311,11 @@ final class MultiStopRoutePlanner: ObservableObject {
         guard (MultiStopRouteDraft.minimumStops...MultiStopRouteDraft.maximumStops)
             .contains(places.count) else {
             state = .failed(.route(
-                message: "Choose between \(MultiStopRouteDraft.minimumStops) and \(MultiStopRouteDraft.maximumStops) stops."
+                message: String(localized: "Choose between \(MultiStopRouteDraft.minimumStops) and \(MultiStopRouteDraft.maximumStops) stops.")
             ))
             return
         }
-        let localeIdentifier = Locale.current.identifier
+        let localeIdentifier = RouteInstructionLanguage.localeIdentifier
         let source = legSource(for: request)
         let legs = places.indices.dropLast().map { index in
             cachedLegs[legKey(
@@ -524,12 +524,12 @@ final class MultiStopRoutePlanner: ObservableObject {
             case .offline:
                 self.state = .failed(.leg(
                     index: index,
-                    message: "Bicino's route service could not be reached. Check your connection, then try again."
+                    message: String(localized: "Bicino's route service could not be reached. Check your connection, then try again.")
                 ))
             case .busy:
                 self.state = .failed(.leg(
                     index: index,
-                    message: "Bicino's route service is busy. Wait a moment, then try again."
+                    message: String(localized: "Bicino's route service is busy. Wait a moment, then try again.")
                 ))
             }
         }
@@ -543,11 +543,11 @@ final class MultiStopRoutePlanner: ObservableObject {
         let reason = appleFallback?.request == request ? appleFallback?.reason : .notOffered
         switch reason ?? .notOffered {
         case .noBicycleRoute:
-            return "\(profile.title) routing isn't available here, so this route uses Apple Maps cycling directions."
+            return String(localized: "\(profile.title) routing isn't available here, so this route uses Apple Maps cycling directions.")
         case .notOffered:
-            return "\(profile.title) routing isn't available right now, so this route uses Apple Maps cycling directions."
+            return String(localized: "\(profile.title) routing isn't available right now, so this route uses Apple Maps cycling directions.")
         case .legTooLong:
-            return "A leg is longer than 150 km, so this route uses Apple Maps cycling directions."
+            return String(localized: "A leg is longer than 150 km, so this route uses Apple Maps cycling directions.")
         }
     }
 
@@ -691,7 +691,7 @@ final class MultiStopRoutePlanner: ObservableObject {
         from source: MultiStopRoutePlace,
         to destination: MultiStopRoutePlace
     ) -> String {
-        "No route was found from \(source.label) to \(destination.label)."
+        String(localized: "No route was found from \(source.label) to \(destination.label).")
     }
 
     private static func legFailureMessage(
@@ -704,8 +704,8 @@ final class MultiStopRoutePlanner: ObservableObject {
         // code, so they are told apart before it (CyclingDirectionsFallback).
         if CyclingDirectionsFallback.isOutOfCoverage(error) {
             return transportType == RouteTransportTypes.cycling
-                ? "Apple Maps has no cycling directions here and found no car route from \(source.label) to \(destination.label)."
-                : "Apple Maps has no directions for this travel mode from \(source.label) to \(destination.label)."
+                ? String(localized: "Apple Maps has no cycling directions here and found no car route from \(source.label) to \(destination.label).")
+                : String(localized: "Apple Maps has no directions for this travel mode from \(source.label) to \(destination.label).")
         }
         if CyclingDirectionsFallback.isNotReachable(error) {
             return noRouteMessage(from: source, to: destination)
@@ -713,15 +713,15 @@ final class MultiStopRoutePlanner: ObservableObject {
         if let mapError = error as? MKError {
             switch mapError.code {
             case .loadingThrottled:
-                return "Apple Maps is busy. Wait a moment, then try again."
+                return String(localized: "Apple Maps is busy. Wait a moment, then try again.")
             case .serverFailure:
-                return "Apple Maps could not be reached. Check your connection, then try again."
+                return String(localized: "Apple Maps could not be reached. Check your connection, then try again.")
             default:
                 break
             }
         }
         if (error as NSError).domain == NSURLErrorDomain {
-            return "Apple Maps could not be reached. Check your connection, then try again."
+            return String(localized: "Apple Maps could not be reached. Check your connection, then try again.")
         }
         return noRouteMessage(from: source, to: destination)
     }
@@ -773,7 +773,7 @@ final class RouteStopPlaceResolver: ObservableObject {
                       mapCoordinate: Self.coordinate(of: item),
                       origin: origin
                   ) else {
-                self.errorMessage = "That place could not be found. Try a different search."
+                self.errorMessage = String(localized: "That place could not be found. Try a different search.")
                 return
             }
             onResolved(place)

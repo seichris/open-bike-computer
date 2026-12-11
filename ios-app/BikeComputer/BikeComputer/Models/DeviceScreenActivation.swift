@@ -32,49 +32,50 @@ nonisolated enum DeviceScreenActivationReplyText {
     static func text(for outcome: DeviceScreenActivationOutcome, requested: String?) -> String {
         switch outcome {
         case .replied(let reply):
-            let shown = reply.activeScreenType.map(spokenName) ?? requested ?? "that screen"
+            let shown = reply.activeScreenType.map(spokenName) ?? requested ?? String(localized: "that screen")
             switch reply.result {
             case .switched:
-                return "Showing \(shown) on Bicino."
+                return String(localized: "Showing \(shown) on Bicino.")
             case .alreadyActive:
                 guard requested != nil else {
-                    return "Bicino has only one screen turned on."
+                    return String(localized: "Bicino has only one screen turned on.")
                 }
-                return "Bicino is already showing \(shown)."
+                return String(localized: "Bicino is already showing \(shown).")
             case .noMatchingScreen:
-                return "Bicino has no \(requested ?? "other") screen turned on. " +
-                    "You can add one under Bicino Screens in Settings."
+                guard let requested else {
+                    return String(localized: "Bicino has no other screen turned on. You can add one under Bicino Screens in Settings.")
+                }
+                return String(localized: "Bicino has no \(requested) screen turned on. You can add one under Bicino Screens in Settings.")
             case .unavailable:
-                return "Bicino can't switch screens right now. " +
-                    "Leave its settings or pairing screen and try again."
+                return String(localized: "Bicino can't switch screens right now. Leave its settings or pairing screen and try again.")
             case .malformed:
-                return "Bicino didn't understand the request. Update the app and the device firmware."
+                return String(localized: "Bicino didn't understand the request. Update the app and the device firmware.")
             case .busy:
-                return "Bicino is still switching screens. Try again."
+                return String(localized: "Bicino is still switching screens. Try again.")
             }
         case .notConnected:
-            return "Bicino isn't connected to this iPhone."
+            return String(localized: "Bicino isn't connected to this iPhone.")
         case .unsupported:
             // Older firmware, or a production build before its board check.
-            return "This Bicino's firmware can't switch screens from Siri yet."
+            return String(localized: "This Bicino's firmware can't switch screens from Siri yet.")
         case .noResponse:
-            return "Bicino didn't answer. Try again."
+            return String(localized: "Bicino didn't answer. Try again.")
         }
     }
 
     static func spokenName(_ type: RideBLEScreenTypeV1) -> String {
         switch type {
-        case .map: return "the Map"
-        case .navigation: return "Navigation"
-        case .rideStats: return "Ride Stats"
-        case .mapPlusNavigation: return "Map and Navigation"
-        case .batteryStatus: return "Battery Status"
-        case .worldRadio: return "World Radio"
-        case .elevation: return "Elevation"
-        case .speed: return "Speed"
-        case .powerCadence: return "Power & Cadence"
-        case .clock: return "the Clock"
-        case .nearby: return "Nearby"
+        case .map: return String(localized: "the Map")
+        case .navigation: return String(localized: "Navigation")
+        case .rideStats: return String(localized: "Ride Stats")
+        case .mapPlusNavigation: return String(localized: "Map and Navigation")
+        case .batteryStatus: return String(localized: "Battery Status")
+        case .worldRadio: return String(localized: "World Radio")
+        case .elevation: return String(localized: "Elevation")
+        case .speed: return String(localized: "Speed")
+        case .powerCadence: return String(localized: "Power & Cadence")
+        case .clock: return String(localized: "the Clock")
+        case .nearby: return String(localized: "Nearby")
         }
     }
 }

@@ -23,6 +23,25 @@ extension RideBLEScreenTypeV1: Identifiable {
         }
     }
 
+    /// The screen type's name in the app's language. `title` stays English
+    /// because it becomes the default screen name stored on the Bicino.
+    var displayTitle: String {
+        switch self {
+        case .map: return String(localized: "Map")
+        case .navigation: return String(localized: "Navigation")
+        case .rideStats: return String(localized: "Ride Stats")
+        case .mapPlusNavigation: return String(localized: "Map + Navigation")
+        case .batteryStatus: return String(localized: "Battery Status")
+        case .worldRadio: return String(localized: "World Radio")
+        case .elevation: return String(localized: "Elevation")
+        case .speed: return String(localized: "Speed")
+        case .powerCadence: return String(localized: "Power & Cadence")
+        case .clock: return String(localized: "Clock")
+        case .music: return String(localized: "Music")
+        case .nearby: return String(localized: "Nearby")
+        }
+    }
+
     /// World Radio keeps its wire value so installed firmware and stored
     /// documents still decode, but the app no longer shows, adds or plays it.
     var isRetiredFromApp: Bool { self == .worldRadio }
@@ -36,28 +55,28 @@ extension RideBLERideStatsWidgetV1: Identifiable {
 
     var title: String {
         switch self {
-        case .empty: return "Empty"
-        case .speed: return "Speed"
-        case .heartRate: return "Heart Rate"
-        case .heartRateZone: return "Heart-Rate Zone"
-        case .distance: return "Distance"
-        case .movingTime: return "Moving Time"
-        case .elapsedTime: return "Elapsed Time"
-        case .altitude: return "Altitude"
-        case .routeRemaining: return "Route Remaining"
-        case .power: return "Power"
-        case .cadence: return "Cadence"
-        case .averageSpeed: return "Average Speed"
-        case .maximumSpeed: return "Maximum Speed"
-        case .calories: return "Calories"
-        case .averageHeartRate: return "Average Heart Rate"
-        case .smartMetric1: return "Smart Metric 1"
-        case .smartMetric2: return "Smart Metric 2"
-        case .powerZone: return "Power Zone"
-        case .heartRateZoneTime: return "Time in Current HR Zone"
-        case .powerZoneTime: return "Time in Current Power Zone"
-        case .heartRateZoneRange: return "Current HR Zone Range"
-        case .powerZoneRange: return "Current Power Zone Range"
+        case .empty: return String(localized: "Empty")
+        case .speed: return String(localized: "Speed")
+        case .heartRate: return String(localized: "Heart Rate")
+        case .heartRateZone: return String(localized: "Heart-Rate Zone")
+        case .distance: return String(localized: "Distance")
+        case .movingTime: return String(localized: "Moving Time")
+        case .elapsedTime: return String(localized: "Elapsed Time")
+        case .altitude: return String(localized: "Altitude")
+        case .routeRemaining: return String(localized: "Route Remaining")
+        case .power: return String(localized: "Power")
+        case .cadence: return String(localized: "Cadence")
+        case .averageSpeed: return String(localized: "Average Speed")
+        case .maximumSpeed: return String(localized: "Maximum Speed")
+        case .calories: return String(localized: "Calories")
+        case .averageHeartRate: return String(localized: "Average Heart Rate")
+        case .smartMetric1: return String(localized: "Smart Metric 1")
+        case .smartMetric2: return String(localized: "Smart Metric 2")
+        case .powerZone: return String(localized: "Power Zone")
+        case .heartRateZoneTime: return String(localized: "Time in Current HR Zone")
+        case .powerZoneTime: return String(localized: "Time in Current Power Zone")
+        case .heartRateZoneRange: return String(localized: "Current HR Zone Range")
+        case .powerZoneRange: return String(localized: "Current Power Zone Range")
         }
     }
 }
@@ -298,17 +317,17 @@ enum DeviceScreenConfigurationValidationError: Error, Equatable, CustomStringCon
 
     var description: String {
         switch self {
-        case .unsupportedSchema: return "The device uses an unsupported screen-settings version."
-        case .invalidInstanceCount: return "Add between 1 and 16 screens."
-        case .invalidID, .duplicateID: return "A screen has an invalid identity."
-        case .invalidName: return "Screen names must contain 1–24 UTF-8 bytes and no control characters."
-        case .unsupportedType: return "A screen type is not supported by this device."
-        case .invalidPayload: return "A screen contains invalid settings."
-        case .unsupportedWidget: return "A workout widget is not supported by this device."
-        case .emptyRideStatsLayout: return "A Ride Stats screen must show at least one widget."
-        case .allDisabled: return "At least one screen must be enabled."
-        case .invalidDefault: return "The default screen must be enabled."
-        case .documentTooLarge: return "The screen configuration is too large."
+        case .unsupportedSchema: return String(localized: "The device uses an unsupported screen-settings version.")
+        case .invalidInstanceCount: return String(localized: "Add between 1 and 16 screens.")
+        case .invalidID, .duplicateID: return String(localized: "A screen has an invalid identity.")
+        case .invalidName: return String(localized: "Screen names must contain 1–24 UTF-8 bytes and no control characters.")
+        case .unsupportedType: return String(localized: "A screen type is not supported by this device.")
+        case .invalidPayload: return String(localized: "A screen contains invalid settings.")
+        case .unsupportedWidget: return String(localized: "A workout widget is not supported by this device.")
+        case .emptyRideStatsLayout: return String(localized: "A Ride Stats screen must show at least one widget.")
+        case .allDisabled: return String(localized: "At least one screen must be enabled.")
+        case .invalidDefault: return String(localized: "The default screen must be enabled.")
+        case .documentTooLarge: return String(localized: "The screen configuration is too large.")
         }
     }
 }

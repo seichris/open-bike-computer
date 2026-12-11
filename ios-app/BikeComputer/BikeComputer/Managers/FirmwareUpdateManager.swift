@@ -35,50 +35,48 @@ enum FirmwareUpdateError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .deviceNotReady:
-            return "Device is not ready"
+            return String(localized: "Device is not ready")
         case .transferCommandNotSent:
-            return "Could not send transfer command"
+            return String(localized: "Could not send transfer command")
         case .missingTransferSession:
-            return "Device did not report a firmware transfer session"
+            return String(localized: "Device did not report a firmware transfer session")
         case .firmwareMaintenanceUnsupported:
-            return "Firmware update requires Bicino firmware with maintenance mode"
+            return String(localized: "Firmware update requires Bicino firmware with maintenance mode")
         case .otaIneligible(let code):
-            return "Device cannot install OTA firmware (\(code))"
+            return String(localized: "Device cannot install OTA firmware (\(code))")
         case .maintenanceReconnectFailed:
-            return "Device did not return in firmware maintenance mode"
+            return String(localized: "Device did not return in firmware maintenance mode")
         case .deviceTransferRejected(let code, let message):
             if message == code {
-                return "Device rejected firmware transfer (\(code))"
+                return String(localized: "Device rejected firmware transfer (\(code))")
             }
-            return "Device rejected firmware transfer: \(message) [\(code)]"
+            return String(localized: "Device rejected firmware transfer: \(message) [\(code)]")
         case .missingFirmwareTarget:
-            return "Device firmware target is unknown"
+            return String(localized: "Device firmware target is unknown")
         case .invalidManifest:
-            return "Firmware manifest is invalid"
+            return String(localized: "Firmware manifest is invalid")
         case .updateNotAvailable:
-            return "No newer firmware is available"
+            return String(localized: "No newer firmware is available")
         case .unsupportedUpdaterProtocol:
-            return "Firmware update requires a newer app"
+            return String(localized: "Firmware update requires a newer app")
         case .targetMismatch:
-            return "Firmware target does not match this device"
+            return String(localized: "Firmware target does not match this device")
         case .downgradeNotAllowed:
-            return "Firmware downgrade is disabled"
+            return String(localized: "Firmware downgrade is disabled")
         case .invalidManifestSignature:
-            return "Firmware manifest signature is invalid"
+            return String(localized: "Firmware manifest signature is invalid")
         case .postRebootVerificationFailed:
-            return "Device did not report the updated firmware after reboot"
+            return String(localized: "Device did not report the updated firmware after reboot")
         case .downloadSizeMismatch:
-            return "Downloaded firmware size does not match the manifest"
+            return String(localized: "Downloaded firmware size does not match the manifest")
         case .downloadHashMismatch:
-            return "Downloaded firmware hash does not match the manifest"
+            return String(localized: "Downloaded firmware hash does not match the manifest")
         case .imageExceedsDeviceSlot(let imageBytes, let slotBytes):
-            return "Firmware image (\(imageBytes) bytes) does not fit this device's "
-                + "\(slotBytes)-byte firmware slot. No firmware was written."
+            return String(localized: "Firmware image (\(imageBytes) bytes) does not fit this device's \(slotBytes)-byte firmware slot. No firmware was written.")
         case .layoutMigrationRequired(let version, let build):
-            return "Firmware \(version) (\(build)) needs a one-time USB update of the "
-                + "device storage layout at bicino.com/update. No firmware was written."
+            return String(localized: "Firmware \(version) (\(build)) needs a one-time USB update of the device storage layout at bicino.com/update. No firmware was written.")
         case .notPublished:
-            return "Firmware is not published at this address"
+            return String(localized: "Firmware is not published at this address")
         case .serverError(let message):
             return message
         }
@@ -205,12 +203,10 @@ struct FirmwareLayoutMigrationNotice: Equatable {
     let version: String
     let build: Int
 
-    static let title = "Storage Layout Update"
+    static let title = String(localized: "Storage Layout Update")
     static let updateURL = URL(string: "https://bicino.com/update")!
     var message: String {
-        "Firmware \(version) (\(build)) needs a one-time USB update of this "
-            + "Bicino's storage layout at bicino.com/update. Until then it keeps "
-            + "receiving updates that fit its current layout over Bluetooth."
+        String(localized: "Firmware \(version) (\(build)) needs a one-time USB update of this Bicino's storage layout at bicino.com/update. Until then it keeps receiving updates that fit its current layout over Bluetooth.")
     }
 }
 
@@ -234,7 +230,7 @@ nonisolated enum FirmwareDownload {
         }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               let finalURL = http.url, FirmwareHTTPSRedirectPolicy.allows(finalURL) else {
-            throw FirmwareUpdateError.serverError("Firmware server request failed")
+            throw FirmwareUpdateError.serverError(String(localized: "Firmware server request failed"))
         }
         guard response.expectedContentLength <= Int64(maximumBytes) else {
             throw FirmwareUpdateError.downloadSizeMismatch
@@ -332,14 +328,11 @@ struct FirmwareStorageMigrationNotice: Codable, Equatable {
     let gitSha: String
     let detectedAt: Date
 
-    static let title = "Finish SD Card Upgrade"
-    static let statusMessage = "SD card upgrade needs one full power cycle"
-    static let completionStatus = "SD card upgrade complete"
-    static let instructions =
-        "Your maps are available in compatibility mode. Fully power your "
-        + "Bicino off, disconnect USB power, wait 10 seconds, then "
-        + "turn it on again. The app will clear this notice after the device "
-        + "confirms native SD card mode."
+    static let title = String(localized: "Finish SD Card Upgrade")
+    static let statusMessage = String(localized: "SD card upgrade needs one full power cycle")
+    static let completionStatus = String(localized: "SD card upgrade complete")
+    static let instructions = String(localized:
+        "Your maps are available in compatibility mode. Fully power your Bicino off, disconnect USB power, wait 10 seconds, then turn it on again. The app will clear this notice after the device confirms native SD card mode.")
 }
 
 enum FirmwareManifestSignatureVerifier {
@@ -457,7 +450,7 @@ final class FirmwareUpdateManager: ObservableObject {
     func checkForUpdate(bleManager: BLEManager) {
         Task {
             await runBusy {
-                self.statusMessage = "checking firmware manifest"
+                self.statusMessage = String(localized: "checking firmware manifest")
                 let manifest = try await self.fetchLatestManifest(bleManager: bleManager)
                 self.latestManifest = manifest
                 self.statusMessage = self.availabilityMessage(for: manifest, bleManager: bleManager)
@@ -502,7 +495,7 @@ final class FirmwareUpdateManager: ObservableObject {
                 try requireRequestedConnection()
                 if let pending = self.loadPendingUpdate(),
                    pending.transactionStage != .cancelled && pending.transactionStage != .failed && pending.transactionStage != .rolledBack {
-                    throw FirmwareUpdateError.serverError("Reconcile the pending firmware operation before starting another update")
+                    throw FirmwareUpdateError.serverError(String(localized: "Reconcile the pending firmware operation before starting another update"))
                 }
                 let manifest: FirmwareReleaseManifest
                 if let latestManifest = self.latestManifest {
@@ -523,7 +516,7 @@ final class FirmwareUpdateManager: ObservableObject {
                 bleManager.beginFirmwareMaintenanceReconnect()
                 defer { bleManager.endFirmwareMaintenanceReconnect() }
                 self.latestManifest = manifest
-                self.statusMessage = "downloading firmware"
+                self.statusMessage = String(localized: "downloading firmware")
                 self.persistPendingUpdate(manifest: manifest, deviceID: requestedDeviceID,
                                           status: self.statusMessage)
                 self.downloadProgress = 0
@@ -533,11 +526,11 @@ final class FirmwareUpdateManager: ObservableObject {
                 self.downloadProgress = 1
                 try self.verify(image: image, manifest: manifest)
                 self.updatePending(
-                    status: "firmware image verified",
+                    status: String(localized: "firmware image verified"),
                     stage: .imageVerified
                 )
 
-                self.statusMessage = "restarting in firmware maintenance"
+                self.statusMessage = String(localized: "restarting in firmware maintenance")
                 self.updatePending(
                     status: self.statusMessage,
                     stage: .maintenanceRequested
@@ -552,7 +545,7 @@ final class FirmwareUpdateManager: ObservableObject {
                 }
                 self.updatePendingMaintenanceCorrelation(maintenanceCorrelation)
                 self.updatePending(
-                    status: "firmware maintenance ready",
+                    status: String(localized: "firmware maintenance ready"),
                     stage: .maintenanceReady
                 )
 
@@ -596,7 +589,7 @@ final class FirmwareUpdateManager: ObservableObject {
                     sessionToken: transferSession.sessionToken ?? "",
                     session: deviceSession
                 )
-                self.statusMessage = "preparing device update"
+                self.statusMessage = String(localized: "preparing device update")
                 self.updatePendingStatus(self.statusMessage)
                 let initialDeviceStatus = try await client.status()
                 try requireTransferOwner()
@@ -620,7 +613,7 @@ final class FirmwareUpdateManager: ObservableObject {
                           epoch.count == 32,
                           ["unavailable", "acknowledged"].contains(operation?.result ?? ""),
                           var pending = self.loadPendingUpdate(), let id = pending.operationID else {
-                        throw FirmwareUpdateError.serverError("The device has an unresolved firmware operation")
+                        throw FirmwareUpdateError.serverError(String(localized: "The device has an unresolved firmware operation"))
                     }
                     pending.requiresOperationReceipt = true
                     self.savePendingUpdate(pending)
@@ -634,7 +627,7 @@ final class FirmwareUpdateManager: ObservableObject {
                     try requireTransferOwner()
                     self.deviceStatus = begun
                 }
-                self.statusMessage = "uploading firmware"
+                self.statusMessage = String(localized: "uploading firmware")
                 self.updatePending(
                     status: self.statusMessage,
                     stage: .uploading
@@ -646,7 +639,7 @@ final class FirmwareUpdateManager: ObservableObject {
                 }
                 try requireTransferOwner()
                 self.deviceStatus = uploaded
-                self.statusMessage = "finalizing firmware"
+                self.statusMessage = String(localized: "finalizing firmware")
                 self.updatePending(
                     status: self.statusMessage,
                     stage: .finalizing
@@ -659,7 +652,7 @@ final class FirmwareUpdateManager: ObservableObject {
                     throw FirmwareUpdateError.postRebootVerificationFailed
                 }
                 self.deviceStatus = finalizedStatus
-                self.statusMessage = "device rebooting"
+                self.statusMessage = String(localized: "device rebooting")
                 self.updatePending(
                     status: self.statusMessage,
                     stage: .rebooting
@@ -668,7 +661,7 @@ final class FirmwareUpdateManager: ObservableObject {
                                                              manifest: manifest)
                 self.reconcileStorageMigrationStatus(bleManager: bleManager)
                 self.statusMessage = self.storageMigrationNotice == nil
-                    ? "firmware update installed"
+                    ? String(localized: "firmware update installed")
                     : FirmwareStorageMigrationNotice.statusMessage
                 self.clearPendingUpdate()
             }
@@ -928,18 +921,18 @@ final class FirmwareUpdateManager: ObservableObject {
 
     func availabilityMessage(for manifest: FirmwareReleaseManifest, bleManager: BLEManager) -> String {
         guard manifest.target == bleManager.firmwareTarget else {
-            return "firmware target mismatch"
+            return String(localized: "firmware target mismatch")
         }
         if isCurrentFirmware(manifest, bleManager: bleManager) {
-            return "firmware is current"
+            return String(localized: "firmware is current")
         }
         if manifest.build > bleManager.firmwareBuild {
-            return "firmware update available"
+            return String(localized: "firmware update available")
         }
         if allowDeveloperDowngrade {
-            return "developer firmware install available"
+            return String(localized: "developer firmware install available")
         }
-        return "firmware is current"
+        return String(localized: "firmware is current")
     }
 
     private func isCurrentFirmware(_ manifest: FirmwareReleaseManifest, bleManager: BLEManager) -> Bool {
@@ -999,7 +992,7 @@ final class FirmwareUpdateManager: ObservableObject {
             try await Task.sleep(nanoseconds: 1_000_000_000)
         }
         updatePending(
-            status: "firmware update status unresolved",
+            status: String(localized: "firmware update status unresolved"),
             stage: .unresolved
         )
         throw FirmwareUpdateError.postRebootVerificationFailed
@@ -1010,13 +1003,13 @@ final class FirmwareUpdateManager: ObservableObject {
         if pending.isLocalPreparation {
             // No maintenance command was attempted at these durable stages.
             // Relaunch may discard the interrupted local download on any bike.
-            statusMessage = "firmware update cancelled"
+            statusMessage = String(localized: "firmware update cancelled")
             clearPendingUpdate()
             return
         }
         if let expectedDeviceID = pending.deviceID,
            bleManager.connectedDeviceID != expectedDeviceID {
-            statusMessage = "firmware update status unresolved"
+            statusMessage = String(localized: "firmware update status unresolved")
             updatePending(status: statusMessage, stage: .unresolved)
             return
         }
@@ -1024,18 +1017,18 @@ final class FirmwareUpdateManager: ObservableObject {
         if pending.requiresOperationReceipt == true {
             guard let result = bleManager.firmwareOperation,
                   result.matches(operationID: pending.operationID, image: pending.imageSHA256) else {
-                statusMessage = "firmware update status unresolved"
+                statusMessage = String(localized: "firmware update status unresolved")
                 updatePending(status: statusMessage, stage: .unresolved)
                 return
             }
             if result.result == "failed" {
-                statusMessage = "firmware update failed or rolled back"
+                statusMessage = String(localized: "firmware update failed or rolled back")
                 updatePending(status: statusMessage, stage: .failed)
                 retainResultForAcknowledgement()
                 return
             }
             guard result.result == "installed" else {
-                statusMessage = "firmware update awaiting completion"
+                statusMessage = String(localized: "firmware update awaiting completion")
                 return
             }
         }
@@ -1048,36 +1041,36 @@ final class FirmwareUpdateManager: ObservableObject {
             bleManager.firmwareBootNormalReady &&
             !bleManager.firmwareBootMaintenance {
             statusMessage = storageMigrationNotice == nil
-                ? "firmware update installed"
+                ? String(localized: "firmware update installed")
                 : FirmwareStorageMigrationNotice.statusMessage
             clearPendingUpdate()
         } else if let error = bleManager.firmwareUpdateLastError {
-            statusMessage = "firmware update failed: \(error)"
+            statusMessage = String(localized: "firmware update failed: \(error)")
             updatePending(status: statusMessage, stage: .failed)
         } else if bleManager.firmwareMaintenanceActive {
             if let correlation = pending.maintenanceCorrelation,
                correlation == bleManager.firmwareMaintenanceCorrelation {
-                statusMessage = "firmware update awaiting completion"
+                statusMessage = String(localized: "firmware update awaiting completion")
                 updatePending(
                     status: statusMessage,
                     stage: .maintenanceReady
                 )
             } else {
-                statusMessage = "firmware update status unresolved"
+                statusMessage = String(localized: "firmware update status unresolved")
                 updatePending(status: statusMessage, stage: .unresolved)
             }
         } else if bleManager.firmwareBootNormalReady,
                   pending.maintenanceCorrelation != nil {
             switch pending.transactionStage {
             case .finalizing, .rebooting, .unresolved:
-                statusMessage = "firmware update rolled back"
+                statusMessage = String(localized: "firmware update rolled back")
                 updatePending(status: statusMessage, stage: .rolledBack)
             default:
-                statusMessage = "firmware update cancelled"
+                statusMessage = String(localized: "firmware update cancelled")
                 updatePending(status: statusMessage, stage: .cancelled)
             }
         } else {
-            statusMessage = "firmware update status unresolved"
+            statusMessage = String(localized: "firmware update status unresolved")
             updatePending(status: statusMessage, stage: .unresolved)
         }
     }
@@ -1207,19 +1200,19 @@ final class FirmwareUpdateManager: ObservableObject {
             try await operation()
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            statusMessage = errorMessage ?? "firmware update failed"
+            statusMessage = errorMessage ?? String(localized: "firmware update failed")
             if let pending = loadPendingUpdate() {
                 if pending.isLocalPreparation {
                     clearPendingUpdate()
                     if error is CancellationError {
                         errorMessage = nil
-                        statusMessage = "firmware update cancelled"
+                        statusMessage = String(localized: "firmware update cancelled")
                     }
                 } else {
                     switch pending.transactionStage {
                     case .maintenanceRequested, .finalizing, .rebooting, .unresolved:
                         errorMessage = nil
-                        statusMessage = "firmware update status unresolved"
+                        statusMessage = String(localized: "firmware update status unresolved")
                         updatePending(
                             status: statusMessage,
                             stage: .unresolved
@@ -1227,7 +1220,7 @@ final class FirmwareUpdateManager: ObservableObject {
                     default:
                         if error is CancellationError {
                             errorMessage = nil
-                            statusMessage = "firmware update cancelled"
+                            statusMessage = String(localized: "firmware update cancelled")
                         }
                         updatePending(
                             status: statusMessage,
@@ -1251,7 +1244,7 @@ final class FirmwareUpdateManager: ObservableObject {
     private static func validateHTTP(_ response: URLResponse) throws {
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else {
-            throw FirmwareUpdateError.serverError("Firmware server request failed")
+            throw FirmwareUpdateError.serverError(String(localized: "Firmware server request failed"))
         }
     }
 
@@ -1355,13 +1348,13 @@ struct FirmwareUpdateDeviceClient {
         }
         let (data, response) = try await session.upload(for: request, from: body ?? Data())
         guard let http = response as? HTTPURLResponse else {
-            throw FirmwareUpdateError.serverError("Device did not return HTTP")
+            throw FirmwareUpdateError.serverError(String(localized: "Device did not return HTTP"))
         }
         guard (200..<300).contains(http.statusCode) else {
             if let message = Self.errorMessage(from: data) {
                 throw FirmwareUpdateError.serverError(message)
             }
-            throw FirmwareUpdateError.serverError("Device firmware request failed")
+            throw FirmwareUpdateError.serverError(String(localized: "Device firmware request failed"))
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

@@ -9,11 +9,11 @@ enum OnlinePOICategory: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .shops: return "Shops"
-        case .food: return "Restaurants & Cafés"
-        case .toilets: return "Public Toilets"
-        case .fuel: return "Gas Stations"
-        case .bicycles: return "Bicycle Shops & Repair"
+        case .shops: return String(localized: "Shops")
+        case .food: return String(localized: "Restaurants & Cafés")
+        case .toilets: return String(localized: "Public Toilets")
+        case .fuel: return String(localized: "Gas Stations")
+        case .bicycles: return String(localized: "Bicycle Shops & Repair")
         }
     }
 
@@ -201,11 +201,11 @@ final class OnlinePOISearchSession: ObservableObject {
         usedCategoryTextFallback = false
         guard isActive else { state = .idle; return }
         guard let region, CLLocationCoordinate2DIsValid(region.center) else {
-            state = .failed("Move the map to the area you want to search.")
+            state = .failed(String(localized: "Move the map to the area you want to search."))
             return
         }
         if let retryAfter, retryAfter > Date() {
-            state = .failed("Search is temporarily busy. Try again shortly.")
+            state = .failed(String(localized: "Search is temporarily busy. Try again shortly."))
             return
         }
         let requestGeneration = generation
@@ -235,9 +235,9 @@ final class OnlinePOISearchSession: ObservableObject {
                 if (error as NSError).domain == MKErrorDomain,
                    (error as NSError).code == MKError.Code.loadingThrottled.rawValue {
                     retryAfter = Date().addingTimeInterval(5)
-                    state = .failed("Search is temporarily busy. Try again shortly.")
+                    state = .failed(String(localized: "Search is temporarily busy. Try again shortly."))
                 } else {
-                    state = .failed("Nearby search is unavailable. Check your internet connection and try again.")
+                    state = .failed(String(localized: "Nearby search is unavailable. Check your internet connection and try again."))
                 }
             }
         }

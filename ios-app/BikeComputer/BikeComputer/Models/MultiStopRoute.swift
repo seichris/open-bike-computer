@@ -18,9 +18,9 @@ struct MultiStopRoutePlace: Equatable {
     }
 
     static let maximumLabelBytes = 256
-    static let currentLocationLabel = "Current Location"
+    static let currentLocationLabel = String(localized: "Current Location")
     /// A dropped pin's name until reverse geocoding answers.
-    static let droppedPinLabel = "Dropped Pin"
+    static let droppedPinLabel = String(localized: "Dropped Pin")
 
     let label: String
     let subtitle: String?
@@ -132,18 +132,18 @@ enum MultiStopRouteStopRole: Equatable {
 
     var title: String {
         switch self {
-        case .start: "Start"
-        case .stop(let number): "Stop \(number)"
-        case .destination: "Destination"
+        case .start: String(localized: "Start")
+        case .stop(let number): String(localized: "Stop \(number)")
+        case .destination: String(localized: "Destination")
         }
     }
 
     /// The role inside a sentence: "the start", "Stop 2", "the destination".
     var phrase: String {
         switch self {
-        case .start: "the start"
-        case .stop(let number): "Stop \(number)"
-        case .destination: "the destination"
+        case .start: String(localized: "the start")
+        case .stop(let number): String(localized: "Stop \(number)")
+        case .destination: String(localized: "the destination")
         }
     }
 }
@@ -295,12 +295,23 @@ struct MultiStopRouteDraft: Equatable {
         switch issue {
         case .missingPlace(let index):
             switch role(at: index) {
-            case .start: "Choose where the route starts."
-            case .destination: "Choose a destination to preview the route."
-            case .stop(let number): "Choose a place for Stop \(number), or remove it."
+            case .start: String(localized: "Choose where the route starts.")
+            case .destination: String(localized: "Choose a destination to preview the route.")
+            case .stop(let number): String(localized: "Choose a place for Stop \(number), or remove it.")
             }
         case .repeatedPlace(let index):
-            "\(role(at: index).title) is the same place as \(role(at: index - 1).phrase). Choose a different place or remove one of them."
+            switch (role(at: index), role(at: index - 1)) {
+            case (.stop(let number), .start):
+                String(localized: "Stop \(number) is the same place as the start. Choose a different place or remove one of them.")
+            case (.stop(let number), .stop(let previous)):
+                String(localized: "Stop \(number) is the same place as Stop \(previous). Choose a different place or remove one of them.")
+            case (.destination, .start):
+                String(localized: "Destination is the same place as the start. Choose a different place or remove one of them.")
+            case (.destination, .stop(let previous)):
+                String(localized: "Destination is the same place as Stop \(previous). Choose a different place or remove one of them.")
+            default:
+                String(localized: "\(role(at: index).title) is the same place as \(role(at: index - 1).phrase). Choose a different place or remove one of them.")
+            }
         }
     }
 
@@ -386,7 +397,7 @@ enum MultiStopRouteNaming {
     static func defaultName(stopLabels: [String]) -> String {
         let labels = stopLabels.map { shortened($0) }
         guard let first = labels.first, let last = labels.last, labels.count >= 2 else {
-            return "Route"
+            return String(localized: "Route")
         }
         let intermediate = labels.dropFirst().dropLast()
         var name = "\(first) → \(last)"
@@ -394,9 +405,10 @@ enum MultiStopRouteNaming {
         case 0:
             break
         case 1, 2:
-            name += " via " + intermediate.joined(separator: ", ")
+            let via = intermediate.joined(separator: ", ")
+            name = String(localized: "\(first) → \(last) via \(via)")
         default:
-            name += " via \(intermediate.count) stops"
+            name = String(localized: "\(first) → \(last) via \(intermediate.count) stops")
         }
         return clamped(name, maximumUTF8Bytes: maximumNameBytes)
     }
@@ -429,11 +441,11 @@ enum MultiStopRouteStitchError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidLegs:
-            "The calculated legs could not be combined into one route."
+            String(localized: "The calculated legs could not be combined into one route.")
         case .disconnected(let stopLabel):
-            "The route could not be joined at \(stopLabel). Move that stop closer to a road or path."
+            String(localized: "The route could not be joined at \(stopLabel). Move that stop closer to a road or path.")
         case .tooLong:
-            "This route is too long to save. Remove a stop or choose closer places."
+            String(localized: "This route is too long to save. Remove a stop or choose closer places.")
         }
     }
 }
@@ -451,8 +463,16 @@ enum MultiStopRouteStitcher {
     /// Connector vertices stay far inside the device's 16-bit delta window.
     private static let maximumConnectorStepDegrees = 0.02
 
+    /// Route instructions stay English (see `RouteInstructionLanguage`): the
+    /// app's own placeholder stop names are written in English here, while a
+    /// place's real name is kept as it is.
     static func arrivalInstruction(stopLabel: String) -> String {
-        "Arrive at \(stopLabel)"
+        let label = switch stopLabel {
+        case MultiStopRoutePlace.currentLocationLabel: "Current Location"
+        case MultiStopRoutePlace.droppedPinLabel: "Dropped Pin"
+        default: stopLabel
+        }
+        return "Arrive at \(label)"
     }
 
     static func stitch(

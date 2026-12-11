@@ -151,7 +151,7 @@ struct ConfigurableDeviceScreensSettingsSection: View {
                 .foregroundStyle(instance.enabled ? .primary : .secondary)
             VStack(alignment: .leading) {
                 Text(instance.name)
-                Text(instance.type.title)
+                Text(instance.type.displayTitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -317,7 +317,7 @@ struct AddDeviceScreenSheet: View {
                         .accessibilityIdentifier("device-screen-add-terrain-3d-navigation")
                 }
                 ForEach(supportedScreenTypes) { type in
-                    Button(type.title) {
+                    Button(type.displayTitle) {
                         do {
                             try controller.add(
                                 type: type,
@@ -530,20 +530,20 @@ private struct DeviceScreenMapProfileEditor: View {
     let poisAvailable: Bool
 
     private let poiOptions: [(String, UInt32)] = [
-        ("Shops", 1 << 18),
-        ("Restaurants & Cafes", 1 << 19),
-        ("Public Toilets", 1 << 20),
-        ("Gas Stations", 1 << 21),
-        ("Bicycle Shops & Repair", 1 << 22),
+        (String(localized: "Shops"), 1 << 18),
+        (String(localized: "Restaurants & Cafes"), 1 << 19),
+        (String(localized: "Public Toilets"), 1 << 20),
+        (String(localized: "Gas Stations"), 1 << 21),
+        (String(localized: "Bicycle Shops & Repair"), 1 << 22),
     ]
 
     private let visibilityOptions: [(String, UInt32)] = [
-        ("Buildings", 1 << 0), ("Green Space", 1 << 1),
-        ("Paths", 1 << 2), ("Major Roads", 1 << 3),
-        ("Local Streets", 1 << 4), ("Water", 1 << 5),
-        ("Railways", 1 << 6), ("Other Areas", 1 << 7),
-        ("Route Line", 1 << 8), ("Current Position", 1 << 9),
-        ("Service Roads", 1 << 10), ("Tracks", 1 << 11),
+        (String(localized: "Buildings"), 1 << 0), (String(localized: "Green Space"), 1 << 1),
+        (String(localized: "Paths"), 1 << 2), (String(localized: "Major Roads"), 1 << 3),
+        (String(localized: "Local Streets"), 1 << 4), (String(localized: "Water"), 1 << 5),
+        (String(localized: "Railways"), 1 << 6), (String(localized: "Other Areas"), 1 << 7),
+        (String(localized: "Route Line"), 1 << 8), (String(localized: "Current Position"), 1 << 9),
+        (String(localized: "Service Roads"), 1 << 10), (String(localized: "Tracks"), 1 << 11),
     ]
 
     var body: some View {

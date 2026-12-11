@@ -87,7 +87,7 @@ struct WorkoutSummaryView: View {
         }
     }
 
-    private func summaryRow(_ label: String, _ value: String) -> some View {
+    private func summaryRow(_ label: LocalizedStringResource, _ value: String) -> some View {
         HStack {
             Text(label)
                 .foregroundStyle(.secondary)
@@ -100,9 +100,9 @@ struct WorkoutSummaryView: View {
 
     private var routeStatusLabel: String {
         switch summary.routeStatus {
-        case .present: "Saved"
-        case .unavailable: "Unavailable"
-        case .unknown: "Not Verified"
+        case .present: String(localized: "Saved")
+        case .unavailable: String(localized: "Unavailable")
+        case .unknown: String(localized: "Not Verified")
         }
     }
 }

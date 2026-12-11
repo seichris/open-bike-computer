@@ -87,7 +87,7 @@ struct SocialPrivacySettingsSections: View {
                 guard store.session.generation == generation else { throw SocialFailure.accountChanged }
                 try await operation(generation)
             }
-            catch { self.error = "Couldn’t save this change. \(error.localizedDescription)" }
+            catch { self.error = String(localized: "Couldn’t save this change. \(error.localizedDescription)") }
         }
     }
 }

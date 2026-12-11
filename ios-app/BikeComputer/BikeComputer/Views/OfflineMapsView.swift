@@ -14,7 +14,7 @@ struct OfflineMapsView: View {
     var body: some View {
         Form {
             Section(header: Text("Map Server")) {
-                OfflineMapValueRow(title: "Service", value: manager.serverURLString)
+                OfflineMapValueRow(title: String(localized: "Service"), value: manager.serverURLString)
                 Button {
                     manager.serverURLString =
                         OfflineMapServiceConfig.productionServerURLString
@@ -42,7 +42,7 @@ struct OfflineMapsView: View {
 
                 if let bounds = manager.selectedMapBounds {
                     OfflineMapValueRow(
-                        title: "Selected Bounds",
+                        title: String(localized: "Selected Bounds"),
                         value: String(
                             format: "%.4f, %.4f - %.4f, %.4f",
                             bounds.minLat,
@@ -84,16 +84,16 @@ struct OfflineMapsView: View {
 
             if let job = manager.currentJob {
                 Section(header: Text("Current Job")) {
-                    OfflineMapValueRow(title: "Status", value: job.status)
-                    OfflineMapValueRow(title: "Job ID", value: job.jobId)
+                    OfflineMapValueRow(title: String(localized: "Status"), value: job.status)
+                    OfflineMapValueRow(title: String(localized: "Job ID"), value: job.jobId)
                     if let mapId = job.mapId {
-                        OfflineMapValueRow(title: "Map ID", value: mapId)
+                        OfflineMapValueRow(title: String(localized: "Map ID"), value: mapId)
                     }
                     if let region = job.sourceRegion {
-                        OfflineMapValueRow(title: "Source", value: region.name)
+                        OfflineMapValueRow(title: String(localized: "Source"), value: region.name)
                     }
                     if let area = job.geometry?.areaKm2 {
-                        OfflineMapValueRow(title: "Area", value: "\(Int(area.rounded())) km²")
+                        OfflineMapValueRow(title: String(localized: "Area"), value: String(localized: "\(Int(area.rounded())) km²"))
                     }
                     if let error = job.error {
                         Text(error)
@@ -119,11 +119,11 @@ struct OfflineMapsView: View {
                         .textSelection(.enabled)
 
                     ProgressView(value: manager.downloadProgress)
-                    OfflineMapValueRow(title: "Progress", value: "\(Int((manager.downloadProgress * 100).rounded()))%")
+                    OfflineMapValueRow(title: String(localized: "Progress"), value: "\(Int((manager.downloadProgress * 100).rounded()))%")
                     if let byteProgress = manager.downloadByteProgress {
                         OfflineMapValueRow(
-                            title: "Downloaded",
-                            value: "\(Self.byteText(byteProgress.completedBytes)) of \(Self.byteText(byteProgress.totalBytes))"
+                            title: String(localized: "Downloaded"),
+                            value: String(localized: "\(Self.byteText(byteProgress.completedBytes)) of \(Self.byteText(byteProgress.totalBytes))")
                         )
                     }
 
@@ -141,14 +141,14 @@ struct OfflineMapsView: View {
             Section(header: Text("Device Transfer")) {
                 OfflineMapValueRow(
                     title: "BLE",
-                    value: bleManager.isNavigationReady ? "Ready" : "Not Ready"
+                    value: bleManager.isNavigationReady ? String(localized: "Ready") : String(localized: "Not Ready")
                 )
                 OfflineMapValueRow(
-                    title: "Transfer",
+                    title: String(localized: "Transfer"),
                     value: bleManager.mapTransferStatusDescription
                 )
                 if let localURL = manager.downloadedPackURL {
-                    OfflineMapValueRow(title: "Pack", value: localURL.lastPathComponent)
+                    OfflineMapValueRow(title: String(localized: "Pack"), value: localURL.lastPathComponent)
                 }
 
                 Button(action: { bleManager.requestMapTransferMode(enabled: true) }) {

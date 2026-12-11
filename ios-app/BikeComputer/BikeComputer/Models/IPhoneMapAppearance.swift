@@ -11,11 +11,11 @@ enum IPhoneMapBaseStyle: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .standard:
-            return "Standard"
+            return String(localized: "Standard")
         case .satellite:
-            return "Satellite"
+            return String(localized: "Satellite")
         case .hybrid:
-            return "Hybrid"
+            return String(localized: "Hybrid")
         }
     }
 

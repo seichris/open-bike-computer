@@ -194,7 +194,7 @@ enum BLEDiscoverySignalPolicy {
     }
 
     static func description(for rssi: Int) -> String {
-        rssi == 127 ? "Unavailable" : "\(rssi) dBm"
+        rssi == 127 ? String(localized: "Unavailable") : String(localized: "\(rssi) dBm")
     }
 }
 
@@ -497,11 +497,11 @@ enum BikeComputersMenuPolicy {
     static func title(knownDeviceCount: Int) -> String {
         switch knownDeviceCount {
         case 0:
-            return "Connect your Bicino"
+            return String(localized: "Connect your Bicino")
         case 1:
-            return "Bicino & Bike Sensors"
+            return String(localized: "Bicino & Bike Sensors")
         default:
-            return "Bicino & Bike Sensors"
+            return String(localized: "Bicino & Bike Sensors")
         }
     }
 
@@ -588,9 +588,9 @@ enum BikeComputerSettingsDiscoveryLifecyclePolicy {
 enum BikeComputerSettingsPresentationPolicy {
     static func settingsLinkTitle(knownDeviceCount: Int) -> String {
         if knownDeviceCount == 0 {
-            return "Connect your Bicino!"
+            return String(localized: "Connect your Bicino!")
         }
-        return "Bicino & Bike Sensors"
+        return String(localized: "Bicino & Bike Sensors")
     }
 
     static func shouldPromoteSettingsLink(knownDeviceCount: Int) -> Bool {
@@ -627,9 +627,9 @@ enum BikeComputerSettingsPresentationPolicy {
             )
         }
         if knownDeviceCount == 0 {
-            return "Connect your Bicino"
+            return String(localized: "Connect your Bicino")
         }
-        return "Bicino & Bike Sensors"
+        return String(localized: "Bicino & Bike Sensors")
     }
 
     static func shouldStartDiscovery(
@@ -872,11 +872,11 @@ enum BLEDeregistrationConfirmationPolicy {
     /// Covers the restart that follows a deregistration, the reconnect and
     /// the identity exchange, with room for one failed attempt in between.
     static let timeout: TimeInterval = 30
-    static let statusMessage = "Reconnecting to confirm the deregistration…"
+    static let statusMessage = String(localized: "Reconnecting to confirm the deregistration…")
     static let unconfirmedMessage =
-        "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed."
+        String(localized: "Your Bicino disconnected before confirming the change. Reconnect to verify and try again if needed.")
     static let stillRegisteredMessage =
-        "Your Bicino is still registered to this iPhone. Deregister it again."
+        String(localized: "Your Bicino is still registered to this iPhone. Deregister it again.")
 
     static func resolution(completedPairing: Bool) -> Resolution {
         completedPairing ? .deregistered : .stillRegistered

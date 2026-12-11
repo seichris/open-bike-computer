@@ -17,8 +17,8 @@ struct WatchSettingsView: View {
                     LabeledContent(
                         "Auto-Pause",
                         value: manager.rideDetectionSettings.autoPauseEnabled
-                            ? "On"
-                            : "Off"
+                            ? String(localized: "On")
+                            : String(localized: "Off")
                     )
                     LabeledContent(
                         "Start Alerts",
@@ -85,9 +85,9 @@ struct WatchSettingsView: View {
 
     private var startModeLabel: String {
         switch manager.rideDetectionSettings.startMode {
-        case .off: "Off"
-        case .ask: "Ask"
-        case .automatic: "Automatic"
+        case .off: String(localized: "Off")
+        case .ask: String(localized: "Ask")
+        case .automatic: String(localized: "Automatic")
         }
     }
 
@@ -107,15 +107,15 @@ struct WatchSettingsView: View {
         case let (.none, .some(build)):
             build
         case (.none, .none):
-            "Unknown"
+            String(localized: "Unknown")
         }
     }
 
     private var alertModeLabel: String {
         switch manager.rideDetectionSettings.alertMode {
-        case 0: "Sound + Haptic"
-        case 1: "Haptic Only"
-        default: "Visual Only"
+        case 0: String(localized: "Sound + Haptic")
+        case 1: String(localized: "Haptic Only")
+        default: String(localized: "Visual Only")
         }
     }
 }

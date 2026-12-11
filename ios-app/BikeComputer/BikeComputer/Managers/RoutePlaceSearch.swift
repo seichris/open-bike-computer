@@ -9,16 +9,16 @@ nonisolated enum RoutePlaceKind: String, CaseIterable, Sendable {
 
     var spokenName: String {
         switch self {
-        case .coffeeShop: return "coffee shop"
-        case .restaurant: return "restaurant"
-        case .bakery: return "bakery"
-        case .supermarket: return "supermarket"
-        case .convenienceStore: return "convenience store"
-        case .bikeShop: return "bike shop"
-        case .toilet: return "toilet"
-        case .pharmacy: return "pharmacy"
-        case .gasStation: return "gas station"
-        case .hospital: return "hospital"
+        case .coffeeShop: return String(localized: "coffee shop")
+        case .restaurant: return String(localized: "restaurant")
+        case .bakery: return String(localized: "bakery")
+        case .supermarket: return String(localized: "supermarket")
+        case .convenienceStore: return String(localized: "convenience store")
+        case .bikeShop: return String(localized: "bike shop")
+        case .toilet: return String(localized: "toilet")
+        case .pharmacy: return String(localized: "pharmacy")
+        case .gasStation: return String(localized: "gas station")
+        case .hospital: return String(localized: "hospital")
         }
     }
 
@@ -385,40 +385,61 @@ nonisolated enum RoutePlaceSearchReply {
     ) -> String {
         switch outcome {
         case .onRoute(let places, let searchedMeters):
+            let spokenName = kind.spokenName
             guard let first = places.first else {
-                return "I couldn't find a \(kind.spokenName) in the next \(distance(searchedMeters, locale)) of your route."
+                let searched = distance(searchedMeters, locale)
+                return String(localized: "I couldn't find a \(spokenName) in the next \(searched) of your route.")
             }
-            var text = "The nearest \(kind.spokenName) on your route is \(first.name), " +
-                "\(distance(first.distanceMeters, locale)) ahead"
+            let ahead = distance(first.distanceMeters, locale)
+            var text: String
             if first.offRouteMeters >= 50 {
-                text += " and \(distance(first.offRouteMeters, locale)) off the route"
+                let offRoute = distance(first.offRouteMeters, locale)
+                text = String(localized: "The nearest \(spokenName) on your route is \(first.name), \(ahead) ahead and \(offRoute) off the route.")
+            } else {
+                text = String(localized: "The nearest \(spokenName) on your route is \(first.name), \(ahead) ahead.")
             }
-            text += "."
-            let others = places.dropFirst().map { "\($0.name) in \(distance($0.distanceMeters, locale))" }
-            if !others.isEmpty {
-                text += " Also on your route: \(others.joined(separator: " and "))."
+            let others = places.dropFirst().map {
+                let away = distance($0.distanceMeters, locale)
+                return String(localized: "\($0.name) in \(away)")
+            }
+            if let list = joinedWithAnd(others) {
+                text += " " + String(localized: "Also on your route: \(list).")
             }
             return text
         // Also the answer for a navigating rider who is off the route, so it
         // never claims the rider isn't navigating.
         case .nearby(let places, let radiusMeters):
+            let spokenName = kind.spokenName
             guard let first = places.first else {
-                return "I couldn't find a \(kind.spokenName) within \(distance(radiusMeters, locale)) of you."
+                let radius = distance(radiusMeters, locale)
+                return String(localized: "I couldn't find a \(spokenName) within \(radius) of you.")
             }
-            var text = "The nearest \(kind.spokenName) is \(first.name), " +
-                "\(distance(first.distanceMeters, locale)) away."
-            let others = places.dropFirst().map { "\($0.name), \(distance($0.distanceMeters, locale)) away" }
-            if !others.isEmpty {
-                text += " Also nearby: \(others.joined(separator: " and "))."
+            let firstAway = distance(first.distanceMeters, locale)
+            var text = String(localized: "The nearest \(spokenName) is \(first.name), \(firstAway) away.")
+            let others = places.dropFirst().map {
+                let away = distance($0.distanceMeters, locale)
+                return String(localized: "\($0.name), \(away) away")
+            }
+            if let list = joinedWithAnd(others) {
+                text += " " + String(localized: "Also nearby: \(list).")
             }
             return text
         case .noLocation:
-            return "Bicino doesn't know where you are yet. Try again in a moment."
+            return String(localized: "Bicino doesn't know where you are yet. Try again in a moment.")
         case .busy:
-            return "Place search is busy. Try again in a moment."
+            return String(localized: "Place search is busy. Try again in a moment.")
         case .unavailable:
-            return "Place search is unavailable. Check your internet connection and try again."
+            return String(localized: "Place search is unavailable. Check your internet connection and try again.")
         }
+    }
+
+    /// "A", "A and B", "A and B and C"; nil for none.
+    private static func joinedWithAnd(_ items: [String]) -> String? {
+        guard var list = items.first else { return nil }
+        for item in items.dropFirst() {
+            list = String(localized: "\(list) and \(item)")
+        }
+        return list
     }
 
     /// Whole 50 m steps below a kilometre, then kilometres to one decimal.

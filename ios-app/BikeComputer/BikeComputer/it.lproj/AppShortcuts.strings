@@ -1,0 +1,37 @@
+/* Siri phrases for App Shortcuts. Every phrase names ${applicationName}. */
+
+"${applicationName} ${screen} screen" = "${applicationName} schermata ${screen}";
+"${applicationName} end ride" = "${applicationName} termina uscita";
+"${applicationName} end workout" = "${applicationName} termina allenamento";
+"${applicationName} find a ${place}" = "${applicationName} trova ${place}";
+"${applicationName} finish ride" = "${applicationName} concludi uscita";
+"${applicationName} finish workout" = "${applicationName} concludi allenamento";
+"${applicationName} lap" = "${applicationName} giro";
+"${applicationName} mark segment" = "${applicationName} segna segmento";
+"${applicationName} new segment" = "${applicationName} nuovo segmento";
+"${applicationName} next screen" = "${applicationName} schermata successiva";
+"${applicationName} pause ride" = "${applicationName} metti in pausa uscita";
+"${applicationName} pause workout" = "${applicationName} metti in pausa allenamento";
+"${applicationName} previous screen" = "${applicationName} schermata precedente";
+"${applicationName} resume ride" = "${applicationName} riprendi uscita";
+"${applicationName} resume workout" = "${applicationName} riprendi allenamento";
+"${applicationName} segment" = "${applicationName} segmento";
+"${applicationName} start ride" = "${applicationName} inizia uscita";
+"${applicationName} start workout" = "${applicationName} inizia allenamento";
+"${applicationName} stop ride" = "${applicationName} ferma uscita";
+"${applicationName} stop workout" = "${applicationName} ferma allenamento";
+"Find a ${place} on my route in ${applicationName}" = "Cerca ${place} sul mio percorso in ${applicationName}";
+"Find a ${place} on my route with ${applicationName}" = "Trova ${place} sul mio percorso con ${applicationName}";
+"Mark a segment with ${applicationName}" = "Segna un segmento con ${applicationName}";
+"Next screen on ${applicationName}" = "Schermata successiva su ${applicationName}";
+"Open ${screen} screen on ${applicationName}" = "Apri la schermata ${screen} su ${applicationName}";
+"Open the ${screen} screen in ${applicationName}" = "Apri la schermata di ${screen} in ${applicationName}";
+"Pause my ride on ${applicationName}" = "Metti in pausa la mia uscita su ${applicationName}";
+"Previous screen on ${applicationName}" = "Schermata precedente su ${applicationName}";
+"Resume my ride on ${applicationName}" = "Riprendi la mia uscita su ${applicationName}";
+"Show ${screen} on ${applicationName}" = "Mostra ${screen} su ${applicationName}";
+"Show the next ${applicationName} screen" = "Mostra la schermata successiva di ${applicationName}";
+"Start a ride with ${applicationName}" = "Inizia un’uscita con ${applicationName}";
+"Start a workout with ${applicationName}" = "Inizia un allenamento con ${applicationName}";
+"Switch ${applicationName} to ${screen}" = "Passa ${applicationName} a ${screen}";
+"Where's the nearest ${place} on ${applicationName}" = "Dove trovo ${place} su ${applicationName}";

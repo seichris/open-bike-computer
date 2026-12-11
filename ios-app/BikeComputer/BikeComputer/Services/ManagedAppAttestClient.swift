@@ -19,19 +19,19 @@ nonisolated enum ManagedAppAttestError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unsupported:
-            return "This device cannot prove app integrity for managed map creation."
+            return String(localized: "This device cannot prove app integrity for managed map creation.")
         case .invalidConfiguration:
-            return "App integrity verification is not configured for this build."
+            return String(localized: "App integrity verification is not configured for this build.")
         case .invalidChallenge:
-            return "The map service returned an invalid app-integrity challenge."
+            return String(localized: "The map service returned an invalid app-integrity challenge.")
         case .invalidCredential:
-            return "The map service returned an invalid app-integrity credential."
+            return String(localized: "The map service returned an invalid app-integrity credential.")
         case .keyUnavailable:
-            return "This app installation's map-security key is no longer available."
+            return String(localized: "This app installation's map-security key is no longer available.")
         case .keyMismatch:
-            return "The saved map-service identity no longer matches this app installation. Try again to create a new identity."
+            return String(localized: "The saved map-service identity no longer matches this app installation. Try again to create a new identity.")
         case .persistenceFailure(let status):
-            return "Could not securely save the app-integrity key identifier (\(status))."
+            return String(localized: "Could not securely save the app-integrity key identifier (\(Int(status))).")
         }
     }
 }

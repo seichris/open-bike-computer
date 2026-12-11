@@ -130,17 +130,17 @@ nonisolated enum OfflineMapCatalogError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidConfiguration:
-            return "The shared map library configuration is invalid."
+            return String(localized: "The shared map library configuration is invalid.")
         case .invalidResponse:
-            return "The shared map library returned an invalid response."
+            return String(localized: "The shared map library returned an invalid response.")
         case .serverStatus(let status, _):
-            return "The shared map library returned HTTP \(status)."
+            return String(localized: "The shared map library returned HTTP \(status).")
         case .missingBuildIdentity:
-            return "This app build cannot verify shared map artifacts."
+            return String(localized: "This app build cannot verify shared map artifacts.")
         case .missingCompatibleArtifact:
-            return "No compatible shared map artifact is available for this app."
+            return String(localized: "No compatible shared map artifact is available for this app.")
         case .keychain(let status):
-            return "The shared map library credential could not be saved (\(status))."
+            return String(localized: "The shared map library credential could not be saved (\(status)).")
         }
     }
 }
@@ -180,28 +180,28 @@ nonisolated enum OfflineMapCatalogAvailability: Equatable, Sendable {
         case .available:
             return nil
         case .awaitingProductionPromotion:
-            return "Development map — not published for production"
+            return String(localized: "Development map — not published for production")
         case .incompatible:
-            return "Not compatible with this app build"
+            return String(localized: "Not compatible with this app build")
         case .unavailable:
-            return "Map is unavailable"
+            return String(localized: "Map is unavailable")
         }
     }
 
     var claimActionTitle: String {
-        canDownload ? "Add and Download" : "Add to Library"
+        canDownload ? String(localized: "Add and Download") : String(localized: "Add to Library")
     }
 
     var postClaimStatusMessage: String {
         switch self {
         case .available:
-            return "shared map added"
+            return String(localized: "shared map added")
         case .awaitingProductionPromotion:
-            return "shared map added; awaiting production promotion"
+            return String(localized: "shared map added; awaiting production promotion")
         case .incompatible:
-            return "shared map added; no compatible download is available"
+            return String(localized: "shared map added; no compatible download is available")
         case .unavailable:
-            return "shared map added; map is unavailable"
+            return String(localized: "shared map added; map is unavailable")
         }
     }
 }
@@ -648,17 +648,17 @@ nonisolated enum OfflineMapTopographyCompanionError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .missing:
-            return "This map includes contours, but its iPhone contour file is missing. Download the map again."
+            return String(localized: "This map includes contours, but its iPhone contour file is missing. Download the map again.")
         case .ambiguous:
-            return "This map arrived with more than one iPhone contour file. Download the map again."
+            return String(localized: "This map arrived with more than one iPhone contour file. Download the map again.")
         case .undeclared:
-            return "This map has no contour layer but arrived with a contour file. Download the map again."
+            return String(localized: "This map has no contour layer but arrived with a contour file. Download the map again.")
         case .mismatched:
-            return "The iPhone contour file does not belong to this map. Download the map again."
+            return String(localized: "The iPhone contour file does not belong to this map. Download the map again.")
         case .unverified:
-            return "The iPhone contour file failed verification. Download the map again."
+            return String(localized: "The iPhone contour file failed verification. Download the map again.")
         case .requiresSignedStream:
-            return "Contour maps require a signed map stream. Download the map again with the current app."
+            return String(localized: "Contour maps require a signed map stream. Download the map again with the current app.")
         }
     }
 }

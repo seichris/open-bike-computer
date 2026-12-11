@@ -15,9 +15,9 @@ final class DeviceOperationCoordinator {
         case busy, cleanupUnresolved, staleOwner
         var errorDescription: String? {
             switch self {
-            case .busy: return "Another device operation still owns the transfer session."
-            case .cleanupUnresolved: return "Reconnect to the previous device and confirm its transfer mode has ended before starting another operation."
-            case .staleOwner: return "The transfer device or connection changed. Reconnect before retrying."
+            case .busy: return String(localized: "Another device operation still owns the transfer session.")
+            case .cleanupUnresolved: return String(localized: "Reconnect to the previous device and confirm its transfer mode has ended before starting another operation.")
+            case .staleOwner: return String(localized: "The transfer device or connection changed. Reconnect before retrying.")
             }
         }
     }

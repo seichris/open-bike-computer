@@ -1318,7 +1318,7 @@ struct DevicePositionSourceMetadata: Equatable {
     }
     /// Copy for the device details: the phone alone, or the receiver first.
     var label: String {
-        if let receiverName { return "Device GNSS (\(receiverName)), iPhone when no fix" }
+        if let receiverName { return String(localized: "Device GNSS (\(receiverName)), iPhone when no fix") }
         return "iPhone"
     }
 }
@@ -1364,47 +1364,48 @@ struct DevicePositionSourceStatus: Equatable {
 
     var activeLabel: String {
         switch active {
-        case "gnss": return "Device GNSS"
+        case "gnss": return String(localized: "Device GNSS")
         case "phone": return "iPhone"
-        default: return "none yet"
+        default: return String(localized: "none yet")
         }
     }
 
     var receiverLabel: String {
-        guard gnssFitted else { return "not fitted" }
+        guard gnssFitted else { return String(localized: "not fitted") }
         switch module {
         case "lc76g": return "Quectel LC76G"
         case let name?: return name
-        default: return "fitted"
+        default: return String(localized: "fitted")
         }
     }
 
     var fixLabel: String {
-        guard gnssFitted else { return "n/a" }
+        guard gnssFitted else { return String(localized: "n/a") }
         if fixValid == true {
             // The device holds the last interval's state; a fix older than
             // the arbiter's three-second hold no longer feeds the record.
             if let lastFixAgeMs, lastFixAgeMs > 3000 {
-                return "stale, last fix \(lastFixAgeMs / 1000) s ago"
+                return String(localized: "stale, last fix \(lastFixAgeMs / 1000) s ago")
             }
-            return "valid"
+            return String(localized: "valid")
         }
-        if locked == true { return "no fix yet" }
-        return present == true ? "waiting for sentences" : "receiver not answering"
+        if locked == true { return String(localized: "no fix yet") }
+        return present == true ? String(localized: "waiting for sentences") : String(localized: "receiver not answering")
     }
 
     var sentencesLabel: String {
-        guard let sentences else { return "unknown" }
-        return "\(sentences) valid, \(invalid ?? 0) invalid"
+        guard let sentences else { return String(localized: "unknown") }
+        let invalidCount = invalid ?? 0
+        return String(localized: "\(sentences) valid, \(invalidCount) invalid")
     }
 
     var lastFixLabel: String {
-        guard let lastFixAgeMs else { return "never" }
-        return lastFixAgeMs < 1000 ? "now" : "\(lastFixAgeMs / 1000) s ago"
+        guard let lastFixAgeMs else { return String(localized: "never") }
+        return lastFixAgeMs < 1000 ? String(localized: "now") : String(localized: "\(lastFixAgeMs / 1000) s ago")
     }
 
     var uptimeLabel: String {
-        guard let uptimeMs else { return "unknown" }
+        guard let uptimeMs else { return String(localized: "unknown") }
         let seconds = uptimeMs / 1000
         return String(format: "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
     }

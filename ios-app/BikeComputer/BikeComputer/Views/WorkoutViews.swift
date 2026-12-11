@@ -14,32 +14,32 @@ private enum WorkoutStartAvailabilityAlert: String, Identifiable {
     var title: String {
         switch self {
         case .unsupported, .noPairedWatch:
-            return "Apple Watch Required"
+            return String(localized: "Apple Watch Required")
         case .activationFailed:
-            return "Unable to Check Apple Watch"
+            return String(localized: "Unable to Check Apple Watch")
         case .continueOnWatch:
-            return "Continue on Apple Watch"
+            return String(localized: "Continue on Apple Watch")
         case .healthAccessDenied:
-            return "Health Access Needed"
+            return String(localized: "Health Access Needed")
         case .healthUnavailable:
-            return "Health Unavailable"
+            return String(localized: "Health Unavailable")
         }
     }
 
     var message: String {
         switch self {
         case .unsupported:
-            return "Starting a workout from iPhone requires iOS 17 or later and the Bicino app on Apple Watch."
+            return String(localized: "Starting a workout from iPhone requires iOS 17 or later and the Bicino app on Apple Watch.")
         case .activationFailed:
-            return "Bicino couldn’t check your Apple Watch. Make sure Bluetooth and Wi-Fi are on, then try again."
+            return String(localized: "Bicino couldn’t check your Apple Watch. Make sure Bluetooth and Wi-Fi are on, then try again.")
         case .noPairedWatch:
-            return "You need the Bicino app on an Apple Watch to start tracking your workout. Pair an Apple Watch with this iPhone first."
+            return String(localized: "You need the Bicino app on an Apple Watch to start tracking your workout. Pair an Apple Watch with this iPhone first.")
         case .continueOnWatch:
-            return "Finish Health setup in Bicino on your Watch."
+            return String(localized: "Finish Health setup in Bicino on your Watch.")
         case .healthAccessDenied:
-            return "On Apple Watch, open Settings › Health › Apps › Bicino and allow Workouts."
+            return String(localized: "On Apple Watch, open Settings › Health › Apps › Bicino and allow Workouts.")
         case .healthUnavailable:
-            return "Health isn’t available on this Apple Watch."
+            return String(localized: "Health isn’t available on this Apple Watch.")
         }
     }
 }
@@ -371,26 +371,26 @@ struct WorkoutCompactCard: View {
         let presentation = store.presentation
         switch presentation.connectionState {
         case .unsupported:
-            return "Workout companion unavailable"
+            return String(localized: "Workout companion unavailable")
         case .idle:
-            return "Outdoor cycle"
+            return String(localized: "Outdoor cycle")
         case .launchingWatch:
-            return "Starting on Apple Watch"
+            return String(localized: "Starting on Apple Watch")
         case .awaitingFirstSnapshot:
-            return store.recordingOwner == .iphone ? "Starting on iPhone" : "Connecting to Apple Watch"
+            return store.recordingOwner == .iphone ? String(localized: "Starting on iPhone") : String(localized: "Connecting to Apple Watch")
         case .connected:
             if presentation.sessionState == .paused,
                presentation.snapshot.pauseOrigin == .automatic {
-                return "Auto-Paused"
+                return String(localized: "Auto-Paused")
             }
             return stateLabel(presentation.sessionState, owner: store.recordingOwner)
         case .stale:
-            return "Workout data delayed"
+            return String(localized: "Workout data delayed")
         case .disconnected:
-            return "Apple Watch disconnected"
+            return String(localized: "Apple Watch disconnected")
         case .ended:
             return presentation.fitnessReconciliation != nil
-                ? "Saved in Fitness"
+                ? String(localized: "Saved in Fitness")
                 : terminalTitle(presentation.finalSnapshot ?? presentation.snapshot, owner: store.recordingOwner)
         case .failed:
             return errorTitle(presentation.errorCode)
@@ -522,11 +522,11 @@ struct WorkoutCompactCard: View {
             if store.presentation.fitnessReconciliation != nil {
                 return "\(elapsed)  •  \(distance) \(unit)"
             }
-            prefix = "Saved by \(store.recordingOwner.displayName)"
+            prefix = String(localized: "Saved by \(store.recordingOwner.displayName)")
         case .discarded:
-            prefix = "Not saved to Health"
+            prefix = String(localized: "Not saved to Health")
         case nil:
-            prefix = "Finished on \(store.recordingOwner.displayName)"
+            prefix = String(localized: "Finished on \(store.recordingOwner.displayName)")
         }
         return "\(prefix)  •  \(elapsed)  •  \(distance) \(unit)"
     }
@@ -858,10 +858,11 @@ struct WorkoutDashboardView: View {
     }
 
     private func workoutTime(
-        _ label: String,
+        _ label: LocalizedStringResource,
         _ seconds: TimeInterval?
     ) -> some View {
-        VStack(spacing: 2) {
+        let label = String(localized: label)
+        return VStack(spacing: 2) {
             Text(WorkoutValueFormatter.duration(seconds))
                 .font(
                     .system(
@@ -1056,16 +1057,18 @@ struct WorkoutDashboardView: View {
     }
 
     private func metric(
-        _ title: String,
+        _ title: LocalizedStringResource,
         _ value: String,
         _ unit: String,
         _ icon: String,
         _ color: Color,
         source: String? = nil,
         valueSymbol: String? = nil,
-        accessibilityUnit: String? = nil
+        accessibilityUnit: LocalizedStringResource? = nil
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let title = String(localized: title)
+        let accessibilityUnit = accessibilityUnit.map { String(localized: $0) }
+        return VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: icon)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(color)
@@ -1128,19 +1131,19 @@ struct WorkoutDashboardView: View {
 
     private var connectionLabel: String {
         switch store.presentation.connectionState {
-        case .unsupported: return "Unavailable"
-        case .idle: return "Ready"
-        case .launchingWatch: return "Starting on Apple Watch"
-        case .awaitingFirstSnapshot: return "Waiting for \(store.recordingOwner.displayName) metrics"
+        case .unsupported: return String(localized: "Unavailable")
+        case .idle: return String(localized: "Ready")
+        case .launchingWatch: return String(localized: "Starting on Apple Watch")
+        case .awaitingFirstSnapshot: return String(localized: "Waiting for \(store.recordingOwner.displayName) metrics")
         case .connected: return stateLabel(store.presentation.sessionState, owner: store.recordingOwner)
-        case .stale: return "Delayed data"
+        case .stale: return String(localized: "Delayed data")
         case .disconnected:
             return store.presentation.isWorkoutActive
-                ? "Watch disconnected — workout continues"
-                : "Watch disconnected — verify workout on Watch"
+                ? String(localized: "Watch disconnected — workout continues")
+                : String(localized: "Watch disconnected — verify workout on Watch")
         case .ended:
             return store.presentation.fitnessReconciliation != nil
-                ? "Saved in Fitness"
+                ? String(localized: "Saved in Fitness")
                 : terminalTitle(
                     store.presentation.finalSnapshot ?? store.presentation.snapshot,
                     owner: store.recordingOwner
@@ -1160,8 +1163,8 @@ struct WorkoutDashboardView: View {
     }
 
     private func captureAgeLabel(_ age: TimeInterval) -> String {
-        if age < 1 { return "Captured now" }
-        return "Captured \(Int(age.rounded(.down)))s ago"
+        if age < 1 { return String(localized: "Captured now") }
+        return String(localized: "Captured \(Int(age.rounded(.down)))s ago")
     }
 
     private func altitudeValue(_ altitude: Double?) -> String {
@@ -1171,13 +1174,13 @@ struct WorkoutDashboardView: View {
 
     private func sourceLabel(_ source: WorkoutMetricSourceV1?) -> String? {
         switch source {
-        case .pairedCyclingSensor: return "Cycling sensor"
-        case .watchLocation: return "Watch GPS"
+        case .pairedCyclingSensor: return String(localized: "Cycling sensor")
+        case .watchLocation: return String(localized: "Watch GPS")
         case .healthKit: return "HealthKit"
-        case .watchRoute: return "Watch route"
-        case .iPhoneLocation: return "iPhone GPS"
-        case .iPhoneNavigation: return "Navigation"
-        case .unknown: return "Unknown source"
+        case .watchRoute: return String(localized: "Watch route")
+        case .iPhoneLocation: return String(localized: "iPhone GPS")
+        case .iPhoneNavigation: return String(localized: "Navigation")
+        case .unknown: return String(localized: "Unknown source")
         case nil: return nil
         }
     }
@@ -1212,21 +1215,21 @@ struct WorkoutSegmentNumberBadge: View {
 
 private func stateLabel(_ state: WorkoutSessionStateV1, owner: WorkoutRecordingOwner = .watch) -> String {
     switch state {
-    case .idle: return "Ready"
-    case .starting: return "Starting"
-    case .running: return "Live workout"
-    case .paused: return "Workout paused"
-    case .ending: return "Finishing on \(owner.displayName)"
-    case .ended: return "Ride finished"
-    case .failed: return "Workout failed"
+    case .idle: return String(localized: "Ready")
+    case .starting: return String(localized: "Starting")
+    case .running: return String(localized: "Live workout")
+    case .paused: return String(localized: "Workout paused")
+    case .ending: return String(localized: "Finishing on \(owner.displayName)")
+    case .ended: return String(localized: "Ride finished")
+    case .failed: return String(localized: "Workout failed")
     }
 }
 
 private func terminalTitle(_ snapshot: WorkoutSnapshotV1, owner: WorkoutRecordingOwner = .watch) -> String {
     switch snapshot.terminalOutcome {
-    case .saved: return "Workout saved on \(owner.displayName)"
-    case .discarded: return "Workout discarded"
-    case nil: return "Ride finished on \(owner.displayName)"
+    case .saved: return String(localized: "Workout saved on \(owner.displayName)")
+    case .discarded: return String(localized: "Workout discarded")
+    case nil: return String(localized: "Ride finished on \(owner.displayName)")
     }
 }
 
@@ -1241,7 +1244,7 @@ private func errorDetail(
     context: WorkoutErrorCopyContextV1 = .general
 ) -> String {
     if store.recordingOwner == .iphone {
-        return store.recordingMessage ?? "The iPhone recording needs attention. Review its current state before trying another action."
+        return store.recordingMessage ?? String(localized: "The iPhone recording needs attention. Review its current state before trying another action.")
     }
     return WorkoutErrorCopyV1.detail(code, context: context)
 }

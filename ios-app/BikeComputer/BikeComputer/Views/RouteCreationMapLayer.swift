@@ -13,9 +13,9 @@ struct MapRouteCreation: Equatable {
 
             var title: String {
                 switch self {
-                case .start: "Start"
-                case .stop(let number): "Stop \(number)"
-                case .destination: "Destination"
+                case .start: String(localized: "Start")
+                case .stop(let number): String(localized: "Stop \(number)")
+                case .destination: String(localized: "Destination")
                 }
             }
         }
@@ -232,7 +232,7 @@ final class RouteCreationMapLayer {
         remove.setImage(UIImage(systemName: "trash"), for: .normal)
         remove.tintColor = .systemRed
         remove.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
-        remove.accessibilityLabel = "Remove \(stop.kind.title)"
+        remove.accessibilityLabel = String(localized: "Remove \(stop.kind.title)")
         view.rightCalloutAccessoryView = remove
         switch stop.kind {
         case .start:

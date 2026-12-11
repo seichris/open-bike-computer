@@ -204,7 +204,7 @@ struct SettingsView: View {
                                 LocationAuthorizationRemediationPolicy
                                     .buttonTitle(
                                         for: locationAuthorizationStatus
-                                    ) ?? "Location Access",
+                                    ) ?? String(localized: "Location Access"),
                                 systemImage: "location"
                             )
                         }
@@ -607,9 +607,7 @@ private struct RideDetectionSettingsView: View {
                     }
                 } message: {
                     Text(
-                        "A detected ride can start an Outdoor Cycling "
-                        + "workout on Apple Watch without another prompt. "
-                        + "Manual controls always take precedence."
+                        "A detected ride can start an Outdoor Cycling workout on Apple Watch without another prompt. Manual controls always take precedence."
                     )
                 }
 
@@ -625,7 +623,7 @@ private struct RideDetectionSettingsView: View {
                         Label(
                             LocationAuthorizationRemediationPolicy
                                 .buttonTitle(for: authorizationStatus)
-                                ?? "Location Access",
+                                ?? String(localized: "Location Access"),
                             systemImage: "location"
                         )
                     }
@@ -660,9 +658,7 @@ private struct RideDetectionSettingsView: View {
                 )
             } footer: {
                 Text(
-                    "Stops and resumes the existing Watch-owned Outdoor "
-                    + "Cycling workout. A manually paused ride is never "
-                    + "resumed automatically."
+                    "Stops and resumes the existing Watch-owned Outdoor Cycling workout. A manually paused ride is never resumed automatically."
                 )
             }
 
@@ -685,18 +681,9 @@ private struct RideDetectionSettingsView: View {
 
     private var rideDetectionFooterText: String {
         if RideAutomationRollout.allowsAutomaticStart {
-            return "When enabled, the app automatically uses iPhone GPS in "
-                + "the background while your Bicino is "
-                + "connected. iOS may request location access the first "
-                + "time. Automatic start requires a separate opt-in "
-                + "and your Bicino, iPhone, and Apple Watch to be "
-                + "reachable."
+            return String(localized: "When enabled, the app automatically uses iPhone GPS in the background while your Bicino is connected. iOS may request location access the first time. Automatic start requires a separate opt-in and your Bicino, iPhone, and Apple Watch to be reachable.")
         }
-        return "When enabled, the app automatically uses iPhone GPS in the "
-            + "background while your Bicino is connected. "
-            + "iOS may request location access the first time. Ask to Start "
-            + "is the current rollout ceiling. Automatic start remains "
-            + "gated until the physical false-start validation is complete."
+        return String(localized: "When enabled, the app automatically uses iPhone GPS in the background while your Bicino is connected. iOS may request location access the first time. Ask to Start is the current rollout ceiling. Automatic start remains gated until the physical false-start validation is complete.")
     }
 
     private var rideDetectionLocationStatus: RideDetectionLocationStatus {
@@ -782,7 +769,7 @@ private struct MainFirmwareUpdateSection: View {
            manager.isNewerUpdateAvailable(manifest, bleManager: bleManager) {
             Section(header: Text("Firmware Update")) {
                 SettingsValueRow(
-                    title: "Available",
+                    title: String(localized: "Available"),
                     value: "\(manifest.version) (\(manifest.build))"
                 )
 
@@ -820,7 +807,7 @@ private struct DownloadingMapsSettingsSection: View {
         Section(header: Text(manager.isCheckingForServerMaps ? "Map server check" : "Downloading Maps")) {
             if !manager.isCheckingForServerMaps, let bounds = manager.selectedMapBounds {
                 SettingsValueRow(
-                    title: "Selected Bounds",
+                    title: String(localized: "Selected Bounds"),
                     value: String(
                         format: "%.4f, %.4f - %.4f, %.4f",
                         bounds.minLat,
@@ -837,7 +824,7 @@ private struct DownloadingMapsSettingsSection: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         StatusValueRow(
-                            status: "Map upload paused. Tap to resume.",
+                            status: String(localized: "Map upload paused. Tap to resume."),
                             isBusy: false
                         )
                         if let activationProgress = manager.activationProgress {
@@ -870,7 +857,7 @@ private struct DownloadingMapsSettingsSection: View {
                     isBusy: manager.isBusy && manager.downloadByteProgress == nil
                 )
             } else if manager.hasPendingDeviceActivation {
-                StatusValueRow(status: "Checking device activation", isBusy: false)
+                StatusValueRow(status: String(localized: "Checking device activation"), isBusy: false)
             }
 
             if manager.canCancelCurrentMapOperation {
@@ -943,11 +930,11 @@ private struct DownloadingMapsSettingsSection: View {
             }
 
             if let sourceSummary {
-                SettingsValueRow(title: "Source", value: sourceSummary)
+                SettingsValueRow(title: String(localized: "Source"), value: sourceSummary)
             }
 
             if !manager.isCheckingForServerMaps, let queueDescription = manager.currentJob?.queueDescription {
-                SettingsValueRow(title: "Queue", value: queueDescription)
+                SettingsValueRow(title: String(localized: "Queue"), value: queueDescription)
             }
 
             if let preparationEstimatePresentation {
@@ -1004,7 +991,7 @@ private struct DownloadingMapsSettingsSection: View {
         guard !manager.isCheckingForServerMaps,
               let regionName = manager.currentJob?.sourceRegion?.name else { return nil }
         if let area = manager.currentJob?.geometry?.areaKm2 {
-            return "\(regionName) \(Int(area.rounded())) km²"
+            return String(localized: "\(regionName) \(Int(area.rounded())) km²")
         }
         return regionName
     }
@@ -1071,10 +1058,7 @@ private struct MapLibrarySettingsView: View {
                 Text("Link Bicino Apps")
             } footer: {
                 Text(
-                    "Normally both apps use the same private Cloudflare map library " +
-                        "credential from the shared Keychain. If they do not, create " +
-                        "a code in the app whose library you want to keep, then enter " +
-                        "it in the other app within 10 minutes."
+                    "Normally both apps use the same private Cloudflare map library credential from the shared Keychain. If they do not, create a code in the app whose library you want to keep, then enter it in the other app within 10 minutes."
                 )
             }
 
@@ -1115,8 +1099,7 @@ private struct MapLibrarySettingsView: View {
                 Text("Shared Links")
             } footer: {
                 Text(
-                    "Revoking prevents new previews and additions. Friends who " +
-                        "already added the map keep their copy."
+                    "Revoking prevents new previews and additions. Friends who already added the map keep their copy."
                 )
             }
 
@@ -1136,8 +1119,7 @@ private struct MapLibrarySettingsView: View {
             Alert(
                 title: Text("Revoke Map Link?"),
                 message: Text(
-                    "People who have not already added \(share.title) will no " +
-                        "longer be able to use this link."
+                    "People who have not already added \(share.title) will no longer be able to use this link."
                 ),
                 primaryButton: .destructive(Text("Revoke")) {
                     manager.revokeCatalogShare(share)
@@ -1296,10 +1278,8 @@ private struct SavedMapsSettingsSection: View {
         } message: {
             Text(
                 manager.hasTerminalMapJobFailure
-                    ? "This map download has ended and cannot be retried. " +
-                        "Discard it before choosing another area."
-                    : "Retry the existing map with a fresh download link, or discard " +
-                        "its local pending state before choosing another area."
+                    ? "This map download has ended and cannot be retried. Discard it before choosing another area."
+                    : "Retry the existing map with a fresh download link, or discard its local pending state before choosing another area."
             )
         }
         .onChange(of: [manager.hasPendingMapJob, manager.hasTerminalMapJobFailure]) { _ in
@@ -1449,18 +1429,18 @@ private struct PendingSavedMapRow: View {
             HStack(spacing: 12) {
                 SavedMapThumbnail(image: nil)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(manager.isCheckingForServerMaps ? "Check for unfinished maps" : (sourceSummary ?? "Pending Offline Map"))
+                    Text(manager.isCheckingForServerMaps ? String(localized: "Check for unfinished maps") : (sourceSummary ?? String(localized: "Pending Offline Map")))
                         .font(.body.weight(.semibold))
                         .lineLimit(2)
                     Text(manager.isCheckingForServerMaps
-                        ? (manager.isMapJobProcessing ? "Checking the map server" : "Map server check paused")
+                        ? (manager.isMapJobProcessing ? String(localized: "Checking the map server") : String(localized: "Map server check paused"))
                         : manager.hasTerminalMapJobFailure
-                        ? "Map preparation ended"
+                        ? String(localized: "Map preparation ended")
                         : manager.currentJob?.queueDescription != nil
-                            ? (manager.currentJob?.queueDescription ?? "Waiting in map queue")
+                            ? (manager.currentJob?.queueDescription ?? String(localized: "Waiting in map queue"))
                         : manager.downloadProgress >= 1
-                            ? "Finishing map on this iPhone"
-                            : "Downloading to this iPhone")
+                            ? String(localized: "Finishing map on this iPhone")
+                            : String(localized: "Downloading to this iPhone"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1469,7 +1449,7 @@ private struct PendingSavedMapRow: View {
             if manager.errorMessage == nil,
                let progressFraction = manager.activityProgress {
                 OfflineMapProgressRow(
-                    title: "Progress",
+                    title: String(localized: "Progress"),
                     percentage: Int((progressFraction * 100).rounded()),
                     fraction: progressFraction,
                     detail: nil
@@ -1538,7 +1518,7 @@ private struct PendingSavedMapRow: View {
         guard !manager.isCheckingForServerMaps,
               let regionName = manager.currentJob?.sourceRegion?.name else { return nil }
         if let area = manager.currentJob?.geometry?.areaKm2 {
-            return "\(regionName) \(Int(area.rounded())) km²"
+            return String(localized: "\(regionName) \(Int(area.rounded())) km²")
         }
         return regionName
     }
@@ -1617,8 +1597,7 @@ private struct SavedMapShareSheet: View {
                     .font(.system(size: 52))
                     .foregroundColor(.accentColor)
                 Text(
-                    "Your friend can open this link in Bicino, preview the map, " +
-                        "and choose whether to add it."
+                    "Your friend can open this link in Bicino, preview the map, and choose whether to add it."
                 )
                 .multilineTextAlignment(.center)
                 .foregroundColor(.secondary)
@@ -1886,7 +1865,7 @@ private struct SavedMapRow: View {
                         )
                         .accessibilityLabel("Download \(displayName) to this iPhone")
                         .accessibilityHint(
-                            catalogStatusText ?? "Downloads this saved map"
+                            catalogStatusText ?? String(localized: "Downloads this saved map")
                         )
                     }
 
@@ -1913,15 +1892,15 @@ private struct SavedMapRow: View {
             if let activationProgress {
                 OfflineMapProgressRow(
                     title: manager.lastTransferOutcome == "uploading"
-                        ? "Uploading to your Bicino"
-                        : "Installing on your Bicino",
+                        ? String(localized: "Uploading to your Bicino")
+                        : String(localized: "Installing on your Bicino"),
                     percentage: activationProgress.percentage,
                     fraction: activationProgress.fraction,
                     detail: activationProgress.label
                 )
             } else if let uploadProgress {
                 OfflineMapProgressRow(
-                    title: "Uploading to your Bicino",
+                    title: String(localized: "Uploading to your Bicino"),
                     percentage: Int((uploadProgress * 100).rounded()),
                     fraction: uploadProgress,
                     detail: nil
@@ -2125,8 +2104,7 @@ private struct SavedMapPreviewSheet: View {
                     if let topography {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(
-                                "\(topography.minorIntervalM) m contours · " +
-                                    "\(topography.indexIntervalM) m index lines"
+                                "\(topography.minorIntervalM) m contours · \(topography.indexIntervalM) m index lines"
                             )
                             .font(.subheadline)
                             .foregroundColor(.secondary)
@@ -2259,15 +2237,15 @@ private struct OfflineMapDeviceTransferSettingsSection: View {
     var body: some View {
         Section(header: Text("Device Transfer")) {
             SettingsValueRow(
-                title: "BLE",
-                value: bleManager.isNavigationReady ? "Ready" : "Not Ready"
+                title: String(localized: "BLE"),
+                value: bleManager.isNavigationReady ? String(localized: "Ready") : String(localized: "Not Ready")
             )
             SettingsValueRow(
-                title: "Transfer",
+                title: String(localized: "Transfer"),
                 value: bleManager.mapTransferStatusDescription
             )
             if let localURL = manager.downloadedPackURL {
-                SettingsValueRow(title: "Selected Map", value: manager.displayName(forCachedPack: localURL))
+                SettingsValueRow(title: String(localized: "Selected Map"), value: manager.displayName(forCachedPack: localURL))
             }
 
             if manager.transferProgress > 0 && manager.transferProgress < 1 {
@@ -2284,34 +2262,34 @@ private struct FirmwareUpdateSettingsSection: View {
     var body: some View {
         Section(header: Text("Firmware Update")) {
             SettingsValueRow(
-                title: "Current",
+                title: String(localized: "Current"),
                 value: currentFirmwareSummary
             )
             if !bleManager.firmwareGitSha.isEmpty {
                 SettingsValueRow(
-                    title: "Current SHA",
+                    title: String(localized: "Current SHA"),
                     value: String(bleManager.firmwareGitSha.prefix(12))
                 )
             }
             SettingsValueRow(
-                title: "Target",
-                value: bleManager.firmwareTarget.isEmpty ? "unknown" : bleManager.firmwareTarget
+                title: String(localized: "Target"),
+                value: bleManager.firmwareTarget.isEmpty ? String(localized: "unknown") : bleManager.firmwareTarget
             )
             if let positionSource = bleManager.positionSourceMetadata {
-                SettingsValueRow(title: "Position Source", value: positionSource.label)
+                SettingsValueRow(title: String(localized: "Position Source"), value: positionSource.label)
             }
             SettingsValueRow(
-                title: "Status",
+                title: String(localized: "Status"),
                 value: manager.statusMessage.isEmpty ? bleManager.firmwareUpdateStatus : manager.statusMessage
             )
             if let storageBackend = bleManager.deviceStorageBackend {
                 SettingsValueRow(
-                    title: "Storage",
+                    title: String(localized: "Storage"),
                     value: storageBackend
                 )
             }
             SettingsValueRow(
-                title: "OTA Slot",
+                title: String(localized: "OTA Slot"),
                 value: otaSlotSummary
             )
             if let notice = manager.layoutMigrationNotice {
@@ -2329,14 +2307,14 @@ private struct FirmwareUpdateSettingsSection: View {
 
             if !manager.lastManifestURLString.isEmpty {
                 SettingsValueRow(
-                    title: "Manifest",
+                    title: String(localized: "Manifest"),
                     value: manager.lastManifestURLString
                 )
             }
 
             if let manifest = manager.latestManifest {
                 SettingsValueRow(
-                    title: "Available",
+                    title: String(localized: "Available"),
                     value: "\(manifest.version) (\(manifest.build))"
                 )
             }
@@ -2387,7 +2365,7 @@ private struct FirmwareUpdateSettingsSection: View {
 
     private var currentFirmwareSummary: String {
         if bleManager.firmwareVersion.isEmpty && bleManager.firmwareBuild == 0 {
-            return "unknown"
+            return String(localized: "unknown")
         }
         return "\(bleManager.firmwareVersion) (\(bleManager.firmwareBuild))"
     }
@@ -2395,11 +2373,11 @@ private struct FirmwareUpdateSettingsSection: View {
     private var otaSlotSummary: String {
         switch FirmwareUpdateManager.deviceCapacity(bleManager) {
         case .slot(let bytes):
-            return "\(bytes / 1024) KiB"
+            return String(localized: "\(bytes / 1024) KiB")
         case .ineligible:
-            return bleManager.firmwareOTAEligibilityCode ?? "not eligible"
+            return bleManager.firmwareOTAEligibilityCode ?? String(localized: "not eligible")
         case .unknown:
-            return "unknown"
+            return String(localized: "unknown")
         }
     }
 }
@@ -2416,7 +2394,7 @@ private struct DeviceScreensSettingsSection: View {
                     SettingsCollectionGrid(bleManager.availableDeviceScreens) { screen in
                         SettingsCollectionTile {
                             SettingsDeviceScreenArtwork(type: screen.wireType)
-                            Text(screen.title)
+                            Text(screen.wireType.displayTitle)
                                 .font(.subheadline.weight(.semibold))
                             HStack(spacing: 4) {
                                 mapStyleLink(for: screen)
@@ -2428,7 +2406,7 @@ private struct DeviceScreensSettingsSection: View {
                 } else {
                     ForEach(bleManager.availableDeviceScreens) { screen in
                         HStack(spacing: 4) {
-                            Text(screen.title)
+                            Text(screen.wireType.displayTitle)
                             mapStyleLink(for: screen)
                             Spacer()
                             screenToggle(screen)
@@ -2473,27 +2451,27 @@ private struct DeviceScreensSettingsSection: View {
     }
 
     private func screenToggle(_ screen: DeviceScreen) -> some View {
-        Toggle(screen.title, isOn: Binding(
+        Toggle(screen.wireType.displayTitle, isOn: Binding(
             get: { bleManager.isDeviceScreenEnabled(screen) },
             set: { bleManager.setDeviceScreen(screen, enabled: $0) }
         ))
         .labelsHidden()
-        .accessibilityLabel("\(screen.title) screen")
+        .accessibilityLabel("\(screen.wireType.displayTitle) screen")
         .disabled(bleManager.isOnlyEnabledDeviceScreen(screen))
     }
 
     private var mapStyleFooter: String {
         if bleManager.supportsIndependentMapProfiles {
-            return "Use the gear buttons to configure Map and Map + Navigation independently."
+            return String(localized: "Use the gear buttons to configure Map and Map + Navigation independently.")
         }
-        return "This firmware uses one shared style for Map and Map + Navigation. Either gear opens the shared Map Screens settings."
+        return String(localized: "This firmware uses one shared style for Map and Map + Navigation. Either gear opens the shared Map Screens settings.")
     }
 
     private func mapStyleAccessibilityLabel(for screen: DeviceScreen) -> String {
         if !bleManager.supportsIndependentMapProfiles {
-            return "Shared Map Screens UI settings, affects Map and Map + Navigation"
+            return String(localized: "Shared Map Screens UI settings, affects Map and Map + Navigation")
         }
-        return "\(screen.title) UI settings"
+        return String(localized: "\(screen.wireType.displayTitle) UI settings")
     }
 
     private func mapStyleScreen(for screen: DeviceScreen) -> MapStyleScreen? {
@@ -2540,8 +2518,8 @@ private enum MapStyleScreen {
 
     var title: String {
         switch self {
-        case .map: return "Map"
-        case .mapPlusNavigation: return "Map + Navigation"
+        case .map: return String(localized: "Map")
+        case .mapPlusNavigation: return String(localized: "Map + Navigation")
         }
     }
 
@@ -2578,14 +2556,14 @@ private struct MapStyleSettingsView: View {
 
     private var poisFooter: String {
         if !poisAvailable {
-            return "Download the active map again to add points of interest."
+            return String(localized: "Download the active map again to add points of interest.")
         }
-        return "Points of interest appear at supported zoom levels and apply immediately."
+        return String(localized: "Points of interest appear at supported zoom levels and apply immediately.")
     }
 
     private var preferredLanguageName: String {
         guard let tag = bleManager.activeMapLabelLanguages.first else {
-            return "map language"
+            return String(localized: "map language")
         }
         return Locale.current.localizedString(forIdentifier: tag) ?? tag
     }
@@ -2598,23 +2576,23 @@ private struct MapStyleSettingsView: View {
 
     private var streetLabelsFooter: String {
         if (bleManager.activeMapRendererFormat ?? 0) < 2 {
-            return "Download this map again to add street names."
+            return String(localized: "Download this map again to add street names.")
         }
         if !bleManager.activeMapFontAssetHealthy {
-            return "This map's street-name font asset is unavailable. Download the map again to repair it."
+            return String(localized: "This map's street-name font asset is unavailable. Download the map again to repair it.")
         }
         if labelLanguagesNeedUpdate {
-            return "Your iPhone language preferences changed after this map was built. Update the map to use the current language list."
+            return String(localized: "Your iPhone language preferences changed after this map was built. Update the map to use the current language list.")
         }
         if !labelsEnabled.wrappedValue {
-            return "Street names are hidden on this screen."
+            return String(localized: "Street names are hidden on this screen.")
         }
-        return "Follow Roads and Keep Upright are rendered on the device and apply immediately. Changing the iPhone language list may require updating map languages."
+        return String(localized: "Follow Roads and Keep Upright are rendered on the device and apply immediately. Changing the iPhone language list may require updating map languages.")
     }
 
     private var navigationTitle: String {
         screen == .map && !bleManager.supportsIndependentMapProfiles
-            ? "Map Screens"
+            ? String(localized: "Map Screens")
             : screen.title
     }
 
@@ -2775,44 +2753,44 @@ private struct MapStyleSettingsView: View {
 
     private var topographicContoursFooter: String {
         if !bleManager.hasReceivedDeviceCapabilities {
-            return "Connect your Bicino to check contour support."
+            return String(localized: "Connect your Bicino to check contour support.")
         }
         if !bleManager.supportsTopographicContours {
-            return "Update your Bicino's firmware to render topographic contours."
+            return String(localized: "Update your Bicino's firmware to render topographic contours.")
         }
         if bleManager.isEPaperDevice {
-            return "This e-paper display installs topographic maps but does not draw contour lines."
+            return String(localized: "This e-paper display installs topographic maps but does not draw contour lines.")
         }
         if !bleManager.topographicContoursAvailable {
-            return "Download and install a topographic map before enabling contours."
+            return String(localized: "Download and install a topographic map before enabling contours.")
         }
         if !bleManager.activeMapTopographySectionHealthy {
-            return "The active map's contour section is unavailable. Reinstall the map."
+            return String(localized: "The active map's contour section is unavailable. Reinstall the map.")
         }
         if !bleManager.activeMapContainsContours {
-            return "The active map is valid but contains no contour lines for this area."
+            return String(localized: "The active map is valid but contains no contour lines for this area.")
         }
         if let minor = bleManager.activeMapContourMinorIntervalM,
            let index = bleManager.activeMapContourIndexIntervalM {
-            return "Shows \(minor) m contours with darker \(index) m index lines below roads and routes."
+            return String(localized: "Shows \(minor) m contours with darker \(index) m index lines below roads and routes.")
         }
-        return "Contours are drawn below roads, labels, routes, and position markers."
+        return String(localized: "Contours are drawn below roads, labels, routes, and position markers.")
     }
 
     private var birdsEyeFooter: String {
         if !bleManager.hasReceivedDeviceCapabilities {
-            return "Connect your Bicino to check bird's-eye view support."
+            return String(localized: "Connect your Bicino to check bird's-eye view support.")
         }
         if !bleManager.supportsBirdsEyeMapNavigation {
-            return "Update your Bicino's firmware to enable bird's-eye view."
+            return String(localized: "Update your Bicino's firmware to enable bird's-eye view.")
         }
         if !bleManager.supportsBirdsEyeMapNavigationPerspective {
-            return "Tilts the Map + Navigation screen. Update your Bicino's firmware to adjust the perspective."
+            return String(localized: "Tilts the Map + Navigation screen. Update your Bicino's firmware to adjust the perspective.")
         }
         if !bleManager.supportsBirdsEyeMapNavigationStrongerPerspective {
-            return "Choose how strongly Map + Navigation tilts. Update your Bicino's firmware for Very Strong and Maximum."
+            return String(localized: "Choose how strongly Map + Navigation tilts. Update your Bicino's firmware for Very Strong and Maximum.")
         }
-        return "Choose how strongly Map + Navigation tilts. The ordinary Map screen stays flat."
+        return String(localized: "Choose how strongly Map + Navigation tilts. The ordinary Map screen stays flat.")
     }
 
     private var birdsEyePerspectiveOptions: [MapNavigationBirdsEyePerspective] {
@@ -3113,13 +3091,13 @@ private struct MapStyleSettingsView: View {
             }
 
             Section(header: Text("Line Thickness")) {
-                settingSlider(title: "Route Line Width", value: routeLineWidth, range: 2...48, prefix: "", suffix: " px") { newValue in
+                settingSlider(title: String(localized: "Route Line Width"), value: routeLineWidth, range: 2...48, prefix: "", suffix: " px") { newValue in
                     sendSetting(mapID: 3, mapPlusNavigationID: DeviceBLEProtocol.mapPlusNavigationRouteLineWidthSettingID, value: Int32(newValue))
                 }
-                settingSlider(title: "Street Width", value: streetLineWidth, range: 1...24, prefix: "", suffix: " px") { newValue in
+                settingSlider(title: String(localized: "Street Width"), value: streetLineWidth, range: 1...24, prefix: "", suffix: " px") { newValue in
                     sendSetting(mapID: 9, mapPlusNavigationID: DeviceBLEProtocol.mapPlusNavigationStreetLineWidthSettingID, value: Int32(newValue))
                 }
-                settingSlider(title: "Position Marker Size", value: positionMarkerScale, range: 1...5, prefix: "", suffix: "x") { newValue in
+                settingSlider(title: String(localized: "Position Marker Size"), value: positionMarkerScale, range: 1...5, prefix: "", suffix: "x") { newValue in
                     sendSetting(mapID: 10, mapPlusNavigationID: DeviceBLEProtocol.mapPlusNavigationPositionMarkerScaleSettingID, value: Int32(newValue))
                 }
             }
@@ -3252,9 +3230,9 @@ private struct TestNavigationSettingsSection: View {
 
     private var footerText: String {
         if currentLocation == nil {
-            return "Waiting for your current location. Test navigation starts from your live position."
+            return String(localized: "Waiting for your current location. Test navigation starts from your live position.")
         }
-        return "Starts a simulated Bike route from your current location to this destination."
+        return String(localized: "Starts a simulated Bike route from your current location to this destination.")
     }
 
     private func startNavigation() {
@@ -3326,10 +3304,10 @@ private struct DiagnosticsTransferNetworkSettingsSection: View {
 
     private var validationMessage: String? {
         if ssid.isEmpty {
-            return password.isEmpty ? nil : "Enter the Wi-Fi name."
+            return password.isEmpty ? nil : String(localized: "Enter the Wi-Fi name.")
         }
         guard credentials == nil else { return nil }
-        return "SSID must be at most 32 bytes; password must be empty for an open network or 8-63 bytes."
+        return String(localized: "SSID must be at most 32 bytes; password must be empty for an open network or 8-63 bytes.")
     }
 
     private func loadIfNeeded() {
@@ -3342,22 +3320,22 @@ private struct DiagnosticsTransferNetworkSettingsSection: View {
 
     private func save() {
         guard let credentials else {
-            statusMessage = validationMessage ?? "Enter valid Wi-Fi credentials."
+            statusMessage = validationMessage ?? String(localized: "Enter valid Wi-Fi credentials.")
             return
         }
         statusMessage = credentialStore.save(credentials)
-            ? "Trusted Wi-Fi saved."
-            : "Trusted Wi-Fi could not be saved to Keychain."
+            ? String(localized: "Trusted Wi-Fi saved.")
+            : String(localized: "Trusted Wi-Fi could not be saved to Keychain.")
     }
 
     private func forget() {
         guard credentialStore.remove() else {
-            statusMessage = "Trusted Wi-Fi could not be removed from Keychain."
+            statusMessage = String(localized: "Trusted Wi-Fi could not be removed from Keychain.")
             return
         }
         ssid = ""
         password = ""
-        statusMessage = "Trusted Wi-Fi forgotten."
+        statusMessage = String(localized: "Trusted Wi-Fi forgotten.")
     }
 }
 
@@ -4125,7 +4103,7 @@ private struct DeveloperSettingsView: View {
             }
 
             Section(header: Text("Map Server")) {
-                SettingsValueRow(title: "Service", value: offlineMapManager.serverURLString)
+                SettingsValueRow(title: String(localized: "Service"), value: offlineMapManager.serverURLString)
                 Button(action: useProductionMapServer) {
                     Label("Use Production Server", systemImage: "checkmark.seal")
                 }
@@ -4177,8 +4155,7 @@ private struct DeveloperSettingsView: View {
                 }
             } footer: {
                 Text(
-                    "Manage the private Cloudflare map library, shared links, " +
-                        "and Bicino app linking."
+                    "Manage the private Cloudflare map library, shared links, and Bicino app linking."
                 )
             }
 
@@ -4277,7 +4254,7 @@ private struct DeveloperSettingsView: View {
 
             Section(header: Text("App")) {
                 SettingsValueRow(
-                    title: "App Version",
+                    title: String(localized: "App Version"),
                     value: appVersionText
                 )
             }
@@ -4315,14 +4292,14 @@ private struct DeveloperSettingsView: View {
 
     private var connectionStatusText: String {
         guard bleManager.isConnected else {
-            return "Disconnected"
+            return String(localized: "Disconnected")
         }
 
         if bleManager.signalStrength != 0 {
-            return "Connected \(bleManager.signalStrength) dBm"
+            return String(localized: "Connected \(bleManager.signalStrength) dBm")
         }
 
-        return "Connected"
+        return String(localized: "Connected")
     }
 
     private var appVersionText: String {
@@ -4341,7 +4318,7 @@ private struct DeveloperSettingsView: View {
         case let (nil, build?):
             return build
         case (nil, nil):
-            return "Unknown"
+            return String(localized: "Unknown")
         }
     }
 }
@@ -4355,12 +4332,12 @@ private struct PositionSourceStatusSection: View {
 
     private var reportAgeLabel: String {
         guard let receivedAt = bleManager.devicePositionSourceStatusReceivedAt else {
-            return "never"
+            return String(localized: "never")
         }
         // A report that arrived after the last tick is fresh, not negative.
         let seconds = max(0, Int(now.timeIntervalSince(receivedAt).rounded(.down)))
-        if seconds < 3 { return "just now" }
-        return seconds < 10 ? "\(seconds) s ago" : "\(seconds) s ago, stale"
+        if seconds < 3 { return String(localized: "just now") }
+        return seconds < 10 ? String(localized: "\(seconds) s ago") : String(localized: "\(seconds) s ago, stale")
     }
 
     var body: some View {
@@ -4369,33 +4346,33 @@ private struct PositionSourceStatusSection: View {
             footer: Text("Live from the device's status, refreshed every two seconds while this screen is open. Coordinates are not shown.")
         ) {
             if let status = bleManager.devicePositionSourceStatus {
-                SettingsValueRow(title: "Report", value: reportAgeLabel)
-                SettingsValueRow(title: "Device uptime", value: status.uptimeLabel)
-                SettingsValueRow(title: "Active source", value: status.activeLabel)
-                SettingsValueRow(title: "Receiver", value: status.receiverLabel)
+                SettingsValueRow(title: String(localized: "Report"), value: reportAgeLabel)
+                SettingsValueRow(title: String(localized: "Device uptime"), value: status.uptimeLabel)
+                SettingsValueRow(title: String(localized: "Active source"), value: status.activeLabel)
+                SettingsValueRow(title: String(localized: "Receiver"), value: status.receiverLabel)
                 if status.gnssFitted {
-                    SettingsValueRow(title: "Transport", value: status.transport ?? "unknown")
-                    SettingsValueRow(title: "Answering", value: status.present == true ? "yes" : "no")
-                    SettingsValueRow(title: "Sentences", value: status.sentencesLabel)
-                    SettingsValueRow(title: "Fix", value: status.fixLabel)
+                    SettingsValueRow(title: String(localized: "Transport"), value: status.transport ?? String(localized: "unknown"))
+                    SettingsValueRow(title: String(localized: "Answering"), value: status.present == true ? String(localized: "yes") : String(localized: "no"))
+                    SettingsValueRow(title: String(localized: "Sentences"), value: status.sentencesLabel)
+                    SettingsValueRow(title: String(localized: "Fix"), value: status.fixLabel)
                     SettingsValueRow(
-                        title: "Satellites used",
-                        value: status.satellites.map(String.init) ?? "unknown"
+                        title: String(localized: "Satellites used"),
+                        value: status.satellites.map(String.init) ?? String(localized: "unknown")
                     )
                     SettingsValueRow(
-                        title: "Fixes delivered",
-                        value: status.fixes.map(String.init) ?? "unknown"
+                        title: String(localized: "Fixes delivered"),
+                        value: status.fixes.map(String.init) ?? String(localized: "unknown")
                     )
-                    SettingsValueRow(title: "Last fix", value: status.lastFixLabel)
+                    SettingsValueRow(title: String(localized: "Last fix"), value: status.lastFixLabel)
                     SettingsValueRow(
-                        title: "Reset pulses",
+                        title: String(localized: "Reset pulses"),
                         value: status.resetPulses.map(String.init) ?? "0"
                     )
                 }
             } else {
                 SettingsValueRow(
-                    title: "Status",
-                    value: "not reported (no device, or older firmware)"
+                    title: String(localized: "Status"),
+                    value: String(localized: "not reported (no device, or older firmware)")
                 )
             }
         }

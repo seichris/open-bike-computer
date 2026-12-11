@@ -119,7 +119,7 @@ nonisolated private enum DiagnosticsBrokerHTTP {
 final class DiagnosticsBrokerClient: ObservableObject {
     static let shared = DiagnosticsBrokerClient()
     @Published private(set) var isPaired = false
-    @Published private(set) var status = "No Mac paired. Logs stay on this iPhone."
+    @Published private(set) var status = String(localized: "No Mac paired. Logs stay on this iPhone.")
     private weak var recorder: RideDiagnosticsRecorder?
     private weak var bleManager: BLEManager?
     private var pairing: DiagnosticsBrokerPairing?
@@ -156,9 +156,9 @@ final class DiagnosticsBrokerClient: ObservableObject {
         do {
             pairing = try DiagnosticsBrokerKeychain.read()
             isPaired = pairing?.valid() == true && (pairing?.phoneID == nil || pairing?.phoneID == phoneID)
-            if pairing != nil { status = isPaired ? "Mac pairing loaded. Waiting for the app to be active." : "Mac pairing is unavailable or expired; retained logs are unaffected." }
+            if pairing != nil { status = isPaired ? String(localized: "Mac pairing loaded. Waiting for the app to be active.") : String(localized: "Mac pairing is unavailable or expired; retained logs are unaffected.") }
         } catch {
-            status = "Mac pairing is unavailable. No credentials were sent."
+            status = String(localized: "Mac pairing is unavailable. No credentials were sent.")
         }
     }
 
@@ -205,9 +205,10 @@ final class DiagnosticsBrokerClient: ObservableObject {
         liveLeases.removeAll()
         isPaired = true
         if let expiry = candidate.expiresAt {
-            status = "Temporary Mac pairing until \(Date(timeIntervalSince1970: Double(expiry)).formatted())."
+            let until = Date(timeIntervalSince1970: Double(expiry)).formatted()
+            status = String(localized: "Temporary Mac pairing until \(until).")
         } else {
-            status = candidate.enrollment == nil ? "Mac paired until you unpair or revoke it." : "Mac enrollment queued. Open the app on the Mac's LAN to finish pairing."
+            status = candidate.enrollment == nil ? String(localized: "Mac paired until you unpair or revoke it.") : String(localized: "Mac enrollment queued. Open the app on the Mac's LAN to finish pairing.")
         }
         setActive(active)
     }
@@ -221,7 +222,7 @@ final class DiagnosticsBrokerClient: ObservableObject {
         loopGeneration &+= 1
         let generation = loopGeneration
         loop?.cancel(); loop = nil
-        status = "Mac unpaired locally. Local logs and pending handoffs were preserved."
+        status = String(localized: "Mac unpaired locally. Local logs and pending handoffs were preserved.")
         guard let previous, previous.schema == 3,
               let credentialID = previous.credentialID, let phoneID = previous.phoneID else { return }
         // A pending enrollment may already have committed and lost its reply.
@@ -240,8 +241,8 @@ final class DiagnosticsBrokerClient: ObservableObject {
             revoked = true // The pinned broker has no active credential to revoke.
         } catch { }
         guard loopGeneration == generation, pairing == nil else { return }
-        status = revoked ? "Mac unpaired. Local logs and pending handoffs were preserved."
-            : "Unpaired on this iPhone. Mac unavailable; check and revoke its phone credential on the Mac. Local logs were preserved."
+        status = revoked ? String(localized: "Mac unpaired. Local logs and pending handoffs were preserved.")
+            : String(localized: "Unpaired on this iPhone. Mac unavailable; check and revoke its phone credential on the Mac. Local logs were preserved.")
     }
 
     func setActive(_ value: Bool) {
@@ -258,7 +259,7 @@ final class DiagnosticsBrokerClient: ObservableObject {
             while !Task.isCancelled {
                 guard let self, active, let candidate = pairing else { return }
                 guard candidate.valid(), candidate.phoneID == nil || candidate.phoneID == phoneID else {
-                    isPaired = false; status = "Temporary Mac pairing expired. Local logs and pending handoffs are retained."; return
+                    isPaired = false; status = String(localized: "Temporary Mac pairing expired. Local logs and pending handoffs are retained."); return
                 }
                 do {
                     let confirmed: DiagnosticsBrokerPairing
@@ -275,20 +276,20 @@ final class DiagnosticsBrokerClient: ObservableObject {
                     try await poll(confirmed, generation: generation)
                     retryDelay = 5
                     status = rejectedHandoffCount == 0
-                        ? "Mac connected. Local recording remains independent."
-                        : "Mac connected. \(rejectedHandoffCount) rejected handoff(s) preserved in the outbox; later eligible bundles can still deliver. Export source evidence or delete retained diagnostics to release outbox capacity."
+                        ? String(localized: "Mac connected. Local recording remains independent.")
+                        : String(localized: "Mac connected. \(rejectedHandoffCount) rejected handoff(s) preserved in the outbox; later eligible bundles can still deliver. Export source evidence or delete retained diagnostics to release outbox capacity.")
                 } catch DiagnosticsBrokerHTTP.Failure.authorizationDenied {
                     if !Task.isCancelled, loopGeneration == generation {
                         isPaired = false
-                        status = "Mac enrollment expired or pairing was revoked. Import a fresh enrollment file; retained logs are unaffected."
+                        status = String(localized: "Mac enrollment expired or pairing was revoked. Import a fresh enrollment file; retained logs are unaffected.")
                     }
                     return
                 } catch DiagnosticsBrokerHTTP.Failure.inboxFull {
                     if !Task.isCancelled, loopGeneration == generation {
-                        status = "Mac inbox is full. Archive received bundles on the Mac to resume delivery. Local logs and pending handoffs are retained."
+                        status = String(localized: "Mac inbox is full. Archive received bundles on the Mac to resume delivery. Local logs and pending handoffs are retained.")
                     }
                 } catch {
-                    if !Task.isCancelled, loopGeneration == generation { status = "Mac unavailable; local logs and pending handoffs are retained." }
+                    if !Task.isCancelled, loopGeneration == generation { status = String(localized: "Mac unavailable; local logs and pending handoffs are retained.") }
                 }
                 try? await Task.sleep(for: .seconds(retryDelay))
                 retryDelay = min(retryDelay * 2, 60)
@@ -515,7 +516,7 @@ final class DiagnosticsBrokerClient: ObservableObject {
                     .filter { $0.pathExtension == "zip" }
                 let bytes = existing.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
                 guard existing.count < 8, bytes < 400 * 1024 * 1024 else {
-                    status = "Mac handoff outbox is full. Retained evidence was not deleted."
+                    status = String(localized: "Mac handoff outbox is full. Retained evidence was not deleted.")
                     return
                 }
                 let prepared = try await DiagnosticsCollectionCoordinator.shared.exportForCodex(recorder: recorder, requiring: acquisitionID)
@@ -523,7 +524,7 @@ final class DiagnosticsBrokerClient: ObservableObject {
                 let preparedBytes = try prepared.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 guard DiagnosticsOutboxAdmission.allows(existingCount: existing.count,
                         existingBytes: bytes, additionalBytes: preparedBytes) else {
-                    status = "Mac handoff would exceed the outbox budget. Source evidence was retained."
+                    status = String(localized: "Mac handoff would exceed the outbox budget. Source evidence was retained.")
                     return
                 }
                 let destination = root.appendingPathComponent(bundleID.uuidString.lowercased() + ".zip")
@@ -531,9 +532,9 @@ final class DiagnosticsBrokerClient: ObservableObject {
                 var values = URLResourceValues(); values.isExcludedFromBackup = true
                 var excludedRoot = root; try excludedRoot.setResourceValues(values)
                 published = true
-                status = "Verified-evidence handoff queued for the paired Mac."
+                status = String(localized: "Verified-evidence handoff queued for the paired Mac.")
             } catch {
-                status = "Handoff could not be prepared. Source logs were left unchanged."
+                status = String(localized: "Handoff could not be prepared. Source logs were left unchanged.")
             }
         }
         return true
@@ -559,7 +560,7 @@ final class DiagnosticsBrokerClient: ObservableObject {
                     }
                 }
             } catch {
-                status = "Completed handoff reconciliation failed. Retained evidence is unchanged."
+                status = String(localized: "Completed handoff reconciliation failed. Retained evidence is unchanged.")
             }
         }
     }

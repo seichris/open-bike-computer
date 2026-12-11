@@ -474,18 +474,18 @@ final class SocialCoordinator: ObservableObject {
     }
 
     func sharingUnavailableReason(for summary: PlannedRouteSummaryV1, in library: PhoneRouteLibrary) -> String? {
-        guard session.state == .signedIn else { return "Sign in from your profile to start a group ride or share this route." }
-        guard capabilities.routes, capabilities.groups else { return "Group rides and route sharing are unavailable right now." }
+        guard session.state == .signedIn else { return String(localized: "Sign in from your profile to start a group ride or share this route.") }
+        guard capabilities.routes, capabilities.groups else { return String(localized: "Group rides and route sharing are unavailable right now.") }
         guard let archive = try? library.offlineArchive(for: summary) else {
-            return "This saved route is unavailable. Open it again from Saved Routes."
+            return String(localized: "This saved route is unavailable. Open it again from Saved Routes.")
         }
         guard RouteProviderPolicyV1.allowsSocialSharing(archive.route.provider) else {
-            return "Group rides and sharing are available for your own GPX and saved Apple Maps routes."
+            return String(localized: "Group rides and sharing are available for your own GPX and saved Apple Maps routes.")
         }
         if archive.route.provider == RouteProviderPolicyV1.mapKitSavedOnPhone, !capabilities.savedMapKitRoutes {
-            return "Apple Maps route sharing is not available on this server yet."
+            return String(localized: "Apple Maps route sharing is not available on this server yet.")
         }
-        guard publication(for: summary, in: library).mayPublish else { return "Only this route’s owner can share it or start a group ride with it." }
+        guard publication(for: summary, in: library).mayPublish else { return String(localized: "Only this route’s owner can share it or start a group ride with it.") }
         return nil
     }
 
@@ -551,7 +551,7 @@ final class SocialCoordinator: ObservableObject {
             live.setPreview(id, for: ride.id)
         } catch {
             guard generation == session.generation, live.ride?.id == ride.id else { return }
-            notice = "Your group ride is ready. The invite uses a standard link because the route preview could not be created."
+            notice = String(localized: "Your group ride is ready. The invite uses a standard link because the route preview could not be created.")
         }
     }
 
@@ -621,7 +621,7 @@ final class SocialCoordinator: ObservableObject {
     private func recoverDeletion() async {
         guard let completed = await deletion.recoverPending() else { return }
         await finishDeletion(completed)
-        notice = "Your Bicino account deletion was completed."
+        notice = String(localized: "Your Bicino account deletion was completed.")
     }
 
     private func finishDeletion(_ completed: SocialPendingDeletion) async {
