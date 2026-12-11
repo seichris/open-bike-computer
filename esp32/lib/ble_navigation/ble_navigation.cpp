@@ -8914,16 +8914,6 @@ void BLENavigationServer::init(const char *deviceName) {
                 effectiveDeviceName.c_str());
 }
 
-bool BLENavigationServer::pollShutdownQuiescence() {
-  if (!shutdownWritesClosed.exchange(true, std::memory_order_acq_rel))
-    cancelDiagnosticsSessionStart();
-  // Preparation can still own storage work after the BLE callback returned.
-  // Drain its result and lease before storage shutdown may advance.
-  processCompletedDiagnosticsSessionStart();
-  return shutdownWritesInFlight.load() == 0 &&
-         !diagnosticsSessionStartInProgress.load(std::memory_order_acquire);
-}
-
 // process()'s link teardowns. Each one is decided on a single link snapshot
 // and executed with the registry lock held, so a connect or disconnect
 // callback can never slip a new link (even on a reused handle) between the
@@ -8990,6 +8980,16 @@ static void superviseUnauthenticatedLink(NimBLEServer *server,
           if (server != nullptr) server->disconnect(handle);
         });
   });
+}
+
+bool BLENavigationServer::pollShutdownQuiescence() {
+  if (!shutdownWritesClosed.exchange(true, std::memory_order_acq_rel))
+    cancelDiagnosticsSessionStart();
+  // Preparation can still own storage work after the BLE callback returned.
+  // Drain its result and lease before storage shutdown may advance.
+  processCompletedDiagnosticsSessionStart();
+  return shutdownWritesInFlight.load() == 0 &&
+         !diagnosticsSessionStartInProgress.load(std::memory_order_acquire);
 }
 
 void BLENavigationServer::process() {

@@ -170,22 +170,26 @@ class BLENotificationDispatchTests(unittest.TestCase):
             invalidated.index("requestOwnershipDisconnect("),
             invalidated.index("bleSessionAuthenticated = false;"),
         )
+        # Both process() branches (maintenance and normal) decide the
+        # deadlines in one helper, on one link snapshot (ble_link_snapshot).
         process_source = "".join(
             function_body(BLE_SOURCE, "void BLENavigationServer::process()").split()
         )
-        self.assertEqual(
-            process_source.count(
-                "!unauthTimeoutDisconnectRequested&&"
-                "ownership_disconnect_policy::unauthenticatedDeadlineApplies("
-                "ownershipDisconnectPending)&&"
-                "ble_connection_policy::unauthenticatedDeadlinePassed("
-            ),
-            2,
+        self.assertEqual(process_source.count("superviseUnauthenticatedLink(pServer,"), 2)
+        self.assertNotIn("unauthenticatedDeadlinePassed(", process_source)
+        supervise = "".join(
+            function_body(BLE_SOURCE, "static void superviseUnauthenticatedLink(").split()
+        )
+        self.assertIn(
+            "unauthTimeoutDisconnectRequested||"
+            "!ownership_disconnect_policy::unauthenticatedDeadlineApplies("
+            "ownershipDisconnectPending)",
+            supervise,
         )
         self.assertEqual(
-            process_source.count("ble_connection_policy::unauthenticatedDeadlinePassed("),
-            2,
+            supervise.count("ble_connection_policy::unauthenticatedDeadlinePassed("), 1
         )
+        self.assertIn("ble_link_snapshot::Scope::Window", supervise)
 
         # Only the request helper arms the disconnect, and a request that is
         # already pending keeps its deadline.
@@ -209,9 +213,10 @@ class BLENotificationDispatchTests(unittest.TestCase):
         # and the restart after a deregistration uses the same delay.
         process = function_body(BLE_SOURCE, "void BLENavigationServer::process()")
         self.assertNotIn("connected && ownershipDisconnectPending", process)
-        self.assertEqual(
-            process.count("if (connected && ownershipDisconnectDue(millis())) {"), 2
-        )
+        self.assertEqual(process.count("superviseOwnershipDisconnect(pServer);"), 2)
+        teardown = function_body(BLE_SOURCE, "static void superviseOwnershipDisconnect(")
+        self.assertIn("if (!ownershipDisconnectDue(millis())) return;", teardown)
+        self.assertIn("ble_link_snapshot::Scope::Link", teardown)
         self.assertIn("ownership_disconnect_policy::restartDue(", process)
         due = function_body(BLE_SOURCE, "static bool ownershipDisconnectDue(")
         self.assertIn("ownership_disconnect_policy::due(", due)
