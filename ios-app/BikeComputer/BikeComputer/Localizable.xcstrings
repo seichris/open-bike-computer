@@ -41619,46 +41619,6 @@
         }
       }
     },
-    "Music" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Musik"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Música"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Musique"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Musica"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音乐"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "音樂"
-          }
-        }
-      }
-    },
     "My Bicino" : {
       "localizations" : {
         "de" : {
@@ -62017,46 +61977,6 @@
         }
       }
     },
-    "Shows what is playing on this iPhone, with play, pause and skip buttons." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zeigt, was auf diesem iPhone läuft, mit Tasten für Wiedergabe, Pause und Überspringen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Muestra lo que se está reproduciendo en este iPhone, con botones para reproducir, pausar y saltar."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Affiche ce qui est en cours de lecture sur cet iPhone, avec des boutons lecture, pause et piste suivante."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mostra cosa è in riproduzione su questo iPhone, con i pulsanti riproduci, pausa e salta."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "显示此 iPhone 上正在播放的内容，并提供播放、暂停和跳过按钮。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "顯示此 iPhone 上正在播放的內容，並提供播放、暫停和跳過按鈕。"
-          }
-        }
-      }
-    },
     "Sign Out" : {
       "localizations" : {
         "de" : {
@@ -69072,46 +68992,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法儲存已完成的地圖以供下載。請稍後再試一次。"
-          }
-        }
-      }
-    },
-    "The first time, open this screen on your Bicino and tap Pair, then tap Pair in the iPhone's Bluetooth request. Album artwork is not available. If the Bicino stops connecting after you paired, forget it in Settings > Bluetooth, then connect and pair again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öffne beim ersten Mal diesen Bildschirm auf deinem Bicino und tippe auf „Koppeln“, dann tippe in der Bluetooth-Anfrage des iPhone auf „Koppeln“. Albumcover sind nicht verfügbar. Wenn sich das Bicino nach dem Koppeln nicht mehr verbindet, ignoriere es unter „Einstellungen“ > „Bluetooth“ und verbinde und kopple es erneut."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La primera vez, abre esta pantalla en tu Bicino y toca Enlazar; después, toca Enlazar en la solicitud de Bluetooth del iPhone. Las portadas de los álbumes no están disponibles. Si el Bicino deja de conectarse después de enlazarlo, olvídalo en Ajustes > Bluetooth y vuelve a conectarlo y enlazarlo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La première fois, ouvrez cet écran sur votre Bicino et touchez Jumeler, puis touchez Jumeler dans la demande Bluetooth de l’iPhone. Les illustrations d’album ne sont pas disponibles. Si le Bicino ne se connecte plus après le jumelage, oubliez-le dans Réglages > Bluetooth, puis connectez-le et jumelez-le à nouveau."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La prima volta, apri questa schermata sul tuo Bicino e tocca Abbina, poi tocca Abbina nella richiesta Bluetooth dell’iPhone. Le copertine degli album non sono disponibili. Se dopo l’abbinamento il Bicino non si connette più, dissocialo in Impostazioni > Bluetooth, quindi connettilo e abbinalo di nuovo."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "首次使用时，请在你的 Bicino 上打开此屏幕并轻点“配对”，然后在 iPhone 的蓝牙请求中轻点“配对”。专辑插图不可用。如果配对后 Bicino 无法再连接，请在“设置”>“蓝牙”中忽略此设备，然后重新连接并配对。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "首次使用時，請在你的 Bicino 上打開此畫面並點一下「配對」，然後在 iPhone 的藍牙要求中點一下「配對」。無法顯示專輯插圖。如果配對後 Bicino 無法再連線，請在「設定」>「藍牙」中忘記此裝置，然後重新連接並配對。"
           }
         }
       }
