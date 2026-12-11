@@ -160,6 +160,13 @@ final class StravaRideUploadCoordinator: ObservableObject {
             changeLedger { ledger, moment in ledger.setAsideWaitingRides(now: moment) }
             return
         }
+        if StravaRideUploadTransport.probeBuildSendsNoRides {
+            // Probe build: the switch only opens Strava's sign-in for the
+            // upload permission. It never turns automatic upload on.
+            turnOnAfterSignIn = false
+            if !strava.canUploadRides { strava.connectForRideUpload() }
+            return
+        }
         guard strava.canUploadRides else {
             turnOnAfterSignIn = true
             strava.connectForRideUpload()
@@ -181,6 +188,8 @@ final class StravaRideUploadCoordinator: ObservableObject {
 
     /// The rider asked for one ride to be sent, or sent again.
     func upload(_ ride: Ride) {
+        // Probe build: no ride from Health is queued or sent.
+        guard !StravaRideUploadTransport.probeBuildSendsNoRides else { return }
         guard openStore() else { return }
         guard strava.canUploadRides else {
             notice = .allowUploads
@@ -248,6 +257,14 @@ final class StravaRideUploadCoordinator: ObservableObject {
             // its answer.
             let moment = now()
             opened.update { _ = $0.ledger.recoverInterruptedSends(now: moment) }
+            if StravaRideUploadTransport.probeBuildSendsNoRides {
+                // Probe build: automatic upload is never on, whatever an
+                // earlier build stored.
+                opened.update {
+                    $0.settings.automatic = false
+                    $0.settings.enabledSince = nil
+                }
+            }
             box = opened
             publish()
             return true

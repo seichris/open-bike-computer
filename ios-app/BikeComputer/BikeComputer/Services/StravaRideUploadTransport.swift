@@ -4,6 +4,10 @@ import Foundation
 /// rider and goes to Strava's own address only.
 nonisolated enum StravaRideUploadTransport {
     static let maximumAnswerBytes = 64 * 1_024
+    /// This branch is the Strava test's probe build and is never merged. The
+    /// app's own upload code in it must not reach Strava: only the probe's
+    /// made-up rides go out, each behind its own approval.
+    static let probeBuildSendsNoRides = true
 
     static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
@@ -21,6 +25,7 @@ nonisolated enum StravaRideUploadTransport {
         using session: URLSession
     ) -> @Sendable (URLRequest, Data?) async throws -> StravaRideUploadResponse {
         { request, body in
+            guard !probeBuildSendsNoRides else { throw StravaRideUploadTransportError.notSent }
             guard let url = request.url, isStrava(url) else {
                 throw StravaRideUploadTransportError.notSent
             }
