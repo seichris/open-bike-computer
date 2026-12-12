@@ -1,5 +1,7 @@
 from pathlib import Path
 import unittest
+import subprocess
+import tempfile
 
 
 BLE_SOURCE = (
@@ -383,6 +385,78 @@ class BLENotificationDispatchTests(unittest.TestCase):
 
         process = function_body(BLE_SOURCE, "void BLENavigationServer::process()")
         self.assertIn("pumpPendingMapTransferStatusChunks()", process)
+
+
+class DeferredEpochTests(unittest.TestCase):
+    def test_reused_handle_and_retired_head(self):
+        library = Path(__file__).resolve().parents[2] / "lib/ble_navigation"
+        source = (library / "ble_navigation.cpp").read_text()
+
+        def extract(start, end):
+            offset = source.index(start)
+            return source[offset:source.index(end, offset)]
+
+        unit = r"""
+#include <atomic>
+#include <cassert>
+#include <cstring>
+#include <cstdint>
+#include "deferred_notification_dispatch_policy.hpp"
+#define portENTER_CRITICAL(x) ((void)0)
+#define portEXIT_CRITICAL(x) ((void)0)
+#define portMUX_TYPE int
+#define portMUX_INITIALIZER_UNLOCKED 0
+template<class T> struct StartupConstructed { T value{}; };
+struct { void printf(const char *, ...) {} } Serial;
+namespace ui_scheduler { enum class WakeReason { Ble }; void notify(WakeReason) {} }
+struct NimBLECharacteristic {};
+constexpr uint16_t BLE_HS_CONN_HANDLE_NONE = 65535;
+std::atomic<bool> deferredNotificationEventReady{true}, deferredNotificationEventPending{false};
+std::atomic<uint32_t> deferredNotificationDrops{0};
+""" + extract("constexpr uint8_t kDeferredNotificationCapacity", "static struct ble_npl_event deferredNotificationEvent;") + extract(
+            "static bool enqueueDeferredNotification(", "static uint8_t deferredNotificationAvailableCapacity("
+        ) + r"""
+using ble_notification_dispatch_policy::TransportResult;
+NimBLECharacteristic ch;
+uint8_t fresh = 42;
+int calls = 0;
+TransportResult sendWireNotification(NimBLECharacteristic *, uint16_t handle,
+                  const uint8_t *data, size_t, const char *, uint32_t epoch) {
+  assert(handle == 7 && epoch == notificationLinkEpoch);
+  if (++calls == 1) return TransportResult::Retry;
+  assert(*data == fresh);
+  if (calls == 2) {
+    // Even a reset between dispatch and pop must preserve the new head.
+    retireDeferredNotifications();
+    assert(enqueueDeferredNotification(&ch, 7, &fresh, 1));
+  }
+  return TransportResult::Sent;
+}
+""" + extract("static void processDeferredNotifications() {", "static void deferredNotificationEventHandler(") + r"""
+int main() {
+  uint8_t old = 1;
+  for (int i=0; i<8; ++i) assert(enqueueDeferredNotification(&ch, 7, &old, 1));
+  processDeferredNotifications();
+  assert(deferredNotificationCount == 8);
+  auto epoch = notificationLinkEpoch;
+  retireDeferredNotifications();
+  assert(deferredNotificationCount == 0 && epoch != notificationLinkEpoch);
+  processDeferredNotifications();
+  assert(calls == 1);
+  assert(enqueueDeferredNotification(&ch, 7, &fresh, 1));
+  processDeferredNotifications();
+  assert(deferredNotificationCount == 1);
+  processDeferredNotifications();
+  assert(calls == 3 && deferredNotificationCount == 0);
+}
+"""
+        self.assertIn("linkEpoch != notificationLinkEpoch", source)
+        self.assertIn("retireDeferredNotifications();\n  deviceOwnership.resetConnection()", source)
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "epoch"
+            subprocess.run(["c++", "-std=c++17", "-I", str(library), "-x", "c++",
+                            "-", "-o", str(binary)], input=unit, text=True, check=True)
+            subprocess.run([binary], check=True)
 
 
 if __name__ == "__main__":

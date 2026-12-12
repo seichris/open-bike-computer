@@ -758,6 +758,7 @@ static SemaphoreHandle_t notificationTransportMutex = nullptr;
 constexpr uint8_t kDeferredNotificationCapacity = 8;
 constexpr size_t kDeferredNotificationBytes = 256;
 struct DeferredNotification {
+  uint32_t linkEpoch = 0;
   NimBLECharacteristic *characteristic = nullptr;
   uint16_t connectionHandle = BLE_HS_CONN_HANDLE_NONE;
   uint16_t length = 0;
@@ -771,6 +772,17 @@ static uint8_t deferredNotificationHead = 0;
 static uint8_t deferredNotificationTail = 0;
 static uint8_t deferredNotificationCount = 0;
 static portMUX_TYPE deferredNotificationMux = portMUX_INITIALIZER_UNLOCKED;
+// Session transitions and sends run on the NimBLE host. Other producers hold
+// deviceOwnershipMutex through enqueue, including physical pairing approval.
+// Never take the ownership lock or call the host while holding the ring mux.
+static uint32_t notificationLinkEpoch = 0;
+static void retireDeferredNotifications() {
+  portENTER_CRITICAL(&deferredNotificationMux);
+  ++notificationLinkEpoch;
+  deferredNotificationHead = deferredNotificationTail = deferredNotificationCount = 0;
+  portEXIT_CRITICAL(&deferredNotificationMux);
+}
+
 static struct ble_npl_event deferredNotificationEvent;
 static std::atomic<bool> deferredNotificationEventReady{false};
 static std::atomic<bool> deferredNotificationEventPending{false};
@@ -2415,6 +2427,7 @@ static bool enqueueDeferredNotification(NimBLECharacteristic *characteristic,
   if (deferredNotificationCount < kDeferredNotificationCapacity) {
     DeferredNotification &slot =
         deferredNotifications[deferredNotificationTail];
+    slot.linkEpoch = notificationLinkEpoch;
     slot.characteristic = characteristic;
     slot.connectionHandle = connectionHandle;
     slot.length = static_cast<uint16_t>(length);
@@ -2468,7 +2481,7 @@ static void scheduleDeferredNotificationEvent() {
 static ble_notification_dispatch_policy::TransportResult
 sendWireNotification(NimBLECharacteristic *characteristic,
                      uint16_t connectionHandle, const uint8_t *data,
-                     size_t length, const char *label) {
+                     size_t length, const char *label, uint32_t linkEpoch) {
   using ble_notification_dispatch_policy::TransportResult;
   if (characteristic == nullptr || data == nullptr || length == 0 ||
       notificationTransportMutex == nullptr) {
@@ -2479,7 +2492,7 @@ sendWireNotification(NimBLECharacteristic *characteristic,
     return TransportResult::Retry;
   }
   if (connectionHandle == BLE_HS_CONN_HANDLE_NONE ||
-      activeConnHandle != connectionHandle ||
+      linkEpoch != notificationLinkEpoch || activeConnHandle != connectionHandle ||
       characteristic->getSubscribedCount() == 0) {
     xSemaphoreGive(notificationTransportMutex);
     return TransportResult::Drop;
@@ -2571,14 +2584,15 @@ static void processDeferredNotifications() {
 
   const TransportResult result = sendWireNotification(
       pending.characteristic, pending.connectionHandle, pending.payload,
-      pending.length, "deferred");
+      pending.length, "deferred", pending.linkEpoch);
   const auto decision =
       ble_notification_dispatch_policy::decideAfterAttempt(result,
                                                             queuedBefore);
 
   bool continueLater = decision.continueLater;
   portENTER_CRITICAL(&deferredNotificationMux);
-  if (decision.consumeHead && deferredNotificationCount > 0) {
+  if (decision.consumeHead && deferredNotificationCount > 0 &&
+      pending.linkEpoch == notificationLinkEpoch) {
     deferredNotificationHead = static_cast<uint8_t>(
         (deferredNotificationHead + 1) % kDeferredNotificationCapacity);
     deferredNotificationCount--;
@@ -7299,11 +7313,13 @@ public:
 
 static bool resetOwnershipConnectionState() {
   if (!deviceOwnershipReady) {
+    retireDeferredNotifications();
     return true;
   }
   if (!takeOwnershipMutex(portMAX_DELAY, "connection_reset")) {
     return false;
   }
+  retireDeferredNotifications();
   deviceOwnership.resetConnection();
   ownershipPairingActiveSnapshot = false;
   xSemaphoreGive(deviceOwnershipMutex);
@@ -9322,20 +9338,17 @@ bool BLENavigationServer::confirmOwnershipPairing() {
   if (!epaper::pairingPresented()) return false;
 #endif
   bool confirmed = false;
-  std::string stableDeviceId;
   if (deviceOwnershipReady && deviceOwnershipMutex != nullptr &&
       xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) == pdTRUE) {
     confirmed = deviceOwnership.confirmPairingOnDevice();
     if (confirmed) {
-      stableDeviceId = deviceOwnership.deviceIdHex();
+      notifyAuthResponse("PAIR_READY|" + deviceOwnership.deviceIdHex());
     }
     xSemaphoreGive(deviceOwnershipMutex);
   }
   if (!confirmed) {
     return false;
   }
-  const std::string response = "PAIR_READY|" + stableDeviceId;
-  notifyAuthResponse(response.c_str());
   queueOwnershipUiUpdate();
   Serial.println("BLE: Ownership pairing confirmed with physical button press");
   return true;
