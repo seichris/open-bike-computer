@@ -382,6 +382,28 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
         self.assertIn("until you request its deletion", normalized_policy)
         self.assertIn(PRIVACY_POLICY_URL, disclosures)
 
+    def test_privacy_distinguishes_server_and_device_lifetimes(self):
+        policy = " ".join((REPO_ROOT / "ios-app/PRIVACY_POLICY.md").read_text().split())
+        checks = " ".join((REPO_ROOT / "docs/app-store-privacy-disclosures.md").read_text().split())
+        for text in (policy, checks):
+            self.assertIn("indefinitely until", text)
+            self.assertIn("seven days", text)
+            self.assertIn("bicino.com", text)
+            self.assertIn("one-use enrollment file expires within 24 hours", text)
+            self.assertIn("pairing lasts until", text.lower())
+        views = REPO_ROOT / "ios-app/BikeComputer/BikeComputer/Views"
+        for name in ("StravaRouteImportView", "SavedRoutesLibraryView"):
+            screen = (views / (name + ".swift")).read_text()
+            self.assertIn("bicino.com", screen)
+            self.assertIn("until deleted", screen)
+        sheet = (views / "StravaRouteImportView.swift").read_text()
+        self.assertLess(sheet.index("connectSection"), sheet.index("if coordinator.canDisconnect"))
+        self.assertIn("Retry cleanup", sheet)
+        privacy = (views / "SocialPrivacySettingsSections.swift").read_text()
+        self.assertIn("friendLive.pendingIDs", privacy)
+        self.assertIn("friendLive.stopSharingWithAll()", privacy)
+        self.assertNotIn("until you choose to share it in a group ride", privacy)
+
     def test_watch_settings_exposes_version_and_privacy_policy(self):
         watch_root = (
             IOS_PROJECT

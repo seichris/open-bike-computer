@@ -327,7 +327,7 @@ struct StravaRouteImportView: View {
     private var privacySection: some View {
         Section {
             Text(
-                "Bicino reads the selected route's name and geometry, keeps it on this iPhone and paired Apple Watch for seven days for offline navigation, then deletes the route data. You can reload it or disconnect and delete it sooner."
+                "This iPhone and paired Watch cache imported routes for seven days. When signed in, eligible imports sync privately to your Bicino library on bicino.com. The server keeps the name, route, directions and Strava link until deleted. Delete the copy in Saved Routes and sync, or remove it on the website."
             )
             Link("Bicino Privacy Policy", destination: AppPrivacyPolicy.url)
         } header: {

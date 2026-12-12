@@ -90,25 +90,47 @@ you are offline, when online routing is turned off for a Watch ride, or when
 Apple Maps returns a cycling route. If no bicycle route is found at all, the
 saved route stays on screen.
 
-Saved offline routes and coordinate-backed favorite names and coordinates are
-transferred between your paired iPhone and Watch using Apple's WatchConnectivity
-service. Unless you explicitly share a route or start a Group Ride as described
-below, they remain within the paired app workflow and are not sent to the
-Bicino backend. Offline route files enforce their provider retention metadata
-and are removed when they expire. You can delete a saved route from the iPhone;
-if it is currently active on Watch, deletion finishes when navigation stops.
+### Planning and saving routes
+
+When you ask Bicino to create a cycling route, its routing server receives
+the two endpoints of each leg and routing options to calculate directions.
+Your iPhone can transfer eligible offline routes and coordinate-backed
+favorites to your paired Watch using Apple's WatchConnectivity. Watch
+deletion can wait for reconnection or for navigation to stop. Saved
+Apple Maps and Bicino plans stay off the Watch.
+
+### Private route library
+
+When you save an eligible GPX import, Bicino plan or Strava route while signed
+in, your iPhone automatically uploads a private copy to your Bicino account
+when library sync is available. A new route saved while signed out stays
+local unless you choose to sync it to an account. Signing out leaves local
+files on the phone. Saved Apple Maps routes are excluded from this library.
+
+The library stores the route archive, including its name, provider, route ID,
+coordinates, navigation instructions, distance, revision and source information,
+with optional elevation gain and duration. Your library on bicino.com also
+shows route cards, including a map preview for GPX and Strava routes and the
+source URL for Strava. You can import GPX there. GPX and Bicino plans can sync
+back to your phone. Sharing with other riders requires a separate action.
+
+The server keeps private library copies indefinitely until you delete them or
+delete your account. This includes Strava routes even after the seven-day
+device cache expires or the Strava connection ends. Delete a linked route in
+Saved Routes and let the owning account sync, or delete it in your library at
+[bicino.com](https://bicino.com/account/routes). Check the website for older
+or separate copies. Deleting a private copy does not withdraw a separate
+shared snapshot or copies saved by other riders.
 
 ### Optional Strava route import
 
-If you choose **Import from Strava**, you paste a Strava route URL and connect
-your Strava account through Strava's authorization flow. The Bicino service
-stores your Strava athlete ID, granted scopes, access token, and refresh token
-in encrypted form, linked only to the random Bicino app-installation identifier.
-It uses them only to confirm that the requested route is a cycling route that
-Strava makes available to the connected account and to retrieve that route from
-Strava. The service relays the route GPX directly to your app with a no-store
-response and does not persist the route name, coordinates, distance,
-instructions, or GPX payload.
+If you choose **Import from Strava**, you can connect through Strava, browse
+your route list or provide a route URL. Bicino stores the Strava athlete ID,
+granted permissions and access and refresh tokens encrypted on the service.
+An authorization can be linked to multiple app installations, each with its
+own permissions. The import service checks access and relays route details
+and GPX to the app without storing the route in that relay. Saving an import
+can separately upload it to your private route library as described above.
 
 Your iPhone and paired Watch may cache a Strava route for no more than seven
 days from each successful import or reload. At the deadline they delete all
@@ -123,17 +145,19 @@ window. You can delete the bookmark at any time.
 While connected, Bicino may revalidate a cached route when its last successful
 check is more than 24 hours old. A definitive unavailable response deletes the
 cached route data immediately; a temporary network or service failure does not
-delete an otherwise unexpired route. Disconnecting Strava immediately disables
-the connection and removes Bicino's cached Strava routes and reload bookmarks
-from the iPhone, with exact Watch deletion delivered through the paired-device
-workflow. Bicino also revokes and deletes an unused backend connection after 30
-days without an authenticated Strava integration request.
+delete an otherwise unexpired route.
 
-When you disconnect, Bicino asks Strava to revoke the token and deletes the
-connection record. If Strava is temporarily unreachable, the connection stays
-disabled and the encrypted credential is retained only long enough to retry
-revocation; it is deleted after revocation succeeds and in all cases no later
-than 30 days after disconnection. Bicino's use of Strava data is also subject
+A confirmed disconnect pauses Strava use on this iPhone and requests removal
+of its cached routes and reload bookmarks, deletion of matching Watch copies,
+and removal of linked library copies through sync. A saved request retries
+unfinished phone and server steps when you reopen the app. Offline requests
+reach the service only when connected. Other phones can stay connected.
+When the last phone disconnects, Bicino asks Strava to revoke access and
+deletes the server authorization. An unavailable provider can delay revocation.
+Bicino keeps disabled credentials for retry until successful or for up to 30
+days. Inactive phone connections also expire after 30 days without use.
+
+Bicino's use of Strava data is also subject
 to [Strava's Privacy Policy](https://www.strava.com/legal/privacy).
 Strava may monitor and collect usage data generated by Bicino's use of the
 Strava API and may use that usage data for internal or external business
@@ -198,6 +222,20 @@ copy of the profile and your progress along the route to a connected bike
 computer that shows elevation; it is cleared when navigation stops or Bluetooth
 disconnects.
 
+## Optional Mac diagnostics
+
+When you pair a Mac in Diagnostics, your iPhone can receive limited diagnostic
+requests and deliver diagnostic bundles to that Mac over the local network
+while the app is in the foreground. Bundles include technical events and
+timings. Pending deliveries can retry when the app and network return.
+
+A new one-use enrollment file expires within 24 hours. The resulting pairing
+uses a separate phone credential and a certificate pin in device-only Keychain.
+Pairing lasts until you unpair on the phone or revoke it on the Mac. Older
+temporary pairings keep their expiry. Unpairing stops phone delivery. If the
+Mac was unreachable, revoke the pairing there too. Unpairing leaves local
+evidence, pending handoffs and the Mac's inbox in place.
+
 ## Installation identifier and network protection
 
 The Bicino service creates a random installation identifier and a high-entropy
@@ -242,8 +280,10 @@ reduced. You can delete workouts through Apple's Health or Fitness apps.
 Strava connection and route import are optional. In iPhone **Settings > Saved
 Routes**, you can delete an individual Strava route and its reload bookmark, or
 open **Import from Strava** and choose **Disconnect Strava and Delete Data** to
-remove all Bicino-held Strava data for this installation. These actions do not
-delete or modify your routes on Strava.
+request cleanup for this phone. If Bicino cannot identify a connection, you
+can clear cached data separately and reopen the screen online to disconnect.
+Review your private library separately. These actions do not change your
+routes on Strava.
 
 To request access to or deletion of offline-map service data, email the contact
 below and identify the saved map or map-job ID if available. We may ask for
@@ -273,7 +313,7 @@ Starting a Group Ride from your saved GPX or Apple Maps route uploads that saved
 route to Bicino, including its coordinates, navigation instructions and labels.
 Accepted riders receive the exact route and can save a copy on their iPhones.
 The route's sharing preference also controls access outside the group. Opening a
-saved route alone does not upload it. Apple Maps routes keep their Apple Maps
+saved route alone does not share it with other riders. Apple Maps routes keep their Apple Maps
 attribution and are not transferred to Watch.
 
 When you explicitly create, join, or accept an invitation to a Group Ride,
@@ -315,7 +355,7 @@ address. These hourly counters expire within two hours and are removed by
 scheduled maintenance.
 
 Account deletion disables social access immediately and queues retryable cleanup
-of publications and photos, including Firebase account deletion. A one-way digest
+of private library routes, publications and photos, including Firebase account deletion. A one-way digest
 of a deletion receipt held by your app is kept for 30 days so the app can confirm
 the deletion if its response was lost; it contains no profile or location data. Saved copies on
 another person's device cannot be recalled. Your private Apple Health workouts
