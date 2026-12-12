@@ -343,12 +343,13 @@ Consumed. `showMainTile` (`:2733`), `acceptPublishedMapFrame` (`:747`),
 `revealPendingMapTileIfReady` (`:2908`), `prepareNextMapScreenRenderAhead` (`:931`).
 Validity check duplicated at `:2762` and `:2774`; no timeout on `pending`.
 
-**UI-3 Nearby-places screen** — `mainScr.cpp:124-137` `NearbyView` (`showingMap`,
+**UI-3 Nearby-places screen** — `nearbyScr.cpp:42-70` `NearbyView` (`showingMap`,
 `querying`, `haveResults`, `waitingForPosition`, `querySequence`, `mapEpoch`,
 `lastQueryMs`, `radiusM`, `highlightedResult`) + LVGL hidden flags. Picker / WaitingGps /
-Querying / Results / ResultsStale / ChooserOpen × radius. `serviceNearbyScreen` (`:2586`,
-30 ms tick), `nearbyShowMapTap` (`:2135`), `nearbySearchFurther` (`:2161`),
-`showNearbyPicker`/`hideNearbyScreen` (`:2441`/`:2441`). "Unavailable" and "cancelled"
+Querying / Results / ResultsStale / ChooserOpen × radius. `serviceNearbyScreen` (`:598`,
+30 ms tick), `nearbyShowMapTap` (`:146`), `nearbySearchFurther` (`:170`),
+`showNearbyPicker`/`hideNearbyScreen` (`:434`/`:452`). (Moved out of `mainScr.cpp` with
+the device-string table; see [device strings](device-strings.md).) "Unavailable" and "cancelled"
 both encode as `querySequence=0`; the view is reset in three places with different
 field subsets.
 

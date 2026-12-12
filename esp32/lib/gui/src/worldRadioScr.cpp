@@ -4,6 +4,7 @@
 
 #include "../../tft/tft.hpp"
 #include "../../world_radio/world_radio_runtime.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <algorithm>
 #include <array>
@@ -234,9 +235,9 @@ void renderStatus(bool force = false) {
   updateReticle(snapshot.status.state, phoneReady);
 
   if (!phoneReady) {
-    lv_label_set_text(stationLabel, "Connect iPhone");
-    lv_label_set_text(stationBoldLabel, "Connect iPhone");
-    setPlaceText("Open Bicino on your iPhone");
+    lv_label_set_text(stationLabel, i18n::tr(i18n::Text::WorldRadioConnectIphone));
+    lv_label_set_text(stationBoldLabel, i18n::tr(i18n::Text::WorldRadioConnectIphone));
+    setPlaceText(i18n::tr(i18n::Text::WorldRadioOpenBicino));
     lv_label_set_text(countryLabel, "");
     lv_label_set_text(playLabel, LV_SYMBOL_PLAY);
     return;
@@ -418,7 +419,8 @@ void worldRadioScr(lv_obj_t *screen,
   lv_obj_set_style_bg_opa(screenRoot, LV_OPA_COVER, 0);
   lv_obj_clear_flag(screenRoot, LV_OBJ_FLAG_SCROLLABLE);
 
-  lv_obj_t *cycleButton = makeButton(screenRoot, 54, 42, "NEXT", cycleEvent);
+  lv_obj_t *cycleButton = makeButton(screenRoot, 54, 42,
+                                        i18n::tr(i18n::Text::WorldRadioNext), cycleEvent);
   lv_obj_align(cycleButton, LV_ALIGN_TOP_LEFT, 18, 12);
 
   stationLabel = lv_label_create(screenRoot);

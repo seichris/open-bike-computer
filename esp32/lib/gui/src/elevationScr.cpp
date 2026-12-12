@@ -1,6 +1,7 @@
 #include "elevationScr.hpp"
 
 #include "elevationPresentation.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include "../../route_elevation/route_elevation_runtime.hpp"
 #include "../../tft/tft.hpp"
@@ -274,10 +275,10 @@ void elevationScr(lv_obj_t *screen, const ElevationScreenCallbacks &callbacks) {
   lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
   lv_obj_clear_flag(root, LV_OBJ_FLAG_SCROLLABLE);
 
-  routeElevation = makeMetric(root, layout.primaryLeft, "ROUTE ELEV", &lv_font_montserrat_48);
-  routeGrade = makeMetric(root, layout.primaryRight, "ROUTE GRADE", &lv_font_montserrat_48);
-  totalAscent = makeMetric(root, layout.secondaryLeft, "TOTAL ASCENT", &lv_font_montserrat_32);
-  ascentRemaining = makeMetric(root, layout.secondaryRight, "TO CLIMB", &lv_font_montserrat_32);
+  routeElevation = makeMetric(root, layout.primaryLeft, i18n::tr(i18n::Text::ElevationRouteElevation), &lv_font_montserrat_48);
+  routeGrade = makeMetric(root, layout.primaryRight, i18n::tr(i18n::Text::ElevationRouteGrade), &lv_font_montserrat_48);
+  totalAscent = makeMetric(root, layout.secondaryLeft, i18n::tr(i18n::Text::ElevationTotalAscent), &lv_font_montserrat_32);
+  ascentRemaining = makeMetric(root, layout.secondaryRight, i18n::tr(i18n::Text::ElevationToClimb), &lv_font_montserrat_32);
 
   const std::size_t bytes =
       static_cast<std::size_t>(layout.chart.width) * static_cast<std::size_t>(layout.chart.height) * sizeof(uint16_t);

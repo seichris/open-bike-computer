@@ -1,0 +1,16 @@
+{
+  "generatedBy": "esp32/tools/generate_device_strings.py",
+  "source": "esp32/i18n/device-strings.json",
+  "note": "Characters the device strings need per Montserrat size, all languages together. Digits and phone-supplied text are not included.",
+  "montserrat": {
+    "10": " ENOZ",
+    "12": " /:ABCDEFHMNOPRSWZabcdefghiklmnoprstuvwxz",
+    "14": " (),-./:;?ABCDEFGHIKLMNOPRSTUWXZabcdefghiklmnopqrstuvwxyz",
+    "16": " /:ABCDEHIMPRSWabcdefghiklmnoprstuvwxz",
+    "18": " !&,-./:ABCDEFGHIKLMNOPRSTUVWabcdefghiklmnoprstuvwxyz",
+    "24": " %-.:?ABCDEFJLMNOPRSTUWZabcdefghiklmnoprstuvwy",
+    "32": " CMNPabcefghilmnoprstuvwy",
+    "38": " .CPWacdefghilmnorst",
+    "48": " fmnort"
+  }
+}

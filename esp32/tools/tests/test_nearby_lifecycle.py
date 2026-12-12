@@ -6,6 +6,9 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+MAIN_SCREEN = ROOT / "lib/gui/src/mainScr.cpp"
+# The Nearby screen itself; mainScr.cpp reaches it through nearbyScr.hpp.
+NEARBY_SCREEN = ROOT / "lib/gui/src/nearbyScr.cpp"
 
 
 def fragment(source, signature):
@@ -37,6 +40,7 @@ class NearbyLifecycleTests(unittest.TestCase):
                 [compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                  "-DMAP_POIS_RUNTIME_ENABLED=1",
                  "-I", str(ROOT / "lib/ble_navigation"),
+                 "-I", str(ROOT / "lib/i18n"),
                  "-I", str(ROOT / "lib/maps/src"),
                  str(fixture), "-o", str(binary)],
                 [str(binary), str(candidate)],
@@ -45,7 +49,7 @@ class NearbyLifecycleTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_both_hardware_short_presses_return_to_picker_before_cycling(self):
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
+        source = MAIN_SCREEN.read_text()
         fixture = r'''
 #include <cassert>
 bool isMainScreen=true;
@@ -57,7 +61,10 @@ namespace route_elevation_config { constexpr bool ENABLED=false; }
 constexpr unsigned NEARBY=7;
 unsigned activeTile=NEARBY, next=0, previous=0, picker=0;
 struct { bool showingMap=true; } nearby;
+namespace nearby_screen {
+bool showingMap() { return nearby.showingMap; }
 void showNearbyPicker() { ++picker; nearby.showingMap=false; }
+}
 void showNextMainScreen() { ++next; }
 void showPreviousMainScreen() { ++previous; }
 '''
@@ -83,7 +90,7 @@ int main() {
         self.run_fixture(fixture)
 
     def test_redrawing_map_layers_keeps_nearby_controls_above_them(self):
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
+        source = MAIN_SCREEN.read_text()
         fixture = r'''
 #include <algorithm>
 #include <cassert>
@@ -91,7 +98,7 @@ int main() {
 struct lv_obj_t { bool hidden=false; };
 lv_obj_t map, backdrop, route, positions, controls;
 std::vector<lv_obj_t *> layers{&map, &backdrop, &route, &positions, &controls};
-struct { lv_obj_t *overlay=&controls; } nearby;
+namespace nearby_screen { lv_obj_t *overlay() { return &controls; } }
 constexpr int MAP=0, NEARBY=7, LV_OBJ_FLAG_HIDDEN=1;
 int activeTile=NEARBY;
 bool lv_obj_has_flag(lv_obj_t *object, int flag) {
@@ -135,7 +142,7 @@ int main() {
         self.run_fixture(fixture)
 
     def test_icon_binding_retains_alpha_plane_on_creation_and_rebinding(self):
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
+        source = NEARBY_SCREEN.read_text()
         fixture = r'''
 #include <array>
 #include <cassert>
@@ -232,8 +239,8 @@ int main() {
         self.run_fixture(fixture)
 
     def test_picker_is_black_with_selection_borders_and_no_checkbox_or_map_back_button(self):
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
-        picker = fragment(source, "static void createNearbyScreen() {")
+        source = NEARBY_SCREEN.read_text()
+        picker = fragment(source, "void createNearbyScreen() {")
         state = fragment(source, "static void nearbyPickerStatus()")
         self.assertIn("lv_color_black()", picker)
         self.assertIn("lv_obj_remove_style_all(button)", picker)
@@ -243,23 +250,24 @@ int main() {
         self.assertIn("selected ? 3 : 0", state)
         self.assertIn("selected ? LV_OPA_30 : LV_OPA_TRANSP", state)
         self.assertIn("lv_obj_set_style_bg_color(button, lv_color_hex(0x80E8A1), 0)", picker)
-        self.assertNotIn("categoryChecks", source)
-        self.assertNotIn('"[x]"', source)
+        for screen in (source, MAIN_SCREEN.read_text()):
+            self.assertNotIn("categoryChecks", screen)
+            self.assertNotIn('"[x]"', screen)
+            self.assertNotIn("Direct distance - not route distance", screen)
         self.assertNotIn('"Categories"', picker)
-        self.assertNotIn("Direct distance - not route distance", source)
 
     def test_results_name_crowded_out_categories_and_mark_mixed_groups(self):
         # Nearby keeps ten per selected category. An absent category has no
         # matches in the searched coverage. Mixed groups retain their badge.
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
-        service = fragment(source, "static void serviceNearbyScreen(uint32_t nowMs) {")
+        source = NEARBY_SCREEN.read_text()
+        service = fragment(source, "void serviceNearbyScreen(uint32_t nowMs) {")
         self.assertIn("nearby.selectedMask, categories, count", service)
-        markers = fragment(source, "static void refreshNearbyMarkers(uint32_t nowMs) {")
+        markers = fragment(source, "void refreshNearbyMarkers(uint32_t nowMs) {")
         self.assertIn("const bool mixed = placed.category == 0;", markers)
         self.assertIn("mixed ? LV_OPA_COVER : LV_OPA_TRANSP", markers)
 
     def test_actual_status_keeps_absent_category_and_partial_coverage_warning(self):
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
+        source = NEARBY_SCREEN.read_text()
         fixture = r'''
 #include <algorithm>
 #include <cassert>
@@ -268,6 +276,9 @@ int main() {
 #include <cstring>
 #include <string>
 #include "mapNearbyLayout.hpp"
+#include "i18n.hpp"
+using i18n::Text;
+using i18n::tr;
 namespace map_nearby_storage {
 enum class Status {Ok, Unavailable, Corrupt, ReadFailed, ResourceRejected, Cancelled};
 }
@@ -324,7 +335,7 @@ int main() {
         self.run_fixture(fixture)
 
     def test_search_uses_current_position_source_not_onboard_receiver_fix(self):
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
+        source = NEARBY_SCREEN.read_text()
         fixture = r'''
 #include <cassert>
 #include <cmath>
@@ -333,6 +344,9 @@ int main() {
 #include <limits>
 #include "gps_input_freshness.hpp"
 #include "mapNearbyQuery.hpp"
+#include "i18n.hpp"
+using i18n::Text;
+using i18n::tr;
 bool isGpsFixed=false; // Onboard NMEA receiver has no fix indoors.
 struct Gps {
   struct Data { double latitude=31.2, longitude=121.4; } gpsData;
@@ -606,13 +620,16 @@ int main(int argc, char **argv) {
         self.run_fixture(fixture)
 
     def test_ui_retries_superseded_queries_not_slow_current_queries(self):
-        source = (ROOT / "lib/gui/src/mainScr.cpp").read_text()
+        source = NEARBY_SCREEN.read_text()
         header = (ROOT / "lib/maps/src/maps.hpp").read_text()
         fixture = r'''
 #include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <initializer_list>
+#include "i18n.hpp"
+using i18n::Text;
+using i18n::tr;
 struct Nearby {
   bool querying=true, haveResults=false;
   uint32_t querySequence=42, lastQueryMs=0;

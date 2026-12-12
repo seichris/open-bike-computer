@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import re
 import unittest
@@ -980,11 +981,23 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertIn("mapStateKnown", ble_source)
         self.assertIn("mapView.hasPublishedMapFrame()", ble_source)
 
-        self.assertIn('"No map for this area"', MAP_RENDERER_SOURCE)
-        self.assertIn('"Download a map\\nin the Bicino app"', MAP_RENDERER_SOURCE)
-        self.assertIn('"No microSD card"', MAP_RENDERER_SOURCE)
-        # One line: a second line would sit under the rider position marker.
-        self.assertIn('"Insert a microSD card and restart"', MAP_RENDERER_SOURCE)
+        # The no-map canvas text comes from the device string table.
+        strings = {
+            entry["name"]: entry["en"]
+            for entry in json.loads(
+                (ESP32_ROOT / "i18n" / "device-strings.json").read_text(
+                    encoding="utf-8"))["strings"]
+        }
+        show_no_map = function_body(MAP_RENDERER_SOURCE, "void Maps::showNoMap")
+        for name, text in (
+            ("MapNoMapForArea", "No map for this area"),
+            ("MapDownloadHint", "Download a map\nin the Bicino app"),
+            ("MapNoSdCard", "No microSD card"),
+            # One line: a second line would sit under the rider position marker.
+            ("MapInsertSdHint", "Insert a microSD card and restart"),
+        ):
+            self.assertIn("i18n::Text::" + name, show_no_map)
+            self.assertEqual(strings[name], text)
 
     def test_initial_map_canvas_allocation_does_not_stop_control_worker(self):
         create = function_body(MAP_RENDERER_SOURCE, "void Maps::createMapScrSprites")

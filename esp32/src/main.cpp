@@ -68,6 +68,7 @@
 #include "ownership_button_policy.hpp"
 #include "power_metrics.hpp"
 #include "mainScr.hpp"
+#include "i18n.hpp"
 #include "power_management.hpp"
 #include "route_overlay.hpp"
 #include "ride_automation_runtime.hpp"
@@ -166,7 +167,7 @@ static void updateMapActivationProgressOverlay() {
   }
 
   lv_label_set_text_fmt(mapActivationProgressLabel,
-                        "Map Upload Progress:\nStep %u - %u%%",
+                        i18n::tr(i18n::Text::MapUploadProgress),
                         static_cast<unsigned>(activation.step),
                         static_cast<unsigned>(activation.progress));
   lv_bar_set_value(mapActivationProgressBar, activation.progress, LV_ANIM_OFF);
@@ -531,7 +532,7 @@ static void prepareShutdownDeferredNotice() {
   lv_obj_set_style_text_color(label, lv_color_white(), 0);
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_text_static(label,
-      "Shutdown deferred\n\nLeave device powered on");
+                           i18n::tr(i18n::Text::MapShutdownDeferred));
   lv_obj_center(label);
   lv_obj_add_flag(shutdownDeferredNotice, LV_OBJ_FLAG_HIDDEN);
 }

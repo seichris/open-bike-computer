@@ -147,7 +147,8 @@ void layoutTime() {
 void show(lv_obj_t *page, const Model &model) {
   if (lv_obj_get_child_count(page) == 0)
     build(page);
-  char text[24];
+  // Room for a translated date ("mer. 11 déc.") or waiting line.
+  char text[48];
   formatDate(model, text, sizeof(text));
   setText(date, text);
   formatHour(model, text, sizeof(text));

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../ble_navigation/workout_telemetry_state.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -283,10 +284,12 @@ inline uint8_t zoneCount(const ViewModel &model, bool power = false) {
 }
 inline const char *zoneTitle(const ViewModel &model, bool power = false) {
   const auto &zone = power ? model.zones.power : model.zones.heartRate;
-  if (!zone.received) return power ? "Power zone" : "HR zone";
-  if (!zone.count) return power ? "Power zone" : "HR zone";
-  return zone.native() ? (power ? "Power: Health" : "HR: Health")
-                       : "HR: Bicino";
+  using i18n::Text;
+  if (!zone.received || !zone.count)
+    return i18n::tr(power ? Text::RidePowerZone : Text::RideHeartRateZone);
+  return i18n::tr(zone.native() ? (power ? Text::RidePowerZoneHealth
+                                         : Text::RideHeartRateZoneHealth)
+                                : Text::RideHeartRateZoneBicino);
 }
 
 inline void formatEnergy(const ViewModel &model, char *buffer,
@@ -338,21 +341,22 @@ inline BottomMetricSelection selectBottomMetrics(const ViewModel &model) {
 }
 
 inline const char *bottomMetricTitle(BottomMetric metric) {
+  using i18n::Text;
   switch (metric) {
   case BottomMetric::WallElapsed:
-    return "Elapsed";
+    return i18n::tr(Text::RideElapsedTime);
   case BottomMetric::Altitude:
-    return "Altitude m";
+    return i18n::tr(Text::RideAltitude);
   case BottomMetric::RouteRemaining:
-    return "Route left";
+    return i18n::tr(Text::RideRouteRemaining);
   case BottomMetric::Power:
-    return "Power W";
+    return i18n::tr(Text::RidePower);
   case BottomMetric::Cadence:
-    return "Cadence rpm";
+    return i18n::tr(Text::RideCadence);
   case BottomMetric::MaximumSpeed:
-    return "Max speed";
+    return i18n::tr(Text::RideMaximumSpeed);
   case BottomMetric::Energy:
-    return "Calories";
+    return i18n::tr(Text::RideCalories);
   }
   return "--";
 }
@@ -385,36 +389,6 @@ inline void formatBottomMetric(BottomMetric metric, const ViewModel &model,
   unavailable(buffer, size);
 }
 
-inline const char *statusLabel(const ViewModel &model) {
-  if (!model.usesWorkout && model.stale) return "GPS stale / unavailable";
-  if (!model.usesWorkout) {
-    return "LEGACY RIDE";
-  }
-  if (model.stale) {
-    return "LINK LOST";
-  }
-  switch (model.sessionState) {
-  case SessionState::Starting:
-    return "STARTING";
-  case SessionState::Running:
-    return "LIVE";
-  case SessionState::Paused:
-    return model.pauseOrigin ==
-                   workout_telemetry_protocol::PauseOrigin::Automatic
-               ? "AUTO-PAUSED"
-               : "PAUSED";
-  case SessionState::Ending:
-    return "ENDING";
-  case SessionState::Ended:
-    return "ENDED";
-  case SessionState::Failed:
-    return "FAILED";
-  case SessionState::Idle:
-    return "LEGACY RIDE";
-  }
-  return "--";
-}
-
 inline bool shouldShowStatus(const ViewModel &model) {
   if (!model.usesWorkout && model.stale) return true;
   if (!model.usesWorkout) {
@@ -427,28 +401,32 @@ inline bool shouldShowStatus(const ViewModel &model) {
          model.sessionState != SessionState::Idle;
 }
 
-inline const char *sourceFreshnessLabel(const ViewModel &model) {
-  if (!model.usesWorkout) {
-    return "PHONE GPS";
+// The status word at the top of Ride Stats. Empty while it is hidden: a
+// phone-GPS ride with fresh data, or a running or idle workout.
+inline const char *statusLabel(const ViewModel &model) {
+  using i18n::Text;
+  if (!shouldShowStatus(model)) return "";
+  if (!model.usesWorkout) return i18n::tr(Text::RideStatusGpsStale);
+  if (model.stale) return i18n::tr(Text::RideStatusLinkLost);
+  switch (model.sessionState) {
+  case SessionState::Starting:
+    return i18n::tr(Text::RideStatusStarting);
+  case SessionState::Paused:
+    return i18n::tr(model.pauseOrigin ==
+                            workout_telemetry_protocol::PauseOrigin::Automatic
+                        ? Text::RideStatusAutoPaused
+                        : Text::RideStatusPaused);
+  case SessionState::Ending:
+    return i18n::tr(Text::RideStatusEnding);
+  case SessionState::Ended:
+    return i18n::tr(Text::RideStatusEnded);
+  case SessionState::Failed:
+    return i18n::tr(Text::RideStatusFailed);
+  case SessionState::Running:
+  case SessionState::Idle:
+    break;
   }
-  if (model.stale) {
-    return "WATCH / LINK LOST";
-  }
-  if (model.sessionState == SessionState::Failed) {
-    return "WATCH / FAILED";
-  }
-  if (model.sessionState == SessionState::Ended) {
-    return "WATCH / FINAL";
-  }
-  if ((model.sourceFlags &
-       workout_telemetry_protocol::SOURCE_PAIRED_SPEED_SENSOR) != 0) {
-    return "SPEED SENSOR / LIVE";
-  }
-  if ((model.sourceFlags &
-       workout_telemetry_protocol::SOURCE_WATCH_GPS_SPEED) != 0) {
-    return "WATCH GPS / LIVE";
-  }
-  return "WATCH / LIVE";
+  return "";
 }
 
 } // namespace ride_telemetry_presenter

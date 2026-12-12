@@ -557,8 +557,8 @@ jobs:
       - name: GUI layout host tests
         if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'esp32-host-gui-layout-host-tests')
         run: python3 "${{ github.workspace }}/tools/dev_check.py" --check esp32-host-gui-layout-host-tests --report "$RUNNER_TEMP/dev-checks/esp32-host-gui-layout-host-tests/results.json"
-      - name: Fetch pinned LVGL for actual e-paper workout replay
-        if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'epaper-workout-lvgl')
+      - name: Fetch pinned LVGL for actual e-paper workout replay and device-string measurement
+        if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'epaper-workout-lvgl') || contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'device-strings-measure')
         run: |
           git init "$RUNNER_TEMP/epaper-lvgl"
           git -C "$RUNNER_TEMP/epaper-lvgl" fetch --depth=1 \
@@ -569,6 +569,11 @@ jobs:
         env:
           EPAPER_LVGL_SOURCE: ${{ runner.temp }}/epaper-lvgl
         run: python3 "${{ github.workspace }}/tools/dev_check.py" --check epaper-workout-lvgl --report "$RUNNER_TEMP/dev-checks/epaper-workout-lvgl/results.json"
+      - name: Device strings fit their boxes
+        if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'device-strings-measure')
+        env:
+          EPAPER_LVGL_SOURCE: ${{ runner.temp }}/epaper-lvgl
+        run: python3 "${{ github.workspace }}/tools/dev_check.py" --check device-strings-measure --report "$RUNNER_TEMP/dev-checks/device-strings-measure/results.json"
       - name: Power metrics host tests
         if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'esp32-host-power-metrics-host-tests')
         run: python3 "${{ github.workspace }}/tools/dev_check.py" --check esp32-host-power-metrics-host-tests --report "$RUNNER_TEMP/dev-checks/esp32-host-power-metrics-host-tests/results.json"

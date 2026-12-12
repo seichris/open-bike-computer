@@ -2,6 +2,7 @@
 
 #include "../../local_time/local_time.hpp"
 #include "../../local_time/solar_times.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -116,18 +117,25 @@ inline const char *suffix(const Model &model) {
 }
 
 inline void formatDate(const Model &model, char *out, std::size_t size) {
-  static constexpr const char *weekdays[] = {"Sun", "Mon", "Tue", "Wed",
-                                             "Thu", "Fri", "Sat"};
-  static constexpr const char *months[] = {"Jan", "Feb", "Mar", "Apr",
-                                           "May", "Jun", "Jul", "Aug",
-                                           "Sep", "Oct", "Nov", "Dec"};
+  using i18n::Text;
+  static constexpr Text weekdays[] = {
+      Text::ClockWeekdaySun, Text::ClockWeekdayMon, Text::ClockWeekdayTue,
+      Text::ClockWeekdayWed, Text::ClockWeekdayThu, Text::ClockWeekdayFri,
+      Text::ClockWeekdaySat};
+  static constexpr Text months[] = {
+      Text::ClockMonthJan, Text::ClockMonthFeb, Text::ClockMonthMar,
+      Text::ClockMonthApr, Text::ClockMonthMay, Text::ClockMonthJun,
+      Text::ClockMonthJul, Text::ClockMonthAug, Text::ClockMonthSep,
+      Text::ClockMonthOct, Text::ClockMonthNov, Text::ClockMonthDec};
   if (!model.timeValid || model.weekday > 6 || model.month < 1 ||
       model.month > 12) {
-    std::snprintf(out, size, "Waiting for time");
+    std::snprintf(out, size, "%s", i18n::tr(Text::ClockWaitingForTime));
     return;
   }
-  std::snprintf(out, size, "%s %u %s", weekdays[model.weekday],
-                static_cast<unsigned>(model.day), months[model.month - 1]);
+  std::snprintf(out, size, i18n::tr(Text::ClockDate),
+                i18n::tr(weekdays[model.weekday]),
+                static_cast<unsigned>(model.day),
+                i18n::tr(months[model.month - 1]));
 }
 
 inline void formatSunTime(const Model &model, bool sunrise, char *out,

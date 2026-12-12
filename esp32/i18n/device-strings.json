@@ -1,0 +1,4174 @@
+{
+  "schema_version": 1,
+  "languages": [
+    "en"
+  ],
+  "boards": {
+    "round466": {
+      "targets": [
+        "WAVESHARE_AMOLED_175",
+        "WAVESHARE_AMOLED_175_GNSS"
+      ],
+      "width": 466,
+      "height": 466,
+      "round": true
+    },
+    "rect410x502": {
+      "targets": [
+        "WAVESHARE_AMOLED_206"
+      ],
+      "width": 410,
+      "height": 502,
+      "round": false
+    },
+    "epaper480x800": {
+      "targets": [
+        "WAVESHARE_EPAPER_397"
+      ],
+      "width": 480,
+      "height": 800,
+      "round": false
+    }
+  },
+  "labels": {
+    "ClockDate": {
+      "round466": {
+        "font": 24,
+        "x": 0,
+        "y": 108,
+        "width": 466,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "clockFaceScr.cpp:101 date label lv_font_montserrat_24, LV_ALIGN_CENTER (0,-size*24/100), content-sized (never wraps, lv_label.c:753-757); width = page width"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 0,
+        "y": 139,
+        "width": 410,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "clockFaceScr.cpp:101 date label lv_font_montserrat_24, LV_ALIGN_CENTER (0,-size*24/100), content-sized (never wraps, lv_label.c:753-757); width = page width"
+      },
+      "epaper480x800": {
+        "font": 24,
+        "x": 0,
+        "y": 271,
+        "width": 480,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "clockFaceScr.cpp:101 date label lv_font_montserrat_24, LV_ALIGN_CENTER (0,-size*24/100), content-sized (never wraps, lv_label.c:753-757); width = page width"
+      }
+    },
+    "ElevationDetail": {
+      "round466": {
+        "font": 18,
+        "x": 58,
+        "y": 290,
+        "width": 350,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "detail elevationScr.cpp:311-312 lv_font_montserrat_18, box {message.x, message.y+32, message.width, 26}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 25,
+        "y": 318,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "detail elevationScr.cpp:311-312 lv_font_montserrat_18, box {message.x, message.y+32, message.width, 26}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      }
+    },
+    "ElevationFooter": {
+      "round466": {
+        "font": 14,
+        "x": 73,
+        "y": 376,
+        "width": 320,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "footer elevationScr.cpp:313 lv_font_montserrat_14, layout.footer {W/2-160, chart.bottom+12, 320, 22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 45,
+        "y": 444,
+        "width": 320,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "footer elevationScr.cpp:313 lv_font_montserrat_14, layout.footer {W/2-160, chart.bottom+12, 320, 22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      }
+    },
+    "ElevationHeadline": {
+      "round466": {
+        "font": 24,
+        "x": 58,
+        "y": 258,
+        "width": 350,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "headline elevationScr.cpp:309-310 lv_font_montserrat_24, box {message.x, message.y, message.width, 30}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 25,
+        "y": 286,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "headline elevationScr.cpp:309-310 lv_font_montserrat_24, box {message.x, message.y, message.width, 30}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      }
+    },
+    "ElevationRouteElevation": {
+      "round466": {
+        "font": 18,
+        "x": 89,
+        "y": 58,
+        "width": 140,
+        "lines": 1,
+        "align": "center",
+        "centerX": 159,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:277 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 20,
+        "y": 40,
+        "width": 185,
+        "lines": 1,
+        "align": "center",
+        "centerX": 112.5,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:277 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      }
+    },
+    "ElevationRouteGrade": {
+      "round466": {
+        "font": 18,
+        "x": 237,
+        "y": 58,
+        "width": 140,
+        "lines": 1,
+        "align": "center",
+        "centerX": 307,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:278 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 205,
+        "y": 40,
+        "width": 185,
+        "lines": 1,
+        "align": "center",
+        "centerX": 297.5,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:278 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      }
+    },
+    "ElevationToClimb": {
+      "round466": {
+        "font": 18,
+        "x": 237,
+        "y": 140,
+        "width": 140,
+        "lines": 1,
+        "align": "center",
+        "centerX": 307,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:280 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 205,
+        "y": 122,
+        "width": 185,
+        "lines": 1,
+        "align": "center",
+        "centerX": 297.5,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:280 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      }
+    },
+    "ElevationTotalAscent": {
+      "round466": {
+        "font": 18,
+        "x": 89,
+        "y": 140,
+        "width": 140,
+        "lines": 1,
+        "align": "center",
+        "centerX": 159,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:279 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 20,
+        "y": 122,
+        "width": 185,
+        "lines": 1,
+        "align": "center",
+        "centerX": 112.5,
+        "confidence": "exact",
+        "source": "elevationScr.cpp:279 makeMetric title (:81) lv_font_montserrat_18, box {x,y,columnWidth,22}; elevationPresentation.hpp:41-57 makeLayout; makeLabel elevationScr.cpp:65-77 (fixed size, LV_LABEL_LONG_CLIP, centred)"
+      }
+    },
+    "EpaperActionsTitle": {
+      "epaper480x800": {
+        "font": 24,
+        "x": 40,
+        "y": 292,
+        "width": 400,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "epaper_ui.cpp:104-113,74-83: menu 440x360 centred on lv_layer_top (x=20,y=220; theme card pad 16 + border 2); menuText width 400 centred (x=40), lv_font_montserrat_24, content height 8 lines (216 px) centred -> top y=292; each action line is prefixed by \"> \" or 3 spaces; line 1"
+      }
+    },
+    "EpaperBack": {
+      "epaper480x800": {
+        "font": 24,
+        "x": 40,
+        "y": 454,
+        "width": 400,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "epaper_ui.cpp:104-113,74-83: menu 440x360 centred on lv_layer_top (x=20,y=220; theme card pad 16 + border 2); menuText width 400 centred (x=40), lv_font_montserrat_24, content height 8 lines (216 px) centred -> top y=292; each action line is prefixed by \"> \" or 3 spaces; line 7"
+      }
+    },
+    "EpaperRecenterMap": {
+      "epaper480x800": {
+        "font": 24,
+        "x": 40,
+        "y": 400,
+        "width": 400,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "epaper_ui.cpp:104-113,74-83: menu 440x360 centred on lv_layer_top (x=20,y=220; theme card pad 16 + border 2); menuText width 400 centred (x=40), lv_font_montserrat_24, content height 8 lines (216 px) centred -> top y=292; each action line is prefixed by \"> \" or 3 spaces; line 5"
+      }
+    },
+    "EpaperScreenControls": {
+      "epaper480x800": {
+        "font": 24,
+        "x": 40,
+        "y": 427,
+        "width": 400,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "epaper_ui.cpp:104-113,74-83: menu 440x360 centred on lv_layer_top (x=20,y=220; theme card pad 16 + border 2); menuText width 400 centred (x=40), lv_font_montserrat_24, content height 8 lines (216 px) centred -> top y=292; each action line is prefixed by \"> \" or 3 spaces; line 6"
+      }
+    },
+    "EpaperStatus": {
+      "epaper480x800": {
+        "font": 18,
+        "x": 10,
+        "y": 773,
+        "width": 460,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "one line as designed; extra lines are not clipped but grow upward over the screen content",
+        "source": "statusLabel epaper_ui.cpp:205-212: lv_layer_top label width 460, centred text, lv_font_montserrat_18, LV_ALIGN_BOTTOM_MID -6, default LONG_WRAP with content height"
+      }
+    },
+    "EpaperZoomIn": {
+      "epaper480x800": {
+        "font": 24,
+        "x": 40,
+        "y": 346,
+        "width": 400,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "epaper_ui.cpp:104-113,74-83: menu 440x360 centred on lv_layer_top (x=20,y=220; theme card pad 16 + border 2); menuText width 400 centred (x=40), lv_font_montserrat_24, content height 8 lines (216 px) centred -> top y=292; each action line is prefixed by \"> \" or 3 spaces; line 3"
+      }
+    },
+    "EpaperZoomOut": {
+      "epaper480x800": {
+        "font": 24,
+        "x": 40,
+        "y": 373,
+        "width": 400,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "epaper_ui.cpp:104-113,74-83: menu 440x360 centred on lv_layer_top (x=20,y=220; theme card pad 16 + border 2); menuText width 400 centred (x=40), lv_font_montserrat_24, content height 8 lines (216 px) centred -> top y=292; each action line is prefixed by \"> \" or 3 spaces; line 4"
+      }
+    },
+    "FriendsOrientation": {
+      "round466": {
+        "font": 12,
+        "x": 0,
+        "y": 305,
+        "width": 466,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "social_riders_view.cpp:98-115: content-sized label (no wrap) lv_font_montserrat_12, LV_ALIGN_CENTER (0,80) in positionOverlay (100%x100% of mapTile, maps.cpp:9045-9047); width = screen width"
+      },
+      "rect410x502": {
+        "font": 12,
+        "x": 0,
+        "y": 323,
+        "width": 410,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "social_riders_view.cpp:98-115: content-sized label (no wrap) lv_font_montserrat_12, LV_ALIGN_CENTER (0,80) in positionOverlay (100%x100% of mapTile, maps.cpp:9045-9047); width = screen width"
+      },
+      "epaper480x800": {
+        "font": 12,
+        "x": 0,
+        "y": 472,
+        "width": 480,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "social_riders_view.cpp:98-115: content-sized label (no wrap) lv_font_montserrat_12, LV_ALIGN_CENTER (0,80) in positionOverlay (100%x100% of mapTile, maps.cpp:9045-9047); width = screen width"
+      }
+    },
+    "GaugeAverageCadence": {
+      "round466": {
+        "font": 14,
+        "x": 233,
+        "y": 355,
+        "width": 158,
+        "lines": 1,
+        "align": "center",
+        "centerX": 312,
+        "confidence": "derived",
+        "assumption": "label kept clear of the centre divider, symmetric about its own centre",
+        "source": "showPowerCadence rideGaugeScr.cpp:204-207: label \"Avg rpm\" 14 px at (+size*17/100, size*28/100) centre-aligned, content-sized; limit = the 1 px divider at the page centre (box at y size*32/100, height size/10) on the left, mirrored on the right"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 205,
+        "y": 357,
+        "width": 138,
+        "lines": 1,
+        "align": "center",
+        "centerX": 274,
+        "confidence": "derived",
+        "assumption": "label kept clear of the centre divider, symmetric about its own centre",
+        "source": "showPowerCadence rideGaugeScr.cpp:204-207: label \"Avg rpm\" 14 px at (+size*17/100, size*28/100) centre-aligned, content-sized; limit = the 1 px divider at the page centre (box at y size*32/100, height size/10) on the left, mirrored on the right"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 240,
+        "y": 526,
+        "width": 162,
+        "lines": 1,
+        "align": "center",
+        "centerX": 321,
+        "confidence": "derived",
+        "assumption": "label kept clear of the centre divider, symmetric about its own centre",
+        "source": "showPowerCadence rideGaugeScr.cpp:204-207: label \"Avg rpm\" 14 px at (+size*17/100, size*28/100) centre-aligned, content-sized; limit = the 1 px divider at the page centre (box at y size*32/100, height size/10) on the left, mirrored on the right"
+      }
+    },
+    "GaugeAverageSpeedUnit": {
+      "round466": {
+        "font": 14,
+        "x": 105,
+        "y": 290,
+        "width": 256,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "limit is the inside of the 270-degree speed arc at the label row (sqrt(r_in^2-dy^2)*2); arc drawn inside its box",
+        "source": "showSpeed rideGaugeScr.cpp:172-177: label \"avg km/h\" 14 px, LV_ALIGN_CENTER (0, size*14/100), content-sized; width = inner chord of the speed arc (diameter size*69/100, stroke size/30, centred at +size/100) at the label bottom row"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 93,
+        "y": 300,
+        "width": 225,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "limit is the inside of the 270-degree speed arc at the label row (sqrt(r_in^2-dy^2)*2); arc drawn inside its box",
+        "source": "showSpeed rideGaugeScr.cpp:172-177: label \"avg km/h\" 14 px, LV_ALIGN_CENTER (0, size*14/100), content-sized; width = inner chord of the speed arc (diameter size*69/100, stroke size/30, centred at +size/100) at the label bottom row"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 109,
+        "y": 459,
+        "width": 263,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "limit is the inside of the 270-degree speed arc at the label row (sqrt(r_in^2-dy^2)*2); arc drawn inside its box",
+        "source": "showSpeed rideGaugeScr.cpp:172-177: label \"avg km/h\" 14 px, LV_ALIGN_CENTER (0, size*14/100), content-sized; width = inner chord of the speed arc (diameter size*69/100, stroke size/30, centred at +size/100) at the label bottom row"
+      }
+    },
+    "GaugeCadence": {
+      "round466": {
+        "font": 18,
+        "x": 89,
+        "y": 236,
+        "width": 215,
+        "lines": 1,
+        "align": "left",
+        "confidence": "derived",
+        "assumption": "limit is the power/cadence ring to the right; label is content-sized and never wraps",
+        "source": "sensorRow rideGaugeScr.cpp:139-152: title lv_font_montserrat_18, LV_ALIGN_LEFT_MID at W/2 - size*31/100 (size=min(W,H)); width = up to the left edge of the ring (diameter size*17/100 centred at +size*24/100), which overlaps the title row vertically"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 78,
+        "y": 253,
+        "width": 190,
+        "lines": 1,
+        "align": "left",
+        "confidence": "derived",
+        "assumption": "limit is the power/cadence ring to the right; label is content-sized and never wraps",
+        "source": "sensorRow rideGaugeScr.cpp:139-152: title lv_font_montserrat_18, LV_ALIGN_LEFT_MID at W/2 - size*31/100 (size=min(W,H)); width = up to the left edge of the ring (diameter size*17/100 centred at +size*24/100), which overlaps the title row vertically"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 92,
+        "y": 404,
+        "width": 222,
+        "lines": 1,
+        "align": "left",
+        "confidence": "derived",
+        "assumption": "limit is the power/cadence ring to the right; label is content-sized and never wraps",
+        "source": "sensorRow rideGaugeScr.cpp:139-152: title lv_font_montserrat_18, LV_ALIGN_LEFT_MID at W/2 - size*31/100 (size=min(W,H)); width = up to the left edge of the ring (diameter size*17/100 centred at +size*24/100), which overlaps the title row vertically"
+      }
+    },
+    "GaugeElapsed": {
+      "round466": {
+        "font": 14,
+        "x": 75,
+        "y": 355,
+        "width": 158,
+        "lines": 1,
+        "align": "center",
+        "centerX": 154,
+        "confidence": "derived",
+        "assumption": "content-sized label; limit = twice the distance from its centre to the vertical divider at the page centre (rideGaugeScr.cpp:204 box at size*32/100 spans the label row)",
+        "source": "Power & Cadence gauge rideGaugeScr.cpp:205-206 label(page,\"Elapsed\",14,-size*17/100,size*28/100), LV_ALIGN_CENTER; size=min(W,H)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 67,
+        "y": 357,
+        "width": 138,
+        "lines": 1,
+        "align": "center",
+        "centerX": 136,
+        "confidence": "derived",
+        "assumption": "content-sized label; limit = twice the distance from its centre to the vertical divider at the page centre (rideGaugeScr.cpp:204 box at size*32/100 spans the label row)",
+        "source": "Power & Cadence gauge rideGaugeScr.cpp:205-206 label(page,\"Elapsed\",14,-size*17/100,size*28/100), LV_ALIGN_CENTER; size=min(W,H)"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 78,
+        "y": 526,
+        "width": 162,
+        "lines": 1,
+        "align": "center",
+        "centerX": 159,
+        "confidence": "derived",
+        "assumption": "content-sized label; limit = twice the distance from its centre to the vertical divider at the page centre (rideGaugeScr.cpp:204 box at size*32/100 spans the label row)",
+        "source": "Power & Cadence gauge rideGaugeScr.cpp:205-206 label(page,\"Elapsed\",14,-size*17/100,size*28/100), LV_ALIGN_CENTER; size=min(W,H)"
+      }
+    },
+    "GaugePower": {
+      "round466": {
+        "font": 18,
+        "x": 89,
+        "y": 111,
+        "width": 215,
+        "lines": 1,
+        "align": "left",
+        "confidence": "derived",
+        "assumption": "limit is the power/cadence ring to the right; label is content-sized and never wraps",
+        "source": "sensorRow rideGaugeScr.cpp:139-152: title lv_font_montserrat_18, LV_ALIGN_LEFT_MID at W/2 - size*31/100 (size=min(W,H)); width = up to the left edge of the ring (diameter size*17/100 centred at +size*24/100), which overlaps the title row vertically"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 78,
+        "y": 143,
+        "width": 190,
+        "lines": 1,
+        "align": "left",
+        "confidence": "derived",
+        "assumption": "limit is the power/cadence ring to the right; label is content-sized and never wraps",
+        "source": "sensorRow rideGaugeScr.cpp:139-152: title lv_font_montserrat_18, LV_ALIGN_LEFT_MID at W/2 - size*31/100 (size=min(W,H)); width = up to the left edge of the ring (diameter size*17/100 centred at +size*24/100), which overlaps the title row vertically"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 92,
+        "y": 275,
+        "width": 222,
+        "lines": 1,
+        "align": "left",
+        "confidence": "derived",
+        "assumption": "limit is the power/cadence ring to the right; label is content-sized and never wraps",
+        "source": "sensorRow rideGaugeScr.cpp:139-152: title lv_font_montserrat_18, LV_ALIGN_LEFT_MID at W/2 - size*31/100 (size=min(W,H)); width = up to the left edge of the ring (diameter size*17/100 centred at +size*24/100), which overlaps the title row vertically"
+      }
+    },
+    "MapDownloadHint": {
+      "round466": {
+        "font": 16,
+        "x": 0,
+        "y": 227,
+        "width": 466,
+        "lines": 2,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
+        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      },
+      "rect410x502": {
+        "font": 16,
+        "x": 0,
+        "y": 245,
+        "width": 410,
+        "lines": 2,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
+        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      },
+      "epaper480x800": {
+        "font": 16,
+        "x": 0,
+        "y": 394,
+        "width": 480,
+        "lines": 2,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
+        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      }
+    },
+    "MapInsertSdHint": {
+      "round466": {
+        "font": 16,
+        "x": 0,
+        "y": 227,
+        "width": 466,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred)",
+        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      },
+      "rect410x502": {
+        "font": 16,
+        "x": 0,
+        "y": 245,
+        "width": 410,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred)",
+        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      },
+      "epaper480x800": {
+        "font": 16,
+        "x": 0,
+        "y": 394,
+        "width": 480,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred)",
+        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      }
+    },
+    "MapNoMapTitle": {
+      "round466": {
+        "font": 24,
+        "x": 0,
+        "y": 187,
+        "width": 466,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
+        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 0,
+        "y": 205,
+        "width": 410,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
+        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      },
+      "epaper480x800": {
+        "font": 24,
+        "x": 0,
+        "y": 354,
+        "width": 480,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
+        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+      }
+    },
+    "MapShutdownDeferred": {
+      "round466": {
+        "font": 14,
+        "x": 24,
+        "y": 209,
+        "width": 418,
+        "lines": 27,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "lines = content height / 16; only the notice is shown",
+        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 24,
+        "y": 227,
+        "width": 362,
+        "lines": 29,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "lines = content height / 16; only the notice is shown",
+        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 24,
+        "y": 376,
+        "width": 432,
+        "lines": 48,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "lines = content height / 16; only the notice is shown",
+        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+      }
+    },
+    "MapUploadProgress": {
+      "round466": {
+        "font": 24,
+        "x": 32,
+        "y": 336,
+        "width": 402,
+        "lines": 2,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 32,
+        "y": 372,
+        "width": 346,
+        "lines": 2,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+      },
+      "epaper480x800": {
+        "font": 24,
+        "x": 32,
+        "y": 670,
+        "width": 416,
+        "lines": 2,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+      }
+    },
+    "MusicNeedsTouchScreen": {
+      "epaper480x800": {
+        "font": 24,
+        "x": 48,
+        "y": 343,
+        "width": 384,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "subtitle musicScr.cpp:233-234 lv_font_montserrat_24, width size*80/100, y -size*9/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      }
+    },
+    "MusicPairButton": {
+      "round466": {
+        "font": 24,
+        "x": 130,
+        "y": 340,
+        "width": 205,
+        "lines": 1,
+        "align": "center",
+        "centerX": 232.5,
+        "confidence": "exact",
+        "source": "pair button musicScr.cpp:266-272: size*44/100 x size*14/100 at (0,size*26/100), remove_style_all (no padding); label content-sized, lv_obj_center, clipped by the button"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 115,
+        "y": 343,
+        "width": 180,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "pair button musicScr.cpp:266-272: size*44/100 x size*14/100 at (0,size*26/100), remove_style_all (no padding); label content-sized, lv_obj_center, clipped by the button"
+      }
+    },
+    "MusicSubtitle": {
+      "round466": {
+        "font": 24,
+        "x": 47,
+        "y": 178,
+        "width": 372,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "subtitle musicScr.cpp:233-234 lv_font_montserrat_24, width size*80/100, y -size*9/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 41,
+        "y": 201,
+        "width": 328,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "subtitle musicScr.cpp:233-234 lv_font_montserrat_24, width size*80/100, y -size*9/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      }
+    },
+    "MusicTitle": {
+      "round466": {
+        "font": 32,
+        "x": 51,
+        "y": 127,
+        "width": 363,
+        "lines": 1,
+        "align": "center",
+        "centerX": 232.5,
+        "confidence": "exact",
+        "source": "title musicScr.cpp:231-232 lv_font_montserrat_32, width size*78/100, y -size*19/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      },
+      "rect410x502": {
+        "font": 32,
+        "x": 45,
+        "y": 156,
+        "width": 319,
+        "lines": 1,
+        "align": "center",
+        "centerX": 204.5,
+        "confidence": "exact",
+        "source": "title musicScr.cpp:231-232 lv_font_montserrat_32, width size*78/100, y -size*19/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      }
+    },
+    "MusicUnavailable": {
+      "round466": {
+        "font": 32,
+        "x": 51,
+        "y": 127,
+        "width": 363,
+        "lines": 1,
+        "align": "center",
+        "centerX": 232.5,
+        "confidence": "exact",
+        "source": "title musicScr.cpp:231-232 lv_font_montserrat_32, width size*78/100, y -size*19/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      },
+      "rect410x502": {
+        "font": 32,
+        "x": 45,
+        "y": 156,
+        "width": 319,
+        "lines": 1,
+        "align": "center",
+        "centerX": 204.5,
+        "confidence": "exact",
+        "source": "title musicScr.cpp:231-232 lv_font_montserrat_32, width size*78/100, y -size*19/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      },
+      "epaper480x800": {
+        "font": 32,
+        "x": 53,
+        "y": 291,
+        "width": 374,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "title musicScr.cpp:231-232 lv_font_montserrat_32, width size*78/100, y -size*19/100; musicScr.cpp:133-145 line(): LV_LABEL_LONG_DOT, height = one line, LV_ALIGN_CENTER; size=min(W,H) (:225)"
+      }
+    },
+    "NavigationChooseDestination": {
+      "round466": {
+        "font": 24,
+        "x": 56,
+        "y": 56,
+        "width": 354,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "heading mainScr.cpp:1064-1073: width 100%, height 34, lv_font_montserrat_24, LONG_WRAP clipped to 34 px; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 20,
+        "y": 20,
+        "width": 370,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "heading mainScr.cpp:1064-1073: width 100%, height 34, lv_font_montserrat_24, LONG_WRAP clipped to 34 px; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "epaper480x800": {
+        "font": 24,
+        "x": 20,
+        "y": 20,
+        "width": 440,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "heading mainScr.cpp:1064-1073: width 100%, height 34, lv_font_montserrat_24, LONG_WRAP clipped to 34 px; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      }
+    },
+    "NavigationInstructionOnto": {
+      "round466": {
+        "font": 24,
+        "preferredFont": 48,
+        "x": 12,
+        "y": 72,
+        "width": 442,
+        "lines": 6,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "nameNav navScr.cpp:186-198,101-179: width TFT_WIDTH-24, TOP_MID; font fit 48/38/32/24 (navScr.cpp:55-57) picking the first that ends above the distance with whole words (navigationInstructionLayout.hpp:111-124); available height = distanceTop-4-72 with distanceTop=(H-50)/2+38 (:33-41); text centred vertically in that band (centredTop); round panel narrows the wrap width per first-line chord (navScr.cpp:134-160); else the 24 px label is cut to whole lines (clippedHeight)"
+      },
+      "rect410x502": {
+        "font": 24,
+        "preferredFont": 48,
+        "x": 12,
+        "y": 72,
+        "width": 386,
+        "lines": 6,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "nameNav navScr.cpp:186-198,101-179: width TFT_WIDTH-24, TOP_MID; font fit 48/38/32/24 (navScr.cpp:55-57) picking the first that ends above the distance with whole words (navigationInstructionLayout.hpp:111-124); available height = distanceTop-4-72 with distanceTop=(H-50)/2+38 (:33-41); text centred vertically in that band (centredTop); round panel narrows the wrap width per first-line chord (navScr.cpp:134-160); else the 24 px label is cut to whole lines (clippedHeight)"
+      },
+      "epaper480x800": {
+        "font": 24,
+        "preferredFont": 48,
+        "x": 12,
+        "y": 72,
+        "width": 456,
+        "lines": 12,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "nameNav navScr.cpp:186-198,101-179: width TFT_WIDTH-24, TOP_MID; font fit 48/38/32/24 (navScr.cpp:55-57) picking the first that ends above the distance with whole words (navigationInstructionLayout.hpp:111-124); available height = distanceTop-4-72 with distanceTop=(H-50)/2+38 (:33-41); text centred vertically in that band (centredTop); round panel narrows the wrap width per first-line chord (navScr.cpp:134-160); else the 24 px label is cut to whole lines (clippedHeight)"
+      }
+    },
+    "NavigationNoSavedDestinations": {
+      "round466": {
+        "font": 18,
+        "x": 56,
+        "y": 56,
+        "width": 354,
+        "lines": 16,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "nothing else is drawn in the picker in this state, so the whole content height is available",
+        "source": "mainScr.cpp:1053-1061: label width 100% of the picker content, lv_font_montserrat_18, wraps, content height, first flex child; lines = picker content height (354) / 21; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 20,
+        "y": 20,
+        "width": 370,
+        "lines": 22,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "nothing else is drawn in the picker in this state, so the whole content height is available",
+        "source": "mainScr.cpp:1053-1061: label width 100% of the picker content, lv_font_montserrat_18, wraps, content height, first flex child; lines = picker content height (462) / 21; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 20,
+        "y": 20,
+        "width": 440,
+        "lines": 36,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "nothing else is drawn in the picker in this state, so the whole content height is available",
+        "source": "mainScr.cpp:1053-1061: label width 100% of the picker content, lv_font_montserrat_18, wraps, content height, first flex child; lines = picker content height (760) / 21; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      }
+    },
+    "NavigationStarting": {
+      "round466": {
+        "font": 18,
+        "x": 56,
+        "y": 255,
+        "width": 354,
+        "lines": 13,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "lines = picker content height / line height (no other element below the message)",
+        "source": "status label mainScr.cpp:1036-1043: width 100%, lv_font_montserrat_18, wraps; statusContent 100%x100% flex column centred (:1013-1020); Calculating: 54 px spinner + 12 px row gap above the label (mainScr.cpp:1022-1034, AMOLED only, board::display::animations); y for one line, centerY stays fixed as lines are added; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 20,
+        "y": 273,
+        "width": 370,
+        "lines": 18,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "lines = picker content height / line height (no other element below the message)",
+        "source": "status label mainScr.cpp:1036-1043: width 100%, lv_font_montserrat_18, wraps; statusContent 100%x100% flex column centred (:1013-1020); Calculating: 54 px spinner + 12 px row gap above the label (mainScr.cpp:1022-1034, AMOLED only, board::display::animations); y for one line, centerY stays fixed as lines are added; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 20,
+        "y": 389,
+        "width": 440,
+        "lines": 36,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "lines = picker content height / line height (no other element below the message)",
+        "source": "status label mainScr.cpp:1036-1043: width 100%, lv_font_montserrat_18, wraps; statusContent 100%x100% flex column centred (:1013-1020); no spinner; y for one line, centerY stays fixed as lines are added; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      }
+    },
+    "NavigationStatus": {
+      "round466": {
+        "font": 18,
+        "x": 56,
+        "y": 222,
+        "width": 354,
+        "lines": 16,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "lines = picker content height / line height (no other element below the message)",
+        "source": "status label mainScr.cpp:1036-1043: width 100%, lv_font_montserrat_18, wraps; statusContent 100%x100% flex column centred (:1013-1020); no spinner; y for one line, centerY stays fixed as lines are added; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 20,
+        "y": 240,
+        "width": 370,
+        "lines": 22,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "lines = picker content height / line height (no other element below the message)",
+        "source": "status label mainScr.cpp:1036-1043: width 100%, lv_font_montserrat_18, wraps; statusContent 100%x100% flex column centred (:1013-1020); no spinner; y for one line, centerY stays fixed as lines are added; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 20,
+        "y": 389,
+        "width": 440,
+        "lines": 36,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "lines = picker content height / line height (no other element below the message)",
+        "source": "status label mainScr.cpp:1036-1043: width 100%, lv_font_montserrat_18, wraps; statusContent 100%x100% flex column centred (:1013-1020); no spinner; y for one line, centerY stays fixed as lines are added; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
+      }
+    },
+    "NearbyCategoryBicycleShops": {
+      "round466": {
+        "font": 18,
+        "x": 159,
+        "y": 261,
+        "width": 194,
+        "lines": 2,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 131,
+        "y": 287,
+        "width": 194,
+        "lines": 2,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+      }
+    },
+    "NearbyCategoryGasStations": {
+      "round466": {
+        "font": 18,
+        "x": 290,
+        "y": 195,
+        "width": 120,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 261,
+        "y": 217,
+        "width": 106,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+      }
+    },
+    "NearbyCategoryRestaurants": {
+      "round466": {
+        "font": 18,
+        "x": 290,
+        "y": 103,
+        "width": 120,
+        "lines": 2,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 261,
+        "y": 121,
+        "width": 106,
+        "lines": 2,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+      }
+    },
+    "NearbyCategoryShops": {
+      "round466": {
+        "font": 18,
+        "x": 102,
+        "y": 116,
+        "width": 120,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 89,
+        "y": 134,
+        "width": 106,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+      }
+    },
+    "NearbyCategoryToilets": {
+      "round466": {
+        "font": 18,
+        "x": 102,
+        "y": 195,
+        "width": 120,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 89,
+        "y": 217,
+        "width": 106,
+        "lines": 1,
+        "align": "left",
+        "confidence": "exact",
+        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+      }
+    },
+    "NearbyChooseCategories": {
+      "round466": {
+        "font": 14,
+        "x": 0,
+        "y": 411,
+        "width": 466,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "pickerStatus mainScr.cpp:2177-2181: content-sized lv_font_montserrat_14, TOP_MID {411 round, 458}; width = screen (round chord applies); createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 0,
+        "y": 458,
+        "width": 410,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "pickerStatus mainScr.cpp:2177-2181: content-sized lv_font_montserrat_14, TOP_MID {411 round, 458}; width = screen (round chord applies); createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      }
+    },
+    "NearbyChooserClose": {
+      "round466": {
+        "font": 14,
+        "x": 209,
+        "y": 368,
+        "width": 48,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "close button mainScr.cpp:2081-2088: lv_btn 80x34 BOTTOM_MID -7 in the chooser; label (14) centred; width = button content (pad_hor 16), button 80 is the clip"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 181,
+        "y": 404,
+        "width": 48,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "close button mainScr.cpp:2081-2088: lv_btn 80x34 BOTTOM_MID -7; label (14) centred; width = button content"
+      }
+    },
+    "NearbyChooserRow": {
+      "round466": {
+        "font": 14,
+        "x": 101,
+        "y": 109,
+        "width": 260,
+        "lines": 1,
+        "align": "center",
+        "centerX": 231,
+        "confidence": "exact",
+        "source": "chooser row mainScr.cpp:2049-2079: list (chooser width-20) at TOP_MID +34, rows lv_btn (list width-8)x37 at (2,row*42); label \"%s  %s\" (name + two spaces + distance) content-sized, centred, no font (14); width = row button content (292-32); y for row 0"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 73,
+        "y": 109,
+        "width": 260,
+        "lines": 1,
+        "align": "center",
+        "centerX": 203,
+        "confidence": "exact",
+        "source": "chooser row mainScr.cpp:2049-2079: list (chooser width-20) at TOP_MID +34, rows lv_btn (list width-8)x37 at (2,row*42); label \"%s  %s\" (name + two spaces + distance) content-sized, centred, no font (14); width = row button content (292-32); y for row 0"
+      }
+    },
+    "NearbyChooserTitle": {
+      "round466": {
+        "font": 14,
+        "x": 91,
+        "y": 73,
+        "width": 284,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "chooser heading mainScr.cpp:2044-2048: chooser card min(W-70,320) x min(H-95,430) centred (mainScr.cpp:2243-2246), theme card pad 16 + border 2; heading content-sized (no font -> 14), TOP_MID +8; width = chooser content width"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 63,
+        "y": 73,
+        "width": 284,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "chooser heading mainScr.cpp:2044-2048: chooser card 320x407 centred, theme card pad 16 + border 2; heading content-sized (14), TOP_MID +8; width = chooser content width"
+      }
+    },
+    "NearbySearchFurther": {
+      "round466": {
+        "font": 14,
+        "x": 174,
+        "y": 385,
+        "width": 118,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "furtherButton mainScr.cpp:2200-2210: lv_btn 150x42 BOTTOM_MID {-52 round, -30}, label lv_font_montserrat_14 centred; width = button content (pad_hor 16); createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 146,
+        "y": 443,
+        "width": 118,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "furtherButton mainScr.cpp:2200-2210: lv_btn 150x42 BOTTOM_MID {-52 round, -30}, label lv_font_montserrat_14 centred; width = button content (pad_hor 16); createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      }
+    },
+    "NearbyShowButton": {
+      "round466": {
+        "font": 14,
+        "x": 154,
+        "y": 363,
+        "width": 158,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "mainScr.cpp:2168-2176: lv_btn 190x52 TOP_MID {345 round, 390}; label has no font -> inherits LV_FONT_DEFAULT lv_font_montserrat_14 from the theme (lv_conf.h:566); width = button content (theme pad_hor 16); createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 126,
+        "y": 408,
+        "width": 158,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "mainScr.cpp:2168-2176: lv_btn 190x52 TOP_MID {345 round, 390}; label has no font -> inherits LV_FONT_DEFAULT lv_font_montserrat_14 from the theme (lv_conf.h:566); width = button content (theme pad_hor 16); createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      }
+    },
+    "NearbyStatus": {
+      "round466": {
+        "font": 14,
+        "x": 103,
+        "y": 42,
+        "width": 260,
+        "lines": 5,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "content-height label over the map; nothing clips it. 5 lines = the longest English composition at this width (result line, the absent-category sentence with four names, the partial-coverage line); translations should not need more",
+        "source": "nearby.status mainScr.cpp:2189-2196: width 260 on the round panel / W-30, LONG_WRAP, centred, lv_font_montserrat_14, TOP_MID {42 round, 22}, over the map"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 15,
+        "y": 22,
+        "width": 380,
+        "lines": 4,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "content-height label over the map; nothing clips it. 4 lines = the longest English composition at this width (result line, the absent-category sentence with four names, the partial-coverage line); translations should not need more",
+        "source": "nearby.status mainScr.cpp:2189-2196: width 260 on the round panel / W-30, LONG_WRAP, centred, lv_font_montserrat_14, TOP_MID {42 round, 22}, over the map"
+      }
+    },
+    "NearbyTitle": {
+      "round466": {
+        "font": 24,
+        "x": 0,
+        "y": 43,
+        "width": 466,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "title mainScr.cpp:2137-2141: content-sized lv_font_montserrat_24, TOP_MID {43 round, 55}; createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 0,
+        "y": 55,
+        "width": 410,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "title mainScr.cpp:2137-2141: content-sized lv_font_montserrat_24, TOP_MID {43 round, 55}; createNearbyScreen mainScr.cpp:2117-2241 (MAP_POIS_RUNTIME_ENABLED, AMOLED remote-debug/POI-qualification profiles only)"
+      }
+    },
+    "PairingConfirmCodeBodyButtons": {
+      "round466": {
+        "font": 18,
+        "x": 63,
+        "y": 286,
+        "width": 340,
+        "lines": 3,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:280 lv_font_montserrat_18; variant chosen by waitingScr.cpp:22-25 (AMOLED: no center key); waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.pairingCopy={63,286,340,64} for round466 (height 64 / line 21)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 24,
+        "y": 300,
+        "width": 362,
+        "lines": 3,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:280 lv_font_montserrat_18; variant chosen by waitingScr.cpp:22-25 (AMOLED: no center key); waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.pairingCopy={24,300,362,64} for rect410x502 (height 64 / line 21)"
+      }
+    },
+    "PairingConfirmCodeBodyCenterKey": {
+      "epaper480x800": {
+        "font": 18,
+        "x": 24,
+        "y": 472,
+        "width": 432,
+        "lines": 4,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:280 lv_font_montserrat_18; variant chosen by waitingScr.cpp:22-25 (e-paper center key); waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.pairingCopy={24,472,432,90} for epaper480x800 (height 90 / line 21)"
+      }
+    },
+    "PairingConfirmCodeTitle": {
+      "round466": {
+        "font": 38,
+        "x": 43,
+        "y": 126,
+        "width": 380,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:274 lv_font_montserrat_38; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.pairingHeadline={43,126,380,48} for round466 (height 48 / line 39)"
+      },
+      "rect410x502": {
+        "font": 38,
+        "x": 12,
+        "y": 148,
+        "width": 386,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:274 lv_font_montserrat_38; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.pairingHeadline={12,148,386,48} for rect410x502 (height 48 / line 39)"
+      },
+      "epaper480x800": {
+        "font": 38,
+        "x": 12,
+        "y": 260,
+        "width": 456,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:274 lv_font_montserrat_38; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.pairingHeadline={12,260,456,48} for epaper480x800 (height 48 / line 39)"
+      }
+    },
+    "PairingStatusCopy": {
+      "round466": {
+        "font": 18,
+        "x": 88,
+        "y": 340,
+        "width": 290,
+        "lines": 3,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "statusCopy waitingScr.cpp:303 lv_font_montserrat_18, text set at waitingScr.cpp:212; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.statusCopy={88,340,290,64} for round466 (height 64 / line 21)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 24,
+        "y": 350,
+        "width": 362,
+        "lines": 3,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "statusCopy waitingScr.cpp:303 lv_font_montserrat_18, text set at waitingScr.cpp:212; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.statusCopy={24,350,362,64} for rect410x502 (height 64 / line 21)"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 24,
+        "y": 536,
+        "width": 432,
+        "lines": 3,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "statusCopy waitingScr.cpp:303 lv_font_montserrat_18, text set at waitingScr.cpp:212; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.statusCopy={24,536,432,80} for epaper480x800 (height 80 / line 21)"
+      }
+    },
+    "PairingStatusHeadline": {
+      "round466": {
+        "font": 38,
+        "x": 43,
+        "y": 276,
+        "width": 380,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "statusHeadline waitingScr.cpp:301 lv_font_montserrat_38, text set at waitingScr.cpp:211; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.statusHeadline={43,276,380,52} for round466 (height 52 / line 39)"
+      },
+      "rect410x502": {
+        "font": 38,
+        "x": 12,
+        "y": 286,
+        "width": 386,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "statusHeadline waitingScr.cpp:301 lv_font_montserrat_38, text set at waitingScr.cpp:211; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.statusHeadline={12,286,386,52} for rect410x502 (height 52 / line 39)"
+      },
+      "epaper480x800": {
+        "font": 38,
+        "x": 12,
+        "y": 448,
+        "width": 456,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "statusHeadline waitingScr.cpp:301 lv_font_montserrat_38, text set at waitingScr.cpp:211; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.statusHeadline={12,448,456,52} for epaper480x800 (height 52 / line 39)"
+      }
+    },
+    "PairingWelcomeBody": {
+      "round466": {
+        "font": 18,
+        "x": 98,
+        "y": 350,
+        "width": 270,
+        "lines": 2,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:266 lv_font_montserrat_18; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.welcomeCopy={98,350,270,56} for round466 (height 56 / line 21)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 35,
+        "y": 366,
+        "width": 340,
+        "lines": 3,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:266 lv_font_montserrat_18; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.welcomeCopy={35,366,340,66} for rect410x502 (height 66 / line 21)"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 40,
+        "y": 520,
+        "width": 400,
+        "lines": 3,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:266 lv_font_montserrat_18; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.welcomeCopy={40,520,400,80} for epaper480x800 (height 80 / line 21)"
+      }
+    },
+    "PairingWelcomeTitle": {
+      "round466": {
+        "font": 38,
+        "x": 73,
+        "y": 122,
+        "width": 320,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:261 lv_font_montserrat_38; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.welcomeHeadline={73,122,320,48} for round466 (height 48 / line 39)"
+      },
+      "rect410x502": {
+        "font": 38,
+        "x": 24,
+        "y": 130,
+        "width": 362,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:261 lv_font_montserrat_38; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.welcomeHeadline={24,130,362,48} for rect410x502 (height 48 / line 39)"
+      },
+      "epaper480x800": {
+        "font": 38,
+        "x": 24,
+        "y": 220,
+        "width": 432,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "waitingScr.cpp:261 lv_font_montserrat_38; waitingScr.cpp:96-108 createLabel (fixed pos+size, LV_LABEL_LONG_WRAP, centred, clipped to box); waitingScreenLayout.hpp:47-91 makeLayout layout.welcomeHeadline={24,220,432,48} for epaper480x800 (height 48 / line 39)"
+      }
+    },
+    "RideAverageSpeedUnit": {
+      "round466": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 51,
+        "y": 104,
+        "width": 364,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "legacy rideSpeedUnit rideTelemetryScr.cpp:1005-1011,1128 via setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; slot 0 title = layout.heroUnit = roundSafeBand(466,104,22)"
+      },
+      "rect410x502": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 2,
+        "y": 112,
+        "width": 406,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "legacy rideSpeedUnit rideTelemetryScr.cpp:1005-1011,1128 via setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; slot 0 title = layout.heroUnit {0,112,410,24}"
+      },
+      "epaper480x800": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 26,
+        "y": 164,
+        "width": 428,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "legacy rideSpeedUnit rideTelemetryScr.cpp:1005-1011,1128 via setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; slot 0 title = layout.heroUnit {24,164,432,24}"
+      }
+    },
+    "RideDetectionDetail": {
+      "round466": {
+        "font": 14,
+        "x": 30,
+        "y": 194,
+        "width": 406,
+        "lines": 7,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=194), LV_LABEL_LONG_WRAP (:692-700); lines: no bar and no actions: down to the content bottom (120 px = 7 lines) (:702-713, :737-807)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 30,
+        "y": 212,
+        "width": 350,
+        "lines": 7,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=212), LV_LABEL_LONG_WRAP (:692-700); lines: no bar and no actions: down to the content bottom (120 px = 7 lines) (:702-713, :737-807)"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 30,
+        "y": 361,
+        "width": 420,
+        "lines": 7,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=361), LV_LABEL_LONG_WRAP (:692-700); lines: no bar and no actions: down to the content bottom (120 px = 7 lines) (:702-713, :737-807)"
+      }
+    },
+    "RideDetectionDetailAboveProgress": {
+      "round466": {
+        "font": 14,
+        "x": 30,
+        "y": 194,
+        "width": 406,
+        "lines": 5,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=194), LV_LABEL_LONG_WRAP (:692-700); lines: progress bar shown: its top is 134 px below the content top (92 px = 5 lines) (:702-713, :737-807)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 30,
+        "y": 212,
+        "width": 350,
+        "lines": 5,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=212), LV_LABEL_LONG_WRAP (:692-700); lines: progress bar shown: its top is 134 px below the content top (92 px = 5 lines) (:702-713, :737-807)"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 30,
+        "y": 361,
+        "width": 420,
+        "lines": 5,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=361), LV_LABEL_LONG_WRAP (:692-700); lines: progress bar shown: its top is 134 px below the content top (92 px = 5 lines) (:702-713, :737-807)"
+      }
+    },
+    "RideDetectionNotNow": {
+      "round466": {
+        "font": 18,
+        "x": 40,
+        "y": 274,
+        "width": 175,
+        "lines": 1,
+        "align": "center",
+        "centerX": 127,
+        "confidence": "exact",
+        "source": "createAutomationAction rideTelemetryScr.cpp:654-668 + actions row :710-721: lv_btn (W-52)/2 x 52 in a W-48 wide SPACE_BETWEEN flex row bottom-aligned in the panel; label content-sized, lv_obj_center; width = button content width (theme btn pad_hor 16 each side, lv_theme_default.c:306, PAD_DEF=16 at 130 dpi); the button itself (207 px) is the hard clip"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 40,
+        "y": 292,
+        "width": 147,
+        "lines": 1,
+        "align": "center",
+        "centerX": 113,
+        "confidence": "exact",
+        "source": "createAutomationAction rideTelemetryScr.cpp:654-668 + actions row :710-721: lv_btn (W-52)/2 x 52 in a W-48 wide SPACE_BETWEEN flex row bottom-aligned in the panel; label content-sized, lv_obj_center; width = button content width (theme btn pad_hor 16 each side, lv_theme_default.c:306, PAD_DEF=16 at 130 dpi); the button itself (179 px) is the hard clip"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 40,
+        "y": 441,
+        "width": 182,
+        "lines": 1,
+        "align": "center",
+        "centerX": 131,
+        "confidence": "exact",
+        "source": "createAutomationAction rideTelemetryScr.cpp:654-668 + actions row :710-721: lv_btn (W-52)/2 x 52 in a W-48 wide SPACE_BETWEEN flex row bottom-aligned in the panel; label content-sized, lv_obj_center; width = button content width (theme btn pad_hor 16 each side, lv_theme_default.c:306, PAD_DEF=16 at 130 dpi); the button itself (214 px) is the hard clip"
+      }
+    },
+    "RideDetectionStartPromptDetail": {
+      "round466": {
+        "font": 14,
+        "x": 30,
+        "y": 194,
+        "width": 406,
+        "lines": 3,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=194), LV_LABEL_LONG_WRAP (:692-700); lines: Start prompt shows the actions row, whose top is 104 px below the content top (62 px for the detail = 3 lines of 16) (:702-713, :737-807)"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 30,
+        "y": 212,
+        "width": 350,
+        "lines": 3,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=212), LV_LABEL_LONG_WRAP (:692-700); lines: Start prompt shows the actions row, whose top is 104 px below the content top (62 px for the detail = 3 lines of 16) (:702-713, :737-807)"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 30,
+        "y": 361,
+        "width": 420,
+        "lines": 3,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "rideAutomationDetail createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); detail width W-60, TOP_MID +42 (y=361), LV_LABEL_LONG_WRAP (:692-700); lines: Start prompt shows the actions row, whose top is 104 px below the content top (62 px for the detail = 3 lines of 16) (:702-713, :737-807)"
+      }
+    },
+    "RideDetectionStartRide": {
+      "round466": {
+        "font": 18,
+        "x": 251,
+        "y": 274,
+        "width": 175,
+        "lines": 1,
+        "align": "center",
+        "centerX": 338,
+        "confidence": "exact",
+        "source": "createAutomationAction rideTelemetryScr.cpp:654-668 + actions row :710-721: lv_btn (W-52)/2 x 52 in a W-48 wide SPACE_BETWEEN flex row bottom-aligned in the panel; label content-sized, lv_obj_center; width = button content width (theme btn pad_hor 16 each side, lv_theme_default.c:306, PAD_DEF=16 at 130 dpi); the button itself (207 px) is the hard clip"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 223,
+        "y": 292,
+        "width": 147,
+        "lines": 1,
+        "align": "center",
+        "centerX": 296,
+        "confidence": "exact",
+        "source": "createAutomationAction rideTelemetryScr.cpp:654-668 + actions row :710-721: lv_btn (W-52)/2 x 52 in a W-48 wide SPACE_BETWEEN flex row bottom-aligned in the panel; label content-sized, lv_obj_center; width = button content width (theme btn pad_hor 16 each side, lv_theme_default.c:306, PAD_DEF=16 at 130 dpi); the button itself (179 px) is the hard clip"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 258,
+        "y": 441,
+        "width": 182,
+        "lines": 1,
+        "align": "center",
+        "centerX": 349,
+        "confidence": "exact",
+        "source": "createAutomationAction rideTelemetryScr.cpp:654-668 + actions row :710-721: lv_btn (W-52)/2 x 52 in a W-48 wide SPACE_BETWEEN flex row bottom-aligned in the panel; label content-sized, lv_obj_center; width = button content width (theme btn pad_hor 16 each side, lv_theme_default.c:306, PAD_DEF=16 at 130 dpi); the button itself (214 px) is the hard clip"
+      }
+    },
+    "RideDetectionTitle": {
+      "round466": {
+        "font": 24,
+        "x": 28,
+        "y": 152,
+        "width": 410,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "rideAutomationTitle createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); title width W-56, LV_ALIGN_TOP_MID 0 in content (y=panel.y+14=152), default LONG_WRAP content height; one line because the detail starts 42 px lower (:694)"
+      },
+      "rect410x502": {
+        "font": 24,
+        "x": 28,
+        "y": 170,
+        "width": 354,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "rideAutomationTitle createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); title width W-56, LV_ALIGN_TOP_MID 0 in content (y=panel.y+14=170), default LONG_WRAP content height; one line because the detail starts 42 px lower (:694)"
+      },
+      "epaper480x800": {
+        "font": 24,
+        "x": 28,
+        "y": 319,
+        "width": 424,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "rideAutomationTitle createAutomationPanel rideTelemetryScr.cpp:670-724: panel (W-28)x190 centred on the page, border 2 + pad 12 (content inset 14); title width W-56, LV_ALIGN_TOP_MID 0 in content (y=panel.y+14=319), default LONG_WRAP content height; one line because the detail starts 42 px lower (:694)"
+      }
+    },
+    "RideElapsedTime": {
+      "round466": [
+        {
+          "font": 12,
+          "preferredFont": 18,
+          "x": 72,
+          "y": 306,
+          "width": 153,
+          "lines": 1,
+          "align": "center",
+          "centerX": 148.5,
+          "confidence": "exact",
+          "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; rideTelemetryLayout.hpp:383-439 makeLayout (round: roundSafeBand rows, :425-436); configurable slot 5 (and 6 at x=239): row 2 of the round layout, roundSafeBand(466,306,82) gives the narrowest cells (157 px; row 0 = 191, row 1 = 209); any widget can be put in any slot (screen_configuration_protocol.hpp:265-269 isSupportedWidget, :313-319 validate: no per-slot restriction)"
+        },
+        {
+          "font": 14,
+          "x": 75,
+          "y": 355,
+          "width": 158,
+          "lines": 1,
+          "align": "center",
+          "centerX": 154,
+          "confidence": "derived",
+          "assumption": "content-sized label; limit = twice the distance from its centre to the vertical divider at the page centre (rideGaugeScr.cpp:204 box at size*32/100 spans the label row)",
+          "source": "Power & Cadence gauge rideGaugeScr.cpp:205-206 label(page,\"Elapsed\",14,-size*17/100,size*28/100), LV_ALIGN_CENTER; size=min(W,H)"
+        }
+      ],
+      "rect410x502": [
+        {
+          "font": 12,
+          "preferredFont": 18,
+          "x": 14,
+          "y": 136,
+          "width": 177,
+          "lines": 1,
+          "align": "center",
+          "centerX": 102.5,
+          "confidence": "exact",
+          "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; rideTelemetryLayout.hpp:383-439 makeLayout (round: roundSafeBand rows, :425-436); configurable slot 1 (all six 181 px cells are equal: (410-48)/2); any widget can be put in any slot (screen_configuration_protocol.hpp:265-269 isSupportedWidget, :313-319 validate: no per-slot restriction)"
+        },
+        {
+          "font": 14,
+          "x": 67,
+          "y": 357,
+          "width": 138,
+          "lines": 1,
+          "align": "center",
+          "centerX": 136,
+          "confidence": "derived",
+          "assumption": "content-sized label; limit = twice the distance from its centre to the vertical divider at the page centre (rideGaugeScr.cpp:204 box at size*32/100 spans the label row)",
+          "source": "Power & Cadence gauge rideGaugeScr.cpp:205-206 label(page,\"Elapsed\",14,-size*17/100,size*28/100), LV_ALIGN_CENTER; size=min(W,H)"
+        }
+      ],
+      "epaper480x800": [
+        {
+          "font": 12,
+          "preferredFont": 18,
+          "x": 14,
+          "y": 236,
+          "width": 218,
+          "lines": 1,
+          "align": "center",
+          "centerX": 123,
+          "confidence": "exact",
+          "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; rideTelemetryLayout.hpp:383-439 makeLayout (round: roundSafeBand rows, :425-436); configurable slot 1 (all six e-paper cells are 222 px, rideTelemetryLayout.hpp:390-394); any widget can be put in any slot (screen_configuration_protocol.hpp:265-269 isSupportedWidget, :313-319 validate: no per-slot restriction)"
+        },
+        {
+          "font": 14,
+          "x": 78,
+          "y": 526,
+          "width": 162,
+          "lines": 1,
+          "align": "center",
+          "centerX": 159,
+          "confidence": "derived",
+          "assumption": "content-sized label; limit = twice the distance from its centre to the vertical divider at the page centre (rideGaugeScr.cpp:204 box at size*32/100 spans the label row)",
+          "source": "Power & Cadence gauge rideGaugeScr.cpp:205-206 label(page,\"Elapsed\",14,-size*17/100,size*28/100), LV_ALIGN_CENTER; size=min(W,H)"
+        }
+      ]
+    },
+    "RideStartWorkoutButton": {
+      "round466": {
+        "font": 24,
+        "x": 122,
+        "y": 334,
+        "width": 268,
+        "lines": 1,
+        "align": "center",
+        "centerX": 256,
+        "confidence": "exact",
+        "source": "rideStartWorkoutLabel rideTelemetryScr.cpp:1034-1075: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=76 w=314 h=68, pad 0, flex row centred with a 34 px icon + 12 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap, which centres exactly where the flex group puts the label; font 24 round / 18 otherwise (:1069-1073); y for NavigationOnly placement, altY for Idle"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 79,
+        "y": 319,
+        "width": 289,
+        "lines": 1,
+        "align": "center",
+        "centerX": 223.5,
+        "confidence": "exact",
+        "source": "rideStartWorkoutLabel rideTelemetryScr.cpp:1034-1075: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=42 w=326 h=68, pad 0, flex row centred with a 28 px icon + 9 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap, which centres exactly where the flex group puts the label; font 24 round / 18 otherwise (:1069-1073); y for NavigationOnly placement, altY for Idle"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 79,
+        "y": 519,
+        "width": 359,
+        "lines": 1,
+        "align": "center",
+        "centerX": 258.5,
+        "confidence": "exact",
+        "source": "rideStartWorkoutLabel rideTelemetryScr.cpp:1034-1075: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=42 w=396 h=68, pad 0, flex row centred with a 28 px icon + 9 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap, which centres exactly where the flex group puts the label; font 24 round / 18 otherwise (:1069-1073); y for NavigationOnly placement, altY for Idle"
+      }
+    },
+    "RideStatus": {
+      "round466": {
+        "font": 14,
+        "x": 167,
+        "y": 18,
+        "width": 132,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "rideStatus createHeader rideTelemetryScr.cpp:208-221: size = layout.status, LV_LABEL_LONG_CLIP, font 14 when usesRoundScreenSafeArea (466x466) else 18 (:213-216); layout.status = roundSafeBand(466,18,21) (rideTelemetryLayout.hpp:410,426,390)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 16,
+        "y": 8,
+        "width": 378,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "rideStatus createHeader rideTelemetryScr.cpp:208-221: size = layout.status, LV_LABEL_LONG_CLIP, font 14 when usesRoundScreenSafeArea (466x466) else 18 (:213-216); layout.status {16,8,W-32,24} (rideTelemetryLayout.hpp:410,426,390)"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 24,
+        "y": 12,
+        "width": 432,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "exact",
+        "source": "rideStatus createHeader rideTelemetryScr.cpp:208-221: size = layout.status, LV_LABEL_LONG_CLIP, font 14 when usesRoundScreenSafeArea (466x466) else 18 (:213-216); e-paper layout.status {24,12,432,24} (rideTelemetryLayout.hpp:410,426,390)"
+      }
+    },
+    "RideTileTitle": {
+      "round466": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 72,
+        "y": 306,
+        "width": 153,
+        "lines": 1,
+        "align": "center",
+        "centerX": 148.5,
+        "confidence": "exact",
+        "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; rideTelemetryLayout.hpp:383-439 makeLayout (round: roundSafeBand rows, :425-436); configurable slot 5 (and 6 at x=239): row 2 of the round layout, roundSafeBand(466,306,82) gives the narrowest cells (157 px; row 0 = 191, row 1 = 209); any widget can be put in any slot (screen_configuration_protocol.hpp:265-269 isSupportedWidget, :313-319 validate: no per-slot restriction)"
+      },
+      "rect410x502": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 14,
+        "y": 136,
+        "width": 177,
+        "lines": 1,
+        "align": "center",
+        "centerX": 102.5,
+        "confidence": "exact",
+        "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; rideTelemetryLayout.hpp:383-439 makeLayout (round: roundSafeBand rows, :425-436); configurable slot 1 (all six 181 px cells are equal: (410-48)/2); any widget can be put in any slot (screen_configuration_protocol.hpp:265-269 isSupportedWidget, :313-319 validate: no per-slot restriction)"
+      },
+      "epaper480x800": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 14,
+        "y": 236,
+        "width": 218,
+        "lines": 1,
+        "align": "center",
+        "centerX": 123,
+        "confidence": "exact",
+        "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; rideTelemetryLayout.hpp:383-439 makeLayout (round: roundSafeBand rows, :425-436); configurable slot 1 (all six e-paper cells are 222 px, rideTelemetryLayout.hpp:390-394); any widget can be put in any slot (screen_configuration_protocol.hpp:265-269 isSupportedWidget, :313-319 validate: no per-slot restriction)"
+      }
+    },
+    "RideTileTitleWithUnit": {
+      "round466": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 51,
+        "y": 104,
+        "width": 364,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "exact",
+        "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; AMOLED composes \"%s %s\" only in slot 0 (rideStatsAmoled.cpp:19); slot 0 title = layout.heroUnit = roundSafeBand(466,104,22)"
+      },
+      "rect410x502": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 2,
+        "y": 112,
+        "width": 406,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "exact",
+        "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; AMOLED composes \"%s %s\" only in slot 0 (rideStatsAmoled.cpp:19); slot 0 title = layout.heroUnit {0,112,410,24}"
+      },
+      "epaper480x800": {
+        "font": 12,
+        "preferredFont": 18,
+        "x": 14,
+        "y": 236,
+        "width": 218,
+        "lines": 1,
+        "align": "center",
+        "centerX": 123,
+        "confidence": "exact",
+        "source": "setMetricTitleIfChanged rideTelemetryScr.cpp:115-133: label rect.width x 21 (kMetricTitleLineHeight), font 18 else 14 else 12 if width<=rect.width-4, then LV_LABEL_LONG_DOT; e-paper composes \"%s %s\" in every slot (rideStatsEpaper.cpp:24); smallest slot = configurable slot 1 (all six e-paper cells are 222 px, rideTelemetryLayout.hpp:390-394)"
+      }
+    },
+    "RideZoneRangeValue": {
+      "round466": {
+        "font": 18,
+        "preferredFont": 48,
+        "x": 72,
+        "y": 328,
+        "width": 153,
+        "lines": 1,
+        "align": "center",
+        "centerX": 148.5,
+        "confidence": "exact",
+        "source": "setMetricValueIfChanged rideTelemetryScr.cpp:149-166 in configurableValueRect(slot 5) {70,328,157,60} (rideTelemetryLayout.hpp:117-126); Role::MetricLarge (466>=440) fonts 64,56 (lack letters, supportsText false), montserrat 48,38,24,18 tabular (rideMetricTypography.hpp:129-133); fit width rect.width-4; none fits -> \"--\""
+      },
+      "rect410x502": {
+        "font": 18,
+        "preferredFont": 38,
+        "x": 14,
+        "y": 158,
+        "width": 177,
+        "lines": 1,
+        "align": "center",
+        "centerX": 102.5,
+        "confidence": "exact",
+        "source": "setMetricValueIfChanged rideTelemetryScr.cpp:149-166 in configurableValueRect(slot 1) {12,158,181,46}; Role::MetricCompact fonts 38,24,18 tabular (rideMetricTypography.hpp:134-137); fit width rect.width-4; none fits -> \"--\""
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 27,
+        "y": 258,
+        "width": 195,
+        "lines": 1,
+        "align": "right",
+        "confidence": "exact",
+        "source": "rideStatsEpaper.cpp:45-93: Role::Zone font chosen once from maximumFormat \"-8.8888e+38--8.8888e+38\" (epaperRideStats.hpp:52) at cell.width-4=218 -> montserrat 14 tabular (format width 195 by the generated font metrics); value box = min(222, 195+4)=199 wide centred in cell {12,258,222,82} -> x=23; text wider than value.width-4=195 is replaced by \"--\" (rideStatsEpaper.cpp:90-92); right aligned"
+      }
+    },
+    "RideZoneStripLabel": {
+      "round466": {
+        "font": 10,
+        "preferredFont": 14,
+        "x": 94,
+        "y": 349,
+        "width": 42,
+        "lines": 1,
+        "align": "center",
+        "centerX": 115,
+        "confidence": "derived",
+        "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 5 (157 px cell, row 2), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+      },
+      "rect410x502": {
+        "font": 10,
+        "preferredFont": 14,
+        "x": 36,
+        "y": 172,
+        "width": 54,
+        "lines": 1,
+        "align": "center",
+        "centerX": 63,
+        "confidence": "derived",
+        "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (181 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+      },
+      "epaper480x800": {
+        "font": 10,
+        "preferredFont": 14,
+        "x": 36,
+        "y": 279,
+        "width": 75,
+        "lines": 1,
+        "align": "center",
+        "centerX": 73.5,
+        "confidence": "derived",
+        "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (222 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+      }
+    },
+    "RideZoneStripLabelShort": {
+      "round466": {
+        "font": 10,
+        "preferredFont": 14,
+        "x": 74,
+        "y": 349,
+        "width": 61,
+        "lines": 1,
+        "align": "center",
+        "centerX": 104.5,
+        "confidence": "derived",
+        "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 5 (157 px cell, row 2), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+      },
+      "rect410x502": {
+        "font": 10,
+        "preferredFont": 14,
+        "x": 16,
+        "y": 172,
+        "width": 69,
+        "lines": 1,
+        "align": "center",
+        "centerX": 50.5,
+        "confidence": "derived",
+        "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (181 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+      },
+      "epaper480x800": {
+        "font": 10,
+        "preferredFont": 14,
+        "x": 16,
+        "y": 279,
+        "width": 94,
+        "lines": 1,
+        "align": "center",
+        "centerX": 63,
+        "confidence": "derived",
+        "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (222 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+      }
+    },
+    "WorldRadioConnectIphone": {
+      "round466": {
+        "font": 18,
+        "x": 32,
+        "y": 76,
+        "width": 402,
+        "lines": 3,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "assumption": "lines limited by the globe below; English is one line",
+        "source": "stationLabel (+ stationBoldLabel 1 px right) worldRadioScr.cpp:424-431, TOP_MID +76; worldRadioScr.cpp:369-382 styleMetadataLabel: width W-64, centred, lv_font_montserrat_18, LV_LABEL_LONG_DOT but content height, so it wraps instead of dotting; lines = space down to the 156 px globe (CENTER -6, top 149)"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 32,
+        "y": 76,
+        "width": 346,
+        "lines": 4,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "assumption": "lines limited by the globe below; English is one line",
+        "source": "stationLabel (+ stationBoldLabel 1 px right) worldRadioScr.cpp:424-431, TOP_MID +76; worldRadioScr.cpp:369-382 styleMetadataLabel: width W-64, centred, lv_font_montserrat_18, LV_LABEL_LONG_DOT but content height, so it wraps instead of dotting; lines = space down to the 156 px globe (CENTER -6, top 167)"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 32,
+        "y": 76,
+        "width": 416,
+        "lines": 11,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "assumption": "lines limited by the globe below; English is one line",
+        "source": "stationLabel (+ stationBoldLabel 1 px right) worldRadioScr.cpp:424-431, TOP_MID +76; worldRadioScr.cpp:369-382 styleMetadataLabel: width W-64, centred, lv_font_montserrat_18, LV_LABEL_LONG_DOT but content height, so it wraps instead of dotting; lines = space down to the 156 px globe (CENTER -6, top 316)"
+      }
+    },
+    "WorldRadioNext": {
+      "round466": {
+        "font": 14,
+        "x": 18,
+        "y": 25,
+        "width": 54,
+        "lines": 1,
+        "align": "center",
+        "centerX": 45,
+        "confidence": "exact",
+        "source": "cycle button worldRadioScr.cpp:353-366,421-422: lv_btn 54x42 TOP_LEFT (18,12), label lv_font_montserrat_14 centred; theme pad_hor 16 leaves 22 px content, the label overflows it and is clipped only by the 54 px button"
+      },
+      "rect410x502": {
+        "font": 14,
+        "x": 18,
+        "y": 25,
+        "width": 54,
+        "lines": 1,
+        "align": "center",
+        "centerX": 45,
+        "confidence": "exact",
+        "source": "cycle button worldRadioScr.cpp:353-366,421-422: lv_btn 54x42 TOP_LEFT (18,12), label lv_font_montserrat_14 centred; theme pad_hor 16 leaves 22 px content, the label overflows it and is clipped only by the 54 px button"
+      },
+      "epaper480x800": {
+        "font": 14,
+        "x": 18,
+        "y": 25,
+        "width": 54,
+        "lines": 1,
+        "align": "center",
+        "centerX": 45,
+        "confidence": "exact",
+        "source": "cycle button worldRadioScr.cpp:353-366,421-422: lv_btn 54x42 TOP_LEFT (18,12), label lv_font_montserrat_14 centred; theme pad_hor 16 leaves 22 px content, the label overflows it and is clipped only by the 54 px button"
+      }
+    },
+    "WorldRadioOpenBicino": {
+      "round466": {
+        "font": 18,
+        "x": 73,
+        "y": 324,
+        "width": 350,
+        "lines": 1,
+        "align": "center",
+        "centerX": 248,
+        "confidence": "exact",
+        "source": "placeLabel worldRadioScr.cpp:215-221,465-482: width = min(text width, W-116), height one line (LONG_DOT), in a content-sized flex row centred at (0, 156/2+24) after a 22 px country label + 8 px gap; box = the widest place label"
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 73,
+        "y": 342,
+        "width": 294,
+        "lines": 1,
+        "align": "center",
+        "centerX": 220,
+        "confidence": "exact",
+        "source": "placeLabel worldRadioScr.cpp:215-221,465-482: width = min(text width, W-116), height one line (LONG_DOT), in a content-sized flex row centred at (0, 156/2+24) after a 22 px country label + 8 px gap; box = the widest place label"
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 73,
+        "y": 491,
+        "width": 364,
+        "lines": 1,
+        "align": "center",
+        "centerX": 255,
+        "confidence": "exact",
+        "source": "placeLabel worldRadioScr.cpp:215-221,465-482: width = min(text width, W-116), height one line (LONG_DOT), in a content-sized flex row centred at (0, 156/2+24) after a 22 px country label + 8 px gap; box = the widest place label"
+      }
+    }
+  },
+  "strings": [
+    {
+      "name": "PairingWelcomeTitle",
+      "group": "Pairing",
+      "en": "Welcome",
+      "note": "Pairing and waiting screen (before the phone is connected). Headline of the add-device screen on a new, unpaired Bicino.",
+      "label": "PairingWelcomeTitle",
+      "translations": {}
+    },
+    {
+      "name": "PairingWelcomeBody",
+      "group": "Pairing",
+      "en": "Download the Bicino app\nand add your new device!",
+      "note": "Pairing and waiting screen (before the phone is connected). Copy under the Welcome headline. \\n is a hand-placed line break.",
+      "label": "PairingWelcomeBody",
+      "translations": {}
+    },
+    {
+      "name": "PairingConfirmCodeTitle",
+      "group": "Pairing",
+      "en": "Confirm this code",
+      "note": "Pairing and waiting screen (before the phone is connected). Headline above the six-digit pairing code shown on the device.",
+      "label": "PairingConfirmCodeTitle",
+      "translations": {}
+    },
+    {
+      "name": "PairingConfirmCodeBodyButtons",
+      "group": "Pairing",
+      "en": "If it matches your iPhone,\npress either device button.",
+      "note": "Pairing and waiting screen (before the phone is connected). AMOLED boards: the rider confirms the code with either hardware button. \\n is a line break.",
+      "label": "PairingConfirmCodeBodyButtons",
+      "translations": {}
+    },
+    {
+      "name": "PairingConfirmCodeBodyCenterKey",
+      "group": "Pairing",
+      "en": "If it matches your iPhone,\nclick the center key.",
+      "note": "Pairing and waiting screen (before the phone is connected). E-paper board: the rider confirms the code with the center side key. \\n is a line break.",
+      "label": "PairingConfirmCodeBodyCenterKey",
+      "translations": {}
+    },
+    {
+      "name": "PairingConfirmedTitle",
+      "group": "Pairing",
+      "en": "Confirmed here",
+      "note": "Pairing and waiting screen (before the phone is connected). Headline after the rider confirmed the code on the device.",
+      "label": "PairingStatusHeadline",
+      "translations": {}
+    },
+    {
+      "name": "PairingConfirmedBody",
+      "group": "Pairing",
+      "en": "Tap Codes Match\non your iPhone.",
+      "note": "Pairing and waiting screen (before the phone is connected). \"Codes Match\" is the button title in the iPhone app; use the app's translation of that button. \\n is a line break.",
+      "label": "PairingStatusCopy",
+      "translations": {}
+    },
+    {
+      "name": "PairingWaitingForIphoneTitle",
+      "group": "Pairing",
+      "en": "Waiting for iPhone",
+      "note": "Pairing and waiting screen (before the phone is connected). Headline while the paired iPhone is not connected.",
+      "label": "PairingStatusHeadline",
+      "translations": {}
+    },
+    {
+      "name": "PairingWaitingForIphoneBody",
+      "group": "Pairing",
+      "en": "Open Bicino on your iPhone.",
+      "note": "Pairing and waiting screen (before the phone is connected). Copy under \"Waiting for iPhone\".",
+      "label": "PairingStatusCopy",
+      "translations": {}
+    },
+    {
+      "name": "PairingConnectingTitle",
+      "group": "Pairing",
+      "en": "Connecting...",
+      "note": "Pairing and waiting screen (before the phone is connected). Headline while the secure Bluetooth link is set up. The ASCII \"...\" is used, not the ellipsis character.",
+      "label": "PairingStatusHeadline",
+      "translations": {}
+    },
+    {
+      "name": "PairingConnectingBody",
+      "group": "Pairing",
+      "en": "Creating a secure connection.",
+      "note": "Pairing and waiting screen (before the phone is connected). Copy under \"Connecting...\".",
+      "label": "PairingStatusCopy",
+      "translations": {}
+    },
+    {
+      "name": "PairingIphoneConnectedTitle",
+      "group": "Pairing",
+      "en": "iPhone connected",
+      "note": "Pairing and waiting screen (before the phone is connected). Headline once the iPhone is connected, before the first GPS position.",
+      "label": "PairingStatusHeadline",
+      "translations": {}
+    },
+    {
+      "name": "PairingGettingLocationBody",
+      "group": "Pairing",
+      "en": "Getting your location...",
+      "note": "Pairing and waiting screen (before the phone is connected). Copy under \"iPhone connected\".",
+      "label": "PairingStatusCopy",
+      "translations": {}
+    },
+    {
+      "name": "RideSpeed",
+      "group": "RideStats",
+      "en": "Speed",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideAverageSpeed",
+      "group": "RideStats",
+      "en": "Average speed",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. Shown instead of \"Speed\" after the workout ended.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideHeartRate",
+      "group": "RideStats",
+      "en": "Heart rate",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideAverageHeartRate",
+      "group": "RideStats",
+      "en": "Average HR",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. HR is heart rate.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideHeartRateZone",
+      "group": "RideStats",
+      "en": "HR zone",
+      "note": "Ride Stats screen. Tile title of the heart-rate zone strip before zones are known.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RidePowerZone",
+      "group": "RideStats",
+      "en": "Power zone",
+      "note": "Ride Stats screen. Tile title of the power zone strip before zones are known.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideHeartRateZoneHealth",
+      "group": "RideStats",
+      "en": "HR: Health",
+      "note": "Ride Stats screen. Tile title of the heart-rate zone strip when the zones come from Apple Health (\"Health\").",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RidePowerZoneHealth",
+      "group": "RideStats",
+      "en": "Power: Health",
+      "note": "Ride Stats screen. Tile title of the power zone strip when the zones come from Apple Health (\"Health\").",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideHeartRateZoneBicino",
+      "group": "RideStats",
+      "en": "HR: Bicino",
+      "note": "Ride Stats screen. Tile title of the heart-rate zone strip with the Bicino's own five zones. Bicino is the product name.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideHeartRateZoneTime",
+      "group": "RideStats",
+      "en": "HR zone time",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RidePowerZoneTime",
+      "group": "RideStats",
+      "en": "Power zone time",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideHeartRateZoneRange",
+      "group": "RideStats",
+      "en": "HR zone bpm",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit bpm is part of the title; keep it.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RidePowerZoneRange",
+      "group": "RideStats",
+      "en": "Power zone W",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit W is part of the title; keep it.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideZoneRangeBelow",
+      "group": "RideStats",
+      "en": "to %.5g",
+      "format": "c",
+      "note": "Ride Stats screen. Value of the zone-range tile for the lowest zone, e.g. \"to 120\". %.5g is the zone's upper limit (bpm or W). Drawn in the large value font.",
+      "measure": {
+        "args": [
+          [
+            1234.5
+          ]
+        ]
+      },
+      "label": "RideZoneRangeValue",
+      "translations": {}
+    },
+    {
+      "name": "RideZoneRangeAbove",
+      "group": "RideStats",
+      "en": "from %.5g",
+      "format": "c",
+      "note": "Ride Stats screen. Value of the zone-range tile for the highest zone, e.g. \"from 170\". %.5g is the zone's lower limit (bpm or W).",
+      "measure": {
+        "args": [
+          [
+            1234.5
+          ]
+        ]
+      },
+      "label": "RideZoneRangeValue",
+      "translations": {}
+    },
+    {
+      "name": "RideZoneStripLabel",
+      "group": "RideStats",
+      "en": "ZONE %u",
+      "format": "c",
+      "note": "Ride Stats screen. Label of the active segment in the five-zone heart-rate strip, e.g. \"ZONE 3\". %u is the zone number (1-9).",
+      "measure": {
+        "args": [
+          [
+            8
+          ]
+        ]
+      },
+      "label": "RideZoneStripLabel",
+      "translations": {}
+    },
+    {
+      "name": "RideZoneStripLabelShort",
+      "group": "RideStats",
+      "en": "Z%u",
+      "format": "c",
+      "note": "Ride Stats screen. Short label inside the active zone segment when there is no room for the long form, e.g. \"Z3\". %u is the zone number (1-9).",
+      "measure": {
+        "args": [
+          [
+            8
+          ]
+        ]
+      },
+      "label": "RideZoneStripLabelShort",
+      "translations": {}
+    },
+    {
+      "name": "RideDistance",
+      "group": "RideStats",
+      "en": "Distance",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideMovingTime",
+      "group": "RideStats",
+      "en": "Moving",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. Means moving time.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideElapsedTime",
+      "group": "RideStats",
+      "en": "Elapsed",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideElapsedTime",
+      "translations": {}
+    },
+    {
+      "name": "RideAltitude",
+      "group": "RideStats",
+      "en": "Altitude m",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit m is part of the title; keep it.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideRouteRemaining",
+      "group": "RideStats",
+      "en": "Route left",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. Distance left on the route.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RidePower",
+      "group": "RideStats",
+      "en": "Power W",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit W is part of the title; keep it.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideCadence",
+      "group": "RideStats",
+      "en": "Cadence rpm",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit rpm is part of the title; keep it.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideMaximumSpeed",
+      "group": "RideStats",
+      "en": "Max speed",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideCalories",
+      "group": "RideStats",
+      "en": "Calories",
+      "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
+      "label": "RideTileTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideStatusGpsStale",
+      "group": "RideStats",
+      "en": "GPS stale / unavailable",
+      "note": "Ride Stats screen. Status line at the top of Ride Stats when the phone's GPS stopped arriving.",
+      "label": "RideStatus",
+      "knownOverflow": {
+        "round466": "Already clipped in English: 164 px in the 132 px round-screen status band (LV_LABEL_LONG_CLIP); shown only while GPS is stale."
+      },
+      "translations": {}
+    },
+    {
+      "name": "RideStatusLinkLost",
+      "group": "RideStats",
+      "en": "LINK LOST",
+      "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
+      "label": "RideStatus",
+      "translations": {}
+    },
+    {
+      "name": "RideStatusStarting",
+      "group": "RideStats",
+      "en": "STARTING",
+      "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
+      "label": "RideStatus",
+      "translations": {}
+    },
+    {
+      "name": "RideStatusAutoPaused",
+      "group": "RideStats",
+      "en": "AUTO-PAUSED",
+      "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
+      "label": "RideStatus",
+      "translations": {}
+    },
+    {
+      "name": "RideStatusPaused",
+      "group": "RideStats",
+      "en": "PAUSED",
+      "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
+      "label": "RideStatus",
+      "translations": {}
+    },
+    {
+      "name": "RideStatusEnding",
+      "group": "RideStats",
+      "en": "ENDING",
+      "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
+      "label": "RideStatus",
+      "translations": {}
+    },
+    {
+      "name": "RideStatusEnded",
+      "group": "RideStats",
+      "en": "ENDED",
+      "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
+      "label": "RideStatus",
+      "translations": {}
+    },
+    {
+      "name": "RideStatusFailed",
+      "group": "RideStats",
+      "en": "FAILED",
+      "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
+      "label": "RideStatus",
+      "translations": {}
+    },
+    {
+      "name": "RideAverageSpeedUnit",
+      "group": "RideStats",
+      "en": "average km/h",
+      "note": "Ride Stats screen. Caption under the average speed value on the older (non-workout) Ride Stats layout.",
+      "label": "RideAverageSpeedUnit",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionNotNow",
+      "group": "RideStats",
+      "en": "Not Now",
+      "note": "Ride Stats screen. Button in the ride-detection prompt; two buttons sit side by side.",
+      "label": "RideDetectionNotNow",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionStartRide",
+      "group": "RideStats",
+      "en": "Start Ride",
+      "note": "Ride Stats screen. Button in the ride-detection prompt; two buttons sit side by side.",
+      "label": "RideDetectionStartRide",
+      "translations": {}
+    },
+    {
+      "name": "RideStartWorkout",
+      "group": "RideStats",
+      "en": "Start Workout",
+      "note": "Ride Stats screen. Button that starts a workout on the Apple Watch.",
+      "label": "RideStartWorkoutButton",
+      "translations": {}
+    },
+    {
+      "name": "RideStartOnAppleWatch",
+      "group": "RideStats",
+      "en": "Start on Apple Watch",
+      "note": "Ride Stats screen. Button caption after a workout start was requested; Apple Watch is a product name.",
+      "label": "RideStartWorkoutButton",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionDetecting",
+      "group": "RideStats",
+      "en": "Detecting ride",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionDetectingDetail",
+      "group": "RideStats",
+      "en": "Checking sustained cycling evidence",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetailAboveProgress",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionStartPrompt",
+      "group": "RideStats",
+      "en": "Start Ride?",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionStartPromptDetail",
+      "group": "RideStats",
+      "en": "Cycling detected. Start on Apple Watch? %us remaining",
+      "format": "c",
+      "note": "Ride Stats screen. Detail of the automatic ride-detection prompt. %u is the number of seconds left; \"s\" is the seconds unit glued to it.",
+      "measure": {
+        "args": [
+          [
+            30
+          ]
+        ]
+      },
+      "label": "RideDetectionStartPromptDetail",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionStarting",
+      "group": "RideStats",
+      "en": "Starting",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionStartingDetail",
+      "group": "RideStats",
+      "en": "Waiting for Apple Watch to confirm the workout",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetailAboveProgress",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionCheckingStop",
+      "group": "RideStats",
+      "en": "Checking stop",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionCheckingStopDetail",
+      "group": "RideStats",
+      "en": "The ride stays running until Apple Watch confirms",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetailAboveProgress",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionPausing",
+      "group": "RideStats",
+      "en": "Pausing",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionAwaitingWatch",
+      "group": "RideStats",
+      "en": "Waiting for Apple Watch confirmation",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetailAboveProgress",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionCheckingMotion",
+      "group": "RideStats",
+      "en": "Checking motion",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionCheckingMotionDetail",
+      "group": "RideStats",
+      "en": "Confirming that the ride has resumed",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetailAboveProgress",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionResuming",
+      "group": "RideStats",
+      "en": "Resuming",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionResumed",
+      "group": "RideStats",
+      "en": "Ride resumed",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionResumedDetail",
+      "group": "RideStats",
+      "en": "Apple Watch confirmed moving time is running",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetail",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionErrorTitle",
+      "group": "RideStats",
+      "en": "Ride not started",
+      "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
+      "label": "RideDetectionTitle",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionErrorPhoneUnavailable",
+      "group": "RideStats",
+      "en": "Open Bicino on iPhone to start the Watch workout",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetail",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionErrorSessionMismatch",
+      "group": "RideStats",
+      "en": "Reconnect Bicino to the current Watch workout",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetail",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionErrorRejected",
+      "group": "RideStats",
+      "en": "The ride request was not accepted",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetail",
+      "translations": {}
+    },
+    {
+      "name": "RideDetectionErrorNoConfirmation",
+      "group": "RideStats",
+      "en": "Apple Watch did not confirm the request",
+      "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
+      "label": "RideDetectionDetail",
+      "translations": {}
+    },
+    {
+      "name": "RideTileTitleWithUnit",
+      "group": "RideStats",
+      "en": "%s %s",
+      "format": "c",
+      "note": "Ride Stats screen. Tile title followed by its unit, e.g. \"Speed km/h\". The first %s is the tile title, the second the unit (km/h, bpm, kcal). Used for the top tile on AMOLED and every tile on e-paper.",
+      "measure": {
+        "args": [
+          [
+            "@RideSpeed",
+            "km/h"
+          ],
+          [
+            "@RideAverageSpeed",
+            "km/h"
+          ],
+          [
+            "@RideMaximumSpeed",
+            "km/h"
+          ],
+          [
+            "@RideHeartRate",
+            "bpm"
+          ],
+          [
+            "@RideAverageHeartRate",
+            "bpm"
+          ],
+          [
+            "@RideCalories",
+            "kcal"
+          ],
+          [
+            "@RideDistance",
+            "km"
+          ],
+          [
+            "@RideRouteRemaining",
+            "km"
+          ]
+        ]
+      },
+      "label": "RideTileTitleWithUnit",
+      "translations": {}
+    },
+    {
+      "name": "GaugePower",
+      "group": "Gauges",
+      "en": "Power",
+      "note": "Speed, Power and Cadence gauge faces. Title on the Power and Cadence gauge face.",
+      "label": "GaugePower",
+      "translations": {}
+    },
+    {
+      "name": "GaugeCadence",
+      "group": "Gauges",
+      "en": "Cadence",
+      "note": "Speed, Power and Cadence gauge faces. Title on the Power and Cadence gauge face.",
+      "label": "GaugeCadence",
+      "translations": {}
+    },
+    {
+      "name": "GaugeAverageSpeedUnit",
+      "group": "Gauges",
+      "en": "avg km/h",
+      "note": "Speed, Power and Cadence gauge faces. Caption above the average-speed pill on the Speed gauge: abbreviation of \"average\" plus the unit.",
+      "label": "GaugeAverageSpeedUnit",
+      "translations": {}
+    },
+    {
+      "name": "GaugeAverageCadence",
+      "group": "Gauges",
+      "en": "Avg rpm",
+      "note": "Speed, Power and Cadence gauge faces. Caption on the Power and Cadence gauge face: abbreviation of \"average\" plus the unit rpm.",
+      "label": "GaugeAverageCadence",
+      "translations": {}
+    },
+    {
+      "name": "GaugeElapsed",
+      "group": "Gauges",
+      "en": "Elapsed",
+      "note": "Speed, Power and Cadence gauge faces. Caption of the elapsed ride time on the Power and Cadence gauge face.",
+      "label": "GaugeElapsed",
+      "translations": {}
+    },
+    {
+      "name": "ClockWeekdaySun",
+      "group": "Clock",
+      "en": "Sun",
+      "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockWeekdayMon",
+      "group": "Clock",
+      "en": "Mon",
+      "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockWeekdayTue",
+      "group": "Clock",
+      "en": "Tue",
+      "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockWeekdayWed",
+      "group": "Clock",
+      "en": "Wed",
+      "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockWeekdayThu",
+      "group": "Clock",
+      "en": "Thu",
+      "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockWeekdayFri",
+      "group": "Clock",
+      "en": "Fri",
+      "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockWeekdaySat",
+      "group": "Clock",
+      "en": "Sat",
+      "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthJan",
+      "group": "Clock",
+      "en": "Jan",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthFeb",
+      "group": "Clock",
+      "en": "Feb",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthMar",
+      "group": "Clock",
+      "en": "Mar",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthApr",
+      "group": "Clock",
+      "en": "Apr",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthMay",
+      "group": "Clock",
+      "en": "May",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthJun",
+      "group": "Clock",
+      "en": "Jun",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthJul",
+      "group": "Clock",
+      "en": "Jul",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthAug",
+      "group": "Clock",
+      "en": "Aug",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthSep",
+      "group": "Clock",
+      "en": "Sep",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthOct",
+      "group": "Clock",
+      "en": "Oct",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthNov",
+      "group": "Clock",
+      "en": "Nov",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockMonthDec",
+      "group": "Clock",
+      "en": "Dec",
+      "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
+      "partOf": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockWaitingForTime",
+      "group": "Clock",
+      "en": "Waiting for time",
+      "note": "Clock face. Shown in the date line until the phone has supplied the time.",
+      "label": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ClockDate",
+      "group": "Clock",
+      "en": "%s %u %s",
+      "format": "c",
+      "note": "Clock face. Date line, e.g. \"Fri 11 Dec\". The first %s is the weekday abbreviation, %u the day of the month, the last %s the month abbreviation. The order is fixed by the arguments.",
+      "measure": {
+        "product": [
+          [
+            "@ClockWeekdaySun",
+            "@ClockWeekdayMon",
+            "@ClockWeekdayTue",
+            "@ClockWeekdayWed",
+            "@ClockWeekdayThu",
+            "@ClockWeekdayFri",
+            "@ClockWeekdaySat"
+          ],
+          [
+            28
+          ],
+          [
+            "@ClockMonthJan",
+            "@ClockMonthFeb",
+            "@ClockMonthMar",
+            "@ClockMonthApr",
+            "@ClockMonthMay",
+            "@ClockMonthJun",
+            "@ClockMonthJul",
+            "@ClockMonthAug",
+            "@ClockMonthSep",
+            "@ClockMonthOct",
+            "@ClockMonthNov",
+            "@ClockMonthDec"
+          ]
+        ]
+      },
+      "label": "ClockDate",
+      "translations": {}
+    },
+    {
+      "name": "ElevationRouteElevation",
+      "group": "Elevation",
+      "en": "ROUTE ELEV",
+      "note": "Elevation screen (route elevation profile). Upper-case title over the current route elevation value.",
+      "label": "ElevationRouteElevation",
+      "translations": {}
+    },
+    {
+      "name": "ElevationRouteGrade",
+      "group": "Elevation",
+      "en": "ROUTE GRADE",
+      "note": "Elevation screen (route elevation profile). Upper-case title over the current route grade (%).",
+      "label": "ElevationRouteGrade",
+      "translations": {}
+    },
+    {
+      "name": "ElevationTotalAscent",
+      "group": "Elevation",
+      "en": "TOTAL ASCENT",
+      "note": "Elevation screen (route elevation profile). Upper-case title over the total ascent of the route.",
+      "label": "ElevationTotalAscent",
+      "translations": {}
+    },
+    {
+      "name": "ElevationToClimb",
+      "group": "Elevation",
+      "en": "TO CLIMB",
+      "note": "Elevation screen (route elevation profile). Upper-case title over the ascent still to climb.",
+      "label": "ElevationToClimb",
+      "translations": {}
+    },
+    {
+      "name": "ElevationConnectAppTitle",
+      "group": "Elevation",
+      "en": "Connect the Bicino app",
+      "note": "Elevation screen (route elevation profile).",
+      "label": "ElevationHeadline",
+      "translations": {}
+    },
+    {
+      "name": "ElevationConnectAppDetail",
+      "group": "Elevation",
+      "en": "Elevation comes from your phone",
+      "note": "Elevation screen (route elevation profile).",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationUpdateAppTitle",
+      "group": "Elevation",
+      "en": "Update the Bicino app",
+      "note": "Elevation screen (route elevation profile). First half of one sentence split over two lines: \"Update the Bicino app\" / \"for route elevation\". Translate both together.",
+      "label": "ElevationHeadline",
+      "translations": {}
+    },
+    {
+      "name": "ElevationUpdateAppDetail",
+      "group": "Elevation",
+      "en": "for route elevation",
+      "note": "Elevation screen (route elevation profile). Second half of the sentence above, shown on the line below it.",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationLoading",
+      "group": "Elevation",
+      "en": "Loading elevation...",
+      "note": "Elevation screen (route elevation profile). Shown while the route elevation profile loads.",
+      "label": "ElevationHeadline",
+      "translations": {}
+    },
+    {
+      "name": "ElevationUnavailable",
+      "group": "Elevation",
+      "en": "Elevation unavailable",
+      "note": "Elevation screen (route elevation profile). Headline when the elevation profile cannot be shown; one of the reasons below is the line under it.",
+      "label": "ElevationHeadline",
+      "translations": {}
+    },
+    {
+      "name": "ElevationNoRoute",
+      "group": "Elevation",
+      "en": "No route",
+      "note": "Elevation screen (route elevation profile).",
+      "label": "ElevationHeadline",
+      "translations": {}
+    },
+    {
+      "name": "ElevationNoRouteDetail",
+      "group": "Elevation",
+      "en": "Start navigation to see elevation",
+      "note": "Elevation screen (route elevation profile).",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationReasonOffline",
+      "group": "Elevation",
+      "en": "Phone is offline",
+      "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationReasonNotPermitted",
+      "group": "Elevation",
+      "en": "Not available for this route",
+      "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationReasonServiceUnavailable",
+      "group": "Elevation",
+      "en": "Elevation service unavailable",
+      "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationReasonQuota",
+      "group": "Elevation",
+      "en": "Daily limit reached",
+      "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationReasonNoCoverage",
+      "group": "Elevation",
+      "en": "No elevation data here",
+      "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationReasonTransferFailed",
+      "group": "Elevation",
+      "en": "Transfer failed",
+      "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationReasonRouteTooLong",
+      "group": "Elevation",
+      "en": "Route too long",
+      "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
+      "label": "ElevationDetail",
+      "translations": {}
+    },
+    {
+      "name": "ElevationQualityUncertainBridges",
+      "group": "Elevation",
+      "en": "Uncertain bridges",
+      "note": "Elevation screen (route elevation profile). Footer note on the quality of the elevation profile.",
+      "label": "ElevationFooter",
+      "translations": {}
+    },
+    {
+      "name": "ElevationQualityPartial",
+      "group": "Elevation",
+      "en": "Partial elevation",
+      "note": "Elevation screen (route elevation profile). Footer note on the quality of the elevation profile.",
+      "label": "ElevationFooter",
+      "translations": {}
+    },
+    {
+      "name": "ElevationQualitySomeEstimated",
+      "group": "Elevation",
+      "en": "Some estimated",
+      "note": "Elevation screen (route elevation profile). Footer note on the quality of the elevation profile.",
+      "label": "ElevationFooter",
+      "translations": {}
+    },
+    {
+      "name": "NavigationChooseDestination",
+      "group": "Navigation",
+      "en": "Choose Destination",
+      "note": "Navigation screen and its destination list. Heading of the destination list.",
+      "label": "NavigationChooseDestination",
+      "translations": {}
+    },
+    {
+      "name": "NavigationNoSavedDestinations",
+      "group": "Navigation",
+      "en": "Add saved destinations in the app",
+      "note": "Navigation screen and its destination list. Shown in the destination list when the rider has no saved destinations.",
+      "label": "NavigationNoSavedDestinations",
+      "knownOverflow": {
+        "round466": "English is 308 px on one line; at the picker's top row (y 56) the circle is 304 px wide, so the line's box reaches 2 px past it at both ends."
+      },
+      "translations": {}
+    },
+    {
+      "name": "NavigationStarting",
+      "group": "Navigation",
+      "en": "Starting navigation...",
+      "note": "Navigation screen and its destination list. Shown after a destination was chosen, while the phone calculates the route.",
+      "label": "NavigationStarting",
+      "translations": {}
+    },
+    {
+      "name": "NavigationDestinationListChanged",
+      "group": "Navigation",
+      "en": "Destination list changed",
+      "note": "Navigation screen and its destination list. Status after a tap on a destination that the phone has since removed.",
+      "label": "NavigationStatus",
+      "translations": {}
+    },
+    {
+      "name": "NavigationOpenApp",
+      "group": "Navigation",
+      "en": "Open app to start navigation",
+      "note": "Navigation screen and its destination list. Status when no authenticated phone is connected.",
+      "label": "NavigationStatus",
+      "translations": {}
+    },
+    {
+      "name": "NavigationOpenIphone",
+      "group": "Navigation",
+      "en": "Open iPhone to start navigation",
+      "note": "Navigation screen and its destination list. Status when only the Apple Watch is connected.",
+      "label": "NavigationStatus",
+      "translations": {}
+    },
+    {
+      "name": "NavigationNotificationFailed",
+      "group": "Navigation",
+      "en": "Secure notification failed",
+      "note": "Navigation screen and its destination list. Status when the request could not be sent to the phone.",
+      "label": "NavigationStatus",
+      "translations": {}
+    },
+    {
+      "name": "NavigationStarted",
+      "group": "Navigation",
+      "en": "Navigation started",
+      "note": "Navigation screen and its destination list. Status when the phone started the route.",
+      "label": "NavigationStatus",
+      "translations": {}
+    },
+    {
+      "name": "NavigationCouldNotStart",
+      "group": "Navigation",
+      "en": "Could not start navigation",
+      "note": "Navigation screen and its destination list. Status when the phone could not start the route.",
+      "label": "NavigationStatus",
+      "translations": {}
+    },
+    {
+      "name": "NavigationInstructionOnto",
+      "group": "Navigation",
+      "en": "%.*s\nonto\n%s",
+      "format": "c",
+      "note": "Navigation screen and its destination list. Turn instruction split over lines. %.*s is the action part of the phone's instruction (e.g. \"Turn right\"), %s the street name; \"onto\" sits on its own line between them.",
+      "measure": {
+        "args": [
+          [
+            10,
+            "Turn right",
+            "Main Street"
+          ]
+        ]
+      },
+      "label": "NavigationInstructionOnto",
+      "translations": {}
+    },
+    {
+      "name": "MapNoMapForArea",
+      "group": "MapMessages",
+      "en": "No map for this area",
+      "note": "Map screen messages. Headline on the map when no installed map covers the position. Keep it on one line.",
+      "label": "MapNoMapTitle",
+      "translations": {}
+    },
+    {
+      "name": "MapNoSdCard",
+      "group": "MapMessages",
+      "en": "No microSD card",
+      "note": "Map screen messages. Headline on the map when no microSD card is inserted. Keep it on one line.",
+      "label": "MapNoMapTitle",
+      "translations": {}
+    },
+    {
+      "name": "MapDownloadHint",
+      "group": "MapMessages",
+      "en": "Download a map\nin the Bicino app",
+      "note": "Map screen messages. Hint under \"No map for this area\". \\n is a line break; keep it to two lines.",
+      "label": "MapDownloadHint",
+      "translations": {}
+    },
+    {
+      "name": "MapInsertSdHint",
+      "group": "MapMessages",
+      "en": "Insert a microSD card and restart",
+      "note": "Map screen messages. Hint under \"No microSD card\". Keep it to one line: a second line would sit under the rider marker.",
+      "label": "MapInsertSdHint",
+      "translations": {}
+    },
+    {
+      "name": "MapUploadProgress",
+      "group": "MapMessages",
+      "en": "Map Upload Progress:\nStep %u - %u%%",
+      "format": "lvgl",
+      "note": "Map screen messages. Progress while a map is installed from the phone. The first %u is the step number, the second the percent; %% draws a percent sign. \\n is a line break.",
+      "measure": {
+        "args": [
+          [
+            3,
+            100
+          ]
+        ]
+      },
+      "label": "MapUploadProgress",
+      "translations": {}
+    },
+    {
+      "name": "MapShutdownDeferred",
+      "group": "MapMessages",
+      "en": "Shutdown deferred\n\nLeave device powered on",
+      "note": "Map screen messages. Shown when the device delays switching off to finish writing. \\n\\n is an empty line.",
+      "label": "MapShutdownDeferred",
+      "translations": {}
+    },
+    {
+      "name": "FriendsCourseUp",
+      "group": "Friends",
+      "en": "Friends: course up",
+      "note": "Friends (group ride) layer on the map. Orientation hint of the friends layer when the map turns with the rider.",
+      "label": "FriendsOrientation",
+      "translations": {}
+    },
+    {
+      "name": "FriendsNorthUp",
+      "group": "Friends",
+      "en": "Friends: north up",
+      "note": "Friends (group ride) layer on the map. Orientation hint of the friends layer when north is up.",
+      "label": "FriendsOrientation",
+      "translations": {}
+    },
+    {
+      "name": "EpaperActionsTitle",
+      "group": "Epaper",
+      "en": "Actions",
+      "note": "E-paper board only: key menu and bottom status line. Heading of the key menu.",
+      "label": "EpaperActionsTitle",
+      "translations": {}
+    },
+    {
+      "name": "EpaperZoomIn",
+      "group": "Epaper",
+      "en": "Zoom in",
+      "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
+      "label": "EpaperZoomIn",
+      "translations": {}
+    },
+    {
+      "name": "EpaperZoomOut",
+      "group": "Epaper",
+      "en": "Zoom out",
+      "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
+      "label": "EpaperZoomOut",
+      "translations": {}
+    },
+    {
+      "name": "EpaperRecenterMap",
+      "group": "Epaper",
+      "en": "Recenter map",
+      "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
+      "label": "EpaperRecenterMap",
+      "translations": {}
+    },
+    {
+      "name": "EpaperScreenControls",
+      "group": "Epaper",
+      "en": "Screen controls",
+      "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
+      "label": "EpaperScreenControls",
+      "translations": {}
+    },
+    {
+      "name": "EpaperBack",
+      "group": "Epaper",
+      "en": "Back",
+      "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
+      "label": "EpaperBack",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusDisplayFault",
+      "group": "Epaper",
+      "en": "Display fault - retrying",
+      "note": "E-paper board only: key menu and bottom status line.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusPairingKeys",
+      "group": "Epaper",
+      "en": "Center: confirm   Hold up/down: cancel",
+      "note": "E-paper board only: key menu and bottom status line. Key hints during pairing; the three spaces separate the hints.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusDisconnected",
+      "group": "Epaper",
+      "en": "Disconnected - image may be old",
+      "note": "E-paper board only: key menu and bottom status line.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusWaitingRegistration",
+      "group": "Epaper",
+      "en": "Waiting for phone registration",
+      "note": "E-paper board only: key menu and bottom status line.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusControlsKeys",
+      "group": "Epaper",
+      "en": "Up/down: focus   Center: select   Hold: back",
+      "note": "E-paper board only: key menu and bottom status line. Key hints in the screen-controls menu; the three spaces separate the hints.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusGpsStale",
+      "group": "Epaper",
+      "en": "GPS stale - waiting for current position",
+      "note": "E-paper board only: key menu and bottom status line.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusMapUpdateFailed",
+      "group": "Epaper",
+      "en": "Map update failed - retrying",
+      "note": "E-paper board only: key menu and bottom status line.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusNoCoverage",
+      "group": "Epaper",
+      "en": "No map here - install coverage for this area",
+      "note": "E-paper board only: key menu and bottom status line.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusMapUnavailable",
+      "group": "Epaper",
+      "en": "Map unavailable - recentering",
+      "note": "E-paper board only: key menu and bottom status line.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "EpaperStatusDefaultKeys",
+      "group": "Epaper",
+      "en": "Up/down: screen   Center: actions",
+      "note": "E-paper board only: key menu and bottom status line. Key hints on the map; the three spaces separate the hints.",
+      "label": "EpaperStatus",
+      "translations": {}
+    },
+    {
+      "name": "MusicNoIphone",
+      "group": "Music",
+      "en": "No iPhone",
+      "note": "Music screen (developer images only).",
+      "label": "MusicTitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicNoIphoneDetail",
+      "group": "Music",
+      "en": "Connect to see music",
+      "note": "Music screen (developer images only).",
+      "label": "MusicSubtitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicPairWithIphone",
+      "group": "Music",
+      "en": "Pair with iPhone",
+      "note": "Music screen (developer images only).",
+      "label": "MusicTitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicPairDetail",
+      "group": "Music",
+      "en": "To show and control music",
+      "note": "Music screen (developer images only).",
+      "label": "MusicSubtitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicConfirmOnIphone",
+      "group": "Music",
+      "en": "Confirm on iPhone",
+      "note": "Music screen (developer images only).",
+      "label": "MusicTitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicConfirmDetail",
+      "group": "Music",
+      "en": "Tap Pair on the iPhone",
+      "note": "Music screen (developer images only). \"Pair\" is the iOS system button title, which iOS translates.",
+      "label": "MusicSubtitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicConnecting",
+      "group": "Music",
+      "en": "Connecting",
+      "note": "Music screen (developer images only).",
+      "label": "MusicTitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicUnavailable",
+      "group": "Music",
+      "en": "Music unavailable",
+      "note": "Music screen (developer images only).",
+      "label": "MusicUnavailable",
+      "translations": {}
+    },
+    {
+      "name": "MusicReconnectIphone",
+      "group": "Music",
+      "en": "Reconnect the iPhone",
+      "note": "Music screen (developer images only).",
+      "label": "MusicSubtitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicNeedsTouchScreen",
+      "group": "Music",
+      "en": "Needs a touch screen",
+      "note": "Music screen (developer images only).",
+      "label": "MusicNeedsTouchScreen",
+      "translations": {}
+    },
+    {
+      "name": "MusicNothingPlaying",
+      "group": "Music",
+      "en": "Nothing playing",
+      "note": "Music screen (developer images only).",
+      "label": "MusicTitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicNowPlaying",
+      "group": "Music",
+      "en": "Now playing",
+      "note": "Music screen (developer images only). Shown instead of a track title the device fonts cannot draw.",
+      "label": "MusicTitle",
+      "translations": {}
+    },
+    {
+      "name": "MusicPairButton",
+      "group": "Music",
+      "en": "Pair",
+      "note": "Music screen (developer images only). Button that starts pairing for music control.",
+      "label": "MusicPairButton",
+      "translations": {}
+    },
+    {
+      "name": "NearbyTitle",
+      "group": "Nearby",
+      "en": "Nearby",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyTitle",
+      "translations": {}
+    },
+    {
+      "name": "NearbyCategoryShops",
+      "group": "Nearby",
+      "en": "Shops",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyCategoryShops",
+      "translations": {}
+    },
+    {
+      "name": "NearbyCategoryRestaurants",
+      "group": "Nearby",
+      "en": "Restaurants\n& Cafes",
+      "note": "Nearby places on the map (developer and POI images only). Category tile. \\n is a line break; the tile has room for two lines.",
+      "label": "NearbyCategoryRestaurants",
+      "knownOverflow": {
+        "rect410x502": "On the 2.06 the tile label is 106 px wide, so \"Restaurants\" (109 px) wraps and the text takes 3 lines in a tile laid out for 2."
+      },
+      "translations": {}
+    },
+    {
+      "name": "NearbyCategoryToilets",
+      "group": "Nearby",
+      "en": "Public Toilets",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyCategoryToilets",
+      "knownOverflow": {
+        "rect410x502": "On the 2.06 the tile label is 106 px wide; \"Public Toilets\" (120 px) wraps to 2 lines in a tile laid out for 1."
+      },
+      "translations": {}
+    },
+    {
+      "name": "NearbyCategoryGasStations",
+      "group": "Nearby",
+      "en": "Gas Stations",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyCategoryGasStations",
+      "knownOverflow": {
+        "rect410x502": "On the 2.06 the tile label is 106 px wide; \"Gas Stations\" (112 px) wraps to 2 lines in a tile laid out for 1."
+      },
+      "translations": {}
+    },
+    {
+      "name": "NearbyCategoryBicycleShops",
+      "group": "Nearby",
+      "en": "Bicycle Shops\n& Repair",
+      "note": "Nearby places on the map (developer and POI images only). Category tile. \\n is a line break; the tile has room for two lines.",
+      "label": "NearbyCategoryBicycleShops",
+      "translations": {}
+    },
+    {
+      "name": "NearbyShowButton",
+      "group": "Nearby",
+      "en": "Show nearby",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyShowButton",
+      "translations": {}
+    },
+    {
+      "name": "NearbyChooseCategories",
+      "group": "Nearby",
+      "en": "Choose one or more categories",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyChooseCategories",
+      "translations": {}
+    },
+    {
+      "name": "NearbySearchFurther",
+      "group": "Nearby",
+      "en": "Search further",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbySearchFurther",
+      "translations": {}
+    },
+    {
+      "name": "NearbyChooserTitle",
+      "group": "Nearby",
+      "en": "Nearby places",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyChooserTitle",
+      "translations": {}
+    },
+    {
+      "name": "NearbyChooserClose",
+      "group": "Nearby",
+      "en": "Close",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyChooserClose",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPlaceShop",
+      "group": "Nearby",
+      "en": "Shop",
+      "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
+      "label": "NearbyChooserRow",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPlaceRestaurant",
+      "group": "Nearby",
+      "en": "Restaurant / cafe",
+      "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
+      "label": "NearbyChooserRow",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPlaceToilet",
+      "group": "Nearby",
+      "en": "Public toilet",
+      "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
+      "label": "NearbyChooserRow",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPlaceGasStation",
+      "group": "Nearby",
+      "en": "Gas station",
+      "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
+      "label": "NearbyChooserRow",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPlaceBicycleService",
+      "group": "Nearby",
+      "en": "Bicycle service",
+      "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
+      "label": "NearbyChooserRow",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPlaceMixed",
+      "group": "Nearby",
+      "en": "Mixed places",
+      "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
+      "label": "NearbyChooserRow",
+      "translations": {}
+    },
+    {
+      "name": "NearbyChooserRow",
+      "group": "Nearby",
+      "en": "%s  %s",
+      "format": "lvgl",
+      "note": "Nearby places on the map (developer and POI images only). Row in the list of nearby places: the first %s is the place type, the second the distance (e.g. \"450 m\").",
+      "measure": {
+        "args": [
+          [
+            "@NearbyPlaceShop",
+            "9.5 km"
+          ],
+          [
+            "@NearbyPlaceRestaurant",
+            "9.5 km"
+          ],
+          [
+            "@NearbyPlaceToilet",
+            "9.5 km"
+          ],
+          [
+            "@NearbyPlaceGasStation",
+            "9.5 km"
+          ],
+          [
+            "@NearbyPlaceBicycleService",
+            "9.5 km"
+          ],
+          [
+            "@NearbyPlaceMixed",
+            "9.5 km"
+          ]
+        ]
+      },
+      "label": "NearbyChooserRow",
+      "translations": {}
+    },
+    {
+      "name": "NearbyWaitingForGps",
+      "group": "Nearby",
+      "en": "Waiting for GPS",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyWaitingForGpsStale",
+      "group": "Nearby",
+      "en": "Waiting for GPS - results stale",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbySearchUnavailable",
+      "group": "Nearby",
+      "en": "Nearby search unavailable",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyUpdating",
+      "group": "Nearby",
+      "en": "Updating nearby places...",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyFinding",
+      "group": "Nearby",
+      "en": "Finding nearby places...",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyNoMatchesComplete",
+      "group": "Nearby",
+      "en": "No matching places within %u km in this map",
+      "format": "lvgl",
+      "note": "Nearby places on the map (developer and POI images only). %u is the search radius in whole kilometres.",
+      "measure": {
+        "args": [
+          [
+            25
+          ]
+        ]
+      },
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyNoMatchesPartial",
+      "group": "Nearby",
+      "en": "No matches in downloaded area (%u km)\nMap edge nearby",
+      "format": "lvgl",
+      "note": "Nearby places on the map (developer and POI images only). %u is the search radius in whole kilometres. \\n is a line break.",
+      "measure": {
+        "args": [
+          [
+            25
+          ]
+        ]
+      },
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyResultsSummary",
+      "group": "Nearby",
+      "en": "%u places - %u km%s%s%s",
+      "format": "lvgl",
+      "note": "Nearby places on the map (developer and POI images only). Result line, e.g. \"8 places - 5 km\". The first %u is the number of places, the second the radius in km. The three %s add, in order, a line break, the absent-category sentence and the partial-coverage line; keep them at the end.",
+      "measure": {
+        "args": [
+          [
+            50,
+            25,
+            "",
+            "",
+            ""
+          ],
+          [
+            10,
+            25,
+            "\n",
+            {
+              "format": "@NearbyAbsentCategories",
+              "args": [
+                "@NearbyAbsentRestaurants@NearbyAbsentListSeparator@NearbyAbsentToilets@NearbyAbsentListSeparator@NearbyAbsentGasStations@NearbyAbsentListSeparator@NearbyAbsentBikeShops",
+                25.0
+              ]
+            },
+            "@NearbyPartialCoverage"
+          ]
+        ]
+      },
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPartialCoverage",
+      "group": "Nearby",
+      "en": "\nDownloaded area only; map edge nearby",
+      "note": "Nearby places on the map (developer and POI images only). Appended to the result line; starts with a line break (\\n).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyMapUpdateRequired",
+      "group": "Nearby",
+      "en": "Updated offline map required - download on phone",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPoiCorrupt",
+      "group": "Nearby",
+      "en": "Map POI data is corrupt",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyPoiReadFailed",
+      "group": "Nearby",
+      "en": "Cannot read map POI data",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyOutOfMemory",
+      "group": "Nearby",
+      "en": "Not enough memory for Nearby",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyInterruptedStale",
+      "group": "Nearby",
+      "en": "Search interrupted - retrying; results stale",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyInterrupted",
+      "group": "Nearby",
+      "en": "Search interrupted - retrying",
+      "note": "Nearby places on the map (developer and POI images only).",
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyAbsentCategories",
+      "group": "Nearby",
+      "en": "No %s within %.0f km",
+      "format": "c",
+      "note": "Nearby places on the map (developer and POI images only). Sentence listing selected categories with no results, e.g. \"No shops, toilets within 10 km\". %s is the list of category names (lower-case plural, joined by the list separator), %.0f the radius in km.",
+      "measure": {
+        "args": [
+          [
+            "@NearbyAbsentShops",
+            25.0
+          ],
+          [
+            "@NearbyAbsentRestaurants@NearbyAbsentListSeparator@NearbyAbsentToilets@NearbyAbsentListSeparator@NearbyAbsentGasStations@NearbyAbsentListSeparator@NearbyAbsentBikeShops",
+            25.0
+          ]
+        ]
+      },
+      "label": "NearbyStatus",
+      "translations": {}
+    },
+    {
+      "name": "NearbyAbsentListSeparator",
+      "group": "Nearby",
+      "en": ", ",
+      "note": "Nearby places on the map (developer and POI images only). Separator between category names in the absent-category sentence.",
+      "partOf": "NearbyAbsentCategories",
+      "translations": {}
+    },
+    {
+      "name": "NearbyAbsentShops",
+      "group": "Nearby",
+      "en": "shops",
+      "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
+      "partOf": "NearbyAbsentCategories",
+      "translations": {}
+    },
+    {
+      "name": "NearbyAbsentRestaurants",
+      "group": "Nearby",
+      "en": "restaurants",
+      "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
+      "partOf": "NearbyAbsentCategories",
+      "translations": {}
+    },
+    {
+      "name": "NearbyAbsentToilets",
+      "group": "Nearby",
+      "en": "toilets",
+      "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
+      "partOf": "NearbyAbsentCategories",
+      "translations": {}
+    },
+    {
+      "name": "NearbyAbsentGasStations",
+      "group": "Nearby",
+      "en": "gas stations",
+      "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
+      "partOf": "NearbyAbsentCategories",
+      "translations": {}
+    },
+    {
+      "name": "NearbyAbsentBikeShops",
+      "group": "Nearby",
+      "en": "bike shops",
+      "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
+      "partOf": "NearbyAbsentCategories",
+      "translations": {}
+    },
+    {
+      "name": "WorldRadioConnectIphone",
+      "group": "WorldRadio",
+      "en": "Connect iPhone",
+      "englishOnly": true,
+      "note": "World Radio screen (diagnostics images only; stays English).",
+      "label": "WorldRadioConnectIphone",
+      "translations": {}
+    },
+    {
+      "name": "WorldRadioOpenBicino",
+      "group": "WorldRadio",
+      "en": "Open Bicino on your iPhone",
+      "englishOnly": true,
+      "note": "World Radio screen (diagnostics images only; stays English).",
+      "label": "WorldRadioOpenBicino",
+      "translations": {}
+    },
+    {
+      "name": "WorldRadioNext",
+      "group": "WorldRadio",
+      "en": "NEXT",
+      "englishOnly": true,
+      "note": "World Radio screen (diagnostics images only; stays English). Upper-case button that moves to the next station.",
+      "label": "WorldRadioNext",
+      "knownOverflow": {
+        "round466": "The NEXT button sits at the top-left corner (18, 12), outside the 1.75-inch circle; developer image only."
+      },
+      "translations": {}
+    }
+  ]
+}

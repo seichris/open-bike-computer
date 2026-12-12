@@ -45,6 +45,8 @@ INPUTS = (
     'esp32/lib/gui/src/rideValueFont56.c',
     'esp32/lib/gui/src/rideValueFont64.c',
     'esp32/lib/gui/src/rideSpeedFont84.c',
+    'esp32/lib/i18n/i18n.hpp',
+    'esp32/lib/i18n/device_strings.generated.hpp',
     'tools/ride_stats_preview/emit_preview.cpp',
     'tools/ride_stats_preview/lv_conf.h',
     'tools/ride_stats_preview/lvgl-source.lock.json',

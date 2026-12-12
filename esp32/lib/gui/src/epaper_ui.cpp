@@ -8,6 +8,8 @@
 #include "route_overlay.hpp"
 #include "epaperNavigationPolicy.hpp"
 #include "../../images/src/bicino_app_qr.h"
+#include "../../i18n/i18n.hpp"
+#include <cstdio>
 #include <cstring>
 
 extern Maps mapView;
@@ -19,8 +21,11 @@ lv_obj_t *menu = nullptr, *menuText = nullptr, *statusLabel = nullptr;
 lv_group_t *controls = nullptr;
 bool inControls = false;
 unsigned selected = 0;
-constexpr const char *actions[] = {
-    "Zoom in", "Zoom out", "Recenter map", "Screen controls", "Back"};
+using i18n::Text;
+using i18n::tr;
+constexpr Text actions[] = {Text::EpaperZoomIn, Text::EpaperZoomOut,
+                            Text::EpaperRecenterMap, Text::EpaperScreenControls,
+                            Text::EpaperBack};
 
 void style(lv_obj_t *object) {
   if (!object) return;
@@ -72,11 +77,13 @@ void collectControls(lv_obj_t *object) {
 }
 
 void renderMenu() {
-  char text[200] = "Actions\n\n";
-  for (unsigned i = 0; i < 5; ++i) {
-    std::strcat(text, i == selected ? "> " : "   ");
-    std::strcat(text, actions[i]);
-    std::strcat(text, "\n");
+  // Room for translated actions: up to 5 rows of 60 bytes and the heading.
+  char text[384];
+  std::size_t used = std::snprintf(text, sizeof(text), "%s\n\n",
+                                   tr(Text::EpaperActionsTitle));
+  for (unsigned i = 0; i < 5 && used < sizeof(text); ++i) {
+    used += std::snprintf(text + used, sizeof(text) - used, "%s%s\n",
+                          i == selected ? "> " : "   ", tr(actions[i]));
   }
   lv_label_set_text(menuText, text);
   epaper::invalidateContext();
@@ -221,16 +228,17 @@ void process() {
       mapActive && camera.hasBase &&
       (!camera.baseCompatible || !camera.riderProjected ||
        !camera.riderInsideViewport);
-  const char *message = panel.fault ? "Display fault - retrying" :
-      bleNavServer.hasOwnershipPairingCode() ? "Center: confirm   Hold up/down: cancel" :
-      !ble.connected ? "Disconnected - image may be old" :
-      !ble.authenticated ? "Waiting for phone registration" :
-      inControls ? "Up/down: focus   Center: select   Hold: back" :
-      stale ? "GPS stale - waiting for current position" :
-      camera.recoveryPending ? "Map update failed - retrying" :
-      noCoverage ? "No map here - install coverage for this area" :
-      incompatible ? "Map unavailable - recentering" :
-      "Up/down: screen   Center: actions";
+  const char *message = tr(
+      panel.fault ? Text::EpaperStatusDisplayFault :
+      bleNavServer.hasOwnershipPairingCode() ? Text::EpaperStatusPairingKeys :
+      !ble.connected ? Text::EpaperStatusDisconnected :
+      !ble.authenticated ? Text::EpaperStatusWaitingRegistration :
+      inControls ? Text::EpaperStatusControlsKeys :
+      stale ? Text::EpaperStatusGpsStale :
+      camera.recoveryPending ? Text::EpaperStatusMapUpdateFailed :
+      noCoverage ? Text::EpaperStatusNoCoverage :
+      incompatible ? Text::EpaperStatusMapUnavailable :
+      Text::EpaperStatusDefaultKeys);
   if (std::strcmp(lv_label_get_text(statusLabel), message) != 0) {
     lv_label_set_text(statusLabel, message); epaper::prioritize();
   }

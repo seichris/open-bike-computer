@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../apple_media/apple_media_protocol.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -171,32 +172,34 @@ inline apple_media::Command toggleCommand(const apple_media::NowPlaying &now) {
 
 inline Model present(const Input &input) {
   using apple_media::Command;
+  using i18n::Text;
+  using i18n::tr;
   Model model;
   model.link = input.link;
   switch (input.link) {
   case Link::NoPhone:
-    copyText(model.title, "No iPhone");
-    copyText(model.subtitle, "Connect to see music");
+    copyText(model.title, tr(Text::MusicNoIphone));
+    copyText(model.subtitle, tr(Text::MusicNoIphoneDetail));
     return model;
   case Link::NeedsPairing:
-    copyText(model.title, "Pair with iPhone");
-    copyText(model.subtitle, "To show and control music");
+    copyText(model.title, tr(Text::MusicPairWithIphone));
+    copyText(model.subtitle, tr(Text::MusicPairDetail));
     model.showPairAction = true;
     return model;
   case Link::Pairing:
-    copyText(model.title, "Confirm on iPhone");
-    copyText(model.subtitle, "Tap Pair on the iPhone");
+    copyText(model.title, tr(Text::MusicConfirmOnIphone));
+    copyText(model.subtitle, tr(Text::MusicConfirmDetail));
     return model;
   case Link::Connecting:
-    copyText(model.title, "Connecting");
+    copyText(model.title, tr(Text::MusicConnecting));
     return model;
   case Link::Unavailable:
-    copyText(model.title, "Music unavailable");
-    copyText(model.subtitle, "Reconnect the iPhone");
+    copyText(model.title, tr(Text::MusicUnavailable));
+    copyText(model.subtitle, tr(Text::MusicReconnectIphone));
     return model;
   case Link::NoTouch:
-    copyText(model.title, "Music unavailable");
-    copyText(model.subtitle, "Needs a touch screen");
+    copyText(model.title, tr(Text::MusicUnavailable));
+    copyText(model.subtitle, tr(Text::MusicNeedsTouchScreen));
     return model;
   case Link::Ready:
     break;
@@ -211,11 +214,11 @@ inline Model present(const Input &input) {
   model.canNext = apple_media::supports(now, Command::NextTrack);
   copyDisplayText(model.source, now.player);
   if (now.title[0] == '\0') {
-    copyText(model.title, "Nothing playing");
+    copyText(model.title, tr(Text::MusicNothingPlaying));
   } else {
     // A title in a script the fonts lack still gets a line of its own.
     if (!copyDisplayText(model.title, now.title))
-      copyText(model.title, "Now playing");
+      copyText(model.title, tr(Text::MusicNowPlaying));
     copyDisplayText(model.subtitle, now.artist);
     if (model.subtitle[0] == '\0')
       copyDisplayText(model.subtitle, now.album);

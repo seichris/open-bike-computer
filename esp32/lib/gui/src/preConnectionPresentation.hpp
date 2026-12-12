@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../i18n/i18n.hpp"
+
 #include <cstdint>
 #include <cstdio>
 
@@ -74,31 +76,35 @@ constexpr Snapshot ownershipUnknownSnapshot() {
 // accept BOOT or the PMIC PWR key, the e-paper its center side key.
 enum class ConfirmInput : uint8_t { EitherDeviceButton, CenterKey };
 
-constexpr Content content(Phase phase,
-                          ConfirmInput confirm = ConfirmInput::EitherDeviceButton) {
+inline Content content(Phase phase,
+                       ConfirmInput confirm = ConfirmInput::EitherDeviceButton) {
+  using i18n::Text;
+  using i18n::tr;
   switch (phase) {
   case Phase::Welcome:
-    return {Group::Welcome, Artwork::None, "Welcome",
-            "Download the Bicino app\nand add your new device!"};
+    return {Group::Welcome, Artwork::None, tr(Text::PairingWelcomeTitle),
+            tr(Text::PairingWelcomeBody)};
   case Phase::PairingComparison:
     if (confirm == ConfirmInput::CenterKey) {
-      return {Group::Pairing, Artwork::None, "Confirm this code",
-              "If it matches your iPhone,\nclick the center key."};
+      return {Group::Pairing, Artwork::None, tr(Text::PairingConfirmCodeTitle),
+              tr(Text::PairingConfirmCodeBodyCenterKey)};
     }
-    return {Group::Pairing, Artwork::None, "Confirm this code",
-            "If it matches your iPhone,\npress either device button."};
+    return {Group::Pairing, Artwork::None, tr(Text::PairingConfirmCodeTitle),
+            tr(Text::PairingConfirmCodeBodyButtons)};
   case Phase::PairingConfirmed:
-    return {Group::Status, Artwork::PairingConfirmed, "Confirmed here",
-            "Tap Codes Match\non your iPhone."};
+    return {Group::Status, Artwork::PairingConfirmed,
+            tr(Text::PairingConfirmedTitle), tr(Text::PairingConfirmedBody)};
   case Phase::WaitingForIPhone:
-    return {Group::Status, Artwork::WaitingForIPhone, "Waiting for iPhone",
-            "Open Bicino on your iPhone."};
+    return {Group::Status, Artwork::WaitingForIPhone,
+            tr(Text::PairingWaitingForIphoneTitle),
+            tr(Text::PairingWaitingForIphoneBody)};
   case Phase::Connecting:
-    return {Group::Status, Artwork::Connecting, "Connecting...",
-            "Creating a secure connection."};
+    return {Group::Status, Artwork::Connecting,
+            tr(Text::PairingConnectingTitle), tr(Text::PairingConnectingBody)};
   case Phase::GettingLocation:
-    return {Group::Status, Artwork::GettingLocation, "iPhone connected",
-            "Getting your location..."};
+    return {Group::Status, Artwork::GettingLocation,
+            tr(Text::PairingIphoneConnectedTitle),
+            tr(Text::PairingGettingLocationBody)};
   }
   return {Group::Welcome, Artwork::None, "", ""};
 }
