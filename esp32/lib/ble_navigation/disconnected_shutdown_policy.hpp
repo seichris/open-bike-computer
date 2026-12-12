@@ -63,8 +63,67 @@ inline uint32_t effectiveTimeoutSeconds(uint32_t configuredTimeoutSeconds,
   return registrationGraceSeconds;
 }
 
+// One accepted link in this profile. Serialize these transitions and the
+// shutdown decision together. Never hold the lock across ownership or BLE IO.
+struct Link {
+  uint32_t generation = 0;
+  uint32_t disconnectedMs = 0;
+  bool accepting = false;
+  bool connected = false;
+  bool committed = false;
+
+  bool reserve() {
+    if (committed || connected || accepting) return false;
+    accepting = true;
+    return true;
+  }
+
+  void finishAdmission(bool accepted) {
+    accepting = false;
+    connected = accepted;
+  }
+
+  void disconnected(uint32_t nowMs) {
+    connected = false;
+    disconnectedMs = nowMs;
+    ++generation;
+  }
+
+  bool commit(uint32_t expected) {
+    if (accepting || connected || generation != expected) return false;
+    committed = true;
+    return true;
+  }
+};
+
+Link currentLink();
+bool commitShutdown(uint32_t generation);
+
 class Tracker {
 public:
+  template <typename Commit>
+  UpdateResult updateLink(uint32_t nowMs, const Link &link,
+                          uint32_t timeout, bool claimed,
+                          const MotionHold &motion, Commit commit) {
+    if (link.accepting) return {};
+    // A complete connection can fit between polls. Anchor its countdown at
+    // the actual drop, even if the UI was blocked for the entire connection.
+    UpdateResult start;
+    if (lastGeneration_ != link.generation) {
+      lastGeneration_ = link.generation;
+      reset();
+      start = update(link.disconnectedMs, link.connected, timeout, claimed);
+    }
+    const auto result = update(nowMs, link.connected, timeout, claimed, motion);
+    if (result.action == Action::ShutdownDue && !commit(link.generation)) {
+      shutdownAnnounced_ = false;
+      return {};
+    }
+    if (start.action == Action::CountdownStarted &&
+        result.action == Action::None && !result.heldByMotion) return start;
+    return result;
+  }
+
   // "Never" (a zero timeout) and a connection always win. Otherwise a
   // shutdown is due once the board has been disconnected for the timeout
   // and, if it moved, at least max(timeout, motionHoldSeconds) has passed
@@ -122,6 +181,7 @@ private:
     shutdownAnnounced_ = false;
   }
 
+  uint32_t lastGeneration_ = 0;
   bool counting_ = false;
   uint32_t countdownStartedMs_ = 0;
   uint32_t activeTimeoutSeconds_ = 0;

@@ -28,6 +28,8 @@ extern Power power;
 #endif
 #include "ble_advertising_recovery_policy.hpp"
 #include "ble_connection_policy.hpp"
+#include "disconnected_shutdown_policy.hpp"
+#include "disconnected_timeout_setting.hpp"
 #include "ble_disconnect_diagnostics.hpp"
 #include "../device_transfer/transfer_link_grace_policy.hpp"
 #include "ride_command_admission.hpp"
@@ -1461,13 +1463,6 @@ static uint8_t normalizedDefaultScreen(int32_t rawDefault,
     return DEVICE_SCREEN_BATTERY_STATUS;
   }
   return DEVICE_SCREEN_MAP_PLUS_NAVIGATION;
-}
-
-static uint32_t normalizedDisconnectedSleepTimeoutSeconds(int64_t rawSeconds) {
-  if (rawSeconds <= 0) {
-    return 0;
-  }
-  return (uint32_t)std::min(std::max(rawSeconds, (int64_t)60), (int64_t)600);
 }
 
 static void clearCurrentNavigationData() {
@@ -6798,16 +6793,17 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
                   mapRenderSettings.defaultScreen);
     break;
   case 15: {
-    mapRenderSettings.disconnectedSleepTimeoutSeconds =
-        normalizedDisconnectedSleepTimeoutSeconds(settingValue);
-    settingsPrefs.begin("mapSettings", false);
-    settingsPrefs.putUInt("discSleepSec",
-                          mapRenderSettings.disconnectedSleepTimeoutSeconds);
-    settingsPrefs.end();
+    using namespace disconnected_timeout_setting;
+    const auto result = apply(settingsPrefs, settingValue,
+                              mapRenderSettings.disconnectedSleepTimeoutSeconds);
+    if (result != Result::Applied) {
+      Serial.printf("BLE Settings: disconnected sleep timeout %s\n",
+                    result == Result::Invalid ? "invalid" : "persistence failed");
+      return;
+    }
     Serial.printf("BLE Settings: disconnectedSleepTimeoutSeconds = %lu "
                   "(saved, 0=never)\n",
-                  (unsigned long)
-                      mapRenderSettings.disconnectedSleepTimeoutSeconds);
+                  (unsigned long)mapRenderSettings.disconnectedSleepTimeoutSeconds);
     break;
   }
   case 4:
@@ -7310,6 +7306,27 @@ static bool resetOwnershipConnectionState() {
   return true;
 }
 
+namespace disconnected_shutdown_policy {
+static runtime_ownership::Snapshot<Link, runtime_ownership::CriticalSection> linkState;
+
+Link currentLink() { return linkState.read(); }
+
+bool commitShutdown(uint32_t generation) {
+  bool committed = false;
+  linkState.update([&](Link &link) { committed = link.commit(generation); });
+  return committed;
+}
+
+static bool admitConnection() {
+  bool reserved = false;
+  linkState.update([&](Link &link) { reserved = link.reserve(); });
+  if (!reserved) return false;
+  const bool accepted = resetOwnershipConnectionState();
+  linkState.update([&](Link &link) { link.finishAdmission(accepted); });
+  return accepted;
+}
+} // namespace disconnected_shutdown_policy
+
 class MyBLEServerCallbacks : public NimBLEServerCallbacks {
 public:
   BLENavigationServer *server;
@@ -7335,8 +7352,8 @@ public:
     }
     if (!ble_connection_policy::beginSession(
             activeConnHandle, desc->conn_handle,
-            [] { return resetOwnershipConnectionState(); })) {
-      Serial.printf("BLE: Rejecting connection handle=%u (busy or ownership reset unavailable)\n",
+            disconnected_shutdown_policy::admitConnection)) {
+      Serial.printf("BLE: Rejecting connection handle=%u (busy, shutting down or ownership reset unavailable)\n",
                     desc->conn_handle);
       pServer->disconnect(desc->conn_handle);
       return;
@@ -7639,6 +7656,10 @@ public:
         ble_radio_policy::AdvertisingMode::Fast, false);
 #endif
     NimBLEDevice::startAdvertising();
+    // Keep the link busy through teardown and the advertising restart.
+    const uint32_t nowMs = millis();
+    disconnected_shutdown_policy::linkState.update(
+        [nowMs](auto &link) { link.disconnected(nowMs); });
   }
 };
 
@@ -8537,8 +8558,7 @@ static void loadSettingsFromNVS() {
       prefs.getUChar("defaultScreen", DEVICE_SCREEN_MAP_PLUS_NAVIGATION),
       mapRenderSettings.enabledScreensMask);
   mapRenderSettings.disconnectedSleepTimeoutSeconds =
-      normalizedDisconnectedSleepTimeoutSeconds(
-          prefs.getUInt("discSleepSec", 120));
+      disconnected_timeout_setting::load(prefs);
   const uint32_t storedVisibilityMask = prefs.getUInt("visMask", 0x3FF);
   mapRenderSettings.navigationOverlayVisibilityMask =
       storedVisibilityMask & MAP_VISIBILITY_OVERLAY_MASK;

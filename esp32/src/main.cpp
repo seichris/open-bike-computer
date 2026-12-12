@@ -182,6 +182,9 @@ static bool waveshareBootWaitingForRelease = false;
 static bool waveshareBootHandledPairingConfirmation = false;
 static uint32_t waveshareBootReleaseStartMs = 0;
 static uint32_t waveshareBootPressStartMs = 0;
+static uint32_t waveshareBootHeldMs = 0;
+static bool waveshareBootPhysicalHold = false;
+static bool waveshareBootDebouncingRelease = false;
 static ownership_button_policy::FreshPowerButtonGate
     wavesharePowerPairingGate;
 static uint32_t wavesharePowerPairingGeneration = 0;
@@ -244,7 +247,10 @@ static bool processWaveshareBootButton() {
     waveshareBootWaitingForRelease = true;
     waveshareBootHandledPairingConfirmation = false;
     waveshareBootReleaseStartMs = 0;
-    waveshareBootPressStartMs = now;
+    waveshareBootHeldMs = 0;
+    waveshareBootDebouncingRelease = false;
+    waveshareBootPhysicalHold = pressed && !remotePress;
+    waveshareBootPressStartMs = millis();
     waveshareBootHandledPairingConfirmation =
         ownership_button_policy::handleShortPress(
             [] { return bleNavServer.confirmOwnershipPairing(); },
@@ -263,12 +269,20 @@ static bool processWaveshareBootButton() {
     return true;
   }
 
-  if (pressed) {
-    waveshareBootReleaseStartMs = 0;
-    return true;
+  // Recovery needs a physical low sampled through the threshold. A fresh
+  // falling edge can reveal a release missed while the UI was busy. Never
+  // count time spent high, stalled after release, or synthesizing a press.
+  if (physicalLatchedPress || (pressed && waveshareBootDebouncingRelease)) {
+    waveshareBootPressStartMs = millis();
+    waveshareBootHeldMs = 0;
+    waveshareBootDebouncingRelease = false;
+  } else if (pressed && waveshareBootPhysicalHold) {
+    waveshareBootHeldMs = now - waveshareBootPressStartMs;
   }
+  if (pressed) return true;
 
-  if (waveshareBootReleaseStartMs == 0) {
+  if (!waveshareBootDebouncingRelease) {
+    waveshareBootDebouncingRelease = true;
     waveshareBootReleaseStartMs = now;
     return false;
   }
@@ -278,7 +292,7 @@ static bool processWaveshareBootButton() {
   }
 
   waveshareBootWaitingForRelease = false;
-  const uint32_t pressDurationMs = now - waveshareBootPressStartMs;
+  const uint32_t pressDurationMs = waveshareBootHeldMs;
   log_i("Waveshare BOOT released after %lu ms",
         static_cast<unsigned long>(pressDurationMs));
   if (ownership_button_policy::shouldRecoverOwner(
@@ -336,6 +350,9 @@ static void armOwnershipPairingAfterRenderedComparison() {
   waveshareBootHandledPairingConfirmation = false;
   waveshareBootReleaseStartMs = 0;
   waveshareBootPressStartMs = 0;
+  waveshareBootHeldMs = 0;
+  waveshareBootPhysicalHold = false;
+  waveshareBootDebouncingRelease = false;
   if (!board::startup::discardStalePairingInput()) {
     return;
   }
@@ -1398,13 +1415,12 @@ static void processDisconnectedShutdown() {
     return;
   }
   static disconnected_shutdown_policy::Tracker shutdownTracker;
-  const bool connected = bleNavServer.isConnected();
+  const auto link = disconnected_shutdown_policy::currentLink();
   const bool ownershipClaimed = bleNavServer.isOwnershipClaimed();
-  const disconnected_shutdown_policy::UpdateResult result =
-      shutdownTracker.update(
-          millis(), connected,
-          mapRenderSettings.disconnectedSleepTimeoutSeconds,
-          ownershipClaimed, currentGnssMotionHold());
+  const auto result = shutdownTracker.updateLink(
+      millis(), link, mapRenderSettings.disconnectedSleepTimeoutSeconds,
+      ownershipClaimed, currentGnssMotionHold(),
+      disconnected_shutdown_policy::commitShutdown);
 
   static bool reportedMotionHold = false;
   if (result.heldByMotion != reportedMotionHold) {

@@ -377,6 +377,158 @@ int main() {
 }
 ''')
 
+    def test_link_admission_and_disconnected_timer(self):
+        self.run_cpp(r'''
+#include <cassert>
+#include <initializer_list>
+#include "ble_navigation/disconnected_shutdown_policy.hpp"
+using namespace disconnected_shutdown_policy;
+int main() {
+  for (uint32_t base : {0U, UINT32_MAX - 59900}) {
+    Link live;
+    Tracker timer;
+    auto poll = [&](uint32_t ms, uint32_t timeout = 60, bool claimed = true,
+                    MotionHold motion = {}) {
+      return timer.updateLink(base + ms, live, timeout, claimed, motion,
+                             [&](uint32_t gen) { return live.commit(gen); }).action;
+    };
+    assert(poll(0) == Action::CountdownStarted);
+    assert(poll(59750) == Action::None);
+    assert(live.reserve());
+    live.finishAdmission(true);
+    live.disconnected(base + 59950);
+    assert(poll(60000) == Action::CountdownStarted);
+    assert(poll(119949) == Action::None);
+    const auto old = live;
+    assert(live.reserve());
+    assert(!live.commit(old.generation));
+    live.finishAdmission(true);
+    assert(!live.commit(old.generation));
+    live.disconnected(base + 119950);
+    // Both callbacks between snapshot and the irreversible decision.
+    assert(timer.updateLink(base + 119950, old, 60, true, {},
+        [&](uint32_t gen) { return live.commit(gen); }).action == Action::None);
+    assert(poll(120000) == Action::CountdownStarted);
+    assert(poll(179950, 60, true, {true}) == Action::None);
+    assert(poll(180000, 0) == Action::None);
+    assert(poll(190000, 60, false) == Action::CountdownStarted);
+    assert(poll(789999, 60, false) == Action::None);
+    assert(live.reserve());
+    assert(poll(790000, 60, false) == Action::None);
+    live.finishAdmission(false);
+    assert(poll(790001, 60, false) == Action::ShutdownDue);
+    assert(!live.reserve());
+    assert(poll(790002, 60, false) == Action::ShutdownRetry);
+  }
+}
+''')
+
+    def test_disconnected_timeout_persistence(self):
+        self.run_cpp(r'''
+#include <cassert>
+#include <initializer_list>
+#include "ble_navigation/disconnected_timeout_setting.hpp"
+using namespace disconnected_timeout_setting;
+struct Prefs {
+  bool open = true, shortWrite = false, loseWrite = false;
+  int opened = 0, closed = 0, writes = 0;
+  uint32_t stored = UINT32_MAX;
+  bool begin(const char *, bool) { if (open) ++opened; return open; }
+  void end() { ++closed; }
+  uint32_t getUInt(const char *, uint32_t fallback) {
+    return stored == UINT32_MAX ? fallback : stored;
+  }
+  unsigned putUInt(const char *, uint32_t value) {
+    ++writes;
+    if (shortWrite) return 2;
+    if (!loseWrite) stored = value;
+    return 4;
+  }
+};
+int main() {
+  Prefs prefs;
+  uint32_t ram = 300;
+  for (int s : {INT32_MIN, -1, 1, 59, 61, 119, 301, 601, INT32_MAX})
+    assert(apply(prefs, s, ram) == Result::Invalid && ram == 300 && !prefs.opened);
+  assert(load(prefs) == 120);
+  prefs.stored = 61;
+  assert(load(prefs) == 120);
+  prefs.stored = 300;
+  prefs.open = false;
+  assert(apply(prefs, 0, ram) == Result::Failed && ram == 300);
+  prefs.open = true;
+  prefs.shortWrite = true;
+  assert(apply(prefs, 0, ram) == Result::Failed && ram == 300);
+  prefs.shortWrite = false;
+  prefs.loseWrite = true;
+  assert(apply(prefs, 0, ram) == Result::Failed && ram == 300 && load(prefs) == 300);
+  prefs.loseWrite = false;
+  for (uint32_t s : {0, 60, 120, 300, 600}) {
+    assert(apply(prefs, s, ram) == Result::Applied && load(prefs) == s && ram == s);
+    const int writes = prefs.writes;
+    assert(apply(prefs, s, ram) == Result::Applied && prefs.writes == writes);
+  }
+  assert(prefs.opened == prefs.closed);
+}
+''')
+
+    def test_physical_boot_hold_excludes_release_and_synthetic_time(self):
+        state = section("src/main.cpp", "static ownership_button_policy::FreshBootButtonGate",
+                        "static ownership_button_policy::FreshPowerButtonGate")
+        handler = section("src/main.cpp", "static bool processWaveshareBootButton()",
+                          "static bool processWavesharePowerButton()")
+        self.run_cpp(r'''
+#include <cassert>
+#include <initializer_list>
+#include "ble_navigation/ownership_button_policy.hpp"
+#define log_i(...) ((void)0)
+constexpr int BOARD_BOOT_PIN = 0, LOW = 0;
+uint32_t nowMs;
+bool down, edge, remote, pairing;
+int recoveries;
+int digitalRead(int) { return !down; }
+uint32_t millis() { return nowMs; }
+bool takeWaveshareBootScreenCycle() { bool latched = edge; edge = false; return latched; }
+void toggleNavigationScreen() {}
+namespace board::startup { bool keepBootPairingGateArmed() { return false; } }
+struct {
+  bool bootPressRequested() { return remote; }
+  bool takeBootPressRequest() { bool pending = remote; remote = false; return pending; }
+} deviceDebugHttp;
+struct {
+  bool confirmOwnershipPairing() { return pairing; }
+  bool hasOwnershipPairingCode() { return pairing; }
+  bool forgetOwner() { ++recoveries; return true; }
+} bleNavServer;
+''' + state + handler + r'''
+void sample(uint32_t ms, bool pressed, bool latched = false) {
+  nowMs = ms; down = pressed; edge = latched; processWaveshareBootButton();
+}
+int main() {
+  for (uint32_t start : {1U, UINT32_MAX - 5000}) {
+    for (int duration : {7949, 7999, 8000}) {
+      recoveries = 0;
+      sample(start, true, true);
+      sample(start + duration, true);
+      sample(start + duration + 1, false);
+      sample(start + 12000, false);
+      assert(recoveries == (duration >= 8000));
+    }
+  }
+  recoveries = 0;
+  sample(0, true, true); sample(7940, true); sample(7950, false); sample(8000, false);
+  sample(0, true, true); sample(15000, false); sample(15100, false);
+  sample(0, true, true); sample(7990, true, true); sample(8100, true);
+  sample(9000, false); sample(9100, false);
+  remote = true;
+  sample(0, false); sample(9900, true, true); sample(19900, true);
+  sample(20000, false); sample(20100, false);
+  pairing = true;
+  sample(0, true, true); sample(8100, true); sample(8200, false); sample(8300, false);
+  assert(recoveries == 0);
+}
+''')
+
 
 if __name__ == "__main__":
     unittest.main()
