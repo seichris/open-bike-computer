@@ -43,6 +43,23 @@ class ScopeTests(unittest.TestCase):
     def test_catalog_does_not_pull_in_native_readers(self):
         self.assertEqual([k for k,v in scope.map_scopes(['map-platform/catalog/src/index.ts'],selected=True).items() if v],['map_catalog'])
 
+    def test_board_requirements_survive_mixed_library_changes(self):
+        default = components.select_firmware_targets('175')
+        regular = set(components.select_firmware_targets('all'))
+        board = 'esp32/lib/board/boards/waveshare_amoled_206.hpp'
+        self.assertEqual(set(scope.firmware_targets([board], default)) & regular,
+                         set(components.select_firmware_targets('206')))
+        for paths in (['esp32/lib/board/board.hpp'], ['esp32/lib/board_startup/amoled.cpp'],
+                      [board, 'esp32/lib/firmware_update/firmware_update_http.cpp'],
+                      ['esp32/lib/ble_navigation/ble_navigation.cpp', board],
+                      [board, 'esp32/lib/gui/gui.cpp', 'ios-app/Example.swift']):
+            with self.subTest(paths=paths):
+                selected = set(scope.firmware_targets(paths, default))
+                self.assertTrue(regular <= selected)
+                for path in paths:
+                    if path.startswith('esp32/'):
+                        self.assertTrue(set(scope.firmware_targets([path], default)) <= selected)
+
     def test_firmware_profiles_and_boards(self):
         full=components.select_firmware_targets('175')
         targets=scope.firmware_targets(['esp32/lib/device_transfer/durable_operation.cpp'],full)
