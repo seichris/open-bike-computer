@@ -80,6 +80,10 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private var credentials: [WatchControllerCredentialV1] = []
     private var credential: WatchControllerCredentialV1?
     private var peripheral: CBPeripheral?
+    private var restoredPeripherals: [CBPeripheral] = []
+    // Retrieval is a hint. Only a new authenticated session validates it.
+    private var requiresFreshAdvertisement = false
+    private var attemptingCachedConnection = false
     private var authCharacteristic: CBCharacteristic?
     private var navigationCharacteristic: CBCharacteristic?
     private var routeCharacteristic: CBCharacteristic?
@@ -754,7 +758,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             state = .busy
             return
         }
-        if connectRetrievedPeripheral() { return }
+        if !requiresFreshAdvertisement && connectRetrievedPeripheral() { return }
         startScan()
     }
 
@@ -773,7 +777,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
               }) else {
             return false
         }
-        connect(retrieved, credential: matchedCredential)
+        connect(retrieved, credential: matchedCredential, cached: true)
         return true
     }
 
@@ -1071,7 +1075,9 @@ final class WatchDeviceLink: NSObject, ObservableObject {
 
     private func connect(
         _ candidate: CBPeripheral,
-        credential: WatchControllerCredentialV1
+        credential: WatchControllerCredentialV1,
+        cached: Bool = false,
+        restored: Bool = false
     ) {
         guard hasDemand, !phonePreparationReleasePending,
               phoneNavigationHandback != .deferring,
@@ -1086,7 +1092,18 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         peripheral = candidate
         candidate.delegate = self
         state = .connecting
-        central.connect(candidate)
+        attemptingCachedConnection = cached
+        if restored && candidate.state != .connecting {
+            // Process-local keys and counters died with the old process. The
+            // single-link peripheral advertises again only after session reset.
+            requiresFreshAdvertisement = true
+            _ = reduceTransport(.failed(generation: transportStateMachine.generation,
+                                        reason: .connectionFailed))
+            armRecoveryCancellationDeadline()
+            if candidate.state != .disconnecting { central.cancelPeripheralConnection(candidate) }
+            return
+        }
+        if !restored { central.connect(candidate) }
         startOperationTimeout(generation: connectionGeneration)
     }
 
@@ -1260,6 +1277,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         applicationAckWatchdogTask = nil
         queue.removeAll()
         if !keepingPeripheral {
+            attemptingCachedConnection = false
             peripheral = nil
             credential = nil
         }
@@ -1471,6 +1489,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         state = .ready(deviceID: credential?.deviceID ?? "")
         operationTimeoutTask?.cancel()
         operationTimeoutTask = nil
+        requiresFreshAdvertisement = false
+        attemptingCachedConnection = false
         persistCurrentPeripheral()
         startHeartbeat()
         enqueueFullResynchronization()
@@ -2404,6 +2424,11 @@ final class WatchDeviceLink: NSObject, ObservableObject {
 
 extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state == .poweredOn {
+            resumeRestoredPeripherals()
+        } else if central.state != .unknown {
+            restoredPeripherals.removeAll()
+        }
         if gracefulStopPending {
             if central.state != .poweredOn { completeStop(linkEnded: true) }
             return
@@ -2430,14 +2455,42 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
         _ central: CBCentralManager,
         willRestoreState dict: [String: Any]
     ) {
-        guard hasDemand,
-              let restored = (dict[
-                CBCentralManagerRestoredStatePeripheralsKey
-              ] as? [CBPeripheral])?.first,
-              let matched = credentials.first(where: {
-                  peripheralMap()[$0.deviceID] == restored.identifier.uuidString
-              }) else { return }
-        connect(restored, credential: matched)
+        restoredPeripherals = dict[CBCentralManagerRestoredStatePeripheralsKey]
+            as? [CBPeripheral] ?? []
+        if central.state == .poweredOn {
+            resumeRestoredPeripherals()
+            beginIfNeeded()
+        }
+    }
+
+    private func resumeRestoredPeripherals() {
+        guard !restoredPeripherals.isEmpty else { return }
+        let candidates = restoredPeripherals
+        restoredPeripherals.removeAll()
+        let saved = peripheralMap()
+        let eligible = (try? credentialStore.allActiveCredentials()).map {
+            eligibleCredentials(from: $0)
+        } ?? []
+        let mayAdopt = hasDemand && !gracefulStopPending &&
+            transportStateMachine.phase == .idle && !phonePreparationReleasePending &&
+            phoneNavigationHandback != .deferring
+        for candidate in candidates where candidate.identifier != peripheral?.identifier {
+            guard mayAdopt, peripheral == nil,
+                  let match = eligible.first(where: {
+                      saved[$0.deviceID] == candidate.identifier.uuidString
+                  }) else {
+                if candidate.state != .disconnected {
+                    central.cancelPeripheralConnection(candidate)
+                }
+                continue
+            }
+            credentials = eligible
+            if candidate.state == .disconnected {
+                requiresFreshAdvertisement = true
+                continue
+            }
+            connect(candidate, credential: match, cached: true, restored: true)
+        }
     }
 
     func centralManager(
@@ -2483,6 +2536,9 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
         error: Error?
     ) {
         guard peripheral?.identifier == failed.identifier else { return }
+        if attemptingCachedConnection && !disconnectingForBusyLease && !gracefulStopPending {
+            requiresFreshAdvertisement = true
+        }
         if gracefulStopPending {
             completeStop(linkEnded: true)
             return
@@ -2507,6 +2563,9 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
         error: Error?
     ) {
         guard peripheral?.identifier == disconnected.identifier else { return }
+        if attemptingCachedConnection && !disconnectingForBusyLease && !gracefulStopPending {
+            requiresFreshAdvertisement = true
+        }
         if gracefulStopPending {
             completeStop(linkEnded: true)
             return

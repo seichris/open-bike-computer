@@ -133,6 +133,61 @@ enum Tests {
             expect(f.link.testPreparationAccepted && f.link.testCentral.cancellations == cancellations,
                    "stale busy, failure and duplicates cannot cancel accepted link")
         }
+        await run("Watch restoration waits for power and fences retained sessions") {
+            for state: CBPeripheralState in [.connected, .disconnecting, .connecting, .disconnected] {
+                let f = Fixture(); defer { f.close() }
+                f.link.testRadio(.poweredOff)
+                let central = f.link.testCentral
+                central.state = .unknown
+                let other = CBPeripheral()
+                other.state = .connected
+                f.peer.state = state
+                f.link.centralManager(central, willRestoreState: [
+                    CBCentralManagerRestoredStatePeripheralsKey: [other, f.peer]])
+                expect(central.connections.isEmpty && central.cancellations.isEmpty, "wait for radio")
+                f.link.testRadio(.poweredOn)
+                expect(central.cancellations.contains(other.identifier), "cancel extra restored peripheral")
+                expect(central.connections.isEmpty, "no duplicate or cached connect")
+                if state == .connecting {
+                    f.link.centralManager(central, didConnect: f.peer)
+                    expect(f.peer.serviceDiscoveries == 1, "adopt pending attempt")
+                } else {
+                    if state != .disconnected {
+                        expect(central.cancellations.contains(f.peer.identifier) == (state == .connected),
+                               "cancel retained link once")
+                        f.link.centralManager(central, didConnect: f.peer)
+                        expect(f.peer.serviceDiscoveries == 0 && central.scans == 0, "ignore late connect")
+                        f.link.testDrop(f.peer)
+                        await settle(); f.clock.advance(by: .seconds(1)); await settle()
+                    }
+                    expect(central.isScanning && central.connections.isEmpty, "fresh advertisement required")
+                }
+            }
+        }
+        await run("cached connection failure falls back to discovery after a real boundary") {
+            for timedOut in [false, true] {
+                let f = Fixture(); defer { f.close() }
+                f.link.testDrop(f.peer)
+                let central = f.link.testCentral
+                await settle(); f.clock.advance(by: .seconds(1)); await settle()
+                if timedOut {
+                    f.clock.advance(by: .seconds(20)); await settle()
+                    expect(central.cancellations.count == 1 && central.scans == 0, "wait for cancellation")
+                }
+                f.link.centralManager(central, didFailToConnect: f.peer, error: nil)
+                await settle(); f.clock.advance(by: .seconds(2)); await settle()
+                expect(central.isScanning && central.connections == [f.peer.identifier], "scan after stale cache")
+                let fresh = CBPeripheral()
+                for suffix: UInt8 in [0, 255] {
+                    f.link.centralManager(central, didDiscover: fresh,
+                        advertisementData: [CBAdvertisementDataManufacturerDataKey:
+                            Data([255,255,2,0,0xcc,0xdd,0xee,suffix])], rssi: 0)
+                    expect(central.connections.contains(fresh.identifier) == (suffix == 255), "match selected suffix only")
+                }
+                let map = f.defaults.dictionary(forKey: "watchDeviceLink.peripheralByDeviceID.v1")
+                expect(map?[device] as? String == f.peer.identifier.uuidString, "never trust a new ID before proof")
+            }
+        }
         await run("motion heartbeats submit each sample once and reject regressions") {
             let f = Fixture(); defer { f.close() }
             for _ in 0..<20 {
