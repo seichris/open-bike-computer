@@ -4,7 +4,9 @@ import json
 import os
 import re
 import tempfile
+import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
@@ -232,9 +234,15 @@ class StravaAPITests(unittest.TestCase):
                     self.assertRegex(
                         forwarded.pop(STRAVA_SIGN_IN_CONFIRMATION_HEADER), r"\A[A-Za-z0-9_-]{43}\Z",
                     )
+                if target.path.startswith(f"{prefix}/rides/"):
+                    self.assertEqual(forwarded.pop("Content-Type"), "application/json")
+                    self.assertIsNotNone(request["body"])
+                else:
+                    self.assertIsNone(request["body"])
                 self.assertEqual(forwarded, {DEVELOPMENT_HEADER: bridge_secret})
                 reply = production.request(
-                    request["method"], f"{target.path}?{target.query}", headers=request["headers"]
+                    request["method"], f"{target.path}?{target.query}", headers=request["headers"],
+                    content=request["body"],
                 )
                 return StravaHTTPResponse(
                     reply.status_code, dict(reply.headers), reply.content, request["url"]
@@ -337,6 +345,23 @@ class StravaAPITests(unittest.TestCase):
                 self.assertEqual(
                     confirm(finish_oauth(production, reconnect, 44, "latest-login")).status_code, 200,
                 )
+                # A send request reaches production with its body; this
+                # sign-in granted no upload, so no grant comes back.
+                ended = time.time() - 3600
+                asked = development.post(
+                    f"{prefix}/rides/send-requests", params=self.params, headers=self.headers,
+                    content=json.dumps({
+                        "workoutId": "0b6f9a3e-5d2c-4c1a-9e7f-111111111111",
+                        "startedAt": datetime.fromtimestamp(ended - 600, timezone.utc).isoformat(),
+                        "endedAt": datetime.fromtimestamp(ended, timezone.utc).isoformat(),
+                        "authorizationId": development.get(
+                            f"{prefix}/connection", params=self.params, headers=self.headers,
+                        ).json()["authorization"]["id"],
+                        "recordId": "record-" + "a" * 16,
+                    }),
+                )
+                self.assertEqual(asked.status_code, 200)
+                self.assertEqual(asked.json()["answer"], "needsPermission")
                 self.transport.queue_json([])
                 listed = development.get(f"{prefix}/routes", params=self.params, headers=self.headers)
                 self.assertEqual(listed.status_code, 200)
@@ -807,6 +832,69 @@ class StravaAPITests(unittest.TestCase):
         self.assertEqual(after["ended"]["reason"], "disconnectedEverywhere")
         self.assertEqual(set(after["ended"]), {"authorizationId", "reason", "endedAt", "deletedAt"})
 
+    def test_ride_send_requests_reports_and_states(self):
+        prefix = "/v1/integrations/strava/rides"
+        self.connect(
+            scope="read,read_all,activity:read,activity:read_all,activity:write",
+            purpose="connect",
+        )
+        authorization = self.client.get(
+            "/v1/integrations/strava/connection", params=self.params, headers=self.headers,
+        ).json()["authorization"]["id"]
+        workout = "0b6f9a3e-5d2c-4c1a-9e7f-111111111111"
+        ended = time.time() - 3600
+        ride = {
+            "workoutId": workout,
+            "startedAt": datetime.fromtimestamp(ended - 3600, timezone.utc).isoformat(),
+            "endedAt": datetime.fromtimestamp(ended, timezone.utc).isoformat(),
+        }
+        record = "record-" + "a" * 16
+        before = len(self.transport.requests)
+        granted = self.client.post(
+            f"{prefix}/send-requests", params=self.params, headers=self.headers,
+            content=json.dumps(ride | {"authorizationId": authorization, "recordId": record}),
+        )
+        self.assertEqual(granted.status_code, 200)
+        self.assertEqual(granted.headers["Cache-Control"], "private, no-store")
+        grant = granted.json()
+        self.assertEqual(
+            set(grant),
+            {"answer", "sendId", "attempt", "externalId", "accessToken", "tokenExpiresAt",
+             "authorizationId"},
+        )
+        self.assertEqual(grant["externalId"], "bicino-" + workout)
+        # Nothing was asked of Strava to give the grant.
+        self.assertEqual(len(self.transport.requests), before)
+
+        reported = self.client.post(
+            f"{prefix}/reports", params=self.params, headers=self.headers,
+            content=json.dumps({
+                "sendId": grant["sendId"], "recordId": record, "outcome": "onStrava",
+                "activityId": "9007199254740993",
+            }),
+        )
+        self.assertEqual(reported.json()["answer"], "alreadyOnStrava")
+        states = self.client.post(
+            f"{prefix}/states", params=self.params, headers=self.headers,
+            content=json.dumps({"authorizationId": authorization, "rides": [ride]}),
+        ).json()
+        self.assertEqual(states["rides"][0]["workoutId"], workout)
+        self.assertEqual(states["rides"][0]["claim"]["activityId"], "9007199254740993")
+
+        invalid = self.client.post(
+            f"{prefix}/send-requests", params=self.params, headers=self.headers,
+            content=json.dumps(ride | {"authorizationId": authorization, "recordId": "short"}),
+        )
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid.json()["code"], "strava_ride_request_invalid")
+        unknown = self.client.post(
+            f"{prefix}/reports", params=self.params, headers=self.headers,
+            content=json.dumps({
+                "sendId": "send_" + "x" * 32, "recordId": record, "outcome": "unclear",
+            }),
+        )
+        self.assertEqual(unknown.status_code, 404)
+
     def test_ride_upload_permission_status_and_token(self):
         prefix = "/v1/integrations/strava"
 
@@ -981,6 +1069,9 @@ class StravaAPITests(unittest.TestCase):
             ("delete", "/v1/integrations/strava/authorization"),
             ("post", "/v1/integrations/strava/oauth/confirm"),
             ("post", "/v1/integrations/strava/activity-upload-token"),
+            ("post", "/v1/integrations/strava/rides/send-requests"),
+            ("post", "/v1/integrations/strava/rides/reports"),
+            ("post", "/v1/integrations/strava/rides/states"),
             ("get", "/v1/integrations/strava/routes"),
             ("post", f"/v1/integrations/strava/routes/{ROUTE_ID}/gpx"),
             ("post", f"/v1/integrations/strava/routes/{ROUTE_ID}/validate"),

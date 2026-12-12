@@ -133,6 +133,13 @@ from .topography_sources import (
 )
 from .strava_client import StravaTransport
 from .strava_development import DEVELOPMENT_HEADER, StravaDevelopmentBridge
+from .strava_rides import (
+    StravaRideService,
+    StravaSendBudget,
+    parse_report,
+    parse_ride_states,
+    parse_send_request,
+)
 from .strava_integrations import (
     STRAVA_AUTHORIZATION_ID_PATTERN,
     STRAVA_SIGN_IN_CONFIRMATION_HEADER,
@@ -282,6 +289,9 @@ def create_app(
             and deployment_channel == "production"
         ),
     )
+    strava_rides = StravaRideService(
+        integration=strava_integration, budget=StravaSendBudget.from_environment(),
+    )
     strava_forwarding = strava_bridge is not None and deployment_channel == "development"
     if strava_forwarding and strava_integration.config.is_fully_configured:
         raise ValueError("Strava development forwarding cannot use local OAuth credentials")
@@ -389,6 +399,17 @@ def create_app(
     strava_upload_token_installation_policy = RateLimitPolicy(
         "strava-upload-token-installation",
         int(os.environ.get("MAP_PLATFORM_STRAVA_UPLOAD_TOKEN_LIMIT_PER_HOUR", "60")),
+        3_600,
+    )
+    # Send requests, reports and state reads of ride upload share one limit.
+    strava_ride_ip_policy = RateLimitPolicy(
+        "strava-ride-ip",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_RIDE_REQUEST_LIMIT_PER_HOUR", "240")),
+        3_600,
+    )
+    strava_ride_installation_policy = RateLimitPolicy(
+        "strava-ride-installation",
+        int(os.environ.get("MAP_PLATFORM_STRAVA_RIDE_REQUEST_LIMIT_PER_HOUR", "240")),
         3_600,
     )
     strava_disconnect_ip_policy = RateLimitPolicy(
@@ -1450,12 +1471,13 @@ def create_app(
         session_id: str | None = None,
         confirmation: str | None = None,
         authorization_id: str | None = None,
+        body: bytes | None = None,
     ) -> Response:
         assert strava_bridge is not None and strava_forwarding
         reply = strava_bridge.forward(
             request.method, request.url.path, installation_id=installation_id, page=page,
             purpose=purpose, session_id=session_id, confirmation=confirmation,
-            authorization_id=authorization_id,
+            authorization_id=authorization_id, body=body,
         )
         headers = {"Cache-Control": "private, no-store"}
         for name in (
@@ -1677,6 +1699,82 @@ def create_app(
             "accessToken": token.access_token,
             "expiresAt": token.expires_at,
         }
+
+    def strava_ride_caller(
+        request: Request, client_installation_id: str, installation_token: str | None,
+    ) -> tuple[str, bool]:
+        installation_id, development = verify_strava_caller(
+            request, client_installation_id, installation_token
+        )
+        enforce_rate_limits(
+            (strava_ride_ip_policy, client_ip(request)),
+            (strava_ride_installation_policy, installation_id),
+        )
+        return installation_id, development
+
+    @app.post("/v1/integrations/strava/rides/send-requests", response_model=None)
+    def request_strava_ride_send(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        request_body: bytes = Depends(captured_request_body),
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, object]:
+        # Whether this phone may send this ride to Strava now. Only the ride's
+        # workout ID, start and end reach the server, never the ride.
+        installation_id, development = strava_ride_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        parsed = parse_send_request(request_body, now=time.time())
+        if strava_forwarding:
+            return forward_strava_request(request, installation_id, body=request_body)
+        return strava_rides.send_request(installation_id, parsed, development=development)
+
+    @app.post("/v1/integrations/strava/rides/reports", response_model=None)
+    def report_strava_ride_send(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        request_body: bytes = Depends(captured_request_body),
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, object]:
+        installation_id, development = strava_ride_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        parsed = parse_report(request_body)
+        if strava_forwarding:
+            return forward_strava_request(request, installation_id, body=request_body)
+        return strava_rides.report(installation_id, parsed, development=development)
+
+    @app.post("/v1/integrations/strava/rides/states", response_model=None)
+    def read_strava_ride_states(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        request_body: bytes = Depends(captured_request_body),
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, object]:
+        installation_id, development = strava_ride_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        authorization_id, queries = parse_ride_states(request_body, now=time.time())
+        if strava_forwarding:
+            return forward_strava_request(request, installation_id, body=request_body)
+        return strava_rides.ride_states(
+            installation_id, authorization_id, queries, development=development,
+        )
 
     @app.delete("/v1/integrations/strava/connection", response_model=None)
     def disconnect_strava(

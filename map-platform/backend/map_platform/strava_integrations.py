@@ -90,6 +90,8 @@ class StravaIntegrationError(RuntimeError):
         "installation_credential_required": "A Bicino installation credential is required.",
         "strava_not_connected": "Connect Bicino to Strava to continue.",
         "strava_sign_in_unconfirmed": "Connect Strava again on this iPhone to continue.",
+        "strava_send_unknown": "This upload is not known.",
+        "strava_ride_request_invalid": "The ride request is invalid.",
         "strava_scope_required": "Reconnect Strava with private-route permission.",
         "strava_activity_scope_required": "Reconnect Strava and allow uploading activities.",
         "strava_activity_upload_unavailable": "Ride upload to Strava is not available.",
@@ -894,6 +896,14 @@ class StravaIntegrationStore:
         connection.execute(
             "DELETE FROM strava_link_departures WHERE authorization_id = ?", (str(authorization_id),),
         )
+        # No phone can send under an authorization that ended, so its rides,
+        # their sends and any hold on its sends go with it at once.
+        connection.execute(
+            "DELETE FROM strava_rides WHERE authorization_id = ?", (str(authorization_id),),
+        )
+        connection.execute(
+            "DELETE FROM strava_limit_holds WHERE scope = ?", ("auth:" + str(authorization_id),),
+        )
 
     def _migrate_production_links(
         self, connection: sqlite3.Connection, grant_id: str, athlete_id: str,
@@ -1658,6 +1668,7 @@ class StravaIntegrationStore:
                     )
                     """
                 )
+                _create_ride_tables(connection)
                 connection.execute(
                     """
                     CREATE VIEW IF NOT EXISTS strava_installation_links AS
@@ -2856,6 +2867,105 @@ def _token_aad(installation_id: str, key_id: str) -> bytes:
 
 def _held_sign_in_aad(session_id: str, key_id: str) -> bytes:
     return f"bicino-strava-held-sign-in-v1\0{session_id}\0{key_id}".encode("utf-8")
+
+
+def _create_ride_tables(connection: sqlite3.Connection) -> None:
+    """The rides each authorization sent, shared by the rider's phones.
+
+    One row per ride and at most one open send per ride, both enforced by the
+    database. Nothing of the ride itself is kept: its workout IDs, its start
+    and end, its state as one of Bicino's own codes, and for a while the IDs
+    Strava gave it.
+    """
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strava_rides(
+            ride_id TEXT PRIMARY KEY,
+            authorization_id TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            started_at REAL NOT NULL,
+            ended_at REAL NOT NULL,
+            state TEXT NOT NULL CHECK(state IN (
+                'pending', 'sending', 'confirming', 'onStrava', 'otherActivity',
+                'deletedOnStrava', 'couldNotConfirm', 'notSent', 'waitingForPermission'
+            )),
+            reason TEXT,
+            activity_id TEXT,
+            activity_confirmed_at REAL,
+            duplicate_of TEXT,
+            strava_ids_given_at REAL,
+            not_before REAL,
+            limit_waits INTEGER NOT NULL DEFAULT 0,
+            first_limited_at REAL,
+            token_refusals INTEGER NOT NULL DEFAULT 0,
+            permission_wait_since REAL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            last_send_at REAL,
+            settled_at REAL,
+            UNIQUE(authorization_id, external_id)
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS strava_rides_times ON strava_rides(authorization_id, started_at)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strava_ride_workouts(
+            authorization_id TEXT NOT NULL,
+            workout_id TEXT NOT NULL,
+            ride_id TEXT NOT NULL REFERENCES strava_rides(ride_id) ON DELETE CASCADE,
+            PRIMARY KEY(authorization_id, workout_id)
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS strava_ride_workouts_ride ON strava_ride_workouts(ride_id)"
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strava_ride_sends(
+            send_id TEXT PRIMARY KEY,
+            ride_id TEXT NOT NULL REFERENCES strava_rides(ride_id) ON DELETE CASCADE,
+            attempt INTEGER NOT NULL,
+            deployment_channel TEXT NOT NULL,
+            installation_id TEXT NOT NULL,
+            record_id TEXT NOT NULL,
+            rider_asked INTEGER NOT NULL CHECK(rider_asked IN (0, 1)),
+            token_revision INTEGER NOT NULL,
+            prior_state TEXT NOT NULL,
+            prior_reason TEXT,
+            granted_at REAL NOT NULL,
+            closes_at REAL NOT NULL,
+            open INTEGER NOT NULL CHECK(open IN (0, 1)),
+            outcome TEXT,
+            reported_at REAL,
+            upload_id TEXT,
+            UNIQUE(ride_id, attempt)
+        )
+        """
+    )
+    # The database, not the order code runs in, refuses a second open send.
+    connection.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS strava_ride_one_open_send
+        ON strava_ride_sends(ride_id) WHERE open = 1
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS strava_ride_sends_granted ON strava_ride_sends(granted_at)"
+    )
+    # Sends held back because of Strava's limits: ``app`` for every rider, or
+    # ``auth:<authorization ID>`` for one rider after a phone reported a 429.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strava_limit_holds(
+            scope TEXT PRIMARY KEY,
+            until REAL NOT NULL
+        )
+        """
+    )
 
 
 def _new_authorization_id() -> str:
