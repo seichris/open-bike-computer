@@ -303,6 +303,13 @@ Enrollment is proof-before-commit:
    `WCTRL_STATUS|<ControllerID>` so an interrupted Watch promotion can be
    repaired idempotently.
 
+Each iPhone enrollment phase has a 15-second deadline. A missing firmware
+stage, commit or revoke reply retires that connection and requires a fresh
+authenticated status check. A Watch proof or promotion timeout ends the
+operation locally. After two consecutive firmware timeouts on the same device,
+automatic enrollment waits for renewed Watch availability or a confirmed
+controller. An ATT response alone never establishes a committed controller.
+
 An owner revokes with protected `WCTRL_REVOKE|<ControllerID>`. Firmware removes
 the sole active-slot pointer first and returns
 `WCTRL_REVOKED|<ControllerID>`. iOS then queues exact Keychain deletion to the

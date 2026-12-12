@@ -47,6 +47,47 @@ extension NavigationProtocolTests {
             manager.centralManager(central, didDiscover: peripheral,
                                    advertisementData: [:], rssi: -50)
         }
+        final class WatchTransport: PhoneWatchControllerTransporting {
+            var requests: [WatchControllerRequestV1] = []
+            func sendWatchControllerRequest(
+                _ request: WatchControllerRequestV1,
+                completion: @escaping @Sendable (Result<WatchControllerResponseV1, PhoneWatchControllerTransportError>) -> Void
+            ) { requests.append(request) }
+            func queueWatchControllerRevocation(_ request: WatchControllerRequestV1) {}
+            func queueWatchDirectRideReconciliation(_ request: WatchDirectRideReconciliationRequestV1) {}
+        }
+        for commit in [false, true] {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            let auth = manager.installAdapterLinkForTesting(trusted)
+            let deadline = manager.beginWatchMutationForTesting(commit: commit)
+            manager.peripheral(trusted, didWriteValueFor: auth, error: nil)
+            assert(manager.watchMutationPendingForTesting && deadline.isValid, "ATT success still awaits receipt")
+            deadline.fire()
+            assert(!manager.watchMutationPendingForTesting && manager.watchControllerOperationError != nil,
+                   "missing stage or commit reply no longer blocks administration")
+            assert(manager.rideTransportPhase == .recovering && central.cancellations == [trusted.identifier],
+                   "reconcile uncertain state on a fresh link")
+            auth.value = Data(("WCTRL_COMMITTED|" + String(repeating: "01", count: 16)).utf8)
+            manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+            assert(manager.watchControllerIDHex == nil, "late receipt cannot promote a controller")
+            manager.clearConnectionStateForTesting()
+            if commit {
+                let key = manager.watchControllerIDsKeyForTesting
+                let saved = UserDefaults.standard.object(forKey: key)
+                defer { UserDefaults.standard.set(saved, forKey: key) }
+                let peer = WatchTransport()
+                manager.bindWatchConnectivityCoordinator(peer)
+                manager.updateWatchConnectivityState(.init(isSupported: true, isActivated: true,
+                    isPaired: true, isWatchAppInstalled: true, isReachable: true))
+                let freshAuth = manager.installAdapterLinkForTesting(trusted)
+                freshAuth.value = Data(("WCTRL_STATUS|" + String(repeating: "01", count: 16)).utf8)
+                for _ in 0..<2 { manager.peripheral(trusted, didUpdateValueFor: freshAuth, error: nil) }
+                assert(peer.requests.count == 1 && peer.requests.first?.operation == .promote,
+                       "confirmed active controller promotes once, without staging a replacement")
+                manager.clearConnectionStateForTesting()
+            }
+        }
         for ready in [false, true] {
             let (manager, _, central, trusted, _) = fixture()
             central.state = .poweredOn

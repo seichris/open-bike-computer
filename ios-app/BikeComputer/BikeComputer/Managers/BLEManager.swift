@@ -1539,12 +1539,18 @@ class BLEManager: NSObject, ObservableObject {
             challenge: Data
         )
         case committing(WatchControllerCredentialV1)
+        case promoting(UUID)
         case revoking(deviceID: String, controllerID: Data)
     }
     private var pendingWatchControllerOperation:
-        PendingWatchControllerOperation?
+        PendingWatchControllerOperation? {
+        didSet { updateWatchControllerDeadline() }
+    }
+    private var watchControllerDeadline: Timer?
+    // Limit automatic retries across reconnects. A new Watch availability
+    // transition or a confirmed controller permits enrollment again.
+    private var enrollmentTimeouts: [String: Int] = [:]
     private var hasReceivedWatchControllerStatus = false
-    private var isWatchControllerPromotionInFlight = false
     private var pendingDeregistrationDeviceID: String?
     private var pendingRenameDeviceID: String?
     private var deviceOperationTimeoutTimer: Timer?
@@ -3904,6 +3910,7 @@ class BLEManager: NSObject, ObservableObject {
             .canPerformLiveEnrollment
         watchConnectivityState = state
         if !wasReady && state.controllerAvailability.canPerformLiveEnrollment {
+            enrollmentTimeouts.removeAll()
             if watchControllerIDHex == nil {
                 attemptAutomaticWatchControllerEnrollment()
             } else {
@@ -3922,8 +3929,41 @@ class BLEManager: NSObject, ObservableObject {
         return rememberedWatchControllerID(deviceID: device.deviceID) != nil
     }
 
+    private func updateWatchControllerDeadline() {
+        watchControllerDeadline?.invalidate()
+        watchControllerDeadline = nil
+        guard pendingWatchControllerOperation != nil,
+              let deviceID = connectedDeviceID else { return }
+        let generation = rideDeliveryConnectionGeneration
+        watchControllerDeadline = Timer.scheduledOnMainActor(
+            withTimeInterval: 15, repeats: false
+        ) { [weak self] timer in
+            guard let self, self.watchControllerDeadline === timer,
+                  self.rideDeliveryConnectionGeneration == generation,
+                  self.connectedDeviceID == deviceID,
+                  let phase = self.pendingWatchControllerOperation else { return }
+            let message = String(localized: "Keep the unlocked Apple Watch nearby, open its Bicino app, and try again.")
+            self.failWatchControllerOperation(message)
+            switch phase {
+            case .promoting, .requestingProof:
+                // Only a WatchConnectivity callback is missing. No uncertain
+                // firmware mutation or BLE write needs to be retried.
+                return
+            case .staging, .committing, .revoking:
+                self.enrollmentTimeouts[deviceID, default: 0] += 1
+                self.hasReceivedWatchControllerStatus = false
+                // A successful ATT callback cannot tell us whether a commit
+                // persisted. The next authenticated CAP2 requests WCTRL_STATUS.
+                if let peripheral = self.connectedPeripheral {
+                    self.failAuthentication(message, peripheral: peripheral)
+                }
+            }
+        }
+    }
+
     private func attemptAutomaticWatchControllerEnrollment() {
         guard let deviceID = connectedDeviceID,
+              enrollmentTimeouts[deviceID, default: 0] < 2,
               let device = knownDevices.first(where: {
                   $0.deviceID == deviceID
               }) else { return }
@@ -3945,9 +3985,8 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func attemptWatchControllerPromotion() {
-        guard hasReceivedWatchControllerStatus,
+        guard hasReceivedWatchControllerStatus, isNavigationReady,
               pendingWatchControllerOperation == nil,
-              !isWatchControllerPromotionInFlight,
               watchConnectivityState.controllerAvailability
                 .canPerformLiveEnrollment,
               let deviceID = connectedDeviceID,
@@ -3960,17 +3999,19 @@ class BLEManager: NSObject, ObservableObject {
             deviceID: deviceID,
             controllerID: controllerID
         )
-        isWatchControllerPromotionInFlight = true
+        pendingWatchControllerOperation = .promoting(request.requestID)
         let callbackBox = WeakBLEManagerSendableBox(self)
         watchConnectivityCoordinator.sendWatchControllerRequest(request) {
             result in
             DispatchQueue.main.async {
-                guard let manager = callbackBox.value else { return }
-                manager.isWatchControllerPromotionInFlight = false
-                guard manager.connectedDeviceID == deviceID,
+                guard let manager = callbackBox.value,
+                      case .promoting(let requestID) = manager.pendingWatchControllerOperation,
+                      requestID == request.requestID,
+                      manager.connectedDeviceID == deviceID,
                       manager.watchControllerIDHex == controllerIDHex else {
                     return
                 }
+                manager.pendingWatchControllerOperation = nil
                 switch result {
                 case .success:
                     manager.watchControllerOperationError = nil
@@ -3990,8 +4031,9 @@ class BLEManager: NSObject, ObservableObject {
                 String(localized: "Wait for the current Apple Watch change to finish.")
             return
         }
-        guard isConnected(to: device),
+        guard isConnected(to: device), isNavigationReady,
               connectedDeviceID == device.deviceID,
+              hasReceivedWatchControllerStatus, watchControllerIDHex == nil,
               authenticatedWriteSession != nil else {
             watchControllerOperationError =
                 String(localized: "Connect securely to this Bicino first.")
@@ -6078,7 +6120,6 @@ class BLEManager: NSObject, ObservableObject {
         supportsScopedWatchController = false
         watchControllerIDHex = nil
         hasReceivedWatchControllerStatus = false
-        isWatchControllerPromotionInFlight = false
         supportsRemoteDeviceDebug = false
         supportsGPSPositionQualityV1 = false
         supportsRendererDiagnostics = false
@@ -7913,7 +7954,6 @@ class BLEManager: NSObject, ObservableObject {
         supportsScopedWatchController = false
         watchControllerIDHex = nil
         hasReceivedWatchControllerStatus = false
-        isWatchControllerPromotionInFlight = false
         pendingWatchControllerOperation = nil
         watchControllerOperationStatus = nil
         supportsRemoteDeviceDebug = false
@@ -8501,6 +8541,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerStaged(_ message: String) {
+        guard case .staging = pendingWatchControllerOperation else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -8588,6 +8629,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerCommitted(_ message: String) {
+        guard case .committing = pendingWatchControllerOperation else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -8601,6 +8643,7 @@ class BLEManager: NSObject, ObservableObject {
             )
             return
         }
+        enrollmentTimeouts[credential.deviceID] = nil
         watchControllerIDHex = credential.controllerIDHex
         rememberWatchControllerID(
             credential.controllerID,
@@ -8618,6 +8661,7 @@ class BLEManager: NSObject, ObservableObject {
                 String(localized: "Apple Watch access is saved on your Bicino. Open the Watch app while the iPhone is nearby to finish.")
             return
         }
+        pendingWatchControllerOperation = .promoting(request.requestID)
         watchControllerOperationStatus =
             String(localized: "Finishing Apple Watch enrollment…")
         let callbackBox = WeakBLEManagerSendableBox(self)
@@ -8625,9 +8669,8 @@ class BLEManager: NSObject, ObservableObject {
             result in
             DispatchQueue.main.async {
                 guard let self = callbackBox.value,
-                      case .committing(let pending) =
-                        self.pendingWatchControllerOperation,
-                      pending == credential else { return }
+                      case .promoting(let requestID) = self.pendingWatchControllerOperation,
+                      requestID == request.requestID else { return }
                 self.pendingWatchControllerOperation = nil
                 self.watchControllerOperationStatus = nil
                 switch result {
@@ -8642,6 +8685,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerRevoked(_ message: String) {
+        guard case .revoking = pendingWatchControllerOperation else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -8670,6 +8714,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerStatus(_ message: String) {
+        guard pendingWatchControllerOperation == nil, !hasReceivedWatchControllerStatus else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -8677,10 +8722,9 @@ class BLEManager: NSObject, ObservableObject {
         guard parts.count == 2 else { return }
         if parts[1] == "none" {
             hasReceivedWatchControllerStatus = true
-            isWatchControllerPromotionInFlight = false
             watchControllerIDHex = nil
-            watchControllerOperationError = nil
             if let deviceID = connectedDeviceID {
+                if enrollmentTimeouts[deviceID, default: 0] < 2 { watchControllerOperationError = nil }
                 queueRememberedWatchControllerDeletion(deviceID: deviceID)
             }
             attemptAutomaticWatchControllerEnrollment()
@@ -8691,6 +8735,7 @@ class BLEManager: NSObject, ObservableObject {
               let deviceID = connectedDeviceID else {
             return
         }
+        enrollmentTimeouts[deviceID] = nil
         hasReceivedWatchControllerStatus = true
         watchControllerIDHex = controllerID.ownershipHex
         rememberWatchControllerID(controllerID, deviceID: deviceID)
@@ -9092,6 +9137,7 @@ class BLEManager: NSObject, ObservableObject {
         navigationWriteEndpoint = nil
         authTimeoutTimer?.invalidate()
         authRetryTimer?.invalidate()
+        if pendingWatchControllerOperation != nil { failWatchControllerOperation(message) }
         queuedAuthMessages.removeAll()
         navigationFlushRetryTimer?.invalidate()
         navigationFlushRetryTimer = nil
@@ -10233,6 +10279,16 @@ class BLEManager: NSObject, ObservableObject {
         return auth
     }
 
+    var watchControllerIDsKeyForTesting: String { SettingsKeys.watchControllerIDsByDevice }
+    func beginWatchMutationForTesting(commit: Bool) -> Timer {
+        let credential = try! WatchControllerCredentialV1(
+            deviceID: connectedDeviceID!, controllerID: Data(repeating: 1, count: 16),
+            key: Data(repeating: 2, count: 32))
+        pendingWatchControllerOperation = commit ? .committing(credential) : .staging(credential)
+        enqueueAuthMessage(commit ? "WCTRL_COMMIT" : "WCTRL_STAGE")
+        return watchControllerDeadline!
+    }
+    var watchMutationPendingForTesting: Bool { pendingWatchControllerOperation != nil }
     func fireAuthenticationTimeoutForTesting() { authTimeoutTimer?.fire() }
     func requestNameForTesting() { enqueueAuthMessage("GET_NAME") }
     func finishAuthenticationForTesting(_ peripheral: CBPeripheral) { completeAuthentication(for: peripheral) }
@@ -11717,7 +11773,6 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsScopedWatchController = false
         watchControllerIDHex = nil
         hasReceivedWatchControllerStatus = false
-        isWatchControllerPromotionInFlight = false
         supportsRemoteDeviceDebug = false
         supportsGPSPositionQualityV1 = false
         supportsRendererDiagnostics = false
