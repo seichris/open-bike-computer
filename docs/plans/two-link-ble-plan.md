@@ -572,8 +572,11 @@ the firmware rule and legacy compatibility.
 - **The pairing window belongs to one link.** `allowBonding` is a global
   switch. A bond is kept only if its pairing completed on the link whose
   owner session asked for it. Any other is deleted and its link dropped.
-- **Security requests only while Music is configured**, only for the
-  recorded identity, and only in the *active* state below.
+- **No unsolicited security requests.** The [S4 probe result](two-link-probe-findings.md#criteria)
+  showed an iOS pairing alert on a forgotten phone. The board initiates
+  security only after the rider taps Pair, during the authorized pairing
+  window for that link. A returning phone can still initiate encryption
+  with the stored key while Music is active.
 - **No silent re-pairing.** If the iPhone has forgotten the Bicino, an
   encryption attempt must not turn into a new pairing outside a window the
   rider opened. The Music screen shows that pairing is needed.
@@ -634,11 +637,13 @@ Behind a compile-time switch, as Music was.
 
 - Admit the second link under the model above.
 - **Media admission.** A matching identity address is not proof: it is
-  resolved before encryption and can be replayed. When a link's identity
-  matches the recorded bond and Music is configured, the Bicino asks for
-  encryption at once. The link becomes media only when encryption with the
-  stored bond succeeds. Until then it is unknown, under the deadline. A
-  second link that encrypts with the same bond replaces the first.
+  resolved before encryption and can be replayed. A matching link stays
+  unknown under the deadline until the phone proves the recorded bond
+  through encryption or signs in as a controller. Only encryption with the
+  recorded bond grants media access while Music is active. The board never
+  asks for encryption just because an address matches. A second link that
+  proves the same bond replaces the first. Repeat the no-app reconnect
+  cases under this passive policy before making a Music promise.
 - AMS runs on the media link, with or without a session.
 - The advertising rules above, with the values from Stage 0.
 - Each signed-in recipient gets its own sealed notification. Transfer status
