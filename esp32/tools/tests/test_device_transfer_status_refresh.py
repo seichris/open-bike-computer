@@ -87,6 +87,7 @@ int main() {
 #include <string>
 #include <vector>
 #include "map_transfer_status_chunk_session.hpp"
+#include "deferred_notification_dispatch_policy.hpp"
 #include "transfer_control_dispatch.hpp"
 struct NimBLECharacteristic {} characteristic;
 static NimBLECharacteristic *mapTransferStatusCharacteristic = &characteristic;
@@ -100,10 +101,11 @@ static bool bleSessionAuthenticated = true;
 static ble_transfer::PendingRequest pendingTransferControl;
 static std::string currentBody;
 static std::deque<std::string> transport;
-static std::vector<std::string> delivered;
-static constexpr size_t capacity = 2;
+static std::vector<std::string> delivered, controlReplies;
+static constexpr size_t capacity = 8;
 static constexpr size_t kDeferredNotificationBytes = 256;
 static bool rejectNextChunk = false;
+static bool replyDuringChunk = false;
 static size_t oversizedProtectionAttempts = 0;
 struct SerialStub { template<class... Args> void printf(const char *, Args...) {} } Serial;
 namespace ui_scheduler {
@@ -124,6 +126,10 @@ static bool notifyAuthenticatedNavigation(NimBLECharacteristic *, const uint8_t 
     return false;
   }
   transport.push_back(frame);
+  if (replyDuringChunk && frame.substr(0, 4) == "DSTC") {
+    replyDuringChunk = false;
+    transport.emplace_back("CAP2");
+  }
   return true;
 }
 static void pumpPendingDeviceTransferStatusChunks();
@@ -143,6 +149,10 @@ static void drain() {
   for (unsigned tick = 0; tick < 100; ++tick) {
     while (!transport.empty()) {
       const std::string frame = transport.front(); transport.pop_front();
+      if (frame == "CAP2" || frame == "RAK1") {
+        controlReplies.push_back(frame);
+        continue;
+      }
       if (frame.substr(0, 4) == "DSTS") { delivered.push_back(frame.substr(4)); continue; }
       assert(frame.substr(0, 4) == "DSTC");
       if (next == 0) id = static_cast<uint8_t>(frame[4]);
@@ -168,10 +178,48 @@ static void clear() {
   resetPendingDeviceTransferStatusChunks();
   queueTransferControl(ble_transfer::Action::None, ble_transfer::NotifyNone);
   pendingTransferControl.take(); transport.clear(); delivered.clear();
+  controlReplies.clear(); replyDuringChunk = false;
   bleSessionAuthenticated = true; activeConnHandle = 1;
   mapTransferStatusCharacteristic = &characteristic; rejectNextChunk = false;
 }
 int main() {
+  // The iPhone asks for CAP2 while status chunks are in flight. A queue
+  // filled by a long reply used to discard the single capability response.
+  // Emulate the same 17-chunk status body as the 1.75 board on iOS.
+  for (auto mtu : {185, 293}) {
+    clear();
+    activePeerMtu = mtu;
+    currentBody = std::string(2076, 's');
+    notifyGenericTransferStatus(nullptr);
+    assert(!transport.empty() && pendingDeviceTransferStatusChunks.active());
+    const auto sent = pendingDeviceTransferStatusChunks.nextIndex();
+    assert(transport.size() == sent);
+    pumpPendingDeviceTransferStatusChunks();
+    assert(pendingDeviceTransferStatusChunks.nextIndex() == sent);
+    for (auto reply : {"CAP2", "RAK1"}) {
+      assert(notifyAuthenticatedNavigation(
+          &characteristic, reinterpret_cast<const uint8_t *>(reply), 4));
+      pumpPendingDeviceTransferStatusChunks();
+      assert(pendingDeviceTransferStatusChunks.nextIndex() == sent);
+    }
+    assert(transport.size() == capacity);
+    drain();
+    assert((controlReplies == std::vector<std::string>{"CAP2", "RAK1"}));
+    assert(delivered == std::vector<std::string>{currentBody});
+  }
+  // The initial free count becomes stale if the callback queues a reply
+  // while the owner task is still building a batch.
+  clear();
+  replyDuringChunk = true;
+  currentBody = std::string(2076, 's');
+  notifyGenericTransferStatus(nullptr);
+  assert(!replyDuringChunk);
+  assert(transport.size() == capacity - 2);
+  assert(pendingDeviceTransferStatusChunks.nextIndex() == capacity - 3);
+  drain();
+  assert(controlReplies == std::vector<std::string>{"CAP2"});
+  assert(delivered == std::vector<std::string>{currentBody});
+  clear();
   activePeerMtu = 512;
   currentBody = std::string(300, 'q'); // fits MTU, exceeds deferred frame storage
   notifyGenericTransferStatus(nullptr);
@@ -180,7 +228,7 @@ int main() {
   assert(delivered.size() == 1 && delivered[0] == currentBody);
   clear();
   activePeerMtu = 185;
-  const std::string oldBody(700, 'o'), acknowledged(750, 'a'), newest(800, 'n');
+  const std::string oldBody(1600, 'o'), acknowledged(1650, 'a'), newest(1700, 'n');
   currentBody = oldBody; notifyGenericTransferStatus(nullptr);
   assert(pendingDeviceTransferStatusChunks.active());
   assert(oversizedProtectionAttempts == 0); // no doomed whole-body encryption

@@ -2546,11 +2546,19 @@ reviewed predecessor allowlist. Matching only a build number or Git revision is
 insufficient. Unsigned ZIP artifacts are preview-only and must be regenerated
 as a signed stream before device installation.
 
-When the full legacy `MSTS{...}` response fits the negotiated ATT MTU, firmware
-continues to use it. Otherwise `MSTC` responses fit the minimum BLE notification
-payload: ASCII `MSTC`, a one-byte transfer id, zero-based chunk index, chunk
-count, and up to 13 JSON bytes (20 bytes total). The app reassembles chunks by
-transfer id and accepts both forms.
+When the protected `MSTS{...}` response fits both the negotiated ATT payload
+and the 256-byte notification buffer, firmware sends it directly. Otherwise
+each chunk begins with ASCII `MSTC`, a one-byte transfer id, a zero-based
+chunk index and a chunk count. After the 3-byte ATT header, 22-byte
+authenticated envelope and 7-byte chunk header, the JSON payload is limited
+to `min(128, MTU - 32)` bytes. Chunking requires an MTU above 32. The app
+reassembles chunks by transfer id and accepts both forms.
+
+Map, device, screen and renderer snapshots pause when two or fewer slots
+remain in the eight-entry notification queue. This leaves room for a
+capability reply (`CAP2`, including the active language) and a ride
+acknowledgement. Each producer resumes at its next unsent chunk as the queue
+drains. Frames stay in authentication sequence order.
 
 Generic device-transfer status uses the equivalent `DSTS{...}` direct response
 or `DSTC` chunk header. Firmware keeps an incomplete `DSTC` snapshot on the
