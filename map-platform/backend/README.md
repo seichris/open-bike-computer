@@ -707,10 +707,11 @@ Useful production environment variables:
   source-cache, maintenance, and downloaded-map inventory API routes. If unset,
   those routes are disabled; the normal worker loop and CLI maintenance remain
   available.
-- `MAP_PLATFORM_MAX_PENDING_JOBS`: maximum waiting jobs. Production defaults to
+- `MAP_PLATFORM_MAX_PENDING_JOBS`: maximum waiting jobs including a reserved
+  return place for each running job until completion. Production defaults to
   `12` (10 public places plus two reserved for operators). Development defaults
   to `20` waiting jobs, with no rolling cost budget.
-- `MAP_PLATFORM_MAX_PENDING_PER_INSTALLATION`: maximum waiting public jobs for
+- `MAP_PLATFORM_MAX_PENDING_PER_INSTALLATION`: maximum public jobs waiting or running for
   one installation, default `2` in production and unlimited in development.
 - `MAP_PLATFORM_OPERATOR_RESERVED_PENDING_JOBS`: production waiting places
   held for operator jobs, default `2`; development defaults to `0`.

@@ -496,6 +496,14 @@ class JobStore:
                 finished=finished,
             )
 
+    @staticmethod
+    def _require_live_claim(job: MapJob, worker_id: str) -> None:
+        # Retain the last worker for diagnostics and queued retry estimates.
+        # Ownership requires a live running attempt, even with a matching ID.
+        if (job.worker_id != worker_id or job.scheduler_yielded
+                or job.status not in ACTIVE_STATUSES or job.status == JobStatus.QUEUED):
+            raise RuntimeError("job is owned by another worker or has no active claim")
+
     def update_status_unless_cancelled(
         self,
         job_id: str,
@@ -522,8 +530,8 @@ class JobStore:
             current = self.get(job_id)
             if current.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if worker_id is not None and current.worker_id not in {None, worker_id}:
-                raise RuntimeError("job is owned by another worker")
+            if worker_id is not None:
+                self._require_live_claim(current, worker_id)
             return self._update_status_unlocked(
                 job_id,
                 status,
@@ -667,8 +675,8 @@ class JobStore:
             job = self.get(job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if worker_id is not None and job.worker_id not in {None, worker_id}:
-                raise RuntimeError("job is owned by another worker")
+            if worker_id is not None:
+                self._require_live_claim(job, worker_id)
             job.progress_completed = max(0, min(int(completed), int(total)))
             job.progress_total = int(total)
             job.progress_phase = "block_encoding"
@@ -727,8 +735,8 @@ class JobStore:
             job = self.get(job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if worker_id is not None and job.worker_id not in {None, worker_id}:
-                raise RuntimeError("job is owned by another worker")
+            if worker_id is not None:
+                self._require_live_claim(job, worker_id)
             job.progress_phase = phase
             job.progress_unit = unit
             job.progress_completed_units = (
@@ -764,8 +772,7 @@ class JobStore:
                 job = self.get(job_id)
                 if job.status == JobStatus.CANCELLED:
                     raise RuntimeError("job was cancelled")
-                if job.worker_id != worker_id:
-                    raise RuntimeError("job is owned by another worker")
+                self._require_live_claim(job, worker_id)
                 if object_key not in job.pending_artifact_keys:
                     job.pending_artifact_keys.append(object_key)
                     job.artifact_gc_keys = [
@@ -789,8 +796,7 @@ class JobStore:
                 job = self.get(job_id)
                 if job.status == JobStatus.CANCELLED:
                     raise RuntimeError("job was cancelled")
-                if job.worker_id != worker_id:
-                    raise RuntimeError("job is owned by another worker")
+                self._require_live_claim(job, worker_id)
                 if object_key not in job.pending_artifact_keys:
                     job.pending_artifact_keys.append(object_key)
                 job.artifact_gc_keys = [
@@ -968,8 +974,7 @@ class JobStore:
             job = self.get(job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if job.worker_id != worker_id:
-                raise RuntimeError("job is owned by another worker")
+            self._require_live_claim(job, worker_id)
             job.build_cache_key = build_cache_key
             job.build_compatibility_key = build_compatibility_key
             if building_preprocessing_inputs is not None:
@@ -1000,8 +1005,7 @@ class JobStore:
             job = self.get(job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if job.worker_id != worker_id:
-                raise RuntimeError("job is owned by another worker")
+            self._require_live_claim(job, worker_id)
             if (
                 job.building_preprocessing_inputs is not None
                 and job.building_preprocessing_inputs
@@ -1040,8 +1044,7 @@ class JobStore:
             job = self.get(job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if job.worker_id != worker_id:
-                raise RuntimeError("job is owned by another worker")
+            self._require_live_claim(job, worker_id)
             if (
                 job.building_preprocessing_mode is not None
                 and job.building_preprocessing_mode
@@ -1075,6 +1078,8 @@ class JobStore:
             job = self.get(job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
+            if job.status not in ACTIVE_STATUSES:
+                raise RuntimeError("job is terminal")
             if worker_id is not None and job.worker_id != worker_id:
                 raise RuntimeError("job is owned by another worker")
             previous = job.preparation_estimate
@@ -1156,8 +1161,7 @@ class JobStore:
             source = self.get(source_job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if job.worker_id != worker_id:
-                raise RuntimeError("job is owned by another worker")
+            self._require_live_claim(job, worker_id)
             if (
                 source.status != JobStatus.READY
                 or (
@@ -1272,8 +1276,7 @@ class JobStore:
                 job = self.get(job_id)
                 if job.status == JobStatus.CANCELLED:
                     raise RuntimeError("job was cancelled")
-                if job.worker_id != worker_id:
-                    raise RuntimeError("job is owned by another worker")
+                self._require_live_claim(job, worker_id)
                 published_archive.parent.mkdir(parents=True, exist_ok=True)
                 if built_archive != published_archive:
                     built_archive.replace(published_archive)
@@ -1379,8 +1382,7 @@ class JobStore:
             job = self.get(job_id)
             if job.status == JobStatus.CANCELLED:
                 raise RuntimeError("job was cancelled")
-            if job.worker_id != worker_id:
-                raise RuntimeError("job is owned by another worker")
+            self._require_live_claim(job, worker_id)
             job.updated_at = utc_now_iso()
             self.save(job)
             return job
@@ -1586,8 +1588,7 @@ class JobStore:
 
         with self._queue_lock():
             job = self.get(job_id)
-            if job.worker_id != worker_id:
-                raise RuntimeError("job is owned by another worker")
+            self._require_live_claim(job, worker_id)
             if job.status in {
                 JobStatus.QUEUED,
                 JobStatus.READY,
@@ -1711,6 +1712,13 @@ class JobStore:
                     and job.attempts < job.max_attempts
                     and job.error_code not in non_retryable
                 ):
+                    if self.admission_policy is not None:
+                        try:
+                            self.admission_policy.validate_create(job, self._admission_jobs_unlocked())
+                        except AdmissionCapacityError as exc:
+                            if exc.status_code != 429:
+                                raise
+                            continue
                     job.status = JobStatus.QUEUED
                     job.updated_at = utc_now_iso()
                     job.finished_at = None

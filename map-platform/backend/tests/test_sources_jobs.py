@@ -759,6 +759,7 @@ class SourceAndJobTests(unittest.TestCase):
                 }
             )
 
+            store.claim(job.job_id, "worker-test")
             with patch("map_platform.jobs.utc_now_iso", return_value="2026-07-12T00:00:00.000001Z"):
                 updated = store.update_progress_unless_cancelled(job.job_id, 7, 10, worker_id="worker-test")
             response = service.get_job(job.job_id).to_dict()
@@ -779,6 +780,7 @@ class SourceAndJobTests(unittest.TestCase):
                 {"mode": "custom_bbox", "bbox": [103.75, 1.24, 103.93, 1.37]}
             )
 
+            store.claim(job.job_id, "worker-test")
             store.update_phase_progress_unless_cancelled(
                 job.job_id,
                 phase="building_preprocessing",
