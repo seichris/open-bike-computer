@@ -8,8 +8,16 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from build_firmware import _application_build_cache_identity
+import configparser
+import re
+
+from device_registry import BOARD_FAMILIES
 from firmware_compile_cache import (
+    GNSS_PARSER_LIBRARIES,
+    GNSS_RECEIVER_TARGETS,
     STACK_PROTECTED_LIBRARIES,
+    is_gnss_receiver_environment,
+    stack_protected_libraries,
     configure_metadata_identity,
     elf_section_names,
     elf_undefined_symbols,
@@ -185,6 +193,10 @@ class FirmwareCompileCacheTests(unittest.TestCase):
                 "protectedObjects": 2 * len(STACK_PROTECTED_LIBRARIES) + 1,
                 "guardedObjects": len(STACK_PROTECTED_LIBRARIES) + 1,
                 "unprotectedObjects": 4,
+                "guardedByLibrary": ",".join(
+                    f"{library}:{2 if library == 'WiFi' else 1}/{3 if library == 'WiFi' else 2}"
+                    for library in sorted(STACK_PROTECTED_LIBRARIES)
+                ),
             })
             self.assertEqual(sorted(elf_undefined_symbols(build_dir / "lib0a1/maps/maps.cpp.o")), ["__stack_chk_fail", "__stack_chk_guard"])
             # An unprotected object that still imports the canary fails the build.
@@ -200,6 +212,109 @@ class FirmwareCompileCacheTests(unittest.TestCase):
             shutil.rmtree(build_dir / "lib0a1/maps")
             with self.assertRaisesRegex(RuntimeError, "without any built object: maps"):
                 verify_stack_protector_scope(build_dir)
+
+    def test_gnss_parser_keeps_the_strong_stack_protector_on_receiver_boards_only(self):
+        project = Path("/srv/project")
+        store = project / ".pio/open-bike-build/platformio/ENV"
+        sources = {
+            "NeoGPS": store / "libdeps/ENV/NeoGPS/src/NMEAGPS.cpp",
+            "position_source": project / "lib/position_source/gnss_receiver.cpp",
+        }
+
+        def overrides(environment, source):
+            env = Mock()
+            flags = {"CXXFLAGS": ["-std=gnu++2b"], "CCFLAGS": ["-Os", "-fstack-protector"], "PIOENV": environment}
+            env.get.side_effect = lambda name, default=None: flags.get(name, default)
+            return object_overrides(env, source, project)
+
+        self.assertEqual(set(sources), GNSS_PARSER_LIBRARIES)
+        for environment in ("WAVESHARE_AMOLED_175_GNSS", "WAVESHARE_AMOLED_175_GNSS_PRODUCTION",
+                            "WAVESHARE_AMOLED_175_GNSS_REMOTE_DEBUG"):
+            self.assertTrue(is_gnss_receiver_environment(environment), environment)
+            self.assertEqual(stack_protected_libraries(environment), STACK_PROTECTED_LIBRARIES | GNSS_PARSER_LIBRARIES)
+            for library, source in sources.items():
+                self.assertEqual(overrides(environment, source), {
+                    "CXXFLAGS": ["-std=gnu++2b"],
+                    "CCFLAGS": ["-Os", "-fstack-protector-strong"],
+                }, (environment, library))
+            # The rest of the receiver board's input parsers keep the Arduino default.
+            self.assertEqual(overrides(environment, project / "lib/maps/src/mapBlock.cpp"), {})
+            self.assertEqual(overrides(environment, project / "lib/gps/gps.cpp")["CCFLAGS"][-1], "-fno-stack-protector")
+        # Without a receiver nothing feeds the parser: it builds unprotected, as before.
+        for environment in ("WAVESHARE_AMOLED_175", "WAVESHARE_AMOLED_175_PRODUCTION", "WAVESHARE_AMOLED_206",
+                            "WAVESHARE_EPAPER_397_PRODUCTION", "WAVESHARE_AMOLED_175_GNSSX", None):
+            self.assertFalse(is_gnss_receiver_environment(environment), environment)
+            self.assertEqual(stack_protected_libraries(environment), STACK_PROTECTED_LIBRARIES)
+            for library, source in sources.items():
+                self.assertEqual(overrides(environment, source)["CCFLAGS"], ["-Os", "-fno-stack-protector"], (environment, library))
+
+    def test_gnss_receiver_targets_match_the_board_files_and_profiles(self):
+        project = Path(__file__).resolve().parents[2]
+        fitted = set()
+        boards = {board.stem.upper(): board for board in (project / "lib/board/boards").glob("*.hpp")}
+        self.assertLessEqual(BOARD_FAMILIES, set(boards))
+        for family in sorted(BOARD_FAMILIES):
+            match = re.search(r"^#define BOARD_GNSS_FITTED ([01])$", boards[family].read_text(encoding="utf-8"), re.MULTILINE)
+            self.assertIsNotNone(match, family)
+            if match.group(1) == "1":
+                fitted.add(family)
+        self.assertEqual(fitted, set(GNSS_RECEIVER_TARGETS))
+        # A target's profiles are recognised by name, so no other board family
+        # may extend a receiver target's name.
+        self.assertLessEqual(GNSS_RECEIVER_TARGETS, BOARD_FAMILIES)
+        for target in GNSS_RECEIVER_TARGETS:
+            self.assertEqual([family for family in BOARD_FAMILIES if family.startswith(target + "_")], [])
+        # Every profile that builds a receiver board's firmware target is named after it.
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(project / "platformio.ini")
+
+        def firmware_target(section):
+            while True:
+                if config.has_option(section, "custom_firmware_target"):
+                    return config.get(section, "custom_firmware_target").strip()
+                if not config.has_option(section, "extends"):
+                    return None
+                parent = config.get(section, "extends").strip()
+                section = parent if config.has_section(parent) else f"env:{parent}"
+
+        receiver_profiles = 0
+        for section in config.sections():
+            if not section.startswith("env:"):
+                continue
+            environment = section[len("env:"):]
+            receiver = firmware_target(section) in GNSS_RECEIVER_TARGETS
+            self.assertEqual(is_gnss_receiver_environment(environment), receiver, environment)
+            receiver_profiles += int(receiver)
+        self.assertGreater(receiver_profiles, 0)
+
+    def test_gnss_parser_objects_must_carry_the_canary(self):
+        protected = stack_protected_libraries("WAVESHARE_AMOLED_175_GNSS_PRODUCTION")
+        with tempfile.TemporaryDirectory() as directory:
+            build_dir = Path(directory).resolve() / ".pio/build/WAVESHARE_AMOLED_175_GNSS_PRODUCTION"
+            for library in STACK_PROTECTED_LIBRARIES:
+                write_elf_object(build_dir / f"lib0a1/{library}/{library}.cpp.o", (".text",), ("__stack_chk_fail",))
+            neogps = build_dir / "lib689/NeoGPS"
+            receiver = build_dir / "libcf6/position_source"
+            write_elf_object(neogps / "NeoTime.cpp.o", (".text",), ("__stack_chk_fail",))
+            write_elf_object(neogps / "NMEAGPS.cpp.o", (".text",))
+            write_elf_object(receiver / "gnss_receiver.cpp.o", (".text",), ("__stack_chk_guard",))
+            write_elf_object(receiver / "position_source.cpp.o", (".text",))
+            # The plain receiver-less scope rejects the guarded parser objects.
+            with self.assertRaisesRegex(RuntimeError, "outside the protected libraries still use the stack protector: lib689/NeoGPS/NeoTime"):
+                verify_stack_protector_scope(build_dir)
+            # A guarded helper does not stand in for the unguarded parser.
+            with self.assertRaisesRegex(RuntimeError, r"parser objects without the stack canary: NeoGPS/NMEAGPS\.cpp\.o$"):
+                verify_stack_protector_scope(build_dir, protected)
+            write_elf_object(neogps / "NMEAGPS.cpp.o", (".text",), ("__stack_chk_fail",))
+            counts = verify_stack_protector_scope(build_dir, protected)
+            self.assertEqual(counts["protectedLibraries"], len(STACK_PROTECTED_LIBRARIES) + 2)
+            self.assertIn("NeoGPS:2/2,", counts["guardedByLibrary"])
+            self.assertIn("position_source:1/2", counts["guardedByLibrary"])
+            # A parser object that was not built at all fails too.
+            (receiver / "gnss_receiver.cpp.o").unlink()
+            write_elf_object(receiver / "position_source.cpp.o", (".text",), ("__stack_chk_fail",))
+            with self.assertRaisesRegex(RuntimeError, r"parser objects without the stack canary: position_source/gnss_receiver\.cpp\.o \(not built\)"):
+                verify_stack_protector_scope(build_dir, protected)
 
     def test_no_exception_objects_are_verified_from_their_section_tables(self):
         with tempfile.TemporaryDirectory() as directory:

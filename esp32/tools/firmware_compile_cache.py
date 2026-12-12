@@ -25,7 +25,8 @@ NO_EXCEPTION_LIBRARIES = frozenset({"GFX Library for Arduino"})
 # Arduino default): everything that parses input from outside the device. The
 # map, firmware and device transfers and the HTTPS handlers, the BLE service
 # and the NimBLE host, the map-block parsers, and the Arduino
-# network glue. Every other application object, the Arduino core and the
+# network glue; on a board with a GNSS receiver also its NMEA parsing (see
+# GNSS_PARSER_LIBRARIES). Every other application object, the Arduino core and the
 # remaining libraries are compiled with -fno-stack-protector: their functions
 # only ever see data the firmware produced itself, and the canary cost them
 # flash without guarding an input path. The IDF components are not built here;
@@ -43,6 +44,45 @@ STACK_PROTECTED_LIBRARIES = frozenset({
     "Network",
     "WiFi",
 })
+
+# Boards with a fitted GNSS receiver (BOARD_GNSS_FITTED 1 in their board
+# file), by firmware target; every profile of a target is named after it. Their
+# firmware feeds the receiver's NMEA stream, input from outside the device, to
+# the sentence dispatch in position_source and to the NeoGPS parser, so both
+# keep the protector there. On every other board nothing reaches either, and
+# they are built without it like the rest.
+GNSS_RECEIVER_TARGETS = frozenset({"WAVESHARE_AMOLED_175_GNSS"})
+GNSS_PARSER_LIBRARIES = frozenset({"NeoGPS", "position_source"})
+
+# Protected libraries built with -fstack-protector-strong instead of the
+# Arduino default. NeoGPS parses into the fix and its own fields and keeps no
+# character buffer on the stack, so the default instruments none of its
+# functions; -strong also guards functions with any local array or
+# address-taken local, which reaches the parser (NMEAGPS::parseGSV).
+STRONG_STACK_PROTECTED_LIBRARIES = GNSS_PARSER_LIBRARIES
+
+# The object of a protected library that must import the canary: the one that
+# parses the input. Any other guarded object of the library cannot stand in
+# for it.
+GUARDED_PARSER_OBJECTS = {
+    "NeoGPS": "NMEAGPS.cpp.o",
+    "position_source": "gnss_receiver.cpp.o",
+}
+
+
+def is_gnss_receiver_environment(environment) -> bool:
+    """True for a profile of a board with a fitted GNSS receiver."""
+    return isinstance(environment, str) and any(
+        environment == target or environment.startswith(target + "_")
+        for target in GNSS_RECEIVER_TARGETS
+    )
+
+
+def stack_protected_libraries(environment) -> frozenset:
+    """The libraries that keep the stack protector in `environment`."""
+    if is_gnss_receiver_environment(environment):
+        return STACK_PROTECTED_LIBRARIES | GNSS_PARSER_LIBRARIES
+    return STACK_PROTECTED_LIBRARIES
 
 STACK_PROTECTOR_FLAGS = ("-fstack-protector", "-fstack-protector-strong", "-fstack-protector-all")
 COMPILED_SUFFIXES = (".c", ".cc", ".cpp", ".cxx")
@@ -95,8 +135,9 @@ def object_overrides(build_env, source: Path, project: Path) -> dict:
         return {}
     library = source_library(source, project)
     no_exceptions = source.suffix == ".cpp" and library in NO_EXCEPTION_LIBRARIES
-    no_stack_protector = library not in STACK_PROTECTED_LIBRARIES
-    if not no_exceptions and not no_stack_protector:
+    no_stack_protector = library not in stack_protected_libraries(build_env.get("PIOENV"))
+    strong_stack_protector = not no_stack_protector and library in STRONG_STACK_PROTECTED_LIBRARIES
+    if not no_exceptions and not no_stack_protector and not strong_stack_protector:
         return {}
     # SCons expands $CXXFLAGS before $CCFLAGS and GCC honours the last switch,
     # so the framework's switches are removed from both lists and the
@@ -107,9 +148,9 @@ def object_overrides(build_env, source: Path, project: Path) -> dict:
     if no_exceptions:
         dropped.add("-fexceptions")
         appended.append("-fno-exceptions")
-    if no_stack_protector:
+    if no_stack_protector or strong_stack_protector:
         dropped.update(STACK_PROTECTOR_FLAGS)
-        appended.append("-fno-stack-protector")
+        appended.append("-fno-stack-protector" if no_stack_protector else "-fstack-protector-strong")
     cxxflags = [flag for flag in _flag_list(build_env, "CXXFLAGS") if flag not in dropped]
     ccflags = [flag for flag in _flag_list(build_env, "CCFLAGS") if flag not in dropped]
     return {"CXXFLAGS": cxxflags, "CCFLAGS": ccflags + appended}
@@ -234,11 +275,15 @@ def verify_stack_protector_scope(build_dir: Path, protected: Iterable[str] = STA
     objects must import them, which proves the protector is still on where
     input from outside the device is parsed; a protected library whose last
     stack buffer disappears therefore fails the build until the list is
-    revisited. Returns the counts for the build log.
+    revisited. A library named in GUARDED_PARSER_OBJECTS must have that object,
+    guarded. Returns the counts for the build log, with each protected
+    library's guarded and built objects.
     """
     protected = frozenset(protected)
     guarded_by_library = {library: 0 for library in protected}
     objects_by_library = {library: 0 for library in protected}
+    parsers = {library: GUARDED_PARSER_OBJECTS[library] for library in protected if library in GUARDED_PARSER_OBJECTS}
+    guarded_parsers = {library: None for library in parsers}
     offenders = []
     unprotected = 0
     for path in sorted(build_dir.rglob("*.o")):
@@ -252,6 +297,8 @@ def verify_stack_protector_scope(build_dir: Path, protected: Iterable[str] = STA
         else:
             objects_by_library[library] += 1
             guarded_by_library[library] += int(guarded)
+            if path.name == parsers.get(library):
+                guarded_parsers[library] = bool(guarded_parsers[library]) or guarded
     missing = sorted(library for library, count in objects_by_library.items() if count == 0)
     if missing:
         raise RuntimeError(
@@ -263,6 +310,15 @@ def verify_stack_protector_scope(build_dir: Path, protected: Iterable[str] = STA
             "protected libraries whose objects no longer import the stack canary: "
             + ", ".join(unguarded)
         )
+    parser_failures = sorted(
+        f"{library}/{parsers[library]}" + (" (not built)" if guarded is None else "")
+        for library, guarded in guarded_parsers.items()
+        if not guarded
+    )
+    if parser_failures:
+        raise RuntimeError(
+            "parser objects without the stack canary: " + ", ".join(parser_failures)
+        )
     if offenders:
         raise RuntimeError(
             "objects outside the protected libraries still use the stack protector: "
@@ -273,6 +329,10 @@ def verify_stack_protector_scope(build_dir: Path, protected: Iterable[str] = STA
         "protectedObjects": sum(objects_by_library.values()),
         "guardedObjects": sum(guarded_by_library.values()),
         "unprotectedObjects": unprotected,
+        "guardedByLibrary": ",".join(
+            f"{library}:{guarded_by_library[library]}/{objects_by_library[library]}"
+            for library in sorted(protected)
+        ),
     }
 
 
