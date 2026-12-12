@@ -1,4 +1,4 @@
-# control-plane-source-commit: f0282c3264123356d0992aa3bfa637e0cdaae80b
+# control-plane-source-commit: 159e9d78003d37a2ee2a86632c8584c7f24bfe7d
 # worker-source-commit: 86cbbdead5ee7a2ccca8e870cf597aa6f7dfe426
 # promotion-source-commit: bc7451ebfbbcf1ba86382855c7b2d4464d4f1b4b
 
@@ -11,7 +11,7 @@
 # and `/app/config`. New images retain aliases at those paths so control-plane
 # and worker pins can advance independently without a coordinated outage.
 x-map-platform-images:
-  control-plane: &map-platform-control-plane-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:aeb93e15097fd688a52a5f24404a6f2b3124abfb22dfde762bbc68d366bbce38
+  control-plane: &map-platform-control-plane-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:d5cab4f6228abf00941bf56bf6adab7cd378261b4e166bce6dffc666f4e36f22
   worker: &map-platform-worker-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:344f22028d90a72fbd8b083e38800a5059067beaa6886312f7d44514efbde527
 
 # Coolify also loads the application's .env into each service. Explicitly
