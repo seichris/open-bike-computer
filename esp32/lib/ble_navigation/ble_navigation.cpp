@@ -757,6 +757,8 @@ static SemaphoreHandle_t notificationTransportMutex = nullptr;
 // incoming ATT event has released the host mutex. The Arduino/LVGL loop never
 // calls NimBLE transport APIs directly.
 constexpr uint8_t kDeferredNotificationCapacity = 8;
+static_assert(ble_notification_dispatch_policy::canQueueChunk(
+    kDeferredNotificationCapacity));
 constexpr size_t kDeferredNotificationBytes = 256;
 struct DeferredNotification {
   NimBLECharacteristic *characteristic = nullptr;
@@ -2825,7 +2827,9 @@ static void pumpScreenConfigurationNotifications() {
     }
     return;
   }
-  if (!outgoingScreenConfiguration.active)
+  if (!outgoingScreenConfiguration.active ||
+      !ble_notification_dispatch_policy::canQueueChunk(
+          deferredNotificationAvailableCapacity()))
     return;
   const std::size_t offset =
       outgoingScreenConfiguration.nextChunk *
@@ -4385,15 +4389,17 @@ static void notifyMapTransferStatus(NimBLECharacteristic *pChar) {
 
   static map_transfer_status_protocol::ChunkSession chunkSession;
   const std::string body = mapTransferStatusJson();
-  const std::string legacy = "MSTS" + body;
   const uint16_t peerMtu = activePeerMtu.load(std::memory_order_acquire);
-  if (peerMtu >= 25 && legacy.size() <= peerMtu - 25 &&
-      notifyAuthenticatedNavigation(
-          pChar, reinterpret_cast<const uint8_t *>(legacy.data()),
-          legacy.size())) {
-    Serial.printf("BLE Map Transfer: status notified (%u bytes, MTU %u)\n",
-                  (unsigned)legacy.size(), (unsigned)peerMtu);
-    return;
+  if (map_transfer_status_protocol::fitsAuthenticatedNotification(
+          body.size() + 4U, peerMtu, kDeferredNotificationBytes)) {
+    const std::string legacy = "MSTS" + body;
+    if (notifyAuthenticatedNavigation(
+            pChar, reinterpret_cast<const uint8_t *>(legacy.data()),
+            legacy.size())) {
+      Serial.printf("BLE Map Transfer: status notified (%u bytes, MTU %u)\n",
+                    (unsigned)legacy.size(), (unsigned)peerMtu);
+      return;
+    }
   }
   const size_t chunkBytes =
       map_transfer_status_protocol::chunkPayloadBytes(peerMtu);
@@ -4439,6 +4445,11 @@ static void pumpPendingMapTransferStatusChunks() {
   const uint8_t available = deferredNotificationAvailableCapacity();
   for (uint8_t slot = 0;
        slot < available && pendingMapTransferStatusChunks.active(); ++slot) {
+    // The initial count bounds this pass. A callback can claim a slot
+    // between chunks, so check again before protecting each new frame.
+    if (!ble_notification_dispatch_policy::canQueueChunk(
+            deferredNotificationAvailableCapacity()))
+      return;
     const std::string frame = pendingMapTransferStatusChunks.nextFrame();
     if (frame.empty() ||
         !notifyAuthenticatedNavigation(
@@ -4533,6 +4544,9 @@ static void pumpPendingDeviceTransferStatusChunks() {
   for (uint8_t slot = 0;
        slot < available && pendingDeviceTransferStatusChunks.active();
        ++slot) {
+    if (!ble_notification_dispatch_policy::canQueueChunk(
+            deferredNotificationAvailableCapacity()))
+      return;
     const std::string frame =
         pendingDeviceTransferStatusChunks.nextFrame("DSTC");
     if (frame.empty() ||
@@ -4591,9 +4605,9 @@ static void notifyRendererDiagnosticsStatus(NimBLECharacteristic *pChar) {
     return;
   }
   const uint16_t peerMtu = activePeerMtu.load(std::memory_order_acquire);
-  if (peerMtu >= 25 &&
-      body.size() + renderer_diagnostics_ble_protocol::PREFIX_BYTES <=
-          peerMtu - 25) {
+  if (map_transfer_status_protocol::fitsAuthenticatedNotification(
+          body.size() + renderer_diagnostics_ble_protocol::PREFIX_BYTES,
+          peerMtu, kDeferredNotificationBytes)) {
     const std::string direct =
         std::string(
             renderer_diagnostics_ble_protocol::METRICS_RESPONSE_PREFIX) +
@@ -4653,6 +4667,9 @@ static void pumpPendingRendererDiagnosticsChunks() {
   const uint8_t available = deferredNotificationAvailableCapacity();
   for (uint8_t slot = 0;
        slot < available && pendingRendererDiagnosticsChunks.active(); ++slot) {
+    if (!ble_notification_dispatch_policy::canQueueChunk(
+            deferredNotificationAvailableCapacity()))
+      return;
     const std::string frame = pendingRendererDiagnosticsChunks.nextFrame(
         renderer_diagnostics_ble_protocol::METRICS_CHUNK_PREFIX);
     if (frame.empty() ||
