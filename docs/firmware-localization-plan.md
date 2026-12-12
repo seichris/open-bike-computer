@@ -24,7 +24,10 @@ The simulator’s `tools/bicino_scenario.py --language CODE` sends setting 42,
 checks CAP2 again after reconnect and exercises short, legacy and long
 turns at MTU 185. The long turn uses both 120-byte fields and a protected
 269-byte write with response. The simulator checks both decoded fields
-against the original input. Its results cover the simulated link only.
+against the original input. Add `--language-lifecycle` to capture the
+waiting screen before a phone reconnects after a restart, check fallback
+to English and verify that a second simulated owner starts in English.
+These runs cover the simulated link only.
 
 ## Original estimates and decisions
 

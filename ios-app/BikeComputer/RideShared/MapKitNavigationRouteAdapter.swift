@@ -75,7 +75,8 @@ enum MapKitNavigationRouteAdapterV1 {
                     : max(cumulative[end] - cumulative[start], 0)
             ))
         }
-        if steps.isEmpty {
+        let usesRouteName = steps.isEmpty
+        if usesRouteName {
             let instruction = normalizedInstruction(mapKitRoute.name)
             steps = [NavigationRouteStepV1(
                 id: 1,
@@ -89,7 +90,9 @@ enum MapKitNavigationRouteAdapterV1 {
 
         // MapKit's text in the phone's language becomes data: the turn, the
         // street and the exit, with the arrow and the English sentence.
-        steps = MapKitStepLanguageV1.normalized(steps, points: points)
+        steps = MapKitStepLanguageV1.normalized(
+            steps, points: points, singleStepIsRouteName: usesRouteName
+        )
 
         let route = NavigationRouteV1(
             id: UUID(),

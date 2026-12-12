@@ -178,11 +178,15 @@ English is read as well as it can be, and Apple Maps' wording in another
 language, saved by an earlier app version, is read by `MapKitStepLanguageV1`.
 A saved sentence no reader understands, or one with a name the reader cannot
 place, is kept as it is (`NavigationTurnV1.verbatim`): the iPhone, the Watch,
-spoken directions and the Bicino show and say it as saved. `ios-app/scripts/check-route-archive-compatibility.py`
-builds `origin/main`'s and this tree's readers and checks each version's
-archives with both; `protocol/fixtures/route-archive-v1/` keeps the archives
-each version writes for the host tests. No rollout order is needed: there is
-no new field for an older reader or the server to accept.
+spoken directions and the Bicino show and say it as saved.
+
+The saved-route tests run `ios-app/scripts/check-route-archive-compatibility.py`
+against this tree and the commit in `protocol/fixtures/route-archive-v1/SOURCE`.
+Each reader must accept both versions of the GPX and saved-route archives.
+A shallow checkout fetches that exact commit when needed. Refreshing fixtures
+only writes `new-*.json` after both readers pass and the original writer
+reproduces the archived bytes. The archive schema is unchanged. The device
+language protocol still requires the firmware rollout before the companion.
 
 ## Tests
 

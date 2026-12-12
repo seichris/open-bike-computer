@@ -313,6 +313,11 @@ def _classify_known_paths(paths: Iterable[str], *, run_all=False, registry_compo
         if path.startswith("ios-app/") or path in IOS_CONTRACT_PATHS:
             selected["ios"] = True
 
+        if path == "ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift":
+            # The device-string generator owns this Swift output. Keep all
+            # of its usual iOS consumers and run the freshness check as well.
+            selected["firmware_host"] = True
+
         if path in FIRMWARE_MANIFEST_PATHS:
             # The release producer and the shipped iOS verifier share this contract.
             selected["firmware_host"] = True

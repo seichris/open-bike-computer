@@ -8,6 +8,7 @@ enum NavigationInstructionWriterTests {
         testSamplesPerLanguage()
         testChineseStreetSpacing()
         testWalkNotices()
+        testShortWalkNotices()
         testEnglishReader()
         testStayingOnTheSameRoad()
         testStoredStepsKeepTheirHash()
@@ -124,6 +125,25 @@ enum NavigationInstructionWriterTests {
                     "the off-route line the Bicino showed before")
     }
 
+    static func testShortWalkNotices() {
+        for street: String? in [nil, "Main", "A toward B"] {
+            for distance in [1.0, 4, 5, 9] {
+                let turn = NavigationTurnV1(kind: .left, street: street,
+                                            walkBeforeMeters: distance, walkAfterMeters: distance)
+                assertReadsBack(turn, "a short walk stays separate from the street")
+            }
+        }
+        let tiny = NavigationTurnV1(kind: .left, street: "Main", walkAfterMeters: 0.4)
+        let sentence = NavigationInstructionWriterV1.storedSentence(for: tiny)
+        let read = NavigationTurnReaderV1.turn(fromStored: sentence, maneuver: .left)
+        assertEqual(read.street, "Main", "a sub-metre notice cannot become part of the street")
+        assert((read.walkAfterMeters ?? 0) > 0, "a positive walk stays positive")
+        for language in NavigationInstructionLanguageV1.allCases {
+            let walk = NavigationInstructionWriterV1.walkLength(4, in: language, usesMetricSystem: false)
+            assertEqual(walk, "13 ft", "short walks are still useful in feet")
+        }
+    }
+
     static func testStayingOnTheSameRoad() {
         let stay = NavigationTurnV1(kind: .keepLeft, street: "Main Street", staysOnStreet: true)
         let join = NavigationTurnV1(kind: .keepLeft, street: "Main Street")
@@ -210,9 +230,12 @@ enum NavigationInstructionWriterTests {
                                         distanceMeters: 50)
         assertEqual(new.instruction, "At the roundabout, take the third exit onto Drove Road", "English is stored")
         assertEqual(new.maneuver, .roundabout, "the kind's arrow")
-        let again = try! JSONDecoder().decode(NavigationRouteStepV1.self, from: try! encoder.encode(new))
+        let encoded = try! encoder.encode(new)
+        let again = try! JSONDecoder().decode(NavigationRouteStepV1.self, from: encoded)
         assertEqual(again, new, "the data survives storage")
-        assert(!oldJSON.contains("\"turn\""), "steps store no data beside their sentence")
+        let newFields = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        let oldFields = try! JSONSerialization.jsonObject(with: Data(oldJSON.utf8)) as! [String: Any]
+        assertEqual(Set(newFields.keys), Set(oldFields.keys), "a new turn keeps the old step's archive fields")
         assert(!NavigationTurnV1(kind: .left, walkAfterMeters: -1).isValid, "negative walks are invalid")
         assertEqual(NavigationTurnV1(kind: .roundabout, exit: 12).exit, nil, "exits beyond ten are dropped")
         assertEqual(NavigationTurnV1(kind: .left, street: "  ").street, nil, "a blank street is none")

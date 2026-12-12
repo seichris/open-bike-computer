@@ -14,20 +14,23 @@ import Foundation
 nonisolated enum MapKitStepLanguageV1 {
     static func normalized(
         _ steps: [NavigationRouteStepV1],
-        points: [RouteCoordinateV1]
+        points: [RouteCoordinateV1],
+        singleStepIsRouteName: Bool = true
     ) -> [NavigationRouteStepV1] {
-        // A lone step is made from the route's name when MapKit gave no
-        // steps: the rider follows that road to the end. Wording in it is
-        // read like any step's.
         if steps.count == 1, let step = steps.first {
-            let worded = kind(fromWording: step.instruction) != nil
+            // The adapters know whether MapKit supplied an instruction or
+            // they substituted its route name. A name can be “Rotary Way”.
+            let single: NavigationTurnV1
+            if singleStepIsRouteName {
+                single = .init(kind: .straight, street: step.instruction == "Continue" ? nil : step.instruction)
+            } else {
+                single = turn(from: step.instruction, isFirstStep: false, isLastStep: false, turnDegrees: nil)
+            }
             return [NavigationRouteStepV1(
                 id: step.id,
                 geometryStartIndex: step.geometryStartIndex,
                 geometryEndIndex: step.geometryEndIndex,
-                turn: worded
-                    ? turn(from: step.instruction, isFirstStep: false, isLastStep: false, turnDegrees: nil)
-                    : NavigationTurnV1(kind: .straight, street: step.instruction),
+                turn: single,
                 distanceMeters: step.distanceMeters
             )]
         }
@@ -60,7 +63,9 @@ nonisolated enum MapKitStepLanguageV1 {
         // "el paso de peatones y realiza un cambio de sentido" carries the
         // turn, and an English word in a name ("the Magic Roundabout")
         // cannot decide it.
-        let wording = removing(street, from: instruction)
+        let english = NavigationTurnReaderV1.isEnglish(instruction)
+        let wording = english ? NavigationTurnReaderV1.actionWording(inEnglish: instruction)
+                              : removing(street, from: instruction)
         var kind: NavigationTurnKindV1
         if isLastStep {
             // "The destination is on your left", "目的地は右側".
@@ -91,7 +96,7 @@ nonisolated enum MapKitStepLanguageV1 {
         // Apple Maps' English is read like the route service's: the street
         // a continue is on, a heading, a sign's destination, a ferry's
         // destination, a merge, the street of a U-turn and a crossing.
-        if NavigationTurnReaderV1.isEnglish(instruction), !isLastStep {
+        if english, !isLastStep {
             var read = NavigationTurnReaderV1.providerTurn(fromEnglish: instruction, maneuver: kind.maneuver)
             if isFirstStep, read.kind == .straight { read.kind = .depart }
             return read

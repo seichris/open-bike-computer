@@ -90,7 +90,8 @@ enum MapKitRouteAdapter {
             ))
         }
 
-        if routeSteps.isEmpty {
+        let usesRouteName = routeSteps.isEmpty
+        if usesRouteName {
             let instruction = normalizedInstruction(mapKitRoute.name)
             routeSteps = [NavigationRouteStepV1(
                 id: 1,
@@ -104,7 +105,9 @@ enum MapKitRouteAdapter {
 
         // MapKit's text in the phone's language becomes data: the turn, the
         // street and the exit, with the arrow and the English sentence.
-        routeSteps = MapKitStepLanguageV1.normalized(routeSteps, points: routePoints)
+        routeSteps = MapKitStepLanguageV1.normalized(
+            routeSteps, points: routePoints, singleStepIsRouteName: usesRouteName
+        )
 
         let route = NavigationRouteV1(
             id: routeID,

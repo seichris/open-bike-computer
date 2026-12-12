@@ -223,7 +223,15 @@ nonisolated enum NavigationInstructionWriterV1 {
         in language: NavigationInstructionLanguageV1,
         usesMetricSystem: Bool
     ) -> String {
-        length(meters, usesMetricSystem: usesMetricSystem, locale: language.numberLocale)
+        // Coarse distance rounding must never turn a positive walk into
+        // “0 m” or “0 ft”. The reader needs a positive distance to separate
+        // a walk notice from the street that precedes it.
+        if meters > 0, meters < 10 {
+            let distance = usesMetricSystem ? meters : meters * 3.280_839_895
+            let number = max(1, distance.rounded()).formatted(.number.locale(language.numberLocale))
+            return number + (usesMetricSystem ? " m" : " ft")
+        }
+        return length(meters, usesMetricSystem: usesMetricSystem, locale: language.numberLocale)
     }
 
     /// "200 m", "1.8 km", "650 ft" or "1.1 mi", as a rider reads a short
@@ -601,6 +609,7 @@ nonisolated enum NavigationTurnReaderV1 {
                                     usesCrosswalk: crosswalk, walkBeforeMeters: walkBefore, walkAfterMeters: walkAfter)
         }
         let lower = bare.lowercased()
+        let wording = actionWording(inEnglish: bare).lowercased()
         switch bare {
         case NavigationInstructionTemplatesV1.text(.rejoinRoute, in: .english): return make(.rejoinRoute)
         case NavigationInstructionTemplatesV1.text(.followGPXRoute, in: .english): return make(.followGPXRoute)
@@ -610,10 +619,10 @@ nonisolated enum NavigationTurnReaderV1 {
         if let place = remainder(of: bare, after: "Continue to ") {
             return make(.continueTo, place: place)
         }
-        if lower.contains("destination is on the left") || lower.contains("destination is on your left") {
+        if wording.contains("destination is on the left") || wording.contains("destination is on your left") {
             return make(.arriveLeft)
         }
-        if lower.contains("destination is on the right") || lower.contains("destination is on your right") {
+        if wording.contains("destination is on the right") || wording.contains("destination is on your right") {
             return make(.arriveRight)
         }
         if let place = remainder(of: bare, after: "Arrive at ") {
@@ -635,7 +644,7 @@ nonisolated enum NavigationTurnReaderV1 {
             return make(words[0] == "walk" ? .walk : .depart, street: street, heading: heading)
         }
         // "Take the ferry to Central Pier", "Take the Cacilhas – Cais do Sodré Ferry".
-        if lower.hasPrefix("take the "), lower.contains("ferry") {
+        if lower.hasPrefix("take the "), wording.contains("ferry") {
             if let place = remainder(of: bare, after: "Take the ferry to ") { return make(.ferry, place: place) }
             let name = NavigationTurnV1.name(String(bare.dropFirst("Take the ".count)))
             return make(.ferry, street: lower == "take the ferry" ? nil : name)
@@ -643,14 +652,13 @@ nonisolated enum NavigationTurnReaderV1 {
         if lower.hasPrefix("merge") { return make(.merge, street: street) }
         // "Make a U-turn onto Main Street"; "Make a U-turn at Midsummer
         // Boulevard" turns back at a crossing street and stays on the road.
-        if lower.contains("u-turn") || lower.contains("u turn") {
+        if wording.contains("u-turn") || wording.contains("u turn") {
             if let street { return make(.uTurn, street: street) }
             let at = bare.range(of: " at ", options: .backwards).flatMap {
                 NavigationTurnV1.name(String(bare[$0.upperBound...]))
             }.flatMap { $0.first?.isLowercase == false ? $0 : nil }
             return make(.uTurn, place: at)
         }
-        let wording = street.map { bare.replacingOccurrences(of: $0, with: "") }?.lowercased() ?? lower
         switch maneuver {
         case .roundabout:
             if let exit = roundaboutExit(inEnglish: wording) {
@@ -683,6 +691,24 @@ nonisolated enum NavigationTurnReaderV1 {
             "use", "proceed", "exit", "enter", "at", "arrive", "go", "ride", "drive", "the", "your", "you",
             "slight", "sharp", "stay"
         ].contains(first)
+    }
+
+    /// Maneuver words without the named road, crossing or sign. Keep
+    /// generic directions such as “at the roundabout” and “on your left”.
+    /// Both the MapKit arrow and the provider reader use this same text.
+    static func actionWording(inEnglish instruction: String) -> String {
+        var text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("At "), let comma = text.firstIndex(of: ","),
+           text.dropFirst(3).first?.isUppercase == true {
+            let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
+            if isEnglish(rest) { text = rest }
+        }
+        for marker in [" onto ", " on ", " at ", " toward "] {
+            guard let range = text.range(of: marker, options: .caseInsensitive),
+                  let first = text[range.upperBound...].first, !first.isLowercase else { continue }
+            text = String(text[..<range.lowerBound])
+        }
+        return text
     }
 
     /// The street after "onto" ("Turn left onto Main Street.") or "on"
