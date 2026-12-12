@@ -564,7 +564,13 @@ int main() {
   beginTouchAttempt(true, false, 1);
   attemptedTouchInterruptGeneration = touchInterruptGeneration;
   confirmTouchRelease();
+  // The next tap arrives after the release ACK but before the policy
+  // completes the wake transition. Its IRQ must remain pending for LVGL.
+  ++touchInterruptGeneration;
   setDisplayTouchInactive(false);
+  assert(hasUnattemptedTouchInterrupt());
+  beginTouchAttempt(true, false, 50);
+  attemptedTouchInterruptGeneration = touchInterruptGeneration;
   frame.count = 1;
   publishTouchFrame(frame, 50);
   assert(!isPrimaryTouchSuppressed());

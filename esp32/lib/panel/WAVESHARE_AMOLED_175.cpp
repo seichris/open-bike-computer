@@ -421,6 +421,7 @@ static waveshare_board::touch_sampling_policy::ReadWindow touchReadWindow;
 // UI task only. Keep display wake separate from ordinary two-finger ownership.
 static bool displayTouchInactive = false;
 static bool consumingWakeTouch = false;
+static bool wakeReleaseAcknowledged = false;
 static MultiTouchSuppressionPolicy multiTouchSuppressionPolicy = nullptr;
 static volatile uint32_t touchInterruptGeneration = 0;
 static uint32_t attemptedTouchInterruptGeneration = 0;
@@ -474,9 +475,11 @@ void setDisplayTouchInactive(bool inactive) {
   // The FT3168 may have no decoded frame until LVGL resumes. Only an
   // unattempted interrupt can still belong to this wake. An already
   // acknowledged release must never arm suppression again.
-  if (displayTouchInactive && !inactive && hasUnattemptedTouchInterrupt()) {
+  if (displayTouchInactive && !inactive && !wakeReleaseAcknowledged &&
+      hasUnattemptedTouchInterrupt()) {
     consumingWakeTouch = true;
   }
+  wakeReleaseAcknowledged = false;
   displayTouchInactive = inactive;
 }
 
@@ -492,6 +495,9 @@ static void beginTouchAttempt(bool pending, bool hint, uint32_t now) {
 
 static void confirmTouchRelease() {
   touchReadWindow.confirmRelease();
+  // A newer IRQ between the release ACK and the UI's mode update belongs
+  // to the next gesture. Leave it pending without suppressing its contact.
+  wakeReleaseAcknowledged = displayTouchInactive && consumingWakeTouch;
   consumingWakeTouch = false;
 }
 
