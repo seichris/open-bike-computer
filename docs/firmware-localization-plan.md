@@ -389,8 +389,9 @@ service's own sentences:
 - The wording matches the app's catalog.
 
 What it costs: the route service gives a turn type and a sentence today, not
-the street as a field. The service adds `street` and `exit` to each maneuver
-(a small backend change). Apple Maps has no such fields, so for its steps the
+the street as a field. The service adds `street` to each maneuver that names
+the street it turns onto and `exit` to each roundabout entry (a small backend
+change; see [The turn as data](bicycle-routes.md#the-turn-as-data)). Apple Maps has no such fields, so for its steps the
 app keeps reading the street out of the sentence as it does today. The same
 reader is the fallback for any route-service maneuver without the fields: a
 route saved before the deploy, an app that reaches an older server, or a

@@ -88,6 +88,123 @@ def texts(maneuvers: list[dict]) -> list[str]:
     return [maneuver["instruction"] for maneuver in maneuvers]
 
 
+def streets(reader: str, narrative: str, maneuvers: list[dict]) -> list[str | None]:
+    """The street each maneuver turns onto, as a rider of ``reader`` gets it."""
+
+    names = InstructionNames(maneuvers, reader, narrative)
+    return [names.street(index) for index in range(len(maneuvers))]
+
+
+class StreetTests(unittest.TestCase):
+    """The ``street`` of each maneuver: the names its instruction prints after "onto"."""
+
+    def test_a_latin_reader_gets_the_latin_names_of_a_japanese_street(self):
+        self.assertEqual(streets("en-US", "en-US", TOKYO), [
+            # A junction or a sign says where to turn; the street still is
+            # the one the maneuver goes on along.
+            "Marunouchi-Muromachi Line/407",
+            # Named otherwise at the turn: the name there, as after "onto".
+            "Nishikichō-Yūrakuchō Line/402",
+            "Uchibori Street/301",
+            "Sotobori Street/405",
+            "20/Shinjuku-dori Ave.",
+            "Shinjuku-dori Ave.",
+            # No readable name: the only one stays.
+            "市道梅田線",
+            "市道梅田線",
+            "京町堀通",
+            "Dōtonbori",
+        ])
+        for reader in ("en_AE", "de-DE", "fr-FR"):
+            with self.subTest(reader=reader):
+                self.assertEqual(streets(reader, "en-US", TOKYO), streets("en-US", "en-US", TOKYO))
+
+    def test_a_japanese_reader_gets_the_japanese_names(self):
+        self.assertEqual(streets("ja-JP", "ja-JP", TOKYO_IN_JAPANESE), [
+            "丸の内室町線/407",
+            "錦町有楽町線/402/特例都道錦町有楽町線",
+            "内堀通り/301",
+            "代官町通り",
+        ])
+
+    def test_a_street_is_the_name_its_instruction_prints(self):
+        for reader, narrative, maneuvers in (
+            ("en-US", "en-US", TOKYO),
+            ("ja-JP", "ja-JP", TOKYO_IN_JAPANESE),
+            ("en-AE", "en-US", GULF),
+            ("ar", "ar", GULF),
+            ("en-US", "en-US", EAST),
+            ("zh-CN", "en-US", EAST),
+            ("en-US", "en-US", ONE_SCRIPT),
+        ):
+            names = InstructionNames(maneuvers, reader, narrative)
+            for index, maneuver in enumerate(maneuvers):
+                street = names.street(index)
+                instruction = names.instruction(index, maneuver["instruction"])
+                if street is not None and any(word in instruction for word in (" onto ", " on ", "、", "先")):
+                    with self.subTest(reader=reader, instruction=instruction):
+                        self.assertIn(street, instruction)
+
+    def test_arabic_and_latin_names_in_the_gulf(self):
+        self.assertEqual(streets("en-AE", "en-US", GULF), [
+            "Al Uaroba Road",
+            "Palestine Road/294",
+            "ِArafat Street",
+            "Al Uaroba Road",
+            # A road number never takes a name's place.
+            "شارع المركز المالي/D71",
+            "شارع الشيخ محمد بن راشد",
+            # Only a sign names this turn's direction: Valhalla lists no street.
+            None,
+            "91b شارع",
+        ])
+        self.assertEqual(streets("ar-AE", "ar", GULF), [
+            "طريق العروبة",
+            "طريق فلسطين/294",
+            "شارع عرفات",
+            "طريق العروبة",
+            "شارع المركز المالي/D71",
+            "شارع الشيخ محمد بن راشد",
+            None,
+            "91b شارع",
+        ])
+
+    def test_chinese_and_latin_names(self):
+        self.assertEqual(streets("en-US", "en-US", EAST), [
+            "Sheares Link",
+            "Cheung Sha Wan Road",
+            # Entering a roundabout lists no names; the route takes the
+            # street from the exit maneuver after it (see valhalla_bicycle).
+            None,
+            "Hoi Wang Road",
+        ])
+        for reader in ("zh-CN", "zh-Hant-HK", "zh-Hans"):
+            with self.subTest(reader=reader):
+                self.assertEqual(streets(reader, "en-US", EAST), ["薛尔思连路", "長沙灣道", None, "海泓道"])
+
+    def test_two_names_written_as_one(self):
+        morocco = [
+            step("Turn right onto Rue 12 زنقة/زنقة 12.", ["Rue 12 زنقة", "زنقة 12"]),
+            step("Turn left onto 海輝道 Hoi Fai Road/海輝道. Continue on 海輝道.", ["海輝道"],
+                 ["海輝道 Hoi Fai Road", "海輝道"]),
+            step("Turn left onto Main Street/Main/大街.", ["Main Street", "Main", "大街"]),
+        ]
+        self.assertEqual(streets("fr-MA", "fr-FR", morocco), ["Rue 12", "Hoi Fai Road", "Main Street/Main"])
+        self.assertEqual(streets("ar-MA", "ar", morocco), ["زنقة 12", "Hoi Fai Road", "Main Street/Main"])
+        self.assertEqual(streets("zh-Hant-HK", "en-US", morocco)[1:], ["海輝道", "大街"])
+
+    def test_names_in_one_script_are_all_kept(self):
+        self.assertEqual(streets("en-US", "en-US", ONE_SCRIPT), [
+            "남산남측순환로/남산공원길",
+            "Rue de la Colline/Heuvelstraat",
+            "праспект Незалежнасці/проспект Независимости",
+            "Βασιλίσσης Αμαλίας/ΕΟ91",
+            "Παναγή Τσαλδάρη/ΕΟ8",
+            "Kingsway/A4161",
+            None,
+        ])
+
+
 class InstructionNamesTests(unittest.TestCase):
     def test_a_latin_reader_keeps_the_latin_names_of_a_street(self):
         self.assertEqual(read("en-US", "en-US", TOKYO), [
@@ -266,6 +383,16 @@ class InstructionNamesTests(unittest.TestCase):
         self.assertEqual(names.instruction(0, "外堀通り/"), "外堀通り/")
         self.assertEqual(names.instruction(0, "/外堀通り/A/"), "/A/")
         self.assertEqual(names.instruction(0, "外堀通り/Sotobori Street"), "外堀通り/Sotobori Street")
+
+    def test_odd_input_has_no_street(self):
+        maneuvers = [
+            "not a maneuver",
+            {"street_names": "外堀通り", "begin_street_names": [7, "", " ", None]},
+            {"street_names": ["Kingsway"], "begin_street_names": [7, "", "a/b", None]},
+            {"street_names": [f"Kingsway{chr(0xE000)}"]},
+        ]
+        names = InstructionNames(maneuvers, "en-US", "en-US")
+        self.assertEqual([names.street(index) for index in range(len(maneuvers))], [None, None, "a/b", None])
 
     def test_language_scripts(self):
         self.assertEqual(language_scripts("en-US"), ("LATIN",))
