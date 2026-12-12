@@ -134,9 +134,7 @@ Read in the code at `84395158` (PR 1079's head), and relied on below:
   transfer or Music. An owner sign-in never touches the Watch session.
 - There is no idle expiry. A stale owner session (the app died on a link iOS
   keeps) holds no lease after 15 s and is replaced when the app signs in
-  again. It does not keep the Bicino awake: under either sleep rule in "Open
-  decisions", a link counts only while its signed-in controller is still
-  being heard from.
+  again. An open session alone does not keep the Bicino awake (Stage 3).
 
 **One ride writer: the lease, with new rules**
 
@@ -558,9 +556,13 @@ Store release before any firmware with 2b.
 
 ### Stage 3: sleep rule
 
-Independent of the rest; can land at any point. See "Open decisions" for the
-proposed rule. Today `processDisconnectedShutdown()` counts down only while
-no link exists, so a link iOS holds would keep a parked Bicino awake.
+Independent of the two-link gate. The maintainer chose idle sleep even
+with a connected app sending routine traffic. A parked board sleeps after
+the configured timeout. An active workout, navigation, fresh movement,
+pairing, transfers, updates and rider input protect use. Replaying unchanged
+settings or reporting battery status does not restart the timer.
+See [automatic sleep](../firmware-power-management.md#automatic-sleep) for
+the firmware rule and legacy compatibility.
 
 ### Stage 4: bond lifecycle (profiles with Music)
 
@@ -886,28 +888,11 @@ traces per state and the connection intervals iOS picks recorded.
 
 ## Open decisions
 
-1. **The sleep rule (maintainer).** It changes behaviour for every rider,
-   not only with Music. Proposed: the Bicino sleeps after the configured
-   time without *use*, whatever is connected. Use is any of:
-   - a ride, workout, navigation, transfer, firmware update or pairing in
-     progress;
-   - a ride, navigation or settings message from a signed-in controller
-     (keep-alive messages don't count);
-   - the rider touching the screen or a button;
-   - movement (GNSS, or speed from the phone's GPS).
-
-   The fallback keeps today's rule with one change: a link holds the board
-   awake only while its signed-in controller has sent a message within the
-   configured time, or while a ride, navigation or transfer is in progress.
-   A media-only link, or a link whose session has gone quiet, does not. This
-   covers a force-quit app on a link iOS keeps. A board beside a phone with a
-   live app in the background stays awake, as today. The app cannot wake a
-   sleeping board either way.
-2. **Values from Stage 0.** The advertising interval with one link up, the
+1. **Values from Stage 0.** The advertising interval with one link up, the
    fast window after an unexpected loss, the second-slot deadline and the
    reservation length. The plan says how each is derived; the findings
    document records the values.
-3. **Whether Stage 0 changes the promise.** If S1 to S3 fail, Music works
+2. **Whether Stage 0 changes the promise.** If S1 to S3 fail, Music works
    only while the app is alive.
 
 ## Deferred findings
