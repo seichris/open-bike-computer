@@ -1471,6 +1471,9 @@ static uint32_t normalizedDisconnectedSleepTimeoutSeconds(int64_t rawSeconds) {
 
 static void clearCurrentNavigationData() {
   currentNavData.publish({0, 0, ""});
+  bleDebugStats.updateWith([](BLEDebugStats &stats) {
+    stats.currentManeuver = false;
+  });
   ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
 }
 
@@ -1590,7 +1593,7 @@ static void resetRideDeliveryTracking() {
 }
 
 static void advanceRidePayloadGeneration() {
-  bleDebugStats.updateWith([](BLEDebugStats &stats) { stats.gpsSource = {}; });
+  bleDebugStats.updateWith([](BLEDebugStats &stats) { stats.clearRideActivity(); });
   uint32_t next = ridePayloadGeneration.fetch_add(
       1, std::memory_order_acq_rel) + 1U;
   if (next == 0) {
@@ -2104,6 +2107,9 @@ static void parseNavigationData(const std::string &data) {
           sizeof(next.instruction) - 1);
   next.instruction[sizeof(next.instruction) - 1] = '\0';
   currentNavData.publish(next);
+  bleDebugStats.updateWith([&](BLEDebugStats &stats) {
+    stats.currentManeuver = next.distance > 0 || next.instruction[0] != '\0';
+  });
 
   static std::string lastDiagnosticInstruction;
   static uint32_t lastDiagnosticNavigationRecordMs = 0;
@@ -2644,6 +2650,7 @@ static void completeBleSessionAuthentication(bool ownerSession) {
   bleSessionAuthenticated = true;
   bleDebugStats.updateWith([](BLEDebugStats &stats) {
     stats.authenticated = true;
+    stats.clearRideActivity();
     ++stats.authSuccessCount;
     stats.lastAuthSuccessMs = millis();
   });
@@ -6336,6 +6343,7 @@ static void handleRouteGeometryPayload(const uint8_t *data, size_t len,
     bleDebugStats.updateWith([](BLEDebugStats &stats) {
       ++stats.routePacketCount;
       stats.lastRoutePacketMs = millis();
+      stats.currentRoute = false;
     });
     routeOverlay.clear();
     // Navigation stopped: the saved route under a detour goes too.
@@ -6366,6 +6374,10 @@ static void handleRouteGeometryPayload(const uint8_t *data, size_t len,
     if (!routeOverlay.parseRouteData(data, len))
       return; // Rejected input must not change map position or screen entry.
   }
+  // A repeated valid route can be the first route of a new session.
+  bleDebugStats.updateWith([](BLEDebugStats &stats) {
+    stats.currentRoute = true;
+  });
 
   if (len >= 8) {
     const bool seedMapStart = !gpsReceivedFromApp;
@@ -6569,10 +6581,15 @@ handleWorkoutTelemetryPayload(const uint8_t *data, size_t len,
   }
   switch (result) {
   case workout_telemetry::ApplyResult::Applied:
-  case workout_telemetry::ApplyResult::Cleared:
+  case workout_telemetry::ApplyResult::Cleared: {
+    const bool active = workout_telemetry_runtime::isCurrentWorkoutActive();
+    bleDebugStats.updateWith([active](BLEDebugStats &stats) {
+      stats.currentWorkout = active;
+    });
     // Health metrics remain RAM-only and are intentionally absent from logs.
     ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
     return result;
+  }
   default:
     Serial.printf("BLE Workout: rejected %s frame (%s)\n",
                   source == nullptr ? "unknown" : source,
@@ -9297,6 +9314,18 @@ bool BLENavigationServer::armOwnershipPairingConfirmation(
   ownershipComparisonRenderGate.consumeRendered(pairingGeneration);
   portEXIT_CRITICAL(&ownershipUiMux);
   return armed;
+}
+
+bool BLENavigationServer::rideLeaseMayHoldSleep() const {
+  // A busy owner lock must not turn a ride into an idle timeout at the
+  // deadline. Recheck next poll. Reading the lease never renews it.
+  if (!deviceOwnershipReady || deviceOwnershipMutex == nullptr)
+    return false;
+  if (xSemaphoreTake(deviceOwnershipMutex, 0) != pdTRUE)
+    return true;
+  const bool live = deviceOwnership.authenticatedRideLeaseGeneration(millis()) != 0;
+  xSemaphoreGive(deviceOwnershipMutex);
+  return live;
 }
 
 bool BLENavigationServer::hasOwnershipPairingCode() {

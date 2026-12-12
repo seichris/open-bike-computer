@@ -80,7 +80,8 @@ struct Settings {
     return screenChanges != other.screenChanges ||
            dimSeconds != other.dimSeconds || offSeconds != other.offSeconds ||
            friendMarkerScale != other.friendMarkerScale ||
-           brightness != other.brightness || autoDisplayOff != other.autoDisplayOff ||
+           brightness != other.brightness ||
+           autoDisplayOff != other.autoDisplayOff ||
            tapToSwitch != other.tapToSwitch ||
            navigationBatterySaving != other.navigationBatterySaving;
   }
@@ -91,6 +92,7 @@ struct Activity {
   bool pairing = false;
   bool transfer = false;
   bool authenticated = false;
+  bool liveRideLease = false;
   bool navigating = false;
   bool workout = false;
   GpsSampleTiming position{};
@@ -101,7 +103,7 @@ struct Activity {
     if (!authenticated)
       return false;
     // Ignore GPS drift below the standalone receiver's stop threshold.
-    return navigating || workout ||
+    return (liveRideLease && (navigating || workout)) ||
            (position.source == RidePositionSource::AuthenticatedBle &&
             position.speedAvailable && position.fresh(nowMs) &&
             position.speedTenthsKmh >= 40);

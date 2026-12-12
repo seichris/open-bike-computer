@@ -1415,7 +1415,8 @@ static void processIdleShutdown() {
       mapNavigationBatterySavingEnabled()};
   static auto previousSettings = settings;
   disconnected_shutdown_policy::Activity activity;
-  activity.riderInput = riderInputPending || settings.differsFrom(previousSettings);
+  activity.riderInput =
+      riderInputPending || settings.differsFrom(previousSettings);
   riderInputPending = false;
   previousSettings = settings;
   activity.pairing = bleNavServer.hasOwnershipPairingCode() ||
@@ -1426,8 +1427,11 @@ static void processIdleShutdown() {
                           PendingMapRendererActivationSource::None;
   const BLEDebugStats stats = bleNavServer.getDebugStats();
   activity.authenticated = stats.connected && stats.authenticated;
-  activity.navigating = routeOverlay.hasRoute() || hasCurrentNavigationData();
-  activity.workout = workout_telemetry_runtime::isWorkoutActive();
+  activity.navigating = stats.currentRoute || stats.currentManeuver;
+  activity.workout = stats.currentWorkout;
+  activity.liveRideLease = activity.authenticated &&
+                           (activity.navigating || activity.workout) &&
+                           bleNavServer.rideLeaseMayHoldSleep();
   activity.position = stats.gpsSource;
   const uint32_t nowMs = millis();
   const auto result = shutdownTracker.update(

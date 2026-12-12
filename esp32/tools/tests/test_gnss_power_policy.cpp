@@ -298,6 +298,7 @@ void testActivityAtDeadlineAndRelease() {
     Tracker tracker;
     Activity input;
     input.authenticated = flag == &Activity::navigating || flag == &Activity::workout;
+    input.liveRideLease = input.authenticated;
     tracker.update(0, input.inUse(0), 120, true);
     input.*flag = true;
     for (const uint32_t now : {120'000U, 600'000U})
@@ -312,6 +313,11 @@ void testActivityAtDeadlineAndRelease() {
   Activity disconnected;
   disconnected.navigating = disconnected.workout = true;
   assert(!disconnected.inUse(0));
+  disconnected.authenticated = true;
+  assert(!disconnected.inUse(0)); // Stale UI after a controller lost its lease.
+  disconnected.liveRideLease = true;
+  disconnected.navigating = disconnected.workout = false;
+  assert(!disconnected.inUse(0)); // A lease heartbeat alone is not use.
 }
 
 void testOnlyFreshControllerMotionCounts() {
