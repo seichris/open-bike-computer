@@ -209,10 +209,6 @@ The app does not send a plaintext
 handshake on the retained authenticated link or weaken firmware frame checks.
 Restored pending connections remain owned by CoreBluetooth until they connect.
 
-iOS accepts a `DEVICE` identity reply only while waiting for `INFO`. It drops
-unsent retries and ignores duplicate replies once the exchange advances.
-A delayed reply must not replace a pending owner nonce or restart pairing.
-
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
    `SERVER2|<DeviceID>|<ClientNonce>|<ServerNonce>|<HMAC-SHA256(OwnerKey, "server2|<DeviceID>|<OwnerID>|<ClientNonce>|<ServerNonce>")>`.
@@ -220,6 +216,10 @@ A delayed reply must not replace a pending owner nonce or restart pairing.
    `PROOF|<OwnerID>|<ClientNonce>|<ServerNonce>|<HMAC-SHA256(OwnerKey, "client2|<DeviceID>|<OwnerID>|<ClientNonce>|<ServerNonce>")>`.
 4. ESP32 verifies the owner and both nonces, then notifies
    `OK2|<DeviceID>|<ClientNonce>|<ServerNonce>` and opens the authenticated session.
+
+iOS accepts a `DEVICE` identity reply only while waiting for `INFO`. It drops
+unsent retries and ignores duplicate replies once the exchange advances.
+A delayed reply must not replace a pending owner nonce or restart pairing.
 
 ### Protected session frames
 
