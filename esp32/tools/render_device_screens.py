@@ -312,6 +312,9 @@ def render(programs: dict[str, Path], output: Path) -> dict[str, dict]:
             for pixels in sorted(folder.glob("*.rgb")):
                 screen, state = pixels.stem.split(".", 1)
                 data = pixels.read_bytes()
+                # Keep at most one language of raw output on disk. The
+                # frame dictionary already owns this temporary RGB data.
+                pixels.unlink()
                 if len(data) != width * height * 3:
                     raise SystemExit(f"{pixels}: unexpected frame size")
                 labels = json.loads(pixels.with_suffix(".json").read_text(encoding="utf-8"))

@@ -234,7 +234,7 @@ and one outside its parent while ignoring an intentionally hidden label.
 | Speed gauge, Power and Cadence gauge | no data, live, no sensor, stale |
 | Clock | 24 h, 12 h, UTC without a position, no time |
 | Music | no phone, needs pairing, pairing, connecting, unavailable, no touch, ready, playing, paused |
-| Navigation | continue, turn onto a street, long street name, roundabout exit, U-turn, arrive |
+| Navigation | continue, turn onto a street, long street name, roundabout exit, U-turn, arrive, long sign and full 120-byte street |
 | Destination list | none saved, three, eight with long names, starting, three failures, list changed |
 | Map + Navigation overlay | turn panel sizes 1 to 6 with and without the street, each instruction at the default size (map drawn black) |
 | Pairing and waiting | welcome, pairing code, pairing confirmed, waiting for iPhone, connecting, getting location, low battery charging |
@@ -245,8 +245,15 @@ and one outside its parent while ignoring an intentionally hidden label.
 | E-paper status line and key menu (e-paper) | each status line state, the screen and map menus, screen controls |
 
 E-paper frames get the firmware's own `epaper_ui` pass (status line, then
-black on white) before each capture. 348 frames: 117 on each AMOLED panel,
-114 on the e-paper.
+black on white) before each capture. The current baseline contains 2,227
+frames. Each AMOLED renders 118 states in seven languages and e-paper
+renders 115 states in five languages.
+
+The long navigation case goes beyond the available height on both AMOLED
+panels. The screen uses LVGL’s line breaks to keep only complete lines above
+the distance. Limiting label height alone leaves the tops of extra letters
+visible in LVGL’s drawing margin. The full message remains available to the
+map overlay and a later instruction is measured against the original input.
 
 ### Screens the render check does not draw
 

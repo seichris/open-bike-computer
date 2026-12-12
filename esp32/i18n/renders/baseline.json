@@ -31,7 +31,7 @@
    "round": false
   }
  },
- "frameCount": 2208,
+ "frameCount": 2227,
  "frames": [
   {
    "screen": "battery-status",
@@ -11189,6 +11189,158 @@
    "panel": "round466",
    "language": "zh-Hant",
    "sha256": "002b89938b346da3d3957f4422a854f3b27c11aaf65af4cf9373d7705ae189a7",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "epaper480x800",
+   "language": "de",
+   "sha256": "f8eec0673c1766eae649463fc4f9b34e2488e8193542490879e9cfe6b1241ac7",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "epaper480x800",
+   "language": "en",
+   "sha256": "593bcdd3f66f0db35e2babab6bb3fa70f9dc5264de279c9866c063729771dd5c",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "epaper480x800",
+   "language": "es",
+   "sha256": "200a073428516d65b9b6db26170dca97ea0c7e5fc5a334bb6c7dd833c8370823",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "epaper480x800",
+   "language": "fr",
+   "sha256": "56c86c6a10e01eab8896da928255dc8150213c0554bb32d630ce089fe9b2b26f",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "epaper480x800",
+   "language": "it",
+   "sha256": "c7d9ef0f244599329efbfa90c72e6a8b4b4a9a639bc251bef4e17155e71c0f7a",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "dae0b3dfaa6072c0d5f44029cb707c6e0e0199020a7ae6844f14610a7832ee45",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "cd125e79c12bd3b8e7c15dadde7f6c499c4ba1673ffd72c1b16ecb6e80eda3e7",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "83fb6735ea369956ed798485b2d6e73e2bd3b93e20328aeb4fc21f258045a02a",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "24f8809736e9ff1b300a3bf7dff88dfa1ebe035775ec3916cc51254380213ca9",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "7ca6c4ce726411643169375bac056f8075e5bff08da8d94da8a662e1483f3a85",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "5ea457080f83b46bcb68650d8c721aa52d6f17e3fb06341744c4ecf923974d7e",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "ab6aca7013f53df5643de1bea08d27bdfbeb6c5d008f0ef19bd127ecb07cf5d8",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "4d111db83c348b911758d0b2e55dc89e465fc6abba1121117de33f0fa45cd8ab",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "2da1d6b06be51fe9efb76087d064913901f3765c4f77039b12e2fc2c28d914b9",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "b80579912720ca47291d63f8c3a0394884b1da988fc1237289706ced306f8f4a",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "6df91f9b6c6aa6ae7e33252d0e9bd6cb15f907d670fc72080f6f37a0f53b5256",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "61ab9f95dc3d42a9811777423a2087e365a241215e1707dae06dffdd82fe14f5",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "b4603f8be2d061859c0e702ac16c100e1fc77fef00b1ca717e9024ab77c39a39",
+   "violations": []
+  },
+  {
+   "screen": "navigation",
+   "state": "long-instruction",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "5575fefeb6866902d4676aff72739de477ab61ec37750fca59ca691e06c8a9b2",
    "violations": []
   },
   {
