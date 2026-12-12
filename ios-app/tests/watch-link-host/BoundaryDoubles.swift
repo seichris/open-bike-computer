@@ -86,7 +86,9 @@ enum DeviceInstructionPacketV1 {
 enum WatchRidePacketEncoderV1 {
     static func maneuver(_ snapshot: NavigationSnapshotV1?, capabilities: WatchDeviceCapabilitiesV1? = nil,
                          maximumBytes: Int = DeviceInstructionPacketV1.maximumPacketBytes) -> Data {
-        Data((snapshot?.instruction ?? "idle").utf8)
+        // A turn encoded before CAP2 is marked so a test can see it reach the wire.
+        guard let snapshot else { return Data("idle".utf8) }
+        return Data((capabilities == nil ? "before-capabilities-" + snapshot.instruction : snapshot.instruction).utf8)
     }
     static func gps(_ location: NavigationLocationSampleV1, snapshot: NavigationSnapshotV1?, distanceTraveledMeters: Double? = nil, elapsedSeconds: TimeInterval? = nil, includeRideDetectionQuality: Bool = false) -> Data { Data("gps-\(location.coordinate.latitude)".utf8) }
     static func refreshingQualityAge(in payload: Data, sampleTimestamp: Date) -> Data { payload }

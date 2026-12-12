@@ -4358,8 +4358,10 @@ class BLEManager: NSObject, ObservableObject {
         }
         // Firmware without the device language reads one-part English
         // sentences only. The clear still goes out.
-        guard isIdle || (supportsDeviceLanguage && deviceLanguageRecord != nil) else {
-            log("Navigation not sent: the Bicino needs a firmware update")
+        guard isIdle || navigationTurnsAllowed else {
+            log(navigationRequiresFirmwareUpdate
+                ? "Navigation not sent: the Bicino needs a firmware update"
+                : "Navigation not sent: waiting for the Bicino's capabilities")
             return false
         }
 
@@ -6432,6 +6434,13 @@ class BLEManager: NSObject, ObservableObject {
     /// the app does not navigate it and asks for the firmware update instead.
     var navigationRequiresFirmwareUpdate: Bool {
         DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(
+            hasReceivedCapabilities: hasReceivedDeviceCapabilities,
+            supportsDeviceLanguage: supportsDeviceLanguage
+        )
+    }
+
+    var navigationTurnsAllowed: Bool {
+        deviceLanguageRecord != nil && DeviceLanguageNavigationGateV1.allowsTurns(
             hasReceivedCapabilities: hasReceivedDeviceCapabilities,
             supportsDeviceLanguage: supportsDeviceLanguage
         )
@@ -10286,6 +10295,7 @@ class BLEManager: NSObject, ObservableObject {
 
 #if HOST_TESTING
     func configureDeviceLanguageForTesting() {
+        hasReceivedDeviceCapabilities = true
         supportsDeviceLanguage = true
         deviceLanguageRecord = .init(availableLanguages: 0x7f, activeLanguage: .en, letterSet: .centralEuropean)
     }

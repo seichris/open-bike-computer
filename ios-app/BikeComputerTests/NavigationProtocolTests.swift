@@ -936,6 +936,7 @@ struct NavigationProtocolTests {
         testReplacementStepSelectionUsesUnambiguousGeometry()
         testCoordinatorPreviewsAndSelectsAlternateRoutes()
         testCoordinatorRequiresSelectionForSingleRoute()
+        testCoordinatorAsksForFirmwareUpdateWhenBicinoConnectsMidRide()
         testCoordinatorNavigationReclaimsWatchDirectBicino()
         testCoordinatorReroutesAndAppliesLatestRoute()
         testCoordinatorFallsBackToCarWhereCyclingIsUnavailable()
@@ -1075,6 +1076,7 @@ struct NavigationProtocolTests {
         testNavigationEngineKeepsProgressAtRouteCrossing()
         testNavigationEngineResendsWhenBLEBecomesReady()
         testNavigationEngineDefersReconnectGPSUntilReadinessCommits()
+        testNavigationEngineSendsTurnsOnlyAfterDeviceLanguage()
         testNavigationEngineResendsGPSWhenQualityCapabilityArrives()
         testNavigationEngineResendsRouteGeometryNearLastLocation()
         testNavigationEngineRetriesRejectedRouteGeometryOnSameSegment()
@@ -4616,6 +4618,58 @@ struct NavigationProtocolTests {
             !factory.tasks[1].request.requestsAlternateRoutes,
             "immediate/device starts retain a single-route request"
         )
+    }
+
+    /// CAP2 often arrives mid-ride. A Bicino that lacks the device language
+    /// gets no turns, so the rider is told then, not only at the start.
+    @MainActor
+    static func testCoordinatorAsksForFirmwareUpdateWhenBicinoConnectsMidRide() {
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([RideBLEGeneratedProtocolV1.extendedFeatureTLVType, 4, 0x00, 0x10, 0x00, 0x00])
+        let languageRecord = Data([RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 5, 1, 0x01, 0x00, 0, 0])
+        for current in [false, true] {
+            let suite = "CoordinatorDeviceLanguage.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let factory = TestNavigationDirectionsFactory()
+            let coordinator = BikeComputerCoordinator(
+                destinationStore: SavedDestinationStore(defaults: defaults),
+                directionsFactory: factory.makeTask,
+                startServices: false
+            )
+            let source = CLLocationCoordinate2D(latitude: 37.0, longitude: -122.0)
+            let destination = CLLocationCoordinate2D(latitude: 37.004, longitude: -122.0)
+            coordinator.planNavigation(
+                from: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: source))),
+                to: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: destination))),
+                transportType: RouteTransportTypes.cycling,
+                isTestMode: true
+            )
+            factory.tasks[0].succeed(with: [TestRoute(instructions: "Continue", coordinates: [source, destination])])
+            coordinator.selectRouteAlternative(coordinator.routeAlternatives[0].id)
+            coordinator.startSelectedRoute()
+            assert(coordinator.isNavigating, "the ride runs on the phone")
+            _ = waitForMainLoop(timeout: 0.2) { false }
+            assert(!coordinator.alert.isShowing, "no Bicino yet, so no update is asked for")
+
+            let manager = coordinator.bleManager
+            manager.isConnected = true
+            manager.isNavigationReady = true
+            assert(manager.handleDeviceCapabilitiesNotification(
+                current ? header + extendedWord + languageRecord : header
+            ), "the Bicino's capabilities arrive mid-ride")
+            if current {
+                _ = waitForMainLoop(timeout: 0.3) { false }
+                assert(!coordinator.alert.isShowing, "current firmware is not asked to update")
+            } else {
+                assert(waitForMainLoop(timeout: 1) { coordinator.alert.isShowing },
+                       "a Bicino without the device language is asked to update when it connects mid-ride")
+                assertEqual(coordinator.alert.message,
+                            String(localized: "Update your Bicino's firmware to see turn directions on it."),
+                            "the alert names the firmware update")
+            }
+            coordinator.stopNavigation()
+        }
     }
 
     @MainActor

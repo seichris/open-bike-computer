@@ -8330,7 +8330,16 @@ extension NavigationProtocolTests {
 
         assert(!DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: false,
                                                                      supportsDeviceLanguage: false),
-               "nothing is decided before the capabilities arrive")
+               "no update is asked for before the capabilities arrive")
+        assert(!DeviceLanguageNavigationGateV1.allowsTurns(hasReceivedCapabilities: false,
+                                                          supportsDeviceLanguage: false),
+               "no turn goes out before the capabilities arrive")
+        assert(!DeviceLanguageNavigationGateV1.allowsTurns(hasReceivedCapabilities: true,
+                                                          supportsDeviceLanguage: false),
+               "no turn goes out to firmware without the device language")
+        assert(DeviceLanguageNavigationGateV1.allowsTurns(hasReceivedCapabilities: true,
+                                                         supportsDeviceLanguage: true),
+               "turns go out to firmware with the device language")
         assert(DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: true,
                                                                     supportsDeviceLanguage: false),
                "firmware without the device language needs an update before it navigates")
@@ -8364,6 +8373,16 @@ extension NavigationProtocolTests {
         let extendedWord = Data([RideBLEGeneratedProtocolV1.extendedFeatureTLVType, 4, 0x00, 0x10, 0x00, 0x00])
         // English, German and Italian in the image, English active, Western European letters.
         let languageRecord = Data([RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 5, 1, 0x13, 0x00, 0, 1])
+
+        // Authentication makes the link ready before CAP2 arrives. Released
+        // firmware would draw a two-part turn as one string and keep it.
+        assert(!manager.navigationTurnsAllowed, "turns wait for the capabilities")
+        assert(!manager.navigationRequiresFirmwareUpdate, "no update is asked for before the capabilities")
+        assert(!manager.sendNavigationData("2|120|Turn left onto Main Street"),
+               "no turn goes out before the capabilities arrive")
+        assert(manager.sendNavigationData(WatchRidePacketEncoderV1.navigationIdlePacket),
+               "the navigation clear goes out before the capabilities")
+        assert(navigationPackets().isEmpty, "nothing but the clear was written before CAP2")
 
         assert(manager.handleDeviceCapabilitiesNotification(header), "capabilities without the language are accepted")
         assert(!manager.supportsDeviceLanguage, "the language needs extended bit 12")
@@ -9486,6 +9505,58 @@ extension NavigationProtocolTests {
         assertEqual(fields.count, 3, "resent packet uses firmware fields")
         assertEqual(String(fields[0]), "\(NavigationIconID.left)", "resent packet keeps current icon")
         assertEqual(String(fields[2]), "Turn left onto Test Road", "resent packet keeps current instruction")
+    }
+
+    /// Authentication makes the link ready before CAP2 arrives. The engine
+    /// holds the current turn until the device language commits, then sends
+    /// it; firmware without it never gets one.
+    static func testNavigationEngineSendsTurnsOnlyAfterDeviceLanguage() {
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([RideBLEGeneratedProtocolV1.extendedFeatureTLVType, 4, 0x00, 0x10, 0x00, 0x00])
+        let languageRecord = Data([RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 5, 1, 0x01, 0x00, 0, 0])
+        let coordinates = [
+            CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737),
+            CLLocationCoordinate2D(latitude: 31.2314, longitude: 121.4737)
+        ]
+        for current in [true, false] {
+            let manager = BLEManager()
+            manager.isConnected = true
+            manager.isNavigationReady = true
+            var writes: [Data] = []
+            manager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { writes.append($0) }
+            ))
+            func turns() -> [String] {
+                writes.compactMap { String(data: $0, encoding: .utf8) }
+                    .filter { $0.hasPrefix("\(NavigationIconID.left)|") }
+            }
+            let engine = NavigationEngine()
+            engine.setBLEManager(manager)
+            engine.startNavigation(
+                with: TestRoute(instructions: "Turn left onto Test Road", coordinates: coordinates),
+                initialLocation: CLLocation(latitude: coordinates[0].latitude, longitude: coordinates[0].longitude)
+            )
+            _ = waitForMainLoop(timeout: 0.3) { false }
+            assert(engine.isNavigating, "navigation runs on the phone")
+            assert(turns().isEmpty, "no turn reaches the Bicino before its capabilities")
+
+            assert(manager.handleDeviceCapabilitiesNotification(
+                current ? header + extendedWord + languageRecord : header
+            ), "the capabilities are accepted")
+            if current {
+                assert(waitForMainLoop(timeout: 1) { !turns().isEmpty },
+                       "the device language sends the held turn")
+                assert(turns().last?.hasSuffix("|Turn left\u{1F}Test Road") == true,
+                       "the held turn goes out in two parts")
+            } else {
+                _ = waitForMainLoop(timeout: 0.3) { false }
+                assert(turns().isEmpty, "firmware without the device language never gets a turn")
+                assert(manager.navigationRequiresFirmwareUpdate, "and is asked to update")
+            }
+            engine.stopNavigation()
+        }
     }
 
     static func testNavigationEngineDefersReconnectGPSUntilReadinessCommits() {

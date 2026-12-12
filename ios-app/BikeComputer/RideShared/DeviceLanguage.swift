@@ -80,6 +80,12 @@ nonisolated enum DeviceLanguageNavigationGateV1 {
     static func requiresFirmwareUpdate(hasReceivedCapabilities: Bool, supportsDeviceLanguage: Bool) -> Bool {
         hasReceivedCapabilities && !supportsDeviceLanguage
     }
+
+    /// Authentication can complete before CAP2. Hold the first turn until
+    /// this connection positively confirms the two-field format.
+    static func allowsTurns(hasReceivedCapabilities: Bool, supportsDeviceLanguage: Bool) -> Bool {
+        hasReceivedCapabilities && supportsDeviceLanguage
+    }
 }
 
 /// Each paired device has its own choice. Do not migrate one rider's

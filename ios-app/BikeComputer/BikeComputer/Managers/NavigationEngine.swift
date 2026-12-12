@@ -151,7 +151,7 @@ class NavigationEngine: NSObject, ObservableObject {
         manager.$isNavigationReady
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] isReady in
+            .sink { [weak self, weak manager] isReady in
                 guard isReady, let self else { return }
                 // @Published emits from willSet. Defer until the manager's
                 // readiness property has committed so guarded GPS/route sends
@@ -178,9 +178,13 @@ class NavigationEngine: NSObject, ObservableObject {
             .dropFirst()
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak manager] record in
-                guard let record, let manager, manager.isNavigationReady,
-                      manager.deviceLanguageRecord == record else { return }
-                self?.resendCurrentNavigationState()
+                // On the main actor the published record can still be in
+                // willSet. Wait for this notification's entire CAP2 to commit.
+                DispatchQueue.main.async { [weak self, weak manager] in
+                    guard let record, let manager, manager.isNavigationReady,
+                          manager.navigationTurnsAllowed, manager.deviceLanguageRecord == record else { return }
+                    self?.resendCurrentNavigationState()
+                }
             }
             .store(in: &cancellables)
 
