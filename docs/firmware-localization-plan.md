@@ -16,14 +16,17 @@ firmware release. The behavior after both changes is described below.
   street. Route V1 archives retain the English sentence and original schema.
   See [device strings](device-strings.md) and the
   [BLE contract](ble-protocol.md#device-language).
-- The active host baseline covers 2,208 frames. The original 348 English
+- The active host baseline covers 2,227 frames. The original 348 English
   frames remain available for comparison.
 
-**Open before release** — build each target and record slot headroom,
-run seven fresh pairing and ride scenarios in the esp32sim fork, and
-complete the physical display, frame-time and speech checks in section 8.
-The simulator's `tools/bicino_scenario.py --language CODE` sends setting 42
-and a two-part turn after pairing.
+**Release evidence** — for each candidate, record each target’s binary size
+and slot headroom, seven fresh pairing and ride scenarios in the esp32sim
+fork, and the physical display, frame-time and speech checks in section 8.
+The simulator’s `tools/bicino_scenario.py --language CODE` sends setting 42,
+checks CAP2 again after reconnect and exercises short, legacy and long
+turns at MTU 185. The long turn uses both 120-byte fields and a protected
+269-byte write with response. The simulator checks both decoded fields
+against the original input. Its results cover the simulated link only.
 
 ## Original estimates and decisions
 
@@ -551,14 +554,12 @@ exist and a third is the simulator.
    circle, no label whose content is larger than its object, no two labels
    whose lit areas overlap. The frames are also laid out as one contact
    sheet per language and board, attached to the pull request, for a reader
-   of that language to look through. About 40 states x 7 languages x 3
-   panels is roughly 840 frames.
-   Built for English (step 1): `esp32/tools/render_device_screens.py`, the
-   full-level `device-screens-render` check, renders 348 frames (12 screens
-   and their states on the three panels) and compares each frame's pixel hash
-   with `esp32/i18n/renders/baseline-en.json`. The baseline was captured from
-   today's English and today's fonts, before any step-2 font or layout
-   change, so step 2 onwards can be compared with it pixel for pixel. The
+   of that language to look through.
+   Step 1 captured 348 English frames in
+   `esp32/i18n/renders/baseline-en.json`. The full-level
+   `device-screens-render` check now compares each supported combination
+   with `esp32/i18n/renders/baseline.json`. There are 826 frames for each
+   AMOLED and 575 for e-paper, including the long navigation case. The
    screens covered, the ones the host cannot draw yet (the map itself, the
    main screen's composition and notification bar, Nearby, World Radio, the
    boot and update panels) with how each is covered instead, and the English
@@ -652,7 +653,7 @@ a visible gate per board in its pull request, the 1.75 and the 2.06 are
 checked separately, and a developer-image look does not close a production
 gate.
 
-## 9. Risks and what I could not verify
+## 9. Risks and unknowns recorded during planning
 
 **Risks**
 
@@ -690,7 +691,7 @@ gate.
 - **Pinned text.** Tests pin exact UI copy and preview hashes; moving 204
   strings will trip several. That is expected work in step 1, not a defect.
 
-**Not verified**
+**At the time of the original survey**
 
 - Nothing was flashed for this plan. The layout table comes from string
   lengths and from reading the layout code, not from frames; the English

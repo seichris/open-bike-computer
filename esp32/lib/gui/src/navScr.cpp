@@ -41,6 +41,10 @@ static const std::array<const lv_font_t *, 4> kInstructionFonts = {
     &lv_font_montserrat_48, &lv_font_montserrat_38, &lv_font_montserrat_32,
     &lv_font_montserrat_24};
 
+// Cache the source, since a clipped label holds only its visible prefix.
+// A new maneuver can be identical to that prefix and need a larger font.
+static char lastInstruction[2 * navigation_instruction_packet::kPartBytes + 2]{};
+
 static int32_t instructionWidth() { return TFT_WIDTH - 24; }
 // 0 on a rectangular panel.
 static int32_t roundDiameter() {
@@ -60,6 +64,8 @@ measureInstruction(const char *text, const lv_font_t *font, int32_t width,
   navigation_instruction_layout::Candidate measured{size.y, true, true};
   const int32_t diameter = roundDiameter();
   const int32_t lineHeight = lv_font_get_line_height(font);
+  const int32_t bottom = navigation_instruction_layout::kInstructionTop +
+      navigation_instruction_layout::clippedHeight(available, lineHeight + lineSpace);
   int32_t lineTop = navigation_instruction_layout::centredTop(available, size.y);
   for (const char *cursor = text; *cursor != '\0';) {
     int32_t lineWidth = 0;
@@ -77,15 +83,17 @@ measureInstruction(const char *text, const lv_font_t *font, int32_t width,
             cursor[length - 1], cursor[length], LV_TXT_BREAK_CHARS)) {
       measured.wholeWords = false;
     }
-    lineTop += lineHeight + lineSpace;
     cursor += length;
+    if (lineTop + lineHeight <= bottom) {
+      measured.visibleBytes = static_cast<std::size_t>(cursor - text);
+    }
+    lineTop += lineHeight + lineSpace;
   }
   return measured;
 }
 
 void setNavigationInstruction(const char *formatted) {
-  if (!nameNav || !formatted ||
-      strcmp(lv_label_get_text(nameNav), formatted) == 0) {
+  if (!nameNav || !formatted || strcmp(lastInstruction, formatted) == 0) {
     return;
   }
 
@@ -160,7 +168,20 @@ void setNavigationInstruction(const char *formatted) {
   lv_obj_align(nameNav, LV_ALIGN_TOP_MID, 0,
                navigation_instruction_layout::centredTop(
                    available, candidates[chosen].height));
-  lv_label_set_text(nameNav, formatted);
+  // LVGL gives wrapped text an extra draw margin for accents. A height
+  // limit alone leaves the tops of the next row of letters on screen.
+  // Use LVGL's own line ends so we never split a UTF-8 character.
+  if (candidates[chosen].height > available) {
+    auto end = candidates[chosen].visibleBytes;
+    while (end && (formatted[end - 1] == '\n' || formatted[end - 1] == '\r' ||
+                   formatted[end - 1] == ' ')) {
+      --end;
+    }
+    lv_label_set_text_fmt(nameNav, "%.*s", static_cast<int>(end), formatted);
+  } else {
+    lv_label_set_text(nameNav, formatted);
+  }
+  std::snprintf(lastInstruction, sizeof(lastInstruction), "%s", formatted);
 }
 
 /**
@@ -172,6 +193,7 @@ void navigationScr(_lv_obj_t *screen) {
   lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
   lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
+  lastInstruction[0] = '\0';
   nameNav = lv_label_create(screen);
   lv_obj_set_style_text_font(nameNav, kInstructionFonts[0], 0);
   lv_obj_set_style_text_color(nameNav, lv_color_white(), 0);

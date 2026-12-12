@@ -138,6 +138,24 @@ RENDER_SCENE("navigation") {
     render::capture("navigation", instruction.state);
   }
 
+  // A sign plus a full 120-byte street exceeds the smallest font's
+  // available height. A fixed-height WRAP label can still draw the top
+  // of its next line in LVGL's extended draw area.
+  constexpr char longStreet[] =
+      "Avenida de la Constitución / Paseo de la Castellana / Calle de Alcalá / "
+      "Avenida de América / Camino Real de San José";
+  static_assert(sizeof(longStreet) == 121);
+  char action[121];
+  std::snprintf(action, sizeof(action), "%s - %s",
+                actions[static_cast<unsigned>(i18n::activeLanguage())][3],
+                "Łódź / Łęczyca / Frankfurt am Main / Straße des 17. Juni / Dresden");
+  char text[242];
+  formatNavigationInstruction(action, longStreet, text, sizeof(text));
+  setNavigationInstruction(text);
+  setDistance(distNav, 120);
+  lv_image_set_rotation(arrowNav, 0);
+  render::capture("navigation", "long-instruction");
+
   // The destination list (no route): empty, saved places, and the statuses
   // ble_navigation.cpp stores for a tapped place.
   render_state::destinationStatus.revision = 1;
