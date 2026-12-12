@@ -132,6 +132,13 @@ struct FriendLiveServiceTests {
             "latitude": 1.0, "longitude": 2.0, "capturedAt": 1000.0, "receivedAt": 1000.0,
             "horizontalAccuracy": 5.0, "sequence": 1, "age": 0.0]]
         await service.tick()
+        let sample = service.riders
+        check(sample.count == 1, "fresh friend position accepted")
+        let start = ContinuousClock.now
+        let clock = SocialSnapshotClock(requestedAt: start, serverTime: 1059)
+        check(clock.fresh(sample, at: start).count == 1, "59 second fix initially visible")
+        check(clock.fresh(sample, at: start + .seconds(1)).isEmpty, "exact 60 second cutoff")
+        check(clock.fresh(sample, at: start + .seconds(5)).isEmpty, "queued socket or delayed HTTP cannot renew a fix")
         network.holdSnapshot = true
         let oldPoll = Task { await service.tick() }
         try await wait { network.held != nil }

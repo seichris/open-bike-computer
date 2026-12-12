@@ -12,6 +12,7 @@ nonisolated struct SocialRelayRider: Equatable, Sendable {
     let course: Double?
     let initials: String
     let pixels: Data?
+    var sampledAt = ContinuousClock.now
 }
 
 @MainActor
@@ -127,20 +128,19 @@ final class SocialRiderRelayEngine {
     private func publish(_ rider: SocialRelayRider, slot: Int, now: TimeInterval) async {
         let pixels = rider.pixels.flatMap { $0.count == Self.portraitBytes ? $0 : nil }
         let hash = pixels.map { Data(SHA256.hash(data: $0)) } ?? Data(repeating: 0, count: 32)
-        sequence &+= 1
         var state = packet(1, slot: slot)
-        state.le(sequence)
+        state.le(UInt32(0))
         // Firmware maps and GPS use canonical WGS-84. Only phone MapKit uses GCJ-02.
         state.le(UInt32(bitPattern: Int32((rider.latitude*1e6).rounded())))
         state.le(UInt32(bitPattern: Int32((rider.longitude*1e6).rounded())))
-        state.le(UInt16(min(59, max(0, rider.ageSeconds.rounded(.up)))))
+        state.le(UInt16(0)) // stamp age and sequence at each actual send
         state.le(UInt16(min(100, max(0, rider.accuracy.rounded(.up)))))
         state.le(UInt16(rider.course.map { Int($0.rounded()) % 360 } ?? 65535))
         let initials = Array(rider.initials.utf8.filter { $0 >= 32 && $0 <= 126 }.prefix(4))
         state.append(contentsOf: initials)
         state.append(contentsOf: repeatElement(UInt8(0), count: 4-initials.count))
         state.append(hash)
-        switch await send(state, slot: slot, opcode: 1) {
+        switch await send(state, slot: slot, opcode: 1, rider: rider, queuedAt: now) {
         case 0: break
         case 1:
             // Sequences only grow within a session, so a stale result means the
@@ -176,12 +176,24 @@ final class SocialRiderRelayEngine {
 
     /// One outstanding operation with up to three attempts and a two-second ACK
     /// window each. Returns the device result code, or nil without an answer.
-    private func send(_ data: Data, slot: Int, opcode: UInt8, offset: Int? = nil) async -> UInt8? {
+    private func send(_ data: Data, slot: Int, opcode: UInt8, offset: Int? = nil,
+                      rider: SocialRelayRider? = nil, queuedAt: TimeInterval = 0) async -> UInt8? {
         let session = epoch
         for _ in 0..<3 {
             guard !Task.isCancelled, epoch == session, let link, link.isReady else { return nil }
+            var packet = data
+            if let rider {
+                let elapsed = rider.sampledAt.duration(to: .now).components
+                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                let age = (rider.ageSeconds + max(seconds, uptime() - queuedAt)).rounded(.up)
+                guard age >= 0, age < Self.expirySeconds else { return nil }
+                // A retry with a changed age must have a fresh GRUP sequence.
+                sequence &+= 1
+                for byte in 0..<4 { packet[11 + byte] = UInt8(truncatingIfNeeded: sequence >> (8 * byte)) }
+                packet[23] = UInt8(age)
+            }
             acknowledgement = nil
-            guard link.write(data) else { return nil }
+            guard link.write(packet) else { return nil }
             for _ in 0..<40 {
                 if acknowledgement == nil { await pause(50_000_000) }
                 guard !Task.isCancelled, epoch == session else { return nil }

@@ -104,6 +104,7 @@ private final class FirmwareLink: SocialRelayLink {
     var slots = Array(repeating: Slot(), count: 8)
     var staging: (slot: Int, hash: Data, bytes: Data)?
     var log: [(op: UInt8, slot: Int)] = []
+    var onState: (() -> Void)?
 
     func write(_ packet: Data) -> Bool {
         let op = packet[5], incoming = packet.uint32(6), slot = packet.count > 10 ? Int(packet[10]) : 255
@@ -116,6 +117,7 @@ private final class FirmwareLink: SocialRelayLink {
         } else {
             switch op {
             case 1:
+                onState?()
                 let sequence = packet.uint32(11), hash = packet.subdata(in: 33..<65)
                 if slots[slot].present && sequence < slots[slot].sequence { result = 1; break }
                 slots[slot].present = true; slots[slot].sequence = sequence; slots[slot].hash = hash
@@ -302,7 +304,13 @@ enum SocialMaintenanceTests {
                              pixels: Data(repeating: UInt8(index), count: SocialRiderRelayEngine.portraitBytes))
         }
         let own = (latitude: 0.0, longitude: 0.0)
-        var started = await engine.begin(epoch: 7)
+        var started = await engine.begin(epoch: 6)
+        link.onState = { clock += 5 }
+        await engine.update(riders: [rider(1), rider(2, age: 58)], own: own)
+        check(link.operations(since: 0, 1).count == 1, "a queued fix expires while another rider is delivered")
+        link.onState = nil
+        link.log.removeAll()
+        started = await engine.begin(epoch: 7)
         check(started, "A device session starts")
         await engine.update(riders: (1...8).map { rider($0) }, own: own)
         check(link.operations(since: 0, 5).count == 8 && link.slots.allSatisfy(\.imageReady), "Eight portraits are committed once")

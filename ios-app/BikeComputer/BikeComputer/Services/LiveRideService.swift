@@ -127,12 +127,15 @@ final class LiveRideService: ObservableObject {
 
     func select(_ selected: SocialGroupRide, shareOnJoin: Bool = false) async throws {
         let previousEpoch = localEpoch
-        let ride = try JSONDecoder().decode(SocialGroupRide.self,
+        let snapshotStart = ContinuousClock.now
+        var ride = try JSONDecoder().decode(SocialGroupRide.self,
             from: await client.request("group-rides/\(selected.id)", method: "GET", body: nil, contentType: "application/json", query: []))
         guard previousEpoch == localEpoch else { return }
         await stopSharing()
         guard previousEpoch == localEpoch else { return }
         reset()
+        let snapshotClock = SocialSnapshotClock(requestedAt: snapshotStart, serverTime: ride.serverTime)
+        ride.riders = snapshotClock.fresh(ride.riders)
         self.ride = ride
         let stored = loadInvitation?(ride.id)
         invitationCode = selected.joinCode ?? stored?.code
@@ -164,7 +167,7 @@ final class LiveRideService: ObservableObject {
                         if document["route"] == nil, let route = self.ride?.route {
                             document["route"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(route))
                         }
-                        let next = try JSONDecoder().decode(SocialGroupRide.self, from: JSONSerialization.data(withJSONObject: document))
+                        var next = try JSONDecoder().decode(SocialGroupRide.self, from: JSONSerialization.data(withJSONObject: document))
                         guard epoch == self.localEpoch, next.id == ride.id else { break }
                         // Ordered by consent generation, not by server clocks: a snapshot
                         // from before an accepted change of ours is skipped; the next one
@@ -175,8 +178,9 @@ final class LiveRideService: ObservableObject {
                             self.onCapabilitiesChanged?(try JSONDecoder().decode(SocialCapabilities.self,
                                 from: JSONSerialization.data(withJSONObject: capabilities)))
                         }
+                        next.riders = snapshotClock.fresh(next.riders)
                         self.ride = next
-                        self.riders = next.riders.filter { $0.age(at: Date()) < 60 }
+                        self.riders = next.riders
                         if !next.sharing { self.isSharing = false }
                         // A healthy snapshot ends a reconnect, sharing or not.
                         self.resolve(.reconnecting)
@@ -258,13 +262,17 @@ final class LiveRideService: ObservableObject {
         for attempt in 0...1 {
             guard revision == sharingRevision else { throw SocialFailure.cancelled }
             do {
+                let requestedAt = ContinuousClock.now
                 let value = try await client.json("group-rides/\(ride.id)/consent", method: "POST",
                     body: ["epoch": expected, "location": location, "stats": stats])
                 // Accepted: the server replaced `expected` with a new epoch, even if a
                 // newer local choice now discards this response.
                 if selection == localEpoch { retiredEpochs.formUnion([ride.epoch, expected]) }
                 guard revision == sharingRevision else { throw SocialFailure.cancelled }
-                return try JSONDecoder().decode(SocialGroupRide.self, from: JSONSerialization.data(withJSONObject: value))
+                var updated = try JSONDecoder().decode(SocialGroupRide.self, from: JSONSerialization.data(withJSONObject: value))
+                updated.riders = SocialSnapshotClock(requestedAt: requestedAt, serverTime: updated.serverTime)
+                    .fresh(updated.riders)
+                return updated
             } catch SocialFailure.server("consent_changed") {
                 guard revision == sharingRevision else { throw SocialFailure.cancelled }
                 guard attempt == 0 else { throw SocialFailure.server("consent_changed") }

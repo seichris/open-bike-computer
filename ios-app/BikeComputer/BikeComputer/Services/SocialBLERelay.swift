@@ -67,10 +67,11 @@ final class SocialBLERelay: SocialRelayLink {
         }
         let me = social.profile?.id
         let riders = social.visibleRiders.filter { $0.id != me }.map { rider in
-            SocialRelayRider(id: rider.id, latitude: rider.latitude, longitude: rider.longitude,
+            let sampledAt = ContinuousClock.now
+            return SocialRelayRider(id: rider.id, latitude: rider.latitude, longitude: rider.longitude,
                              ageSeconds: rider.age(at: Date()), accuracy: rider.horizontalAccuracy,
                              course: rider.course, initials: rider.profile.initials,
-                             pixels: portrait(for: rider.profile))
+                             pixels: portrait(for: rider.profile), sampledAt: sampledAt)
         }
         let own = social.live.latestLocation.map { (latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude) }
         await engine.update(riders: riders, own: own)

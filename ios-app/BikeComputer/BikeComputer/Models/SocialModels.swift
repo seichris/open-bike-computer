@@ -106,6 +106,21 @@ struct SocialInvite: Decodable, Identifiable {
     let startsAt: Double?
 }
 
+/// The HTTP request began before the server sampled its clock. Use that
+/// instant as the earliest possible time of the sample. Later socket frames
+/// use the same anchor, so waiting in the socket queue cannot renew a fix.
+/// Neither phone wall time nor a per-message receive timestamp is trusted.
+struct SocialSnapshotClock {
+    let requestedAt: ContinuousClock.Instant
+    let serverTime: TimeInterval
+
+    func fresh(_ riders: [SocialRider], at now: ContinuousClock.Instant = .now) -> [SocialRider] {
+        let elapsed = requestedAt.duration(to: now).components
+        let upperBound = serverTime + Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        return riders.compactMap { $0.fresh(serverNow: upperBound) }
+    }
+}
+
 struct SocialRider: Decodable, Identifiable {
     var id: String { profile.id }
     let profile: SocialProfile
@@ -122,14 +137,23 @@ struct SocialRider: Decodable, Identifiable {
     let sequence: Int
     let routeProgressMeters: Double?
     let routeHash: String?
-    let ageSeconds: Double
-    private let observedAt = ProcessInfo.processInfo.systemUptime
+    private(set) var ageSeconds: Double
+    private let observedAt = ContinuousClock.now
     enum CodingKeys: String, CodingKey {
         case profile, latitude, longitude, capturedAt, receivedAt, horizontalAccuracy, course, speed, distanceMeters, movingSeconds, elapsedSeconds, sequence, routeProgressMeters, routeHash
         case ageSeconds = "age"
     }
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
-    func age(at now: Date) -> TimeInterval { max(0, ageSeconds + ProcessInfo.processInfo.systemUptime-observedAt) }
+    func age(at _: Date) -> TimeInterval {
+        let elapsed = observedAt.duration(to: .now).components
+        return max(0, ageSeconds + Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+    }
+
+    fileprivate func fresh(serverNow: Double) -> Self? {
+        var value = self
+        value.ageSeconds = max(ageSeconds, serverNow - capturedAt, serverNow - receivedAt)
+        return value.age(at: Date()) < 60 ? value : nil
+    }
 
     /// Age advances locally; an unchanged publication needs no new map render.
     func displaysSameState(as other: SocialRider) -> Bool {
@@ -150,7 +174,7 @@ struct SocialGroupRide: Decodable, Identifiable {
     let expiresAt: Double
     let route: SocialContentBody
     let members: [SocialProfile]
-    let riders: [SocialRider]
+    var riders: [SocialRider]
     let sharing: Bool
     let stats: Bool
     let epoch: String
