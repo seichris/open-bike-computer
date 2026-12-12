@@ -248,8 +248,10 @@ the authorization for the same athlete and is new after it ended.
   `authorizationId=<the ID the phone last knew>` it also answers `ended` once
   that authorization is no longer the phone's: `reason` (`disconnected`,
   `disconnectedEverywhere`, `idle` or `revoked`), `endedAt` and `deletedAt`,
-  which is set once the server has deleted what it held. A phone dropped from an
-  authorization that lives on for other phones is told `idle`.
+  which is set once the server has deleted what it held. A phone that left an
+  authorization that lives on for other phones is told why it left
+  (`disconnected` or `idle`) and when; any other phone is told nothing. Why
+  a phone left is kept until the authorization ends, at most 90 days.
 - `DELETE /v1/integrations/strava/connection` adds `authorizationId`,
   `otherPhones` and `serverDeleted`. The last phone's disconnect asks Strava
   to revoke the authorization and deletes it at once; only while Strava is

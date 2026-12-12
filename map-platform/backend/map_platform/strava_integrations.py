@@ -890,6 +890,10 @@ class StravaIntegrationStore:
             """,
             (str(authorization_id), reason, now, now if deleted else None),
         )
+        # The ending answers every phone now; why each phone left is not needed.
+        connection.execute(
+            "DELETE FROM strava_link_departures WHERE authorization_id = ?", (str(authorization_id),),
+        )
 
     def _migrate_production_links(
         self, connection: sqlite3.Connection, grant_id: str, athlete_id: str,
@@ -993,14 +997,30 @@ class StravaIntegrationStore:
         return False
 
     def expire_connection_links(self, *, cutoff: float) -> None:
+        now = self._clock()
         with self._transaction() as connection:
             for table in _LINK_TABLES:
+                connection.execute(
+                    f"""
+                    INSERT OR REPLACE INTO strava_link_departures(
+                        deployment_channel, installation_id, authorization_id, reason, departed_at
+                    )
+                    SELECT links.deployment_channel, links.installation_id,
+                           connections.authorization_id, 'idle', ?
+                    FROM {table} AS links
+                    JOIN connections ON connections.installation_id = links.grant_id
+                    WHERE links.last_used_at <= ? AND connections.authorization_id IS NOT NULL
+                    """,
+                    (now, cutoff),
+                )
                 connection.execute(f"DELETE FROM {table} WHERE last_used_at <= ?", (cutoff,))
 
     def unlink_connection(self, channel: str, installation_id: str) -> bool:
         """Remove one link and queue provider revocation only after the last link."""
         with self._transaction() as connection:
-            return self._remove_link(connection, channel, installation_id, now=self._clock())
+            return self._remove_link(
+                connection, channel, installation_id, now=self._clock(), departure="disconnected",
+            )
 
     def remove_all_links(self, grant_id: str, *, reason: str) -> str | None:
         """End an authorization for every phone. Returns its ID if it was active.
@@ -1074,6 +1094,20 @@ class StravaIntegrationStore:
             deleted_at=None if row[2] is None else float(row[2]),
         )
 
+    def departure(
+        self, channel: str, installation_id: str, authorization_id: str,
+    ) -> tuple[str, float] | None:
+        """Why and when this phone left an authorization that lives on."""
+        with self._transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT reason, departed_at FROM strava_link_departures
+                WHERE deployment_channel = ? AND installation_id = ? AND authorization_id = ?
+                """,
+                (channel, installation_id, authorization_id),
+            ).fetchone()
+        return None if row is None else (str(row[0]), float(row[1]))
+
     def prune_endings(self, *, cutoff: float) -> int:
         """Forget endings whose deletion is older than the retention period."""
         with self._transaction() as connection:
@@ -1092,12 +1126,15 @@ class StravaIntegrationStore:
                 """,
                 (cutoff,),
             )
+            connection.execute(
+                "DELETE FROM strava_link_departures WHERE departed_at <= ?", (cutoff,),
+            )
             return max(cursor.rowcount, 0)
 
     @staticmethod
     def _remove_link(
         connection: sqlite3.Connection, channel: str, installation_id: str, *, now: float,
-        keep_grant: str | None = None,
+        keep_grant: str | None = None, departure: str | None = None,
     ) -> bool:
         detached = []
         for table in _LINK_TABLES:
@@ -1112,6 +1149,19 @@ class StravaIntegrationStore:
             ).fetchone()
             if removed is not None:
                 detached.append(removed[0])
+        if departure is not None:
+            for grant_id in detached:
+                connection.execute(
+                    """
+                    INSERT OR REPLACE INTO strava_link_departures(
+                        deployment_channel, installation_id, authorization_id, reason, departed_at
+                    )
+                    SELECT ?, ?, authorization_id, ?, ?
+                    FROM connections
+                    WHERE installation_id = ? AND authorization_id IS NOT NULL
+                    """,
+                    (channel, installation_id, departure, now, grant_id),
+                )
         pending = False
         for grant_id in detached:
             ended = connection.execute(
@@ -1594,6 +1644,20 @@ class StravaIntegrationStore:
                     )
                     """
                 )
+                # A phone that left an authorization other phones still use:
+                # why it left (it disconnected, or was away too long) and when.
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS strava_link_departures(
+                        deployment_channel TEXT NOT NULL,
+                        installation_id TEXT NOT NULL,
+                        authorization_id TEXT NOT NULL,
+                        reason TEXT NOT NULL CHECK(reason IN ('disconnected', 'idle')),
+                        departed_at REAL NOT NULL,
+                        PRIMARY KEY (deployment_channel, installation_id, authorization_id)
+                    )
+                    """
+                )
                 connection.execute(
                     """
                     CREATE VIEW IF NOT EXISTS strava_installation_links AS
@@ -1862,8 +1926,18 @@ class StravaIntegrationService:
             confirmation_required=must_confirm or activity_upload or full_access,
             full_access=full_access,
         )
+        # Likewise the activity reads a "connect" sign-in granted: a route or
+        # upload sign-in on a phone already under that grant asks for the full
+        # scope list again, so it cannot narrow it for the other phones.
+        # (Consents and confirmation still follow this sign-in's own purpose.)
+        # An app released before ride upload sends no purpose and accepts only
+        # the route scopes; it can still narrow the grant until the one sign-in
+        # is the only one offered (plan, decision 14).
+        request_full_scope = full_access or (
+            purpose is not None and self._grant_reads_activities(installation_id, development)
+        )
         urls = client.authorization_urls(
-            state, activity_upload=request_upload_scope, full_access=full_access,
+            state, activity_upload=request_upload_scope, full_access=request_full_scope,
         )
         return StravaOAuthStart(
             session_id=session_id,
@@ -2084,6 +2158,20 @@ class StravaIntegrationService:
             and ("read_all" not in scopes or access.allows_private)
         )
 
+    def _grant_reads_activities(self, installation_id: str, development: bool) -> bool:
+        """Whether the grant this installation stands under can read activities."""
+        try:
+            access = self._installation_access(installation_id, development)
+            connection_id = access.connection_id
+            if connection_id is None and development and not self._development_open:
+                connection_id = _SHARED_OWNER_GRANT
+            record = self.store.connection(connection_id) if connection_id is not None else None
+        except StravaIntegrationError:
+            return False
+        return record is not None and bool(
+            set(record.bundle.granted_scopes) & {"activity:read", "activity:read_all"}
+        )
+
     def _current_activity_upload(
         self, installation_id: str, development: bool,
     ) -> tuple[bool, bool]:
@@ -2140,7 +2228,10 @@ class StravaIntegrationService:
                 "activityUploadAvailable": upload_available,
                 "canUploadActivities": False,
             }
-            ended = self._ending_for(authorization_id, current=None)
+            ended = self._ending_for(
+                authorization_id, current=None,
+                caller=(self._caller_channel(installation_id, development), installation_id),
+            )
             if ended is not None:
                 status["ended"] = ended
             return status
@@ -2178,13 +2269,17 @@ class StravaIntegrationService:
                     )
                 ),
             }
-        ended = self._ending_for(authorization_id, current=record.authorization_id)
+        ended = self._ending_for(
+            authorization_id, current=record.authorization_id,
+            caller=(self._caller_channel(installation_id, development), installation_id),
+        )
         if ended is not None:
             status["ended"] = ended
         return status
 
     def _ending_for(
         self, authorization_id: str | None, *, current: str | None,
+        caller: tuple[str, str],
     ) -> dict[str, object] | None:
         """What the server knows of an authorization the phone no longer has."""
         if authorization_id is None or authorization_id == current:
@@ -2201,12 +2296,17 @@ class StravaIntegrationService:
             }
         if current is None and self.store.active_grant_for_authorization(authorization_id) is not None:
             # The authorization lives on for the rider's other phones, and this
-            # phone, connected to nothing, is no longer among them: it was away
-            # too long. (A phone that signed in as someone else knows why.)
+            # phone, connected to nothing, is no longer among them: it
+            # disconnected, or was away too long. (A phone that signed in as
+            # someone else knows why.)
+            departure = self.store.departure(caller[0], caller[1], authorization_id)
+            if departure is None:
+                return None
+            reason, departed_at = departure
             return {
                 "authorizationId": authorization_id,
-                "reason": "idle",
-                "endedAt": None,
+                "reason": reason,
+                "endedAt": _iso_timestamp(departed_at),
                 "deletedAt": None,
             }
         return None

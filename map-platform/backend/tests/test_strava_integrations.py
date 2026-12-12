@@ -605,6 +605,17 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         self.assertEqual(self.client.full_access_requests[-1], False)
         self.assertEqual(self.client.upload_scope_requests[-1], False)
 
+    def test_a_later_route_sign_in_keeps_the_activity_reads_of_the_grant(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        self.assertIn("activity:read_all", service.connection_status(first)["authorization"]["grantedScopes"])
+        service.start_oauth(second, purpose="routeImport")
+        self.assertEqual(self.client.full_access_requests[-1], True)
+        service.start_oauth(second, purpose="rideUpload")
+        self.assertEqual(self.client.full_access_requests[-1], True)
+
     def test_phones_of_one_rider_share_the_authorization_until_the_last_leaves(self):
         service = self.own_connections()
         first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
@@ -650,6 +661,29 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         self.assertEqual(status["ended"]["reason"], "idle")
         self.assertIsNone(status["ended"]["deletedAt"])
         self.assertTrue(service.connection_status(second)["connected"])
+
+    def test_a_phone_that_left_a_live_authorization_learns_it_disconnected(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        known = service.connection_status(first)["authorization"]["id"]
+        answer = service.disconnect(first)
+        self.assertFalse(answer["serverDeleted"])
+        self.clock.value += 60
+        status = service.connection_status(first, authorization_id=known)
+        self.assertFalse(status["connected"])
+        self.assertEqual(status["ended"]["reason"], "disconnected")
+        self.assertIsNotNone(status["ended"]["endedAt"])
+        self.assertIsNone(status["ended"]["deletedAt"])
+        # Another phone that never held it is told nothing.
+        stranger = service.connection_status("inst_v2_" + "c" * 32, authorization_id=known)
+        self.assertNotIn("ended", stranger)
+        # Once the authorization itself ends, its ending answers instead.
+        service.disconnect(second)
+        ended = service.connection_status(first, authorization_id=known)["ended"]
+        self.assertEqual(ended["reason"], "disconnected")
+        self.assertIsNotNone(ended["deletedAt"])
 
     def test_an_authorization_no_phone_used_ends_as_idle_and_is_deleted(self):
         service = self.own_connections()
