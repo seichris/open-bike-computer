@@ -4225,6 +4225,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func invalidateAuthenticationForLocalForget() {
+        disconnectScreenClients()
         authInfoFallbackTimer?.invalidate()
         authInfoFallbackTimer = nil
         authRetryTimer?.invalidate()
@@ -7633,6 +7634,15 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    private func disconnectScreenClients() {
+        deviceScreenConfigurationController.disconnect(
+            deviceID: connectedDeviceID,
+            generation: rideDeliveryConnectionGeneration
+        )
+        deviceScreenActivationClient.disconnect()
+        screenConfigurationCharacteristic = nil
+    }
+
     private func clearConnectionState(preservingPendingRestoration: Bool = false) {
         if !preservingPendingRestoration {
             pendingBluetoothRestoration = nil
@@ -7640,11 +7650,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         // The cancelled link's callback can no longer be delivered to it.
         watchDirectHandoffDisconnectPeripheralID = nil
-        deviceScreenConfigurationController.disconnect(
-            deviceID: connectedDeviceID,
-            generation: rideDeliveryConnectionGeneration
-        )
-        deviceScreenActivationClient.disconnect()
+        disconnectScreenClients()
         if rideTransportStateMachine.phase != .idle {
             _ = reduceRideTransport(.disconnected(
                 generation: rideTransportStateMachine.generation
@@ -8169,23 +8175,26 @@ class BLEManager: NSObject, ObservableObject {
 
     private func startAuthenticationTimeout(for peripheral: CBPeripheral) {
         authTimeoutTimer?.invalidate()
+        let generation = rideTransportStateMachine.generation
         authTimeoutTimer = Timer.scheduledOnMainActor(withTimeInterval: 12.0, repeats: false) { [weak self, weak peripheral] _ in
             guard let self,
+                  self.rideTransportStateMachine.generation == generation,
                   let peripheral,
                   self.connectedPeripheral?.identifier == peripheral.identifier,
                   !self.isNavigationReady else { return }
-            self.log("BLE authentication timed out")
-            if self.pendingPairingSession != nil {
-                self.pairingError = String(localized: "Pairing timed out. Bring the Bicino closer and try again.")
-            }
-            self.centralManager.cancelPeripheralConnection(peripheral)
+            self.failAuthentication(
+                String(localized: "Pairing timed out. Bring the Bicino closer and try again."),
+                peripheral: peripheral
+            )
         }
     }
 
     private func startPairingConfirmationTimeout(for peripheral: CBPeripheral) {
         authTimeoutTimer?.invalidate()
+        let generation = rideTransportStateMachine.generation
         authTimeoutTimer = Timer.scheduledOnMainActor(withTimeInterval: 115.0, repeats: false) { [weak self, weak peripheral] _ in
             guard let self,
+                  self.rideTransportStateMachine.generation == generation,
                   let peripheral,
                   self.connectedPeripheral?.identifier == peripheral.identifier,
                   case .awaitingPairingConfirmation = self.authFlowState else { return }
@@ -8197,6 +8206,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func beginAuthenticationIfReady(for peripheral: CBPeripheral, source: String = "discovery") {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         guard navigationCharacteristic != nil else {
             log("BLE auth not ready from \(source): navigation characteristic missing")
             return
@@ -8259,6 +8269,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleAuthResponse(_ data: Data, peripheral: CBPeripheral, characteristic: CBCharacteristic) {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         let responseData: Data
         if data.count >= 2, data[0] == 0x52, data[1] == 0x32 {
             guard let authenticatedWriteSession,
@@ -8889,6 +8900,7 @@ class BLEManager: NSObject, ObservableObject {
         pendingDeregistrationDeviceID = nil
         deviceOperationDeviceID = nil
         queueRememberedWatchControllerDeletion(deviceID: deviceID)
+        disconnectScreenClients()
         deviceScreenConfigurationController.clearCache(deviceID: deviceID)
         connectedDeviceID = nil
         explicitDiscoveryRequested = false
@@ -8983,12 +8995,14 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func enqueueAuthMessage(_ message: String) {
-        guard let data = message.data(using: .utf8) else { return }
+        guard rideTransportStateMachine.phase != .recovering,
+              let data = message.data(using: .utf8) else { return }
         queuedAuthMessages.append(data)
         flushAuthMessageQueue()
     }
 
     private func flushAuthMessageQueue() {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         guard !writeWithResponseInFlight,
               !queuedAuthMessages.isEmpty,
               let peripheral = connectedPeripheral,
@@ -9052,6 +9066,8 @@ class BLEManager: NSObject, ObservableObject {
             log("Ignoring auth failure on a link being replaced: \(message)")
             return
         }
+        guard connectedPeripheral?.identifier == peripheral.identifier,
+              rideTransportStateMachine.phase != .recovering else { return }
         pairingError = message
         pairingStatusMessage = nil
         pairingPrompt = nil
@@ -9070,6 +9086,18 @@ class BLEManager: NSObject, ObservableObject {
             fields: ["reason": "authentication_failed"]
         )
         suppressNextReconnect = pendingPairingSession != nil
+        // AUTH is also a post-login control channel. Fence both writers before
+        // callbacks can enqueue more work on the retiring ATT transaction.
+        isNavigationReady = false
+        navigationWriteEndpoint = nil
+        authTimeoutTimer?.invalidate()
+        authRetryTimer?.invalidate()
+        queuedAuthMessages.removeAll()
+        navigationFlushRetryTimer?.invalidate()
+        navigationFlushRetryTimer = nil
+        resetNavigationWriteResponseWait()
+        cancelPendingRideApplicationDeliveries(notifyFailure: true)
+        armRideRecoveryCancellationDeadline()
         centralManager.cancelPeripheralConnection(peripheral)
     }
 
@@ -9707,6 +9735,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func flushPendingNavigationWrites(endpoint: NavigationWriteEndpoint) {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         if !queuedAuthMessages.isEmpty {
             flushAuthMessageQueue()
             if !queuedAuthMessages.isEmpty || authWriteInFlight {
@@ -10179,6 +10208,35 @@ class BLEManager: NSObject, ObservableObject {
     }
 
 #if HOST_TESTING
+#if BLUETOOTH_RESTORATION_ADAPTER_TESTING
+    // Synthetic transport boundary. No keychain, proof or radio in the host double.
+    func installAdapterLinkForTesting(_ peripheral: CBPeripheral, ready: Bool = true) -> CBCharacteristic {
+        precondition(adoptConnectionContext(peripheral))
+        centralManager(centralManager, didConnect: peripheral)
+        let auth = CBCharacteristic(authCharacteristicUUID.uuidString)
+        navigationCharacteristic = CBCharacteristic(characteristicUUID.uuidString)
+        routeGeometryCharacteristic = CBCharacteristic(routeGeometryCharacteristicUUID.uuidString)
+        authCharacteristic = auth
+        if ready {
+            authTimeoutTimer?.invalidate()
+            connectedDeviceID = "00112233445566778899aabbccddeeff"
+            let generation = rideTransportStateMachine.generation
+            _ = reduceRideTransport(.authenticated(generation: generation))
+            _ = reduceRideTransport(.leaseAccepted(generation: generation, leaseGeneration: 1))
+            _ = reduceRideTransport(.capabilitiesAccepted(generation: generation, schemaVersion: 1))
+            authFlowState = .authenticated
+            isConnected = true
+            isNavigationReady = true
+            installNavigationWriteEndpoint(.init(maximumWriteLength: 185, expectsWriteResponse: true,
+                                                 canSend: { true }, write: { _ in }))
+        }
+        return auth
+    }
+
+    func fireAuthenticationTimeoutForTesting() { authTimeoutTimer?.fire() }
+    func requestNameForTesting() { enqueueAuthMessage("GET_NAME") }
+    func finishAuthenticationForTesting(_ peripheral: CBPeripheral) { completeAuthentication(for: peripheral) }
+#endif
     func configureNavigationClearForTesting(_ endpoint: NavigationWriteEndpoint) {
         lastConnectedPeripheralIdentifier = nil
         navigationClearEndpointForTesting = endpoint
@@ -10365,7 +10423,8 @@ class BLEManager: NSObject, ObservableObject {
         on peripheral: CBPeripheral,
         type: CBCharacteristicWriteType
     ) {
-        guard connectedPeripheral?.identifier == peripheral.identifier else {
+        guard rideTransportStateMachine.phase != .recovering,
+              connectedPeripheral?.identifier == peripheral.identifier else {
 #if DEBUG || HOST_TESTING
             noteATTWriteSubmission(
                 writeID: pendingATTWrite?.writeID, peripheralID: peripheral.identifier,
@@ -10933,6 +10992,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             return
         }
         locallyForgottenPeripheralIdentifiers.remove(peripheral.identifier)
+        disconnectScreenClients()
         cancelServiceChangeReconnect()
         log("Disconnected from: \(peripheral.name ?? "Unknown")")
         transportLinkLostUptime = ProcessInfo.processInfo.systemUptime
@@ -11499,7 +11559,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             return
         }
         
-        guard let data = characteristic.value else { return }
+        guard rideTransportStateMachine.phase != .recovering,
+              let data = characteristic.value else { return }
 
         if characteristic.uuid == authCharacteristicUUID {
             handleAuthResponse(data, peripheral: peripheral, characteristic: characteristic)

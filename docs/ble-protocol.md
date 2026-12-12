@@ -207,7 +207,15 @@ the secure session. A cached or manual reconnect cannot bypass that advertisemen
 barrier. The trusted scan stays active in the background without a pairing timeout.
 The app does not send a plaintext
 handshake on the retained authenticated link or weaken firmware frame checks.
-Restored pending connections remain owned by CoreBluetooth until they connect.
+Restoration follows this table once Bluetooth is powered on. The same connection
+deadline policy applies when an attempt moves between foreground and background.
+
+| Restored state | iPhone action |
+| --- | --- |
+| Connected | Retire the old session, await disconnection, then require a fresh advertisement. |
+| Connecting | Adopt the system attempt. Interactive pairing and foreground trusted reconnects have an eight-second connection deadline. Background trusted reconnects stay pending. |
+| Disconnecting | Wait for a real boundary under the five-second cancellation warning policy. |
+| Disconnected | Require a fresh advertisement before connecting. |
 
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
@@ -3348,11 +3356,9 @@ renderer ACK with failed receipt persistence cannot confer operation success.
 
 ## Companion delivery lifetime
 
-Fresh and CoreBluetooth-restored iPhone connections enter the same generation
-and authentication lifecycle. Connected restorations enter service discovery;
-connecting restorations retain the system attempt without a new deadline
-(only interactive pairing attempts time out); disconnecting restorations
-wait for the real callback with the existing bounded cancellation deadline.
+Fresh and CoreBluetooth-restored iPhone connections use the generation and
+deadline policy in [Owner session authentication](#owner-session-authentication).
+Only a fresh connection can start discovery and a new handshake.
 Neither an authentication callback nor elapsed time revives a retiring attempt.
 Rejected Watch phone preparation uses the same cancellation boundary.
 

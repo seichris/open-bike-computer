@@ -47,6 +47,44 @@ extension NavigationProtocolTests {
             manager.centralManager(central, didDiscover: peripheral,
                                    advertisementData: [:], rssi: -50)
         }
+        for ready in [false, true] {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            manager.installRideRecoveryDeadlineForTesting(timeout: 0.03)
+            let auth = manager.installAdapterLinkForTesting(trusted, ready: ready)
+            if ready {
+                manager.requestNameForTesting()
+                manager.peripheral(trusted, didWriteValueFor: auth, error: NSError(domain: "ATT", code: 1))
+            } else {
+                manager.fireAuthenticationTimeoutForTesting()
+                manager.finishAuthenticationForTesting(trusted)
+            }
+            let count = trusted.writes.count
+            manager.peripheral(trusted, didWriteValueFor: auth, error: nil)
+            manager.requestNameForTesting()
+            assert(!manager.sendRouteGeometry(Data(repeating: 1, count: 8)), "retired writer closed")
+            assertEqual(trusted.writes.count, count, "late callbacks cannot issue writes")
+            assert(!manager.isNavigationReady && manager.rideTransportPhase == .recovering,
+                   "timeout and post-login AUTH error retire the generation")
+            assertEqual(central.cancellations, [trusted.identifier], "one cancellation")
+            assert(waitForMainLoop(timeout: 1) { manager.rideRecoveryMessage != nil },
+                   "missing boundary warns the rider")
+            manager.clearConnectionStateForTesting()
+        }
+        do {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            _ = manager.installAdapterLinkForTesting(trusted)
+            let screens = manager.deviceScreenConfigurationController
+            screens.connect(deviceID: manager.connectedDeviceID!,
+                            generation: manager.rideConnectionGenerationForTesting,
+                            capabilities: .v1, maximumPlaintextWriteBytes: 185,
+                            sendFrames: { _, _, _ in true })
+            assertEqual(screens.state, .loading, "snapshot waiting for final dispatch")
+            manager.centralManager(central, didDisconnectPeripheral: trusted, error: nil)
+            if case .failed = screens.state {} else { assert(false, "disconnect settles queued snapshot") }
+            manager.clearConnectionStateForTesting()
+        }
         do {
             let (manager, driver, central, trusted, extra) = fixture(.connecting)
             restore(manager, central, [trusted])
