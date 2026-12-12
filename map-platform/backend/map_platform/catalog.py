@@ -704,23 +704,41 @@ def publish_ready_job(
 ) -> MapJob:
     if client is None:
         return store.get(job_id)
+    snapshot = store.get(job_id)
+    if not _needs_publication(snapshot):
+        return snapshot
+    # Local preflight and object reads do not create a catalog reference.
+    # Do them outside the queue lock, before recording a possible commit.
+    error = None
+    try:
+        payload = publication_payload(replace(snapshot, status=JobStatus.READY), client.channel)
+        if not payload["publicationId"].startswith(f"publication:{client.channel}:"):
+            raise CatalogPublicationError("publication belongs to a different channel")
+        _verify_catalog_artifacts(snapshot, artifact_store)
+    except Exception as exc:
+        error = f"{type(exc).__name__}: catalog preflight failed"
+
     with store.lock_job_records():
         job = store.get(job_id)
-        if not _needs_publication(job):
+        if (not _needs_publication(job) or job.artifacts != snapshot.artifacts
+                or job.catalog_publication_id != snapshot.catalog_publication_id):
             return job
-        # Persist intent before any remote action. A timed-out request,
-        # including one from a pre-upgrade worker, may already be committed.
-        job.catalog_publication_id = publication_id(job, client.channel)
+        if error:
+            # Preserve prior ambiguous intent, even for pre-upgrade jobs.
+            # A first local failure stays eligible only while READY.
+            job.catalog_publication_error = error
+            job.catalog_publication_attempts += 1
+            job.catalog_publication_updated_at = utc_now_iso()
+            job.updated_at = job.catalog_publication_updated_at
+            store.save(job)
+            return job
+        job.catalog_publication_id = payload["publicationId"]
+        entry = payload["mapEntryId"]
         job.catalog_publication_state = "pending"
         job.catalog_publication_error = None
         job.updated_at = utc_now_iso()
         store.save(job)
-    error = None
     try:
-        if not job.catalog_publication_id.startswith(f"publication:{client.channel}:"):
-            raise CatalogPublicationError("publication belongs to a different channel")
-        entry = map_entry_id(job)
-        _verify_catalog_artifacts(job, artifact_store)
         # Expiry closes local delivery. Only replay the original publication
         # with its immutable generation timestamp, never revive the local job.
         result = client.finalize(replace(job, status=JobStatus.READY))

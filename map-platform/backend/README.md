@@ -776,7 +776,11 @@ Useful production environment variables:
 - `MAP_PLATFORM_MAINTENANCE_MAX_GC_ITEMS`: maximum content objects attempted
   per maintenance cycle, default `100`.
 - `MAP_PLATFORM_CATALOG_PUBLICATION_RETRY_BATCH`: maximum catalog publication
-  retries per maintenance cycle, default and hard maximum `4`.
+  retries per maintenance cycle, default and hard maximum `4`. A local
+  preflight failure alone cannot initiate publication after expiry. Pending
+  sends and ambiguous failures keep objects protected across expiry and retry
+  with the original publication ID. Local downloads remain expired. Resolve
+  channel or delivery policy conflicts before retrying an older publication.
 - `MAP_PLATFORM_CATALOG_RETENTION_BATCH`: maximum catalog retention objects per
   maintenance cycle, default and hard maximum `5`. Together the defaults use
   at most 15 catalog mutation calls per channel and leave half of the

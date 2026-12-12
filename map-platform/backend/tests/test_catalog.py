@@ -421,7 +421,8 @@ class CatalogTests(unittest.TestCase):
             )
 
             self.assertEqual(result.status, JobStatus.READY)
-            self.assertEqual(result.catalog_publication_state, "failed")
+            self.assertIsNone(result.catalog_publication_state)
+            self.assertIn("preflight failed", result.catalog_publication_error)
             self.assertEqual(result.catalog_publication_attempts, 1)
             catalog.finalize.assert_not_called()
 
@@ -470,8 +471,28 @@ class CatalogTests(unittest.TestCase):
                 artifact_store=VerifyingArtifactStore(valid=False),
             )
             self.assertEqual(result.status, JobStatus.READY)
-            self.assertEqual(result.catalog_publication_state, "failed")
+            self.assertIsNone(result.catalog_publication_state)
+            self.assertIn("preflight failed", result.catalog_publication_error)
             catalog.finalize.assert_not_called()
+
+    def test_definite_preflight_failure_cannot_start_a_publication_after_expiry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(Path(tmp) / "jobs")
+            job = ready_job()
+            job.finished_at = "2020-01-01T00:00:00Z"
+            job.pack_path = None
+            store.save(job)
+            storage = RetentionArtifactStore([a.object_key for a in job.artifacts])
+            storage.verify = Mock(return_value=False)
+            client = SuccessfulCatalog()
+            client.finalize = Mock(wraps=client.finalize)
+            publish_ready_job(store, client, job.job_id, artifact_store=storage)
+            expire_ready_jobs(store, older_than_days=1, artifact_store=storage)
+            self.assertEqual(storage.object_keys, set())
+            self.assertEqual(retry_ready_publications(
+                store, client, artifact_store=storage
+            )["attempted"], 0)
+            client.finalize.assert_not_called()
 
     def test_lost_reply_survives_expiry_and_replays_exact_publication(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -496,6 +517,10 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(failed.catalog_publication_id, requests[0]["publicationId"])
             expire_ready_jobs(store, older_than_days=1, artifact_store=storage)
             self.assertEqual(storage.deleted, [])
+            unavailable = VerifyingArtifactStore(valid=False)
+            again = publish_ready_job(store, client, job.job_id, artifact_store=unavailable)
+            self.assertEqual(again.catalog_publication_state, "failed")
+            self.assertEqual(len(requests), 1)
             self.assertEqual(retry_ready_publications(
                 store, client, artifact_store=storage
             )["finalized"], 1)
