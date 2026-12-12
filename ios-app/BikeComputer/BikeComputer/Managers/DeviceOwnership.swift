@@ -31,6 +31,14 @@ struct DiscoveredBikeComputerDevice: Equatable, Identifiable {
 
     var id: UUID { peripheralIdentifier }
 
+    var registrationDescription: String {
+        switch isClaimed {
+        case .some(true): return String(localized: "Registered")
+        case .some(false): return String(localized: "Not registered")
+        case nil: return String(localized: "Registration unknown")
+        }
+    }
+
     static func parse(
         peripheralIdentifier: UUID,
         localName: String?,
@@ -198,43 +206,28 @@ enum BLEDiscoverySignalPolicy {
     }
 }
 
-struct BLEExplicitDiscoveryOrderStabilizer {
-    static let minimumReorderInterval: TimeInterval = 5
-
-    private var lastReorderedAt: Date?
-
-    mutating func merge(
+enum BLEExplicitDiscoveryPolicy {
+    // Keep visible rows in discovery order while the user chooses a board.
+    // Only automatic discovery ranks candidates by signal strength.
+    static func merge(
         _ candidate: DiscoveredBikeComputerDevice,
-        into devices: inout [DiscoveredBikeComputerDevice],
-        now: Date = Date()
+        into devices: inout [DiscoveredBikeComputerDevice]
     ) {
         if let index = devices.firstIndex(where: { $0.id == candidate.id }) {
             devices[index] = candidate
         } else {
             devices.append(candidate)
         }
-
-        guard let lastReorderedAt else {
-            self.lastReorderedAt = now
-            return
-        }
-        guard now.timeIntervalSince(lastReorderedAt) >=
-                Self.minimumReorderInterval else {
-            return
-        }
-
-        devices.sort { lhs, rhs in
-            let lhsRank = BLEDiscoverySignalPolicy.rank(for: lhs.rssi)
-            let rhsRank = BLEDiscoverySignalPolicy.rank(for: rhs.rssi)
-            if lhsRank != rhsRank { return lhsRank > rhsRank }
-            return lhs.peripheralIdentifier.uuidString <
-                rhs.peripheralIdentifier.uuidString
-        }
-        self.lastReorderedAt = now
     }
 
-    mutating func reset() {
-        lastReorderedAt = nil
+    static func selection(
+        for row: DiscoveredBikeComputerDevice,
+        in devices: [DiscoveredBikeComputerDevice],
+        now: Date = Date()
+    ) -> DiscoveredBikeComputerDevice? {
+        BLEDiscoveryFreshnessPolicy.retained(devices, now: now).first {
+            $0.id == row.id && $0.identitySuffix == row.identitySuffix
+        }
     }
 }
 

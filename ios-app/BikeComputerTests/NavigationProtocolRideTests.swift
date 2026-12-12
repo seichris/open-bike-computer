@@ -3192,23 +3192,15 @@ extension NavigationProtocolTests {
             "Core Bluetooth's RSSI sentinel is not displayed as a real dBm value"
         )
         let initialNearbyObservation = Date(timeIntervalSince1970: 1_000)
-        var nearbyOrderStabilizer = BLEExplicitDiscoveryOrderStabilizer()
         var stableNearbyDevices: [DiscoveredBikeComputerDevice] = []
         var initiallyWeaker = weaker
+        initiallyWeaker.isClaimed = true
         initiallyWeaker.lastSeenAt = initialNearbyObservation
         var initiallyStronger = candidate
         initiallyStronger.lastSeenAt =
             initialNearbyObservation.addingTimeInterval(0.1)
-        nearbyOrderStabilizer.merge(
-            initiallyWeaker,
-            into: &stableNearbyDevices,
-            now: initiallyWeaker.lastSeenAt
-        )
-        nearbyOrderStabilizer.merge(
-            initiallyStronger,
-            into: &stableNearbyDevices,
-            now: initiallyStronger.lastSeenAt
-        )
+        BLEExplicitDiscoveryPolicy.merge(initiallyWeaker, into: &stableNearbyDevices)
+        BLEExplicitDiscoveryPolicy.merge(initiallyStronger, into: &stableNearbyDevices)
         assertEqual(
             stableNearbyDevices.map(\.peripheralIdentifier),
             [initiallyWeaker.peripheralIdentifier,
@@ -3218,31 +3210,44 @@ extension NavigationProtocolTests {
         initiallyWeaker.rssi = -80
         initiallyWeaker.lastSeenAt =
             initialNearbyObservation.addingTimeInterval(1)
-        nearbyOrderStabilizer.merge(
-            initiallyWeaker,
-            into: &stableNearbyDevices,
-            now: initiallyWeaker.lastSeenAt
-        )
+        BLEExplicitDiscoveryPolicy.merge(initiallyWeaker, into: &stableNearbyDevices)
         assertEqual(
             stableNearbyDevices.map(\.peripheralIdentifier),
             [initiallyWeaker.peripheralIdentifier,
              initiallyStronger.peripheralIdentifier],
-            "RSSI updates preserve Nearby row order during the stability window"
+            "RSSI updates preserve Nearby row order while discovery is active"
         )
-        initiallyStronger.lastSeenAt = initialNearbyObservation.addingTimeInterval(
-            BLEExplicitDiscoveryOrderStabilizer.minimumReorderInterval
-        )
-        nearbyOrderStabilizer.merge(
-            initiallyStronger,
-            into: &stableNearbyDevices,
-            now: initiallyStronger.lastSeenAt
-        )
+        let tapTime = initialNearbyObservation.addingTimeInterval(5.528)
+        let tappedRow = stableNearbyDevices[1]
+        initiallyStronger.lastSeenAt = tapTime
+        BLEExplicitDiscoveryPolicy.merge(initiallyStronger, into: &stableNearbyDevices)
         assertEqual(
             stableNearbyDevices.map(\.peripheralIdentifier),
-            [initiallyStronger.peripheralIdentifier,
-             initiallyWeaker.peripheralIdentifier],
-            "Nearby rows refresh by signal strength after five stable seconds"
+            [initiallyWeaker.peripheralIdentifier, initiallyStronger.peripheralIdentifier],
+            "same-name Nearby rows stay in place beyond the former five-second sort"
         )
+        assertEqual(stableNearbyDevices[0].rssi, -80, "signal values still refresh")
+        assertEqual(
+            BLEExplicitDiscoveryPolicy.selection(for: tappedRow, in: stableNearbyDevices, now: tapTime),
+            initiallyStronger,
+            "a delayed selection returns the latest observation of the same board"
+        )
+        let expired = tapTime.addingTimeInterval(BLEDiscoveryFreshnessPolicy.maximumAge + 1)
+        assert(BLEExplicitDiscoveryPolicy.selection(
+            for: tappedRow, in: stableNearbyDevices, now: expired
+        ) == nil, "an expired candidate cannot open pairing")
+        assert(BLEExplicitDiscoveryPolicy.selection(
+            for: tappedRow, in: [initiallyWeaker], now: tapTime
+        ) == nil, "a different board cannot replace a vanished candidate")
+        var changed = initiallyStronger
+        changed.identitySuffix = "ABCD158D"
+        assert(BLEExplicitDiscoveryPolicy.selection(
+            for: tappedRow, in: [changed], now: tapTime
+        ) == nil, "the same short code cannot hide a different advertised identity")
+        assertEqual(initiallyWeaker.registrationDescription, "Registered", "claimed device")
+        assertEqual(tappedRow.registrationDescription, "Not registered", "unclaimed device")
+        changed.isClaimed = nil
+        assertEqual(changed.registrationDescription, "Registration unknown", "legacy device")
         assertEqual(
             BLEOpportunisticCandidatePolicy.strongest(
                 from: [
