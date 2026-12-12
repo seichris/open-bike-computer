@@ -215,6 +215,19 @@ nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
         case .rideUpload: connected && canUploadActivities
         }
     }
+
+    /// Whether the status may end a sign-in whose return the app has not
+    /// seen. Only a change does: a status that already looked finished when
+    /// the sign-in began belongs to a rider who signs in again (a narrowed or
+    /// revoked permission), and a sign-in the server holds changes nothing
+    /// until this app confirms it, so ending it early would drop it.
+    func statusCompletesSignIn(
+        finishedAtStart: Bool,
+        connected: Bool,
+        canUploadActivities: Bool
+    ) -> Bool {
+        !finishedAtStart && isFinished(connected: connected, canUploadActivities: canUploadActivities)
+    }
 }
 
 nonisolated enum StravaOAuthCallbackResultV1: String, Equatable, Sendable {

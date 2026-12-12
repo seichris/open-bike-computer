@@ -148,6 +148,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
     /// What the sign-in in progress was started for.
     private var authorizationPurpose = StravaOAuthPurposeV1.routeImport
     private var didAuthorizePendingOperation = false
+    /// Whether the status already looked finished for the sign-in's purpose
+    /// when it began; such a status cannot end it (see
+    /// `StravaOAuthPurposeV1.statusCompletesSignIn`).
+    private var authorizationFinishedAtStart = false
 
     init(
         client: StravaIntegrationClient,
@@ -244,7 +248,8 @@ final class StravaIntegrationCoordinator: ObservableObject {
                 }
                 self.applyAuthoritativeState(state)
                 if shouldResumeAuthorization,
-                   self.authorizationPurpose.isFinished(
+                   self.authorizationPurpose.statusCompletesSignIn(
+                       finishedAtStart: self.authorizationFinishedAtStart,
                        connected: self.connectionStatus.connected,
                        canUploadActivities: self.connectionStatus.canUploadActivities
                    ) {
@@ -446,6 +451,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
         errorMessage = nil
         let authorizationGeneration = beginAuthorizationSession()
         authorizationPurpose = purpose
+        authorizationFinishedAtStart = purpose.isFinished(
+            connected: connectionStatus.connected,
+            canUploadActivities: connectionStatus.canUploadActivities
+        )
         let generation = nextTaskGeneration()
         task = Task { @MainActor [weak self] in
             guard let self else { return }

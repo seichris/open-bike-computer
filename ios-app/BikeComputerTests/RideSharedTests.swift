@@ -436,6 +436,24 @@ enum RideSharedTests {
                 StravaOAuthPurposeV1.rideUpload.isFinished(connected: true, canUploadActivities: true),
             "being connected does not finish a sign-in that was started to allow ride upload"
         )
+        expect(
+            StravaOAuthPurposeV1.routeImport.statusCompletesSignIn(
+                finishedAtStart: false, connected: true, canUploadActivities: false
+            ) &&
+                !StravaOAuthPurposeV1.routeImport.statusCompletesSignIn(
+                    finishedAtStart: true, connected: true, canUploadActivities: false
+                ) &&
+                !StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
+                    finishedAtStart: true, connected: true, canUploadActivities: true
+                ) &&
+                StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
+                    finishedAtStart: false, connected: true, canUploadActivities: true
+                ) &&
+                !StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
+                    finishedAtStart: false, connected: true, canUploadActivities: false
+                ),
+            "a rider who signs in again while already connected keeps the sign-in open for its return"
+        )
 
         let fetchedAt = Date(timeIntervalSince1970: 1_700_000_000)
         let deleteAfter = fetchedAt.addingTimeInterval(
