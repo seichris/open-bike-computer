@@ -13284,7 +13284,7 @@
    "state": "detection-error-no-confirmation",
    "panel": "round466",
    "language": "es",
-   "sha256": "55a7577979df65a9c615710e644f91ee672fd2374f4c91e78e7d23828ae735cb",
+   "sha256": "733591acc2d67ed6655bfa762d2e74dda8ca4d2d555cec24d830a9b13e4612ac",
    "violations": []
   },
   {
@@ -13436,7 +13436,7 @@
    "state": "detection-error-phone-unavailable",
    "panel": "round466",
    "language": "es",
-   "sha256": "e657f8bae3d12bf4e2d101f7824b36c021062b7f6da43a009fde1efddc1d7701",
+   "sha256": "11d7b62503107196cdeba23144efd0e1a7602b6f35f8bc33222b153546a5fad4",
    "violations": []
   },
   {
@@ -13588,7 +13588,7 @@
    "state": "detection-error-rejected",
    "panel": "round466",
    "language": "es",
-   "sha256": "9f3e27ff42c465de753c61842701510b61d06eff2e45adefed96d831baba7f26",
+   "sha256": "3fee1f060183e2ff7d5ad215954ac0da5431760e0e9598d4ce582b860aae0a54",
    "violations": []
   },
   {
@@ -13740,7 +13740,7 @@
    "state": "detection-error-session-mismatch",
    "panel": "round466",
    "language": "es",
-   "sha256": "70615711560cb98ae6f7ed74b942fed9053859db11b89e3ac683cfdf91f6c4cc",
+   "sha256": "352ec3262ab9f5dcbf182a41692eecb2811670d4e238e9ad8ec68f3c7f6151bf",
    "violations": []
   },
   {
@@ -14348,7 +14348,7 @@
    "state": "detection-start-candidate",
    "panel": "round466",
    "language": "es",
-   "sha256": "bd199e385854bdb2914891f9f1b88d783901d30271ef6743a7326ee5b90d70d7",
+   "sha256": "49467ea42cd568e6f60424d5d1ca0d62365ed0df2fbb5e2507a1ad7c18b55efa",
    "violations": []
   },
   {
@@ -14500,7 +14500,7 @@
    "state": "detection-start-prompt",
    "panel": "round466",
    "language": "es",
-   "sha256": "47fcca930a680ed3a77827c3f4b930dc3529ae788da8957f2af8ae830085434d",
+   "sha256": "d5e43a4f4d3556dc217d5a5cb291e069fba37c6b7f455911ce415cc01376ef7a",
    "violations": []
   },
   {
@@ -14652,7 +14652,7 @@
    "state": "detection-starting",
    "panel": "round466",
    "language": "es",
-   "sha256": "e4874e6da9c726f6f771d8a6d7b35752660896b7ce3e2c0294d27887b206bd21",
+   "sha256": "523ce7e9d57ef56bccc2d57d3a5dcf05f40218e536b9b8a369f3ecb6258bfd87",
    "violations": []
   },
   {
@@ -14804,7 +14804,7 @@
    "state": "idle-gps-stale",
    "panel": "round466",
    "language": "es",
-   "sha256": "46c4e7055b7b27b6b5fdd548dfe7c35964df776deb359814899d15fba1a90882",
+   "sha256": "02238982be4c9eff81d6a28231193a7d42064973d0005fb59462cca137ae243c",
    "violations": []
   },
   {
@@ -14956,7 +14956,7 @@
    "state": "idle-navigating",
    "panel": "round466",
    "language": "es",
-   "sha256": "e090963a2f6c3c297ddf635501b7250344f20d27777bcd99c977ce5a67cbbb25",
+   "sha256": "6e42f1184b3608af95286c45f83865b0702d3b5c3cc092392c0647904d96f5b8",
    "violations": []
   },
   {
@@ -15108,7 +15108,7 @@
    "state": "idle-phone-totals",
    "panel": "round466",
    "language": "es",
-   "sha256": "ba6abf8f66d949f13f5f02f8fafcc5bb4a64794b5b3a8c1e56c17e50460981e3",
+   "sha256": "a2fae5e9df10328f19ae5c0ebe44d401eb7ec7a6f085e7d936fa0a665c6047fd",
    "violations": []
   },
   {
@@ -15244,7 +15244,7 @@
    "state": "idle-start-on-apple-watch",
    "panel": "round466",
    "language": "de",
-   "sha256": "648601e2f5064f6ab3019f555c7035604d5db43dfcdcad0006715d048be5c2cb",
+   "sha256": "c4c85e6d7a1a6f1896782904e8bcee410ff6f7bad2881574df51275c510c0d93",
    "violations": []
   },
   {
@@ -15252,7 +15252,7 @@
    "state": "idle-start-on-apple-watch",
    "panel": "round466",
    "language": "en",
-   "sha256": "124122c14d84077b0a472ffd67d41c47f75dd01d900a52b9a1fb90d3ee770623",
+   "sha256": "0f2dc2f4d7546e0842ba246036eae8bb443c61b395f943993790e3dd91c2f6b8",
    "violations": []
   },
   {
@@ -15260,7 +15260,7 @@
    "state": "idle-start-on-apple-watch",
    "panel": "round466",
    "language": "es",
-   "sha256": "8d3d068ac3745fee964c8799e8fecc711eaf12418c3c61e6aefe0611eae8d9ea",
+   "sha256": "3c6cbbc40ef09b3ea98befdf10c88ba3a7efef5eb46f3b250a1eafb6dce24c4a",
    "violations": []
   },
   {
@@ -15276,7 +15276,7 @@
    "state": "idle-start-on-apple-watch",
    "panel": "round466",
    "language": "it",
-   "sha256": "c86b308d6c5b7bb3347cc9a02863a91d6fe3827c2164012ce35e94323f563933",
+   "sha256": "f5a5f4b83be6f912f71a00cc20b81e56620a0e5e26c1a92f22166a2abce27cda",
    "violations": []
   },
   {
@@ -15284,7 +15284,7 @@
    "state": "idle-start-on-apple-watch",
    "panel": "round466",
    "language": "zh-Hans",
-   "sha256": "b0002595d0201e9cd765c35a2ca3c12333ac028db9e29e17b7cf0d54f7fae253",
+   "sha256": "bb4844d8278937d20063dc826a280937185f398b3999b006c572eb615f050ad8",
    "violations": []
   },
   {
@@ -15292,7 +15292,7 @@
    "state": "idle-start-on-apple-watch",
    "panel": "round466",
    "language": "zh-Hant",
-   "sha256": "b2b8cb1296b9cb442baad657b594624c0188dce677d5a1b828b4d68d00698275",
+   "sha256": "d8d5ad49684b3984edff3b9d6fe5f65dc4cb17825634cfc9777e517bed248fb9",
    "violations": []
   },
   {
@@ -15412,7 +15412,7 @@
    "state": "idle-start-unavailable",
    "panel": "round466",
    "language": "es",
-   "sha256": "9e279174c67d979d17784bf6d0f4a702475dc183138713f91b440ce3d88789e3",
+   "sha256": "033e5fa9f38fe815c0214e8df0b5aee8a35f7293ad62c3e16a608db0ace519e7",
    "violations": []
   },
   {
@@ -15564,7 +15564,7 @@
    "state": "idle-start-workout",
    "panel": "round466",
    "language": "es",
-   "sha256": "0ef8bf8c26b5392ad859cf3749b727082fabc8504843ba15f78f13430ca83aac",
+   "sha256": "4e43766eb1dde77faab732911b37ba3df4f0ab8d3d18bb046782a4dbb6cb69fe",
    "violations": []
   },
   {
