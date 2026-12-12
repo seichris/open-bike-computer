@@ -64,6 +64,7 @@ are not strings: they stay literals in the code.
 | `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with a word (two or more letters) anywhere in display code: all of `lib/gui/src`, `social_riders_view.cpp`, `mapNearbyLayout.hpp`, and the display functions and `setDestinationPickerStatus` calls in `maps.cpp`, `main.cpp` and `ble_navigation.cpp`. Log and assert arguments, comments and include paths are skipped; units, GPS fix codes and a few never-drawn literals are allowlisted with a reason |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
+| `render_device_screens.py` | full level, `device-screens-render` | every screen in the list below rendered on all three panels from the firmware's own screen files, fonts and production `lv_conf.h`; each frame's pixel hash must equal `esp32/i18n/renders/baseline-en.json`, and four checks run on every frame: no lit pixel outside the 1.75 circle, no label whose text is larger than its box, no two labels whose drawn text overlaps, no shown label clipped entirely out of view by its parents or the panel. A self-check frame with labels pushed out of view must be flagged on every run |
 
 The measuring check needs the pinned LVGL checkout, as the e-paper replay
 does:
@@ -83,6 +84,85 @@ built (all pre-existing, none changed by the move):
 | `NavigationNoSavedDestinations` | 1.75 | the 308 px line reaches 2 px past the circle at its top row |
 | `NearbyCategoryRestaurants`, `NearbyCategoryToilets`, `NearbyCategoryGasStations` | 2.06 | the tile label is 106 px wide, so these wrap to one line more than the tile was laid out for |
 | `WorldRadioNext` | 1.75 | the button sits outside the circle (developer image) |
+
+## Screen renders
+
+`esp32/tools/render_device_screens.py` builds the firmware's screen files
+against the pinned LVGL 9.2.2 for each panel (`round466` for the 1.75 and its
+GNSS variant, `rect410x502` for the 2.06, `epaper480x800`) and renders each
+screen in a list of states. The screen code is the production file; what it
+calls in the rest of the firmware (BLE, ride detection, GPS, battery, the
+e-paper driver) is answered by host stand-ins in
+`esp32/tools/device_screen_render/` that report the state a scene sets. No
+production file is changed for the harness.
+
+```sh
+EPAPER_LVGL_SOURCE=/path/to/lvgl-7f07a129 tools/dev-env tools/dev-check --check device-screens-render
+tools/dev-env python esp32/tools/render_device_screens.py --lvgl-source /path/to/lvgl --sheets /tmp/renders
+```
+
+`--sheets DIR` writes every frame as a PNG and one contact sheet per panel
+(needs Pillow); sheets are not committed. `--update` rewrites the baseline
+after an intended change, and refuses while a check fails.
+
+The baseline (`esp32/i18n/renders/baseline-en.json`) was captured from
+today's English with today's fonts, before step 2 changes a font or a
+layout, so every later step shows exactly which frames it changes. It holds
+the SHA-256 of each frame's pixels (screen, state, panel, language), the
+violations each frame has, and the list of screens not rendered.
+
+| Screen | States |
+| --- | --- |
+| Speed gauge, Power and Cadence gauge | no data, live, no sensor, stale |
+| Clock | 24 h, 12 h, UTC without a position, no time |
+| Music | no phone, needs pairing, pairing, connecting, unavailable, no touch, ready, playing, paused |
+| Navigation | continue, turn onto a street, long street name, roundabout exit, U-turn, arrive |
+| Destination list | none saved, three, eight with long names, starting, three failures, list changed |
+| Map + Navigation overlay | turn panel sizes 1 to 6 with and without the street, each instruction at the default size (map drawn black) |
+| Pairing and waiting | welcome, pairing code, pairing confirmed, waiting for iPhone, connecting, getting location, low battery charging |
+| Ride Stats | idle (start workout, start on Apple Watch, unavailable, GPS stale, phone totals, navigating), each ride-detection step and error, workout starting, live, no heart rate, stale, paused, ending, ended, failed, and four phone-configured layouts |
+| Route Elevation (AMOLED) | no phone, app update needed, no route, loading, each unavailable reason, a profile before the start and while riding, with each quality footer |
+| Battery Status | both known, both charging, phone unknown, device unknown |
+| Friends | badges and a cluster at two sizes, no-map orientation (course up, north up) |
+| E-paper status line and key menu (e-paper) | each status line state, the screen and map menus, screen controls |
+
+E-paper frames get the firmware's own `epaper_ui` pass (status line, then
+black on white) before each capture. 348 frames: 117 on each AMOLED panel,
+114 on the e-paper.
+
+### Screens the render check does not draw
+
+Also listed in the baseline (`notRendered`).
+
+| Screen | Why not | Covered by |
+| --- | --- | --- |
+| The map: tiles, route line, rider arrow, POI and street labels, and its messages ("No map data", `Maps::showNoMap`) | drawn by `lib/maps` from the SD card into canvases, not by LVGL widgets; the overlays above it are rendered over a black map | esp32sim with a preloaded microSD image; the per-board map check |
+| Main screen composition: tile order, swipes, indicator, transitions, the notification bar (`notifyBar.cpp`) | `mainScr.cpp` needs the whole runtime; the scenes call the same screen builders on a full-panel tile instead | esp32sim boot and navigation runs; the board check |
+| Nearby | only in `MAP_POIS_RUNTIME_ENABLED` images (remote-debug and POI qualification), drawn from the map's POI index | esp32sim with a map card; POI lifecycle qualification |
+| World Radio | developer image only, English only | esp32sim; the developer-image board check |
+| Boot, firmware update, map transfer and power-off panels | drawn from `src/main.cpp` and the update/transfer owners | esp32sim boot runs; the per-board update and transfer checks |
+| E-paper 1-bit image | frames are LVGL's output after the black-on-white pass; the driver's 1-bit threshold and partial refresh are not applied | the e-paper board check |
+| 1.75 GNSS variant | same panel and screen code as the 1.75 | the `round466` frames |
+
+### Known violations
+
+Recorded with a reason in `esp32/i18n/renders/known-violations.json` (37
+entries); a new violation fails, and so does a recorded one that no longer
+happens. All are in today's English and none comes from the string table:
+
+| Where | What |
+| --- | --- |
+| Ride Stats ride-detection panel, 1.75 (12 states) | the panel is a rectangle (page width - 28 by 190 px); its corners and border reach past the circle |
+| Ride Stats idle, GPS stale, 1.75 | `RideStatusGpsStale` clipped in its 132 px band (as measured above) |
+| Route Elevation with a profile, 1.75 (4 states) | "214 m" in Montserrat 48 is 142 px in a 140 px CLIP box; longer values clip visibly |
+| Map + Navigation U-turn, 1.75 | five dim edge pixels of the arrow outside the circle |
+| Destination list with eight long names, 1.75 and 2.06 | the row at the bottom of the scrolling list is cut by the list, and the rows below it are scrolled out of view (reported as hidden); on the 1.75 the list also reaches past the circle |
+| Waiting for iPhone, all panels | the Wi-Fi symbol's box ends 1 px past its 112 px icon box (no ink lost) |
+| Friends cluster, 1.75 and 2.06 (6 states) | the "+1" count sits on the badge's corner over the initials' box, by design |
+
+Not verified: whether Linux GCC (CI) produces the same pixel hashes as the
+Mac's clang. Nothing in the rendered code paths depends on floating point
+beyond whole-pixel placement, but the first CI run is the proof.
 
 ## Decisions made when the table was built
 

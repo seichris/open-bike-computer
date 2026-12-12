@@ -557,8 +557,8 @@ jobs:
       - name: GUI layout host tests
         if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'esp32-host-gui-layout-host-tests')
         run: python3 "${{ github.workspace }}/tools/dev_check.py" --check esp32-host-gui-layout-host-tests --report "$RUNNER_TEMP/dev-checks/esp32-host-gui-layout-host-tests/results.json"
-      - name: Fetch pinned LVGL for actual e-paper workout replay and device-string measurement
-        if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'epaper-workout-lvgl') || contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'device-strings-measure')
+      - name: Fetch pinned LVGL for actual e-paper workout replay, device-string measurement and screen renders
+        if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'epaper-workout-lvgl') || contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'device-strings-measure') || contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'device-screens-render')
         run: |
           git init "$RUNNER_TEMP/epaper-lvgl"
           git -C "$RUNNER_TEMP/epaper-lvgl" fetch --depth=1 \
@@ -574,6 +574,11 @@ jobs:
         env:
           EPAPER_LVGL_SOURCE: ${{ runner.temp }}/epaper-lvgl
         run: python3 "${{ github.workspace }}/tools/dev_check.py" --check device-strings-measure --report "$RUNNER_TEMP/dev-checks/device-strings-measure/results.json"
+      - name: Device screens match the English render baseline
+        if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'device-screens-render')
+        env:
+          EPAPER_LVGL_SOURCE: ${{ runner.temp }}/epaper-lvgl
+        run: python3 "${{ github.workspace }}/tools/dev_check.py" --check device-screens-render --report "$RUNNER_TEMP/dev-checks/device-screens-render/results.json"
       - name: Power metrics host tests
         if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'esp32-host-power-metrics-host-tests')
         run: python3 "${{ github.workspace }}/tools/dev_check.py" --check esp32-host-power-metrics-host-tests --report "$RUNNER_TEMP/dev-checks/esp32-host-power-metrics-host-tests/results.json"
