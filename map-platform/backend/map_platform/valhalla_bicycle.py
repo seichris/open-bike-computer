@@ -57,6 +57,16 @@ NO_ROUTE_ERROR_CODES = frozenset({170, 171, 442, 443})
 # sat inside another maneuver, which no maneuver field shows.
 FERRY_MANEUVER_TYPE = 28
 CARRY_MANEUVER_TYPES = frozenset({39, 40, 41})
+# kRoundaboutEnter and kRoundaboutExit. Valhalla's sentence for entering a
+# roundabout names the street of the exit maneuver after it, and states the
+# exit's number only from 1 to 10 (kRoundaboutExitCountLowerBound and
+# kRoundaboutExitCountUpperBound in src/odin/narrativebuilder.cc).
+ROUNDABOUT_ENTER_MANEUVER_TYPE = 26
+ROUNDABOUT_EXIT_MANEUVER_TYPE = 27
+MAXIMUM_ROUNDABOUT_EXIT = 10
+# The longest "street" a maneuver carries, in characters. A longer one is left
+# out, and the app reads the street out of the instruction instead.
+MAXIMUM_STREET_LENGTH = 256
 TOO_LONG_ERROR_CODES = frozenset({154})
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _LOCALE = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}")
@@ -763,6 +773,23 @@ def _stretch_midpoint(points: Sequence[tuple[int, int]], begin: int, end: int) -
     return (points[begin][0] / 1_000_000, points[begin][1] / 1_000_000)
 
 
+def _onto_index(maneuvers: Sequence[Any], index: int, maneuver_type: int) -> int | None:
+    """Which maneuver names the street maneuver ``index`` turns onto; None when none does.
+
+    A maneuver names its own, except that entering a roundabout leads onto
+    the street of the exit maneuver after it. Its own names are the
+    roundabout's.
+    """
+
+    if maneuver_type != ROUNDABOUT_ENTER_MANEUVER_TYPE:
+        return index
+    following = maneuvers[index + 1] if index + 1 < len(maneuvers) else None
+    if isinstance(following, dict) and type(following.get("type")) is int \
+            and following["type"] == ROUNDABOUT_EXIT_MANEUVER_TYPE:
+        return index + 1
+    return None
+
+
 @dataclass
 class _Push:
     """One stretch on foot: its ``[begin, end]`` shape indexes, its length, and
@@ -799,6 +826,12 @@ def route_from_trip(
     Where Valhalla prints a street's names in several scripts, an instruction
     keeps the ones ``reader_language`` is written in (see
     ``instruction_names``); without it, the ones of the trip's own language.
+
+    A maneuver also carries ``street``, the street it turns onto with the
+    same names its instruction prints, when Valhalla names one in at most
+    ``MAXIMUM_STREET_LENGTH`` characters, and entering a roundabout carries
+    ``exit``, Valhalla's ``roundabout_exit_count`` from 1 to
+    ``MAXIMUM_ROUNDABOUT_EXIT``. Neither ever costs the rider the route.
     """
     if not isinstance(trip, dict) or trip.get("status") not in (0, None):
         raise ValueError("invalid-trip")
@@ -883,6 +916,17 @@ def route_from_trip(
             value = raw.get(source)
             if type(value) is int and 0 <= value <= 360:
                 item[target] = value
+        # The turn as data, for an app that writes the sentence itself.
+        onto = _onto_index(raw_maneuvers, index, maneuver_type)
+        street = None if onto is None else names.street(onto)
+        if street is not None and len(street) <= MAXIMUM_STREET_LENGTH:
+            item["street"] = street
+        exit_number = raw.get("roundabout_exit_count")
+        if (
+            maneuver_type == ROUNDABOUT_ENTER_MANEUVER_TYPE
+            and type(exit_number) is int and 1 <= exit_number <= MAXIMUM_ROUNDABOUT_EXIT
+        ):
+            item["exit"] = exit_number
         maneuvers.append(item)
     if previous_end != len(points) - 1:
         raise ValueError("invalid-maneuver-coverage")

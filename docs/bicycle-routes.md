@@ -93,6 +93,10 @@ An `instruction` names each street in the script of the request's `locale`
 where the graph has such a name (see
 [Street names in the rider's script](#street-names-in-the-riders-script)).
 
+A maneuver also carries `street` and, on entering a roundabout, `exit`: the
+turn as data for an app that writes the sentence itself (see
+[The turn as data](#the-turn-as-data)).
+
 - `alternatives` appears only when the request asked for them. It holds up to
   that many routes of the same shape, in Valhalla's order. An alternative that
   fails the checks (for example a walking push segment) is left out rather
@@ -606,6 +610,45 @@ instructions changed and the ones holding letters outside Latin fell from 2,551
 to 2,159: Riyadh 108 to 9, Hong Kong 68 to 3, Singapore 42 to 0, Tokyo 50 to 8,
 Casablanca 34 to 4, Jeddah 32 to 4, Osaka 39 to 16, and no change in Dubai's
 street names, Moscow, Seoul, Athens, Bangkok or Tehran.
+
+### The turn as data
+
+From step 2 of the [device language plan](firmware-localization-plan.md#4-text-from-the-phone)
+the app writes each turn's sentence itself, in the reader's language. So a
+maneuver also carries the street and the roundabout exit as data. Both
+fields are optional and additive: `instruction` stays as it was for apps
+that read it, and an app keeps reading the street out of `instruction` for
+any maneuver without them (a route saved earlier, or an older server).
+
+- `street` (string): the street the maneuver turns onto, written as the
+  instruction writes it after "onto" (or "on" for the first maneuver), with
+  the same choice of names for the request's `locale` and the names joined
+  by "/": `"Sotobori Street/405"` for `en-US` and `"外堀通り/405"` for `ja-JP`
+  where Valhalla lists "外堀通り", "Sotobori Street" and "405".
+  - It comes from Valhalla's `begin_street_names` when the maneuver has them,
+    and from its `street_names` otherwise. Valhalla 3.9.2 lists
+    `begin_street_names` only where the street at the turn is named otherwise
+    than the stretch after it, and words that "Turn left onto
+    <begin_street_names>. Continue on <street_names>."
+  - Entering a roundabout (`type` 26) leads onto the street of the exit
+    maneuver (`type` 27) right after it, named by the same rule, as in
+    Valhalla's "Enter the roundabout and take the 2nd exit onto …". Its own
+    `street_names` are the roundabout's name and are not used. Without an
+    exit maneuver after it, it has no `street`.
+  - The street is there even where Valhalla's sentence names a junction or a
+    sign instead ("Turn right at 四谷見附.", "Bear right toward …"), as long
+    as the maneuver lists street names. It is absent when Valhalla lists none
+    (an unnamed way, most arrivals) and when it is longer than 256
+    characters; it never costs the rider the route.
+- `exit` (integer, 1–10): on entering a roundabout only, Valhalla's
+  `roundabout_exit_count`, the exit to take counting from the entry. Valhalla's
+  own sentence states the number only from 1 to 10, so a count outside that
+  range is left out, as is a malformed one.
+
+```json
+{"type": 26, "instruction": "Enter the roundabout and take the 2nd exit onto Al Wasl Road/D92.",
+ "street": "Al Wasl Road/D92", "exit": 2, "beginShapeIndex": 47, "endShapeIndex": 62, "…": "…"}
+```
 
 ## Limits and configuration
 

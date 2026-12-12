@@ -498,6 +498,42 @@ extension NavigationProtocolTests {
             manager.clearConnectionStateForTesting()
         }
 
+        do {
+            let fixture = ownedFixture(deviceIDSuffix: "fa851590")
+            let manager = fixture.manager
+            let deviceID = fixture.device.deviceID
+            loseLink(fixture)
+            advertise(fixture)
+            connect(fixture)
+            let name = Data("Test Bicino".utf8).ownershipHex
+            let auth = answerIdentity(fixture, with: "DEVICE|2|\(deviceID)|1|\(name)")
+            // A delayed INFO retry answers while the first OWNER write is
+            // still in flight. The first valid challenge must remain usable.
+            manager.peripheral(fixture.peripheral, didUpdateValueFor: auth, error: nil)
+            let owner = lastAuthWrite(fixture)
+            assert(owner.count == 3 && owner[0] == "OWNER",
+                   "a registered Bicino is asked for its owner proof")
+            let clientNonce = owner[2]
+            let serverNonce = Data(repeating: 0x3D, count: 16).ownershipHex
+            let serverProof = DeviceOwnerAuthenticator.proof(
+                key: ownerKey,
+                message: DeviceOwnerAuthenticator.serverMessage(
+                    deviceID: deviceID, ownerID: fixture.ownerID,
+                    clientNonce: clientNonce, serverNonce: serverNonce))
+            answer(fixture, on: auth,
+                   with: "SERVER2|\(deviceID)|\(clientNonce)|\(serverNonce)|\(serverProof)")
+            assertEqual(lastAuthWrite(fixture).first, "PROOF",
+                        "the iPhone proves its credential to the Bicino")
+            answer(fixture, on: auth,
+                   with: "OK2|\(deviceID)|\(clientNonce)|\(serverNonce)")
+            assert(manager.isNavigationReady && manager.pairingError == nil,
+                   "a duplicate identity response cannot invalidate the first exchange")
+            assertEqual(fixture.central.cancellations.count, 0,
+                        "a confirmed owner link stays connected")
+            manager.clearConnectionStateForTesting()
+            removeDeregistrationFixtureDevices()
+        }
+
         // The UNPAIR never reached the Bicino: its owner credential still
         // authenticates after the reconnect, so nothing was deregistered.
         do {

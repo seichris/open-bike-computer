@@ -389,8 +389,9 @@ service's own sentences:
 - The wording matches the app's catalog.
 
 What it costs: the route service gives a turn type and a sentence today, not
-the street as a field. The service adds `street` and `exit` to each maneuver
-(a small backend change). Apple Maps has no such fields, so for its steps the
+the street as a field. The service adds `street` to each maneuver that names
+the street it turns onto and `exit` to each roundabout entry (a small backend
+change; see [The turn as data](bicycle-routes.md#the-turn-as-data)). Apple Maps has no such fields, so for its steps the
 app keeps reading the street out of the sentence as it does today. The same
 reader is the fallback for any route-service maneuver without the fields: a
 route saved before the deploy, an app that reaches an older server, or a
@@ -532,6 +533,18 @@ exist and a third is the simulator.
    sheet per language and board, attached to the pull request, for a reader
    of that language to look through. About 40 states x 7 languages x 3
    panels is roughly 840 frames.
+   Built for English (step 1): `esp32/tools/render_device_screens.py`, the
+   full-level `device-screens-render` check, renders 348 frames (12 screens
+   and their states on the three panels) and compares each frame's pixel hash
+   with `esp32/i18n/renders/baseline-en.json`. The baseline was captured from
+   today's English and today's fonts, before any step-2 font or layout
+   change, so step 2 onwards can be compared with it pixel for pixel. The
+   screens covered, the ones the host cannot draw yet (the map itself, the
+   main screen's composition and notification bar, Nearby, World Radio, the
+   boot and update panels) with how each is covered instead, and the English
+   violations recorded today are listed in
+   [device strings](device-strings.md#screen-renders). Contact sheets are
+   written on request (`--sheets`) and not committed.
 3. *Run the real firmware.* The esp32sim simulator runs an ordinary 1.75
    build with scripted pairing, route and GPS input. One scripted pass per
    language covers what the harness cannot build on the host: the pairing
@@ -605,8 +618,8 @@ production image.
 
 | Step | Delivers | Size | Board check | Rides on |
 | --- | --- | --- | --- | --- |
-| **1. String table, English only** | Every device string moved into the string file and looked up by name. The generator, the tests of section 7, the measuring test and the render sheets exist, for English. Text-bearing parts moved out of `mainScr.cpp`. | About +5 KB (estimate) | None beyond the release's usual start-up check: the renders before and after must be identical pixel for pixel. | Any firmware release. No app change. |
-| **2. Letters, language plumbing and instructions** | The 211 Western and Central European letters in all fonts. Capability bit `12`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75, 2.06 and the 1.75 GNSS variant, each its own gate: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens; a one-part packet still drawn whole. E-paper: names on its panel. A spoken ride on a phone per language. | A route-service deploy, then firmware for every shipped target after its gate, then the app (section 5, "Release order and recovery"). The app asks older firmware to update. |
+| **1. String table, English only** | Every device string moved into the string file and looked up by name. The generator, the tests of section 7, the measuring test and the render check with its English baseline (`esp32/i18n/renders/baseline-en.json`, 348 frames) exist, for English. Text-bearing parts moved out of `mainScr.cpp`. | About +5 KB (estimate) | None beyond the release's usual start-up check. The render baseline was captured after the string table, so it shows the table's English, not a before-and-after comparison of the move. | Any firmware release. No app change. |
+| **2. Letters, language plumbing and instructions** | Starts from the English render baseline: the new letters must leave every English frame identical unless a change is intended and the baseline is updated in the same pull request. The 211 Western and Central European letters in all fonts. Capability bit `12`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75, 2.06 and the 1.75 GNSS variant, each its own gate: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens; a one-part packet still drawn whole. E-paper: names on its panel. A spoken ride on a phone per language. | A route-service deploy, then firmware for every shipped target after its gate, then the app (section 5, "Release order and recovery"). The app asks older firmware to update. |
 | **3. German, French, Spanish, Italian** | The device's own screens in four languages. The app's "Bicino language" choice, each language's dates and decimal comma, layout fixes, the Ride Stats preview per language. | About +20 KB (estimate) | 1.75 and 2.06: one pass through every screen in the longest language, plus the screens the measuring test flagged, in each language. GNSS: start-up and one screen. E-paper: its own strings. | One firmware release and one app release. |
 | **4. Chinese, both variants** | The device's screens and instruction wording in Traditional and Simplified Chinese from fonts in the image, with 16 px as the smallest Chinese size. Street and place names in Latin letters. | About +250 KB (estimate) | 1.75 and 2.06: every screen, with attention to 16 px text and line breaks. A ride with moving numbers for frame time. Not e-paper. | One firmware release and one app release. |
 
@@ -659,9 +672,9 @@ gate.
 
 **Not verified**
 
-- Nothing was flashed and nothing was rendered for this plan. The layout
-  table comes from string lengths and from reading the layout code, not from
-  frames.
+- Nothing was flashed for this plan. The layout table comes from string
+  lengths and from reading the layout code, not from frames; the English
+  render baseline (step 1) exists, but no translation has been rendered.
 - The Chinese character counts. They are a sampling estimate; no device
   string has been translated.
 - The split of Chinese characters across font sizes, and so the 170 and

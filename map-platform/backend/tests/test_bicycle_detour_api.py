@@ -165,6 +165,19 @@ class BicycleDetourEndpointTests(BicycleDetourAPITests):
             with self.subTest(locale=locale):
                 maneuvers = self.post(detour_payload(locale=locale)).json()["route"]["maneuvers"]
                 self.assertEqual(maneuvers[8]["instruction"], expected)
+                # The same street as data, for an app that writes its own sentence.
+                self.assertEqual(maneuvers[8]["street"], expected.removeprefix("Turn right onto ").rstrip("."))
+                self.assertEqual(maneuvers[0]["street"], "91b شارع")
+                self.assertNotIn("street", maneuvers[1])
+                self.assertFalse(any("exit" in maneuver for maneuver in maneuvers))
+
+    def test_the_shared_fixture_has_the_streets_the_service_gives(self):
+        # The Swift detour tests decode this file; its streets are the en_AE answer's.
+        shared = Path(__file__).resolve().parents[3] / "protocol/fixtures/bicycle-detour-v1/dubai-ready-response.json"
+        fixture = json.loads(shared.read_text(encoding="utf-8"))["route"]["maneuvers"]
+        served = self.post(detour_payload()).json()["route"]["maneuvers"]
+        self.assertEqual([maneuver.get("street") for maneuver in fixture],
+                         [maneuver.get("street") for maneuver in served])
 
     def test_strava_and_mapkit_sources_are_accepted_with_their_provenance(self):
         for source in ("strava", "mapkit"):

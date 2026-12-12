@@ -108,6 +108,26 @@ def typed(types_by_maneuver: dict[int, int], answer: bytes = DUBAI_ROUTE) -> byt
     return json.dumps(decoded).encode()
 
 
+def with_roundabout(exit_count=2) -> dict:
+    """DUBAI_ROUTE with maneuvers 5 and 6 made a roundabout, as Valhalla 3.9.2 words one.
+
+    Entering lists the roundabout's own name; the exit maneuver lists the
+    street it leads onto, in Arabic and Latin as the graph stores both.
+    """
+
+    answer = json.loads(DUBAI_ROUTE)
+    enter, leave = answer["trip"]["legs"][0]["maneuvers"][5:7]
+    enter.update({
+        "type": 26, "street_names": ["Union Roundabout"], "roundabout_exit_count": exit_count,
+        "instruction": "Enter Union Roundabout and take the 2nd exit onto شارع الوصل/Al Wasl Road/D92.",
+    })
+    leave.update({
+        "type": 27, "street_names": ["شارع الوصل", "Al Wasl Road", "D92"],
+        "instruction": "Exit the roundabout onto شارع الوصل/Al Wasl Road/D92.",
+    })
+    return answer
+
+
 def taking(seconds: float, answer: bytes = DUBAI_ROUTE) -> bytes:
     """A copy of a Valhalla answer whose route takes that long."""
 
@@ -558,6 +578,28 @@ class BicycleRouteEndpointTests(BicycleRouteAPITests):
                          "Turn right onto Al Satwa Road/D90.")
         self.assertEqual(route_from_trip(answer["trip"], reader_language="ar")["maneuvers"][8]["instruction"],
                          "Turn right onto شارع السطوة/D90.")
+
+    def test_each_route_gives_the_street_and_the_roundabout_exit_as_data(self):
+        answer = with_roundabout()
+        self.transport.body = json.dumps({**answer, "alternates": [{"trip": answer["trip"]}]}).encode()
+        for locale, street in (("en_AE", "Al Wasl Road/D92"), ("ar-AE", "شارع الوصل/D92")):
+            with self.subTest(locale=locale):
+                body = self.post(route_payload(locale=locale, alternatives=1)).json()
+                for route in (body["route"], body["alternatives"][0]):
+                    enter, leave = route["maneuvers"][5:7]
+                    self.assertEqual((enter["street"], enter["exit"]), (street, 2))
+                    self.assertEqual(leave["street"], street)
+                    self.assertNotIn("exit", leave)
+                    # The sentence stays, for apps that read it.
+                    self.assertIn(street, enter["instruction"])
+                    self.assertEqual(route["maneuvers"][0]["street"], "91b شارع")
+                    # A sign, not a street, names the second maneuver's way, and
+                    # the arrival names none.
+                    self.assertNotIn("street", route["maneuvers"][1])
+                    self.assertNotIn("street", route["maneuvers"][-1])
+                    self.assertEqual(
+                        [index for index, maneuver in enumerate(route["maneuvers"]) if "exit" in maneuver], [5],
+                    )
 
     def test_no_route_too_long_and_non_bicycle_answers_are_unavailable_outcomes(self):
         cases = [
@@ -1585,6 +1627,85 @@ class ClimbRuleTests(unittest.TestCase):
         self.assertEqual(profile_climb(long, 10.0, 100_900.0), (0.0, 0.0))
         with self.assertRaisesRegex(ValueError, "profile-length-mismatch"):
             profile_climb(long, 10.0, 101_100.0)
+
+
+class ManeuverStreetTests(unittest.TestCase):
+    """``street`` and ``exit``: the turn as data, beside Valhalla's sentence."""
+
+    def maneuvers(self, answer: dict, reader_language: str | None = "en-AE") -> list[dict]:
+        return route_from_trip(answer["trip"], reader_language=reader_language)["maneuvers"]
+
+    def test_entering_a_roundabout_leads_onto_the_exit_maneuvers_street(self):
+        enter, leave = self.maneuvers(with_roundabout())[5:7]
+        # Not "Union Roundabout": the roundabout is not where the rider goes.
+        self.assertEqual(enter["street"], "Al Wasl Road/D92")
+        self.assertEqual(enter["exit"], 2)
+        self.assertEqual(enter["instruction"], "Enter Union Roundabout and take the 2nd exit onto Al Wasl Road/D92.")
+        self.assertEqual(leave["street"], "Al Wasl Road/D92")
+        self.assertNotIn("exit", leave)
+
+    def test_the_exit_street_named_otherwise_at_the_exit(self):
+        answer = with_roundabout()
+        leave = answer["trip"]["legs"][0]["maneuvers"][6]
+        leave["begin_street_names"] = ["طريق الوصل", "Al Wasl Link"]
+        enter, leave = self.maneuvers(answer)[5:7]
+        # Valhalla's "onto" prints the names at the exit, then "Continue on" the others.
+        self.assertEqual((enter["street"], leave["street"]), ("Al Wasl Link", "Al Wasl Link"))
+
+    def test_a_roundabout_without_an_exit_maneuver_has_no_street(self):
+        answer = with_roundabout()
+        answer["trip"]["legs"][0]["maneuvers"][6]["type"] = 15
+        enter = self.maneuvers(answer)[5]
+        self.assertNotIn("street", enter)
+        self.assertEqual(enter["exit"], 2)
+
+    def test_the_exit_number_is_one_valhalla_would_state(self):
+        for count, expected in ((1, 1), (10, 10), (0, None), (11, None), (-2, None), (True, None),
+                                ("2", None), (2.0, None), (None, None)):
+            with self.subTest(count=count):
+                enter = self.maneuvers(with_roundabout(count))[5]
+                self.assertEqual(enter.get("exit"), expected)
+                # A count the route cannot use never costs the street.
+                self.assertEqual(enter["street"], "Al Wasl Road/D92")
+        # Only entering a roundabout states which exit.
+        answer = json.loads(DUBAI_ROUTE)
+        answer["trip"]["legs"][0]["maneuvers"][5]["roundabout_exit_count"] = 2
+        self.assertNotIn("exit", self.maneuvers(answer)[5])
+
+    def test_a_street_is_bounded_and_never_costs_the_route(self):
+        for length, kept in ((256, True), (257, False)):
+            with self.subTest(length=length):
+                answer = json.loads(DUBAI_ROUTE)
+                maneuver = answer["trip"]["legs"][0]["maneuvers"][7]
+                maneuver["street_names"] = ["A" * (length - 4), "D92"]
+                served = self.maneuvers(answer)[7]
+                self.assertEqual("street" in served, kept)
+                self.assertEqual(served["instruction"], "Turn left onto 71a شارع.")
+
+    def test_street_names_in_three_scripts(self):
+        answer = json.loads(DUBAI_ROUTE)
+        maneuvers = answer["trip"]["legs"][0]["maneuvers"]
+        maneuvers[6].update({"street_names": ["外堀通り", "Sotobori Street", "405"],
+                             "instruction": "Turn right onto 外堀通り/Sotobori Street/405."})
+        maneuvers[7].update({"street_names": ["Sheares Link", "薛尔思连路"],
+                             "instruction": "Turn left onto Sheares Link/薛尔思连路."})
+        maneuvers[8].update({"street_names": ["شارع السطوة", "Al Satwa Road", "D90"],
+                             "instruction": "Turn right onto شارع السطوة/Al Satwa Road/D90."})
+        for reader, expected in (
+            ("en-US", ["Sotobori Street/405", "Sheares Link", "Al Satwa Road/D90"]),
+            (None, ["Sotobori Street/405", "Sheares Link", "Al Satwa Road/D90"]),
+            # Japanese and Chinese are both written in Han: a reader of
+            # either keeps the Han name of a street in Tokyo or Singapore.
+            ("ja-JP", ["外堀通り/405", "薛尔思连路", "Al Satwa Road/D90"]),
+            ("zh-Hans-SG", ["外堀通り/405", "薛尔思连路", "Al Satwa Road/D90"]),
+            ("ar-AE", ["Sotobori Street/405", "Sheares Link", "شارع السطوة/D90"]),
+        ):
+            with self.subTest(reader=reader):
+                served = self.maneuvers(answer, reader)[6:9]
+                self.assertEqual([maneuver["street"] for maneuver in served], expected)
+                # The same names as the sentence.
+                for maneuver in served:
+                    self.assertIn(maneuver["street"], maneuver["instruction"])
 
 
 class ServiceTests(unittest.TestCase):

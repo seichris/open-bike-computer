@@ -49250,37 +49250,37 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Energie"
+            "value" : "Leistung"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Energía"
+            "value" : "Potencia"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alimentation"
+            "value" : "Puissance"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alimentazione"
+            "value" : "Potenza"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电源"
+            "value" : "功率"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電源"
+            "value" : "功率"
           }
         }
       }
@@ -88326,6 +88326,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在選擇已安裝的地圖"
+          }
+        }
+      }
+    },
+    "settings.devicePower.header" : {
+      "comment" : "Header of the Bicino's sleep settings: the device's power supply, not cycling power.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Energie"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Power"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Energía"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alimentation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alimentazione"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电源"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電源"
           }
         }
       }

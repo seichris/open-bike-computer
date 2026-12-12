@@ -18,6 +18,10 @@ names on guide signs ("Turn right at 四谷見附/Yotsuya Mitsuke."), so for
 those the text itself is read: a run in a script that neither the rider nor
 the instruction's own wording uses goes when the name beside it, across a
 "/", is one the rider reads better.
+
+The street a maneuver turns onto is also given apart from the sentence
+(``InstructionNames.street``), with the same choice of names, so that the
+app can write the sentence in its own words.
 """
 
 from __future__ import annotations
@@ -157,18 +161,32 @@ def _bare(word: str) -> str:
     return word.strip("()[]（）,;")
 
 
+def _names(maneuver: Any, field: str) -> list[str] | None:
+    """One street-name list of a maneuver, without anything that is no name; None when it has none."""
+
+    names = maneuver.get(field) if isinstance(maneuver, Mapping) else None
+    if not isinstance(names, list):
+        return None
+    return [name for name in names if isinstance(name, str) and name.strip() and _CHOSEN_SLASH not in name]
+
+
 def _listed_names(maneuver: Any) -> list[list[str]]:
     """A maneuver's street-name lists, the street it starts on first."""
 
-    lists: list[list[str]] = []
-    if isinstance(maneuver, Mapping):
-        for field in ("begin_street_names", "street_names"):
-            names = maneuver.get(field)
-            if isinstance(names, list):
-                lists.append([
-                    name for name in names if isinstance(name, str) and name.strip() and _CHOSEN_SLASH not in name
-                ])
-    return lists
+    lists = (_names(maneuver, field) for field in ("begin_street_names", "street_names"))
+    return [names for names in lists if names is not None]
+
+
+def _onto_names(maneuver: Any) -> list[str]:
+    """The names of the street a maneuver turns onto, as Valhalla 3.9.2's "onto" prints them.
+
+    ``begin_street_names`` is listed only where the street at the turn is
+    named otherwise than the stretch after it, and the sentence then says
+    "Turn left onto <begin_street_names>. Continue on <street_names>." A
+    roundabout's exit is named the same way.
+    """
+
+    return _names(maneuver, "begin_street_names") or _names(maneuver, "street_names") or []
 
 
 class InstructionNames:
@@ -187,6 +205,24 @@ class InstructionNames:
         # some languages ("Turn اليمين onto").
         self._wording = frozenset(language_scripts(narrative_language or reader_language)) | {LATIN}
         self._lists = [_listed_names(maneuver) for maneuver in maneuvers]
+        self._onto = [_onto_names(maneuver) for maneuver in maneuvers]
+
+    def street(self, index: int) -> str | None:
+        """The street maneuver ``index`` turns onto, with the names this rider reads; None when it lists none.
+
+        The names are chosen and joined with "/" as in the instruction:
+        "Sotobori Street/405" for a Latin reader of "外堀通り/Sotobori
+        Street/405", "外堀通り/405" for a Japanese one. A list holding only
+        names in other scripts keeps them.
+        """
+
+        names = self._onto[index]
+        if not names:
+            return None
+        # With nothing around the names, every one of them is whole.
+        chosen = self._choose_among(names, self._better_names(self._lists[index]), "", "")
+        street = "/".join(chosen or names).strip()
+        return street or None
 
     def instruction(self, index: int, text: str) -> str:
         """``text``, the instruction of maneuver ``index``, with the names this rider reads."""

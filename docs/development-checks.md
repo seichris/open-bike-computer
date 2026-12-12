@@ -67,7 +67,9 @@ No firmware runtime or connected board is needed. AMOLED preview regeneration
 also runs this replay before emitting its existing assets.
 The full-level `device-strings-measure` check uses the same `EPAPER_LVGL_SOURCE`
 to measure every device string in its box with the firmware's fonts and
-production `lv_conf.h` (see [device strings](device-strings.md)).
+production `lv_conf.h`, and the full-level `device-screens-render` check uses it
+to render the device's screens and compare them with the English baseline
+(see [device strings](device-strings.md)).
 
 Host checks receive their own temporary directories and compiler module caches.
 Local app-container checks keep Debug/Release DerivedData under this worktree's

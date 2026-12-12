@@ -46,6 +46,28 @@
       ]
     },
     {
+      "id": "device-screens-render",
+      "name": "Device screens match the English render baseline",
+      "component": "firmware_host",
+      "cwd": ".",
+      "level": "full",
+      "command": "python3 esp32/tools/render_device_screens.py --lvgl-source \"${EPAPER_LVGL_SOURCE:?Set EPAPER_LVGL_SOURCE to the pinned LVGL checkout}\"",
+      "tools": [
+        "python3",
+        "cmake",
+        "g++"
+      ],
+      "probes": [
+        {
+          "command": [
+            "bash",
+            "-c",
+            "test -f \"${EPAPER_LVGL_SOURCE:-}/lvgl.h\" || { echo 'Set EPAPER_LVGL_SOURCE to the pinned LVGL checkout' >&2; exit 1; }"
+          ]
+        }
+      ]
+    },
+    {
       "id": "ios-fast-test-generated-app-build-identity",
       "name": "Test generated app build identity",
       "component": "ios",
