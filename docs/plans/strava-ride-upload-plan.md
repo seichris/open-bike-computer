@@ -519,12 +519,12 @@ the upload status. The first row that fits decides.
 | Strava's answer | In the answer to the post | In an upload status |
 | --- | --- | --- |
 | "The created activity has been deleted." in `status` or `error`, with or without an activity ID | Deleted on Strava | Deleted on Strava |
-| "duplicate of" in the `error` field, whatever the HTTP status, with an activity number | The duplicate rule below | The duplicate rule below |
+| "duplicate of" in `error`, in `status` or in the codes of Strava's error envelope, whatever the HTTP status, with an activity number | The duplicate rule below | The duplicate rule below |
 | "duplicate of" without a number that can be read | The duplicate rule, without a number | The duplicate rule, without a number |
 | An activity ID | On Strava | On Strava |
 | An upload ID and no error | Being confirmed | Still being confirmed |
 | An `error` the table knows as a problem with the file | Not sent: Strava could not read the ride | Not sent: Strava could not read the ride |
-| Any other `error` text | Unclear | Unclear |
+| Any other `error` text, or on an answer that is not 2xx and has no `error`, any `status` text (Strava's uploads page says a refused post describes its error there) | Unclear | Unclear |
 | 400, 409, 413, 415 or 422 without such text | Not sent: Strava did not accept the file | Does not occur; unclear if it does |
 | 401 or 403 | Strava took nothing. A refused token, below | The server checks the connection, below. The ride's state stays |
 | 429 | Strava took nothing. Strava's limits, below | The read is repeated when the window ends. The ride's state stays |

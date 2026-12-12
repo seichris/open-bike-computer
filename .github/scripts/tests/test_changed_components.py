@@ -339,6 +339,14 @@ class ChangedComponentsTests(unittest.TestCase):
                 self.assertTrue(selected["map_backend"])
                 self.assertTrue(selected[component])
 
+    def test_strava_upload_outcome_answers_select_the_app_and_the_map_server(self) -> None:
+        selected = changed_components.classify_paths(
+            ["protocol/fixtures/strava-upload-outcomes-v1.json"]
+        )
+        self.assertTrue(selected["ios"])
+        self.assertTrue(selected["map_backend"])
+        self.assertFalse(selected["firmware_build"])
+
     def test_route_elevation_fixtures_select_every_consumer(self) -> None:
         for path in (
             "protocol/fixtures/route-elevation-v1/transfer-v1.txt",
