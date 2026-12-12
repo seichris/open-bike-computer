@@ -67,31 +67,53 @@ serves the Bicino, the iPhone and the Watch.
 - `languages`: `en` first, then the app's six other languages.
 - `templates`: one entry per sentence form, with `name`, `en`, `note` and
   `translations` like a string. Placeholders are named, not printf:
-  `{street}`, `{exit}`, `{place}`, `{distance}`, `{instruction}`, `{first}`,
-  `{second}`, `{number}`. Each appears at most once and may move within the
-  sentence. Every turn has a form without a street (`TurnLeft`) and one with
-  it (`TurnLeftOnto`). Street and place names are inserted as the route gives
-  them; in Chinese the app sets a Latin name off with a space ("右转进入
-  Zhongshan Lu").
+  `{street}`, `{exit}`, `{place}`, `{heading}`, `{toward}`, `{distance}`,
+  `{instruction}`, `{first}`, `{second}`, `{number}`. Each appears at most
+  once and may move within the sentence. Every turn has a form without a
+  street (`TurnLeft`) and one with it (`TurnLeftOnto`). Street and place names
+  are inserted as the route gives them; in Chinese the app sets a Latin name
+  off with a space ("右转进入 Zhongshan Lu").
 - `exitOrdinals`: the ten roundabout exit words per language ("second",
   "zweite", "2").
+- `compassHeadings`: the eight compass words per language, north first and
+  clockwise, for a start or a walk that sets off in a direction ("Head
+  north on Main Street").
 
 The generator also writes
 `ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift`, shared
 by the iPhone and Watch targets: `NavigationInstructionLanguageV1`,
 `NavigationInstructionTemplateV1` and `NavigationInstructionTemplatesV1.text`.
 `NavigationInstructionWriterV1` (in `NavigationInstructionWriter.swift`) turns
-a step's data (`NavigationTurnV1`: kind, street, exit, place and walk lengths,
-stored with each route step) into a sentence. The iPhone and Watch show and
-speak the app's language; the Bicino gets English from the same templates
-until the firmware reports a language of its own. These texts are not in
-`glyphs.json` yet: that comes with the device language setting.
+a step's data (`NavigationTurnV1`: kind, street, exit, place, heading, a
+sign's destination, a crossing and walk lengths) into a sentence. The iPhone
+and Watch show and speak the app's language, the whole sentence; the Bicino
+gets English from the same templates until the firmware reports a language of
+its own, fitted to the packet (the street and place give way before the
+maneuver, the exit and a walk notice). These texts are not in `glyphs.json`
+yet: that comes with the device language setting.
+
+### How a route stores its steps
+
+A route step stores no data beside its English sentence: the step format, the
+route archive and its content hash are unchanged, so every app version, the
+Watch, the route library and the server's archive check read routes the new
+app writes, and the new app reads theirs. The sentence is written from the
+English templates (`storedSentence`), with walks always in metres so it does
+not depend on the phone that saved it, and `NavigationTurnReaderV1` reads
+every field back from it exactly. A sentence an earlier app version or the
+route service wrote (ending with a period) or Apple Maps' English is read as
+well as it can be. `ios-app/scripts/check-route-archive-compatibility.py`
+builds `origin/main`'s and this tree's readers and checks each version's
+archives with both; `protocol/fixtures/route-archive-v1/` keeps the archives
+each version writes for the host tests. No rollout order is needed: there is
+no new field for an older reader or the server to accept.
 
 ## Tests
 
 | Test | Where | Checks |
 | --- | --- | --- |
-| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with words reaches an LVGL text setter or a screen's own text wrapper; every instruction template exists in every language with English's named placeholders, each turn has a form with and without a street, broken templates are rejected and the Swift table is fresh |
+| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with words reaches an LVGL text setter or a screen's own text wrapper; every instruction template exists in every language with English's named placeholders, each turn has a form with and without a street, the exit and compass words are complete, broken templates are rejected and the Swift table is fresh |
+| `NavigationInstructionWriterTests.swift` | Swift navigation tests (`navigation-5`) | every kind in every language; stored sentences read back to the same data; walks stored in metres and shown in the rider's units; Apple Maps and route-service English keep their meaning; placeholder stops are localized; the phone shows whole sentences; the Bicino's and the Watch's packets keep the maneuver, exit and walk within the write length; archives of `main` and this code read with each other's rules |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
 

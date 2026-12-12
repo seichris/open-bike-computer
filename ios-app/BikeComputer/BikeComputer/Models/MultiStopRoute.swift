@@ -463,17 +463,16 @@ enum MultiStopRouteStitcher {
     /// Connector vertices stay far inside the device's 16-bit delta window.
     private static let maximumConnectorStepDegrees = 0.02
 
-    /// The step data of an intermediate stop: an `arriveAt` the rider
-    /// passes straight through. The app's own placeholder stop names are
-    /// kept in English, as the Bicino reads them; a place's real name is
-    /// kept as it is.
+    /// The step data of an intermediate stop, which the rider passes
+    /// straight through. The app's own names for a dropped pin and the
+    /// rider's location become their own kinds, written in each reader's
+    /// language; a name the rider or the map gave is kept as it is.
     static func arrivalTurn(stopLabel: String) -> NavigationTurnV1 {
-        let label = switch stopLabel {
-        case MultiStopRoutePlace.currentLocationLabel: "Current Location"
-        case MultiStopRoutePlace.droppedPinLabel: "Dropped Pin"
-        default: stopLabel
+        switch stopLabel {
+        case MultiStopRoutePlace.currentLocationLabel: NavigationTurnV1(kind: .arriveAtCurrentLocation)
+        case MultiStopRoutePlace.droppedPinLabel: NavigationTurnV1(kind: .arriveAtDroppedPin)
+        default: NavigationTurnV1(kind: .arriveAt, place: stopLabel)
         }
-        return NavigationTurnV1(kind: .arriveAt, place: label)
     }
 
     /// The stop step's English sentence, "Arrive at …".
@@ -562,6 +561,7 @@ enum MultiStopRouteStitcher {
                     // A later leg's first step goes on from the stop.
                     var turn = step.resolvedTurn
                     turn.kind = .straight
+                    turn.heading = nil
                     steps.append(NavigationRouteStepV1(
                         id: UInt32(steps.count + 1),
                         geometryStartIndex: step.geometryStartIndex + offset,

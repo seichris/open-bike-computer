@@ -484,7 +484,7 @@ final class TestBLEManager: BLEManager {
         // Keep CoreBluetooth startup callbacks from changing test-controlled state.
     }
 
-    override func sendNavigationData(_ data: String) -> Bool {
+    override func sendNavigationData(_ data: String, turn: NavigationTurnV1? = nil) -> Bool {
         guard isConnected, isNavigationReady else {
             return false
         }

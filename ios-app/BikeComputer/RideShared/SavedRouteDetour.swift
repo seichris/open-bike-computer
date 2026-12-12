@@ -69,10 +69,10 @@ nonisolated struct SavedRouteDetourPolicyV1: Equatable, Sendable {
 nonisolated struct SavedRouteGeometryV1: Equatable {
     /// Create a Route marks each intermediate stop with an `arriveAt` step
     /// that keeps going straight (`MultiStopRouteStitcher`). Named GPX
-    /// points are cues (`continueTo`), not stops. A route saved before steps
-    /// carried their data has its stop steps read from "Arrive at …".
+    /// points are cues (`continueTo`), not stops. Every app version stores
+    /// a stop as "Arrive at …".
     static func isStop(_ step: NavigationRouteStepV1) -> Bool {
-        step.maneuver == .straight && step.resolvedTurn.kind == .arriveAt
+        step.maneuver == .straight && step.resolvedTurn.kind.isStopArrival
     }
 
     let route: NavigationRouteV1
@@ -102,7 +102,7 @@ nonisolated struct SavedRouteGeometryV1: Equatable {
     func stopLabel(at distance: Double) -> String? {
         route.steps.dropLast().first(where: {
             abs(cumulative[$0.geometryEndIndex] - distance) < 0.5 && Self.isStop($0)
-        })?.resolvedTurn.place
+        }).flatMap { NavigationInstructionWriterV1.stopName($0.resolvedTurn, in: .app) }
     }
 
     /// Index of the segment that contains `distance`.

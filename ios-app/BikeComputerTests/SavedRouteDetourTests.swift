@@ -870,14 +870,15 @@ private func testServiceContract() {
         fatalError("FAILED: the Dubai service answer converts")
     }
     expect(route.points.count == 137 && route.steps.count == 12, "12 steps over 137 points")
-    expect(route.steps.first?.instruction == "Bear right" &&
-           route.steps.first?.maneuver == .slightRight, "step 1 announces the maneuver at its end")
+    expect(route.steps.first?.instruction == "Bear right toward Al Safa Street/شارع الصفا" &&
+           route.steps.first?.maneuver == .slightRight,
+           "step 1 announces the maneuver at its end, with the sign's destination")
     // The service's street and exit fields are step data; the sentence is the app's.
-    expect(route.steps[2].turn == NavigationTurnV1(kind: .bearRight, street: "شارع الدرار") &&
+    expect(route.steps[2].resolvedTurn == NavigationTurnV1(kind: .bearRight, street: "شارع الدرار") &&
            route.steps[2].instruction == "Bear right onto شارع الدرار", "the street field names the street")
-    expect(route.steps[3].turn == NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار"), "Valhalla type 24 keeps left")
-    expect(route.steps[7].turn?.street == "شارع السطوة/D90", "a street's names stay joined by /")
-    expect(route.steps.last?.turn == NavigationTurnV1(kind: .arriveRight), "the destination side is data")
+    expect(route.steps[3].resolvedTurn == NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار"), "Valhalla type 24 keeps left")
+    expect(route.steps[7].resolvedTurn.street == "شارع السطوة/D90", "a street's names stay joined by /")
+    expect(route.steps.last?.resolvedTurn == NavigationTurnV1(kind: .arriveRight), "the destination side is data")
     // A maneuver without the fields (an older server, a route saved before
     // them) has its street read from the English sentence instead.
     var withoutFields = try! JSONSerialization.jsonObject(with: body) as! [String: Any]
@@ -895,8 +896,8 @@ private func testServiceContract() {
     guard case .route(let olderRoute) = BicycleDetourServiceDecoderV1.outcome(for: older, localeIdentifier: "en_AE") else {
         fatalError("FAILED: the Dubai answer without street fields converts")
     }
-    expect(olderRoute.steps.map(\.turn) == route.steps.map(\.turn),
-           "without the fields, every street is read from the sentence: \(olderRoute.steps.map(\.turn))")
+    expect(olderRoute.steps.map(\.resolvedTurn) == route.steps.map(\.resolvedTurn),
+           "without the fields, every street is read from the sentence: \(olderRoute.steps.map(\.resolvedTurn))")
     let roundabout = BicycleDetourServiceConversionV1.turn(
         for: .init(type: 26, instruction: "Enter the roundabout and take the 2nd exit onto Drove Road.",
                    beginShapeIndex: 1, endShapeIndex: 2, lengthMeters: 10, timeSeconds: 2,

@@ -758,7 +758,8 @@ class NavigationEngine: NSObject, ObservableObject {
         let maneuverSnapshot = NavigationManeuverSnapshot(
             iconID: runtimeSnapshot.maneuver.deviceIconID,
             distance: Int(runtimeSnapshot.distanceToManeuverMeters),
-            instruction: instruction(in: .device)
+            instruction: instruction(in: .device),
+            turn: isOffSavedRoute ? nil : runtimeSnapshot.turn
         )
         currentSnapshot = maneuverSnapshot
         lastManeuverStepIndex = currentStepIndex
@@ -985,7 +986,8 @@ class NavigationEngine: NSObject, ObservableObject {
         let maneuverSnapshot = NavigationManeuverSnapshot(
             iconID: detour.maneuver.deviceIconID,
             distance: Int(detour.distanceToManeuverMeters),
-            instruction: Self.displayInstruction(detour, in: .device)
+            instruction: Self.displayInstruction(detour, in: .device),
+            turn: detour.turn
         )
         currentSnapshot = maneuverSnapshot
         currentInstruction = Self.displayInstruction(detour, in: .app)
@@ -1033,30 +1035,24 @@ class NavigationEngine: NSObject, ObservableObject {
         _ snapshot: NavigationSnapshotV1,
         in language: NavigationInstructionLanguageV1
     ) -> String {
-        guard let turn = snapshot.turn else { return shortened(snapshot.instruction) }
+        guard let turn = snapshot.turn else {
+            let instruction = snapshot.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            return instruction.isEmpty
+                ? displayInstruction(NavigationTurnV1(kind: .straight), in: language)
+                : instruction
+        }
         return displayInstruction(turn, in: language)
     }
 
-    /// The short line for the Bicino and the phone: the arrow already says
-    /// "go on", so a plain continue shows only the street it is on. Longer
-    /// sentences are cut to 30 characters.
-    static func displayInstruction(
+    /// The whole line for the phone and the Bicino: a plain continue shows
+    /// only its street, every other step its whole sentence, with the exit
+    /// and walk notices. The Bicino's packet is fitted to its write length
+    /// when it is sent (`NavigationPacketBuilder`), not here.
+    nonisolated static func displayInstruction(
         _ turn: NavigationTurnV1,
         in language: NavigationInstructionLanguageV1
     ) -> String {
-        if turn.kind == .straight, let street = turn.street,
-           turn.walkBeforeMeters == nil, turn.walkAfterMeters == nil {
-            return shortened(street)
-        }
-        return shortened(NavigationInstructionWriterV1.sentence(for: turn, in: language))
-    }
-
-    private static func shortened(_ instruction: String) -> String {
-        let cleaned = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else {
-            return NavigationInstructionWriterV1.sentence(for: NavigationTurnV1(kind: .straight), in: .device)
-        }
-        return cleaned.count > 30 ? String(cleaned.prefix(30)) + "..." : cleaned
+        NavigationInstructionWriterV1.displaySentence(for: turn, in: language)
     }
 
     private func shouldAcceptLiveLocation(_ location: CLLocation) -> Bool {
@@ -1222,7 +1218,7 @@ class NavigationEngine: NSObject, ObservableObject {
             return
         }
         
-        guard bleManager.sendNavigationData(snapshot.packet) else {
+        guard bleManager.sendNavigationData(snapshot.packet, turn: snapshot.turn) else {
             print("BLE navigation characteristic not ready, will retry on next update")
             return
         }

@@ -4268,6 +4268,78 @@
         "10"
       ]
     },
+    "compassHeadings": {
+      "en": [
+        "north",
+        "northeast",
+        "east",
+        "southeast",
+        "south",
+        "southwest",
+        "west",
+        "northwest"
+      ],
+      "de": [
+        "Norden",
+        "Nordosten",
+        "Osten",
+        "Südosten",
+        "Süden",
+        "Südwesten",
+        "Westen",
+        "Nordwesten"
+      ],
+      "es": [
+        "norte",
+        "noreste",
+        "este",
+        "sureste",
+        "sur",
+        "suroeste",
+        "oeste",
+        "noroeste"
+      ],
+      "fr": [
+        "nord",
+        "nord-est",
+        "est",
+        "sud-est",
+        "sud",
+        "sud-ouest",
+        "ouest",
+        "nord-ouest"
+      ],
+      "it": [
+        "nord",
+        "nord-est",
+        "est",
+        "sud-est",
+        "sud",
+        "sud-ovest",
+        "ovest",
+        "nord-ovest"
+      ],
+      "zh-Hans": [
+        "北",
+        "东北",
+        "东",
+        "东南",
+        "南",
+        "西南",
+        "西",
+        "西北"
+      ],
+      "zh-Hant": [
+        "北",
+        "東北",
+        "東",
+        "東南",
+        "南",
+        "西南",
+        "西",
+        "西北"
+      ]
+    },
     "templates": [
       {
         "name": "Depart",
@@ -4280,6 +4352,32 @@
           "it": "Parti",
           "zh-Hans": "出发",
           "zh-Hant": "出發"
+        }
+      },
+      {
+        "name": "DepartHeading",
+        "en": "Head {heading}",
+        "note": "First step of a route, the rider sets off in a compass direction. No street known. {heading} is a compass direction from compassHeadings (north, southeast).",
+        "translations": {
+          "de": "Richtung {heading} losfahren",
+          "es": "Inicia la ruta hacia el {heading}",
+          "fr": "Départ vers le {heading}",
+          "it": "Parti verso {heading}",
+          "zh-Hans": "向{heading}出发",
+          "zh-Hant": "向{heading}出發"
+        }
+      },
+      {
+        "name": "DepartHeadingOnto",
+        "en": "Head {heading} on {street}",
+        "note": "First step of a route, the rider sets off along {street} in a compass direction. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Auf {street} Richtung {heading} losfahren",
+          "es": "Inicia la ruta hacia el {heading} por {street}",
+          "fr": "Départ vers le {heading} sur {street}",
+          "it": "Parti verso {heading} su {street}",
+          "zh-Hans": "沿{street}向{heading}出发",
+          "zh-Hant": "沿{street}向{heading}出發"
         }
       },
       {
@@ -4751,6 +4849,71 @@
         }
       },
       {
+        "name": "FerryTo",
+        "en": "Take the ferry to {place}",
+        "note": "The route continues on a ferry; {place} is where the ferry goes, as the map gives it.",
+        "translations": {
+          "de": "Fähre nach {place} nehmen",
+          "es": "Toma el ferry a {place}",
+          "fr": "Prenez le ferry pour {place}",
+          "it": "Prendi il traghetto per {place}",
+          "zh-Hans": "乘坐轮渡前往{place}",
+          "zh-Hant": "搭乘渡輪前往{place}"
+        }
+      },
+      {
+        "name": "Walk",
+        "en": "Walk your bike",
+        "note": "A step the rider walks, pushing the bike (after a ferry, or where riding is not allowed). No street or direction known.",
+        "translations": {
+          "de": "Fahrrad schieben",
+          "es": "Camina con la bici",
+          "fr": "Poussez votre vélo",
+          "it": "Porta la bici a mano",
+          "zh-Hans": "推车步行",
+          "zh-Hant": "牽車步行"
+        }
+      },
+      {
+        "name": "WalkOnto",
+        "en": "Walk your bike on {street}",
+        "note": "A step the rider walks along {street}, pushing the bike. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Fahrrad auf {street} schieben",
+          "es": "Camina con la bici por {street}",
+          "fr": "Poussez votre vélo sur {street}",
+          "it": "Porta la bici a mano su {street}",
+          "zh-Hans": "沿{street}推车步行",
+          "zh-Hant": "沿{street}牽車步行"
+        }
+      },
+      {
+        "name": "WalkHeading",
+        "en": "Walk your bike {heading}",
+        "note": "A step the rider walks in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast).",
+        "translations": {
+          "de": "Fahrrad Richtung {heading} schieben",
+          "es": "Camina con la bici hacia el {heading}",
+          "fr": "Poussez votre vélo vers le {heading}",
+          "it": "Porta la bici a mano verso {heading}",
+          "zh-Hans": "向{heading}推车步行",
+          "zh-Hant": "向{heading}牽車步行"
+        }
+      },
+      {
+        "name": "WalkHeadingOnto",
+        "en": "Walk your bike {heading} on {street}",
+        "note": "A step the rider walks along {street} in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Fahrrad auf {street} Richtung {heading} schieben",
+          "es": "Camina con la bici hacia el {heading} por {street}",
+          "fr": "Poussez votre vélo vers le {heading} sur {street}",
+          "it": "Porta la bici a mano verso {heading} su {street}",
+          "zh-Hans": "沿{street}向{heading}推车步行",
+          "zh-Hant": "沿{street}向{heading}牽車步行"
+        }
+      },
+      {
         "name": "FerryOnto",
         "en": "Take the ferry ({street})",
         "note": "The route continues on a ferry; {street} is the ferry line's name as the route gives it.",
@@ -4855,6 +5018,32 @@
         }
       },
       {
+        "name": "PlaceDroppedPin",
+        "en": "Dropped Pin",
+        "note": "The name of a route stop the rider set by dropping a pin on the map, used as {place} in ArriveAt. Use the app's own word for a dropped pin.",
+        "translations": {
+          "de": "Markierung",
+          "es": "Marcador",
+          "fr": "Épingle",
+          "it": "Segnaposto",
+          "zh-Hans": "已放置的大头针",
+          "zh-Hant": "已放置的大頭針"
+        }
+      },
+      {
+        "name": "PlaceCurrentLocation",
+        "en": "Current Location",
+        "note": "The name of a route stop at the rider's location when the route was planned, used as {place} in ArriveAt. Use the app's own words.",
+        "translations": {
+          "de": "Aktueller Ort",
+          "es": "Ubicación actual",
+          "fr": "Position actuelle",
+          "it": "Posizione attuale",
+          "zh-Hans": "当前位置",
+          "zh-Hant": "目前位置"
+        }
+      },
+      {
         "name": "RejoinRoute",
         "en": "Rejoin saved route",
         "note": "The last step of a bike detour: the rider is back where the detour meets the saved route.",
@@ -4878,6 +5067,32 @@
           "it": "Fuori percorso: torna al percorso salvato",
           "zh-Hans": "已偏离路线，请返回已存路线",
           "zh-Hant": "已偏離路線，請返回已儲存路線"
+        }
+      },
+      {
+        "name": "Toward",
+        "en": "{instruction} toward {toward}",
+        "note": "An instruction with the place or road it heads for, from the road signs. {instruction} is a whole instruction such as \"Bear right onto Main Street\"; {toward} is a place or road name as the route gives it.",
+        "translations": {
+          "de": "{instruction}, Richtung {toward}",
+          "es": "{instruction} hacia {toward}",
+          "fr": "{instruction} vers {toward}",
+          "it": "{instruction} verso {toward}",
+          "zh-Hans": "{instruction}，朝{toward}方向",
+          "zh-Hant": "{instruction}，朝{toward}方向"
+        }
+      },
+      {
+        "name": "UseCrosswalk",
+        "en": "Use the crosswalk",
+        "note": "Said before a turn the rider makes by crossing the road at a pedestrian crossing.",
+        "translations": {
+          "de": "Fußgängerüberweg benutzen",
+          "es": "Usa el paso de peatones",
+          "fr": "Utilisez le passage piéton",
+          "it": "Usa le strisce pedonali",
+          "zh-Hans": "走人行横道",
+          "zh-Hant": "走行人穿越道"
         }
       },
       {

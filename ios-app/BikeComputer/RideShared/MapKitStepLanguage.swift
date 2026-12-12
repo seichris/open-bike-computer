@@ -88,6 +88,14 @@ nonisolated enum MapKitStepLanguageV1 {
                 }
             }
         }
+        // Apple Maps' English is read like the route service's: the street
+        // a continue is on, a heading, a sign's destination, a ferry's
+        // destination, a merge, the street of a U-turn and a crossing.
+        if NavigationTurnReaderV1.isEnglish(instruction), !isLastStep {
+            var read = NavigationTurnReaderV1.providerTurn(fromEnglish: instruction, maneuver: kind.maneuver)
+            if isFirstStep, read.kind == .straight { read.kind = .depart }
+            return read
+        }
         if isFirstStep, kind == .straight { kind = .depart }
         return NavigationTurnV1(kind: kind, street: street, exit: exit)
     }
@@ -213,7 +221,7 @@ nonisolated enum MapKitStepLanguageV1 {
     /// Ausfahrt", "第2个出口", "2番目の出口", "두 번째 출구".
     static func roundaboutExit(in text: String) -> Int? {
         let lowercased = text.lowercased()
-        for number in 1...9 where ["第\(number)个", "第\(number)個", "\(number)番目"]
+        for number in (1...10).reversed() where ["第\(number)个", "第\(number)個", "\(number)番目"]
             .contains(where: lowercased.contains) {
             return number
         }

@@ -274,6 +274,8 @@ class InstructionTemplateTests(unittest.TestCase):
                     self.assertEqual(sorted(generator.template_placeholders(text)), english)
         for language, words in self.section["exitOrdinals"].items():
             self.assertEqual(len(words), 10, language)
+        for language, words in self.section["compassHeadings"].items():
+            self.assertEqual(len(set(words)), 8, language)
 
     def test_every_turn_has_a_form_with_and_without_a_street(self):
         turns = [name for name in self.templates if name + "Onto" in self.templates]
@@ -333,6 +335,8 @@ class InstructionTemplateTests(unittest.TestCase):
         broken(lambda s: entry(s, "TurnLeft").__setitem__("note", ""), "note")
         broken(lambda s: s["templates"].append(copy.deepcopy(entry(s, "TurnLeft"))), "duplicate")
         broken(lambda s: s["exitOrdinals"]["de"].pop(), "exitOrdinals")
+        broken(lambda s: s["compassHeadings"]["fr"].pop(), "compassHeadings")
+        broken(lambda s: s["compassHeadings"]["it"].__setitem__(1, "nord"), "compassHeadings")
 
     def test_swift_table_has_every_template_and_language(self):
         swift = generator.SWIFT_TEMPLATES_OUTPUT.read_text(encoding="utf-8")

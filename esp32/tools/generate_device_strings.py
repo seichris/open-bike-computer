@@ -232,6 +232,8 @@ def validate(document: dict) -> None:
 # Instruction templates: `{name}` placeholders, filled by the app's writer.
 TEMPLATE_PLACEHOLDER = re.compile(r"\{([a-z]+)\}")
 EXIT_ORDINAL_COUNT = 10
+# north, northeast, east, southeast, south, southwest, west, northwest
+COMPASS_HEADING_COUNT = 8
 
 
 def template_placeholders(text: str) -> list[str]:
@@ -302,6 +304,15 @@ def validate_instruction_templates(document: dict) -> None:
                 any(not isinstance(word, str) or not word or word != word.strip() or "{" in word
                     for word in words):
             raise StringTableError(f"exitOrdinals.{language} must be {EXIT_ORDINAL_COUNT} nonempty words")
+    headings = section.get("compassHeadings")
+    if not isinstance(headings, dict) or set(headings) != set(languages):
+        raise StringTableError("instructionTemplates.compassHeadings needs every language")
+    for language, words in headings.items():
+        if not isinstance(words, list) or len(words) != COMPASS_HEADING_COUNT or \
+                any(not isinstance(word, str) or not word or word != word.strip() or "{" in word
+                    for word in words) or len(set(words)) != len(words):
+            raise StringTableError(
+                f"compassHeadings.{language} must be {COMPASS_HEADING_COUNT} distinct nonempty words")
 
 
 def substitute(document: dict, value, language: str):
@@ -527,7 +538,18 @@ def render_swift_templates(document: dict) -> str:
     for code in languages:
         words = ", ".join(swift_string(word) for word in section["exitOrdinals"][code])
         lines.append(f"        case .{SWIFT_LANGUAGE_CASES[code]}: words = [{words}]")
-    lines += ["        }", "        return words[exit - 1]", "    }"]
+    lines += ["        }", "        return words[exit - 1]", "    }", "",
+              "    /// The word for a compass heading that `DepartHeading` and `WalkHeading` name.",
+              "    static func compassHeading(",
+              "        _ heading: NavigationCompassHeadingV1,",
+              "        in language: NavigationInstructionLanguageV1",
+              "    ) -> String {",
+              "        let words: [String]",
+              "        switch language {"]
+    for code in languages:
+        words = ", ".join(swift_string(word) for word in section["compassHeadings"][code])
+        lines.append(f"        case .{SWIFT_LANGUAGE_CASES[code]}: words = [{words}]")
+    lines += ["        }", "        return words[heading.rawValue]", "    }"]
     for code in languages:
         lines += ["", f"    private static func {SWIFT_LANGUAGE_CASES[code]}(",
                   "        _ template: NavigationInstructionTemplateV1", "    ) -> String {",

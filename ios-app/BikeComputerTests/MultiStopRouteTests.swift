@@ -752,22 +752,22 @@ extension OfflineRouteSaveTests {
         }
         let lisbonSteps: [String] = lisbon.route.steps.map(\.instruction)
         // The steps are data; their English is written from the templates.
-        // "the walkway" is not a street name, and a ferry without the
-        // service's street field is just the ferry.
+        // "the walkway" is not a street name. The ferry's name and the walk
+        // off it, south, are read from the service's sentences.
         let expectedLisbonSteps: [String] = [
             "Turn left. " + walkNotice(140),
             "Turn right",
-            "Take the ferry",
-            "Continue",
+            "Take the ferry (Cacilhas – Cais do Sodré Ferry)",
+            "Walk your bike south",
             "Turn left onto Rua do Ginjal",
             "Your destination is on the right"
         ]
-        let lisbonTurns: [NavigationTurnV1?] = lisbon.route.steps.map(\.turn)
+        let lisbonTurns: [NavigationTurnV1?] = lisbon.route.steps.map(\.resolvedTurn)
         let expectedLisbonTurns: [NavigationTurnV1?] = [
             NavigationTurnV1(kind: .left, walkAfterMeters: 140),
             NavigationTurnV1(kind: .right),
-            NavigationTurnV1(kind: .ferry),
-            NavigationTurnV1(kind: .straight),
+            NavigationTurnV1(kind: .ferry, street: "Cacilhas – Cais do Sodré Ferry"),
+            NavigationTurnV1(kind: .walk, heading: .south),
             NavigationTurnV1(kind: .left, street: "Rua do Ginjal"),
             NavigationTurnV1(kind: .arriveRight)
         ]
@@ -824,7 +824,7 @@ extension OfflineRouteSaveTests {
             from: detourRoute,
             localeIdentifier: "en_PT"
         )
-        check(detour.steps.first?.instruction == "Turn right" && detour.steps.first?.turn?.walkAfterMeters == nil,
+        check(detour.steps.first?.instruction == "Turn right" && detour.steps.first?.resolvedTurn.walkAfterMeters == nil,
             "The detour conversion adds no walk notice unless asked")
 
         // Lengths read in the rider's units.

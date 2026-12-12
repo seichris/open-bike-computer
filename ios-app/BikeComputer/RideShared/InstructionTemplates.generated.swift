@@ -16,6 +16,8 @@ nonisolated enum NavigationInstructionLanguageV1: String, CaseIterable, Codable,
 /// placeholders; the note for translators is in device-strings.json.
 nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable, Sendable {
     case depart = "Depart"
+    case departHeading = "DepartHeading"
+    case departHeadingOnto = "DepartHeadingOnto"
     case departOnto = "DepartOnto"
     case `continue` = "Continue"
     case continueOnto = "ContinueOnto"
@@ -52,6 +54,11 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
     case exitRoundabout = "ExitRoundabout"
     case exitRoundaboutOnto = "ExitRoundaboutOnto"
     case ferry = "Ferry"
+    case ferryTo = "FerryTo"
+    case walk = "Walk"
+    case walkOnto = "WalkOnto"
+    case walkHeading = "WalkHeading"
+    case walkHeadingOnto = "WalkHeadingOnto"
     case ferryOnto = "FerryOnto"
     case arrive = "Arrive"
     case arriveLeft = "ArriveLeft"
@@ -60,8 +67,12 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
     case continueTo = "ContinueTo"
     case followGPXRoute = "FollowGPXRoute"
     case followStravaRoute = "FollowStravaRoute"
+    case placeDroppedPin = "PlaceDroppedPin"
+    case placeCurrentLocation = "PlaceCurrentLocation"
     case rejoinRoute = "RejoinRoute"
     case offRoute = "OffRoute"
+    case toward = "Toward"
+    case useCrosswalk = "UseCrosswalk"
     case walkNotice = "WalkNotice"
     case sentences = "Sentences"
     case speechIn = "SpeechIn"
@@ -98,13 +109,17 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
              .roundaboutRight,
              .exitRoundabout,
              .ferry,
+             .walk,
              .arrive,
              .arriveLeft,
              .arriveRight,
              .followGPXRoute,
              .followStravaRoute,
+             .placeDroppedPin,
+             .placeCurrentLocation,
              .rejoinRoute,
              .offRoute,
+             .useCrosswalk,
              .speechArrived,
              .speechRerouting,
              .speechBackOnRoute,
@@ -123,12 +138,21 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
             return ["exit", "street"]
         case .sentences:
             return ["first", "second"]
+        case .departHeading,
+             .walkHeading:
+            return ["heading"]
+        case .departHeadingOnto,
+             .walkHeadingOnto:
+            return ["heading", "street"]
+        case .toward:
+            return ["instruction", "toward"]
         case .distanceMeters,
              .distanceKilometers,
              .distanceFeet,
              .distanceMiles:
             return ["number"]
-        case .arriveAt,
+        case .ferryTo,
+             .arriveAt,
              .continueTo:
             return ["place"]
         case .departOnto,
@@ -148,6 +172,7 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
              .roundaboutLeftOnto,
              .roundaboutRightOnto,
              .exitRoundaboutOnto,
+             .walkOnto,
              .ferryOnto:
             return ["street"]
         }
@@ -186,11 +211,31 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         return words[exit - 1]
     }
 
+    /// The word for a compass heading that `DepartHeading` and `WalkHeading` name.
+    static func compassHeading(
+        _ heading: NavigationCompassHeadingV1,
+        in language: NavigationInstructionLanguageV1
+    ) -> String {
+        let words: [String]
+        switch language {
+        case .english: words = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
+        case .german: words = ["Norden", "Nordosten", "Osten", "Südosten", "Süden", "Südwesten", "Westen", "Nordwesten"]
+        case .spanish: words = ["norte", "noreste", "este", "sureste", "sur", "suroeste", "oeste", "noroeste"]
+        case .french: words = ["nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest"]
+        case .italian: words = ["nord", "nord-est", "est", "sud-est", "sud", "sud-ovest", "ovest", "nord-ovest"]
+        case .chineseSimplified: words = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
+        case .chineseTraditional: words = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"]
+        }
+        return words[heading.rawValue]
+    }
+
     private static func english(
         _ template: NavigationInstructionTemplateV1
     ) -> String {
         switch template {
         case .depart: return "Start"
+        case .departHeading: return "Head {heading}"
+        case .departHeadingOnto: return "Head {heading} on {street}"
         case .departOnto: return "Start on {street}"
         case .`continue`: return "Continue"
         case .continueOnto: return "Continue onto {street}"
@@ -227,6 +272,11 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .exitRoundabout: return "Exit the roundabout"
         case .exitRoundaboutOnto: return "Exit the roundabout onto {street}"
         case .ferry: return "Take the ferry"
+        case .ferryTo: return "Take the ferry to {place}"
+        case .walk: return "Walk your bike"
+        case .walkOnto: return "Walk your bike on {street}"
+        case .walkHeading: return "Walk your bike {heading}"
+        case .walkHeadingOnto: return "Walk your bike {heading} on {street}"
         case .ferryOnto: return "Take the ferry ({street})"
         case .arrive: return "Arrive at the destination"
         case .arriveLeft: return "Your destination is on the left"
@@ -235,8 +285,12 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .continueTo: return "Continue to {place}"
         case .followGPXRoute: return "Follow imported GPX route"
         case .followStravaRoute: return "Follow Strava route"
+        case .placeDroppedPin: return "Dropped Pin"
+        case .placeCurrentLocation: return "Current Location"
         case .rejoinRoute: return "Rejoin saved route"
         case .offRoute: return "Off route — return to saved route"
+        case .toward: return "{instruction} toward {toward}"
+        case .useCrosswalk: return "Use the crosswalk"
         case .walkNotice: return "Walk your bike {distance}"
         case .sentences: return "{first}. {second}"
         case .speechIn: return "In {distance}, {instruction}"
@@ -259,6 +313,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
     ) -> String {
         switch template {
         case .depart: return "Losfahren"
+        case .departHeading: return "Richtung {heading} losfahren"
+        case .departHeadingOnto: return "Auf {street} Richtung {heading} losfahren"
         case .departOnto: return "Losfahren auf {street}"
         case .`continue`: return "Weiter"
         case .continueOnto: return "Weiter auf {street}"
@@ -295,6 +351,11 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .exitRoundabout: return "Kreisverkehr verlassen"
         case .exitRoundaboutOnto: return "Kreisverkehr verlassen auf {street}"
         case .ferry: return "Fähre nehmen"
+        case .ferryTo: return "Fähre nach {place} nehmen"
+        case .walk: return "Fahrrad schieben"
+        case .walkOnto: return "Fahrrad auf {street} schieben"
+        case .walkHeading: return "Fahrrad Richtung {heading} schieben"
+        case .walkHeadingOnto: return "Fahrrad auf {street} Richtung {heading} schieben"
         case .ferryOnto: return "Fähre nehmen ({street})"
         case .arrive: return "Ankunft am Ziel"
         case .arriveLeft: return "Dein Ziel befindet sich links"
@@ -303,8 +364,12 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .continueTo: return "Weiter zu {place}"
         case .followGPXRoute: return "Der importierten GPX-Route folgen"
         case .followStravaRoute: return "Der Strava-Route folgen"
+        case .placeDroppedPin: return "Markierung"
+        case .placeCurrentLocation: return "Aktueller Ort"
         case .rejoinRoute: return "Zurück zur gespeicherten Route"
         case .offRoute: return "Abseits der Route – zurück zur gespeicherten Route"
+        case .toward: return "{instruction}, Richtung {toward}"
+        case .useCrosswalk: return "Fußgängerüberweg benutzen"
         case .walkNotice: return "Fahrrad {distance} schieben"
         case .sentences: return "{first}. {second}"
         case .speechIn: return "In {distance} {instruction}"
@@ -327,6 +392,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
     ) -> String {
         switch template {
         case .depart: return "Inicia la ruta"
+        case .departHeading: return "Inicia la ruta hacia el {heading}"
+        case .departHeadingOnto: return "Inicia la ruta hacia el {heading} por {street}"
         case .departOnto: return "Inicia en {street}"
         case .`continue`: return "Continúa"
         case .continueOnto: return "Continúa por {street}"
@@ -363,6 +430,11 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .exitRoundabout: return "Sal de la rotonda"
         case .exitRoundaboutOnto: return "Sal de la rotonda por {street}"
         case .ferry: return "Toma el ferry"
+        case .ferryTo: return "Toma el ferry a {place}"
+        case .walk: return "Camina con la bici"
+        case .walkOnto: return "Camina con la bici por {street}"
+        case .walkHeading: return "Camina con la bici hacia el {heading}"
+        case .walkHeadingOnto: return "Camina con la bici hacia el {heading} por {street}"
         case .ferryOnto: return "Toma el ferry ({street})"
         case .arrive: return "Llegada al destino"
         case .arriveLeft: return "Tu destino está a la izquierda"
@@ -371,8 +443,12 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .continueTo: return "Continúa hasta {place}"
         case .followGPXRoute: return "Sigue la ruta GPX importada"
         case .followStravaRoute: return "Sigue la ruta de Strava"
+        case .placeDroppedPin: return "Marcador"
+        case .placeCurrentLocation: return "Ubicación actual"
         case .rejoinRoute: return "Vuelve a la ruta guardada"
         case .offRoute: return "Fuera de ruta: vuelve a la ruta guardada"
+        case .toward: return "{instruction} hacia {toward}"
+        case .useCrosswalk: return "Usa el paso de peatones"
         case .walkNotice: return "Camina con la bici {distance}"
         case .sentences: return "{first}. {second}"
         case .speechIn: return "En {distance}, {instruction}"
@@ -395,6 +471,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
     ) -> String {
         switch template {
         case .depart: return "Départ"
+        case .departHeading: return "Départ vers le {heading}"
+        case .departHeadingOnto: return "Départ vers le {heading} sur {street}"
         case .departOnto: return "Départ sur {street}"
         case .`continue`: return "Continuez"
         case .continueOnto: return "Continuez sur {street}"
@@ -431,6 +509,11 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .exitRoundabout: return "Sortez du rond-point"
         case .exitRoundaboutOnto: return "Sortez du rond-point sur {street}"
         case .ferry: return "Prenez le ferry"
+        case .ferryTo: return "Prenez le ferry pour {place}"
+        case .walk: return "Poussez votre vélo"
+        case .walkOnto: return "Poussez votre vélo sur {street}"
+        case .walkHeading: return "Poussez votre vélo vers le {heading}"
+        case .walkHeadingOnto: return "Poussez votre vélo vers le {heading} sur {street}"
         case .ferryOnto: return "Prenez le ferry ({street})"
         case .arrive: return "Arrivée à destination"
         case .arriveLeft: return "Votre destination est à gauche"
@@ -439,8 +522,12 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .continueTo: return "Continuez jusqu'à {place}"
         case .followGPXRoute: return "Suivez l'itinéraire GPX importé"
         case .followStravaRoute: return "Suivez l'itinéraire Strava"
+        case .placeDroppedPin: return "Épingle"
+        case .placeCurrentLocation: return "Position actuelle"
         case .rejoinRoute: return "Rejoignez l'itinéraire enregistré"
         case .offRoute: return "Hors itinéraire : rejoignez l'itinéraire enregistré"
+        case .toward: return "{instruction} vers {toward}"
+        case .useCrosswalk: return "Utilisez le passage piéton"
         case .walkNotice: return "Poussez votre vélo sur {distance}"
         case .sentences: return "{first}. {second}"
         case .speechIn: return "Dans {distance}, {instruction}"
@@ -463,6 +550,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
     ) -> String {
         switch template {
         case .depart: return "Parti"
+        case .departHeading: return "Parti verso {heading}"
+        case .departHeadingOnto: return "Parti verso {heading} su {street}"
         case .departOnto: return "Parti da {street}"
         case .`continue`: return "Continua"
         case .continueOnto: return "Continua su {street}"
@@ -499,6 +588,11 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .exitRoundabout: return "Esci dalla rotonda"
         case .exitRoundaboutOnto: return "Esci dalla rotonda su {street}"
         case .ferry: return "Prendi il traghetto"
+        case .ferryTo: return "Prendi il traghetto per {place}"
+        case .walk: return "Porta la bici a mano"
+        case .walkOnto: return "Porta la bici a mano su {street}"
+        case .walkHeading: return "Porta la bici a mano verso {heading}"
+        case .walkHeadingOnto: return "Porta la bici a mano verso {heading} su {street}"
         case .ferryOnto: return "Prendi il traghetto ({street})"
         case .arrive: return "Arrivo a destinazione"
         case .arriveLeft: return "La destinazione è sulla sinistra"
@@ -507,8 +601,12 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .continueTo: return "Prosegui fino a {place}"
         case .followGPXRoute: return "Segui il percorso GPX importato"
         case .followStravaRoute: return "Segui il percorso Strava"
+        case .placeDroppedPin: return "Segnaposto"
+        case .placeCurrentLocation: return "Posizione attuale"
         case .rejoinRoute: return "Torna al percorso salvato"
         case .offRoute: return "Fuori percorso: torna al percorso salvato"
+        case .toward: return "{instruction} verso {toward}"
+        case .useCrosswalk: return "Usa le strisce pedonali"
         case .walkNotice: return "Porta la bici a mano per {distance}"
         case .sentences: return "{first}. {second}"
         case .speechIn: return "Tra {distance}, {instruction}"
@@ -531,6 +629,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
     ) -> String {
         switch template {
         case .depart: return "出发"
+        case .departHeading: return "向{heading}出发"
+        case .departHeadingOnto: return "沿{street}向{heading}出发"
         case .departOnto: return "从{street}出发"
         case .`continue`: return "继续前行"
         case .continueOnto: return "继续前行进入{street}"
@@ -567,6 +667,11 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .exitRoundabout: return "驶出环岛"
         case .exitRoundaboutOnto: return "驶出环岛，进入{street}"
         case .ferry: return "乘坐轮渡"
+        case .ferryTo: return "乘坐轮渡前往{place}"
+        case .walk: return "推车步行"
+        case .walkOnto: return "沿{street}推车步行"
+        case .walkHeading: return "向{heading}推车步行"
+        case .walkHeadingOnto: return "沿{street}向{heading}推车步行"
         case .ferryOnto: return "乘坐轮渡（{street}）"
         case .arrive: return "到达目的地"
         case .arriveLeft: return "目的地在左侧"
@@ -575,8 +680,12 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .continueTo: return "继续前往{place}"
         case .followGPXRoute: return "沿导入的 GPX 路线骑行"
         case .followStravaRoute: return "沿 Strava 路线骑行"
+        case .placeDroppedPin: return "已放置的大头针"
+        case .placeCurrentLocation: return "当前位置"
         case .rejoinRoute: return "返回已存路线"
         case .offRoute: return "已偏离路线，请返回已存路线"
+        case .toward: return "{instruction}，朝{toward}方向"
+        case .useCrosswalk: return "走人行横道"
         case .walkNotice: return "推车步行 {distance}"
         case .sentences: return "{first}。{second}"
         case .speechIn: return "{distance}后，{instruction}"
@@ -599,6 +708,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
     ) -> String {
         switch template {
         case .depart: return "出發"
+        case .departHeading: return "向{heading}出發"
+        case .departHeadingOnto: return "沿{street}向{heading}出發"
         case .departOnto: return "從{street}出發"
         case .`continue`: return "繼續前進"
         case .continueOnto: return "繼續往{street}前進"
@@ -635,6 +746,11 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .exitRoundabout: return "駛出圓環"
         case .exitRoundaboutOnto: return "駛出圓環，進入{street}"
         case .ferry: return "搭乘渡輪"
+        case .ferryTo: return "搭乘渡輪前往{place}"
+        case .walk: return "牽車步行"
+        case .walkOnto: return "沿{street}牽車步行"
+        case .walkHeading: return "向{heading}牽車步行"
+        case .walkHeadingOnto: return "沿{street}向{heading}牽車步行"
         case .ferryOnto: return "搭乘渡輪（{street}）"
         case .arrive: return "抵達目的地"
         case .arriveLeft: return "目的地在左側"
@@ -643,8 +759,12 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .continueTo: return "繼續前往{place}"
         case .followGPXRoute: return "沿匯入的 GPX 路線騎行"
         case .followStravaRoute: return "沿 Strava 路線騎行"
+        case .placeDroppedPin: return "已放置的大頭針"
+        case .placeCurrentLocation: return "目前位置"
         case .rejoinRoute: return "返回已儲存路線"
         case .offRoute: return "已偏離路線，請返回已儲存路線"
+        case .toward: return "{instruction}，朝{toward}方向"
+        case .useCrosswalk: return "走行人穿越道"
         case .walkNotice: return "牽車步行 {distance}"
         case .sentences: return "{first}。{second}"
         case .speechIn: return "{distance}後，{instruction}"

@@ -1028,6 +1028,18 @@
         "saved-route-detour-core"
       ]
     },
+    "route-archive-compatibility": {
+      "sources": [
+        "ios-app/BikeComputer/RideShared/GPXRouteImporter.swift",
+        "ios-app/BikeComputer/RideShared/RouteInstructionLanguage.swift",
+        "ios-app/BikeComputer/RideShared/StravaRouteURL.swift",
+        "ios-app/BikeComputer/RideShared/StravaAthleteRoutes.swift",
+        "ios-app/tests/route-archive-compatibility/main.swift"
+      ],
+      "groups": [
+        "saved-route-detour-core"
+      ]
+    },
     "saved-route-detour-sources": {
       "sources": [
         "ios-app/BikeComputer/RideShared/CyclingDirectionsFallback.swift",

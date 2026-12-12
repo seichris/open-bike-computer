@@ -4311,7 +4311,7 @@ class BLEManager: NSObject, ObservableObject {
     
     /// Send navigation data to ESP32
     @discardableResult
-    func sendNavigationData(_ data: String) -> Bool {
+    func sendNavigationData(_ data: String, turn: NavigationTurnV1? = nil) -> Bool {
         if data != WatchRidePacketEncoderV1.navigationIdlePacket {
             supersedePendingNavigationClear()
         }
@@ -4323,7 +4323,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         
         let maxLength = min(endpoint.maximumWriteLength, NavigationPacketBuilder.protocolMaxBytes)
-        guard let dataToSend = NavigationPacketBuilder.data(from: data, maxLength: maxLength) else {
+        guard let dataToSend = NavigationPacketBuilder.data(from: data, maxLength: maxLength, turn: turn) else {
             log("Failed to encode navigation data")
             return false
         }

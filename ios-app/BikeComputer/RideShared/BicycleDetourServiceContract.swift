@@ -241,20 +241,34 @@ nonisolated enum BicycleDetourServiceConversionV1 {
     /// The data of the step that announces `action`, the maneuver at the
     /// end of `geometry`. The service's `street` and `exit` come first; a
     /// maneuver without them (a route saved earlier, an older server) has
-    /// them read from its English sentence, as Apple Maps steps are.
+    /// them read from its English sentence, as Apple Maps steps are. The
+    /// sentence also gives what has no field: the heading a ride or walk
+    /// sets off in, a sign's destination and a ferry's name.
     static func turn(
         for action: BicycleDetourServiceResponseV1.Maneuver,
         after geometry: BicycleDetourServiceResponseV1.Maneuver
     ) -> NavigationTurnV1 {
         let ferry = BicycleDetourServiceResponseV1.Maneuver.ferryMode
         let boardsFerry = action.type == 28 || (action.mode == ferry && geometry.mode != ferry)
-        let kind = boardsFerry ? .ferry : turnKind(forValhallaType: action.type)
-        let street = NavigationTurnV1.name(action.street) ??
-            NavigationTurnReaderV1.street(inEnglish: action.instruction)
-        let exit = kind == .roundabout
-            ? action.exit ?? NavigationTurnReaderV1.roundaboutExit(inEnglish: action.instruction)
-            : nil
-        return NavigationTurnV1(kind: kind, street: street, exit: exit)
+        let read = NavigationTurnReaderV1.providerTurn(
+            fromEnglish: action.instruction,
+            maneuver: maneuver(forValhallaType: action.type)
+        )
+        var kind = boardsFerry ? .ferry : turnKind(forValhallaType: action.type)
+        // "Walk south on the walkway" off a ferry, "Bike north on Main Street".
+        if kind == .depart || kind == .straight, read.kind == .depart || read.kind == .walk, read.heading != nil {
+            kind = read.kind
+        }
+        if kind == .depart, action.mode == BicycleDetourServiceResponseV1.Maneuver.walkMode { kind = .walk }
+        let exit = kind == .roundabout ? action.exit ?? read.exit : nil
+        return NavigationTurnV1(
+            kind: kind,
+            street: NavigationTurnV1.name(action.street) ?? read.street,
+            exit: exit,
+            place: kind == .ferry ? read.place : nil,
+            heading: kind == .depart || kind == .walk ? read.heading : nil,
+            toward: read.toward
+        )
     }
 
     /// Valhalla `TripDirections.Maneuver.Type` → the kind of instruction.

@@ -83,9 +83,12 @@ nonisolated enum ManeuverV1: String, Codable, CaseIterable, Equatable {
 /// the special cases in `NavigationTurnV1`, the sentence is written from the
 /// instruction templates in the reader's language when it is shown, spoken
 /// or sent to the Bicino (`NavigationInstructionWriterV1`).
-nonisolated enum NavigationTurnKindV1: String, Codable, CaseIterable, Hashable, Sendable {
-    /// The first step: the rider sets off.
+nonisolated enum NavigationTurnKindV1: String, CaseIterable, Hashable, Sendable {
+    /// The first step: the rider sets off, in `heading` when it is known.
     case depart
+    /// A step the rider walks, pushing the bike (after a ferry, on a
+    /// pedestrian way), in `heading` when it is known.
+    case walk
     /// Go on ahead ("Continue").
     case straight
     case bearLeft
@@ -114,6 +117,11 @@ nonisolated enum NavigationTurnKindV1: String, Codable, CaseIterable, Hashable, 
     /// A named stop of a planned route, or the named end of an imported
     /// one; `place` is the name.
     case arriveAt
+    /// A planned stop the rider set with a dropped pin or at their
+    /// location; the app's own name for it is written in the reader's
+    /// language.
+    case arriveAtDroppedPin
+    case arriveAtCurrentLocation
     /// An imported route's named point, a cue rather than a stop.
     case continueTo
     /// A stretch of an imported route with no named point.
@@ -127,7 +135,7 @@ nonisolated enum NavigationTurnKindV1: String, Codable, CaseIterable, Hashable, 
     /// the way onto the saved route.
     var maneuver: ManeuverV1 {
         switch self {
-        case .depart, .straight, .merge, .exitRoundabout, .ferry, .continueTo,
+        case .depart, .walk, .straight, .merge, .exitRoundabout, .ferry, .continueTo,
              .followGPXRoute, .followStravaRoute, .rejoinRoute:
             .straight
         case .bearLeft, .keepLeft: .slightLeft
@@ -138,8 +146,14 @@ nonisolated enum NavigationTurnKindV1: String, Codable, CaseIterable, Hashable, 
         case .sharpRight: .sharpRight
         case .uTurn: .uTurn
         case .roundabout, .roundaboutStraight, .roundaboutLeft, .roundaboutRight: .roundabout
-        case .arrive, .arriveLeft, .arriveRight, .arriveAt: .arrive
+        case .arrive, .arriveLeft, .arriveRight, .arriveAt, .arriveAtDroppedPin,
+             .arriveAtCurrentLocation: .arrive
         }
+    }
+
+    /// A planned route's stop, passed straight through when it is not the end.
+    var isStopArrival: Bool {
+        self == .arriveAt || self == .arriveAtDroppedPin || self == .arriveAtCurrentLocation
     }
 
     /// The kind an arrow stands for when nothing more is known.
@@ -159,8 +173,26 @@ nonisolated enum NavigationTurnKindV1: String, Codable, CaseIterable, Hashable, 
     }
 }
 
-/// A step's instruction as data, stored with the route.
-nonisolated struct NavigationTurnV1: Codable, Equatable, Hashable, Sendable {
+/// A compass direction, in the order of the templates' `compassHeadings`.
+nonisolated enum NavigationCompassHeadingV1: Int, CaseIterable, Hashable, Sendable {
+    case north, northeast, east, southeast, south, southwest, west, northwest
+
+    /// "north", "southeast": the English word, as the route service and
+    /// Apple Maps write it.
+    init?(english word: String) {
+        let lower = word.lowercased()
+        guard let heading = Self.allCases.first(where: {
+            NavigationInstructionTemplatesV1.compassHeading($0, in: .english) == lower
+        }) else { return nil }
+        self = heading
+    }
+}
+
+/// A step's instruction as data. A route stores it as the step's English
+/// sentence, written from the templates (`NavigationRouteStepV1`), so
+/// archives keep the form every app version reads; the data is read back
+/// from that sentence.
+nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
     /// Longest street or place name kept, in Unicode scalars (the route
     /// service sends at most 256; the server checks the same count).
     static let maximumNameCharacters = 256
@@ -172,8 +204,15 @@ nonisolated struct NavigationTurnV1: Codable, Equatable, Hashable, Sendable {
     var street: String?
     /// The roundabout exit to take, counted from the entry.
     var exit: Int?
-    /// The stop or point `arriveAt` and `continueTo` name.
+    /// The stop or point `arriveAt` and `continueTo` name, or where a
+    /// ferry goes.
     var place: String?
+    /// The compass direction a `depart` or `walk` step sets off in.
+    var heading: NavigationCompassHeadingV1?
+    /// The place or road the step heads for, from the road signs.
+    var toward: String?
+    /// The turn is made by crossing the road at a pedestrian crossing.
+    var usesCrosswalk: Bool
     /// The route starts on foot for this long, said before the step.
     var walkBeforeMeters: Double?
     /// A walk of this length begins where the step ends, said after it.
@@ -184,6 +223,9 @@ nonisolated struct NavigationTurnV1: Codable, Equatable, Hashable, Sendable {
         street: String? = nil,
         exit: Int? = nil,
         place: String? = nil,
+        heading: NavigationCompassHeadingV1? = nil,
+        toward: String? = nil,
+        usesCrosswalk: Bool = false,
         walkBeforeMeters: Double? = nil,
         walkAfterMeters: Double? = nil
     ) {
@@ -191,6 +233,9 @@ nonisolated struct NavigationTurnV1: Codable, Equatable, Hashable, Sendable {
         self.street = Self.name(street)
         self.exit = exit.flatMap { Self.exitRange.contains($0) ? $0 : nil }
         self.place = Self.name(place)
+        self.heading = heading
+        self.toward = Self.name(toward)
+        self.usesCrosswalk = usesCrosswalk
         self.walkBeforeMeters = walkBeforeMeters
         self.walkAfterMeters = walkAfterMeters
     }
@@ -206,6 +251,7 @@ nonisolated struct NavigationTurnV1: Codable, Equatable, Hashable, Sendable {
     var isValid: Bool {
         (street.map { Self.name($0) == $0 } ?? true) &&
             (place.map { Self.name($0) == $0 } ?? true) &&
+            (toward.map { Self.name($0) == $0 } ?? true) &&
             (exit.map { Self.exitRange.contains($0) } ?? true) &&
             [walkBeforeMeters, walkAfterMeters].allSatisfy { meters in
                 meters.map { $0.isFinite && $0 > 0 && $0 <= 1_000_000 } ?? true
@@ -217,25 +263,24 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
     let id: UInt32
     let geometryStartIndex: Int
     let geometryEndIndex: Int
-    /// The step's English sentence, written from the templates when the
-    /// step has `turn`. A step saved before steps carried their data keeps
-    /// the provider's English text here, and `resolvedTurn` reads it.
+    /// The step's English sentence. A step made from data stores the
+    /// sentence the templates write (`NavigationInstructionWriterV1
+    /// .storedSentence`), which `resolvedTurn` reads back exactly; a step
+    /// saved earlier keeps the provider's English, which it reads as well
+    /// as it can. The data itself is never stored, so a route archive has
+    /// the same fields for every app version.
     let instruction: String
     let maneuver: ManeuverV1
     let distanceMeters: Double
-    /// The instruction as data. Absent from routes saved before it existed.
-    let turn: NavigationTurnV1?
 
-    /// A step as saved before steps carried their data, or one whose
-    /// sentence is given as is.
+    /// A step whose sentence is given as is.
     init(
         id: UInt32,
         geometryStartIndex: Int,
         geometryEndIndex: Int,
         instruction: String,
         maneuver: ManeuverV1,
-        distanceMeters: Double,
-        turn: NavigationTurnV1? = nil
+        distanceMeters: Double
     ) {
         self.id = id
         self.geometryStartIndex = geometryStartIndex
@@ -243,7 +288,6 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
         self.instruction = instruction
         self.maneuver = maneuver
         self.distanceMeters = distanceMeters
-        self.turn = turn
     }
 
     /// A step written from its data: the English sentence from the
@@ -262,13 +306,12 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
             geometryEndIndex: geometryEndIndex,
             instruction: NavigationInstructionWriterV1.storedSentence(for: turn),
             maneuver: maneuver ?? turn.kind.maneuver,
-            distanceMeters: distanceMeters,
-            turn: turn
+            distanceMeters: distanceMeters
         )
     }
 
-    /// The same step over other geometry or with another arrow; the data
-    /// and the sentence go with it.
+    /// The same step over other geometry or with another arrow; the
+    /// sentence goes with it.
     func with(
         id: UInt32? = nil,
         geometryStartIndex: Int? = nil,
@@ -282,15 +325,13 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
             geometryEndIndex: geometryEndIndex ?? self.geometryEndIndex,
             instruction: instruction,
             maneuver: maneuver ?? self.maneuver,
-            distanceMeters: distanceMeters ?? self.distanceMeters,
-            turn: turn
+            distanceMeters: distanceMeters ?? self.distanceMeters
         )
     }
 
-    /// The step as data: its own, or read from the English sentence of a
-    /// step saved before steps carried their data.
+    /// The step as data, read from its English sentence.
     var resolvedTurn: NavigationTurnV1 {
-        turn ?? NavigationTurnReaderV1.turn(fromEnglish: instruction, maneuver: maneuver)
+        NavigationTurnReaderV1.turn(fromEnglish: instruction, maneuver: maneuver)
     }
 }
 
@@ -536,8 +577,7 @@ nonisolated extension NavigationRouteV1 {
                 throw NavigationRouteValidationError.invalidStepDistance(index: index)
             }
             guard !step.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  step.instruction.utf8.count <= 1_024,
-                  step.turn?.isValid ?? true else {
+                  step.instruction.utf8.count <= 1_024 else {
                 throw NavigationRouteValidationError.invalidInstruction(index: index)
             }
         }
