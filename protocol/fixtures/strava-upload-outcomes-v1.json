@@ -1,0 +1,1151 @@
+{
+  "schema": 1,
+  "description": "Strava's answers to an upload post and an upload status read, and what each means to Bicino. The app and the map server must both pass every case. The first table row that fits decides; see map-platform/backend/map_platform/strava_outcomes.py.",
+  "knownFileProblems": [],
+  "outcomes": [
+    "deletedOnStrava",
+    "duplicate",
+    "onStrava",
+    "beingConfirmed",
+    "fileUnreadable",
+    "unclear",
+    "fileNotAccepted",
+    "tokenRefused",
+    "rateLimited",
+    "noAnswerForUpload",
+    "readAgain"
+  ],
+  "cases": [
+    {
+      "name": "deleted status",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"THE CREATED ACTIVITY HAS BEEN DELETED.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status beside an activity ID",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status beside an activity ID (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"THE CREATED ACTIVITY HAS BEEN DELETED.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status beside an activity ID (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status beside an activity ID (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status beside an activity ID (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted status beside an activity ID (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted in error",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted in error (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"THE CREATED ACTIVITY HAS BEEN DELETED.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted in error (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted in error (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted in error (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "deleted in error (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "deletedOnStrava",
+        "activityId": null
+      }
+    },
+    {
+      "name": "duplicate with a number in text",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate with a number in text (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"TEST_WALK.GPX DUPLICATE OF ACTIVITY 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate with a number in text (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate with a number in text (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate with a number in text (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate with a number in text (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate with a number in a link",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of <a href='/activities/9007199254740993' target='_blank'>activity</a>\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "duplicate with a number in a link (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"RIDE.TCX.GZ DUPLICATE OF <A HREF='/ACTIVITIES/9007199254740993' TARGET='_BLANK'>ACTIVITY</A>\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "duplicate with a number in a link (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of &lt;a href=&#39;&#x2F;activities&#x2F;9007199254740993&#39; target=&#39;_blank&#39;&gt;activity&lt;&#x2F;a&gt;\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "duplicate with a number in a link (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of \\\\u003ca href=\\\\u0027\\\\/activities\\\\/9007199254740993\\\\u0027 target=\\\\u0027_blank\\\\u0027\\\\u003eactivity\\\\u003c\\\\/a\\\\u003e\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "duplicate with a number in a link (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of \\\\u0026lt;a href=\\\\u0026#39;\\\\u0026#x2F;activities\\\\u0026#x2F;9007199254740993\\\\u0026#39; target=\\\\u0026#39;_blank\\\\u0026#39;\\\\u0026gt;activity\\\\u0026lt;\\\\u0026#x2F;a\\\\u0026gt;\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "duplicate with a number in a link (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of \\u003ca href=\\u0027\\/activities\\/9007199254740993\\u0027 target=\\u0027_blank\\u0027\\u003eactivity\\u003c\\/a\\u003e\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "duplicate on a refused post",
+      "httpStatus": 400,
+      "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate on a refused post (upper case)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"RIDE.TCX.GZ DUPLICATE OF ACTIVITY 21234316\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate on a refused post (html)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate on a refused post (json in text)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate on a refused post (html in json in text)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate on a refused post (json escapes)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316"
+      }
+    },
+    {
+      "name": "duplicate without a number",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null
+      }
+    },
+    {
+      "name": "duplicate without a number (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"RIDE.TCX.GZ DUPLICATE OF AN ACTIVITY\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null
+      }
+    },
+    {
+      "name": "duplicate without a number (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null
+      }
+    },
+    {
+      "name": "duplicate without a number (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null
+      }
+    },
+    {
+      "name": "duplicate without a number (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null
+      }
+    },
+    {
+      "name": "duplicate without a number (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null
+      }
+    },
+    {
+      "name": "activity ID",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "activity ID (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"YOUR ACTIVITY IS READY.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "activity ID (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "activity ID (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "activity ID (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "activity ID (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
+      "post": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      },
+      "status": {
+        "outcome": "onStrava",
+        "activityId": "9007199254740993"
+      }
+    },
+    {
+      "name": "upload ID without error",
+      "httpStatus": 201,
+      "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID without error (upper case)",
+      "httpStatus": 201,
+      "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"YOUR ACTIVITY IS STILL BEING PROCESSED.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID without error (html)",
+      "httpStatus": 201,
+      "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID without error (json in text)",
+      "httpStatus": 201,
+      "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID without error (html in json in text)",
+      "httpStatus": 201,
+      "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID without error (json escapes)",
+      "httpStatus": 201,
+      "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID as a number only",
+      "httpStatus": 201,
+      "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID as a number only (upper case)",
+      "httpStatus": 201,
+      "body": "{\"id\": 12345, \"error\": null, \"status\": \"YOUR ACTIVITY IS STILL BEING PROCESSED.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID as a number only (html)",
+      "httpStatus": 201,
+      "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID as a number only (json in text)",
+      "httpStatus": 201,
+      "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID as a number only (html in json in text)",
+      "httpStatus": 201,
+      "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID as a number only (json escapes)",
+      "httpStatus": 201,
+      "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text (upper case)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"SOMETHING NEW WENT WRONG.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text (html)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text (json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text (html in json in text)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text (json escapes)",
+      "httpStatus": 200,
+      "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text on a refused post",
+      "httpStatus": 400,
+      "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text on a refused post (upper case)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"SOMETHING NEW WENT WRONG.\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text on a refused post (html)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text on a refused post (json in text)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text on a refused post (html in json in text)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unknown error text on a refused post (json escapes)",
+      "httpStatus": 400,
+      "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "refused post without error text",
+      "httpStatus": 400,
+      "body": "{\"message\": \"Bad Request\"}",
+      "post": {
+        "outcome": "fileNotAccepted",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "conflict without error text",
+      "httpStatus": 409,
+      "body": "{}",
+      "post": {
+        "outcome": "fileNotAccepted",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "file too large",
+      "httpStatus": 413,
+      "body": "",
+      "post": {
+        "outcome": "fileNotAccepted",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unsupported media",
+      "httpStatus": 415,
+      "body": "{\"message\": \"Unsupported\"}",
+      "post": {
+        "outcome": "fileNotAccepted",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "unprocessable",
+      "httpStatus": 422,
+      "body": "{\"message\": \"Unprocessable\"}",
+      "post": {
+        "outcome": "fileNotAccepted",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null
+      }
+    },
+    {
+      "name": "token refused",
+      "httpStatus": 401,
+      "body": "{\"message\": \"Authorization Error\", \"errors\": [{\"resource\": \"Athlete\", \"field\": \"access_token\", \"code\": \"invalid\"}]}",
+      "post": {
+        "outcome": "tokenRefused",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "tokenRefused",
+        "activityId": null
+      }
+    },
+    {
+      "name": "permission refused",
+      "httpStatus": 403,
+      "body": "{\"message\": \"Forbidden\"}",
+      "post": {
+        "outcome": "tokenRefused",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "tokenRefused",
+        "activityId": null
+      }
+    },
+    {
+      "name": "limits",
+      "httpStatus": 429,
+      "body": "{\"message\": \"Rate Limit Exceeded\"}",
+      "post": {
+        "outcome": "rateLimited",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "rateLimited",
+        "activityId": null
+      }
+    },
+    {
+      "name": "not found",
+      "httpStatus": 404,
+      "body": "{\"message\": \"Record Not Found\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "noAnswerForUpload",
+        "activityId": null
+      }
+    },
+    {
+      "name": "server error",
+      "httpStatus": 503,
+      "body": "",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "readAgain",
+        "activityId": null
+      }
+    },
+    {
+      "name": "server error with a body",
+      "httpStatus": 500,
+      "body": "{\"message\": \"Error\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "readAgain",
+        "activityId": null
+      }
+    },
+    {
+      "name": "2xx without an upload ID",
+      "httpStatus": 201,
+      "body": "{\"status\": \"Your activity is still being processed.\"}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "readAgain",
+        "activityId": null
+      }
+    },
+    {
+      "name": "2xx that is not JSON",
+      "httpStatus": 200,
+      "body": "<html>ok</html>",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "readAgain",
+        "activityId": null
+      }
+    },
+    {
+      "name": "upload ID that is not positive",
+      "httpStatus": 201,
+      "body": "{\"id\": 0, \"id_str\": \"0\", \"error\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "readAgain",
+        "activityId": null
+      }
+    },
+    {
+      "name": "a true where an ID belongs",
+      "httpStatus": 201,
+      "body": "{\"id\": true, \"error\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null
+      },
+      "status": {
+        "outcome": "readAgain",
+        "activityId": null
+      }
+    }
+  ]
+}

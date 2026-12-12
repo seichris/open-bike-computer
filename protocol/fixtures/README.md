@@ -39,3 +39,20 @@ profiles without the POI reader and `map_pois` for profiles with it.
 both builds; `MapCompatibilityContractTests.swift` decodes both lines and
 installs the frozen durable map corpus against them. See
 [durable map compatibility](../../docs/map-compatibility-contract.md).
+
+# Strava upload answers
+
+`strava-upload-outcomes-v1.json` holds answers from Strava's uploads endpoint
+and what each means to Bicino, once for the answer to the post (read by the
+app) and once for an upload status read (read by the map server). The table
+itself is described in `map-platform/backend/map_platform/strava_outcomes.py`;
+the first row that fits decides. Every case with Strava's wording appears in
+plain form, in upper case, HTML-escaped, with JSON escapes left in the text,
+with both, and with the JSON encoder's own escapes. Activity and upload IDs
+exceed 53 bits, so a reader that goes through a double fails.
+
+`test_strava_outcomes.py` checks the server against every case; the app's
+tests must check the same file. `knownFileProblems` is empty: neither
+Strava's pages nor the Strava test showed a wording for a file it cannot read,
+and an unknown wording counts as unclear. Wording is learned with the probe on
+a test account, never from riders' answers.
