@@ -15,6 +15,9 @@ import Foundation
 
 let now = Date(timeIntervalSince1970: 1_765_500_000)
 
+// "Rua Dr. Silva Jr." ends in a period and "Dropped Pin" is the app's own
+// stop name, so this code stores both in quotation marks: every version's
+// reader checks an archive with quoted sentences.
 let gpx = """
 <?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Bicino fixture" xmlns="http://www.topografix.com/GPX/1/1">
@@ -24,9 +27,9 @@ let gpx = """
     <rtept lat="38.7071" lon="-9.1355"/>
     <rtept lat="38.7068" lon="-9.1400"/>
     <rtept lat="38.7060" lon="-9.1450"><name>Praça do Comércio</name></rtept>
-    <rtept lat="38.7055" lon="-9.1500"/>
+    <rtept lat="38.7055" lon="-9.1500"><name>Rua Dr. Silva Jr.</name></rtept>
     <rtept lat="38.7050" lon="-9.1550"/>
-    <rtept lat="38.7045" lon="-9.1600"><name>Cais do Sodré</name></rtept>
+    <rtept lat="38.7045" lon="-9.1600"><name>Dropped Pin</name></rtept>
   </rte>
 </gpx>
 """

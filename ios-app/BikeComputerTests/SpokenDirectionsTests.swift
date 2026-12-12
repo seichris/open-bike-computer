@@ -121,6 +121,7 @@ struct SpokenDirectionsTests {
         testQueuePolicy()
         testPhrasing()
         testEveryLanguage()
+        testEarlierSavedSteps()
         guard failures == 0 else {
             fputs("\(failures) spoken directions check(s) failed\n", stderr)
             exit(1)
@@ -463,6 +464,45 @@ struct SpokenDirectionsTests {
 
     /// The planner speaks the app's language, from the same templates as
     /// the screens. Each language hears the whole city ride.
+    /// Apple Maps steps an earlier app version saved in the phone's
+    /// language: spoken from their data in the app's language where the
+    /// wording is known, and as saved where it is not; never as a plain
+    /// "Continue".
+    static func testEarlierSavedSteps() {
+        func turn(_ saved: String, _ maneuver: ManeuverV1) -> NavigationTurnV1 {
+            NavigationRouteStepV1(id: 2, geometryStartIndex: 3, geometryEndIndex: 8, instruction: saved,
+                                  maneuver: maneuver, distanceMeters: 300).resolvedTurn
+        }
+        let legs = [
+            Leg(turn: turn("Links abbiegen auf Hauptstraße", .straight), meters: 600),
+            Leg(turn: turn("Im Kreisverkehr die zweite Ausfahrt nehmen auf Drove Road", .straight), meters: 400),
+            Leg(turn: turn("Gire a la izquierda en Calle Mayor", .straight), meters: 400),
+            Leg(turn: turn("Поверните налево на Тверскую улицу", .straight), meters: 400),
+            Leg(turn: NavigationTurnV1(kind: .arrive), meters: 300),
+        ]
+        let now: [NavigationInstructionLanguageV1: [String]] = [
+            .english: ["Turn left onto Hauptstraße.", "At the roundabout, take the second exit onto Drove Road."],
+            .german: ["Links abbiegen auf Hauptstraße.", "Im Kreisverkehr die zweite Ausfahrt auf Drove Road nehmen."],
+            .spanish: ["Gira a la izquierda por Hauptstraße.", "En la rotonda, toma la segunda salida por Drove Road."],
+            .french: ["Tournez à gauche sur Hauptstraße.", "Au rond-point, prenez la deuxième sortie sur Drove Road."],
+            .italian: ["Gira a sinistra su Hauptstraße.", "Alla rotonda, prendi la seconda uscita su Drove Road."],
+            .chineseSimplified: ["左转进入 Hauptstraße。", "在环岛处，从第2个出口驶出，进入 Drove Road。"],
+            .chineseTraditional: ["左轉進入 Hauptstraße。", "在圓環，從第2個出口駛出，進入 Drove Road。"],
+        ]
+        for language in NavigationInstructionLanguageV1.allCases {
+            var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: language)
+            let said = ride(legs, speed: 5, planner: &planner).map(\.text)
+            let stop = language.isChinese ? "。" : "."
+            for sentence in (now[language] ?? []) + [
+                "Gire a la izquierda en Calle Mayor" + stop, "Поверните налево на Тверскую улицу" + stop,
+            ] {
+                expect(said.contains(sentence), "\(language.rawValue) says \(sentence): \(said)")
+            }
+            let continueWord = NavigationInstructionWriterV1.sentence(for: NavigationTurnV1(kind: .straight), in: language)
+            expect(!said.contains(continueWord + stop), "\(language.rawValue) never says a bare continue: \(said)")
+        }
+    }
+
     static func testEveryLanguage() {
         let expected: [NavigationInstructionLanguageV1: [String]] = [
             .english: [

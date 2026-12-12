@@ -4359,7 +4359,7 @@
         "en": "Head {heading}",
         "note": "First step of a route, the rider sets off in a compass direction. No street known. {heading} is a compass direction from compassHeadings (north, southeast).",
         "translations": {
-          "de": "Richtung {heading} losfahren",
+          "de": "Nach {heading} losfahren",
           "es": "Inicia la ruta hacia el {heading}",
           "fr": "Départ vers le {heading}",
           "it": "Parti verso {heading}",
@@ -4372,7 +4372,7 @@
         "en": "Head {heading} on {street}",
         "note": "First step of a route, the rider sets off along {street} in a compass direction. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
         "translations": {
-          "de": "Auf {street} Richtung {heading} losfahren",
+          "de": "Auf {street} nach {heading} losfahren",
           "es": "Inicia la ruta hacia el {heading} por {street}",
           "fr": "Départ vers le {heading} sur {street}",
           "it": "Parti verso {heading} su {street}",
@@ -4599,6 +4599,19 @@
           "it": "Fai inversione a U su {street}",
           "zh-Hans": "掉头进入{street}",
           "zh-Hant": "迴轉進入{street}"
+        }
+      },
+      {
+        "name": "UTurnAt",
+        "en": "Make a U-turn at {place}",
+        "note": "Turn around at {place}, the crossing street or landmark where the rider turns back; the rider stays on the same road. {place} is a name as the route gives it (Chinese keeps Latin names as given).",
+        "translations": {
+          "de": "Bei {place} wenden",
+          "es": "Cambia de sentido en {place}",
+          "fr": "Faites demi-tour à {place}",
+          "it": "Fai inversione a U a {place}",
+          "zh-Hans": "在{place}掉头",
+          "zh-Hant": "在{place}迴轉"
         }
       },
       {
@@ -4892,7 +4905,7 @@
         "en": "Walk your bike {heading}",
         "note": "A step the rider walks in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast).",
         "translations": {
-          "de": "Fahrrad Richtung {heading} schieben",
+          "de": "Fahrrad nach {heading} schieben",
           "es": "Camina con la bici hacia el {heading}",
           "fr": "Poussez votre vélo vers le {heading}",
           "it": "Porta la bici a mano verso {heading}",
@@ -4905,7 +4918,7 @@
         "en": "Walk your bike {heading} on {street}",
         "note": "A step the rider walks along {street} in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
         "translations": {
-          "de": "Fahrrad auf {street} Richtung {heading} schieben",
+          "de": "Fahrrad auf {street} nach {heading} schieben",
           "es": "Camina con la bici hacia el {heading} por {street}",
           "fr": "Poussez votre vélo vers le {heading} sur {street}",
           "it": "Porta la bici a mano verso {heading} su {street}",

@@ -60,7 +60,9 @@ nonisolated extension NavigationInstructionLanguageV1 {
 /// `InstructionTemplates.generated.swift`). One writer for every reader:
 /// the Bicino (`NavigationInstructionLanguageV1.device`), the iPhone and
 /// Watch screens and spoken directions (`.app`), and the English sentence a
-/// route stores (`storedSentence`).
+/// route stores (`storedSentence`). A step whose saved sentence no reader
+/// understands (`NavigationTurnV1.verbatim`) keeps that sentence for every
+/// one of them.
 nonisolated enum NavigationInstructionWriterV1 {
     /// A stored step sentence stays well inside the 1,024 bytes the route
     /// contract allows.
@@ -75,6 +77,7 @@ nonisolated enum NavigationInstructionWriterV1 {
         in language: NavigationInstructionLanguageV1,
         usesMetricSystem: Bool = riderUsesMetricSystem
     ) -> String {
+        if let verbatim = turn.verbatim { return verbatim }
         var parts: [String] = []
         if let meters = turn.walkBeforeMeters {
             parts.append(walkNotice(meters: meters, in: language, usesMetricSystem: usesMetricSystem))
@@ -96,11 +99,40 @@ nonisolated enum NavigationInstructionWriterV1 {
     /// The English sentence a route stores for a step. It is the step's
     /// data in the form every app version reads, so it does not depend on
     /// the phone that writes it: walks are always in metres, and
-    /// `NavigationTurnReaderV1` reads every field back.
+    /// `NavigationTurnReaderV1` reads every field back exactly.
+    ///
+    /// The plain sentence is stored when it reads back as the step's data.
+    /// A name that makes it read otherwise ("Hauptstr.", "A toward B", a
+    /// stop named "Dropped Pin" or "Destination") is stored in quotation
+    /// marks instead, every name of the step quoted and a quotation mark in
+    /// a name doubled: `Turn left onto "Hauptstr."`. An earlier app version
+    /// shows that sentence as it is.
     static func storedSentence(for turn: NavigationTurnV1) -> String {
-        fitted(turn, maximumBytes: maximumStoredBytes) {
-            sentence(for: $0, in: .english, usesMetricSystem: true)
+        if let verbatim = turn.verbatim {
+            var text = verbatim
+            while text.utf8.count > maximumStoredBytes { text.removeLast() }
+            return text
         }
+        return fitted(turn, maximumBytes: maximumStoredBytes, storedForm)
+    }
+
+    private static func storedForm(_ turn: NavigationTurnV1) -> String {
+        let plain = sentence(for: turn, in: .english, usesMetricSystem: true)
+        var marked = turn
+        marked.street = turn.street.map(quoted)
+        marked.place = turn.place.map(quoted)
+        marked.toward = turn.toward.map(quoted)
+        let quotedSentence = sentence(for: marked, in: .english, usesMetricSystem: true)
+        guard quotedSentence != plain else { return plain }
+        let maneuver = turn.kind.maneuver
+        return NavigationTurnReaderV1.turn(fromStored: plain, maneuver: maneuver) ==
+            NavigationTurnReaderV1.turn(fromStored: quotedSentence, maneuver: maneuver) ? plain : quotedSentence
+    }
+
+    /// A name in quotation marks, a quotation mark in it doubled:
+    /// `Hauptstr.` becomes `"Hauptstr."`.
+    static func quoted(_ name: String) -> String {
+        "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
     /// The line the iPhone, the Watch and the Bicino show. The arrow
@@ -281,7 +313,9 @@ nonisolated enum NavigationInstructionWriterV1 {
         case .right: return form(.turnRight, .turnRightOnto)
         case .sharpLeft: return form(.sharpLeft, .sharpLeftOnto)
         case .sharpRight: return form(.sharpRight, .sharpRightOnto)
-        case .uTurn: return form(.uTurn, .uTurnOnto)
+        case .uTurn:
+            if street == nil, let place = turn.place { return text(.uTurnAt, in: language, ["place": place]) }
+            return form(.uTurn, .uTurnOnto)
         case .keepLeft: return form(.keepLeft, .keepLeftOnto)
         case .keepRight: return form(.keepRight, .keepRightOnto)
         case .merge: return form(.merge, .mergeOnto)
@@ -317,18 +351,26 @@ nonisolated enum NavigationInstructionWriterV1 {
     }
 }
 
-/// Reads a step's data from its English sentence. A sentence the templates
+/// Reads a step's data from its saved sentence. A sentence the templates
 /// wrote (`NavigationInstructionWriterV1.storedSentence`) is read back
-/// exactly. Other English is read as well as it can be: a route saved by an
-/// earlier app version, a route-service maneuver without `street` or `exit`
-/// (an older server), and Apple Maps' English.
+/// exactly. A sentence saved by an earlier app version is read as well as
+/// it can be: the route service's English, Apple Maps' English, and Apple
+/// Maps' wording in the other languages `MapKitStepLanguageV1` reads. A
+/// sentence none of them understands is kept as it is
+/// (`NavigationTurnV1.verbatim`) rather than read as a plain continue.
 nonisolated enum NavigationTurnReaderV1 {
-    static func turn(fromEnglish instruction: String, maneuver: ManeuverV1) -> NavigationTurnV1 {
+    static func turn(
+        fromStored instruction: String,
+        maneuver: ManeuverV1,
+        isFirstStep: Bool = false
+    ) -> NavigationTurnV1 {
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The templates end without a period; the route service's and the
-        // earlier app's sentences end with one.
-        if !text.hasSuffix("."), let turn = templateTurn(text) { return turn }
-        return providerTurn(fromEnglish: text, maneuver: maneuver)
+        if let turn = templateTurn(text) { return turn }
+        if isEnglish(text) { return providerTurn(fromEnglish: text, maneuver: maneuver) }
+        if let turn = MapKitStepLanguageV1.savedTurn(from: text, maneuver: maneuver, isFirstStep: isFirstStep) {
+            return turn
+        }
+        return NavigationTurnV1(kind: NavigationTurnKindV1(maneuver: maneuver), verbatim: text)
     }
 
     // MARK: The templates' English
@@ -338,6 +380,11 @@ nonisolated enum NavigationTurnReaderV1 {
         let expression: NSRegularExpression
         let fields: [String]
         let literalLength: Int
+        /// The words before the first name: a quick test before the
+        /// expression.
+        let prefix: String
+        /// Names in quotation marks (`NavigationInstructionWriterV1.quoted`).
+        let quoted: Bool
     }
 
     /// Each sentence form a turn can take, with the kind it stands for.
@@ -348,7 +395,7 @@ nonisolated enum NavigationTurnReaderV1 {
         (.bearLeft, .bearLeft), (.bearLeftOnto, .bearLeft), (.bearRight, .bearRight), (.bearRightOnto, .bearRight),
         (.turnLeft, .left), (.turnLeftOnto, .left), (.turnRight, .right), (.turnRightOnto, .right),
         (.sharpLeft, .sharpLeft), (.sharpLeftOnto, .sharpLeft), (.sharpRight, .sharpRight),
-        (.sharpRightOnto, .sharpRight), (.uTurn, .uTurn), (.uTurnOnto, .uTurn),
+        (.sharpRightOnto, .sharpRight), (.uTurn, .uTurn), (.uTurnOnto, .uTurn), (.uTurnAt, .uTurn),
         (.keepLeft, .keepLeft), (.keepLeftOnto, .keepLeft), (.keepRight, .keepRight), (.keepRightOnto, .keepRight),
         (.merge, .merge), (.mergeOnto, .merge),
         (.roundaboutEnter, .roundabout), (.roundaboutEnterOnto, .roundabout),
@@ -363,6 +410,9 @@ nonisolated enum NavigationTurnReaderV1 {
         (.followStravaRoute, .followStravaRoute), (.rejoinRoute, .rejoinRoute)
     ]
 
+    /// The quoted forms first: their names are read exactly. Then the plain
+    /// forms, a form without names first, then the longer wording: "Arrive
+    /// at the destination" before "Arrive at {place}".
     private static let patterns: [Pattern] = {
         let english = NavigationInstructionLanguageV1.english
         let exits = NavigationTurnV1.exitRange.compactMap {
@@ -371,35 +421,49 @@ nonisolated enum NavigationTurnReaderV1 {
         let headings = NavigationCompassHeadingV1.allCases.map {
             NavigationInstructionTemplatesV1.compassHeading($0, in: english)
         }
-        let toward = NSRegularExpression.escapedPattern(
-            for: NavigationInstructionTemplatesV1.text(.toward, in: english)
-        ).replacingOccurrences(of: "\\{instruction\\}", with: "").replacingOccurrences(of: "\\{toward\\}", with: "(.+)")
-        return templateKinds.map { template, kind in
-            let text = NavigationInstructionTemplatesV1.text(template, in: english)
-            var expression = NSRegularExpression.escapedPattern(for: text)
-            var literal = text
-            var fields: [(String.Index, String)] = []
-            for name in template.placeholders {
-                let group = switch name {
-                case "exit": "(" + exits.joined(separator: "|") + ")"
-                case "heading": "(" + headings.joined(separator: "|") + ")"
-                default: "(.+?)"
-                }
-                expression = expression.replacingOccurrences(of: "\\{\(name)\\}", with: group)
-                if let range = text.range(of: "{\(name)}") { fields.append((range.lowerBound, name)) }
-                literal = literal.replacingOccurrences(of: "{\(name)}", with: "")
+        func forms(quoted: Bool) -> [Pattern] {
+            let name = quoted ? "\"((?:[^\"]|\"\")*)\"" : "(.+?)"
+            let toward = NSRegularExpression.escapedPattern(
+                for: NavigationInstructionTemplatesV1.text(.toward, in: english)
+            ).replacingOccurrences(of: "\\{instruction\\}", with: "")
+                .replacingOccurrences(of: "\\{toward\\}", with: quoted ? name : "(.+)")
+            // The app's own stop names are part of the wording, not a name.
+            let stops = [(NavigationTurnKindV1.arriveAtDroppedPin, NavigationInstructionTemplateV1.placeDroppedPin),
+                         (.arriveAtCurrentLocation, .placeCurrentLocation)].map { kind, name in
+                (NavigationInstructionWriterV1.text(.arriveAt, in: english, [
+                    "place": NavigationInstructionTemplatesV1.text(name, in: english)
+                ]), [String](), kind)
             }
-            return Pattern(
-                kind: kind,
-                // swiftlint:disable:next force_try
-                expression: try! NSRegularExpression(pattern: "^" + expression + "(?:" + toward + ")?$"),
-                fields: fields.sorted { $0.0 < $1.0 }.map(\.1),
-                literalLength: literal.count
-            )
+            let wordings = templateKinds.map { template, kind in
+                (NavigationInstructionTemplatesV1.text(template, in: english), template.placeholders, kind)
+            } + stops
+            return wordings.map { text, placeholders, kind in
+                var expression = NSRegularExpression.escapedPattern(for: text)
+                var literal = text
+                var fields: [(String.Index, String)] = []
+                for field in placeholders {
+                    let group = switch field {
+                    case "exit": "(" + exits.joined(separator: "|") + ")"
+                    case "heading": "(" + headings.joined(separator: "|") + ")"
+                    default: name
+                    }
+                    expression = expression.replacingOccurrences(of: "\\{\(field)\\}", with: group)
+                    if let range = text.range(of: "{\(field)}") { fields.append((range.lowerBound, field)) }
+                    literal = literal.replacingOccurrences(of: "{\(field)}", with: "")
+                }
+                return Pattern(
+                    kind: kind,
+                    // swiftlint:disable:next force_try
+                    expression: try! NSRegularExpression(pattern: "^" + expression + "(?:" + toward + ")?$"),
+                    fields: fields.sorted { $0.0 < $1.0 }.map(\.1),
+                    literalLength: literal.count,
+                    prefix: String(text.prefix { $0 != "{" }),
+                    quoted: quoted
+                )
+            }
+            .sorted { ($0.fields.isEmpty ? 1 : 0, $0.literalLength) > ($1.fields.isEmpty ? 1 : 0, $1.literalLength) }
         }
-        // A form without names first, then the longer wording: "Arrive at
-        // the destination" before "Arrive at {place}".
-        .sorted { ($0.fields.isEmpty ? 1 : 0, $0.literalLength) > ($1.fields.isEmpty ? 1 : 0, $1.literalLength) }
+        return forms(quoted: true) + forms(quoted: false)
     }()
 
     private static func templateTurn(_ sentence: String) -> NavigationTurnV1? {
@@ -427,27 +491,26 @@ nonisolated enum NavigationTurnReaderV1 {
             text = String(text[..<start.lowerBound])
         }
         let range = NSRange(text.startIndex..., in: text)
-        for pattern in patterns {
+        // A plain sentence that ends in a period is the route service's or
+        // an earlier app version's: the writer quotes a name ending in one.
+        let plainAllowed = !sentence.hasSuffix(".")
+        for pattern in patterns where (pattern.quoted || plainAllowed) && text.hasPrefix(pattern.prefix) {
             guard let match = pattern.expression.firstMatch(in: text, range: range) else { continue }
             func group(_ index: Int) -> String? {
                 guard let found = Range(match.range(at: index), in: text) else { return nil }
-                return String(text[found])
+                let value = String(text[found])
+                return pattern.quoted ? value.replacingOccurrences(of: "\"\"", with: "\"") : value
             }
             var values: [String: String] = [:]
             for (index, name) in pattern.fields.enumerated() { values[name] = group(index + 1) }
             var kind = pattern.kind
             var place = values["place"]
-            if kind == .arriveAt, let name = place {
-                if name == NavigationInstructionTemplatesV1.text(.placeDroppedPin, in: english) {
-                    kind = .arriveAtDroppedPin
-                    place = nil
-                } else if name == NavigationInstructionTemplatesV1.text(.placeCurrentLocation, in: english) {
-                    kind = .arriveAtCurrentLocation
-                    place = nil
-                } else if ["destination", "your destination"].contains(name.lowercased()) {
-                    kind = .arrive
-                    place = nil
-                }
+            // A quoted name is the name, even "Dropped Pin" or "Destination".
+            // Apple Maps' "Arrive at destination", as an earlier app saved it.
+            if kind == .arriveAt, !pattern.quoted, let name = place,
+               ["destination", "your destination"].contains(name.lowercased()) {
+                kind = .arrive
+                place = nil
             }
             return NavigationTurnV1(
                 kind: kind,
@@ -549,12 +612,14 @@ nonisolated enum NavigationTurnReaderV1 {
             return make(.ferry, street: lower == "take the ferry" ? nil : name)
         }
         if lower.hasPrefix("merge") { return make(.merge, street: street) }
-        // "Make a U-turn at Midsummer Boulevard".
+        // "Make a U-turn onto Main Street"; "Make a U-turn at Midsummer
+        // Boulevard" turns back at a crossing street and stays on the road.
         if lower.contains("u-turn") || lower.contains("u turn") {
+            if let street { return make(.uTurn, street: street) }
             let at = bare.range(of: " at ", options: .backwards).flatMap {
                 NavigationTurnV1.name(String(bare[$0.upperBound...]))
             }.flatMap { $0.first?.isLowercase == false ? $0 : nil }
-            return make(.uTurn, street: street ?? at)
+            return make(.uTurn, place: at)
         }
         let wording = street.map { bare.replacingOccurrences(of: $0, with: "") }?.lowercased() ?? lower
         switch maneuver {

@@ -11,6 +11,8 @@ enum NavigationInstructionWriterTests {
         testEnglishReader()
         testStoredStepsKeepTheirHash()
         testStoredSentencesReadBackExactly()
+        testNamesWithTemplateWordsReadBackExactly()
+        testEarlierAppleMapsStepsInEveryLanguage()
         testStoredWalksDoNotDependOnThePhone()
         testProviderEnglishKeepsItsMeaning()
         testAppPlaceholderStops()
@@ -124,7 +126,7 @@ enum NavigationInstructionWriterTests {
     /// Steps saved before steps carried data are read from their English.
     static func testEnglishReader() {
         func read(_ text: String, _ maneuver: ManeuverV1) -> NavigationTurnV1 {
-            NavigationTurnReaderV1.turn(fromEnglish: text, maneuver: maneuver)
+            NavigationTurnReaderV1.turn(fromStored: text, maneuver: maneuver)
         }
         assertEqual(read("Turn left onto Avebury Boulevard", .left),
                     NavigationTurnV1(kind: .left, street: "Avebury Boulevard"), "onto")
@@ -152,7 +154,9 @@ enum NavigationInstructionWriterTests {
         assertEqual(read("Follow Strava route", .straight), NavigationTurnV1(kind: .followStravaRoute), "Strava")
         assertEqual(read("Rejoin saved route", .right), NavigationTurnV1(kind: .rejoinRoute), "a detour's rejoin")
         assertEqual(read("Make a U-turn at Midsummer Boulevard.", .uTurn),
-                    NavigationTurnV1(kind: .uTurn, street: "Midsummer Boulevard"), "the street of a U-turn")
+                    NavigationTurnV1(kind: .uTurn, place: "Midsummer Boulevard"), "the crossing a U-turn is made at")
+        assertEqual(read("Make a left U-turn onto Main Street.", .uTurn),
+                    NavigationTurnV1(kind: .uTurn, street: "Main Street"), "the street a U-turn leads onto")
         assertEqual(read("Start on Saxon Gate West", .straight),
                     NavigationTurnV1(kind: .depart, street: "Saxon Gate West"), "the first step")
     }
@@ -183,6 +187,35 @@ enum NavigationInstructionWriterTests {
         assertEqual(NavigationTurnV1(kind: .left, street: "  ").street, nil, "a blank street is none")
     }
 
+    /// The turn its sentence states: the fields its kind writes. A field
+    /// the kind does not write (a heading on a left turn) is not stored.
+    static func written(_ turn: NavigationTurnV1) -> NavigationTurnV1 {
+        var turn = turn
+        let streetKinds: Set<NavigationTurnKindV1> = [
+            .depart, .walk, .straight, .bearLeft, .bearRight, .left, .right, .sharpLeft, .sharpRight, .uTurn,
+            .keepLeft, .keepRight, .merge, .roundabout, .roundaboutStraight, .roundaboutLeft, .roundaboutRight,
+            .exitRoundabout, .ferry, .continueTo
+        ]
+        if turn.kind == .continueTo, turn.place == nil { turn.kind = .straight }
+        if turn.kind == .arriveAt, turn.place == nil { turn.kind = .arrive }
+        if !streetKinds.contains(turn.kind) || (turn.kind == .ferry && turn.place != nil) ||
+            (turn.kind == .continueTo) {
+            turn.street = nil
+        }
+        if turn.kind != .roundabout { turn.exit = nil }
+        if turn.kind != .depart, turn.kind != .walk { turn.heading = nil }
+        let placeKinds: Set<NavigationTurnKindV1> = [.arriveAt, .continueTo, .ferry, .uTurn]
+        if !placeKinds.contains(turn.kind) || (turn.kind == .uTurn && turn.street != nil) { turn.place = nil }
+        return turn
+    }
+
+    private static func assertReadsBack(_ turn: NavigationTurnV1, _ context: String) {
+        let stored = NavigationInstructionWriterV1.storedSentence(for: turn)
+        let read = NavigationTurnReaderV1.turn(fromStored: stored, maneuver: turn.kind.maneuver)
+        assertEqual(read, written(turn), "\(context): \(stored) reads back exactly")
+        assert(stored.utf8.count <= NavigationInstructionWriterV1.maximumStoredBytes, "\(stored) fits the contract")
+    }
+
     /// Every sentence the templates write for a route reads back as the
     /// same data, so storing only the English sentence loses nothing.
     static func testStoredSentencesReadBackExactly() {
@@ -197,14 +230,14 @@ enum NavigationInstructionWriterTests {
                                 for walks in [(nil, nil), (90.0, nil), (nil, 1_800.0)] as [(Double?, Double?)] {
                                     let turn = NavigationTurnV1(
                                         kind: kind, street: street, exit: exit,
-                                        place: [.arriveAt, .continueTo, .ferry].contains(kind) ? "Café Nero" : nil,
+                                        place: [.arriveAt, .continueTo, .ferry, .uTurn].contains(kind) ? "Café Nero" : nil,
                                         heading: heading, toward: toward, usesCrosswalk: crosswalk,
                                         walkBeforeMeters: walks.0, walkAfterMeters: walks.1
                                     )
+                                    assertReadsBack(turn, "\(kind)")
                                     let stored = NavigationInstructionWriterV1.storedSentence(for: turn)
-                                    let read = NavigationTurnReaderV1.turn(fromEnglish: stored, maneuver: kind.maneuver)
-                                    assertEqual(NavigationInstructionWriterV1.storedSentence(for: read), stored,
-                                                "\(stored) reads back to the same sentence")
+                                    assert(!stored.contains("\""), "ordinary names are stored plainly: \(stored)")
+                                    let read = NavigationTurnReaderV1.turn(fromStored: stored, maneuver: kind.maneuver)
                                     for language in NavigationInstructionLanguageV1.allCases {
                                         assertEqual(NavigationInstructionWriterV1.sentence(for: read, in: language),
                                                     NavigationInstructionWriterV1.sentence(for: turn, in: language),
@@ -228,6 +261,7 @@ enum NavigationInstructionWriterTests {
             NavigationTurnV1(kind: .ferry, street: "Cacilhas – Cais do Sodré Ferry"),
             NavigationTurnV1(kind: .sharpLeft, street: "Ebertstraße", usesCrosswalk: true),
             NavigationTurnV1(kind: .uTurn, street: "Midsummer Boulevard"),
+            NavigationTurnV1(kind: .uTurn, place: "Midsummer Boulevard"),
             NavigationTurnV1(kind: .merge, street: "High Street"),
             NavigationTurnV1(kind: .left, street: "St. Mary's Road", walkBeforeMeters: 160),
             NavigationTurnV1(kind: .arriveAt, place: "Dropped Pins Café"),
@@ -240,6 +274,184 @@ enum NavigationInstructionWriterTests {
             let saved = try! JSONDecoder().decode(NavigationRouteStepV1.self, from: try! JSONEncoder().encode(step))
             assertEqual(saved.resolvedTurn, turn, "a saved \(step.instruction) keeps its data")
         }
+    }
+
+    /// Names that hold the templates' own words or punctuation, in every
+    /// field: what is stored reads back as exactly the same data.
+    static func testNamesWithTemplateWordsReadBackExactly() {
+        let names = [
+            "Hauptstr.", "Rua Dr. Silva Jr.", "Café, Inc.", "St. Mary's Road", "A toward B", "toward B", "A toward",
+            "Main onto Side", "Stratford on Avon Road", "North on Main", "on", "onto", "Destination",
+            "the destination", "your destination", "Dropped Pin", "Current Location", "Walk your bike",
+            "Walk your bike 5 m. Elm", "Elm. Walk your bike 200 m", "Elm. Walk your bike 1.8 km",
+            "Use the crosswalk. Elm", "Use the crosswalk", "Turn left onto Elm", "Rejoin saved route",
+            "Follow Strava route", "Take the ferry (X)", "X)", "(X", "north", "second", "a, b", ",", ".", "..",
+            "end.", "\"Quoted\"", "The \"Mall\"", "\"", "\"\"", "Say \"hi\" toward \"there\"",
+            "Line\nBreak", "中山路", "中山路。", "شارع السطوة/D90", "A/B", "Avenida 24 de Julho",
+            "Saint-Ouen. Walk your bike 1.8 km", "Arrive at X", ". Walk your bike 5 m", "X\" toward \"Y"
+        ]
+        var checked = 0
+        for kind in kinds {
+            for name in names {
+                let variants = [
+                    NavigationTurnV1(kind: kind, street: name, exit: 2, heading: .east),
+                    NavigationTurnV1(kind: kind, place: name),
+                    NavigationTurnV1(kind: kind, street: "Elm Street", toward: name),
+                    NavigationTurnV1(kind: kind, street: name, toward: name, usesCrosswalk: true),
+                    NavigationTurnV1(kind: kind, place: name, toward: "Lisboa", walkBeforeMeters: 50),
+                    NavigationTurnV1(kind: kind, street: name, walkAfterMeters: 200),
+                    NavigationTurnV1(kind: kind, street: name, place: name, toward: name,
+                                     walkBeforeMeters: 1_800, walkAfterMeters: 60)
+                ]
+                for turn in variants {
+                    assertReadsBack(turn, "\(kind) with \(name.debugDescription)")
+                    checked += 1
+                }
+            }
+        }
+        for first in names {
+            for second in names {
+                for turn in [
+                    NavigationTurnV1(kind: .left, street: first, toward: second),
+                    NavigationTurnV1(kind: .roundabout, street: first, exit: 3, toward: second),
+                    NavigationTurnV1(kind: .depart, street: first, heading: .north, toward: second),
+                    NavigationTurnV1(kind: .ferry, place: first, toward: second),
+                    NavigationTurnV1(kind: .uTurn, place: first, toward: second)
+                ] {
+                    assertReadsBack(turn, "\(first.debugDescription) toward \(second.debugDescription)")
+                    checked += 1
+                }
+            }
+        }
+        assert(checked > 20_000, "every kind with every name")
+
+        // The cases a review found, as the rider sees them.
+        func stored(_ turn: NavigationTurnV1) -> String { NavigationInstructionWriterV1.storedSentence(for: turn) }
+        func read(_ turn: NavigationTurnV1) -> NavigationTurnV1 {
+            NavigationTurnReaderV1.turn(fromStored: stored(turn), maneuver: turn.kind.maneuver)
+        }
+        let abbreviated = NavigationTurnV1(kind: .left, street: "Hauptstr.")
+        assertEqual(stored(abbreviated), "Turn left onto \"Hauptstr.\"", "a name ending in a period is quoted")
+        assertEqual(NavigationInstructionWriterV1.sentence(for: read(abbreviated), in: .german),
+                    "Links abbiegen auf Hauptstr.", "and keeps its period")
+        let walk = NavigationTurnV1(kind: .walk, street: "Rua Dr. Silva Jr.")
+        assertEqual(read(walk), walk, "a walk on such a street stays a walk")
+        let crossing = NavigationTurnV1(kind: .left, street: "Hauptstr.", usesCrosswalk: true)
+        assertEqual(stored(crossing), "Use the crosswalk. Turn left onto \"Hauptstr.\"", "the crossing is kept")
+        assertEqual(read(crossing), crossing, "and read")
+        for stop in ["Destination", "the destination", "your destination", "Dropped Pin", "Current Location"] {
+            let named = NavigationTurnV1(kind: .arriveAt, place: stop)
+            assertEqual(stored(named), "Arrive at \"\(stop)\"", "a stop named \(stop) is quoted")
+            assertEqual(read(named), named, "and stays the rider's \(stop)")
+            assertEqual(NavigationInstructionWriterV1.sentence(for: read(named), in: .german), "Ankunft: \(stop)",
+                        "in German too")
+        }
+        let toward = NavigationTurnV1(kind: .right, street: "Strada toward Mare")
+        assertEqual(read(toward), toward, "a name with toward in it is one street")
+        assertEqual(NavigationInstructionWriterV1.sentence(for: read(toward), in: .german),
+                    "Rechts abbiegen auf Strada toward Mare", "not a street and a sign")
+        // Ordinary names, as before, store the plain sentence.
+        assertEqual(stored(NavigationTurnV1(kind: .left, street: "St. Mary's Road", toward: "Hauptstr.")),
+                    "Turn left onto \"St. Mary's Road\" toward \"Hauptstr.\"", "a quoted sentence quotes every name")
+        assertEqual(stored(NavigationTurnV1(kind: .left, street: "Hauptstr.", toward: "Lisboa")),
+                    "Turn left onto Hauptstr. toward Lisboa", "a period inside the sentence needs no quotes")
+    }
+
+    /// Apple Maps steps an earlier app version saved in the phone's
+    /// language: read into data where the wording is known, shown, spoken
+    /// and sent as saved where it is not, never as a plain "Continue".
+    static func testEarlierAppleMapsStepsInEveryLanguage() {
+        struct Case {
+            let saved: String
+            let maneuver: ManeuverV1
+            let turn: NavigationTurnV1
+            var first = false
+        }
+        let cases = [
+            Case(saved: "Links abbiegen auf Hauptstraße", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .left, street: "Hauptstraße")),
+            Case(saved: "Tournez à gauche sur Rue de Rivoli", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .left, street: "Rue de Rivoli")),
+            Case(saved: "左转进入中山路", maneuver: .straight, turn: NavigationTurnV1(kind: .left, street: "中山路")),
+            Case(saved: "右轉進入中山北路", maneuver: .straight, turn: NavigationTurnV1(kind: .right, street: "中山北路")),
+            Case(saved: "Gira a destra su Via Roma", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .right, street: "Via Roma")),
+            Case(saved: "Gira a la izquierda por Calle Mayor", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .left, street: "Calle Mayor")),
+            Case(saved: "Im Kreisverkehr die zweite Ausfahrt nehmen auf Drove Road", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .roundabout, street: "Drove Road", exit: 2)),
+            Case(saved: "Starten auf Saxon Gate West", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .depart, street: "Saxon Gate West"), first: true),
+            Case(saved: "Has llegado al destino", maneuver: .arrive, turn: NavigationTurnV1(kind: .arrive)),
+            // Wording the readers know, around a name they cannot place.
+            Case(saved: "Gire a la izquierda en Calle Mayor", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .straight, verbatim: "Gire a la izquierda en Calle Mayor")),
+            Case(saved: "Bei Midsummer Boulevard wenden", maneuver: .uTurn,
+                 turn: NavigationTurnV1(kind: .uTurn, verbatim: "Bei Midsummer Boulevard wenden")),
+            // Wording no reader knows.
+            Case(saved: "Поверните налево на Тверскую улицу", maneuver: .straight,
+                 turn: NavigationTurnV1(kind: .straight, verbatim: "Поверните налево на Тверскую улицу")),
+            Case(saved: "Svolta a sinistra in Via Roma", maneuver: .left,
+                 turn: NavigationTurnV1(kind: .left, verbatim: "Svolta a sinistra in Via Roma"))
+        ]
+        for item in cases {
+            let step = NavigationRouteStepV1(id: 2, geometryStartIndex: item.first ? 0 : 4,
+                                             geometryEndIndex: 9, instruction: item.saved,
+                                             maneuver: item.maneuver, distanceMeters: 40)
+            let turn = step.resolvedTurn
+            assertEqual(turn, item.turn, "saved \(item.saved)")
+            let snapshot = NavigationSnapshotV1(
+                navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil, currentStepIndex: 1,
+                maneuver: step.maneuver, instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
+                distanceToManeuverMeters: 120, routeRemainingDistanceMeters: 500, expectedArrival: nil,
+                offRouteDistanceMeters: nil, mode: .offline, routeWindow: Data(), turn: turn
+            )
+            let watchPacket = String(decoding: WatchRidePacketEncoderV1.maneuver(snapshot), as: UTF8.self)
+            let phoneSnapshot = NavigationManeuverSnapshot(
+                iconID: step.maneuver.deviceIconID, distance: 120,
+                instruction: NavigationEngine.displayInstruction(turn, in: .device), turn: turn
+            )
+            let phonePacket = String(decoding: NavigationPacketBuilder.data(
+                from: phoneSnapshot.packet, maxLength: 96, turn: turn)!, as: UTF8.self)
+            if let verbatim = item.turn.verbatim {
+                for language in NavigationInstructionLanguageV1.allCases {
+                    assertEqual(NavigationEngine.displayInstruction(turn, in: language), verbatim,
+                                "the iPhone shows \(verbatim) as saved in \(language.rawValue)")
+                    assertEqual(NavigationInstructionWriterV1.sentence(for: turn, in: language), verbatim,
+                                "the Watch shows and the voice says it in \(language.rawValue)")
+                }
+                let prefix = "\(step.maneuver.deviceIconID)|120|"
+                let watchText = watchPacket.dropFirst(prefix.count)
+                assert(watchPacket.hasPrefix(prefix) && watchText.count > 10 && verbatim.hasPrefix(watchText),
+                       "the Watch sends it to the Bicino, cut to fit: \(watchPacket)")
+                let phoneText = phonePacket.dropFirst(prefix.count)
+                assert(phonePacket.hasPrefix(prefix) && !phoneText.isEmpty &&
+                       DeviceText.drawable(verbatim).hasPrefix(phoneText),
+                       "and so does the iPhone, spelled for its fonts: \(phonePacket)")
+                assertEqual(NavigationInstructionWriterV1.storedSentence(for: turn), item.saved,
+                            "and a route saved again keeps the sentence")
+                continue
+            }
+            for language in NavigationInstructionLanguageV1.allCases {
+                let sentence = NavigationInstructionWriterV1.sentence(for: turn, in: language)
+                assert(!sentence.isEmpty && sentence != NavigationInstructionWriterV1.sentence(
+                    for: NavigationTurnV1(kind: .straight), in: language) || item.turn.kind == .straight,
+                       "\(item.saved) is not a plain continue in \(language.rawValue): \(sentence)")
+                if let street = item.turn.street {
+                    assert(sentence.contains(street), "\(item.saved) keeps \(street) in \(language.rawValue): \(sentence)")
+                }
+            }
+            let english = NavigationInstructionWriterV1.sentence(for: turn, in: .english)
+            assertEqual(watchPacket, "\(step.maneuver.deviceIconID)|120|\(english)", "the Watch sends English")
+            assertEqual(phonePacket, "\(step.maneuver.deviceIconID)|120|\(DeviceText.drawable(english))",
+                        "the iPhone sends English")
+        }
+        let roundabout = NavigationTurnReaderV1.turn(
+            fromStored: "Im Kreisverkehr die zweite Ausfahrt nehmen auf Drove Road", maneuver: .straight)
+        assertEqual(NavigationInstructionWriterV1.sentence(for: roundabout, in: .english),
+                    "At the roundabout, take the second exit onto Drove Road", "the exit is kept")
+        assertEqual(NavigationInstructionWriterV1.sentence(for: roundabout, in: .german),
+                    "Im Kreisverkehr die zweite Ausfahrt auf Drove Road nehmen", "in German")
     }
 
     /// The stored walk is in metres whatever the phone that saved it uses;
@@ -262,7 +474,7 @@ enum NavigationInstructionWriterTests {
         assertEqual(NavigationInstructionWriterV1.sentence(for: long.resolvedTurn, in: .english, usesMetricSystem: false),
                     "Walk your bike 1.1 mi. Turn right", "miles")
         // An earlier app stored the phone's units; they are read as written.
-        assertEqual(NavigationTurnReaderV1.turn(fromEnglish: "Turn left onto Main Street. Walk your bike 450 ft.",
+        assertEqual(NavigationTurnReaderV1.turn(fromStored: "Turn left onto Main Street. Walk your bike 450 ft.",
                                                 maneuver: .left).walkAfterMeters.map { ($0 * 10).rounded() / 10 },
                     137.2, "feet from an earlier US phone")
     }
@@ -285,13 +497,15 @@ enum NavigationInstructionWriterTests {
                     "Head north on Main Street toward Elm Street", "written as before")
         assertEqual(NavigationInstructionWriterV1.sentence(
             for: mapKit("Head north on Main Street toward Elm Street", first: true), in: .german),
-                    "Auf Main Street Richtung Norden losfahren, Richtung Elm Street", "and in German")
+                    "Auf Main Street nach Norden losfahren, Richtung Elm Street", "and in German, Richtung once")
         assertEqual(mapKit("Take the ferry to Central Pier"), NavigationTurnV1(kind: .ferry, place: "Central Pier"),
                     "a ferry's destination")
         assertEqual(english(mapKit("Take the ferry to Central Pier")), "Take the ferry to Central Pier", "written")
         assertEqual(english(mapKit("Merge onto High Street")), "Merge onto High Street", "a merge")
-        assertEqual(english(mapKit("Make a U-turn at Midsummer Boulevard")), "Make a U-turn onto Midsummer Boulevard",
-                    "a U-turn's street")
+        assertEqual(english(mapKit("Make a U-turn at Midsummer Boulevard")), "Make a U-turn at Midsummer Boulevard",
+                    "a U-turn at a crossing street is not onto it")
+        assertEqual(NavigationInstructionWriterV1.sentence(for: mapKit("Make a U-turn at Midsummer Boulevard"),
+                                                           in: .german), "Bei Midsummer Boulevard wenden", "German")
         assertEqual(mapKit("Use the crosswalk and take a sharp left turn onto Ebertstraße"),
                     NavigationTurnV1(kind: .sharpLeft, street: "Ebertstraße", usesCrosswalk: true), "a crossing")
         assertEqual(english(mapKit("Use the crosswalk and take a sharp left turn onto Ebertstraße")),
@@ -330,7 +544,7 @@ enum NavigationInstructionWriterTests {
         let named = NavigationTurnV1(kind: .arriveAt, place: "dropped pin by the lake")
         assertEqual(NavigationInstructionWriterV1.sentence(for: named, in: .german), "Ankunft: dropped pin by the lake",
                     "a rider's own name is kept as entered")
-        assertEqual(NavigationTurnReaderV1.turn(fromEnglish: "Arrive at Dropped Pin", maneuver: .straight), pin,
+        assertEqual(NavigationTurnReaderV1.turn(fromStored: "Arrive at Dropped Pin", maneuver: .straight), pin,
                     "an earlier app's stop reads as the placeholder")
     }
 
@@ -445,6 +659,16 @@ enum NavigationInstructionWriterTests {
                     assert(!step.instruction.isEmpty, "\(writer)-\(name) step \(step.id) has its sentence")
                     _ = step.resolvedTurn
                 }
+            }
+            if name == "imported-gpx.json",
+               let steps = try? NavigationRouteArchiveV1.decode(new, purpose: .offlineNavigation, now: now)
+                .storedRoute.steps {
+                // Stored in quotation marks, which main's reader accepts too.
+                assertEqual(steps.map(\.resolvedTurn), [
+                    NavigationTurnV1(kind: .continueTo, place: "Praça do Comércio"),
+                    NavigationTurnV1(kind: .continueTo, place: "Rua Dr. Silva Jr."),
+                    NavigationTurnV1(kind: .arriveAt, place: "Dropped Pin")
+                ], "the GPX route's names read back exactly")
             }
             let mainKeys = keyPaths(try! JSONSerialization.jsonObject(with: main))
             let newKeys = keyPaths(try! JSONSerialization.jsonObject(with: new))

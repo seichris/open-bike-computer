@@ -204,8 +204,8 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
     var street: String?
     /// The roundabout exit to take, counted from the entry.
     var exit: Int?
-    /// The stop or point `arriveAt` and `continueTo` name, or where a
-    /// ferry goes.
+    /// The stop or point `arriveAt` and `continueTo` name, where a ferry
+    /// goes, or where a U-turn without a street is made.
     var place: String?
     /// The compass direction a `depart` or `walk` step sets off in.
     var heading: NavigationCompassHeadingV1?
@@ -217,6 +217,11 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
     var walkBeforeMeters: Double?
     /// A walk of this length begins where the step ends, said after it.
     var walkAfterMeters: Double?
+    /// A saved sentence no reader understands (an earlier app version's
+    /// Apple Maps step in a language the readers do not know). It is shown,
+    /// spoken and sent as it is, in place of a sentence from the templates;
+    /// `kind` is only the step's arrow.
+    var verbatim: String?
 
     init(
         kind: NavigationTurnKindV1,
@@ -227,7 +232,8 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
         toward: String? = nil,
         usesCrosswalk: Bool = false,
         walkBeforeMeters: Double? = nil,
-        walkAfterMeters: Double? = nil
+        walkAfterMeters: Double? = nil,
+        verbatim: String? = nil
     ) {
         self.kind = kind
         self.street = Self.name(street)
@@ -238,6 +244,10 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
         self.usesCrosswalk = usesCrosswalk
         self.walkBeforeMeters = walkBeforeMeters
         self.walkAfterMeters = walkAfterMeters
+        self.verbatim = verbatim.flatMap {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
     }
 
     /// A usable name: trimmed, nonempty and not longer than the route
@@ -263,10 +273,10 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
     let id: UInt32
     let geometryStartIndex: Int
     let geometryEndIndex: Int
-    /// The step's English sentence. A step made from data stores the
+    /// The step's sentence. A step made from data stores the English
     /// sentence the templates write (`NavigationInstructionWriterV1
     /// .storedSentence`), which `resolvedTurn` reads back exactly; a step
-    /// saved earlier keeps the provider's English, which it reads as well
+    /// saved earlier keeps the provider's sentence, which it reads as well
     /// as it can. The data itself is never stored, so a route archive has
     /// the same fields for every app version.
     let instruction: String
@@ -329,9 +339,10 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
         )
     }
 
-    /// The step as data, read from its English sentence.
+    /// The step as data, read from its sentence (`NavigationTurnReaderV1
+    /// .turn(fromStored:maneuver:isFirstStep:)`).
     var resolvedTurn: NavigationTurnV1 {
-        NavigationTurnReaderV1.turn(fromEnglish: instruction, maneuver: maneuver)
+        NavigationTurnReaderV1.turn(fromStored: instruction, maneuver: maneuver, isFirstStep: geometryStartIndex == 0)
     }
 }
 

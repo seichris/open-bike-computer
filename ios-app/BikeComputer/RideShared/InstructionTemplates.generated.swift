@@ -35,6 +35,7 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
     case sharpRightOnto = "SharpRightOnto"
     case uTurn = "UTurn"
     case uTurnOnto = "UTurnOnto"
+    case uTurnAt = "UTurnAt"
     case keepLeft = "KeepLeft"
     case keepLeftOnto = "KeepLeftOnto"
     case keepRight = "KeepRight"
@@ -151,7 +152,8 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
              .distanceFeet,
              .distanceMiles:
             return ["number"]
-        case .ferryTo,
+        case .uTurnAt,
+             .ferryTo,
              .arriveAt,
              .continueTo:
             return ["place"]
@@ -253,6 +255,7 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .sharpRightOnto: return "Turn sharp right onto {street}"
         case .uTurn: return "Make a U-turn"
         case .uTurnOnto: return "Make a U-turn onto {street}"
+        case .uTurnAt: return "Make a U-turn at {place}"
         case .keepLeft: return "Keep left"
         case .keepLeftOnto: return "Keep left onto {street}"
         case .keepRight: return "Keep right"
@@ -313,8 +316,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
     ) -> String {
         switch template {
         case .depart: return "Losfahren"
-        case .departHeading: return "Richtung {heading} losfahren"
-        case .departHeadingOnto: return "Auf {street} Richtung {heading} losfahren"
+        case .departHeading: return "Nach {heading} losfahren"
+        case .departHeadingOnto: return "Auf {street} nach {heading} losfahren"
         case .departOnto: return "Losfahren auf {street}"
         case .`continue`: return "Weiter"
         case .continueOnto: return "Weiter auf {street}"
@@ -332,6 +335,7 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .sharpRightOnto: return "Scharf rechts abbiegen auf {street}"
         case .uTurn: return "Wenden"
         case .uTurnOnto: return "Wenden auf {street}"
+        case .uTurnAt: return "Bei {place} wenden"
         case .keepLeft: return "Links halten"
         case .keepLeftOnto: return "Links halten auf {street}"
         case .keepRight: return "Rechts halten"
@@ -354,8 +358,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .ferryTo: return "Fähre nach {place} nehmen"
         case .walk: return "Fahrrad schieben"
         case .walkOnto: return "Fahrrad auf {street} schieben"
-        case .walkHeading: return "Fahrrad Richtung {heading} schieben"
-        case .walkHeadingOnto: return "Fahrrad auf {street} Richtung {heading} schieben"
+        case .walkHeading: return "Fahrrad nach {heading} schieben"
+        case .walkHeadingOnto: return "Fahrrad auf {street} nach {heading} schieben"
         case .ferryOnto: return "Fähre nehmen ({street})"
         case .arrive: return "Ankunft am Ziel"
         case .arriveLeft: return "Dein Ziel befindet sich links"
@@ -411,6 +415,7 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .sharpRightOnto: return "Gira bruscamente a la derecha por {street}"
         case .uTurn: return "Cambia de sentido"
         case .uTurnOnto: return "Cambia de sentido por {street}"
+        case .uTurnAt: return "Cambia de sentido en {place}"
         case .keepLeft: return "Mantente a la izquierda"
         case .keepLeftOnto: return "Mantente a la izquierda por {street}"
         case .keepRight: return "Mantente a la derecha"
@@ -490,6 +495,7 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .sharpRightOnto: return "Tournez fortement à droite sur {street}"
         case .uTurn: return "Faites demi-tour"
         case .uTurnOnto: return "Faites demi-tour sur {street}"
+        case .uTurnAt: return "Faites demi-tour à {place}"
         case .keepLeft: return "Restez à gauche"
         case .keepLeftOnto: return "Restez à gauche sur {street}"
         case .keepRight: return "Restez à droite"
@@ -569,6 +575,7 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .sharpRightOnto: return "Gira tutto a destra su {street}"
         case .uTurn: return "Fai inversione a U"
         case .uTurnOnto: return "Fai inversione a U su {street}"
+        case .uTurnAt: return "Fai inversione a U a {place}"
         case .keepLeft: return "Mantieni la sinistra"
         case .keepLeftOnto: return "Mantieni la sinistra su {street}"
         case .keepRight: return "Mantieni la destra"
@@ -648,6 +655,7 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .sharpRightOnto: return "向右急转进入{street}"
         case .uTurn: return "掉头"
         case .uTurnOnto: return "掉头进入{street}"
+        case .uTurnAt: return "在{place}掉头"
         case .keepLeft: return "靠左行驶"
         case .keepLeftOnto: return "靠左行驶进入{street}"
         case .keepRight: return "靠右行驶"
@@ -727,6 +735,7 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .sharpRightOnto: return "向右急轉進入{street}"
         case .uTurn: return "迴轉"
         case .uTurnOnto: return "迴轉進入{street}"
+        case .uTurnAt: return "在{place}迴轉"
         case .keepLeft: return "靠左行駛"
         case .keepLeftOnto: return "靠左行駛進入{street}"
         case .keepRight: return "靠右行駛"

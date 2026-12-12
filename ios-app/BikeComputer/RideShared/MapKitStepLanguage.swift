@@ -100,6 +100,23 @@ nonisolated enum MapKitStepLanguageV1 {
         return NavigationTurnV1(kind: kind, street: street, exit: exit)
     }
 
+    /// A step an earlier app version saved in Apple Maps' wording in the
+    /// phone's language, before steps were stored as English from the
+    /// templates. nil when the wording names no maneuver, or when it names
+    /// something this reader cannot place ("Gire a la izquierda en Calle
+    /// Mayor"): the sentence is then kept as it is rather than lose the name.
+    static func savedTurn(
+        from instruction: String,
+        maneuver: ManeuverV1,
+        isFirstStep: Bool
+    ) -> NavigationTurnV1? {
+        let street = streetName(in: instruction)
+        let wording = removing(street, from: instruction)
+        guard kind(fromWording: wording) != nil else { return nil }
+        if street == nil, wording.dropFirst().contains(where: \.isUppercase) { return nil }
+        return turn(from: instruction, isFirstStep: isFirstStep, isLastStep: maneuver == .arrive, turnDegrees: nil)
+    }
+
     private static func removing(_ part: String?, from text: String) -> String {
         guard let part, let range = text.range(of: part, options: .backwards) else { return text }
         var result = text
@@ -205,16 +222,16 @@ nonisolated enum MapKitStepLanguageV1 {
     }
 
     private static let ordinalWords: [Int: [String]] = [
-        1: ["first", "1st", "primera", "première", "ersten", "prima", "첫 번째"],
-        2: ["second", "2nd", "segunda", "deuxième", "zweiten", "seconda", "두 번째"],
-        3: ["third", "3rd", "tercera", "troisième", "dritten", "terza", "세 번째"],
-        4: ["fourth", "4th", "cuarta", "quatrième", "vierten", "quarta", "네 번째"],
-        5: ["fifth", "5th", "quinta", "cinquième", "fünften", "다섯 번째"],
-        6: ["sixth", "6th", "sexta", "sixième", "sechsten", "sesta", "여섯 번째"],
-        7: ["seventh", "7th", "séptima", "septième", "siebten", "settima", "일곱 번째"],
-        8: ["eighth", "8th", "octava", "huitième", "achten", "ottava", "여덟 번째"],
-        9: ["ninth", "9th", "novena", "neuvième", "neunten", "nona", "아홉 번째"],
-        10: ["tenth", "10th", "décima", "dixième", "zehnten", "decima", "열 번째"]
+        1: ["first", "1st", "primera", "première", "ersten", "erste", "prima", "첫 번째"],
+        2: ["second", "2nd", "segunda", "deuxième", "zweiten", "zweite", "seconda", "두 번째"],
+        3: ["third", "3rd", "tercera", "troisième", "dritten", "dritte", "terza", "세 번째"],
+        4: ["fourth", "4th", "cuarta", "quatrième", "vierten", "vierte", "quarta", "네 번째"],
+        5: ["fifth", "5th", "quinta", "cinquième", "fünften", "fünfte", "다섯 번째"],
+        6: ["sixth", "6th", "sexta", "sixième", "sechsten", "sechste", "sesta", "여섯 번째"],
+        7: ["seventh", "7th", "séptima", "septième", "siebten", "siebte", "settima", "일곱 번째"],
+        8: ["eighth", "8th", "octava", "huitième", "achten", "achte", "ottava", "여덟 번째"],
+        9: ["ninth", "9th", "novena", "neuvième", "neunten", "neunte", "nona", "아홉 번째"],
+        10: ["tenth", "10th", "décima", "dixième", "zehnten", "zehnte", "decima", "열 번째"]
     ]
 
     /// The exit a roundabout step names: "la segunda salida", "der zweiten

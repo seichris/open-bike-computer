@@ -166,12 +166,12 @@ enum MapKitStepLanguageTests {
     static func testEnglishStepsAreReadLikeEveryLanguage() {
         let output = normalize(english)
         // English, the language the app asks MapKit for, also keeps the
-        // U-turn's street and the crossing.
+        // crossing street the U-turn is made at and the crosswalk.
         var englishTurns = expectedTurns
-        englishTurns[1].street = "Midsummer Boulevard"
+        englishTurns[1].place = "Midsummer Boulevard"
         englishTurns[8].usesCrosswalk = true
         var englishSentences = englishInstructions
-        englishSentences[1] = "Make a U-turn onto Midsummer Boulevard"
+        englishSentences[1] = "Make a U-turn at Midsummer Boulevard"
         englishSentences[8] = "Use the crosswalk. Turn sharp left onto Ebertstraße"
         assertEqual(output.map(\.resolvedTurn), englishTurns.map(Optional.some), "English MapKit steps become data")
         assertEqual(output.map(\.maneuver), expected, "English maneuvers")

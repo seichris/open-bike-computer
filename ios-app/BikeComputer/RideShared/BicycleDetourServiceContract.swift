@@ -243,7 +243,8 @@ nonisolated enum BicycleDetourServiceConversionV1 {
     /// maneuver without them (a route saved earlier, an older server) has
     /// them read from its English sentence, as Apple Maps steps are. The
     /// sentence also gives what has no field: the heading a ride or walk
-    /// sets off in, a sign's destination and a ferry's name.
+    /// sets off in, a sign's destination, a ferry's name and the crossing
+    /// street of a U-turn.
     static func turn(
         for action: BicycleDetourServiceResponseV1.Maneuver,
         after geometry: BicycleDetourServiceResponseV1.Maneuver
@@ -261,11 +262,13 @@ nonisolated enum BicycleDetourServiceConversionV1 {
         }
         if kind == .depart, action.mode == BicycleDetourServiceResponseV1.Maneuver.walkMode { kind = .walk }
         let exit = kind == .roundabout ? action.exit ?? read.exit : nil
+        let street = NavigationTurnV1.name(action.street) ?? read.street
         return NavigationTurnV1(
             kind: kind,
-            street: NavigationTurnV1.name(action.street) ?? read.street,
+            street: street,
             exit: exit,
-            place: kind == .ferry ? read.place : nil,
+            // A ferry's destination; the crossing street a U-turn is made at.
+            place: kind == .ferry || (kind == .uTurn && street == nil) ? read.place : nil,
             heading: kind == .depart || kind == .walk ? read.heading : nil,
             toward: read.toward
         )

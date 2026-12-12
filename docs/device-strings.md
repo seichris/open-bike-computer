@@ -100,9 +100,18 @@ Watch, the route library and the server's archive check read routes the new
 app writes, and the new app reads theirs. The sentence is written from the
 English templates (`storedSentence`), with walks always in metres so it does
 not depend on the phone that saved it, and `NavigationTurnReaderV1` reads
-every field back from it exactly. A sentence an earlier app version or the
-route service wrote (ending with a period) or Apple Maps' English is read as
-well as it can be. `ios-app/scripts/check-route-archive-compatibility.py`
+every field back from it exactly. When a name would make the plain sentence
+read otherwise (a name ending in a period such as "Hauptstr.", one containing
+" toward ", a stop the rider named "Dropped Pin" or "Destination"), the step's
+names are stored in quotation marks, a quotation mark inside a name doubled:
+`Turn left onto "Hauptstr."`. Ordinary names store the plain sentence; an
+earlier app version shows a quoted one as it is. A sentence an earlier app
+version or the route service wrote (ending with a period) or Apple Maps'
+English is read as well as it can be, and Apple Maps' wording in another
+language, saved by an earlier app version, is read by `MapKitStepLanguageV1`.
+A saved sentence no reader understands, or one with a name the reader cannot
+place, is kept as it is (`NavigationTurnV1.verbatim`): the iPhone, the Watch,
+spoken directions and the Bicino show and say it as saved. `ios-app/scripts/check-route-archive-compatibility.py`
 builds `origin/main`'s and this tree's readers and checks each version's
 archives with both; `protocol/fixtures/route-archive-v1/` keeps the archives
 each version writes for the host tests. No rollout order is needed: there is
@@ -113,7 +122,7 @@ no new field for an older reader or the server to accept.
 | Test | Where | Checks |
 | --- | --- | --- |
 | `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with words reaches an LVGL text setter or a screen's own text wrapper; every instruction template exists in every language with English's named placeholders, each turn has a form with and without a street, the exit and compass words are complete, broken templates are rejected and the Swift table is fresh |
-| `NavigationInstructionWriterTests.swift` | Swift navigation tests (`navigation-5`) | every kind in every language; stored sentences read back to the same data; walks stored in metres and shown in the rider's units; Apple Maps and route-service English keep their meaning; placeholder stops are localized; the phone shows whole sentences; the Bicino's and the Watch's packets keep the maneuver, exit and walk within the write length; archives of `main` and this code read with each other's rules |
+| `NavigationInstructionWriterTests.swift` | Swift navigation tests (`navigation-5`) | every kind in every language; stored sentences read back to exactly the same data, also for names holding the templates' words and punctuation; earlier Apple Maps steps in every language become data or stay as saved, on the phone, the Watch and the Bicino; walks stored in metres and shown in the rider's units; Apple Maps and route-service English keep their meaning; placeholder stops are localized; the phone shows whole sentences; the Bicino's and the Watch's packets keep the maneuver, exit and walk within the write length; archives of `main` and this code read with each other's rules |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
 
