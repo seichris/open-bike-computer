@@ -64,7 +64,7 @@ are not strings: they stay literals in the code.
 | `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with a word (two or more letters) anywhere in display code: all of `lib/gui/src`, `social_riders_view.cpp`, `mapNearbyLayout.hpp`, and the display functions and `setDestinationPickerStatus` calls in `maps.cpp`, `main.cpp` and `ble_navigation.cpp`. Log and assert arguments, comments and include paths are skipped; units, GPS fix codes and a few never-drawn literals are allowlisted with a reason |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
-| `render_device_screens.py` | full level, `device-screens-render` | every screen in the list below rendered on all three panels from the firmware's own screen files, fonts and production `lv_conf.h`; each frame's pixel hash must equal `esp32/i18n/renders/baseline-en.json`, and three checks run on every frame: no lit pixel outside the 1.75 circle, no label whose text is larger than its box, no two labels whose drawn text overlaps |
+| `render_device_screens.py` | full level, `device-screens-render` | every screen in the list below rendered on all three panels from the firmware's own screen files, fonts and production `lv_conf.h`; each frame's pixel hash must equal `esp32/i18n/renders/baseline-en.json`, and four checks run on every frame: no lit pixel outside the 1.75 circle, no label whose text is larger than its box, no two labels whose drawn text overlaps, no shown label clipped entirely out of view by its parents or the panel. A self-check frame with labels pushed out of view must be flagged on every run |
 
 The measuring check needs the pinned LVGL checkout, as the e-paper replay
 does:
@@ -146,7 +146,7 @@ Also listed in the baseline (`notRendered`).
 
 ### Known violations
 
-Recorded with a reason in `esp32/i18n/renders/known-violations.json` (30
+Recorded with a reason in `esp32/i18n/renders/known-violations.json` (37
 entries); a new violation fails, and so does a recorded one that no longer
 happens. All are in today's English and none comes from the string table:
 
@@ -156,7 +156,7 @@ happens. All are in today's English and none comes from the string table:
 | Ride Stats idle, GPS stale, 1.75 | `RideStatusGpsStale` clipped in its 132 px band (as measured above) |
 | Route Elevation with a profile, 1.75 (4 states) | "214 m" in Montserrat 48 is 142 px in a 140 px CLIP box; longer values clip visibly |
 | Map + Navigation U-turn, 1.75 | five dim edge pixels of the arrow outside the circle |
-| Destination list with eight long names, 1.75 and 2.06 | the row at the bottom of the scrolling list is cut by the list; on the 1.75 it also reaches past the circle |
+| Destination list with eight long names, 1.75 and 2.06 | the row at the bottom of the scrolling list is cut by the list, and the rows below it are scrolled out of view (reported as hidden); on the 1.75 the list also reaches past the circle |
 | Waiting for iPhone, all panels | the Wi-Fi symbol's box ends 1 px past its 112 px icon box (no ink lost) |
 | Friends cluster, 1.75 and 2.06 (6 states) | the "+1" count sits on the badge's corner over the initials' box, by design |
 

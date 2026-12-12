@@ -172,8 +172,11 @@ void writeLabels(FILE *out) {
       continue;
     lv_area_t coords, clip, content;
     lv_obj_get_coords(label, &coords);
-    if (!clipArea(label, clip))
-      continue;
+    // A label its ancestors or the panel clip away entirely is reported as
+    // hidden (no visible area), not skipped: a longer text can push a label
+    // out of view. Labels hidden on purpose carry LV_OBJ_FLAG_HIDDEN and are
+    // left out above.
+    bool hidden = !clipArea(label, clip);
     lv_obj_get_content_coords(label, &content);
     const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
     const int32_t letterSpace = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
@@ -205,7 +208,7 @@ void writeLabels(FILE *out) {
     // page) draws nothing a rider sees.
     lv_area_t seen;
     bool occluded = false;
-    if (lv_area_intersect(&seen, &text_box, &clip)) {
+    if (!hidden && lv_area_intersect(&seen, &text_box, &clip)) {
       for (std::size_t later = index + 1; later < order.size() && !occluded; ++later) {
         lv_obj_t *cover = order[later];
         if (isAncestor(label, cover) || !visible(cover) ||
@@ -217,7 +220,7 @@ void writeLabels(FILE *out) {
         occluded = lv_area_is_in(&seen, &bounds, 0);
       }
     } else {
-      continue; // nothing of the text is inside the panel
+      hidden = true; // nothing of the text is inside what its parents show
     }
 
     if (!first)
@@ -225,14 +228,19 @@ void writeLabels(FILE *out) {
     first = false;
     std::fputs("\n {\"text\":", out);
     jsonString(out, text);
+    std::fprintf(out, ",\"hidden\":%s", hidden ? "true" : "false");
+    if (hidden)
+      std::fputs(",\"clip\":null", out);
+    else
+      std::fprintf(out, ",\"clip\":[%d,%d,%d,%d]", int(clip.x1), int(clip.y1),
+                   int(clip.x2), int(clip.y2));
     std::fprintf(out,
-                 ",\"coords\":[%d,%d,%d,%d],\"clip\":[%d,%d,%d,%d],"
+                 ",\"coords\":[%d,%d,%d,%d],"
                  "\"content\":[%d,%d,%d,%d],\"textBox\":[%d,%d,%d,%d],"
                  "\"textSize\":[%d,%d],\"naturalWidth\":%d,\"widestWord\":%d,"
                  "\"lineHeight\":%d,\"longMode\":%d,\"singleLine\":%s,\"dotted\":%s,"
                  "\"occluded\":%s}",
                  int(coords.x1), int(coords.y1), int(coords.x2), int(coords.y2),
-                 int(clip.x1), int(clip.y1), int(clip.x2), int(clip.y2),
                  int(content.x1), int(content.y1), int(content.x2), int(content.y2),
                  int(text_box.x1), int(text_box.y1), int(text_box.x2),
                  int(text_box.y2), int(size.x), int(size.y), int(natural.x),

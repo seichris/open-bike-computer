@@ -10,14 +10,19 @@ reach for Arduino, BLE, GPS or storage are compiled from a mirror of
 esp32/lib in which a few headers are replaced by host stand-ins
 (device_screen_render/shadow/); the screen code itself is the production file.
 
-Every frame gets three checks:
+Every frame gets four checks:
 
 - outside-circle: on the round panel, no lit pixel outside the 466 px circle;
 - overflow: no label whose text is larger than the label (a word wider than a
   wrapping label, text taller than a fixed-height label, a one-line label cut
   with dots, text cut off by the label's parent);
 - overlap: no two labels whose drawn text overlaps (their text boxes meet
-  where the frame is not plain background).
+  where the frame is not plain background);
+- hidden: no shown label that its parents or the panel clip away entirely
+  (a label hidden on purpose with LV_OBJ_FLAG_HIDDEN is not reported).
+
+A self-check frame (render-self-check) with labels pushed out of view must be
+flagged on every run, so the checks cannot silently stop seeing them.
 
 Violations in today's English are recorded with a reason in
 esp32/i18n/renders/known-violations.json; any other violation fails, and so
@@ -94,6 +99,7 @@ HARNESS_SOURCES = (
     "tools/device_screen_render/scenes_epaper.cpp",
     "tools/device_screen_render/scenes_elevation.cpp",
     "tools/device_screen_render/scenes_misc.cpp",
+    "tools/device_screen_render/scenes_self_check.cpp",
 )
 # Library folders the firmware's build puts on the include path (PlatformIO's
 # library finder), relative to esp32/. lib/maps/src is left out on purpose: its
@@ -332,6 +338,8 @@ LONG_SCROLL = (2, 3)  # LV_LABEL_LONG_SCROLL, LV_LABEL_LONG_SCROLL_CIRCULAR
 
 
 def label_problems(label: dict) -> list[str]:
+    if label["hidden"]:
+        return ["fully hidden: its parents or the panel show none of it"]
     content = label["content"]
     width = content[2] - content[0] + 1
     height = content[3] - content[1] + 1
@@ -368,11 +376,15 @@ def check_frame(frame: dict, circle: dict[str, list[int]]) -> list[str]:
                   if max(data[offset], data[offset + 1], data[offset + 2]) > LIT_THRESHOLD)
         if lit:
             violations.append("outside-circle")
-    shown = [label for label in frame["labels"] if not label["occluded"]]
-    for label in shown:
+    for label in frame["labels"]:
+        if label["occluded"]:
+            continue
         problems = label_problems(label)
         if problems:
-            violations.append(f"overflow: {label['text']!r}")
+            kind = "hidden" if label["hidden"] else "overflow"
+            violations.append(f"{kind}: {label['text']!r}")
+    shown = [label for label in frame["labels"]
+             if not label["occluded"] and not label["hidden"]]
     paper = background(data)
     for index, first in enumerate(shown):
         first_box = intersect(first["textBox"], first["clip"])
@@ -386,6 +398,32 @@ def check_frame(frame: dict, circle: dict[str, list[int]]) -> list[str]:
     return violations
 
 
+# The render-self-check scene (scenes_self_check.cpp): a frame the checks
+# must flag. Taken out of the frames before anything is compared or stored.
+SELF_CHECK = "render-self-check"
+SELF_CHECK_EXPECTED = [
+    "hidden: 'Pushed out of its box'",
+    "hidden: 'Pushed off the panel'",
+]
+
+
+def self_check(frames: dict[str, dict]) -> list[str]:
+    """Remove the self-check frames; error unless each is flagged as expected."""
+    circle = {panel: outside_circle_offsets(width, height)
+              for panel, (_, width, height, round_glass) in PANELS.items() if round_glass}
+    errors = []
+    checked = [identifier for identifier in frames
+               if frames[identifier]["screen"] == SELF_CHECK]
+    if len(checked) != len(PANELS) * len(LANGUAGES):
+        errors.append(f"self-check: expected one {SELF_CHECK} frame per panel")
+    for identifier in sorted(checked):
+        frame = frames.pop(identifier)
+        found = check_frame(frame, circle)
+        if found != SELF_CHECK_EXPECTED:
+            errors.append(f"self-check {identifier}: expected {SELF_CHECK_EXPECTED}, got {found}")
+    return errors
+
+
 def check(frames: dict[str, dict], known: dict[str, str]) -> tuple[list[str], dict[str, list[str]]]:
     circle = {panel: outside_circle_offsets(width, height)
               for panel, (_, width, height, round_glass) in PANELS.items() if round_glass}
@@ -397,8 +435,8 @@ def check(frames: dict[str, dict], known: dict[str, str]) -> tuple[list[str], di
             found.setdefault(identifier, []).append(violation)
             if key not in known:
                 details = ""
-                if violation.startswith("overflow: "):
-                    text = violation[len("overflow: "):]
+                if violation.startswith(("overflow: ", "hidden: ")):
+                    text = violation.split(": ", 1)[1]
                     for label in frame["labels"]:
                         if repr(label["text"]) == text:
                             details = " (" + "; ".join(label_problems(label)) + ")"
@@ -507,7 +545,9 @@ def main() -> int:
         build_dir.mkdir(parents=True, exist_ok=True)
         programs = build(lvgl, build_dir)
         frames = render(programs, Path(temporary) / "frames")
+    checks_work = self_check(frames)
     errors, found = check(frames, known)
+    errors = checks_work + errors
     current = manifest(frames, found, digest)
     counts = collections.Counter(frame["panel"] for frame in frames.values())
     print("rendered %d frames (%s)" % (len(frames), ", ".join(

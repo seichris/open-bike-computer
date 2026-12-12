@@ -103,7 +103,10 @@ void detection(const char *state, UiPhase phase, UiError error = UiError::None) 
 
 RENDER_SCENE("ride-stats") {
   render_state::reset();
-  gps = Gps();
+  // The GPS fields Ride Stats reads, from a known state (phoneGps and
+  // phoneTotals set the ones each frame needs).
+  gps.gpsData = {};
+  gps.presentationSample = {};
   createRideStatsTile();
 
   // Before a workout: the Start Workout button and the phone's ride totals.

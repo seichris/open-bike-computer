@@ -119,7 +119,8 @@ const screen_configuration_protocol::RideStatsLayout &currentRideStatsLayout() {
 }
 
 // GPS: the board's own receiver is idle; Ride Stats reads phone data.
-Gps::Gps() {}
+// Every Gps member has a default initialiser (gpsData{}, presentationSample{}).
+Gps::Gps() = default;
 Gps gps;
 
 // Battery.
