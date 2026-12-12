@@ -1562,8 +1562,6 @@ class BLEManager: NSObject, ObservableObject {
     private var pendingConnectionAfterDisconnect: UUID?
     private var pendingScannedConnectionIdentifier: UUID?
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
-    private var explicitDiscoveryOrderStabilizer =
-        BLEExplicitDiscoveryOrderStabilizer()
     private var discoveryFreshnessTimer: Timer?
     private var pendingScanStartWorkItem: DispatchWorkItem?
     private var lastPhysicalScanStoppedAt: Date?
@@ -3014,7 +3012,6 @@ class BLEManager: NSObject, ObservableObject {
         opportunisticObservations.removeAll()
         discoveredDevices = []
         discoveredPeripherals = [:]
-        explicitDiscoveryOrderStabilizer.reset()
         if !keepingCandidate {
             opportunisticCandidateExpiryTimer?.invalidate()
             opportunisticCandidateExpiryTimer = nil
@@ -3501,12 +3498,15 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     func selectDiscoveredDeviceForPairing(
-        _ candidate: DiscoveredBikeComputerDevice
-    ) {
+        _ row: DiscoveredBikeComputerDevice
+    ) -> DiscoveredBikeComputerDevice? {
         guard explicitDiscoveryRequested,
               currentScanPurpose == .explicitDiscovery,
+              let candidate = BLEExplicitDiscoveryPolicy.selection(
+                  for: row, in: discoveredDevices
+              ),
               discoveredPeripherals[candidate.peripheralIdentifier] != nil else {
-            return
+            return nil
         }
         isExplicitDiscoveryPausedForCandidate = true
         stopPhysicalScan(reason: "explicit discovery candidate selected")
@@ -3515,6 +3515,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         discoveredDevices = [candidate]
         pairingStatusMessage = nil
+        return candidate
     }
 
     func disconnectCurrentDeviceAndStartDiscovery() {
@@ -10817,11 +10818,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             connectToPeripheral(peripheral)
         case .explicitDiscovery:
             discoveredPeripherals[peripheral.identifier] = peripheral
-            explicitDiscoveryOrderStabilizer.merge(
-                candidate,
-                into: &discoveredDevices,
-                now: candidate.lastSeenAt
-            )
+            BLEExplicitDiscoveryPolicy.merge(candidate, into: &discoveredDevices)
             pairingStatusMessage = discoveredDevices.isEmpty ? String(localized: "Looking for a Bicino nearby…") : nil
         case .opportunisticDiscovery:
             guard let activeDiscoveryGeneration else {

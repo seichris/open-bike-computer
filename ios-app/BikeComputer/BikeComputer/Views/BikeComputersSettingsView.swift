@@ -59,15 +59,16 @@ struct BikeComputersSettingsView: View {
                     } else {
                         ForEach(bleManager.discoveredDevices) { device in
                             Button {
+                                guard let selection = bleManager.selectDiscoveredDeviceForPairing(
+                                    device
+                                ) else { return }
                                 presentedPairingCompletionGeneration =
                                     bleManager.completedPairingGeneration
-                                bleManager.selectDiscoveredDeviceForPairing(
-                                    device
-                                )
-                                selectedCandidate = device
+                                selectedCandidate = selection
                             } label: {
                                 DiscoveredBikeComputerRow(device: device)
                             }
+                            .accessibilityIdentifier("nearbyBicino.\(device.id.uuidString)")
                             .buttonStyle(.plain)
                             .disabled(bleManager.deviceOperationDeviceID != nil)
                         }
@@ -422,6 +423,19 @@ struct BikeComputerPairingFlow: View {
     var body: some View {
         NavigationView {
             Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Device \(candidate.shortIdentifier)")
+                            .font(.headline)
+                        Text(candidate.advertisedName)
+                        Text(candidate.registrationDescription)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("selectedBicino.\(candidate.id.uuidString)")
+                }
+
                 if let prompt = matchingPrompt {
                     if bleManager.isPairingConfirmationSubmitting {
                         Section {

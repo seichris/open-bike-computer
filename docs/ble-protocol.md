@@ -2468,6 +2468,13 @@ payload: ASCII `MSTC`, a one-byte transfer id, zero-based chunk index, chunk
 count, and up to 13 JSON bytes (20 bytes total). The app reassembles chunks by
 transfer id and accepts both forms.
 
+Map and device status, renderer diagnostics and screen snapshots leave the
+last of eight notification slots available for control replies, including
+ride acknowledgements. These streams resume as the queue drains. All frames
+stay in FIFO order so protected sequence numbers remain ordered. Another
+control reply can occupy the last slot. See the
+[acknowledgement retry diagnostics](diagnostics-v2.md) for that case.
+
 Generic device-transfer status uses the equivalent `DSTS{...}` direct response
 or `DSTC` chunk header. Firmware keeps an incomplete `DSTC` snapshot on the
 owner task and resumes it only as the bounded authenticated-notification queue

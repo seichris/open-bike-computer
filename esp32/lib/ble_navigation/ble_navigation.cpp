@@ -755,7 +755,16 @@ static SemaphoreHandle_t notificationTransportMutex = nullptr;
 // handed to NimBLE's own event queue for the actual notify call after the
 // incoming ATT event has released the host mutex. The Arduino/LVGL loop never
 // calls NimBLE transport APIs directly.
+// BEGIN deferred notification queue
 constexpr uint8_t kDeferredNotificationCapacity = 8;
+enum class NotificationKind : uint8_t { Control, Bulk };
+
+// A status/snapshot stream can resume on the next drain. Leave one FIFO
+// slot for time-sensitive replies without reordering protected sequences.
+static constexpr uint8_t notificationLimit(NotificationKind kind) {
+  return kind == NotificationKind::Bulk ? kDeferredNotificationCapacity - 1
+                                         : kDeferredNotificationCapacity;
+}
 constexpr size_t kDeferredNotificationBytes = 256;
 struct DeferredNotification {
   NimBLECharacteristic *characteristic = nullptr;
@@ -771,6 +780,7 @@ static uint8_t deferredNotificationHead = 0;
 static uint8_t deferredNotificationTail = 0;
 static uint8_t deferredNotificationCount = 0;
 static portMUX_TYPE deferredNotificationMux = portMUX_INITIALIZER_UNLOCKED;
+// END deferred notification queue
 static struct ble_npl_event deferredNotificationEvent;
 static std::atomic<bool> deferredNotificationEventReady{false};
 static std::atomic<bool> deferredNotificationEventPending{false};
@@ -911,8 +921,9 @@ static BICINO_TASK_DATA std::array<uint8_t,
                   screen_configuration_protocol::MAX_DOCUMENT_BYTES>
     processingScreenConfigurationDocument{};
 
-static bool notifyAuthenticatedNavigation(NimBLECharacteristic *characteristic,
-                                          const uint8_t *data, size_t length);
+static bool notifyAuthenticatedNavigation(
+    NimBLECharacteristic *characteristic, const uint8_t *data, size_t length,
+    NotificationKind kind = NotificationKind::Control);
 static void processDeferredNotifications();
 static void scheduleDeferredNotificationEvent();
 static void deferredNotificationEventHandler(struct ble_npl_event *event);
@@ -2398,9 +2409,11 @@ static bool constantTimeEquals(const char *a, const char *b) {
   return diff == 0;
 }
 
-static bool enqueueDeferredNotification(NimBLECharacteristic *characteristic,
-                                         uint16_t connectionHandle,
-                                         const uint8_t *data, size_t length) {
+// BEGIN deferred notification enqueue
+static bool enqueueDeferredNotification(
+    NimBLECharacteristic *characteristic, uint16_t connectionHandle,
+    const uint8_t *data, size_t length,
+    NotificationKind kind = NotificationKind::Control) {
   if (characteristic == nullptr || data == nullptr || length == 0 ||
       length > kDeferredNotificationBytes ||
       connectionHandle == BLE_HS_CONN_HANDLE_NONE) {
@@ -2412,7 +2425,8 @@ static bool enqueueDeferredNotification(NimBLECharacteristic *characteristic,
   }
   bool queued = false;
   portENTER_CRITICAL(&deferredNotificationMux);
-  if (deferredNotificationCount < kDeferredNotificationCapacity) {
+  // Capacity observed by a pump may already be stale after a callback.
+  if (deferredNotificationCount < notificationLimit(kind)) {
     DeferredNotification &slot =
         deferredNotifications[deferredNotificationTail];
     slot.characteristic = characteristic;
@@ -2432,20 +2446,27 @@ static bool enqueueDeferredNotification(NimBLECharacteristic *characteristic,
     // or re-enter the queue before the ATT response has been released. The
     // Arduino owner task schedules the event after this callback returns.
     ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
-  } else {
+  } else if (kind == NotificationKind::Control) {
+    // Bulk producers retain their cursor and resume after a drain.
     deferredNotificationDrops.fetch_add(1, std::memory_order_relaxed);
   }
   return queued;
 }
 
-static uint8_t deferredNotificationAvailableCapacity() {
-  uint8_t available = 0;
+static uint8_t deferredNotificationDepth() {
   portENTER_CRITICAL(&deferredNotificationMux);
-  available = static_cast<uint8_t>(kDeferredNotificationCapacity -
-                                   deferredNotificationCount);
+  const uint8_t depth = deferredNotificationCount;
   portEXIT_CRITICAL(&deferredNotificationMux);
-  return available;
+  return depth;
 }
+
+static uint8_t deferredNotificationAvailableCapacity(
+    NotificationKind kind = NotificationKind::Bulk) {
+  const uint8_t depth = deferredNotificationDepth();
+  const uint8_t limit = notificationLimit(kind);
+  return depth < limit ? limit - depth : 0;
+}
+// END deferred notification enqueue
 
 static void scheduleDeferredNotificationEvent() {
   if (!deferredNotificationEventReady.load(std::memory_order_acquire) ||
@@ -2670,7 +2691,8 @@ enum class AuthenticatedNotifyResult : uint8_t {
 static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
     NimBLECharacteristic *characteristic,
     device_ownership::AuthenticatedChannel channel, const uint8_t *data,
-    size_t length, ride_command_admission::Authorization expected) {
+    size_t length, ride_command_admission::Authorization expected,
+    NotificationKind kind = NotificationKind::Control) {
   if (characteristic == nullptr || data == nullptr ||
       !bleSessionAuthenticated || !deviceOwnershipReady ||
       deviceOwnershipMutex == nullptr || notificationTransportMutex == nullptr ||
@@ -2689,6 +2711,12 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
     xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Fenced;
   }
+  // Avoid spending a sequence number if a concurrent reply took space.
+  if (kind == NotificationKind::Bulk &&
+      deferredNotificationAvailableCapacity(kind) == 0) {
+    xSemaphoreGive(deviceOwnershipMutex);
+    return AuthenticatedNotifyResult::Unavailable;
+  }
   std::string frame;
   const std::string payload(reinterpret_cast<const char *>(data), length);
   const bool protectedPayload = deviceOwnership.protectAuthenticatedPayload(
@@ -2704,30 +2732,34 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   // cannot publish a later sequence before this frame is visible to the host
   // task. The event queue also serializes every outbound NimBLE call.
   const bool sent = enqueueDeferredNotification(
-      characteristic, connectionHandle, frameData, frame.size());
+      characteristic, connectionHandle, frameData, frame.size(), kind);
   xSemaphoreGive(deviceOwnershipMutex);
   return sent ? AuthenticatedNotifyResult::Queued
               : AuthenticatedNotifyResult::Unavailable;
 }
 // END authenticated notification admission
 
+// BEGIN authenticated notification wrappers
 static bool notifyAuthenticatedPayload(
     NimBLECharacteristic *characteristic,
     device_ownership::AuthenticatedChannel channel, const uint8_t *data,
     size_t length, const char *label,
-    ride_command_admission::Authorization expected = {}) {
+    ride_command_admission::Authorization expected = {},
+    NotificationKind kind = NotificationKind::Control) {
   (void)label;
   return notifyAuthenticatedPayloadResult(characteristic, channel, data,
-                                          length, expected) ==
+                                          length, expected, kind) ==
          AuthenticatedNotifyResult::Queued;
 }
 
-static bool notifyAuthenticatedNavigation(NimBLECharacteristic *characteristic,
-                                          const uint8_t *data, size_t length) {
+static bool notifyAuthenticatedNavigation(
+    NimBLECharacteristic *characteristic, const uint8_t *data, size_t length,
+    NotificationKind kind) {
   return notifyAuthenticatedPayload(
       characteristic, device_ownership::AuthenticatedChannel::Navigation,
-      data, length, "navigation");
+      data, length, "navigation", {}, kind);
 }
+// END authenticated notification wrappers
 
 static void resetScreenConfigurationTransport() {
   if (screenConfigurationMutex != nullptr &&
@@ -2796,7 +2828,7 @@ static bool beginScreenConfigurationSnapshot(uint32_t requestID) {
 static void pumpScreenConfigurationNotifications() {
   if (!screen_configuration::isReady() ||
       screenConfigurationCharacteristic == nullptr ||
-      deferredNotificationAvailableCapacity() == 0)
+      deferredNotificationAvailableCapacity(NotificationKind::Control) == 0)
     return;
   if (screenActivationResultPending) {
     if (notifyAuthenticatedPayload(
@@ -2828,7 +2860,8 @@ static void pumpScreenConfigurationNotifications() {
     }
     return;
   }
-  if (!outgoingScreenConfiguration.active)
+  if (!outgoingScreenConfiguration.active ||
+      deferredNotificationAvailableCapacity() == 0)
     return;
   const std::size_t offset =
       outgoingScreenConfiguration.nextChunk *
@@ -2850,7 +2883,8 @@ static void pumpScreenConfigurationNotifications() {
                          screenConfigurationCharacteristic,
                          device_ownership::AuthenticatedChannel::
                              ScreenConfiguration,
-                         frame, length, "screen configuration snapshot")) {
+                         frame, length, "screen configuration snapshot",
+                         {}, NotificationKind::Bulk)) {
     return;
   }
   ++outgoingScreenConfiguration.nextChunk;
@@ -3028,12 +3062,15 @@ struct PendingRideAcknowledgement {
   ride_command_admission::Authorization authorization{};
   uint8_t commandClass = 0;
   uint8_t attempts = 0;
+  uint32_t pendingSince = 0;
   bool pending = false;
 };
 static PendingRideAcknowledgement pendingRideAcknowledgement;
 static portMUX_TYPE pendingRideAcknowledgementMux =
     portMUX_INITIALIZER_UNLOCKED;
 static constexpr uint8_t kRideAcknowledgementResends = 3;
+// Well inside the phone's five-second application acknowledgement timeout.
+static constexpr uint32_t kRideAcknowledgementWaitMs = 1000;
 
 static void recordRideAcknowledgementResend(const char *phase,
                                             uint8_t commandClass,
@@ -3043,10 +3080,11 @@ static void recordRideAcknowledgementResend(const char *phase,
   const int written = std::snprintf(
       fields, sizeof(fields),
       "{\"phase\":\"%s\",\"commandClass\":%u,\"leaseGeneration\":%lu,"
-      "\"attempt\":%u}",
+      "\"attempt\":%u,\"queueDepth\":%u}",
       phase, static_cast<unsigned>(commandClass),
       static_cast<unsigned long>(leaseGeneration),
-      static_cast<unsigned>(attempt));
+      static_cast<unsigned>(attempt),
+      static_cast<unsigned>(deferredNotificationDepth()));
   if (written > 0 && static_cast<size_t>(written) < sizeof(fields)) {
     (void)ride_diagnostics::record(
         std::strcmp(phase, "resent") == 0 ? ride_diagnostics::Level::Info
@@ -3078,11 +3116,13 @@ static void notifyRideDeliveryAcknowledgement(
   const ride_command_admission::Authorization authorization{
       ridePayloadGeneration.load(std::memory_order_acquire),
       acknowledgement.leaseGeneration};
+  const uint32_t now = millis();
   portENTER_CRITICAL(&pendingRideAcknowledgementMux);
   std::memcpy(pendingRideAcknowledgement.payload, payload, length);
   pendingRideAcknowledgement.authorization = authorization;
   pendingRideAcknowledgement.commandClass = commandClass;
   pendingRideAcknowledgement.attempts = 0;
+  pendingRideAcknowledgement.pendingSince = now;
   pendingRideAcknowledgement.pending = true;
   portEXIT_CRITICAL(&pendingRideAcknowledgementMux);
   recordRideAcknowledgementResend("queue_failed", commandClass,
@@ -3098,17 +3138,29 @@ static void resendPendingRideAcknowledgement() {
   portEXIT_CRITICAL(&pendingRideAcknowledgementMux);
   if (!copy.pending)
     return;
-  const AuthenticatedNotifyResult result = notifyAuthenticatedPayloadResult(
-      mapTransferStatusCharacteristic,
-      device_ownership::AuthenticatedChannel::Navigation, copy.payload,
-      sizeof(copy.payload), copy.authorization);
-  const uint8_t attempts = static_cast<uint8_t>(copy.attempts + 1U);
-  const bool finished = result != AuthenticatedNotifyResult::Unavailable ||
+  // The host drain wakes the loop. Polling a full FIFO must not consume
+  // all three attempts before that task has a chance to run.
+  const bool expired =
+      static_cast<uint32_t>(millis() - copy.pendingSince) >=
+      kRideAcknowledgementWaitMs;
+  auto result = AuthenticatedNotifyResult::Unavailable;
+  uint8_t attempts = copy.attempts;
+  if (!expired) {
+    if (deferredNotificationAvailableCapacity(NotificationKind::Control) == 0)
+      return;
+    result = notifyAuthenticatedPayloadResult(
+        mapTransferStatusCharacteristic,
+        device_ownership::AuthenticatedChannel::Navigation, copy.payload,
+        sizeof(copy.payload), copy.authorization);
+    ++attempts;
+  }
+  const bool finished = expired || result != AuthenticatedNotifyResult::Unavailable ||
                         attempts >= kRideAcknowledgementResends;
   bool current = false;
   portENTER_CRITICAL(&pendingRideAcknowledgementMux);
   // A newer failure replaced the slot meanwhile: leave that one alone.
   current = pendingRideAcknowledgement.pending &&
+            pendingRideAcknowledgement.pendingSince == copy.pendingSince &&
             pendingRideAcknowledgement.authorization.sessionGeneration ==
                 copy.authorization.sessionGeneration &&
             pendingRideAcknowledgement.authorization.leaseGeneration ==
@@ -3124,7 +3176,8 @@ static void resendPendingRideAcknowledgement() {
   portEXIT_CRITICAL(&pendingRideAcknowledgementMux);
   if (current && finished) {
     recordRideAcknowledgementResend(
-        result == AuthenticatedNotifyResult::Queued   ? "resent"
+        expired                                       ? "expired"
+        : result == AuthenticatedNotifyResult::Queued ? "resent"
         : result == AuthenticatedNotifyResult::Fenced ? "fenced"
                                                       : "dropped",
         copy.commandClass, copy.authorization.leaseGeneration, attempts);
@@ -4393,7 +4446,7 @@ static void notifyMapTransferStatus(NimBLECharacteristic *pChar) {
   if (peerMtu >= 25 && legacy.size() <= peerMtu - 25 &&
       notifyAuthenticatedNavigation(
           pChar, reinterpret_cast<const uint8_t *>(legacy.data()),
-          legacy.size())) {
+          legacy.size(), NotificationKind::Bulk)) {
     Serial.printf("BLE Map Transfer: status notified (%u bytes, MTU %u)\n",
                   (unsigned)legacy.size(), (unsigned)peerMtu);
     return;
@@ -4446,7 +4499,8 @@ static void pumpPendingMapTransferStatusChunks() {
     if (frame.empty() ||
         !notifyAuthenticatedNavigation(
             mapTransferStatusCharacteristic,
-            reinterpret_cast<const uint8_t *>(frame.data()), frame.size())) {
+            reinterpret_cast<const uint8_t *>(frame.data()), frame.size(),
+            NotificationKind::Bulk)) {
       return;
     }
     pendingMapTransferStatusChunks.advance();
@@ -4488,7 +4542,7 @@ static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
     const std::string response = "DSTS" + body;
     if (notifyAuthenticatedNavigation(
             pChar, reinterpret_cast<const uint8_t *>(response.data()),
-            response.size())) {
+            response.size(), NotificationKind::Bulk)) {
       Serial.printf("BLE Device Transfer: status notified (%u bytes)\n",
                     static_cast<unsigned>(response.size()));
       return;
@@ -4516,6 +4570,7 @@ static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
   pumpPendingDeviceTransferStatusChunks();
 }
 
+// BEGIN device transfer status pump
 static void pumpPendingDeviceTransferStatusChunks() {
   if (!pendingDeviceTransferStatusChunks.active()) {
     pendingDeviceTransferStatusContinuation.store(false,
@@ -4541,7 +4596,8 @@ static void pumpPendingDeviceTransferStatusChunks() {
     if (frame.empty() ||
         !notifyAuthenticatedNavigation(
             mapTransferStatusCharacteristic,
-            reinterpret_cast<const uint8_t *>(frame.data()), frame.size())) {
+            reinterpret_cast<const uint8_t *>(frame.data()), frame.size(),
+            NotificationKind::Bulk)) {
       return;
     }
     pendingDeviceTransferStatusChunks.advance();
@@ -4564,6 +4620,7 @@ static void pumpPendingDeviceTransferStatusChunks() {
     }
   }
 }
+// END device transfer status pump
 
 static void resetPendingDeviceTransferStatusChunks() {
   pendingDeviceTransferStatusChunks.discardStable();
@@ -4603,7 +4660,7 @@ static void notifyRendererDiagnosticsStatus(NimBLECharacteristic *pChar) {
         body;
     if (notifyAuthenticatedNavigation(
             pChar, reinterpret_cast<const uint8_t *>(direct.data()),
-            direct.size())) {
+            direct.size(), NotificationKind::Bulk)) {
       Serial.printf(
           "BLE Renderer Diagnostics: snapshot notified (%u bytes)\n",
           static_cast<unsigned>(body.size()));
@@ -4661,7 +4718,8 @@ static void pumpPendingRendererDiagnosticsChunks() {
     if (frame.empty() ||
         !notifyAuthenticatedNavigation(
             mapTransferStatusCharacteristic,
-            reinterpret_cast<const uint8_t *>(frame.data()), frame.size())) {
+            reinterpret_cast<const uint8_t *>(frame.data()), frame.size(),
+            NotificationKind::Bulk)) {
       return;
     }
     pendingRendererDiagnosticsChunks.advance();
