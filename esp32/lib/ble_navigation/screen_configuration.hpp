@@ -236,6 +236,8 @@ Document makeMigratedDocument(const ::MapRenderSettings &legacy);
 bool initialize(const ::MapRenderSettings &legacy);
 bool isReady();
 const Snapshot &activeSnapshot();
+// UI task only, like activeSnapshot(). Excludes identical replays.
+uint32_t contentChangeCount();
 CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
                      const uint8_t *document, std::size_t length);
 void applySnapshotToLegacyRuntime(::MapRenderSettings &settings);

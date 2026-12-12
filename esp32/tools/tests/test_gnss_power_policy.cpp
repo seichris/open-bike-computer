@@ -1,7 +1,8 @@
-// Host test: standalone GNSS movement in disconnected shutdown and display
+// Host test: whole-board idle shutdown, GNSS movement and display
 // inactivity (docs/firmware-power-management.md).
 //
 //   g++ -std=c++17 -Wall -Wextra -Werror tools/tests/test_gnss_power_policy.cpp
+#include <initializer_list>
 #include "../../lib/ble_navigation/disconnected_shutdown_policy.hpp"
 #include "../../lib/display_power/display_inactivity_policy.hpp"
 #include "../../lib/position_source/gnss_motion_policy.hpp"
@@ -274,7 +275,81 @@ void testFutureMovementTimeHolds() {
   assert(held.action == Action::None && held.heldByMotion);
 }
 
-void testNonGnssShutdownIsUnchanged() {
+void testIdleControllerCannotRenewSleepTimer() {
+  using disconnected_shutdown_policy::Activity;
+  Tracker tracker;
+  Activity input;
+  const uint32_t start = UINT32_MAX - 55'000;
+  for (uint32_t age = 0; age <= 120'000; age += 5'000) {
+    const uint32_t now = start + age;
+    // A busy stationary controller, including a reconnect halfway through.
+    input.authenticated = age != 60'000;
+    input.position = {true, true, now, RidePositionSource::AuthenticatedBle, 0};
+    const auto action = tracker.update(now, input.inUse(now), 120, true).action;
+    assert(action == (age == 0 ? Action::CountdownStarted :
+                      age == 120'000 ? Action::ShutdownDue : Action::None));
+  }
+}
+
+void testActivityAtDeadlineAndRelease() {
+  using disconnected_shutdown_policy::Activity;
+  for (auto flag : {&Activity::pairing, &Activity::transfer, &Activity::riderInput,
+                    &Activity::navigating, &Activity::workout}) {
+    Tracker tracker;
+    Activity input;
+    input.authenticated = flag == &Activity::navigating || flag == &Activity::workout;
+    tracker.update(0, input.inUse(0), 120, true);
+    input.*flag = true;
+    for (const uint32_t now : {120'000U, 600'000U})
+      assert(tracker.update(now, input.inUse(now), 120, true).action ==
+             Action::None);
+    input.*flag = false;
+    assert(tracker.update(600'250, input.inUse(600'250), 120, true).action ==
+           Action::CountdownStarted);
+    assert(tracker.update(720'249, false, 120, true).action == Action::None);
+    assert(tracker.update(720'250, false, 120, true).action == Action::ShutdownDue);
+  }
+  Activity disconnected;
+  disconnected.navigating = disconnected.workout = true;
+  assert(!disconnected.inUse(0));
+}
+
+void testOnlyFreshControllerMotionCounts() {
+  disconnected_shutdown_policy::Activity input;
+  input.position = {true, true, UINT32_MAX - 99, RidePositionSource::AuthenticatedBle, 40};
+  assert(!input.inUse(0));
+  input.authenticated = true;
+  assert(input.inUse(2'399));
+  assert(!input.inUse(2'400));
+  input.position.speedTenthsKmh = 39;
+  assert(!input.inUse(0));
+  input.position.speedTenthsKmh = 200;
+  input.position.speedAvailable = false;
+  assert(!input.inUse(0));
+  input.position.speedAvailable = true;
+  input.position.ageKnown = false;
+  assert(!input.inUse(0));
+  input.position.ageKnown = true;
+  input.position.source = RidePositionSource::HardwareNmea;
+  assert(!input.inUse(0)); // The standalone detector owns this source.
+}
+
+void testOnlyChangesToAppliedSettingsCount() {
+  using disconnected_shutdown_policy::Settings;
+  const Settings saved{1, 15, 30, 100, 50, true, false, false};
+  auto replay = saved;
+  assert(!replay.differsFrom(saved));
+  ++replay.screenChanges;
+  assert(replay.differsFrom(saved));
+  replay = saved;
+  ++replay.brightness;
+  assert(replay.differsFrom(saved));
+  replay = saved;
+  replay.navigationBatterySaving = true;
+  assert(replay.differsFrom(saved));
+}
+
+void testIdleWithoutGnss() {
   Tracker withDefault;
   Tracker legacy;
   for (uint32_t now = 1'000; now <= 400'000; now += 1'000) {
@@ -289,7 +364,7 @@ void testNonGnssShutdownIsUnchanged() {
   assert(due.update(121'000, false, 120, true).action == Action::ShutdownDue);
 }
 
-void testNeverAndConnectedAlwaysWin() {
+void testNeverAndUseAlwaysWin() {
   MotionHold moving;
   moving.moving = true;
   moving.moved = true;
@@ -383,7 +458,7 @@ void testLongerConfiguredTimeoutWins() {
          Action::ShutdownDue);
 }
 
-void testReconnectThenDisconnectWhileMoving() {
+void testActivityThenIdleWhileMoving() {
   MotionHold moving;
   moving.moving = true;
   moving.moved = true;
@@ -391,7 +466,7 @@ void testReconnectThenDisconnectWhileMoving() {
   tracker.update(0, false, 120, true);
   assert(tracker.update(130'000, false, 120, true).action ==
          Action::ShutdownDue);
-  // The phone returns before the shutdown completes; a fresh disconnect
+  // If the tracker is reused after rider activity, the next countdown
   // during a ride is then held.
   assert(tracker.update(131'000, true, 120, true, moving).action ==
          Action::None);
@@ -490,13 +565,17 @@ int main() {
   testTickBeforeCaptureKeepsMoving();
   testAncientMovementNeverHolds();
   testFutureMovementTimeHolds();
-  testNonGnssShutdownIsUnchanged();
-  testNeverAndConnectedAlwaysWin();
+  testIdleControllerCannotRenewSleepTimer();
+  testActivityAtDeadlineAndRelease();
+  testOnlyFreshControllerMotionCounts();
+  testOnlyChangesToAppliedSettingsCount();
+  testIdleWithoutGnss();
+  testNeverAndUseAlwaysWin();
   testMovingRideNeverShutsDown();
   testParkedAfterRideSleepsAfterBoundedHold();
   testStaleFixHoldIsBounded();
   testLongerConfiguredTimeoutWins();
-  testReconnectThenDisconnectWhileMoving();
+  testActivityThenIdleWhileMoving();
   testAnnouncedShutdownIsNotWithdrawn();
   testRegistrationGraceStillApplies();
   testDisplayHeldWhileMovingThenIdles();

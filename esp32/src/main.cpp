@@ -59,6 +59,8 @@
 
 // BLE Navigation for iOS route overlay
 #include "ble_navigation.hpp"
+#include "../lib/apple_media/apple_media_client.hpp"
+#include "screen_configuration.hpp"
 #include "boot_diagnostics.hpp"
 #include "display_inactivity_policy.hpp"
 #include "display_power.hpp"
@@ -753,13 +755,18 @@ static bool rendererRequestMatchesActiveMap(
 }
 #endif
 
+// UI task. Preserve brief actions across the slower shutdown poll.
+static bool riderInputPending = false;
+
 void appRemoteDebugPointerActivity() {
+  riderInputPending = true;
   displayInactivityPolicy.noteMeaningfulActivity(millis());
 }
 
 // A screen the rider asked for by voice must be visible, even when it was
 // already showing behind a dimmed or switched-off display.
 void appScreenActivationActivity() {
+  riderInputPending = true;
   displayInactivityPolicy.noteMeaningfulActivity(millis());
 }
 
@@ -1390,26 +1397,49 @@ static void logPowerMetricsReport() {
 #endif
 }
 
-static void processDisconnectedShutdown() {
+static void processIdleShutdown() {
   if constexpr (!board::power::qualifiedPowerControl) {
     // Whole-board sleep/wake remains behind this board's physical hardware
     // gate.
     return;
   }
   static disconnected_shutdown_policy::Tracker shutdownTracker;
-  const bool connected = bleNavServer.isConnected();
-  const bool ownershipClaimed = bleNavServer.isOwnershipClaimed();
-  const disconnected_shutdown_policy::UpdateResult result =
-      shutdownTracker.update(
-          millis(), connected,
-          mapRenderSettings.disconnectedSleepTimeoutSeconds,
-          ownershipClaimed, currentGnssMotionHold());
+  const auto timeouts = displayPowerManager.displayInactivityTimeouts();
+  const disconnected_shutdown_policy::Settings settings{
+      screen_configuration::contentChangeCount(),
+      timeouts.dimAfterSeconds, timeouts.displayOffAfterSeconds,
+      mapRenderSettings.friendMarkerScalePercent,
+      displayPowerManager.savedBrightnessPercent(),
+      displayPowerManager.automaticDisplayOffEnabled(),
+      mapRenderSettings.tapToSwitchScreens != 0,
+      mapNavigationBatterySavingEnabled()};
+  static auto previousSettings = settings;
+  disconnected_shutdown_policy::Activity activity;
+  activity.riderInput = riderInputPending || settings.differsFrom(previousSettings);
+  riderInputPending = false;
+  previousSettings = settings;
+  activity.pairing = bleNavServer.hasOwnershipPairingCode() ||
+                     apple_media::linkState() == apple_media::LinkState::Pairing;
+  activity.transfer = deviceTransferHttp.isSessionEnabled() ||
+                      mapTransferHttp.activationSnapshot().running ||
+                      pendingMapRendererActivation.source !=
+                          PendingMapRendererActivationSource::None;
+  const BLEDebugStats stats = bleNavServer.getDebugStats();
+  activity.authenticated = stats.connected && stats.authenticated;
+  activity.navigating = routeOverlay.hasRoute() || hasCurrentNavigationData();
+  activity.workout = workout_telemetry_runtime::isWorkoutActive();
+  activity.position = stats.gpsSource;
+  const uint32_t nowMs = millis();
+  const auto result = shutdownTracker.update(
+      nowMs, activity.inUse(nowMs),
+      mapRenderSettings.disconnectedSleepTimeoutSeconds,
+      bleNavServer.isOwnershipClaimed(), currentGnssMotionHold());
 
   static bool reportedMotionHold = false;
   if (result.heldByMotion != reportedMotionHold) {
     reportedMotionHold = result.heldByMotion;
     Serial.println(result.heldByMotion
-                       ? "Power: disconnected timeout reached; GNSS movement "
+                       ? "Power: idle timeout reached; GNSS movement "
                          "holds the board awake"
                        : "Power: GNSS movement hold ended");
   }
@@ -1417,8 +1447,7 @@ static void processDisconnectedShutdown() {
   if (result.action ==
       disconnected_shutdown_policy::Action::CountdownStarted) {
     Serial.printf(
-        "Power: app not connected; shutdown in %lu seconds if still "
-        "disconnected%s\n",
+        "Power: shutdown after %lu idle seconds%s\n",
         (unsigned long)result.timeoutSeconds,
         result.waitingForRegistration ? " (registration grace)" : "");
     return;
@@ -1430,7 +1459,7 @@ static void processDisconnectedShutdown() {
   }
 
   if (result.action == disconnected_shutdown_policy::Action::ShutdownDue) {
-    Serial.printf("Power: app was disconnected for %lu seconds; entering deep "
+    Serial.printf("Power: idle for %lu seconds; entering deep "
                   "sleep\n",
                   (unsigned long)result.timeoutSeconds);
     Serial.println(pwr_key_wake::kBuildEnabled
@@ -2443,12 +2472,6 @@ void loop() {
   }
 #endif
 
-  if (ui_scheduler::isDue(now, lastShutdownHousekeepingMs,
-                          kStaticHousekeepingPeriodMs)) {
-    lastShutdownHousekeepingMs = now;
-    processDisconnectedShutdown();
-  }
-
   // Process app-provided GPS transitions before any periodic work that can
   // briefly block on display, sensor, BLE, or debug output.
   checkPendingMapTransition();
@@ -2456,12 +2479,14 @@ void loop() {
   // Sample the screen-cycle button before LVGL can start a synchronous vector
   // redraw. updateMainScreen() also defers while the raw input is active.
   if (!shutdownDeferredNoticeShown && processWaveshareBootButton()) {
+    riderInputPending = true;
     displayInactivityPolicy.noteMeaningfulActivity(now);
   }
   if (ui_scheduler::isDue(now, lastPowerButtonHousekeepingMs,
                           kStaticHousekeepingPeriodMs)) {
     lastPowerButtonHousekeepingMs = now;
     if (!shutdownDeferredNoticeShown && processWavesharePowerButton()) {
+      riderInputPending = true;
       displayInactivityPolicy.noteMeaningfulActivity(now);
     }
   }
@@ -2487,6 +2512,13 @@ void loop() {
   bool observedTouchActivity = false;
   const display_inactivity::Update displayUpdate =
       updateDisplayInactivityPolicy(now, touchWake, observedTouchActivity);
+  riderInputPending = riderInputPending || observedTouchActivity;
+  if (ui_scheduler::isDue(now, lastShutdownHousekeepingMs,
+                          kStaticHousekeepingPeriodMs)) {
+    lastShutdownHousekeepingMs = now;
+    processIdleShutdown();
+  }
+
   if (display_inactivity::isTouchWakeDisplayMode(displayModeBeforeUpdate) &&
       displayUpdate.current != displayModeBeforeUpdate &&
       observedTouchActivity) {

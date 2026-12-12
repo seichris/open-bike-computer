@@ -176,7 +176,7 @@ struct MapRenderSettings {
   uint8_t defaultScreen =
       DEVICE_SCREEN_MAP_PLUS_NAVIGATION; // DeviceScreenSetting value
   uint32_t disconnectedSleepTimeoutSeconds =
-      120; // 0=never auto-sleep while disconnected
+      120; // 0=never auto-sleep when idle
   uint32_t navigationOverlayVisibilityMask =
       MAP_VISIBILITY_OVERLAY_MASK;
 };
