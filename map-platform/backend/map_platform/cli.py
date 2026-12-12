@@ -55,6 +55,8 @@ from .resource_report import worker_resource_report
 from .source_cache import SourceCache, default_backend_data_root
 from .sources import SourceIndex
 from .strava_integrations import StravaIntegrationService
+from .strava_rides import StravaRideService, StravaSendBudget
+from .strava_settling import StravaRideSettler
 from .topography_sources import load_topography_source_policy, require_production_topography_approval
 from .worker import (
     ExpiredArtifactCleanupError,
@@ -235,6 +237,27 @@ def _pipeline_producer_identity(
     return build_identity.producer_build_sha256, producer_image_digest
 
 
+STRAVA_SETTLE_INTERVAL_SECONDS = 30.0
+
+
+def _settle_until(settler: StravaRideSettler, deadline: float) -> None:
+    """Sleep until the next maintenance pass, settling Strava rides every half
+    minute meanwhile: their reads are due minutes after a send, not hours."""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(STRAVA_SETTLE_INTERVAL_SECONDS, remaining))
+        try:
+            result = settler.settle()
+        except Exception as exc:  # noqa: BLE001 - the loop must outlive one pass
+            print(json.dumps({
+                "event": "strava_settle_failed", "error": type(exc).__name__,
+            }), flush=True)
+            continue
+        if result["reads"] or result["settled"]:
+            print(json.dumps({"event": "strava_settled", **result}), flush=True)
+
 def _perform_maintenance(
     store: JobStore,
     data_root: Path,
@@ -252,6 +275,7 @@ def _perform_maintenance(
     building_task_retention_days: int = DEFAULT_BUILDING_TASK_RETENTION_DAYS,
     catalog_client: CatalogClient | None = None,
     strava_integration: StravaIntegrationService | None = None,
+    strava_settler: StravaRideSettler | None = None,
 ) -> dict[str, object]:
     if not 1 <= catalog_publication_retry_batch <= MAX_CATALOG_PUBLICATION_RETRY_BATCH:
         raise ValueError("catalog publication retry batch is invalid")
@@ -392,6 +416,8 @@ def _perform_maintenance(
                 strava_integration.maintenance,
             ),
         )
+    if strava_settler is not None:
+        tasks += (("stravaRides", strava_settler.prune),)
     for field, task in tasks:
         try:
             result[field] = task()
@@ -1071,6 +1097,9 @@ def main() -> int:
             data_root=data_root,
             deployment_channel=configured_deployment_channel(),
         )
+        strava_settler = StravaRideSettler(StravaRideService(
+            integration=strava_integration, budget=StravaSendBudget.from_environment(),
+        ))
         heartbeat_path = Path(args.heartbeat_path)
         heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
         while True:
@@ -1096,6 +1125,7 @@ def main() -> int:
                     building_task_retention_days=args.building_task_retention_days,
                     catalog_client=catalog_client,
                     strava_integration=strava_integration,
+                    strava_settler=strava_settler,
                 )
             except MaintenanceIterationError as exc:
                 maintenance_result = exc.result
@@ -1107,7 +1137,10 @@ def main() -> int:
                 json.dumps(maintenance_result),
                 flush=True,
             )
-            time.sleep(max(args.maintenance_interval_seconds, 1.0))
+            _settle_until(
+                strava_settler,
+                time.monotonic() + max(args.maintenance_interval_seconds, 1.0),
+            )
     if args.command == "refresh-source":
         matches = [region for region in source_index.all_regions(include_dynamic=True) if region.id == args.region_id]
         if not matches:

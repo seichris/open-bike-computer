@@ -904,6 +904,9 @@ class StravaIntegrationStore:
         connection.execute(
             "DELETE FROM strava_limit_holds WHERE scope = ?", ("auth:" + str(authorization_id),),
         )
+        connection.execute(
+            "DELETE FROM strava_usage_checks WHERE authorization_id = ?", (str(authorization_id),),
+        )
 
     def _migrate_production_links(
         self, connection: sqlite3.Connection, grant_id: str, athlete_id: str,
@@ -1669,6 +1672,28 @@ class StravaIntegrationStore:
                     """
                 )
                 _create_ride_tables(connection)
+                # Where the server's reads of a send stand.
+                for column, definition in (
+                    ("status_reads", "INTEGER NOT NULL DEFAULT 0"),
+                    ("list_reads", "INTEGER NOT NULL DEFAULT 0"),
+                    ("status_gone", "INTEGER NOT NULL DEFAULT 0 CHECK (status_gone IN (0, 1))"),
+                    ("next_read_at", "REAL"),
+                    ("retries", "INTEGER NOT NULL DEFAULT 0"),
+                    # Strava's upload IDs go seven days after Strava gave them,
+                    # each by its own clock (a resend gets its own seven days).
+                    ("upload_id_given_at", "REAL"),
+                ):
+                    self._add_column_if_missing(connection, "strava_ride_sends", column, definition)
+                # Sends from before the column: Strava gave their upload ID no
+                # later than the report, so their seven days start there.
+                connection.execute(
+                    """
+                    UPDATE strava_ride_sends
+                    SET upload_id_given_at = COALESCE(reported_at, granted_at)
+                    WHERE upload_id IS NOT NULL AND upload_id_given_at IS NULL
+                    """
+                )
+                _create_settle_tables(connection)
                 connection.execute(
                     """
                     CREATE VIEW IF NOT EXISTS strava_installation_links AS
@@ -2867,6 +2892,44 @@ def _token_aad(installation_id: str, key_id: str) -> bytes:
 
 def _held_sign_in_aad(session_id: str, key_id: str) -> bytes:
     return f"bicino-strava-held-sign-in-v1\0{session_id}\0{key_id}".encode("utf-8")
+
+
+def _create_settle_tables(connection: sqlite3.Connection) -> None:
+    """What the settle job knows of Strava's limits.
+
+    ``strava_usage`` keeps the last limit and usage numbers Strava sent with an
+    answer to one of the server's own calls; ``strava_read_counts`` counts the
+    server's own reads per window, so the settle job keeps to its share.
+    """
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strava_usage (
+            kind TEXT PRIMARY KEY CHECK (kind IN ('overall', 'read')),
+            quarter_hour_limit INTEGER NOT NULL,
+            day_limit INTEGER NOT NULL,
+            quarter_hour_usage INTEGER NOT NULL,
+            day_usage INTEGER NOT NULL,
+            observed_at REAL NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strava_read_counts (
+            window TEXT PRIMARY KEY,
+            reads INTEGER NOT NULL,
+            window_end REAL NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS strava_usage_checks (
+            authorization_id TEXT PRIMARY KEY,
+            requested_at REAL NOT NULL
+        )
+        """
+    )
 
 
 def _create_ride_tables(connection: sqlite3.Connection) -> None:

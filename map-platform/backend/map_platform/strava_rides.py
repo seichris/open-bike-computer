@@ -468,7 +468,12 @@ class StravaRideService:
                 permission_wait_since = NULL, waiting_prior_state = NULL,
                 waiting_prior_reason = NULL, updated_at = ?,
                 token_refusals = CASE WHEN state = 'waitingForPermission' THEN 0
-                                      ELSE token_refusals END
+                                      ELSE token_refusals END,
+                activity_id = CASE WHEN state = 'otherActivity' THEN NULL ELSE activity_id END,
+                activity_confirmed_at = CASE WHEN state = 'otherActivity' THEN NULL
+                                             ELSE activity_confirmed_at END,
+                strava_ids_given_at = CASE WHEN state = 'otherActivity' THEN NULL
+                                           ELSE strava_ids_given_at END
             WHERE ride_id = ?
             """,
             (now, now, ride["ride_id"]),
@@ -571,13 +576,11 @@ class StravaRideService:
         if outcome == "unclear":
             self._set(connection, ride_id, now, state="confirming", reason=None, **reset)
         elif outcome == "beingConfirmed":
-            self._set(connection, ride_id, now, state="confirming", reason=None,
-                      strava_ids_given_at=ride["strava_ids_given_at"] or now, **reset)
+            self._set(connection, ride_id, now, state="confirming", reason=None, **reset)
         elif outcome == "onStrava":
             self._set(connection, ride_id, now, state="onStrava", reason=None,
                       activity_id=report.activity_id, activity_confirmed_at=now,
-                      duplicate_of=None, settled_at=now,
-                      strava_ids_given_at=ride["strava_ids_given_at"] or now, **reset)
+                      duplicate_of=None, settled_at=now, strava_ids_given_at=now, **reset)
         elif outcome == "duplicate":
             if report.activity_id is not None and report.activity_id == ride["activity_id"]:
                 # The activity the server already holds for this ride.
@@ -587,7 +590,10 @@ class StravaRideService:
                 # Settled by the duplicate rule: the server reads that activity.
                 self._set(connection, ride_id, now, state="confirming", reason=None,
                           duplicate_of=report.activity_id or "unknown",
-                          strava_ids_given_at=ride["strava_ids_given_at"] or now, **reset)
+                          strava_ids_given_at=(
+                              now if report.activity_id else ride["strava_ids_given_at"]
+                          ),
+                          **reset)
         elif outcome == "deletedOnStrava":
             self._forget_strava_ids(connection, ride_id)
             self._set(connection, ride_id, now, state="deletedOnStrava", reason=None,
@@ -623,6 +629,15 @@ class StravaRideService:
                 now + STRAVA_QUARTER_HOUR_SECONDS * 2 ** min(waits - 1, 10),
                 _window_end("day", now),
             )
+        # The server looks at Strava's numbers on its own next call; only
+        # those can pause every rider.
+        connection.execute(
+            """
+            INSERT INTO strava_usage_checks(authorization_id, requested_at) VALUES (?, ?)
+            ON CONFLICT(authorization_id) DO UPDATE SET requested_at = excluded.requested_at
+            """,
+            (str(send["authorization_id"]), now),
+        )
         ride = self._restore_after_nothing_taken(connection, ride, send, now=now)
         if now - first >= STRAVA_LIMIT_GIVE_UP_SECONDS and ride["state"] == "pending":
             self._set(connection, ride_id, now, state="notSent", reason="limitWaitedTooLong",
@@ -794,10 +809,13 @@ class StravaRideService:
         connection.execute(
             """
             UPDATE strava_ride_sends
-            SET open = 0, outcome = ?, reported_at = ?, upload_id = COALESCE(?, upload_id)
+            SET open = 0, outcome = ?, reported_at = ?,
+                upload_id_given_at = CASE
+                    WHEN ? IS NOT NULL AND upload_id IS NULL THEN ? ELSE upload_id_given_at END,
+                upload_id = COALESCE(?, upload_id)
             WHERE send_id = ?
             """,
-            (outcome, now, upload_id, send["send_id"]),
+            (outcome, now, upload_id, now, upload_id, send["send_id"]),
         )
 
     def _close_expired_sends(self, connection: sqlite3.Connection, *, now: float) -> None:
@@ -821,7 +839,8 @@ class StravaRideService:
             (ride_id,),
         )
         connection.execute(
-            "UPDATE strava_ride_sends SET upload_id = NULL WHERE ride_id = ?", (ride_id,),
+            "UPDATE strava_ride_sends SET upload_id = NULL, upload_id_given_at = NULL WHERE ride_id = ?",
+            (ride_id,),
         )
 
     @staticmethod
