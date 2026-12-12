@@ -1694,6 +1694,7 @@ class BLEManager: NSObject, ObservableObject {
         let peripheralID: UUID?
     }
     private var pendingNavigationClear: NavigationClearIntent?
+    private var capabilitiesAreProvisional = false
 #if HOST_TESTING
     private var navigationClearEndpointForTesting: NavigationWriteEndpoint?
 #endif
@@ -4401,6 +4402,12 @@ class BLEManager: NSObject, ObservableObject {
         }
 
         let maxLength = navigationWriteEndpoint?.maximumWriteLength ?? 0
+        // Silent legacy peers still get one best-effort empty route. If it
+        // waits behind another write, a new route or real CAP must retire it.
+        let provisionalID = data.isEmpty && capabilitiesAreProvisional ? pendingNavigationClear?.id : nil
+        let stillCurrent: (() -> Bool)? = provisionalID.map { id in
+            { [weak self] in self?.capabilitiesAreProvisional == true && self?.pendingNavigationClear?.id == id }
+        }
         if let characteristic = routeGeometryCharacteristic,
            let endpoint = navigationWriteEndpoint,
            let writeType = preferredWriteType(for: characteristic) {
@@ -4417,6 +4424,7 @@ class BLEManager: NSObject, ObservableObject {
                 data,
                 endpoint: endpoint,
                 label: "native route geometry",
+                isStillValid: stillCurrent,
                 writeClass: .route,
                 coalescingKey: data.isEmpty ? nil : "route-geometry-snapshot",
                 atomically: true,
@@ -4457,13 +4465,17 @@ class BLEManager: NSObject, ObservableObject {
             fallback,
             label: "route geometry",
             writeClass: .route,
+            isStillValid: stillCurrent,
             atomically: true
         )
     }
 
     /// Own the desired clear across connection attempts until application ACK.
     func clearRouteGeometry() {
-        supersedePendingNavigationClear()
+        // A repeated clear, even after intervening queued guidance, can share
+        // the existing receipt. Never remove a sibling of a started command.
+        navigationWriteQueue.removePendingWrites(ofClass: .route, preservingCommands: true)
+        navigationWriteQueue.removePendingWrites(ofClass: .navigationSnapshot, preservingCommands: true)
         pendingNavigationClear = NavigationClearIntent(
             id: UUID(), peripheralID: connectedPeripheral?.identifier
                 ?? lastConnectedPeripheralIdentifier)
@@ -4473,7 +4485,8 @@ class BLEManager: NSObject, ObservableObject {
     private func supersedePendingNavigationClear() {
         pendingNavigationClear = nil
         let obsolete = pendingRideApplicationDeliveries.values.filter {
-            $0.commandType == .navigationClear
+            $0.commandType == .navigationClear && $0.retryCount == 0 &&
+                $0.physicallyDispatchedMembers.isEmpty
         }.map(\.commandID)
         for id in obsolete { finishRideApplicationDelivery(commandID: id, outcome: .dropped) }
     }
@@ -4490,9 +4503,8 @@ class BLEManager: NSObject, ObservableObject {
                 recoverFromRideApplicationFailure("critical navigation clear admission failed",
                                                   failureReason: .criticalAdmissionFailed)
             }
-        } else if sendRouteGeometry(Data()) {
-            // Legacy peers have no application receipt; their historical
-            // best-effort semantics are explicit and limited to those peers.
+        } else if sendRouteGeometry(Data()), !capabilitiesAreProvisional {
+            // Only a confirmed legacy response settles the logical intent.
             pendingNavigationClear = nil
         }
     }
@@ -5095,24 +5107,19 @@ class BLEManager: NSObject, ObservableObject {
     ) -> NavigationWrite?
 
     private func enqueueNavigationClearGroup(makeWrite: RideGroupWriteBuilder) -> Bool {
-        // A clear is a state boundary. Obsolete route or maneuver snapshots
-        // must not remain behind it and recreate the state after firmware has
-        // acknowledged the clear.
-        navigationWriteQueue.removePendingWrites(ofClass: .route)
-        navigationWriteQueue.removePendingWrites(ofClass: .navigationSnapshot)
         let payloads = [
             Data(), Data(WatchRidePacketEncoderV1.navigationIdlePacket.utf8)
         ]
-        let intentID = pendingNavigationClear?.id
+        // Only one live clear per connection is admitted. Its matched ACK
+        // covers any identical clear coalesced while waiting for that receipt.
         return enqueueAcknowledgedRideApplicationGroup(
             commandType: .navigationClear,
             payloads: payloads,
             completionHandlers: [{ [weak self] in
-                guard self?.pendingNavigationClear?.id == intentID else { return }
                 self?.pendingNavigationClear = nil
             }, {}],
             dropHandlers: [{ [weak self] in
-                guard self?.pendingNavigationClear?.id == intentID else { return }
+                guard self?.pendingNavigationClear != nil else { return }
                 self?.recoverFromRideApplicationFailure("navigation clear was dropped")
             }, {}],
             failureHandlers: [{}, {}],
@@ -6091,6 +6098,7 @@ class BLEManager: NSObject, ObservableObject {
 
     func useDeviceCapabilitiesFallback() {
         guard isConnected, isNavigationReady, !hasReceivedDeviceCapabilities else { return }
+        capabilitiesAreProvisional = true
         supportsAutomaticDisplayOff = false
         supportsDisplayInactivityTimeouts = false
         supportsIndependentMapProfiles = false
@@ -6131,7 +6139,6 @@ class BLEManager: NSObject, ObservableObject {
         supportsRideDeliveryAcknowledgement = false
         firmwareAdvertisesWorldRadio = false
         supportsScreenConfiguration = false
-        deviceScreenConfigurationController.markLegacyUnsupported()
         supportsWatchGPSMotionEvidenceV1 = false
         supportsWorkoutZonesV1 = false
         workoutZoneSequence = 0
@@ -7981,6 +7988,7 @@ class BLEManager: NSObject, ObservableObject {
         destinationStatusSequence &+= 1
         displayMetadata = nil
         positionSourceMetadata = nil
+        capabilitiesAreProvisional = false
         hasReceivedDeviceCapabilities = false
         hasSentMapProfileForConnection = false
         hasSentMapNavigationProfileForConnection = false
@@ -11784,7 +11792,6 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsRideDeliveryAcknowledgement = false
         firmwareAdvertisesWorldRadio = false
         supportsScreenConfiguration = false
-        deviceScreenConfigurationController.markLegacyUnsupported()
         supportsWatchGPSMotionEvidenceV1 = false
         supportsWorkoutZonesV1 = false
         workoutZoneSequence = 0
@@ -11795,6 +11802,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         updateWorkoutTelemetryCapability(false)
         displayMetadata = nil
         positionSourceMetadata = nil
+        capabilitiesAreProvisional = false
         hasReceivedDeviceCapabilities = false
         hasSentScreenSettingsForConnection = false
         hasSentAutomaticDisplayOffForConnection = false
@@ -12219,6 +12227,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             clearPendingPowerButtonHonkConfiguration()
         }
         cancelCapabilityRecovery()
+        capabilitiesAreProvisional = false
         hasReceivedDeviceCapabilities = true
         _ = reduceRideTransport(.capabilitiesAccepted(
             generation: rideTransportStateMachine.generation,

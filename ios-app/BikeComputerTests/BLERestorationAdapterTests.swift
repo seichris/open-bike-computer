@@ -47,6 +47,66 @@ extension NavigationProtocolTests {
             manager.centralManager(central, didDiscover: peripheral,
                                    advertisementData: [:], rssi: -50)
         }
+        for successor in ["clear", "route", "maneuver", "maneuver then clear"] {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            _ = manager.installAdapterLinkForTesting(trusted)
+            var writes: [Data] = []
+            manager.configureNavigationClearForTesting(.init(
+                maximumWriteLength: 185, expectsWriteResponse: true, canSend: { true },
+                write: { writes.append($0) }))
+            manager.clearRouteGeometry()
+            if successor == "route" {
+                assert(manager.sendRouteGeometry(Data(repeating: 1, count: 8)), "route admitted")
+            } else if successor.hasPrefix("maneuver") {
+                assert(manager.sendNavigationData("2|120|Turn left"), "new maneuver admitted")
+            }
+            if successor.hasSuffix("clear") { manager.clearRouteGeometry() }
+            manager.completeNavigationWriteForTesting(error: nil)
+            manager.completeNavigationWriteForTesting(error: nil)
+            let frames = writes.compactMap { RideBLEApplicationCommandEnvelopeV1.decode($0) }
+            assert(frames.count == 2 && frames.map({ $0.memberIndex }) == [0,1] &&
+                   frames[0].commandID == frames[1].commandID, "finish original clear before successor")
+            assert(trusted.writes.isEmpty && writes.count == 2, "wait for application receipt")
+            manager.handleRideApplicationAcknowledgementForTesting(.init(
+                commandType: .navigationClear, result: .success, commandID: frames[0].commandID,
+                stateGeneration: frames[0].stateGeneration, leaseGeneration: 1))
+            assert(!manager.pendingNavigationClearForTesting, "only current clear intent settles")
+            assertEqual(trusted.writes.count, successor == "route" ? 1 : 0, "route follows receipt")
+            assertEqual(writes.count, successor == "maneuver" ? 3 : 2, "latest guidance wins")
+            manager.clearConnectionStateForTesting()
+        }
+        for confirmedLegacy in [false, true] {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            _ = manager.installAdapterLinkForTesting(trusted)
+            let screens = manager.deviceScreenConfigurationController
+            screens.connect(deviceID: manager.connectedDeviceID!,
+                            generation: manager.rideConnectionGenerationForTesting,
+                            capabilities: .v1, maximumPlaintextWriteBytes: 185,
+                            sendFrames: { _, _, _ in true })
+            screens.draft = .legacyDefault
+            screens.disconnect(deviceID: manager.connectedDeviceID, generation: manager.rideConnectionGenerationForTesting)
+            manager.clearRouteGeometry()
+            manager.useDeviceCapabilitiesFallback()
+            assert(manager.pendingNavigationClearForTesting, "silence cannot settle the clear")
+            assert(screens.draft == .legacyDefault, "silence preserves the same-device screen draft")
+            manager.completeNavigationWriteForTesting(error: NSError(domain: "ATT", code: 1))
+            if confirmedLegacy {
+                manager.handleDeviceCapabilitiesNotification(Data(DeviceBLEProtocol.deviceCapabilitiesPrefix.utf8) + Data([0]))
+                assert(!manager.pendingNavigationClearForTesting, "confirmed legacy clear stays best effort")
+            } else {
+                var packet = Data("CAP2".utf8) + Data([1])
+                var mask = DeviceBLEProtocol.rideDeliveryAcknowledgementCapabilityMask.littleEndian
+                withUnsafeBytes(of: &mask) { packet.append(contentsOf: $0) }
+                manager.handleDeviceCapabilitiesNotification(packet)
+                for _ in 0..<20 { manager.completeNavigationWriteForTesting(error: nil) }
+                let frames = trusted.writes.compactMap { RideBLEApplicationCommandEnvelopeV1.decode($0.data) }
+                assert(frames.map({ $0.memberIndex }) == [0,1] && manager.pendingNavigationClearForTesting,
+                       "late CAP2 retries both members and waits for matching receipt")
+            }
+            manager.clearConnectionStateForTesting()
+        }
         final class WatchTransport: PhoneWatchControllerTransporting {
             var requests: [WatchControllerRequestV1] = []
             func sendWatchControllerRequest(

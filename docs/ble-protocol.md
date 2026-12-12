@@ -3369,13 +3369,18 @@ Only a fresh connection can start discovery and a new handshake.
 Neither an authentication callback nor elapsed time revives a retiring attempt.
 Rejected Watch phone preparation uses the same cancellation boundary.
 
-A critical application command owns all its members. Completion, failure,
-cancellation, and supersession invalidate every unsent member before external
-callbacks. iPhone retains an unconfirmed navigation-clear intent for the selected
-peripheral across reconnect, resends a complete group after capabilities, and
-settles it only on its matching application acknowledgement. New explicit route
-or maneuver state supersedes that intent. Legacy peers retain their documented
-best-effort empty-route behavior.
+A critical application command owns all its members. Before first dispatch,
+supersession invalidates every unsent member. After first dispatch, finish the
+group and its receipt or retire the transport before sending successor state.
+Repeated iPhone clears coalesce. New explicit route or maneuver state supersedes
+the logical clear intent, even while the started group drains ahead of it.
+
+iPhone retains an unconfirmed clear for the selected peripheral across reconnect
+and resends a complete group after capability negotiation. Only a matching
+application acknowledgement settles a capable peer’s clear. During capability
+silence the compatibility empty route is best effort and preserves the intent
+and same-device screen draft. A confirmed legacy reply permits best-effort
+settlement.
 
 HealthKit send completion and authoritative workout confirmation have independent
 deadlines. iPhone retires a missing framework completion after eight seconds and

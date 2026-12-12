@@ -747,9 +747,11 @@ struct NavigationWriteQueue {
         )
     }
 
-    mutating func removePendingWrites(ofClass writeClass: NavigationWriteClass) {
+    mutating func removePendingWrites(ofClass writeClass: NavigationWriteClass,
+                                      preservingCommands: Bool = false) {
         let priorityMatches = pendingPriorityWrites.indices.reversed().filter {
-            pendingPriorityWrites[$0].writeClass == writeClass
+            pendingPriorityWrites[$0].writeClass == writeClass &&
+                (!preservingCommands || pendingPriorityWrites[$0].applicationCommandID == nil)
         }
         for index in priorityMatches {
             let removed = pendingPriorityWrites.remove(at: index)
@@ -758,7 +760,8 @@ struct NavigationWriteQueue {
         }
 
         let regularMatches = pendingWrites.indices.reversed().filter {
-            pendingWrites[$0].writeClass == writeClass
+            pendingWrites[$0].writeClass == writeClass &&
+                (!preservingCommands || pendingWrites[$0].applicationCommandID == nil)
         }
         for index in regularMatches {
             let removed = pendingWrites.remove(at: index)
