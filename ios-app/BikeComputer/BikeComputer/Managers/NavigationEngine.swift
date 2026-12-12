@@ -232,7 +232,8 @@ class NavigationEngine: NSObject, ObservableObject {
     }
     
     /// Start navigation with a given route
-    func startNavigation(with route: MKRoute, isTestMode: Bool = false, initialLocation: CLLocation? = nil) {
+    @discardableResult
+    func startNavigation(with route: MKRoute, isTestMode: Bool = false, initialLocation: CLLocation? = nil) -> Bool {
         // A start taken from GPS comes back to the same fix, even where a
         // mainland-China border makes its MapKit coordinate ambiguous.
         let normalizedInitialLocation = initialLocation.map {
@@ -251,7 +252,7 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Navigation route conversion failed: \(error)")
-            return
+            return false
         }
         do {
             try beginNavigation(
@@ -261,7 +262,9 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Navigation runtime failed to start: \(error)")
+            return false
         }
+        return isNavigating
     }
 
     /// Consume a verified canonical archive directly. No MKDirections, GPX
@@ -389,11 +392,12 @@ class NavigationEngine: NSObject, ObservableObject {
     }
 
     /// Replace an active route after rerouting without resetting ride telemetry.
+    @discardableResult
     func replaceRoute(
         with route: MKRoute,
         currentLocation: CLLocation
-    ) {
-        guard isNavigating, !isSimulationMode, !usesOfflineArchive else { return }
+    ) -> Bool {
+        guard isNavigating, !isSimulationMode, !usesOfflineArchive else { return false }
 
         let normalizedCurrentLocation = MapKitRouteAdapter.normalizedLocation(
             currentLocation,
@@ -410,7 +414,7 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Replacement route conversion failed: \(error)")
-            return
+            return false
         }
 
         let replacementSnapshot: NavigationSnapshotV1
@@ -424,7 +428,7 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Navigation runtime failed to replace route: \(error)")
-            return
+            return false
         }
         currentRoute = sharedRoute
         lastLiveFixAt = normalizedCurrentLocation.timestamp
@@ -453,10 +457,11 @@ class NavigationEngine: NSObject, ObservableObject {
             route: sharedRoute,
             currentLocation: normalizedCurrentLocation
         )
-        guard isNavigating else { return }
+        guard isNavigating else { return false }
         resendCurrentDeviceGpsPosition()
 
         print("Navigation route replaced with \(sharedRoute.steps.count) steps")
+        return true
     }
 
     func distanceToCurrentStep(from location: CLLocation) -> CLLocationDistance? {

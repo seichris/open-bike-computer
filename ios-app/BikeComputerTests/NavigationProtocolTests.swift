@@ -938,6 +938,7 @@ struct NavigationProtocolTests {
         testCoordinatorPreviewsAndSelectsAlternateRoutes()
         testCoordinatorRequiresSelectionForSingleRoute()
         testCoordinatorNavigationReclaimsWatchDirectBicino()
+        testCoordinatorRejectsUnencodableRoute()
         testCoordinatorReroutesAndAppliesLatestRoute()
         testCoordinatorFallsBackToCarWhereCyclingIsUnavailable()
         testCoordinatorReroutesWhenProgressRejectsFarLocation()
@@ -5047,6 +5048,40 @@ struct NavigationProtocolTests {
                "a chosen car route keeps MapKit's defaults")
         factory.tasks[15].fail(with: outOfCoverage)
         assertEqual(factory.tasks.count, 16, "a chosen car route is not retried")
+    }
+
+    @MainActor
+    static func testCoordinatorRejectsUnencodableRoute() {
+        let factory = TestNavigationDirectionsFactory()
+        let coordinator = BikeComputerCoordinator(directionsFactory: factory.makeTask, startServices: false)
+        let start = CLLocationCoordinate2D(latitude: 37, longitude: -122)
+        let end = CLLocationCoordinate2D(latitude: 37.004, longitude: -122)
+        let far = CLLocationCoordinate2D(latitude: 37.1, longitude: -122)
+        var outcome: NavigationStartOutcome?
+        func request() {
+            coordinator.startNavigation(
+                from: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: start))),
+                to: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: end))),
+                transportType: .walking,
+                completion: { outcome = $0 }
+            )
+        }
+        request()
+        factory.tasks[0].succeed(with: [TestRoute(instructions: "Continue", coordinates: [start, far])])
+        guard case .failed = outcome else { fatalError("rejected route reported success") }
+        assert(!coordinator.isNavigating && coordinator.currentRoute == nil &&
+               !coordinator.routeCalculation.isCalculating, "failed start commits no route")
+        request()
+        let good = TestRoute(instructions: "Continue", coordinates: [start, end])
+        factory.tasks[1].succeed(with: [good])
+        assert(outcome == .started && coordinator.currentRoute === good, "a subsequent valid route starts")
+        assert(waitForMainLoop(timeout: 2) { !coordinator.routeCalculation.isCalculating }, "ready to reroute")
+        let off = testLocation(latitude: 37.0003, longitude: -121.9995)
+        for _ in 0..<3 { coordinator.processNavigationLocationForTesting(freshNavigationFix(off)) }
+        assert(factory.tasks.count == 3, "reroute requested")
+        factory.tasks[2].succeed(with: [TestRoute(instructions: "Turn right", coordinates: [off.coordinate, far])])
+        assert(coordinator.currentRoute === good && coordinator.isNavigating,
+               "a rejected reroute preserves controller and runtime identity")
     }
 
     @MainActor
