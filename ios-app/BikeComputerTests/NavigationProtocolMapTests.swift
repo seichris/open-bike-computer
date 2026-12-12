@@ -8574,7 +8574,8 @@ extension NavigationProtocolTests {
     @MainActor
     static func testFirmwareInstallRetainsOriginalDevice() async {
         for boundary in ["download", "eligibility", "before-task", "reconnect", "withdrawn", "replaced",
-                         "refresh-error", "manual-error", "origin", "other-board", "busy", "refused", "unchanged"] {
+                         "refresh-error", "manual-error", "origin", "other-board", "partial-status",
+                         "busy", "refused", "unchanged"] {
             let suite = "firmware-intent-test.\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
@@ -8652,6 +8653,10 @@ extension NavigationProtocolTests {
                 assert(condition(), "firmware intent fixture reached \(boundary) boundary")
             }
 
+            if boundary == "partial-status" {
+                status(eligible.replacingOccurrences(of: #""otaEligible":true"#,
+                                                     with: #""otaEligible":true,"maxImageBytes":4194304"#))
+            }
             manager.checkForUpdate(bleManager: ble)
             await waitUntil { manager.latestManifest?.build == 87 }
             if boundary == "manual-error" {
@@ -8675,6 +8680,16 @@ extension NavigationProtocolTests {
             await waitUntil { packets.contains("DSTS") }
             if boundary == "eligibility" {
                 ble.setConnectedDeviceIDForTesting("ota-intent-device-b")
+            }
+            if boundary == "partial-status" {
+                status(#"{"enabled":false,"mode":"","capabilities":{"firmwareMaintenanceV1":true}}"#)
+                await waitUntil { !manager.isBusy || download != nil }
+                assert(ble.firmwareOTAEligible == nil && ble.firmwareMaximumImageBytes == nil,
+                       "partial DSTS cannot inherit earlier slot evidence")
+                assertEqual(offers, 1, "incomplete status cannot select a channel")
+                assert(manager.latestManifest == nil && download == nil, "no install from stale eligibility")
+                assertEqual(packets, ["DSTS"], "no prepare on incomplete status")
+                continue
             }
             status(eligible)
             if ["withdrawn", "replaced", "refresh-error", "origin", "other-board"].contains(boundary) {

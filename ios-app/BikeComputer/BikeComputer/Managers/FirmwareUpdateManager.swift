@@ -601,10 +601,13 @@ final class FirmwareUpdateManager: ObservableObject {
                     }
                     throw FirmwareUpdateError.unfinishedUpdateOnAnotherBicino
                 }
-                try await self.deviceTransferManager
-                    .requireFirmwareMaintenanceEligibility(
-                        bleManager: bleManager
-                    )
+                do {
+                    try await self.deviceTransferManager
+                        .requireFirmwareMaintenanceEligibility(bleManager: bleManager)
+                } catch {
+                    self.clearOffer()
+                    throw error
+                }
                 try requireRequestedConnection()
                 // DSTS selects the installed layout. Verify Pages again even
                 // when the immutable binary URL still works after a rollback.
@@ -1146,6 +1149,11 @@ final class FirmwareUpdateManager: ObservableObject {
              pending.requiresOperationReceipt != true)
         let idle = Self.isBoardIdle(bleManager) && bleManager.firmwareTarget == pending.target
         if prepareOnly {
+            if bleManager.firmwareMaintenanceActive, let correlation = pending.maintenanceCorrelation,
+               correlation == bleManager.firmwareMaintenanceCorrelation {
+                statusMessage = String(localized: "firmware update awaiting completion")
+                return
+            }
             guard idle, pending.deviceID != nil, pending.requiresOperationReceipt != true,
                   bleManager.deviceTransferStatusRevision > 0,
                   prepareFence?.epoch != bleManager.transferConnectionEpoch ||
