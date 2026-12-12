@@ -1011,7 +1011,6 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertEqual(load.count("main_screen_entry_policy::enter("), 1)
         self.assertEqual(load.count("showConfiguredDefaultMainScreen()"), 1)
         self.assertNotIn("generateVectorMap", load)
-        self.assertNotIn("generateRenderMap", load)
         self.assertNotIn("displayMap", load)
 
     def test_post_pairing_navigation_can_reenter_map(self):

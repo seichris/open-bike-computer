@@ -48,8 +48,6 @@ Decision evaluate(uint32_t nowMs, bool followPosition, bool courseUp);
 void markSubmitted(uint32_t nowMs, CourseFix course);
 // A render-ahead job for the next map screen was accepted.
 void markSubmittedForRenderAhead(uint32_t nowMs, CourseFix course);
-// A synchronous raster render completed on the UI task.
-void markRendered(uint32_t nowMs, CourseFix course);
 // A render job failed; returns the forced reasons now pending.
 uint32_t markInterrupted();
 // The render pipeline published a worker frame; consumes mapView's

@@ -67,7 +67,6 @@
 #include "gnss_motion_policy.hpp"
 #include "ownership_button_policy.hpp"
 #include "power_metrics.hpp"
-#include "guiLayout.hpp"
 #include "mainScr.hpp"
 #include "power_management.hpp"
 #include "route_overlay.hpp"
@@ -765,7 +764,6 @@ void appScreenActivationActivity() {
 }
 
 #include "lvglSetup.hpp"
-#include "settings.hpp"
 #include "tasks.hpp"
 
 static const char *debugTileName(uint8_t tile) {
@@ -1195,7 +1193,7 @@ static void logSystemDebugHeartbeat() {
                 "displayMode=%s "
                 "waitRefresh=%d gpsFromApp=%d pendingMap=%d "
                 "gps[fix=%u heading=%u] routePts=%u mapFound=%d mapBlocks=%u "
-                "mapFlags[pos=%d redraw=%d follow=%d vector=%d zoom=%u] "
+                "mapFlags[pos=%d redraw=%d follow=%d zoom=%u] "
                 "ui[loop=%lu maxGapMs=%lu lvgl=%lu lastLvglMs=%lu "
                 "lvglUs=%lu/%lu flush=%lu lastFlushMs=%lu flushUs=%lu/%lu] "
                 "pose[gpsAgeMs=%lu predictionAgeMs=%lu grace=%d "
@@ -1219,7 +1217,7 @@ static void logSystemDebugHeartbeat() {
                 (unsigned)routeOverlay.getPointCount(),
                 mapView.debugIsMapFound(),
                 (unsigned)mapView.debugCachedBlockCount(), mapView.isPosMoved,
-                mapView.redrawMap, mapView.followGps, mapSet.vectorMap, zoom,
+                mapView.redrawMap, mapView.followGps, zoom,
                 (unsigned long)loopCount, (unsigned long)maxLoopGapMs,
                 (unsigned long)lvglHandlerCount,
                 (unsigned long)lastLvglHandlerMs,
@@ -1467,12 +1465,10 @@ static void processDisconnectedShutdown() {
   power.deviceShutdown();
 }
 
-// Builds the LVGL interface from preferences alone: the map viewport is sized
-// but no map storage is read, so this may precede map recovery.
+// Builds the LVGL interface: the map viewport is sized but no map storage is
+// read, so this may precede map recovery.
 static void startUserInterface() {
-  mapView.initMap(gui_layout::mapViewportHeight(TFT_HEIGHT), TFT_WIDTH,
-                  TFT_HEIGHT);
-  loadPreferences();
+  mapView.initMap(TFT_WIDTH, TFT_HEIGHT);
   position_source::begin();
   initLVGL();
   prepareShutdownDeferredNotice();

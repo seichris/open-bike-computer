@@ -12,8 +12,6 @@
 namespace gui_layout {
 
 // Map screen geometry comes from the board definition (board::layout).
-constexpr uint16_t MAP_NONFULLSCREEN_RESERVED_HEIGHT =
-    board::layout::mapNonFullscreenReservedHeight;
 constexpr uint8_t MAP_ANCHOR_X_PERCENT = board::layout::mapAnchorXPercent;
 constexpr uint8_t MAP_ANCHOR_Y_PERCENT = board::layout::mapAnchorYPercent;
 
@@ -21,13 +19,6 @@ constexpr uint8_t MAP_ANCHOR_Y_PERCENT = board::layout::mapAnchorYPercent;
 // touch controllers report display-calibrated coordinates; a board without
 // touch never drags.
 constexpr int8_t MAP_DRAG_DELTA_SIGN = board::display::touch ? -1 : 1;
-
-inline uint16_t mapViewportHeight(uint16_t screenHeight) {
-  if (screenHeight <= MAP_NONFULLSCREEN_RESERVED_HEIGHT) {
-    return screenHeight;
-  }
-  return screenHeight - MAP_NONFULLSCREEN_RESERVED_HEIGHT;
-}
 
 inline int16_t mapAnchorX(uint16_t width) {
   return (width * MAP_ANCHOR_X_PERCENT) / 100;

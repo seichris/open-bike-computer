@@ -128,9 +128,8 @@ constexpr uint32_t psramBytes = 8u * 1024u * 1024u;
 }  // namespace memory
 
 namespace layout {
-// Map screen geometry read by gui_layout: the UI space reserved below a
-// non-fullscreen map and the anchor of the rider inside the map viewport.
-constexpr uint16_t mapNonFullscreenReservedHeight = 100;
+// Map screen geometry read by gui_layout: the anchor of the rider inside
+// the full-screen map viewport.
 constexpr uint8_t mapAnchorXPercent = 50;
 constexpr uint8_t mapAnchorYPercent = 50;
 }  // namespace layout

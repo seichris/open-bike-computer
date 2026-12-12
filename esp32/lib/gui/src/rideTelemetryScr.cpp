@@ -4,6 +4,7 @@
  */
 
 #include "rideTelemetryScr.hpp"
+#include "../../tft/tft.hpp"
 #include "../../ble_navigation/ble_navigation.hpp"
 #include "../../ble_navigation/screen_configuration.hpp"
 #include "../../ble_navigation/workout_telemetry_runtime.hpp"

@@ -4,6 +4,7 @@
  */
 
 #include "batteryStatusScr.hpp"
+#include "../../tft/tft.hpp"
 
 #include "battery.hpp"
 #include "bikeIcon.hpp"

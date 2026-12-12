@@ -7,6 +7,7 @@
  */
 
 #include "navScr.hpp"
+#include "../../tft/tft.hpp"
 #include "../../board/board.hpp"
 #include "lvgl_private.h"
 #include "navigationInstructionLayout.hpp"
