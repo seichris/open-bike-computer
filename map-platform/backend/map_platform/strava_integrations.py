@@ -2457,6 +2457,32 @@ class StravaIntegrationService:
         with self.store.serialize_provider_mutations():
             return self._disconnect(installation_id, development)
 
+    def disconnect_bound(
+        self, installation_id: str, authorization_id: str, *, development: bool = False,
+    ) -> dict[str, object]:
+        # Serialize comparison with unlink, including when the first reply was lost.
+        with self.store.serialize_provider_mutations():
+            grant, _ = self._connection_access(installation_id, development)
+            record = self.store.connection(grant, include_pending=True) if grant else None
+            if record is not None and record.authorization_id == authorization_id:
+                return self._disconnect(installation_id, development)
+
+            channel = self._caller_channel(installation_id, development)
+            ending = self.store.ending(authorization_id)
+            prior = self.store.active_grant_for_authorization(authorization_id)
+            outcome: dict[str, object] = {
+                "authorizationId": authorization_id,
+                "disconnected": True,  # Only the requested authorization.
+                "connectionChanged": record is not None,
+                "revocationPending": ending is not None and ending.deleted_at is None,
+                "serverDeleted": ending is not None and ending.deleted_at is not None,
+            }
+            if prior and self.store.departure(channel, installation_id, authorization_id):
+                outcome["otherPhones"] = self.store.other_link_count(
+                    prior, channel, installation_id,
+                )
+            return outcome
+
     def _disconnect(self, installation_id: str, development: bool) -> dict[str, object]:
         """Disconnect this phone.
 

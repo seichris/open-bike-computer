@@ -30,22 +30,34 @@ struct StravaRouteImportView: View {
                         }
                     }
 
-                    Section {
-                        Button(
-                            "Disconnect Strava and Delete Data",
-                            role: .destructive
-                        ) {
-                            showDisconnectConfirmation = true
-                        }
-                        .disabled(coordinator.activity.isBusy)
-                    } footer: {
-                        Text(
-                            "This removes every Strava route and reload reference from Bicino on iPhone and Apple Watch."
-                        )
-                    }
                 } else {
                     connectSection
                 }
+                if coordinator.canDisconnect {
+                    Section {
+                        Button(role: .destructive) {
+                            if coordinator.disconnectPending {
+                                coordinator.disconnectAndDeleteData()
+                            } else {
+                                showDisconnectConfirmation = true
+                            }
+                        } label: {
+                            if coordinator.disconnectPending {
+                                Text("Retry cleanup")
+                            } else if coordinator.hasDisconnectTarget {
+                                Text("Disconnect Strava and Delete Data")
+                            } else {
+                                Text("Delete cached Strava data")
+                            }
+                        }
+                        .disabled(coordinator.activity.isBusy)
+                    } footer: {
+                        if !coordinator.hasDisconnectTarget && !coordinator.disconnectPending {
+                            Text("No verified connection is available. Reopen this screen online to check for a connection and disconnect it.")
+                        }
+                    }
+                }
+                if coordinator.hasDisconnectRequest { cleanupStatus }
             }
             .navigationTitle("Import from Strava")
             .navigationBarTitleDisplayMode(.inline)
@@ -75,17 +87,47 @@ struct StravaRouteImportView: View {
             dismiss()
         }
         .alert(
-            "Disconnect Strava and Delete Data?",
+            coordinator.hasDisconnectTarget ? "Disconnect Strava and Delete Data?" : "Delete cached Strava data?",
             isPresented: $showDisconnectConfirmation
         ) {
             Button("Cancel", role: .cancel) {}
-            Button("Disconnect and Delete", role: .destructive) {
+            Button("Confirm", role: .destructive) {
                 coordinator.disconnectAndDeleteData()
             }
         } message: {
-            Text(
-                "Bicino will remove its Strava connection, cached routes, and reload references. This does not delete routes on Strava."
-            )
+            if coordinator.hasDisconnectTarget {
+                Text("Disconnect this phone, remove its cached Strava routes and reload references, and queue Watch and linked library deletions. Check your Bicino library for other copies. Other phones can stay connected. Routes on Strava are unchanged.")
+            } else {
+                Text("Remove cached routes and reload references, and queue Watch and linked library deletions. This leaves any Strava connection intact.")
+            }
+        }
+    }
+
+    private var cleanupStatus: some View {
+        Section("Last cleanup request") {
+            if coordinator.localCleanupComplete {
+                Text("Phone data removed. Watch and linked library deletions depend on sync.")
+            } else {
+                Text("Phone cleanup is pending.")
+            }
+            if let result = coordinator.disconnectReceipt {
+                if result.connectionChanged == true {
+                    Text("A different connection was left unchanged.")
+                }
+                if let count = result.otherPhones, count > 0 {
+                    Text("\(count) other phones remained connected.")
+                } else if result.revocationPending {
+                    Text("This phone was disconnected. Strava revocation was queued for retry.")
+                } else if result.serverDeleted == true {
+                    Text("Bicino deleted the server authorization.")
+                } else {
+                    Text("The previous connection is absent. Server deletion is unconfirmed.")
+                }
+            } else if coordinator.disconnectPending {
+                Text("Cleanup is incomplete. Bicino will retry when the app opens.")
+            } else {
+                Text("Local cleanup only. No connection was revoked.")
+            }
         }
     }
 

@@ -28,7 +28,7 @@ PRODUCTION_ORIGIN = "https://maps.8o.vc"
 ROUTE_PREFIX = "/v1/integrations/strava"
 _FORWARDED_PATH = re.compile(
     ROUTE_PREFIX
-    + r"/(?:oauth/start|oauth/confirm|connection|authorization|activity-upload-token"
+    + r"/(?:oauth/start|oauth/confirm|connection(?:/bound)?|authorization|activity-upload-token"
     + r"|rides/(?:send-requests|reports|states)"
     + r"|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
 )

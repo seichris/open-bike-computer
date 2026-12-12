@@ -646,6 +646,21 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         self.assertIsNotNone(ended["deletedAt"])
         self.assertIsNone(self.store.active_grant_for_authorization(known))
 
+    def test_disconnect_replay_cannot_unlink_the_next_authorization(self):
+        service = self.own_connections()
+        self.connect_phone(service, INSTALLATION_ID)
+        previous = service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        for _ in range(2):
+            result = service.disconnect_bound(INSTALLATION_ID, previous)
+            self.assertTrue(result["serverDeleted"])
+        self.connect_phone(service, INSTALLATION_ID)
+        current = service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        self.assertNotEqual(previous, current)
+        replay = service.disconnect_bound(INSTALLATION_ID, previous)
+        self.assertTrue(replay["connectionChanged"])
+        self.assertEqual(service.connection_status(INSTALLATION_ID)["authorization"]["id"], current)
+        self.assertEqual(self.client.revoke_count, 1)
+
     def test_a_phone_dropped_from_a_live_authorization_learns_it_was_idle(self):
         service = self.own_connections()
         first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32

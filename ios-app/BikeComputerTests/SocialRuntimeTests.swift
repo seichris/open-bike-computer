@@ -338,6 +338,7 @@ struct SocialRuntimeTests {
         try await automaticJoinSharing()
         try await SocialSavedRouteSharingTests.run()
         try await AccountRouteLibrarySyncTests.run()
+        try await StravaDisconnectTests.run()
         try await profileMutationSerialization()
         try await photoSubscriberCancellationAndRetry()
         try await capabilitySnapshotReconciliation()

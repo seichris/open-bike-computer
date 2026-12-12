@@ -700,6 +700,9 @@ final class PhoneRouteLibrary: ObservableObject {
         }
         let routeIDs = Set(records.map { $0.archive.routeID })
             .union(stravaReloadBookmarks.map(\.routeID))
+        // Record the account deletion while all identities are still available,
+        // even if unlink or bookmark cleanup fails and has to be retried.
+        for routeID in routeIDs { onRouteDeletedByRider?(routeID) }
         var removedLocally = true
         for record in records {
             if !removeArchiveAndQueueWatchDeletion(record) { removedLocally = false }
@@ -707,8 +710,6 @@ final class PhoneRouteLibrary: ObservableObject {
         let removed = try stravaBookmarkStore.purge()
         for routeID in routeIDs { removeDisplayName(routeID: routeID) }
         reload()
-        // Disconnect and Delete Data also removes the account library's copies.
-        for routeID in routeIDs { onRouteDeletedByRider?(routeID) }
         guard removedLocally else { throw NavigationRouteFileStoreError.ioFailure }
         return removed
     }
