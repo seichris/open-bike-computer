@@ -7082,37 +7082,37 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Energie"
+            "value" : "Leistung"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Energía"
+            "value" : "Potencia"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alimentation"
+            "value" : "Puissance"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alimentazione"
+            "value" : "Potenza"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电源"
+            "value" : "功率"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電源"
+            "value" : "功率"
           }
         }
       }
