@@ -4,7 +4,7 @@
  *        family (docs/plans/board-support-architecture-plan.md, layer 3).
  *
  * mainScr.cpp owns the LVGL tick, the render pipeline calls and the shared
- * decision effects (recentre, redraw, power metrics); the family decides when
+ * decision effects (recentre, redraw); the family decides when
  * a base render is wanted and tracks what was submitted, rendered or
  * published. mapSchedulerAmoled.cpp wraps map_render_policy::Scheduler;
  * mapSchedulerEpaper.cpp wraps epaper_navigation_policy with its heading
@@ -21,8 +21,6 @@ namespace map_scheduler {
 
 struct Decision {
   bool render = false;
-  // In map_render_policy::Reason terms, for the power metrics.
-  uint32_t reasons = 0;
 };
 
 // Packet identity that the UI change tracker must hash when a family treats
@@ -48,8 +46,8 @@ Decision evaluate(uint32_t nowMs, bool followPosition, bool courseUp);
 void markSubmitted(uint32_t nowMs, CourseFix course);
 // A render-ahead job for the next map screen was accepted.
 void markSubmittedForRenderAhead(uint32_t nowMs, CourseFix course);
-// A render job failed; returns the forced reasons now pending.
-uint32_t markInterrupted();
+// A render job failed; forces a recovery render.
+void markInterrupted();
 // The render pipeline published a worker frame; consumes mapView's
 // publication record.
 void markFramePublished(uint32_t nowMs, CourseFix course);

@@ -49,29 +49,6 @@ epaperReasonForMapReason(map_render_policy::Reason reason) {
   }
 }
 
-uint32_t mapReasonsForEpaperReasons(uint32_t reasons) {
-  uint32_t mapped = 0;
-  using EpaperReason = epaper_navigation_policy::Reason;
-  using MapReason = map_render_policy::Reason;
-  if (reasons & epaper_navigation_policy::reasonMask(EpaperReason::Position))
-    mapped |= map_render_policy::reasonMask(MapReason::Position);
-  if (reasons & epaper_navigation_policy::reasonMask(EpaperReason::Heading))
-    mapped |= map_render_policy::reasonMask(MapReason::Heading);
-  if (reasons & epaper_navigation_policy::reasonMask(
-                    EpaperReason::MaximumDeferral))
-    mapped |= map_render_policy::reasonMask(MapReason::Position);
-  if (reasons & epaper_navigation_policy::reasonMask(EpaperReason::Screen))
-    mapped |= map_render_policy::reasonMask(MapReason::Screen);
-  if (reasons & epaper_navigation_policy::reasonMask(EpaperReason::MapContext))
-    mapped |= map_render_policy::reasonMask(MapReason::Style);
-  if (reasons & epaper_navigation_policy::reasonMask(
-                    EpaperReason::RouteSession))
-    mapped |= map_render_policy::reasonMask(MapReason::Route);
-  if (reasons & epaper_navigation_policy::reasonMask(EpaperReason::Recovery))
-    mapped |= map_render_policy::reasonMask(MapReason::Recovery);
-  return mapped;
-}
-
 epaper_navigation_policy::Fix currentEpaperFix(uint32_t nowMs) {
   const BLEDebugStats ble = bleNavServer.getDebugStats();
   const auto filtered = epaperHeadingFilter.current();
@@ -200,7 +177,6 @@ Decision evaluate(uint32_t nowMs, bool followPosition, bool courseUp) {
     if (decision.submitBase) {
       epaperArmedRenderReasons = decision.reasons;
       result.render = true;
-      result.reasons = mapReasonsForEpaperReasons(decision.reasons);
       if (decision.urgent)
         epaper::prioritize();
       log_i("E-paper map scheduler: request reasons=0x%02lx pixels=%.1f "
@@ -244,11 +220,7 @@ void markSubmittedForRenderAhead(uint32_t nowMs, CourseFix) {
   epaperArmedRenderReasons = 0;
 }
 
-uint32_t markInterrupted() {
-  epaperNavigationScheduler.markInterrupted();
-  return mapReasonsForEpaperReasons(
-      epaperNavigationScheduler.pendingForcedReasons());
-}
+void markInterrupted() { epaperNavigationScheduler.markInterrupted(); }
 
 void markFramePublished(uint32_t, CourseFix) {
   Maps::FramePublication publication;

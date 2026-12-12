@@ -347,12 +347,11 @@ profile definitions.
 
 ## Instrumentation and characterization
 
-The firmware `PWRMET` schema v2 emits a low-rate aggregate rather than a
+The firmware `PWRMET` schema v3 emits a low-rate aggregate rather than a
 high-frequency trace. It covers:
 
 - display state and effective brightness;
-- loop, LVGL, flush, and map-render activity;
-- map render reasons and timing;
+- loop, LVGL, and display-flush activity;
 - BLE message classes and effective negotiated link parameters;
 - Wi-Fi, transfer, and audio state;
 - effective CPU/DFS/light-sleep configuration;

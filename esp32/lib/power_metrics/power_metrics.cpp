@@ -18,19 +18,7 @@ IntervalAccumulator accumulator;
 DisplayState displayState = DisplayState::Unknown;
 uint8_t requestedBrightness = 0;
 uint8_t effectiveBrightness = 0;
-uint32_t pendingMapReasons = 0;
 bool pulseReady = false;
-
-uint32_t consumeMapReasons() {
-  portENTER_CRITICAL(&metricsMux);
-  uint32_t reasons = pendingMapReasons;
-  pendingMapReasons = 0;
-  portEXIT_CRITICAL(&metricsMux);
-  if (reasons == 0) {
-    reasons = reasonMask(MapRenderReason::Other);
-  }
-  return reasons;
-}
 
 } // namespace
 
@@ -70,12 +58,6 @@ void noteDisplayState(DisplayState state, uint8_t requested,
   portEXIT_CRITICAL(&metricsMux);
 }
 
-void noteMapRequest(MapRenderReason reason) {
-  portENTER_CRITICAL(&metricsMux);
-  pendingMapReasons |= reasonMask(reason);
-  portEXIT_CRITICAL(&metricsMux);
-}
-
 void noteBlePacket(BlePacketClass packetClass) {
   portENTER_CRITICAL(&metricsMux);
   accumulator.noteBlePacket(packetClass);
@@ -107,38 +89,6 @@ void pulseEnd(Pulse) {
     digitalWrite(POWER_METRICS_PULSE_GPIO, LOW);
   }
 #endif
-}
-
-MapRenderMeasurement::MapRenderMeasurement()
-    : startUs_(micros()), reasons_(consumeMapReasons()) {
-  pulseBegin(Pulse::MapRender);
-}
-
-MapRenderMeasurement::~MapRenderMeasurement() {
-  if (!finished_) {
-    finish(false);
-  }
-}
-
-void MapRenderMeasurement::setStageDurations(uint32_t blocksUs,
-                                             uint32_t drawUs,
-                                             uint32_t routeUs) {
-  blocksUs_ = blocksUs;
-  drawUs_ = drawUs;
-  routeUs_ = routeUs;
-}
-
-void MapRenderMeasurement::finish(bool completed) {
-  if (finished_) {
-    return;
-  }
-  const uint32_t totalUs = micros() - startUs_;
-  portENTER_CRITICAL(&metricsMux);
-  accumulator.noteMapRender(completed, totalUs, blocksUs_, drawUs_, routeUs_,
-                            reasons_);
-  portEXIT_CRITICAL(&metricsMux);
-  pulseEnd(Pulse::MapRender);
-  finished_ = true;
 }
 
 } // namespace power_metrics
