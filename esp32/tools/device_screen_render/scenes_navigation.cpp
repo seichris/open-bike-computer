@@ -7,6 +7,7 @@
 #include "render_state.hpp"
 
 #include "../../lib/gui/src/destinationPicker.hpp"
+#include "../../lib/gui/src/mapAvailabilityMessage.hpp"
 #include "../../lib/gui/src/mapGuidanceLayout.hpp"
 #include "../../lib/gui/src/mapGuidanceOverlay.hpp"
 #include "../../lib/gui/src/navScr.hpp"
@@ -189,6 +190,30 @@ RENDER_SCENE("navigation") {
                Text::NavigationDestinationListChanged);
   showGuidance(nullptr);
   render::capture("navigation", "list-changed");
+}
+
+RENDER_SCENE("map-availability") {
+  // A route crossing behind the notice must stay behind its opaque backing.
+  auto *tile = lv_screen_active();
+  auto *line = lv_obj_create(tile);
+  lv_obj_remove_style_all(line);
+  lv_obj_set_size(line, 12, render::panelHeight() - 64);
+  lv_obj_center(line);
+  lv_obj_set_style_bg_color(line, lv_color_hex(0x008CFF), 0);
+  lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+  auto *overlay = lv_obj_create(tile);
+  lv_obj_remove_style_all(overlay);
+  lv_obj_set_size(overlay, render::panelWidth(), render::panelHeight());
+  map_availability::Message message;
+  const auto selected = i18n::activeLanguageId();
+  i18n::setActiveLanguage(i18n::LanguageId::English);
+  message.update(overlay, true, true);
+  i18n::setActiveLanguage(selected);
+  message.update(overlay, true, true);
+  render::capture("map-availability", "no-coverage");
+  message.update(overlay, false, true);
+  message.update(overlay, true, false);
+  render::capture("map-availability", "no-card");
 }
 
 RENDER_SCENE("map-navigation") {

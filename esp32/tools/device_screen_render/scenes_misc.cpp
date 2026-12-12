@@ -2,6 +2,7 @@
 // the map (social_riders_view.cpp).
 #include "render_core.hpp"
 #include "render_state.hpp"
+#include "../../lib/i18n/i18n.hpp"
 
 #include "../../lib/gui/src/batteryStatusScr.hpp"
 #include "../../lib/social_riders/social_riders_view.hpp"
@@ -80,6 +81,12 @@ RENDER_SCENE("friends") {
   render::capture("friends", "badges");
   frame(true, false, 200);
   render::capture("friends", "badges-size-200");
+  // The same orientation must change wording and font when the rider
+  // changes language without changing the map heading.
+  const auto selected = i18n::activeLanguageId();
+  i18n::setActiveLanguage(i18n::LanguageId::English);
+  frame(true, true, social_riders::MIN_MARKER_SCALE);
+  i18n::setActiveLanguage(selected);
   frame(true, true, social_riders::MIN_MARKER_SCALE);
   render::capture("friends", "no-map-course-up");
   frame(false, true, social_riders::MIN_MARKER_SCALE);

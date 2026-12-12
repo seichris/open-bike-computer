@@ -223,10 +223,11 @@ after an intended change, and refuses while a check fails.
 The original English baseline (`esp32/i18n/renders/baseline-en.json`) was captured from
 the English-only build. The active baseline is `esp32/i18n/renders/baseline.json`.
 It contains hashes for every supported panel and language. Each render runs in
-a separate process per panel and language. Ride Stats also exercises changing
-language after the screen was created in English. The harness rejects missing
-glyphs in the actual font chosen for each label. A self-test runs for
-every supported panel and language. It must detect one label off the panel
+a separate process per panel and language. Ride Stats, the map notices and the
+friends' orientation label switch languages after creation in English.
+The harness rejects missing glyphs in the actual font chosen for each label.
+A self-test runs for every supported panel and language. It must detect
+one label off the panel
 and one outside its parent while ignoring an intentionally hidden label.
 
 | Screen | States |
@@ -236,6 +237,7 @@ and one outside its parent while ignoring an intentionally hidden label.
 | Music | no phone, needs pairing, pairing, connecting, unavailable, no touch, ready, playing, paused |
 | Navigation | continue, turn onto a street, long street name, roundabout exit, U-turn, arrive, long sign and full 120-byte street |
 | Destination list | none saved, three, eight with long names, starting, three failures, list changed |
+| Map availability | outside map coverage, missing microSD card, with a line behind the message |
 | Map + Navigation overlay | turn panel sizes 1 to 6 with and without the street, each instruction at the default size (map drawn black) |
 | Pairing and waiting | welcome, pairing code, pairing confirmed, waiting for iPhone, connecting, getting location, low battery charging |
 | Ride Stats | idle (start workout, start on Apple Watch, unavailable, GPS stale, phone totals, navigating), each ride-detection step and error, workout starting, live, no heart rate, stale, paused, ending, ended, failed, and four phone-configured layouts |
@@ -245,9 +247,14 @@ and one outside its parent while ignoring an intentionally hidden label.
 | E-paper status line and key menu (e-paper) | each status line state, the screen and map menus, screen controls |
 
 E-paper frames get the firmware's own `epaper_ui` pass (status line, then
-black on white) before each capture. The current baseline contains 2,227
-frames. Each AMOLED renders 118 states in seven languages and e-paper
-renders 115 states in five languages.
+black on white) before each capture. The current baseline contains 2,265
+frames. Each AMOLED renders 120 states in seven languages and e-paper
+renders 117 states in five languages.
+
+A missing map or microSD card shows a notice above the route. Its opaque
+background keeps the line from crossing the text. The notice stays fixed on
+the screen during a pan. The UI task refreshes it on a language change even
+when the rider is stationary. This needs no new map tiles or GPS fix.
 
 The long navigation case goes beyond the available height on both AMOLED
 panels. The screen uses LVGL’s line breaks to keep only complete lines above
@@ -261,7 +268,7 @@ Also listed in the baseline (`notRendered`).
 
 | Screen | Why not | Covered by |
 | --- | --- | --- |
-| The map: tiles, route line, rider arrow, POI and street labels, and its messages ("No map data", `Maps::showNoMap`) | drawn by `lib/maps` from the SD card into canvases, not by LVGL widgets; the overlays above it are rendered over a black map | esp32sim with a preloaded microSD image; the per-board map check |
+| The map tiles, actual route line, rider arrow, POI and street labels | the tile renderer reads the SD card and draws these into canvases. The host uses a test line for map notices and a black background for guidance and friends. | esp32sim with a preloaded microSD image and the per-board map check |
 | Main screen composition: tile order, swipes, indicator, transitions, the notification bar (`notifyBar.cpp`) | `mainScr.cpp` needs the whole runtime; the scenes call the same screen builders on a full-panel tile instead | esp32sim boot and navigation runs; the board check |
 | Nearby | only in `MAP_POIS_RUNTIME_ENABLED` images (remote-debug and POI qualification), drawn from the map's POI index | esp32sim with a map card; POI lifecycle qualification |
 | World Radio | developer image only, English only | esp32sim; the developer-image board check |

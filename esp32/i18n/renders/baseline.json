@@ -31,7 +31,7 @@
    "round": false
   }
  },
- "frameCount": 2227,
+ "frameCount": 2265,
  "frames": [
   {
    "screen": "battery-status",
@@ -5467,6 +5467,310 @@
    "panel": "round466",
    "language": "zh-Hant",
    "sha256": "47106bd154484d450b06a9808a3903d3d0298ca908c559637cfd658c74b2251e",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "epaper480x800",
+   "language": "de",
+   "sha256": "c265c35c5547be58917843e7d69f75ee72d0757d04490e30fe81328506d6b758",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "epaper480x800",
+   "language": "en",
+   "sha256": "321ea3c36e627955fce5e2f485590948672f1e1d6922793c7be82c0e6f450866",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "epaper480x800",
+   "language": "es",
+   "sha256": "40b0331d1b1ba5a719055abdaafa2a3942502763f5b7410572233c7fd1ac7c53",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "epaper480x800",
+   "language": "fr",
+   "sha256": "256f371fe20eda35bd2f21a1b2fa65fe56e6f3e8005aa390cc0b884f80963afe",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "epaper480x800",
+   "language": "it",
+   "sha256": "795ab97525f78a44660c4c4b6a742c6bfcdc6b46b2757fd59eab906c16d63f20",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "1f24c4fa46fc30674e5768b60992afa13896194044de594be943bd1a6d07bd88",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "af29f07de7f3eba2cf8fe1131d39f8366f851024d640181efb96074fb8410c10",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "ac251fdce1659fb4654f910c9d4391a9f2c1ba2340bb10c414de2f369a184f52",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "04e9006df3214f477e76c446ec6a12757a6c9593b887cf8a7c0cf516c7e2ff77",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "20e77f74c09fc5e641e94b68608b8aa019bee903570c5c61376b54af59f3779a",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "b53f15e70e23c35f1ff4bbe851a3d40cbd3735d856e165e9a787775861814467",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "07336357c0f1d0643be793a8f73b4e586c2ab27856b1ddcb5b2038d9fdba46d0",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "1526ec90ea7791cf6bf6914606795c40ae5f7ed7b8a077535dbf56e747f5c8bd",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "d1d584a005a8c36d977a443313b182549a8899fd7165b5cbd0bec909631aaaa9",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "c64e227590d14e607ad99713cdf96555fd1c080de19f0d8f8290c21cbffe1465",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "53a815992cfcafb541299161c1a7f4aced8ae1ef09a5bbf426c7e5fa5825c620",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "699086245b0ed13856f7a5a7fffd29cf90c879db4b6872ae79a3afaadc4f2c60",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "09878a8ea4df948e73106cb1daa38e51608f26c26a45236eb3455645c9e0aa4a",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-card",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "dc91160286012cfe97115a4e63a44abf6e2eaef0cce21af5102cd85924227180",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "epaper480x800",
+   "language": "de",
+   "sha256": "6db0db0cf6a7800a13b0b2c662acdfe0d7831f22a225b4ea14f477c9187958f7",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "epaper480x800",
+   "language": "en",
+   "sha256": "c8b7841b9b5c2d4276235e991d3687856819ad4b3af2a104ded747402c1cc3ae",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "epaper480x800",
+   "language": "es",
+   "sha256": "c2bc058c30d478beda3c105b26db913d74b7203275e3593803516044c46e4989",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "epaper480x800",
+   "language": "fr",
+   "sha256": "023d8f0bbae9415a078d22d04ac658a3123e59737e6c2de899a03aeec85c122f",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "epaper480x800",
+   "language": "it",
+   "sha256": "0e9d249a62e1424efef9b6a69095f3f01cefee3099f89249c55444218eb84fa3",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "4d81829fc8e0b2e6f5dcc788c3af0c90af34e0ab2d10a20f3fe01bdc4cb92ba5",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "277c70ceb517b5bea2160ac880f866517239800860ebb4152ce75df5f7e763aa",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "a720f4d6a1323604f8a2221ad0fb059240e7c09284a0eb57c0bee4f746f6bc89",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "309e596ce61accba5d3640e2bb910e4cc78315d3de2ef8b8382fba1705bf2bc7",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "a9bfc40e29cd7c8e68c8ec426fc9302dde760875c35333a2bda258e2cdf6bed6",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "33f6d6a4a9dba09df7e3b2c6a03788d04d2754d55d0cfdf4f1484778e7963040",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "eb2bb77a6343d5d9d37e55f688c529aa2050b9c28318a85f7735f3157cb7d435",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "912016670f013fe4c33a102672465353e1feef199d1ace541f09536733678112",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "fb97e156c98039e7998fb62d2a092efbe363691f3c3fbe7efea8c3dd31218069",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "90d70d7563ea9f8ca86417e8271fb8bc8be2d551941f73a5eb0f32b37bdf3b14",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "e6b12801c6078ba97af62720a1ed8276f9227b5b576a07a2516df3d3a882753b",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "004c0d935c71b0bd13aa8ae7a6ba01db30fbdf93c7dc632d2a476feea77e44af",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "48647738d97368375afad531aba89cc83b84209f02b0dbaf1086c12313118978",
+   "violations": []
+  },
+  {
+   "screen": "map-availability",
+   "state": "no-coverage",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "5f59ee7ab11747f3caa3408868ff072ef5724aeeaceaa10bda12d8a221a102b1",
    "violations": []
   },
   {
@@ -18035,7 +18339,7 @@
  "notRendered": [
   {
    "screen": "map",
-   "states": "map tiles, route line, rider arrow, POI and street labels, \"No map data\" and the other map messages (Maps::showNoMap)",
+   "states": "map tiles, route geometry, rider arrow, POI and street labels",
    "reason": "drawn by lib/maps (tile reader, canvas renderer, SD card and PSRAM caches), not by LVGL widgets; the host has no map file system. The map-navigation and friends frames draw their overlays over a black map.",
    "coveredBy": "esp32sim with a preloaded virtual microSD image, and the per-board map check"
   },

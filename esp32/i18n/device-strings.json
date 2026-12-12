@@ -548,115 +548,115 @@
     "MapDownloadHint": {
       "round466": {
         "font": 16,
-        "x": 0,
-        "y": 227,
-        "width": 466,
+        "x": 73,
+        "y": 124,
+        "width": 320,
         "lines": 2,
         "align": "center",
         "centerX": 233,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
-        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "rect410x502": {
         "font": 16,
-        "x": 0,
-        "y": 245,
-        "width": 410,
+        "x": 45,
+        "y": 131,
+        "width": 320,
         "lines": 2,
         "align": "center",
         "centerX": 205,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
-        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "epaper480x800": {
         "font": 16,
-        "x": 0,
-        "y": 394,
-        "width": 480,
+        "x": 80,
+        "y": 185,
+        "width": 320,
         "lines": 2,
         "align": "center",
         "centerX": 240,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
-        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       }
     },
     "MapInsertSdHint": {
       "round466": {
         "font": 16,
-        "x": 0,
-        "y": 227,
-        "width": 466,
+        "x": 73,
+        "y": 124,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred)",
-        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "rect410x502": {
         "font": 16,
-        "x": 0,
-        "y": 245,
-        "width": 410,
+        "x": 45,
+        "y": 131,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred)",
-        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "epaper480x800": {
         "font": 16,
-        "x": 0,
-        "y": 394,
-        "width": 480,
+        "x": 80,
+        "y": 185,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 240,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred)",
-        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       }
     },
     "MapNoMapTitle": {
       "round466": {
         "font": 24,
-        "x": 0,
-        "y": 187,
-        "width": 466,
+        "x": 73,
+        "y": 91,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
-        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "rect410x502": {
         "font": 24,
-        "x": 0,
-        "y": 205,
-        "width": 410,
+        "x": 45,
+        "y": 98,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
-        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "epaper480x800": {
         "font": 24,
-        "x": 0,
-        "y": 354,
-        "width": 480,
+        "x": 80,
+        "y": 152,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 240,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
-        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       }
     },
     "MapShutdownDeferred": {
