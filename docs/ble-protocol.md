@@ -209,6 +209,53 @@ The app does not send a plaintext
 handshake on the retained authenticated link or weaken firmware frame checks.
 Restored pending connections remain owned by CoreBluetooth until they connect.
 
+An iPhone bonded for the Music screen can keep the physical link after the app
+process that signed in on it has ended: iOS holds it for the Apple Media
+Service, the device never sees a disconnect, and so it never advertises. iOS
+sends the device nothing when the app process goes (no subscription changes),
+and a restarted app that waited for an advertisement would wait forever.
+Therefore, when a trusted-reconnect scan has seen no advertisement for five
+seconds and `retrieveConnectedPeripherals(withServices:)` lists the trusted
+Bicino, the app connects to that link and signs in as on any new link. On a
+signed-in link the device hands a plaintext `INFO`, `OWNER|…` or `PROOF|…` on
+the auth characteristic (which a signed-in app never sends unprotected) to a
+separate takeover handler instead of rejecting it. `INFO` and `OWNER` are
+answered in plaintext and leave the signed-in session alone; the owner
+challenge is held apart from the ordinary one and is spent by the first
+`PROOF`. Only a `PROOF` made with the owner key ends the old session; it never
+begins a new one on that link. The device ends the link instead of answering,
+then advertises, and the app signs in on a fresh link. Any other plaintext on a
+signed-in link is still rejected and never reaches the legacy parser, and the
+signed-in app ignores the plaintext answers (it accepts only protected ones on
+that link). Another app on the same iPhone can therefore read the device's
+public `INFO` and ask for a challenge, as on any fresh link, but cannot end the
+owner's session. Checked on a 1.75-inch board with an iPhone 13 Pro
+(2026-12-11, with the earlier rule that `INFO` alone ended the session): an app
+restarted while iOS held the link was signed in again about eight seconds
+later, Music included.
+
+The same iPhone also keeps the link when the app cancels it. Before the app
+lets go of a signed-in link on purpose (Disconnect, yielding to a Watch-direct
+ride, disconnecting to search for another Bicino) it sends the protected
+`LINK_END`. The device ends the session and the link without an answer, and
+advertises for the Watch or another phone. The app cancels the connection
+itself one second later if the link is still up; a new connection attempt in
+between supersedes that cancel. `LINK_END` on a link that is not signed in is
+answered with `ERROR|link_end_rejected`.
+
+iOS then reconnects to the paired Bicino on its own, within a second of each
+advertisement, and holds the single connection without writing anything; it
+gives up after about four attempts (iOS 26 on an iPhone 13 Pro, 2026-12-11).
+Ending the link with reason "remote device powering off" did not change that.
+With the ordinary 12-second sign-in deadline that kept a Watch or another
+phone out for about 50 seconds. So for 60 seconds after `LINK_END`, a
+connection from the same peer identity address that has written nothing to
+the auth characteristic after 3 seconds is dropped (the app writes `INFO` about
+1.2 seconds after connecting; other centrals keep the 12-second deadline), and
+a signed-in session ends that window. On the board, iOS's four reconnects were
+done 14 seconds after `LINK_END`, and the Bicino then stayed free and
+advertising.
+
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
    `SERVER2|<DeviceID>|<ClientNonce>|<ServerNonce>|<HMAC-SHA256(OwnerKey, "server2|<DeviceID>|<OwnerID>|<ClientNonce>|<ServerNonce>")>`.
@@ -1334,8 +1381,8 @@ since boot. They show `--:--` before any position or UTC offset is known and
 during polar day and night. The position is not stored across a restart.
 
 Music (`11`) is an opt-in configurable instance with a version-only payload,
-advertised only by development profiles with a stable identity; production and
-random-identity development firmware exclude it, and legacy settings 13 and 14
+advertised by every profile with a stable identity, production included;
+random-identity development firmware excludes it, and legacy settings 13 and 14
 cannot select it. A board without a touch panel says the screen needs one and
 never asks the phone. It is the one feature that uses the Bluetooth
 Security Manager. The screen shows the player, track title and artist, a
@@ -1417,13 +1464,21 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   service, and otherwise waits until the oldest of the two is 31 seconds old
   and reconnects then. It asks iOS for background time for that wait and
   reconnects early if iOS ends the background time first. Each
-  table change therefore costs a bonded phone one extra reconnect. The
-  profiles that have the Music screen use the single-slot developer layout,
-  which cannot take a firmware update, so there the table changes only when
-  a different build is flashed; a firmware update's maintenance boot (and the
-  return from it) would cost one reconnect each way on a dual-slot profile.
+  table change therefore costs a bonded phone one extra reconnect. On a
+  dual-slot (production) profile a firmware update's maintenance boot leaves
+  out the last three characteristics, so entering it and returning from it
+  cost one reconnect each. The maintenance table keeps the normal handles of
+  the five characteristics it has, so a write sent on the cached table before
+  the indication still reaches the right characteristic or none.
   For a bonded phone the stack also restores stored subscriptions when the
   link is encrypted, before the app writes them again.
+- Lost bond. Firmware without the Music screen erases bonds at boot, so a
+  Bicino moved back to such firmware (or whose storage is erased over USB)
+  no longer has the iPhone's keys while the iPhone still does. iOS then
+  fails each connection with `CBError.peerRemovedPairingInformation`; the
+  app cannot clear the iPhone's pairing itself, so it shows the rider how to
+  forget the Bicino in the iPhone's Bluetooth settings, on that Bicino's
+  page, until a connection authenticates again.
 - Checked on a 1.75-inch board with an iPhone 13 Pro (2026-12-10): the Pair
   button and the iOS pairing dialog, Music after a restart without a new
   dialog, and two table changes (an extra characteristic flashed in and out).

@@ -2423,6 +2423,54 @@ extension NavigationProtocolTests {
             hadPendingTransport: true,
             hasSuccessor: true
         ), "forgetting with a successor keeps reconnection available")
+        assert(BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "CBErrorDomain",
+            code: 14
+        )), "a Bicino that lost its bond asks the rider to forget it")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "CBErrorDomain",
+            code: 6
+        )), "an ordinary link loss (connection timeout) is not a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "HostTransport",
+            code: 14
+        )), "only CoreBluetooth reports a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(nil))
+        let heldBicino = UUID()
+        assert(BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID(), heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "a Bicino iOS keeps connected is reached through that link")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID()],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "another connected accessory is never adopted")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: true,
+            reconnectsAutomatically: true
+        ), "a session in progress is left alone")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: false
+        ), "no reconnect after the rider disconnected")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: nil,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "nothing to adopt without a saved Bicino")
+        assert(BLELinkEndPolicy.command == "LINK_END",
+               "the firmware's ownership command name")
+        assert(BLELinkEndPolicy.cancelDelay > 0 && BLELinkEndPolicy.cancelDelay <= 2,
+               "the Bicino gets time to end the link before the app cancels it")
         let serviceChangeWindow = BLEServiceChangePolicy.repeatWindow
         assertEqual(
             BLEServiceChangePolicy.action(

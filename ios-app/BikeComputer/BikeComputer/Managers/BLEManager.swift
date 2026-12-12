@@ -1198,6 +1198,9 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var observedIdentityMismatchDeviceIDs: Set<String> = []
     @Published private(set) var activeDeviceID: String?
     @Published private(set) var connectedDeviceID: String?
+    /// The Bicino iOS last refused to connect to because that Bicino lost its
+    /// Bluetooth bond with this iPhone (`BLEBondLossPolicy`).
+    @Published private(set) var bluetoothPairingLostDeviceID: String?
     @Published private(set) var pairingPrompt: BikeComputerPairingPrompt?
     @Published private(set) var isPairingConfirmationSubmitting = false
     @Published private(set) var completedPairingGeneration: UInt64 = 0
@@ -1709,6 +1712,8 @@ class BLEManager: NSObject, ObservableObject {
     private var rideRecoveryCancellationTimeout = RideBLERecoveryPolicyV1.cancellationTimeoutSeconds
     private var navigationWriteStallRecoveryForTesting: (() -> Void)?
     private var connectionTimeoutTimer: Timer?
+    private var systemHeldLinkTimer: Timer?
+    private var linkEndCancelToken: UUID?
     private var pendingScannedConnectionTimeoutTimer: Timer?
     private var authRetryTimer: Timer?
     private var authTimeoutTimer: Timer?
@@ -2974,6 +2979,70 @@ class BLEManager: NSObject, ObservableObject {
             allowsDuplicates: purpose.allowsDuplicateAdvertisements
         )
         log("BLE scan started for \(purpose.logDescription): \(reason)")
+        if case .trustedReconnect = purpose {
+            scheduleSystemHeldLinkCheck()
+        }
+    }
+
+    /// `BLESystemHeldLinkPolicy`: a trusted reconnect that sees no
+    /// advertisement checks whether iOS itself still holds the link.
+    private func scheduleSystemHeldLinkCheck() {
+        guard systemHeldLinkTimer == nil else { return }
+        systemHeldLinkTimer = Timer.scheduledOnMainActor(
+            withTimeInterval: BLESystemHeldLinkPolicy.advertisementGrace,
+            repeats: false
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.systemHeldLinkTimer = nil
+            self.connectToSystemHeldLinkIfNeeded()
+        }
+    }
+
+    /// `BLELinkEndPolicy`: ask the Bicino to end a signed-in link before
+    /// letting go of it, then cancel once it has had time to.
+    private func endLinkThenCancel(_ peripheral: CBPeripheral) {
+        guard peripheral.state == .connected,
+              connectedPeripheral?.identifier == peripheral.identifier,
+              authenticatedWriteSession != nil,
+              authCharacteristic != nil else {
+            centralManager.cancelPeripheralConnection(peripheral)
+            return
+        }
+        enqueueAuthMessage(BLELinkEndPolicy.command)
+        let token = UUID()
+        linkEndCancelToken = token
+        Timer.scheduledOnMainActor(
+            withTimeInterval: BLELinkEndPolicy.cancelDelay,
+            repeats: false
+        ) { [weak self] _ in
+            guard let self, self.linkEndCancelToken == token else { return }
+            self.linkEndCancelToken = nil
+            if peripheral.state != .disconnected {
+                self.centralManager.cancelPeripheralConnection(peripheral)
+            }
+        }
+    }
+
+    private func connectToSystemHeldLinkIfNeeded() {
+        guard watchDirectRidePreparedDeviceID == nil,
+              isScanDriverPoweredOn,
+              case .trustedReconnect = currentScanPurpose else { return }
+#if !HOST_TESTING
+        let held = centralManager.retrieveConnectedPeripherals(withServices: [serviceUUID])
+        guard BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: lastConnectedPeripheralIdentifier,
+            systemConnectedIdentifiers: held.map(\.identifier),
+            hasActiveSession: hasActiveBLESession,
+            reconnectsAutomatically: autoReconnect
+        ), let peripheral = held.first(where: {
+            $0.identifier == lastConnectedPeripheralIdentifier
+        }) else { return }
+        log("iOS still holds the link to \(peripheral.name ?? "the Bicino"); connecting so it ends the old session")
+        if restoredSessionAwaitingAdvertisement == peripheral.identifier {
+            restoredSessionAwaitingAdvertisement = nil
+        }
+        connectToPeripheral(peripheral)
+#endif
     }
 
     private func stopPhysicalScan(reason: String) {
@@ -3030,7 +3099,7 @@ class BLEManager: NSObject, ObservableObject {
         
         autoReconnect = false
         stopMonitoringRSSI()
-        centralManager.cancelPeripheralConnection(peripheral)
+        endLinkThenCancel(peripheral)
         log("Disconnecting from peripheral")
     }
 
@@ -3139,7 +3208,7 @@ class BLEManager: NSObject, ObservableObject {
         )
         if let peripheral = connectedPeripheral {
             stopMonitoringRSSI()
-            centralManager.cancelPeripheralConnection(peripheral)
+            endLinkThenCancel(peripheral)
             log("Yielding BLE connection to Apple Watch direct ride")
         }
     }
@@ -3544,7 +3613,7 @@ class BLEManager: NSObject, ObservableObject {
         autoReconnect = false
         stopPhysicalScan(reason: "disconnect before explicit discovery")
         stopMonitoringRSSI()
-        centralManager.cancelPeripheralConnection(peripheral)
+        endLinkThenCancel(peripheral)
         log("Disconnecting current Bike Computer before explicit discovery")
     }
 
@@ -7474,6 +7543,7 @@ class BLEManager: NSObject, ObservableObject {
     // MARK: - Private Methods
     
     private func connectToPeripheral(_ peripheral: CBPeripheral) {
+        linkEndCancelToken = nil
         guard watchDirectRidePreparedDeviceID == nil else {
             stopPhysicalScan(reason: "Apple Watch direct ride owns BLE")
             log("Skipping connection while Apple Watch direct ride is active")
@@ -9205,6 +9275,7 @@ class BLEManager: NSObject, ObservableObject {
         autoReconnect = true
         reconcileScanning(reason: "authentication completed")
         log("BLE peripheral authenticated")
+        bluetoothPairingLostDeviceID = nil
         diagnosticsRecorder?.record(
             category: .ble,
             event: "authenticated",
@@ -10889,6 +10960,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         if let error = error {
             log("Disconnect error: \(error.localizedDescription)")
         }
+        noteBondLossIfReported(error, peripheral: peripheral)
         // Consume the release-race attribution on this link's one callback.
         let yieldedToWatch = watchDirectRidePreparedDeviceID != nil ||
             watchDirectHandoffDisconnectPeripheralID == peripheral.identifier
@@ -11022,6 +11094,23 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         reconnectAttempts = 0
     }
 
+    private func noteBondLossIfReported(_ error: Error?, peripheral: CBPeripheral) {
+        guard BLEBondLossPolicy.indicatesLostBond(error),
+              let deviceID = deviceRegistry.devices.first(where: {
+                  $0.peripheralIdentifier == peripheral.identifier
+              })?.deviceID else { return }
+        if bluetoothPairingLostDeviceID != deviceID {
+            log("Bicino lost its Bluetooth pairing with this iPhone; Forget This Device is needed")
+            diagnosticsRecorder?.record(
+                level: .warning,
+                category: .ble,
+                event: "connection_failed",
+                fields: ["reason": "bond_lost"]
+            )
+        }
+        bluetoothPairingLostDeviceID = deviceID
+    }
+
     private func stopMonitoringRSSI() {
         rssiTimer?.invalidate()
         rssiTimer = nil
@@ -11054,6 +11143,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         if let error = error {
             log("Connection error: \(error.localizedDescription)")
         }
+        noteBondLossIfReported(error, peripheral: peripheral)
 
         if let nextIdentifier = BLEPendingHandoffPolicy.consume(
             &pendingConnectionAfterDisconnect

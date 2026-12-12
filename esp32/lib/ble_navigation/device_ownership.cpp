@@ -482,10 +482,91 @@ bool DeviceOwnership::begin() {
   return true;
 }
 
+CommandResult DeviceOwnership::handleSignedInTakeover(
+    const std::string &payload, uint32_t nowMs) {
+  const std::vector<std::string> parts = split(payload);
+  CommandResult result;
+  if (parts.empty() || !sessionAuthenticated_) {
+    return result;
+  }
+  if (parts[0] == "INFO" && parts.size() == 1) {
+    return handle(payload, nowMs);
+  }
+  if (parts[0] == "OWNER" && parts.size() == 3) {
+    result.matched = true;
+    takeoverAuthNonce_[0] = '\0';
+    takeoverServerAuthNonce_[0] = '\0';
+    if (!claimed_ || !ownerRecordValid_ ||
+        !ownerMatches(ownerId_, parts[1]) || !isHexNonce(parts[2])) {
+      result.response = "DENIED|" + deviceIdHex();
+      return result;
+    }
+    std::array<uint8_t, 16> serverNonce{};
+    esp_fill_random(serverNonce.data(), serverNonce.size());
+    const std::string serverNonceHex =
+        hexEncode(serverNonce.data(), serverNonce.size());
+    const std::string message = "server2|" + deviceIdHex() + "|" + parts[1] +
+                                "|" + parts[2] + "|" + serverNonceHex;
+    std::array<uint8_t, 32> proof{};
+    if (!stringProofFor(ownerKey_, message, proof)) {
+      result.response = "DENIED|" + deviceIdHex();
+      return result;
+    }
+    strncpy(takeoverAuthNonce_, parts[2].c_str(),
+            sizeof(takeoverAuthNonce_) - 1);
+    takeoverAuthNonce_[sizeof(takeoverAuthNonce_) - 1] = '\0';
+    strncpy(takeoverServerAuthNonce_, serverNonceHex.c_str(),
+            sizeof(takeoverServerAuthNonce_) - 1);
+    takeoverServerAuthNonce_[sizeof(takeoverServerAuthNonce_) - 1] = '\0';
+    result.response = "SERVER2|" + deviceIdHex() + "|" + parts[2] + "|" +
+                      serverNonceHex + "|" +
+                      hexEncode(proof.data(), proof.size());
+    return result;
+  }
+  if (parts[0] == "PROOF" && parts.size() == 5) {
+    result.matched = true;
+    std::array<uint8_t, 32> suppliedProof{};
+    std::array<uint8_t, 32> expectedProof{};
+    const std::string message = "client2|" + deviceIdHex() + "|" + parts[1] +
+                                "|" + parts[2] + "|" + parts[3];
+    const bool proven =
+        claimed_ && ownerRecordValid_ && parts[2].size() == 32 &&
+        parts[3].size() == 32 && takeoverAuthNonce_[32] == '\0' &&
+        takeoverServerAuthNonce_[32] == '\0' &&
+        strlen(takeoverAuthNonce_) == 32 &&
+        strlen(takeoverServerAuthNonce_) == 32 &&
+        ownerMatches(ownerId_, parts[1]) &&
+        constantTimeEquals(
+            reinterpret_cast<const uint8_t *>(takeoverAuthNonce_),
+            reinterpret_cast<const uint8_t *>(parts[2].c_str()), 32) &&
+        constantTimeEquals(
+            reinterpret_cast<const uint8_t *>(takeoverServerAuthNonce_),
+            reinterpret_cast<const uint8_t *>(parts[3].c_str()), 32) &&
+        stringProofFor(ownerKey_, message, expectedProof) &&
+        hexDecode(parts[4], suppliedProof.data(), suppliedProof.size()) &&
+        constantTimeEquals(expectedProof.data(), suppliedProof.data(),
+                           expectedProof.size());
+    // One proof per challenge, whatever the outcome.
+    takeoverAuthNonce_[0] = '\0';
+    takeoverServerAuthNonce_[0] = '\0';
+    if (!proven) {
+      result.response = "DENIED|" + deviceIdHex();
+      return result;
+    }
+    // The owner's new app process: end the old session. The caller ends the
+    // link; the app signs in again on a fresh one.
+    resetConnection();
+    return result;
+  }
+  return result;
+}
+
 void DeviceOwnership::resetConnection() {
   clearAuthenticatedSession(true);
   pendingAuthNonce_[0] = '\0';
   pendingServerAuthNonce_[0] = '\0';
+  takeoverAuthNonce_[0] = '\0';
+  takeoverServerAuthNonce_[0] = '\0';
   pendingAuthenticationRole_ = SessionRole::None;
   pendingAuthenticationControllerId_.fill(0);
   clearPairing();
@@ -1021,6 +1102,21 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
                                      result.response)) {
       result.response = "ERROR|response_authentication_failed";
     }
+    return result;
+  }
+
+  if (parts[0] == "LINK_END" && parts.size() == 1) {
+    // The app is about to let go of a link it signed in on. With a bonded
+    // iPhone, iOS keeps the physical link after the app cancels it, so the
+    // device ends the session here and the caller ends the link, which lets it
+    // advertise for the Watch or another phone. Only the signed-in controller
+    // can send it: a signed-in link accepts only protected frames.
+    result.matched = true;
+    if (!sessionAuthenticated_) {
+      result.response = "ERROR|link_end_rejected";
+      return result;
+    }
+    clearAuthenticatedSession(true);
     return result;
   }
 

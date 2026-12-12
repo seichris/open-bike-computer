@@ -955,6 +955,71 @@ enum BLEServiceChangeAction: Equatable {
     case keepConnection
 }
 
+/// An iPhone bonded for the Music screen can keep the link to its Bicino after
+/// the app process that signed in has ended: iOS holds it for the Apple Media
+/// Service, so the Bicino stays connected and never advertises, and a trusted
+/// reconnect that waits for an advertisement waits forever. When none arrives
+/// within the grace period and iOS lists the trusted Bicino as connected, the
+/// app connects to that link and signs in as on any new link. The Bicino
+/// answers that sign-in without a session; once the owner proof checks out it
+/// ends the old session and the link, and the ordinary reconnect follows the
+/// next advertisement, so a session is still only ever built on a fresh link.
+enum BLESystemHeldLinkPolicy {
+    /// Long enough for a link without a bond to finish its teardown and for
+    /// the Bicino's next advertisement to be seen.
+    static let advertisementGrace: TimeInterval = 5
+
+    static func shouldConnect(
+        trustedIdentifier: UUID?,
+        systemConnectedIdentifiers: [UUID],
+        hasActiveSession: Bool,
+        reconnectsAutomatically: Bool
+    ) -> Bool {
+        guard let trustedIdentifier, !hasActiveSession, reconnectsAutomatically else {
+            return false
+        }
+        return systemConnectedIdentifiers.contains(trustedIdentifier)
+    }
+}
+
+/// A Bicino that lost its Bluetooth bond (firmware without the Music screen
+/// erases bonds at boot, and so does a USB flash that clears its storage) is
+/// still paired on the iPhone. iOS then refuses each link it tries to encrypt
+/// with `peerRemovedPairingInformation` until the rider forgets the Bicino in
+/// the iPhone's Bluetooth settings; the app cannot do that for them.
+/// iOS keeps a bonded iPhone's link to its Bicino after the app cancels it,
+/// for the Apple Media Service. Before letting go of a signed-in link on
+/// purpose (Disconnect, a Watch-direct ride, searching for another Bicino),
+/// the app asks the Bicino to end it with the protected `LINK_END`, so the
+/// Bicino advertises again for the Watch or another phone. The app cancels
+/// too once the Bicino has had time to act, for a Bicino that never does.
+enum BLELinkEndPolicy {
+    static let command = "LINK_END"
+    static let cancelDelay: TimeInterval = 1
+}
+
+/// A Bicino that lost its Bluetooth bond (firmware without the Music screen
+/// erases bonds at boot, and so does a USB flash that clears its storage) is
+/// still paired on the iPhone. iOS then refuses each link it tries to encrypt
+/// with `peerRemovedPairingInformation` until the rider forgets the Bicino in
+/// the iPhone's Bluetooth settings; the app cannot do that for them.
+enum BLEBondLossPolicy {
+    static var message: String {
+        String(localized: "Your Bicino no longer has this iPhone's Bluetooth pairing. In the iPhone's Settings, open Bluetooth, tap the info button next to your Bicino, then Forget This Device, and connect again here.")
+    }
+
+    /// `CBErrorDomain` and `CBError.Code.peerRemovedPairingInformation`,
+    /// spelled out because host test builds see a CoreBluetooth stand-in.
+    static let coreBluetoothErrorDomain = "CBErrorDomain"
+    static let peerRemovedPairingInformationCode = 14
+
+    static func indicatesLostBond(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        return error.domain == coreBluetoothErrorDomain &&
+            error.code == peerRemovedPairingInformationCode
+    }
+}
+
 /// A bonded iPhone keeps the Bicino's attribute table between connections and
 /// reads it again when the Bicino indicates Service Changed. The Bicino sends
 /// that only for its whole table, so every report means the characteristics

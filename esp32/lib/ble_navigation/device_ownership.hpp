@@ -57,6 +57,13 @@ public:
   void process(uint32_t nowMs);
 
   CommandResult handle(const std::string &payload, uint32_t nowMs);
+  // A plaintext INFO, OWNER or PROOF on a link whose session is already
+  // signed in: a new app process on a link iOS kept open for a bonded phone.
+  // INFO and OWNER are answered without touching the signed-in session; only
+  // a PROOF made with the owner key ends that session (the caller then ends
+  // the link), and it never begins a new one on this link.
+  CommandResult handleSignedInTakeover(const std::string &payload,
+                                       uint32_t nowMs);
   bool armPairingConfirmation(uint32_t pairingGeneration);
   bool confirmPairingOnDevice();
   bool cancelPairingOnDevice() {
@@ -199,6 +206,8 @@ private:
 
   char pendingAuthNonce_[33] = "";
   char pendingServerAuthNonce_[33] = "";
+  char takeoverAuthNonce_[33] = "";
+  char takeoverServerAuthNonce_[33] = "";
   std::array<uint32_t, 9> lastInboundSequence_{};
   std::array<uint32_t, 9> nextOutboundSequence_{};
 };

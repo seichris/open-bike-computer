@@ -33,6 +33,7 @@ extern Power power;
 #include "device_ownership.hpp"
 #include "ownership_button_policy.hpp"
 #include "ownership_disconnect_policy.hpp"
+#include "ble_link_snapshot.hpp"
 #include "ownership_ui_dispatch_policy.hpp"
 #include "device_screen_protocol.hpp"
 #include "gps_input_freshness.hpp"
@@ -706,7 +707,44 @@ static bool transferProfileApplied = false;
 // Start of the unauthenticated client's window (ble_connection_policy): set
 // when a link is accepted, and under the ownership lock when CONFIRM registers
 // ownership on it, in the same critical section that clears the pairing.
-static std::atomic<uint32_t> unauthenticatedWindowStartMs{0};
+// The current link as one record; see ble_link_snapshot.hpp. Every access
+// holds linkRegistryMutex (none before the mutex exists, during setup).
+static ble_link_snapshot::Registry linkRegistry;
+static StaticSemaphore_t linkRegistryMutexStorage;
+static SemaphoreHandle_t linkRegistryMutex = nullptr;
+
+template <typename Use>
+static bool withLinkRegistry(TickType_t wait, Use use) {
+  if (linkRegistryMutex == nullptr) {
+    use(linkRegistry);
+    return true;
+  }
+  if (xSemaphoreTake(linkRegistryMutex, wait) != pdTRUE) return false;
+  use(linkRegistry);
+  xSemaphoreGive(linkRegistryMutex);
+  return true;
+}
+
+static ble_link_snapshot::Link currentLink() {
+  ble_link_snapshot::Link link;
+  withLinkRegistry(portMAX_DELAY,
+                   [&](ble_link_snapshot::Registry &r) { link = r.current(); });
+  return link;
+}
+
+// ownership_disconnect_policy::releasedPeerSilenceDue. Peers are identity
+// addresses packed as type << 48 | address.
+static std::atomic<uint64_t> linkReleasedPeerKey{0};
+static std::atomic<uint32_t> linkReleasedAtMs{0};
+static std::atomic<bool> authWrittenOnConnection{false};
+
+static uint64_t peerKey(const ble_addr_t &address) {
+  uint64_t key = static_cast<uint64_t>(address.type) << 48;
+  for (size_t i = 0; i < 6; ++i) {
+    key |= static_cast<uint64_t>(address.val[i]) << (8 * i);
+  }
+  return key;
+}
 #if BLE_RADIO_CHARACTERIZATION
 static std::atomic<bool> radioNavigationActive{false};
 static std::atomic<bool> radioUserWakePending{false};
@@ -785,6 +823,8 @@ static StaticSemaphore_t diagnosticsSessionMutexStorage;
 static SemaphoreHandle_t diagnosticsSessionMutex = nullptr;
 static bool ownershipAdvertisingDirty = false;
 static bool ownershipDisconnectPending = false;
+// Guarded by linkRegistryMutex.
+static ble_link_snapshot::Link ownershipDisconnectLink;
 // When the pending disconnect was requested and how long the link is kept
 // first (`ownership_disconnect_policy`). Written on the NimBLE host task
 // before the flag above is set, read by the owner task in process().
@@ -805,6 +845,9 @@ static void requestOwnershipDisconnect(
   noteLocalDisconnectCause(cause);
   ownershipDisconnectRequestedMs.store(millis(), std::memory_order_release);
   ownershipDisconnectHoldMs.store(holdMs, std::memory_order_release);
+  withLinkRegistry(portMAX_DELAY, [](ble_link_snapshot::Registry &r) {
+    ownershipDisconnectLink = r.current();
+  });
   ownershipDisconnectPending = true;
 }
 
@@ -2146,9 +2189,13 @@ static bool requireAuthenticated(const char *payloadName) {
 static bool decodeSessionPayload(
     device_ownership::AuthenticatedChannel channel, const std::string &frame,
     std::string &payload, const char *payloadName,
-    bool handshake, bool *wasScopedWatchSession = nullptr) {
+    bool handshake, bool *wasScopedWatchSession = nullptr,
+    bool *signedInTakeover = nullptr) {
   if (wasScopedWatchSession != nullptr) {
     *wasScopedWatchSession = false;
+  }
+  if (signedInTakeover != nullptr) {
+    *signedInTakeover = false;
   }
   if (!deviceOwnershipReady || deviceOwnershipMutex == nullptr ||
       xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(100)) != pdTRUE) {
@@ -2164,12 +2211,25 @@ static bool decodeSessionPayload(
                                         bleSessionAuthenticated, requiresFrame) &&
       (!requiresFrame ||
        deviceOwnership.unwrapAuthenticatedPayload(channel, frame, payload));
+  // A new app process on a link iOS kept open for a bonded phone
+  // (ownership_disconnect_policy::isSignedInTakeoverHandshake): only the
+  // ownership handshake path may receive it, as plaintext, and only
+  // DeviceOwnership::handleSignedInTakeover acts on it.
+  const bool takeover =
+      signedInTakeover != nullptr &&
+      ownership_disconnect_policy::isSignedInTakeoverHandshake(
+          handshake, requiresFrame, validFrame, frame);
+  if (takeover) {
+    payload = frame;
+    *signedInTakeover = true;
+  }
   const uint32_t nowMs = millis();
   const bool accepted =
-      validFrame &&
-      (!requiresFrame ||
-       channel == device_ownership::AuthenticatedChannel::Auth ||
-       deviceOwnership.authorizeRideWrite(channel, nowMs));
+      takeover ||
+      (validFrame &&
+       (!requiresFrame ||
+        channel == device_ownership::AuthenticatedChannel::Auth ||
+        deviceOwnership.authorizeRideWrite(channel, nowMs)));
   bool rideLeaseGenerationChanged = false;
   if (validFrame && requiresFrame &&
       channel != device_ownership::AuthenticatedChannel::Auth) {
@@ -2240,9 +2300,11 @@ static bool decodeProtectedCommand(
 }
 
 static bool decodeOwnershipHandshake(const std::string &frame,
-                                     std::string &payload) {
+                                     std::string &payload,
+                                     bool &signedInTakeover) {
   return decodeSessionPayload(device_ownership::AuthenticatedChannel::Auth,
-                              frame, payload, "ownership command", true);
+                              frame, payload, "ownership command", true,
+                              nullptr, &signedInTakeover);
 }
 
 static bool isNimbleCallbackContext();
@@ -2636,6 +2698,9 @@ static void notifyAuthResponse(const char *response) {
 // `ownerSession` is false for a scoped Apple Watch ride session, which never
 // reaches the iPhone's media service.
 static void completeBleSessionAuthentication(bool ownerSession) {
+  linkReleasedAtMs.store(0, std::memory_order_release);
+  withLinkRegistry(portMAX_DELAY,
+                   [](ble_link_snapshot::Registry &r) { r.noteSignedIn(); });
   // Every authentication mechanism opens the same transactional workout
   // replacement boundary. This prevents staged frames from crossing BLE
   // connections and lets a complete current pair replace a retained terminal
@@ -3277,7 +3342,8 @@ static void logAuthPayloadPreview(const std::string &value) {
 
 static void handleAuthPayload(const std::string &frame) {
   std::string value;
-  if (!decodeOwnershipHandshake(frame, value)) {
+  bool signedInTakeover = false;
+  if (!decodeOwnershipHandshake(frame, value, signedInTakeover)) {
     return;
   }
   if (value.length() == 2 &&
@@ -3299,7 +3365,22 @@ static void handleAuthPayload(const std::string &frame) {
     if (deviceOwnershipMutex != nullptr &&
         xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) == pdTRUE) {
       ownershipLockAcquired = true;
-      ownershipResult = deviceOwnership.handle(value, millis());
+      // A takeover handshake is plaintext on a signed-in link, so its answers
+      // stay plaintext too: the S2 branch below never applies to it.
+      ownershipResult = signedInTakeover
+                            ? deviceOwnership.handleSignedInTakeover(value,
+                                                                     millis())
+                            : deviceOwnership.handle(value, millis());
+      if (!signedInTakeover && value == "LINK_END" &&
+          ownershipResult.matched && ownershipResult.response.empty() &&
+          !deviceOwnership.isSessionAuthenticated()) {
+        const uint32_t releasedAtMs = millis();
+        linkReleasedPeerKey.store(currentLink().peerKey,
+                                  std::memory_order_release);
+        linkReleasedAtMs.store(releasedAtMs == 0 ? 1 : releasedAtMs,
+                               std::memory_order_release);
+        Serial.println("BLE: App ended its link (LINK_END)");
+      }
       // The plaintext answer, before any protection below: the controller
       // still holds its ride lease, so its last ride totals stay live.
       if (ownershipResult.matched && ownershipResult.response == "LEASE_OK") {
@@ -3308,7 +3389,11 @@ static void handleAuthPayload(const std::string &frame) {
                                    std::memory_order_release);
       }
       if (ownershipResult.event == device_ownership::Event::Paired) {
-        unauthenticatedWindowStartMs.store(millis(), std::memory_order_release);
+        const uint32_t restartedAtMs = millis();
+        withLinkRegistry(portMAX_DELAY,
+                         [restartedAtMs](ble_link_snapshot::Registry &r) {
+                           r.restartWindow(restartedAtMs);
+                         });
       }
       if (frame.size() >= 2 && frame[0] == 'S' && frame[1] == '2' &&
           !ownershipResult.response.empty() &&
@@ -3368,7 +3453,12 @@ static void handleAuthPayload(const std::string &frame) {
       bleDebugStats.updateWith([](BLEDebugStats &stats) {
         stats.authenticated = false;
       });
-      Serial.println("BLE: Ownership command invalidated session; disconnect requested");
+      Serial.println(
+          signedInTakeover
+              ? "BLE: Owner proof from a new app on a signed-in link; ending "
+                "the old session and the link"
+              : "BLE: Ownership command invalidated session; disconnect "
+                "requested");
     }
     if (ownership_ui_dispatch_policy::dispatchMatchedCommand(
             ownershipResult.matched, ownershipResult.event,
@@ -3461,6 +3551,13 @@ static void handleAuthPayload(const std::string &frame) {
             })) {
       return;
     }
+    if (signedInTakeover) {
+      // Plaintext on a signed-in link never reaches the legacy parser below.
+      return;
+    }
+  }
+  if (signedInTakeover) {
+    return;
   }
 
   char payload[257];
@@ -7353,7 +7450,7 @@ public:
     portEXIT_CRITICAL(&radioDebugMux);
 #endif
     recordConnectionParameters(*desc, millis());
-    acceptConnection();
+    acceptConnection(*desc);
   }
 
   void onMTUChange(uint16_t mtu, ble_gap_conn_desc *desc) override {
@@ -7362,10 +7459,8 @@ public:
     }
   }
 
-  void acceptConnection() {
-    // Before `connected`: the deadline must never pair this link with the
-    // previous link's start.
-    unauthenticatedWindowStartMs.store(millis(), std::memory_order_release);
+  void acceptConnection(const ble_gap_conn_desc &desc) {
+    authWrittenOnConnection.store(false, std::memory_order_release);
     clearAuthenticatedBleGpsRideObservation();
     social_riders::reset();
     bleSessionSupportsGroupRiders.store(false, std::memory_order_release);
@@ -7427,6 +7522,16 @@ public:
       destinationCatalogReassembler.reset();
       xSemaphoreGive(destinationCatalogReassemblerMutex);
     }
+    // Last, after every per-connection reset above: process() decides the
+    // deadlines on this record only, so it never sees this link with the
+    // previous link's window or flags.
+    {
+      const uint32_t windowStartMs = millis();
+      const uint64_t key = peerKey(desc.peer_id_addr);
+      withLinkRegistry(portMAX_DELAY, [&](ble_link_snapshot::Registry &r) {
+        r.publishConnected(desc.conn_handle, windowStartMs, key);
+      });
+    }
     Serial.println("BLE: iOS client connected!");
     activeConnectionStartMs.store(millis(), std::memory_order_release);
     localDisconnectCause.store(0, std::memory_order_release);
@@ -7458,6 +7563,12 @@ public:
                     desc == nullptr ? BLE_HS_CONN_HANDLE_NONE
                                     : desc->conn_handle);
       return;
+    }
+    {
+      const uint16_t endedHandle = desc->conn_handle;
+      withLinkRegistry(portMAX_DELAY, [endedHandle](ble_link_snapshot::Registry &r) {
+        r.publishDisconnected(endedHandle);
+      });
     }
     radioConnectionHandle.store(BLE_HS_CONN_HANDLE_NONE,
                                 std::memory_order_release);
@@ -8476,6 +8587,7 @@ public:
     if (shutdownWritesClosed.load()) return;
     std::string value = pChar->getValue();
     if (!value.empty()) {
+      authWrittenOnConnection.store(true, std::memory_order_release);
       power_metrics::noteBlePacket(power_metrics::BlePacketClass::Auth);
       handleAuthPayload(value);
       ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
@@ -8611,6 +8723,10 @@ void BLENavigationServer::init(const char *deviceName) {
   if (deviceOwnershipMutex == nullptr) {
     deviceOwnershipMutex =
         xSemaphoreCreateMutexStatic(&deviceOwnershipMutexStorage);
+  }
+
+  if (linkRegistryMutex == nullptr) {
+    linkRegistryMutex = xSemaphoreCreateMutexStatic(&linkRegistryMutexStorage);
   }
 
   if (notificationTransportMutex == nullptr) {
@@ -8798,6 +8914,74 @@ void BLENavigationServer::init(const char *deviceName) {
                 effectiveDeviceName.c_str());
 }
 
+// process()'s link teardowns. Each one is decided on a single link snapshot
+// and executed with the registry lock held, so a connect or disconnect
+// callback can never slip a new link (even on a reused handle) between the
+// decision and the disconnect. A busy lock defers the check to the next pass.
+static void superviseOwnershipDisconnect(NimBLEServer *server) {
+  if (!ownershipDisconnectDue(millis())) return;
+  withLinkRegistry(0, [server](ble_link_snapshot::Registry &r) {
+    ownershipDisconnectPending = false;
+    ble_link_snapshot::terminateIfCurrent(
+        r, ownershipDisconnectLink, ble_link_snapshot::Scope::Link,
+        [server](uint16_t handle) {
+          unauthTimeoutDisconnectRequested = true;
+          noteLocalDisconnectCause(
+              ble_disconnect_diagnostics::localCauseFromValue(
+                  pendingOwnershipDisconnectCause.load(
+                      std::memory_order_acquire)));
+          if (server != nullptr) server->disconnect(handle);
+        });
+  });
+}
+
+static void superviseUnauthenticatedLink(NimBLEServer *server,
+                                         bool deadlineStateRead,
+                                         bool deadlinePairingActive,
+                                         bool releasedPeerCheck) {
+  withLinkRegistry(0, [&](ble_link_snapshot::Registry &r) {
+    // The snapshot is taken before the clock is read, so a window restarted
+    // after it is never measured against an earlier `now`.
+    const ble_link_snapshot::Link link = r.current();
+    const uint32_t nowMs = millis();
+    if (!link.connected || bleSessionAuthenticated ||
+        unauthTimeoutDisconnectRequested ||
+        !ownership_disconnect_policy::unauthenticatedDeadlineApplies(
+            ownershipDisconnectPending)) {
+      return;
+    }
+    const char *reason = nullptr;
+    if (releasedPeerCheck) {
+      const uint32_t releasedAtMs =
+          linkReleasedAtMs.load(std::memory_order_acquire);
+      if (ownership_disconnect_policy::releasedPeerSilenceDue(
+              nowMs, releasedAtMs,
+              link.peerKey ==
+                  linkReleasedPeerKey.load(std::memory_order_acquire),
+              authWrittenOnConnection.load(std::memory_order_acquire),
+              link.windowStartMs)) {
+        reason = "BLE: Dropping a silent reconnect from the iPhone that ended "
+                 "its link";
+      }
+    }
+    if (reason == nullptr && deadlineStateRead &&
+        ble_connection_policy::unauthenticatedDeadlinePassed(
+            nowMs, link.windowStartMs, deadlinePairingActive)) {
+      reason = "BLE: Disconnecting unauthenticated client after timeout";
+    }
+    if (reason == nullptr) return;
+    ble_link_snapshot::terminateIfCurrent(
+        r, link, ble_link_snapshot::Scope::Window,
+        [server, reason](uint16_t handle) {
+          Serial.println(reason);
+          unauthTimeoutDisconnectRequested = true;
+          noteLocalDisconnectCause(
+              ble_disconnect_diagnostics::LocalCause::UnauthenticatedDeadline);
+          if (server != nullptr) server->disconnect(handle);
+        });
+  });
+}
+
 bool BLENavigationServer::pollShutdownQuiescence() {
   if (!shutdownWritesClosed.exchange(true, std::memory_order_acq_rel))
     cancelDiagnosticsSessionStart();
@@ -8847,32 +9031,9 @@ void BLENavigationServer::process() {
     processPendingTransferControl();
     pumpPendingDeviceTransferStatusChunks();
     scheduleDeferredNotificationEvent();
-    if (connected && ownershipDisconnectDue(millis())) {
-      ownershipDisconnectPending = false;
-      unauthTimeoutDisconnectRequested = true;
-      noteLocalDisconnectCause(ble_disconnect_diagnostics::localCauseFromValue(
-          pendingOwnershipDisconnectCause.load(std::memory_order_acquire)));
-      if (pServer != nullptr &&
-          activeConnHandle != BLE_HS_CONN_HANDLE_NONE) {
-        pServer->disconnect(activeConnHandle);
-      }
-    }
-    const uint32_t windowStartMs =
-        unauthenticatedWindowStartMs.load(std::memory_order_acquire);
-    if (deadlineStateRead && connected && !bleSessionAuthenticated &&
-        !unauthTimeoutDisconnectRequested &&
-        ownership_disconnect_policy::unauthenticatedDeadlineApplies(
-            ownershipDisconnectPending) &&
-        ble_connection_policy::unauthenticatedDeadlinePassed(
-            millis(), windowStartMs, deadlinePairingActive)) {
-      unauthTimeoutDisconnectRequested = true;
-      noteLocalDisconnectCause(
-          ble_disconnect_diagnostics::LocalCause::UnauthenticatedDeadline);
-      if (pServer != nullptr &&
-          activeConnHandle != BLE_HS_CONN_HANDLE_NONE) {
-        pServer->disconnect(activeConnHandle);
-      }
-    }
+    superviseOwnershipDisconnect(pServer);
+    superviseUnauthenticatedLink(pServer, deadlineStateRead,
+                                 deadlinePairingActive, false);
     return;
   }
   // A storage failure deliberately queues a fail-closed claimed snapshot even
@@ -8958,15 +9119,7 @@ void BLENavigationServer::process() {
     deadlineStateRead = true;
     xSemaphoreGive(deviceOwnershipMutex);
   }
-  if (connected && ownershipDisconnectDue(millis())) {
-    ownershipDisconnectPending = false;
-    unauthTimeoutDisconnectRequested = true;
-    noteLocalDisconnectCause(ble_disconnect_diagnostics::localCauseFromValue(
-        pendingOwnershipDisconnectCause.load(std::memory_order_acquire)));
-    if (pServer != nullptr && activeConnHandle != BLE_HS_CONN_HANDLE_NONE) {
-      pServer->disconnect(activeConnHandle);
-    }
-  }
+  superviseOwnershipDisconnect(pServer);
   {
     const uint32_t graceElapsedMs =
         deviceTransferHttp.bleLinkGraceElapsedMs(millis());
@@ -8977,22 +9130,18 @@ void BLENavigationServer::process() {
     }
   }
   syncTransferConnectionProfile();
-  const uint32_t windowStartMs =
-      unauthenticatedWindowStartMs.load(std::memory_order_acquire);
-  if (deadlineStateRead && connected && !bleSessionAuthenticated &&
-      !unauthTimeoutDisconnectRequested &&
-      ownership_disconnect_policy::unauthenticatedDeadlineApplies(
-          ownershipDisconnectPending) &&
-      ble_connection_policy::unauthenticatedDeadlinePassed(
-          millis(), windowStartMs, deadlinePairingActive)) {
-    Serial.println("BLE: Disconnecting unauthenticated client after timeout");
-    unauthTimeoutDisconnectRequested = true;
-    noteLocalDisconnectCause(
-        ble_disconnect_diagnostics::LocalCause::UnauthenticatedDeadline);
-    if (pServer != nullptr && activeConnHandle != BLE_HS_CONN_HANDLE_NONE) {
-      pServer->disconnect(activeConnHandle);
+  {
+    const uint32_t releasedAtMs =
+        linkReleasedAtMs.load(std::memory_order_acquire);
+    if (releasedAtMs != 0 &&
+        ownership_disconnect_policy::due(
+            millis(), releasedAtMs,
+            ownership_disconnect_policy::kReleasedPeerWindowMs)) {
+      linkReleasedAtMs.store(0, std::memory_order_release);
     }
   }
+  superviseUnauthenticatedLink(pServer, deadlineStateRead,
+                               deadlinePairingActive, true);
 
 #if FIRMWARE_DIAGNOSTICS
   if (millis() - lastLog > 5000) {

@@ -32,8 +32,7 @@
 // screen_configuration_protocol::MUSIC_SCREEN_ENABLED) compile the four GATT
 // client procedures that needs. The central and observer roles stay out:
 // the device still never scans or initiates a connection.
-#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS && \
-    !defined(BLE_DEV_RANDOM_IDENTITY)
+#if !defined(BLE_DEV_RANDOM_IDENTITY)
 #define APPLE_MEDIA_CLIENT_ENABLED 1
 #define MYNEWT_VAL_BLE_GATT_DISC_SVC_UUID (1)
 #define MYNEWT_VAL_BLE_GATT_DISC_ALL_CHRS (1)

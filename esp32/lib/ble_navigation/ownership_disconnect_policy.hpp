@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 // When the firmware ends a BLE link whose secure session is no longer valid.
 //
@@ -51,6 +52,43 @@ constexpr bool due(uint32_t nowMs, uint32_t requestedMs, uint32_t heldForMs) {
 
 constexpr bool restartDue(uint32_t nowMs, uint32_t requestedMs) {
   return due(nowMs, requestedMs, kDeregistrationRestartDelayMs);
+}
+
+// An iPhone bonded for the Music screen can keep this link open after the app
+// process that signed in on it has ended: iOS holds the link for the Apple
+// Media Service, so the device never sees a disconnect and never advertises.
+// The next app process has none of that session's keys and starts over in
+// plaintext with INFO, OWNER and PROOF, which an authenticated link otherwise
+// rejects. Those three are handed to DeviceOwnership::handleSignedInTakeover,
+// which ends the old session only for a valid owner proof; the device then
+// ends the link and advertises, and the app signs in again on a fresh link.
+// Any other plaintext on a signed-in link is still rejected.
+inline bool isSignedInTakeoverHandshake(bool handshake,
+                                        bool sessionAuthenticated,
+                                        bool validFrame,
+                                        const std::string &frame) {
+  return handshake && sessionAuthenticated && !validFrame &&
+         (frame == "INFO" || frame.compare(0, 6, "OWNER|") == 0 ||
+          frame.compare(0, 6, "PROOF|") == 0);
+}
+
+// After LINK_END ends a bonded iPhone's link, iOS itself reconnects to the
+// device within a second, holds the single connection without writing
+// anything, and tries again after each drop (about four times, 12 s apart, on
+// iOS 26). Meanwhile a Watch or another phone cannot connect. For a minute
+// after LINK_END, a connection from that same iPhone that has written nothing
+// to the auth characteristic after 3 s is dropped. The app's own reconnect
+// writes INFO about 1.2 s after connecting, and any other central is
+// unaffected.
+constexpr uint32_t kReleasedPeerWindowMs = 60000;
+constexpr uint32_t kReleasedPeerSilenceMs = 3000;
+
+constexpr bool releasedPeerSilenceDue(uint32_t nowMs, uint32_t releasedAtMs,
+                                      bool samePeer, bool authWritten,
+                                      uint32_t connectedAtMs) {
+  return releasedAtMs != 0 && samePeer && !authWritten &&
+         !due(nowMs, releasedAtMs, kReleasedPeerWindowMs) &&
+         due(nowMs, connectedAtMs, kReleasedPeerSilenceMs);
 }
 
 } // namespace ownership_disconnect_policy

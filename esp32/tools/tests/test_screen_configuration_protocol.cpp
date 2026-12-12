@@ -413,12 +413,11 @@ static void testClockProfileGate() {
   assertPersistable(decoded);
 }
 
-// Music is a version-only configurable screen that only development
-// touch-panel profiles draw: it needs the bonded link and the GATT client.
+// Music is a version-only configurable screen in every profile with a stable
+// identity: it needs the bonded link and the GATT client.
 static void testMusicProfileGate() {
   static_assert(static_cast<uint8_t>(ScreenType::Music) == 11);
-#if defined(BLE_DEV_RANDOM_IDENTITY) || \
-    !(defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS)
+#if defined(BLE_DEV_RANDOM_IDENTITY)
   static_assert(!MUSIC_SCREEN_ENABLED);
 #else
   static_assert(MUSIC_SCREEN_ENABLED);
