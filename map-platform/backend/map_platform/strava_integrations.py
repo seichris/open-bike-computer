@@ -1926,18 +1926,13 @@ class StravaIntegrationService:
             confirmation_required=must_confirm or activity_upload or full_access,
             full_access=full_access,
         )
-        # Likewise the activity reads a "connect" sign-in granted: a route or
-        # upload sign-in on a phone already under that grant asks for the full
-        # scope list again, so it cannot narrow it for the other phones.
-        # (Consents and confirmation still follow this sign-in's own purpose.)
-        # An app released before ride upload sends no purpose and accepts only
-        # the route scopes; it can still narrow the grant until the one sign-in
-        # is the only one offered (plan, decision 14).
-        request_full_scope = full_access or (
-            purpose is not None and self._grant_reads_activities(installation_id, development)
-        )
+        # Only a "connect" sign-in asks for the activity reads. Apps from
+        # before the one sign-in accept only their own scope lists, so any
+        # other sign-in is served as before and can still narrow the shared
+        # grant (plan, decision 14 and test T8) until an app that accepts the
+        # full list is the only one in use.
         urls = client.authorization_urls(
-            state, activity_upload=request_upload_scope, full_access=request_full_scope,
+            state, activity_upload=request_upload_scope, full_access=full_access,
         )
         return StravaOAuthStart(
             session_id=session_id,
@@ -2156,20 +2151,6 @@ class StravaIntegrationService:
             # The token carries every scope of the grant. An installation that
             # was not given private routes must not gain them through it.
             and ("read_all" not in scopes or access.allows_private)
-        )
-
-    def _grant_reads_activities(self, installation_id: str, development: bool) -> bool:
-        """Whether the grant this installation stands under can read activities."""
-        try:
-            access = self._installation_access(installation_id, development)
-            connection_id = access.connection_id
-            if connection_id is None and development and not self._development_open:
-                connection_id = _SHARED_OWNER_GRANT
-            record = self.store.connection(connection_id) if connection_id is not None else None
-        except StravaIntegrationError:
-            return False
-        return record is not None and bool(
-            set(record.bundle.granted_scopes) & {"activity:read", "activity:read_all"}
         )
 
     def _current_activity_upload(

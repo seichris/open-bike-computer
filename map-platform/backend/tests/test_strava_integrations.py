@@ -605,16 +605,17 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         self.assertEqual(self.client.full_access_requests[-1], False)
         self.assertEqual(self.client.upload_scope_requests[-1], False)
 
-    def test_a_later_route_sign_in_keeps_the_activity_reads_of_the_grant(self):
+    def test_a_later_route_sign_in_is_served_with_its_own_scope_list(self):
+        # Apps from before the one sign-in reject any other list, even under a
+        # grant that reads activities (plan, decision 14).
         service = self.own_connections()
         first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
         self.connect_phone(service, first)
         self.connect_phone(service, second)
-        self.assertIn("activity:read_all", service.connection_status(first)["authorization"]["grantedScopes"])
         service.start_oauth(second, purpose="routeImport")
-        self.assertEqual(self.client.full_access_requests[-1], True)
+        self.assertEqual(self.client.full_access_requests[-1], False)
         service.start_oauth(second, purpose="rideUpload")
-        self.assertEqual(self.client.full_access_requests[-1], True)
+        self.assertEqual(self.client.full_access_requests[-1], False)
 
     def test_phones_of_one_rider_share_the_authorization_until_the_last_leaves(self):
         service = self.own_connections()
