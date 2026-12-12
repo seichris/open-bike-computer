@@ -22,11 +22,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -35,11 +37,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"THE CREATED ACTIVITY HAS BEEN DELETED.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -48,11 +52,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -61,11 +67,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -74,11 +82,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -87,11 +97,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -100,11 +112,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -113,11 +127,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"THE CREATED ACTIVITY HAS BEEN DELETED.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -126,11 +142,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -139,11 +157,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -152,11 +172,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -165,11 +187,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"The created activity has been deleted.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -178,11 +202,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -191,11 +217,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"THE CREATED ACTIVITY HAS BEEN DELETED.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -204,11 +232,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -217,11 +247,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -230,11 +262,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -243,11 +277,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"The created activity has been deleted.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "deletedOnStrava",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -256,11 +292,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -269,11 +307,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"TEST_WALK.GPX DUPLICATE OF ACTIVITY 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -282,11 +322,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -295,11 +337,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -308,11 +352,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -321,11 +367,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Test_Walk.gpx duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -334,11 +382,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of <a href='/activities/9007199254740993' target='_blank'>activity</a>\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       }
     },
     {
@@ -347,11 +397,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"RIDE.TCX.GZ DUPLICATE OF <A HREF='/ACTIVITIES/9007199254740993' TARGET='_BLANK'>ACTIVITY</A>\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       }
     },
     {
@@ -360,11 +412,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of &lt;a href=&#39;&#x2F;activities&#x2F;9007199254740993&#39; target=&#39;_blank&#39;&gt;activity&lt;&#x2F;a&gt;\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       }
     },
     {
@@ -373,11 +427,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of \\\\u003ca href=\\\\u0027\\\\/activities\\\\/9007199254740993\\\\u0027 target=\\\\u0027_blank\\\\u0027\\\\u003eactivity\\\\u003c\\\\/a\\\\u003e\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       }
     },
     {
@@ -386,11 +442,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of \\\\u0026lt;a href=\\\\u0026#39;\\\\u0026#x2F;activities\\\\u0026#x2F;9007199254740993\\\\u0026#39; target=\\\\u0026#39;_blank\\\\u0026#39;\\\\u0026gt;activity\\\\u0026lt;\\\\u0026#x2F;a\\\\u0026gt;\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       }
     },
     {
@@ -399,11 +457,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of \\u003ca href=\\u0027\\/activities\\/9007199254740993\\u0027 target=\\u0027_blank\\u0027\\u003eactivity\\u003c\\/a\\u003e\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": null
       }
     },
     {
@@ -412,11 +472,13 @@
       "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -425,11 +487,13 @@
       "body": "{\"error\": \"RIDE.TCX.GZ DUPLICATE OF ACTIVITY 21234316\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -438,11 +502,13 @@
       "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -451,11 +517,13 @@
       "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -464,11 +532,13 @@
       "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -477,11 +547,13 @@
       "body": "{\"error\": \"ride.tcx.gz duplicate of activity 21234316\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": "21234316"
+        "activityId": "21234316",
+        "uploadId": null
       }
     },
     {
@@ -490,11 +562,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -503,11 +577,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"RIDE.TCX.GZ DUPLICATE OF AN ACTIVITY\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -516,11 +592,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -529,11 +607,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -542,11 +622,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -555,11 +637,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"ride.tcx.gz duplicate of an activity\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "duplicate",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -568,11 +652,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       },
       "status": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       }
     },
     {
@@ -581,11 +667,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"YOUR ACTIVITY IS READY.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       },
       "status": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       }
     },
     {
@@ -594,11 +682,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       },
       "status": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       }
     },
     {
@@ -607,11 +697,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       },
       "status": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       }
     },
     {
@@ -620,11 +712,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       },
       "status": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       }
     },
     {
@@ -633,11 +727,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is ready.\", \"activity_id\": 9007199254740993}",
       "post": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       },
       "status": {
         "outcome": "onStrava",
-        "activityId": "9007199254740993"
+        "activityId": "9007199254740993",
+        "uploadId": "11"
       }
     },
     {
@@ -646,11 +742,13 @@
       "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       }
     },
     {
@@ -659,11 +757,13 @@
       "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"YOUR ACTIVITY IS STILL BEING PROCESSED.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       }
     },
     {
@@ -672,11 +772,13 @@
       "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       }
     },
     {
@@ -685,11 +787,13 @@
       "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       }
     },
     {
@@ -698,11 +802,13 @@
       "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       }
     },
     {
@@ -711,11 +817,13 @@
       "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "9007199254740995"
       }
     },
     {
@@ -724,11 +832,13 @@
       "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       }
     },
     {
@@ -737,11 +847,13 @@
       "body": "{\"id\": 12345, \"error\": null, \"status\": \"YOUR ACTIVITY IS STILL BEING PROCESSED.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       }
     },
     {
@@ -750,11 +862,13 @@
       "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       }
     },
     {
@@ -763,11 +877,13 @@
       "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       }
     },
     {
@@ -776,11 +892,13 @@
       "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       }
     },
     {
@@ -789,11 +907,13 @@
       "body": "{\"id\": 12345, \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
       "post": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       },
       "status": {
         "outcome": "beingConfirmed",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "12345"
       }
     },
     {
@@ -802,11 +922,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       }
     },
     {
@@ -815,11 +937,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"SOMETHING NEW WENT WRONG.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       }
     },
     {
@@ -828,11 +952,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       }
     },
     {
@@ -841,11 +967,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       }
     },
     {
@@ -854,11 +982,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       }
     },
     {
@@ -867,11 +997,13 @@
       "body": "{\"id\": 11, \"id_str\": \"11\", \"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": "11"
       }
     },
     {
@@ -880,11 +1012,13 @@
       "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -893,11 +1027,13 @@
       "body": "{\"error\": \"SOMETHING NEW WENT WRONG.\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -906,11 +1042,13 @@
       "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -919,11 +1057,13 @@
       "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -932,11 +1072,13 @@
       "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -945,11 +1087,13 @@
       "body": "{\"error\": \"Something new went wrong.\", \"status\": \"There was an error processing your activity.\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -958,11 +1102,13 @@
       "body": "{\"message\": \"Bad Request\"}",
       "post": {
         "outcome": "fileNotAccepted",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -971,11 +1117,13 @@
       "body": "{}",
       "post": {
         "outcome": "fileNotAccepted",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -984,11 +1132,13 @@
       "body": "",
       "post": {
         "outcome": "fileNotAccepted",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -997,11 +1147,13 @@
       "body": "{\"message\": \"Unsupported\"}",
       "post": {
         "outcome": "fileNotAccepted",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1010,11 +1162,13 @@
       "body": "{\"message\": \"Unprocessable\"}",
       "post": {
         "outcome": "fileNotAccepted",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1023,11 +1177,13 @@
       "body": "{\"message\": \"Authorization Error\", \"errors\": [{\"resource\": \"Athlete\", \"field\": \"access_token\", \"code\": \"invalid\"}]}",
       "post": {
         "outcome": "tokenRefused",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "tokenRefused",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1036,11 +1192,13 @@
       "body": "{\"message\": \"Forbidden\"}",
       "post": {
         "outcome": "tokenRefused",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "tokenRefused",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1049,11 +1207,13 @@
       "body": "{\"message\": \"Rate Limit Exceeded\"}",
       "post": {
         "outcome": "rateLimited",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "rateLimited",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1062,11 +1222,13 @@
       "body": "{\"message\": \"Record Not Found\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "noAnswerForUpload",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1075,11 +1237,13 @@
       "body": "",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "readAgain",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1088,11 +1252,13 @@
       "body": "{\"message\": \"Error\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "readAgain",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1101,11 +1267,13 @@
       "body": "{\"status\": \"Your activity is still being processed.\"}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "readAgain",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1114,11 +1282,13 @@
       "body": "<html>ok</html>",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "readAgain",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1127,11 +1297,13 @@
       "body": "{\"id\": 0, \"id_str\": \"0\", \"error\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "readAgain",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       }
     },
     {
@@ -1140,11 +1312,148 @@
       "body": "{\"id\": true, \"error\": null}",
       "post": {
         "outcome": "unclear",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
       },
       "status": {
         "outcome": "readAgain",
-        "activityId": null
+        "activityId": null,
+        "uploadId": null
+      }
+    },
+    {
+      "name": "refused post naming the duplicate in status",
+      "httpStatus": 400,
+      "body": "{\"status\": \"ride.tcx duplicate of activity 21234316\", \"error\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316",
+        "uploadId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316",
+        "uploadId": null
+      }
+    },
+    {
+      "name": "refused post naming the duplicate as a link in status",
+      "httpStatus": 400,
+      "body": "{\"status\": \"ride.tcx duplicate of <a href='/activities/21234316'>activity</a>\", \"error\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316",
+        "uploadId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316",
+        "uploadId": null
+      }
+    },
+    {
+      "name": "refused post naming the duplicate in the error envelope",
+      "httpStatus": 400,
+      "body": "{\"message\": \"Bad Request\", \"errors\": [{\"resource\": \"Upload\", \"field\": \"file\", \"code\": \"ride.tcx duplicate of activity 21234316\"}]}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": "21234316",
+        "uploadId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": "21234316",
+        "uploadId": null
+      }
+    },
+    {
+      "name": "refused post with other status text",
+      "httpStatus": 400,
+      "body": "{\"status\": \"Something Strava has not said before.\", \"error\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null,
+        "uploadId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null,
+        "uploadId": null
+      }
+    },
+    {
+      "name": "refused post with an empty error envelope",
+      "httpStatus": 400,
+      "body": "{\"message\": \"Bad Request\", \"errors\": [{\"resource\": \"Upload\", \"field\": \"data_type\", \"code\": \"invalid\"}]}",
+      "post": {
+        "outcome": "fileNotAccepted",
+        "activityId": null,
+        "uploadId": null
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null,
+        "uploadId": null
+      }
+    },
+    {
+      "name": "a duplicate number too long to be an ID",
+      "httpStatus": 200,
+      "body": "{\"id\": 12, \"id_str\": \"12\", \"error\": \"ride.tcx duplicate of activity 123456789012345678901\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null,
+        "uploadId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null,
+        "uploadId": null
+      }
+    },
+    {
+      "name": "inactivity is not an activity",
+      "httpStatus": 200,
+      "body": "{\"id\": 12, \"id_str\": \"12\", \"error\": \"ride.tcx duplicate of inactivity 5\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "duplicate",
+        "activityId": null,
+        "uploadId": null
+      },
+      "status": {
+        "outcome": "duplicate",
+        "activityId": null,
+        "uploadId": null
+      }
+    },
+    {
+      "name": "an upload ID past 53 bits only as a number",
+      "httpStatus": 201,
+      "body": "{\"id\": 9007199254740995, \"external_id\": \"bicino-x\", \"error\": null, \"status\": \"Your activity is still being processed.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "beingConfirmed",
+        "activityId": null,
+        "uploadId": "9007199254740995"
+      },
+      "status": {
+        "outcome": "beingConfirmed",
+        "activityId": null,
+        "uploadId": "9007199254740995"
+      }
+    },
+    {
+      "name": "an upload ID past 53 bits kept on an unclear answer",
+      "httpStatus": 200,
+      "body": "{\"id\": 9007199254740995, \"id_str\": \"9007199254740995\", \"error\": \"Something Strava has not said before.\", \"status\": \"There was an error processing your activity.\", \"activity_id\": null}",
+      "post": {
+        "outcome": "unclear",
+        "activityId": null,
+        "uploadId": "9007199254740995"
+      },
+      "status": {
+        "outcome": "unclear",
+        "activityId": null,
+        "uploadId": "9007199254740995"
       }
     }
   ]

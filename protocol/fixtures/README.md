@@ -48,7 +48,8 @@ app) and once for an upload status read (read by the map server). The table
 itself is described in `map-platform/backend/map_platform/strava_outcomes.py`;
 the first row that fits decides. Every case with Strava's wording appears in
 plain form, in upper case, HTML-escaped, with JSON escapes left in the text,
-with both, and with the JSON encoder's own escapes. Activity and upload IDs
+with both, and with the JSON encoder's own escapes. Each case gives the
+outcome, the activity number and the upload ID. Activity and upload IDs
 exceed 53 bits, so a reader that goes through a double fails.
 
 `test_strava_outcomes.py` checks the server against every case; the app's

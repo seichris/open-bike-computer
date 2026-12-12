@@ -7,12 +7,15 @@ keep the two alike. The first row that fits decides:
 
 1. "The created activity has been deleted." in ``status`` or ``error``:
    deleted on Strava.
-2. "duplicate of" in ``error``, whatever the HTTP status: the duplicate rule,
-   with the activity number from the text or a link in it, if one can be read.
+2. "duplicate of" in ``error``, ``status`` or the codes of Strava's error
+   envelope, whatever the HTTP status: the duplicate rule, with the activity
+   number from the text or a link in it, if one can be read.
 3. An activity ID (2xx): on Strava.
 4. An upload ID and no error (2xx): being confirmed.
-5. An ``error`` the table knows as a problem with the file: not sent.
-6. Any other ``error`` text: unclear.
+5. An ``error`` the table knows as a problem with the file: not sent. On an
+   answer that is not 2xx, ``status`` counts as the error when ``error`` is
+   empty: Strava's uploads page says a refused post describes its error there.
+6. Any other such text: unclear.
 7. 400, 409, 413, 415 or 422: the post was not accepted. Does not occur on a
    status read, where it is unclear.
 8. 401 or 403: the token was refused; Strava took nothing.
@@ -70,7 +73,9 @@ _DUPLICATE_WORDING = "duplicate of"
 # is learned with the probe on a test account, never from riders' answers.
 KNOWN_FILE_PROBLEMS: tuple[str, ...] = ()
 _REFUSED_POST_STATUSES = frozenset({400, 409, 413, 415, 422})
-_ACTIVITY_NUMBER = re.compile(r"(?:/activities/|activity\s+)([1-9][0-9]{0,19})")
+# A whole number only: 21 digits or more is no Strava ID, and "inactivity 5"
+# names no activity.
+_ACTIVITY_NUMBER = re.compile(r"(?:/activities/|(?<![a-z])activity\s+)([1-9][0-9]{0,19})(?![0-9])")
 _JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|([\"\\/bfnrt]))")
 _JSON_SIMPLE = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 MAXIMUM_ANSWER_BYTES = 64 * 1024
@@ -93,14 +98,18 @@ def classify(place: Place, http_status: int, body: bytes) -> StravaUploadOutcome
     document = _document(body)
     error = _text(document.get("error"))
     status_text = _text(document.get("status"))
+    envelope = _envelope_text(document.get("errors"))
     successful = 200 <= http_status < 300
+    # A refused answer may describe its problem in ``status`` instead.
+    problem = error or ("" if successful else status_text)
 
     if _DELETED_WORDING in error or _DELETED_WORDING in status_text:
         return StravaUploadOutcome(DELETED_ON_STRAVA)
-    if _DUPLICATE_WORDING in error:
-        tail = error[error.index(_DUPLICATE_WORDING) + len(_DUPLICATE_WORDING):]
-        match = _ACTIVITY_NUMBER.search(tail)
-        return StravaUploadOutcome(DUPLICATE, activity_id=match.group(1) if match else None)
+    for text in (error, status_text, envelope):
+        if _DUPLICATE_WORDING in text:
+            tail = text[text.index(_DUPLICATE_WORDING) + len(_DUPLICATE_WORDING):]
+            match = _ACTIVITY_NUMBER.search(tail)
+            return StravaUploadOutcome(DUPLICATE, activity_id=match.group(1) if match else None)
     upload_id = _identifier(document.get("id_str"), document.get("id")) if successful else None
     if successful:
         activity_id = _identifier(None, document.get("activity_id"))
@@ -108,8 +117,8 @@ def classify(place: Place, http_status: int, body: bytes) -> StravaUploadOutcome
             return StravaUploadOutcome(ON_STRAVA, activity_id=activity_id, upload_id=upload_id)
         if upload_id is not None and not error:
             return StravaUploadOutcome(BEING_CONFIRMED, upload_id=upload_id)
-    if error:
-        if any(problem in error for problem in KNOWN_FILE_PROBLEMS):
+    if problem:
+        if any(known in problem for known in KNOWN_FILE_PROBLEMS):
             return StravaUploadOutcome(FILE_UNREADABLE, upload_id=upload_id)
         return StravaUploadOutcome(UNCLEAR, upload_id=upload_id)
     if http_status in _REFUSED_POST_STATUSES:
@@ -131,6 +140,17 @@ def _document(body: bytes) -> dict[str, object]:
     except (UnicodeDecodeError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _envelope_text(errors: object) -> str:
+    """The codes and fields of Strava's error envelope (``errors``), as text."""
+    if not isinstance(errors, list):
+        return ""
+    return " ".join(
+        _text(item.get(key))
+        for item in errors[:16] if isinstance(item, dict)
+        for key in ("code", "field")
+    )
 
 
 def _text(value: object) -> str:

@@ -27,8 +27,11 @@ class StravaUploadOutcomeTests(unittest.TestCase):
                 with self.subTest(case=case["name"], place=place):
                     result = classify(place, case["httpStatus"], case["body"].encode("utf-8"))
                     self.assertEqual(
-                        (result.outcome, result.activity_id),
-                        (case[place]["outcome"], case[place]["activityId"]),
+                        (result.outcome, result.activity_id, result.upload_id),
+                        (
+                            case[place]["outcome"], case[place]["activityId"],
+                            case[place]["uploadId"],
+                        ),
                     )
 
     def test_the_shared_answers_name_the_server_outcomes_and_file_problems(self):
