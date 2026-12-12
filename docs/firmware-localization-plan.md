@@ -2,12 +2,10 @@
 
 ## Implementation status, 2026-12-12
 
-The firmware and companion changes are separate. The string table and the
-route service's street and exit fields are already on main. This firmware
-change includes the generated contract, templates and preview assets for the
-phone. The phone and Watch still use their existing navigation path here.
-Hold the companion change until all supported boards have received the new
-firmware release. The behavior after both changes is described below.
+The firmware and companion changes ship separately. The string table and the
+route service's street and exit fields are already on main. This companion
+branch includes the firmware and the iPhone and Watch changes. Hold the
+companion release until the new firmware reaches all supported boards.
 
 - AMOLED offers English, German, Spanish, French, Italian and both forms
   of Chinese. E-paper advertises only the five Latin languages.

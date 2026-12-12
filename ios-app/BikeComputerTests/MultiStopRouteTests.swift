@@ -786,7 +786,7 @@ extension OfflineRouteSaveTests {
         ], points: 6)[0]
         let florenceSteps: [String] = florence.route.steps.map(\.instruction)
         let expectedFlorenceSteps: [String] = [
-            walkNotice(164) + ". Turn left onto Piazza dei Pitti",
+            walkNotice(164) + ". Turn left to stay on Piazza dei Pitti",
             "Turn right",
             "Continue onto Ponte Vecchio. " + walkNotice(102),
             "Turn right onto Via Lambertesca",

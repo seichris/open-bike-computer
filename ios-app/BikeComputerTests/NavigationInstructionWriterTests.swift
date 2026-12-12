@@ -9,6 +9,7 @@ enum NavigationInstructionWriterTests {
         testChineseStreetSpacing()
         testWalkNotices()
         testEnglishReader()
+        testStayingOnTheSameRoad()
         testStoredStepsKeepTheirHash()
         testStoredSentencesReadBackExactly()
         testNamesWithTemplateWordsReadBackExactly()
@@ -123,6 +124,36 @@ enum NavigationInstructionWriterTests {
                     "the off-route line the Bicino showed before")
     }
 
+    static func testStayingOnTheSameRoad() {
+        let stay = NavigationTurnV1(kind: .keepLeft, street: "Main Street", staysOnStreet: true)
+        let join = NavigationTurnV1(kind: .keepLeft, street: "Main Street")
+        assertEqual(NavigationInstructionWriterV1.storedSentence(for: stay),
+                    "Keep left to stay on Main Street", "a fork on the same road")
+        assertEqual(NavigationInstructionWriterV1.storedSentence(for: join),
+                    "Keep left onto Main Street", "a fork onto a different road")
+        for language in NavigationInstructionLanguageV1.allCases {
+            let sentence = NavigationInstructionWriterV1.sentence(for: stay, in: language)
+            assert(sentence.contains("Main Street") &&
+                   sentence != NavigationInstructionWriterV1.sentence(for: join, in: language),
+                   "the road distinction survives in \(language): \(sentence)")
+        }
+        let apple = MapKitStepLanguageV1.turn(from: "Keep right to stay on Hauptstraße toward Berlin.",
+                                              isFirstStep: false, isLastStep: false, turnDegrees: nil)
+        assertEqual(apple, NavigationTurnV1(kind: .keepRight, street: "Hauptstraße",
+                                            staysOnStreet: true, toward: "Berlin"), "Apple Maps sign and road")
+        let embedded = NavigationTurnReaderV1.providerTurn(fromEnglish: "Keep left onto Way to Stay On Main.",
+                                                         maneuver: .slightLeft)
+        assertEqual(embedded, NavigationTurnV1(kind: .keepLeft, street: "Way to Stay On Main"),
+                    "words inside a street name do not change the maneuver")
+        for kind in kinds where kind.canStayOnStreet {
+            for street: String? in [nil, "this road", "St. John’s Rd.", "A toward B", "Łódzka Straße"] {
+                let turn = NavigationTurnV1(kind: kind, street: street, staysOnStreet: true,
+                                            toward: "Gate 2", usesCrosswalk: true, walkAfterMeters: 140)
+                assertReadsBack(turn, "keeping the same road, including quoted names and walk notices")
+            }
+        }
+    }
+
     /// Steps saved before steps carried data are read from their English.
     static func testEnglishReader() {
         func read(_ text: String, _ maneuver: ManeuverV1) -> NavigationTurnV1 {
@@ -131,13 +162,13 @@ enum NavigationInstructionWriterTests {
         assertEqual(read("Turn left onto Avebury Boulevard", .left),
                     NavigationTurnV1(kind: .left, street: "Avebury Boulevard"), "onto")
         assertEqual(read("Keep left to stay on شارع الدرار.", .slightLeft),
-                    NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار"), "Valhalla keep left")
+                    NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار", staysOnStreet: true), "Valhalla keep left")
         assertEqual(read("Bear right toward Al Safa Street.", .slightRight),
                     NavigationTurnV1(kind: .bearRight, toward: "Al Safa Street"), "a sign's destination is not a street")
         assertEqual(read("Turn left onto the walkway. Walk your bike 140 m.", .left),
                     NavigationTurnV1(kind: .left, walkAfterMeters: 140), "an old walk notice and a generic way")
         assertEqual(read("Walk your bike 160 m. Turn left to stay on Piazza dei Pitti.", .left),
-                    NavigationTurnV1(kind: .left, street: "Piazza dei Pitti", walkBeforeMeters: 160),
+                    NavigationTurnV1(kind: .left, street: "Piazza dei Pitti", staysOnStreet: true, walkBeforeMeters: 160),
                     "a route that started on foot")
         assertEqual(read("Enter the roundabout and take the 2nd exit onto Drove Road.", .roundabout),
                     NavigationTurnV1(kind: .roundabout, street: "Drove Road", exit: 2), "Valhalla roundabout")
@@ -654,7 +685,21 @@ enum NavigationInstructionWriterTests {
             let action = NavigationInstructionWriterV1.sentence(for: .init(kind: .roundabout, exit: 7), in: locale)
             assert(String(decoding: phone, as: UTF8.self).hasSuffix("|\(action)\u{1F}Łódzka Straße"),
                    "template glyphs survive while the name keeps its accents in \(locale)")
+
+            let stay = NavigationTurnV1(kind: .keepRight, street: "Łódzka Straße", staysOnStreet: true)
+            let keep = WatchRidePacketEncoderV1.maneuver(snapshot(stay), capabilities: capabilities)
+            let mobile = NavigationPacketBuilder.data(from: "\(stay.kind.maneuver.deviceIconID)|80|ignored",
+                maxLength: 256, turn: stay, letterSet: .centralEuropean, language: language)!
+            assertEqual(keep, mobile, "the phone and Watch both keep the same road")
+            let prompt = NavigationInstructionWriterV1.sentence(
+                for: .init(kind: .keepRight, staysOnStreet: true), in: locale)
+            assert(String(decoding: keep, as: UTF8.self).hasSuffix("|\(prompt)\u{1F}Łódzka Straße"),
+                   "only the action and road qualifier precede the street in \(locale)")
         }
+        let stay = NavigationTurnV1(kind: .keepRight, street: "Main Street", staysOnStreet: true)
+        let short = WatchRidePacketEncoderV1.maneuver(snapshot(stay), capabilities: current, maximumBytes: 15)
+        assert(String(decoding: short, as: UTF8.self).hasSuffix("|Keep right"),
+               "a short packet keeps the whole maneuver before the road qualifier")
         let chinese = NavigationTurnV1(kind: .left, street: "中山北路二段一百二十三号附近的自行车道入口", walkAfterMeters: 200)
         for limit in 20...96 {
             let data = WatchRidePacketEncoderV1.maneuver(snapshot(chinese), capabilities: current, maximumBytes: limit)

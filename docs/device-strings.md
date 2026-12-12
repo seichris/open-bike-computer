@@ -117,10 +117,16 @@ tools/dev-env python3 esp32/tools/generate_media_spellings.py --uconv /opt/homeb
 
 ## Instruction templates
 
-Turn instructions are not drawn from `strings`: the app writes them and sends
-the sentence. Their wording lives in the same file, in the separate
-`instructionTemplates` section (localization plan, step 2), so one table
-serves the Bicino, the iPhone and the Watch.
+The iPhone and Watch render turns from `instructionTemplates` in the same
+file as the device strings. Both send the action and street as separate fields
+when there is a street. The firmware can still display a single field.
+
+A fork that keeps the rider on the current road uses `StayOnStreet` for the
+phone and Watch (“Keep left to stay on Main Street”). The bike uses
+`StayOnRoad` (“Keep left to stay on this road”) with the street on its own
+line. A turn onto a different road still uses the corresponding `Onto`
+form. The saved English sentence preserves this distinction in a V1 route
+without adding a new archive field.
 
 - `languages`: `en` first, then the app's six other languages.
 - `templates`: one entry per sentence form, with `name`, `en`, `note` and
