@@ -759,6 +759,27 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         self.assertEqual(ending.reason, "disconnected")
         self.assertIsNotNone(ending.deleted_at)
 
+    def test_a_refused_sign_in_write_records_no_ending(self):
+        grant = "strava_athlete_random"
+        self.store.put_connection(
+            grant, bundle(expires_at=int(self.clock()) + 3600), connected_at=self.clock(),
+            link=("production", INSTALLATION_ID),
+        )
+        known = self.store.connection(grant).authorization_id
+        self.store.unlink_connection("production", INSTALLATION_ID)
+        self.assertEqual(self.store.ending(known).reason, "disconnected")
+        # A linked sign-in cannot take over a row that is being revoked. The
+        # refusal must leave no trace of a deletion that never happened.
+        with self.assertRaises(StravaIntegrationError):
+            self.store.put_connection(
+                grant, bundle(expires_at=int(self.clock()) + 7200), connected_at=self.clock(),
+                link=("production", "inst_v2_" + "b" * 32),
+            )
+        self.assertIsNone(self.store.ending(known).deleted_at)
+        self.assertEqual(
+            self.store.connection(grant, include_pending=True).authorization_id, known,
+        )
+
     def test_an_authorization_strava_refused_ends_as_revoked(self):
         self.connect()
         record = self.store.connection(INSTALLATION_ID)

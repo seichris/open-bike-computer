@@ -1835,8 +1835,9 @@ class StravaIntegrationService:
             else (False, False)
         )
         # The installation consents when it asks now, or keeps a consent it has.
-        # The one sign-in records no consent: upload is a switch in the app,
-        # and the server serves it to any phone whose own sign-in was confirmed.
+        # The one sign-in records no per-link consent: upload is a switch in the
+        # app, and the send grants that replace the upload token go to any phone
+        # whose own sign-in was confirmed. Until then it gets no upload token.
         activity_upload = upload_permitted and (purpose == "rideUpload" or installation_uploads)
         # Strava keeps one authorization per athlete, shared by every
         # installation of that athlete. A route-only reconnect here must not take

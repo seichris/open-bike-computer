@@ -261,7 +261,9 @@ the authorization for the same athlete and is new after it ended.
 
 After an authorization ends, only its ID, the reason and the two times are kept,
 for 90 days after its deletion. `MAP_PLATFORM_STRAVA_CONNECTION_IDLE_TTL_DAYS`
-accepts 1 to 180 days (default 30).
+accepts 1 to 180 days (default 30). Images from before this change accept at
+most 30 and refuse to start with more, so see the deployment guide before
+raising it.
 
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,
