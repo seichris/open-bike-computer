@@ -1050,12 +1050,7 @@ class BikeComputerCoordinator: ObservableObject {
             }
         // No live GPS fix is needed to load a route. Navigation waits for a valid
         // fix; do not fabricate the rider's position from the route's start.
-        let location = currentLocation.flatMap { location -> CLLocation? in
-            guard location.horizontalAccuracy >= 0,
-                  abs(now().timeIntervalSince(location.timestamp)) <= 30 else { return nil }
-            return location
-        }
-        try navEngine.startOfflineNavigation(archive: archive, initialLocation: location)
+        try navEngine.startOfflineNavigation(archive: archive, initialLocation: currentLocation)
         guard navEngine.isNavigating else { throw OfflineNavigationStartError.alreadyAtDestination }
         ongoingSourceSearch?.cancel()
         ongoingSourceSearch = nil

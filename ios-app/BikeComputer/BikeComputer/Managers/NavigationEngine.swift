@@ -274,10 +274,14 @@ class NavigationEngine: NSObject, ObservableObject {
         initialLocation: CLLocation? = nil
     ) throws {
         try archive.validate(purpose: .offlineNavigation, now: now())
+        let usableStart = initialLocation.flatMap { location in
+            NavigationLocationSampleV1(location: location).isUsableLiveFix(at: now(), after: nil)
+                ? location : nil
+        }
         try beginNavigation(
             route: archive.route, mode: .offline, contentHash: archive.contentHash,
             deleteAfter: archive.deleteAfter, isTestMode: false,
-            normalizedInitialLocation: initialLocation
+            normalizedInitialLocation: usableStart
         )
     }
 
@@ -316,7 +320,7 @@ class NavigationEngine: NSObject, ObservableObject {
         stopSimulation()
         stopRideTelemetryTimer()
         navigationRuntime = runtime
-        lastLiveFixAt = nil
+        lastLiveFixAt = mode == .offline ? normalizedInitialLocation?.timestamp : nil
         offlineDeleteAfter = deleteAfter
         usesOfflineArchive = mode == .offline
         currentRoute = sharedRoute
@@ -983,7 +987,7 @@ class NavigationEngine: NSObject, ObservableObject {
         savedSnapshot: NavigationSnapshotV1?
     ) {
         if detourEngine?.phase == .following, let detour = detourRuntime.snapshot {
-            applyDetourSnapshot(detour, savedRoute: route, currentLocation: location)
+            applyDetourSnapshot(detour, currentLocation: location)
         } else if let snapshot = savedSnapshot ?? navigationRuntime.snapshot {
             applyRuntimeSnapshot(snapshot, route: route, currentLocation: location)
         }
@@ -991,7 +995,6 @@ class NavigationEngine: NSObject, ObservableObject {
 
     private func applyDetourSnapshot(
         _ detour: NavigationSnapshotV1,
-        savedRoute: NavigationRouteV1,
         currentLocation: CLLocation
     ) {
         let maneuverSnapshot = NavigationManeuverSnapshot(

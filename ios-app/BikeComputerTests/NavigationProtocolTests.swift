@@ -972,6 +972,7 @@ struct NavigationProtocolTests {
         testNavigationCourseResolver()
         testRouteGeometryMath()
         testRouteGeometryTransmissionPolicy()
+        testGuidanceDetourTrip()
         testGuidanceAcrossTurnAndReturn()
         testLiveGuidanceRejectsInvalidFixes()
         testNavigationEngineUsesRouteBearingForInvalidCourse()
@@ -5079,7 +5080,13 @@ struct NavigationProtocolTests {
     @MainActor
     static func testCoordinatorRejectsUnencodableRoute() {
         let factory = TestNavigationDirectionsFactory()
-        let coordinator = BikeComputerCoordinator(directionsFactory: factory.makeTask, startServices: false)
+        let suite = "NavigationRouteAcceptance.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = BikeComputerCoordinator(
+            destinationStore: SavedDestinationStore(defaults: defaults),
+            directionsFactory: factory.makeTask, startServices: false
+        )
         let start = CLLocationCoordinate2D(latitude: 37, longitude: -122)
         let end = CLLocationCoordinate2D(latitude: 37.004, longitude: -122)
         let far = CLLocationCoordinate2D(latitude: 37.1, longitude: -122)
@@ -7505,6 +7512,68 @@ struct NavigationProtocolTests {
             ),
             "backtracking or a replacement route refreshes geometry"
         )
+    }
+
+    @MainActor
+    static func testGuidanceDetourTrip() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+        func route(_ points: [RouteCoordinateV1], meters: Double) -> NavigationRouteV1 {
+            NavigationRouteV1(
+                id: UUID(), revision: 1, provider: RouteProviderPolicyV1.importedGPX,
+                localeIdentifier: "en_US", transportType: .cycling,
+                source: RouteEndpointV1(coordinate: points[0], label: "Start"),
+                destination: RouteEndpointV1(coordinate: points.last!, label: "End"),
+                bounds: RouteBoundsV1.enclosing(points)!, distanceMeters: meters,
+                expectedTravelTimeSeconds: meters / 5, name: "Test", points: points,
+                steps: [NavigationRouteStepV1(id: 1, geometryStartIndex: 0, geometryEndIndex: points.count - 1,
+                                              instruction: "Arrive", maneuver: .arrive, distanceMeters: meters)],
+                normalizationVersion: 1
+            )
+        }
+        let saved = route([RouteCoordinateV1(latitude: 0, longitude: 0),
+                           RouteCoordinateV1(latitude: 0, longitude: 0.009)], meters: 1002)
+        let archive = try! NavigationRouteArchiveV1.create(route: saved, purpose: .offlineNavigation)
+        var request: SavedRouteDetourRequestV1?
+        engine.onDetourRequest = { value, _ in request = value }
+        let stale = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0.009),
+                               altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                               course: 90, speed: 5, timestamp: clock.date.addingTimeInterval(-20))
+        try! engine.startOfflineNavigation(archive: archive, initialLocation: stale)
+        assert(engine.isNavigating && engine.offlineSnapshotForTesting == nil,
+               "a stale cached offline start cannot arrive")
+        defer { engine.stopNavigation() }
+        func ride(_ lat: Double, _ lon: Double) {
+            clock.advance(by: 2)
+            engine.processExternalLocation(CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5, course: 90, speed: 5,
+                timestamp: clock.date
+            ))
+        }
+        for step in 0...20 { ride(0, Double(step) * 0.00009) }
+        for step in 1...10 {
+            ride(min(0.0006, Double(step) * 0.00012), 0.0018 + Double(step) * 0.0001)
+        }
+        guard let request else { fatalError("departure must request a detour") }
+        let leg = route([RouteCoordinateV1(latitude: 0.0006, longitude: 0.0028),
+                         request.target.coordinate], meters: 600)
+        engine.completeDetourRequest(id: request.id, outcome: .route(leg))
+        let total = 600 + 1002 * (1 - request.target.distanceAlongMeters /
+                                  NavigationGeometryV1.distance(from: saved.points[0], to: saved.points[1]))
+        ride(0.0006, 0.0028)
+        engine.refreshRideTelemetryForTesting()
+        assert(total > 1002 && abs((engine.routeRemainingDistance ?? 0) - total) < 1 &&
+               abs((engine.routeRemainingTime ?? 0) - total / 5) < 1,
+               "a long detour plus saved tail drives UI distance and ETA")
+        for packet in manager.sentGPSPositions.suffix(2) {
+            assertEqual(readUInt32LE(packet, offset: 26), UInt32(total.rounded()),
+                        "both fix and heartbeat report the entire trip")
+        }
     }
 
     @MainActor
