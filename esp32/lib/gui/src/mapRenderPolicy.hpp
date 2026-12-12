@@ -177,8 +177,6 @@ public:
     return pendingForcedReasons_ != 0 || hasObservation_;
   }
 
-  uint32_t pendingForcedReasons() const { return pendingForcedReasons_; }
-
 private:
   Fix renderedFix_{};
   Fix submittedFix_{};

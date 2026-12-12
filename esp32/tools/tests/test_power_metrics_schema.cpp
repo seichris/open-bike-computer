@@ -7,7 +7,7 @@
 int main() {
   using namespace power_metrics;
 
-  static_assert(kSchemaVersion == 2);
+  static_assert(kSchemaVersion == 3);
   IntervalAccumulator accumulator;
 
   accumulator.noteLoop(100);
@@ -17,11 +17,6 @@ int main() {
   accumulator.noteLvgl(75);
   accumulator.noteDisplayFlush(10, 80, 100);
   accumulator.noteDisplayFlush(20, 180, 225);
-  accumulator.noteMapRender(
-      true, 9'000, 2'000, 5'000, 1'000,
-      reasonMask(MapRenderReason::Position) |
-          reasonMask(MapRenderReason::Heading));
-  accumulator.noteMapRender(false, 1'500, 1'000, 0, 0, 0);
   accumulator.noteBlePacket(BlePacketClass::Gps);
   accumulator.noteBlePacket(BlePacketClass::Gps);
   accumulator.noteBlePacket(BlePacketClass::Navigation);
@@ -38,12 +33,6 @@ int main() {
   assert(first.displayFlush.maxUs == 225);
   assert(first.displayRotation.totalUs == 30);
   assert(first.displayQspi.totalUs == 260);
-  assert(first.mapRenderCompleted == 1);
-  assert(first.mapRenderInterrupted == 1);
-  assert(first.mapRender.totalUs == 10'500);
-  assert(first.mapReasonCounts[0] == 1); // position
-  assert(first.mapReasonCounts[3] == 1); // heading
-  assert(first.mapReasonCounts[7] == 1); // missing reason becomes other
   assert(first.blePacketCounts[static_cast<std::size_t>(
              BlePacketClass::Gps)] == 2);
   assert(first.blePacketCounts[static_cast<std::size_t>(

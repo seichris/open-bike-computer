@@ -1308,10 +1308,6 @@ static void logPowerMetricsReport() {
       "lvgl[count=%lu totalUs=%llu maxUs=%lu] "
       "flush[count=%lu rotationUs=%llu/%lu qspiUs=%llu/%lu "
       "totalUs=%llu/%lu] "
-      "map[count=%lu completed=%lu interrupted=%lu totalUs=%llu/%lu "
-      "blocksUs=%llu/%lu drawUs=%llu/%lu routeUs=%llu/%lu "
-      "reasons=position:%lu,route:%lu,style:%lu,heading:%lu,zoom:%lu,"
-      "screen:%lu,recovery:%lu,other:%lu] "
       "ble[connected=%d authenticated=%d "
       "logical=nav:%lu,route:%lu,gps:%lu,settings:%lu,workout:%lu,"
       "transfer:%lu,audio:%lu,control:%lu,auth:%lu "
@@ -1341,25 +1337,6 @@ static void logPowerMetricsReport() {
       (unsigned long)metrics.displayQspi.maxUs,
       static_cast<unsigned long long>(metrics.displayFlush.totalUs),
       (unsigned long)metrics.displayFlush.maxUs,
-      (unsigned long)metrics.mapRender.count,
-      (unsigned long)metrics.mapRenderCompleted,
-      (unsigned long)metrics.mapRenderInterrupted,
-      static_cast<unsigned long long>(metrics.mapRender.totalUs),
-      (unsigned long)metrics.mapRender.maxUs,
-      static_cast<unsigned long long>(metrics.mapBlocks.totalUs),
-      (unsigned long)metrics.mapBlocks.maxUs,
-      static_cast<unsigned long long>(metrics.mapDraw.totalUs),
-      (unsigned long)metrics.mapDraw.maxUs,
-      static_cast<unsigned long long>(metrics.mapRoute.totalUs),
-      (unsigned long)metrics.mapRoute.maxUs,
-      (unsigned long)metrics.mapReasonCounts[0],
-      (unsigned long)metrics.mapReasonCounts[1],
-      (unsigned long)metrics.mapReasonCounts[2],
-      (unsigned long)metrics.mapReasonCounts[3],
-      (unsigned long)metrics.mapReasonCounts[4],
-      (unsigned long)metrics.mapReasonCounts[5],
-      (unsigned long)metrics.mapReasonCounts[6],
-      (unsigned long)metrics.mapReasonCounts[7],
       bleStats.connected, bleStats.authenticated,
       (unsigned long)bleCount(power_metrics::BlePacketClass::Navigation),
       (unsigned long)bleCount(power_metrics::BlePacketClass::Route),

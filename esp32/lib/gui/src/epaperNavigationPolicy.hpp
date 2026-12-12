@@ -284,7 +284,6 @@ public:
 
   void markInterrupted() { request(Reason::Recovery); }
 
-  uint32_t pendingForcedReasons() const { return forcedReasons_; }
   bool hasPendingWork() const { return hasFix_ || forcedReasons_ != 0; }
   const Fix &latestFix() const { return latestFix_; }
 

@@ -21,7 +21,6 @@
 #include "../../ble_navigation/gps_input_freshness.hpp"
 #include "../../ble_navigation/screen_configuration.hpp"
 #include "mapSchedulerFamily.hpp"
-#include "../../power_metrics/power_metrics.hpp"
 #include "../../device_debug/device_debug_camera.hpp"
 #include "../../route_overlay/route_overlay.hpp"
 #include "../../ride_automation/ride_automation_runtime.hpp"
@@ -409,33 +408,8 @@ static map_render_policy::Fix currentMapFix() {
           headingValid};
 }
 
-static void noteMapRenderReasons(uint32_t reasons) {
-  using PolicyReason = map_render_policy::Reason;
-  using MetricsReason = power_metrics::MapRenderReason;
-  struct Mapping {
-    PolicyReason policy;
-    MetricsReason metrics;
-  };
-  static constexpr Mapping mappings[] = {
-      {PolicyReason::Position, MetricsReason::Position},
-      {PolicyReason::Heading, MetricsReason::Heading},
-      {PolicyReason::Route, MetricsReason::Route},
-      {PolicyReason::Style, MetricsReason::Style},
-      {PolicyReason::Zoom, MetricsReason::Zoom},
-      {PolicyReason::Screen, MetricsReason::Screen},
-      {PolicyReason::Recovery, MetricsReason::Recovery},
-      {PolicyReason::Other, MetricsReason::Other},
-  };
-  for (const Mapping &mapping : mappings) {
-    if ((reasons & map_render_policy::reasonMask(mapping.policy)) != 0) {
-      power_metrics::noteMapRequest(mapping.metrics);
-    }
-  }
-}
-
 void requestMapRender(map_render_policy::Reason reason) {
   map_scheduler::request(reason);
-  noteMapRenderReasons(map_render_policy::reasonMask(reason));
   mapView.isPosMoved = true;
   mapView.redrawMap = true;
 }
@@ -987,8 +961,6 @@ static void prepareNextMapScreenRenderAhead(tileName current) {
 
   mapView.isPosMoved = false;
   mapView.redrawMap = false;
-  noteMapRenderReasons(
-      map_render_policy::reasonMask(map_render_policy::Reason::Screen));
   map_scheduler::markSubmittedForRenderAhead(nowMs, currentMapFix);
   mapRenderAheadPending = true;
   mapRenderAheadTile = target;
@@ -1242,7 +1214,7 @@ static bool prepareVisibleMapUpdate(uint32_t nowMs) {
     acceptPublishedMapFrame(nowMs);
   }
   if (mapView.takeRenderFailure()) {
-    noteMapRenderReasons(map_scheduler::markInterrupted());
+    map_scheduler::markInterrupted();
     mapView.isPosMoved = true;
     mapView.redrawMap = true;
   }
@@ -1279,7 +1251,6 @@ static bool prepareVisibleMapUpdate(uint32_t nowMs) {
   const map_scheduler::Decision decision =
       map_scheduler::evaluate(nowMs, followPosition, courseUp);
   if (decision.render) {
-    noteMapRenderReasons(decision.reasons);
     if (followPosition) {
       mapView.followGps = true;
       mapView.centerOnGps(gps.gpsData.latitude, gps.gpsData.longitude);

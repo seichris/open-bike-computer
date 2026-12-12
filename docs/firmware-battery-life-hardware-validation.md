@@ -366,11 +366,11 @@ tables below only from saved source-monitor traces taken at the battery input.
 
 ## Instrumentation contract
 
-Power-metrics firmware uses schema version `2` and emits one aggregate line
+Power-metrics firmware uses schema version `3` and emits one aggregate line
 every ten seconds:
 
 ```text
-PWRMET v=2 intervalMs=... screen=... tile=... display=... brightness[...] loop[...] lvgl[...] flush[...] map[...] ble[...] system[...]
+PWRMET v=3 intervalMs=... screen=... tile=... display=... brightness[...] loop[...] lvgl[...] flush[...] ble[...] system[...]
 ```
 
 The report contains:
@@ -379,8 +379,6 @@ The report contains:
 - main-loop wakes and maximum loop gap;
 - LVGL call count plus total/maximum handler time;
 - display flush count plus rotation, QSPI, and total time;
-- completed/interrupted map renders, stage timing, and position, route, style,
-  heading, zoom, screen, recovery, and other render-reason counts;
 - logically classified BLE packets after authenticated transport framing is
   unwrapped, including packets later rejected by session authentication or
   application-payload validation, plus configured radio power/advertising mode
@@ -422,7 +420,7 @@ footprint or one-millisecond non-blocking serial timeout. Any
 `PWRMET_ERROR` line means that interval was not captured intact and must not be
 used for trace correlation.
 
-To correlate display flushes and map renders with a source-monitor trace,
+To correlate display flushes with a source-monitor trace,
 define `POWER_METRICS_PULSE_GPIO` in the selected metrics environment only
 after confirming that the pin is electrically spare on that exact board
 revision. The pulse is optional; do not guess a pin or reuse a display, touch,
@@ -645,7 +643,6 @@ Record values from the same run windows used for the electrical results.
 | --- | --- | --- | --- |
 | LVGL calls/min, static navigation | Pending | Pending | Baseline only |
 | Display flushes/min, static navigation | Pending | Pending | Baseline only |
-| Map renders/min, 1 Hz north-up replay | Pending | Pending | Baseline only |
 | SD/map read time/min | Pending | Pending | Baseline only |
 | Main-loop wakes/s | Pending | Pending | Baseline only |
 | GPS-to-visible latency p50/p95 | Pending | Pending | p95 no worse than baseline; target <250 ms |

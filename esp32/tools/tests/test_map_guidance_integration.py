@@ -1086,7 +1086,6 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertIn("mapView.prepareVectorMapForScreen", render_ahead)
         self.assertIn("mapView.isPosMoved = false", render_ahead)
         self.assertIn("mapView.redrawMap = false", render_ahead)
-        self.assertIn("noteMapRenderReasons", render_ahead)
 
         renderer_prepare = function_body(
             MAP_RENDERER_SOURCE, "bool Maps::prepareVectorMapForScreen"

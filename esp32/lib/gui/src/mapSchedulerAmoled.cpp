@@ -45,7 +45,6 @@ Decision evaluate(uint32_t nowMs, bool followPosition, bool courseUp) {
   }
   mapRenderScheduler.commit(decision);
   result.render = true;
-  result.reasons = decision.reasons;
   log_i("Map scheduler: request reasons=0x%02lx distance=%.1fm "
         "heading=%u",
         static_cast<unsigned long>(decision.reasons),
@@ -62,10 +61,7 @@ void markSubmittedForRenderAhead(uint32_t nowMs, CourseFix course) {
   mapRenderScheduler.markSubmitted(nowMs, course());
 }
 
-uint32_t markInterrupted() {
-  mapRenderScheduler.markInterrupted();
-  return mapRenderScheduler.pendingForcedReasons();
-}
+void markInterrupted() { mapRenderScheduler.markInterrupted(); }
 
 void markFramePublished(uint32_t nowMs, CourseFix course) {
   (void)mapView.takeFramePublication();
