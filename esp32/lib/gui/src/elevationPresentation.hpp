@@ -5,6 +5,7 @@
 // are shown exactly as the phone computed them from the canonical profile.
 
 #include "../../route_elevation/route_elevation_protocol.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <array>
 #include <cstddef>
@@ -189,13 +190,13 @@ struct Status {
 
 inline const char *reasonText(rep::Reason reason) {
   switch (reason) {
-  case rep::Reason::Offline: return "Phone is offline";
-  case rep::Reason::SourceNotPermitted: return "Not available for this route";
-  case rep::Reason::ServiceUnavailable: return "Elevation service unavailable";
-  case rep::Reason::QuotaExhausted: return "Daily limit reached";
-  case rep::Reason::NoCoverage: return "No elevation data here";
-  case rep::Reason::TransferFailed: return "Transfer failed";
-  case rep::Reason::RouteTooLong: return "Route too long";
+  case rep::Reason::Offline: return i18n::tr(i18n::Text::ElevationReasonOffline);
+  case rep::Reason::SourceNotPermitted: return i18n::tr(i18n::Text::ElevationReasonNotPermitted);
+  case rep::Reason::ServiceUnavailable: return i18n::tr(i18n::Text::ElevationReasonServiceUnavailable);
+  case rep::Reason::QuotaExhausted: return i18n::tr(i18n::Text::ElevationReasonQuota);
+  case rep::Reason::NoCoverage: return i18n::tr(i18n::Text::ElevationReasonNoCoverage);
+  case rep::Reason::TransferFailed: return i18n::tr(i18n::Text::ElevationReasonTransferFailed);
+  case rep::Reason::RouteTooLong: return i18n::tr(i18n::Text::ElevationReasonRouteTooLong);
   case rep::Reason::Unspecified: break;
   }
   return "";
@@ -204,25 +205,29 @@ inline const char *reasonText(rep::Reason reason) {
 inline Status status(bool phoneConnected, bool sessionSupportsProfiles, const rep::Session::Binding &binding,
                      bool hasProfile) {
   if (!phoneConnected) {
-    return {ScreenState::PhoneDisconnected, "Connect the Bicino app", "Elevation comes from your phone"};
+    return {ScreenState::PhoneDisconnected, i18n::tr(i18n::Text::ElevationConnectAppTitle),
+            i18n::tr(i18n::Text::ElevationConnectAppDetail)};
   }
   if (!sessionSupportsProfiles) {
-    return {ScreenState::AppUpdateNeeded, "Update the Bicino app", "for route elevation"};
+    return {ScreenState::AppUpdateNeeded, i18n::tr(i18n::Text::ElevationUpdateAppTitle),
+            i18n::tr(i18n::Text::ElevationUpdateAppDetail)};
   }
   if (hasProfile && binding.state == rep::ProfileState::Ready) {
     return {ScreenState::Ready, "", ""};
   }
   switch (binding.state) {
   case rep::ProfileState::Loading:
-    return {ScreenState::Loading, "Loading elevation...", ""};
+    return {ScreenState::Loading, i18n::tr(i18n::Text::ElevationLoading), ""};
   case rep::ProfileState::Unavailable:
   case rep::ProfileState::Failed:
-    return {ScreenState::Unavailable, "Elevation unavailable", reasonText(binding.reason)};
+    return {ScreenState::Unavailable, i18n::tr(i18n::Text::ElevationUnavailable),
+            reasonText(binding.reason)};
   case rep::ProfileState::Cleared:
   case rep::ProfileState::Ready:
     break;
   }
-  return {ScreenState::NoRoute, "No route", "Start navigation to see elevation"};
+  return {ScreenState::NoRoute, i18n::tr(i18n::Text::ElevationNoRoute),
+          i18n::tr(i18n::Text::ElevationNoRouteDetail)};
 }
 
 // ASCII only: the built-in fonts have no approximately-equal or >= glyphs.
@@ -240,11 +245,11 @@ inline void formatGrade(char *buffer, std::size_t size, int16_t deciPercent, boo
 inline void footerText(char *buffer, std::size_t size, const rep::Profile &profile) {
   const char *quality = "";
   if ((profile.flags & rep::BODY_FLAG_AMBIGUOUS_STRUCTURES) != 0) {
-    quality = "Uncertain bridges";
+    quality = i18n::tr(i18n::Text::ElevationQualityUncertainBridges);
   } else if ((profile.flags & rep::BODY_FLAG_PARTIAL) != 0) {
-    quality = "Partial elevation";
+    quality = i18n::tr(i18n::Text::ElevationQualityPartial);
   } else if ((profile.flags & rep::BODY_FLAG_INCLUDES_ESTIMATED) != 0) {
-    quality = "Some estimated";
+    quality = i18n::tr(i18n::Text::ElevationQualitySomeEstimated);
   }
   std::snprintf(buffer, size, "%s", quality);
 }

@@ -24,9 +24,9 @@ int main() {
                 !unknown.pairingConfirmedOnDevice && unknown.pairingCode == 0);
   static_assert(pre_connection_presentation::resolve(unknown) ==
                 Phase::WaitingForIPhone);
-  static_assert(pre_connection_presentation::content(
-                    pre_connection_presentation::resolve(unknown)).group !=
-                pre_connection_presentation::Group::Welcome);
+  assert(pre_connection_presentation::content(
+             pre_connection_presentation::resolve(unknown)).group !=
+         pre_connection_presentation::Group::Welcome);
   // BLE's first snapshot for an unclaimed device replaces that first frame:
   // the presentation's change check does not suppress the move to Welcome.
   static_assert(pre_connection_presentation::needsUpdate(

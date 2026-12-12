@@ -13,6 +13,7 @@
 - [Map-stream rollout runbook](map-stream-rollout-runbook.md)
 - [Firmware power management](firmware-power-management.md)
 - [Firmware map memory diagnostics](firmware-map-memory-diagnostics.md)
+- [Device strings (firmware text table)](device-strings.md)
 - [Firmware OTA hardware validation](firmware-ota-hardware-validation.md)
 - [Firmware build and upload provenance](firmware-build-provenance.md)
 - [Firmware factory release process](firmware-factory-release.md)

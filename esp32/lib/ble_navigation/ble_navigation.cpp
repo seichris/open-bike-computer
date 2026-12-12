@@ -1,5 +1,6 @@
 #include "../social_riders/social_riders.hpp"
 #include "../local_time/local_time.hpp"
+#include "../i18n/i18n.hpp"
 #include "../apple_media/apple_media_client.hpp"
 #include "../apple_media/gatt_table_change.hpp"
 #include "../firmware_update/firmware_metadata_compatibility.hpp"
@@ -1339,19 +1340,19 @@ currentRequestSessionRole() {
 bool requestDestinationRoute(uint32_t generation, uint16_t token) {
   if (!destinationCatalogContains(generation, token)) {
     setDestinationPickerStatus(DestinationPickerStatusCode::Stale, generation,
-                               token, "Destination list changed");
+                               token, i18n::tr(i18n::Text::NavigationDestinationListChanged));
     return false;
   }
   if (!bleNavServer.isConnected() || !bleSessionAuthenticated ||
       mapTransferStatusCharacteristic == nullptr) {
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed, generation,
-                               token, "Open app to start navigation");
+                               token, i18n::tr(i18n::Text::NavigationOpenApp));
     return false;
   }
   if (currentRequestSessionRole() !=
       scoped_watch_payload_policy::RequestSessionRole::Owner) {
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed, generation,
-                               token, "Open iPhone to start navigation");
+                               token, i18n::tr(i18n::Text::NavigationOpenIphone));
     return false;
   }
   if (!beginDestinationRequest(millis())) {
@@ -1362,12 +1363,12 @@ bool requestDestinationRoute(uint32_t generation, uint16_t token) {
   destination_picker_protocol::writeUInt32LE(generation, request + 4);
   destination_picker_protocol::writeUInt16LE(token, request + 8);
   setDestinationPickerStatus(DestinationPickerStatusCode::Calculating,
-                             generation, token, "Starting navigation...");
+                             generation, token, i18n::tr(i18n::Text::NavigationStarting));
   if (!notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, request,
                                      sizeof(request))) {
     finishDestinationRequestIfPending();
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed, generation,
-                               token, "Secure notification failed");
+                               token, i18n::tr(i18n::Text::NavigationNotificationFailed));
     return false;
   }
   Serial.printf("BLE Destination: requested generation=%lu token=%u\n",
@@ -5906,17 +5907,17 @@ static bool handleDestinationPickerPayload(const std::string &value,
   if (message.empty()) {
     switch (code) {
     case DestinationPickerStatusCode::Calculating:
-      message = "Starting navigation...";
+      message = i18n::tr(i18n::Text::NavigationStarting);
       break;
     case DestinationPickerStatusCode::Started:
-      message = "Navigation started";
+      message = i18n::tr(i18n::Text::NavigationStarted);
       break;
     case DestinationPickerStatusCode::Stale:
-      message = "Destination list changed";
+      message = i18n::tr(i18n::Text::NavigationDestinationListChanged);
       break;
     case DestinationPickerStatusCode::Failed:
     default:
-      message = "Could not start navigation";
+      message = i18n::tr(i18n::Text::NavigationCouldNotStart);
       break;
     }
   }
@@ -7621,7 +7622,7 @@ public:
           getDestinationPickerStatusSnapshot();
       setDestinationPickerStatus(DestinationPickerStatusCode::Failed,
                                  status.generation, status.token,
-                                 "Open app to start navigation");
+                                 i18n::tr(i18n::Text::NavigationOpenApp));
     }
     Serial.println("BLE: iOS client disconnected");
     // Restart advertising
@@ -8942,7 +8943,7 @@ void BLENavigationServer::process() {
         getDestinationPickerStatusSnapshot();
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed,
                                status.generation, status.token,
-                               "Open app to start navigation");
+                               i18n::tr(i18n::Text::NavigationOpenApp));
   } else if (destinationStatusShouldExpire(nowMs)) {
     const DestinationPickerStatusSnapshot status =
         getDestinationPickerStatusSnapshot();

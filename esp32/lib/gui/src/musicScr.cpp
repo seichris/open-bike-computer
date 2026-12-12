@@ -1,5 +1,6 @@
 #include "musicScr.hpp"
 #include "../../board/board.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -266,7 +267,7 @@ void build(lv_obj_t *page) {
   pair = button(page, size * 44 / 100, size * 14 / 100, 0, row, true,
                 Action::Pair);
   auto *pairText = lv_label_create(pair);
-  lv_label_set_text(pairText, "Pair");
+  lv_label_set_text(pairText, i18n::tr(i18n::Text::MusicPairButton));
   lv_obj_set_style_text_font(pairText, &lv_font_montserrat_24, 0);
   lv_obj_set_style_text_color(pairText, lv_color_hex(background), 0);
   lv_obj_center(pairText);

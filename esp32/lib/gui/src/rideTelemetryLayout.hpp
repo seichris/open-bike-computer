@@ -1,8 +1,11 @@
 #pragma once
 
+#include "../../i18n/i18n.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace ride_telemetry_layout {
 
@@ -193,7 +196,8 @@ struct ZonePresentation {
   Rect label{};
   uint32_t foregroundColor = 0xFFFFFF;
   uint8_t labelZoneNumber = 0;
-  std::array<char, 7> labelText{};
+  // "ZONE 3" or "Z3", with room for a longer translation.
+  std::array<char, 24> labelText{};
 };
 
 constexpr ZoneUpdate makeZoneUpdate(int8_t displayedZoneIndex,
@@ -343,7 +347,7 @@ constexpr ZoneStripLayout makeZoneStripLayout(const Rect &metric,
   return layout;
 }
 
-constexpr ZonePresentation makeZonePresentation(
+inline ZonePresentation makeZonePresentation(
     const Rect &metric, int32_t screenWidth, int8_t displayedZoneIndex,
     int8_t nextZoneIndex, std::size_t zoneCount = 5, bool showHeart = true) {
   ZonePresentation presentation{};
@@ -370,12 +374,15 @@ constexpr ZonePresentation makeZonePresentation(
   presentation.label = strip.label;
   presentation.foregroundColor = zoneForegroundColorHex(activeIndex, zoneCount);
   presentation.labelZoneNumber = static_cast<uint8_t>(activeIndex + 1);
-  presentation.labelText = {'Z', 'O', 'N', 'E', ' ',
-                            static_cast<char>('1' + activeIndex), '\0'};
+  std::snprintf(presentation.labelText.data(), presentation.labelText.size(),
+                i18n::tr(i18n::Text::RideZoneStripLabel),
+                static_cast<unsigned>(presentation.labelZoneNumber));
   if (!presentation.heartVisible) {
     const Rect &active = strip.segments[activeIndex];
     presentation.label = {active.x + 2, strip.label.y, active.width - 4, strip.label.height};
-    presentation.labelText = {'Z', static_cast<char>('1' + activeIndex), '\0'};
+    std::snprintf(presentation.labelText.data(), presentation.labelText.size(),
+                  i18n::tr(i18n::Text::RideZoneStripLabelShort),
+                  static_cast<unsigned>(presentation.labelZoneNumber));
   }
   return presentation;
 }

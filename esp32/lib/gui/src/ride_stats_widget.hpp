@@ -2,6 +2,7 @@
 
 #include "../../ble_navigation/screen_configuration_protocol.hpp"
 #include "rideTelemetryPresenter.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <array>
 #include <cstddef>
@@ -28,7 +29,8 @@ struct Presentation {
   int8_t zoneIndex = -1;
   uint8_t zoneCount = 5;
   bool zoneShowsHeart = true;
-  std::array<char, 24> value{};
+  // Room for a translated zone range ("from %.5g") as well as numbers.
+  std::array<char, 32> value{};
 };
 
 inline Presentation bottomMetric(
@@ -47,6 +49,8 @@ inline Presentation bottomMetric(
 
 inline Presentation make(Widget widget,
                          const ride_telemetry_presenter::ViewModel &model) {
+  using i18n::Text;
+  using i18n::tr;
   Presentation presentation{};
   const bool ended = model.usesWorkout &&
                      model.sessionState ==
@@ -55,7 +59,7 @@ inline Presentation make(Widget widget,
   case Widget::Empty:
     return presentation;
   case Widget::Speed:
-    presentation.title = ended ? "Average speed" : "Speed";
+    presentation.title = tr(ended ? Text::RideAverageSpeed : Text::RideSpeed);
     presentation.unit = "km/h";
     presentation.kind = PresentationKind::Scalar;
     if (ended) {
@@ -69,7 +73,8 @@ inline Presentation make(Widget widget,
     }
     return presentation;
   case Widget::HeartRate: {
-    presentation.title = ended ? "Average HR" : "Heart rate";
+    presentation.title =
+        tr(ended ? Text::RideAverageHeartRate : Text::RideHeartRate);
     presentation.unit = "bpm";
     presentation.kind = PresentationKind::HeartWithValue;
     const auto metric =
@@ -88,8 +93,9 @@ inline Presentation make(Widget widget,
     presentation.zoneCount = ride_telemetry_presenter::zoneCount(model, power);
     presentation.zoneIndex = ride_telemetry_presenter::zoneIndex(model, power);
     presentation.available = presentation.zoneIndex >= 0;
+    // An available zone draws the strip, not a value.
     std::snprintf(presentation.value.data(), presentation.value.size(), "%s",
-                  presentation.available ? "ZONE" : "--");
+                  presentation.available ? "" : "--");
     return presentation;
   }
   case Widget::HeartRateZoneTime:
@@ -100,8 +106,9 @@ inline Presentation make(Widget widget,
     const bool time = widget == Widget::HeartRateZoneTime || widget == Widget::PowerZoneTime;
     const auto &zone = power ? model.zones.power : model.zones.heartRate;
     const int8_t index = ride_telemetry_presenter::zoneIndex(model, power);
-    presentation.title = time ? (power ? "Power zone time" : "HR zone time")
-                              : (power ? "Power zone W" : "HR zone bpm");
+    presentation.title =
+        tr(time ? (power ? Text::RidePowerZoneTime : Text::RideHeartRateZoneTime)
+                : (power ? Text::RidePowerZoneRange : Text::RideHeartRateZoneRange));
     presentation.kind = PresentationKind::Scalar;
     presentation.available = zone.received && index >= 0 && (!time || zone.durations());
     if (!presentation.available) {
@@ -115,10 +122,11 @@ inline Presentation make(Widget widget,
       // Compact formatting never feeds back into zone classification.
       if (index == 0)
         std::snprintf(presentation.value.data(), presentation.value.size(),
-                      "to %.5g", zone.boundaries[0]);
+                      tr(Text::RideZoneRangeBelow), zone.boundaries[0]);
       else if (index + 1 == zone.count)
         std::snprintf(presentation.value.data(), presentation.value.size(),
-                      "from %.5g", zone.boundaries[static_cast<std::size_t>(index) - 1]);
+                      tr(Text::RideZoneRangeAbove),
+                      zone.boundaries[static_cast<std::size_t>(index) - 1]);
       else
         std::snprintf(presentation.value.data(), presentation.value.size(),
                       "%.5g-%.5g", zone.boundaries[static_cast<std::size_t>(index) - 1],
@@ -127,21 +135,21 @@ inline Presentation make(Widget widget,
     return presentation;
   }
   case Widget::Distance:
-    presentation.title = "Distance";
+    presentation.title = tr(Text::RideDistance);
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatDistance(
         model.distanceMeters, presentation.value.data(), presentation.value.size());
     presentation.available = model.distanceMeters.available;
     return presentation;
   case Widget::MovingTime:
-    presentation.title = "Moving";
+    presentation.title = tr(Text::RideMovingTime);
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatElapsed(
         model.elapsedSeconds, presentation.value.data(), presentation.value.size());
     presentation.available = model.elapsedSeconds.available;
     return presentation;
   case Widget::ElapsedTime:
-    presentation.title = "Elapsed";
+    presentation.title = tr(Text::RideElapsedTime);
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatElapsed(
         model.wallElapsedSeconds, presentation.value.data(), presentation.value.size());
@@ -149,35 +157,35 @@ inline Presentation make(Widget widget,
     return presentation;
   case Widget::Altitude:
     presentation.isAltitude = true;
-    presentation.title = "Altitude m";
+    presentation.title = tr(Text::RideAltitude);
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatInteger(
         model.altitudeMeters, presentation.value.data(), presentation.value.size());
     presentation.available = model.altitudeMeters.available;
     return presentation;
   case Widget::RouteRemaining:
-    presentation.title = "Route left";
+    presentation.title = tr(Text::RideRouteRemaining);
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatDistance(
         model.routeRemainingMeters, presentation.value.data(), presentation.value.size());
     presentation.available = model.routeRemainingMeters.available;
     return presentation;
   case Widget::Power:
-    presentation.title = "Power W";
+    presentation.title = tr(Text::RidePower);
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatInteger(
         model.cyclingPowerWatts, presentation.value.data(), presentation.value.size());
     presentation.available = model.cyclingPowerWatts.available;
     return presentation;
   case Widget::Cadence:
-    presentation.title = "Cadence rpm";
+    presentation.title = tr(Text::RideCadence);
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatCadence(
         model, presentation.value.data(), presentation.value.size());
     presentation.available = model.cyclingCadenceTenthsRpm.available;
     return presentation;
   case Widget::AverageSpeed:
-    presentation.title = "Average speed";
+    presentation.title = tr(Text::RideAverageSpeed);
     presentation.unit = "km/h";
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatAverageSpeed(
@@ -185,7 +193,7 @@ inline Presentation make(Widget widget,
     presentation.available = model.averageSpeedTenthsKmh.available;
     return presentation;
   case Widget::MaximumSpeed:
-    presentation.title = "Max speed";
+    presentation.title = tr(Text::RideMaximumSpeed);
     presentation.unit = "km/h";
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatMaximumSpeed(
@@ -193,7 +201,7 @@ inline Presentation make(Widget widget,
     presentation.available = model.maximumSpeedTenthsKmh.available;
     return presentation;
   case Widget::Calories:
-    presentation.title = "Calories";
+    presentation.title = tr(Text::RideCalories);
     presentation.unit = "kcal";
     presentation.kind = PresentationKind::Scalar;
     ride_telemetry_presenter::formatEnergy(
@@ -201,7 +209,7 @@ inline Presentation make(Widget widget,
     presentation.available = model.activeEnergyTenthsKilocalorie.available;
     return presentation;
   case Widget::AverageHeartRate:
-    presentation.title = "Average HR";
+    presentation.title = tr(Text::RideAverageHeartRate);
     presentation.unit = "bpm";
     presentation.kind = PresentationKind::HeartWithValue;
     ride_telemetry_presenter::formatInteger(

@@ -425,7 +425,8 @@ int main() {
   assert(ride_telemetry_presenter::shouldShowStatus(pausedModel));
   auto runningModel = pausedModel;
   runningModel.sessionState = SessionState::Running;
-  assertText(ride_telemetry_presenter::statusLabel(runningModel), "LIVE");
+  // A running workout shows no status word.
+  assertText(ride_telemetry_presenter::statusLabel(runningModel), "");
   assert(!ride_telemetry_presenter::shouldShowStatus(runningModel));
   char formatted[32];
   ride_telemetry_presenter::formatSpeed(pausedModel, formatted,
@@ -610,9 +611,7 @@ int main() {
       ambiguousLegacyModel.currentHeartRateBpm, formatted,
       sizeof(formatted));
   assertText(formatted, "--");
-  assertText(
-      ride_telemetry_presenter::sourceFreshnessLabel(ambiguousLegacyModel),
-      "WATCH / LIVE");
+  assert(ambiguousLegacyModel.usesWorkout);
 
   // The predecessor wire contract cannot distinguish current-all-unavailable
   // from stale. Its extended-only heartbeat must not refresh core freshness,
@@ -645,9 +644,8 @@ int main() {
       ride_telemetry_presenter::makeViewModel(
           workout_telemetry::makeSnapshot(reducer.state(), 9601), legacy);
   assertMetricUnavailableFormatting(recoveredUnavailableModel);
-  assertText(
-      ride_telemetry_presenter::sourceFreshnessLabel(recoveredUnavailableModel),
-      "WATCH / LIVE");
+  assert(recoveredUnavailableModel.usesWorkout &&
+         !recoveredUnavailableModel.stale);
 
   Reducer unavailableReducer;
   uint8_t initialUnavailableCore[sizeof(unavailableCore)];
@@ -825,9 +823,6 @@ int main() {
                                           1281),
           legacy);
   assert(disconnectedEndingModel.stale);
-  assertText(
-      ride_telemetry_presenter::sourceFreshnessLabel(disconnectedEndingModel),
-      "WATCH / LINK LOST");
 
   uint8_t newerTerminalCore[sizeof(core)];
   std::memcpy(newerTerminalCore, core, sizeof(newerTerminalCore));
@@ -867,8 +862,6 @@ int main() {
   ride_telemetry_presenter::formatInteger(staleModel.currentHeartRateBpm,
                                           formatted, sizeof(formatted));
   assertText(formatted, "157");
-  assertText(ride_telemetry_presenter::sourceFreshnessLabel(staleModel),
-             "WATCH / LINK LOST");
   assertText(ride_telemetry_presenter::statusLabel(staleModel), "LINK LOST");
   assert(ride_telemetry_presenter::shouldShowStatus(staleModel));
 
@@ -881,8 +874,6 @@ int main() {
       workout_telemetry::makeSnapshot(wrapReducer.state(), 500000), legacy);
   assert(!endedModel.stale);
   assertText(ride_telemetry_presenter::statusLabel(endedModel), "ENDED");
-  assertText(ride_telemetry_presenter::sourceFreshnessLabel(endedModel),
-             "WATCH / FINAL");
   uint8_t delayedRunning[sizeof(core)];
   std::memcpy(delayedRunning, core, sizeof(core));
   assert(wrapReducer.applyFrame(delayedRunning, sizeof(delayedRunning), 6100,
@@ -904,8 +895,6 @@ int main() {
   const auto failedModel = ride_telemetry_presenter::makeViewModel(
       workout_telemetry::makeSnapshot(wrapReducer.state(), 7000), legacy);
   assertText(ride_telemetry_presenter::statusLabel(failedModel), "FAILED");
-  assertText(ride_telemetry_presenter::sourceFreshnessLabel(failedModel),
-             "WATCH / FAILED");
 
   const SessionState stickyTerminalStates[] = {
       SessionState::Ending,
@@ -1260,8 +1249,7 @@ int main() {
       workout_telemetry::makeSnapshot(wrapReducer.state(), 6700), legacy);
   assert(!legacyModel.usesWorkout);
   assert(legacyModel.hasActiveNavigation);
-  assertText(ride_telemetry_presenter::statusLabel(legacyModel),
-             "LEGACY RIDE");
+  assertText(ride_telemetry_presenter::statusLabel(legacyModel), "");
   assert(!ride_telemetry_presenter::shouldShowStatus(legacyModel));
   ride_telemetry_presenter::formatSpeed(legacyModel, formatted,
                                         sizeof(formatted));

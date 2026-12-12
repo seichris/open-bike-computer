@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mapNearbyQuery.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <algorithm>
 #include <array>
@@ -100,27 +101,30 @@ inline bool formatAbsentCategories(uint32_t selectedMask,
     if (categories[index] >= 1 && categories[index] <= 5)
       absent &= ~(1U << (categories[index] - 1U));
   if (absent == 0) return false;
-  static constexpr const char *kNames[5] = {
-      "shops", "restaurants", "toilets", "gas stations", "bike shops"};
+  using i18n::Text;
+  static constexpr Text kNames[5] = {
+      Text::NearbyAbsentShops, Text::NearbyAbsentRestaurants,
+      Text::NearbyAbsentToilets, Text::NearbyAbsentGasStations,
+      Text::NearbyAbsentBikeShops};
+  // The names first, then the sentence around them.
+  char names[160];
   size_t used = 0;
-  const auto append = [&](const char *text) {
-    const int written =
-        std::snprintf(buffer + used, capacity - used, "%s", text);
-    if (written < 0 || static_cast<size_t>(written) >= capacity - used)
-      return false;
-    used += static_cast<size_t>(written);
-    return true;
-  };
-  bool fits = append("No ");
-  bool first = true;
+  bool fits = true;
   for (uint8_t bit = 0; fits && bit < 5; ++bit) {
     if ((absent & (1U << bit)) == 0) continue;
-    fits = (first || append(", ")) && append(kNames[bit]);
-    first = false;
+    const int written = std::snprintf(
+        names + used, sizeof(names) - used, "%s%s",
+        used == 0 ? "" : i18n::tr(Text::NearbyAbsentListSeparator),
+        i18n::tr(kNames[bit]));
+    fits = written >= 0 && static_cast<size_t>(written) < sizeof(names) - used;
+    if (fits) used += static_cast<size_t>(written);
   }
-  char scope[32];
-  std::snprintf(scope, sizeof(scope), " within %.0f km", radiusKm);
-  fits = fits && append(scope);
+  if (fits) {
+    const int written = std::snprintf(
+        buffer, capacity, i18n::tr(Text::NearbyAbsentCategories), names,
+        radiusKm);
+    fits = written >= 0 && static_cast<size_t>(written) < capacity;
+  }
   if (!fits) buffer[0] = '\0';
   return fits;
 }

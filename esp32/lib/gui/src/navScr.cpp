@@ -11,6 +11,7 @@
 #include "../../board/board.hpp"
 #include "lvgl_private.h"
 #include "navigationInstructionLayout.hpp"
+#include "../../i18n/i18n.hpp"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -42,8 +43,8 @@ void formatNavigationInstruction(const char *instruction, char *buffer,
   const char *onto = strstr(instruction, " onto ");
   if (onto) {
     const size_t actionLen = onto - instruction;
-    snprintf(buffer, bufferSize, "%.*s\nonto\n%s", static_cast<int>(actionLen),
-             instruction, onto + 6);
+    snprintf(buffer, bufferSize, i18n::tr(i18n::Text::NavigationInstructionOnto),
+             static_cast<int>(actionLen), instruction, onto + 6);
     return;
   }
 

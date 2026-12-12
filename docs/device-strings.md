@@ -1,0 +1,109 @@
+# Device strings
+
+Every text the Bicino draws itself lives in one file,
+[`esp32/i18n/device-strings.json`](../esp32/i18n/device-strings.json). Screen
+and presenter code looks text up by name:
+
+```cpp
+#include "../../i18n/i18n.hpp"   // relative, for the PlatformIO LDF
+lv_label_set_text(label, i18n::tr(i18n::Text::NearbyShowButton));
+```
+
+This is step 1 of the [localization plan](firmware-localization-plan.md):
+English only, and nothing a rider sees changes. Step 2 adds the language
+setting behind `i18n::activeLanguage()`; call sites stay as they are.
+
+## The file
+
+- `languages`: the languages built into the firmware, English first. Today
+  `["en"]`.
+- `boards`: the three panels a box can be measured on (`round466` for the
+  1.75 and its GNSS variant, `rect410x502` for the 2.06, `epaper480x800`).
+- `labels`: where text is drawn. Each label has, per board, one box or a list
+  of boxes: the smallest Montserrat `font` it draws in (and `preferredFont`
+  when the code tries a larger one first), `x`, `y`, `width`, `lines`,
+  `align`, `centerX` for centred text, and `confidence`/`assumption`/`source`
+  saying how the box was derived from the code. A board the label is never
+  drawn on is left out.
+- `strings`: one entry per text.
+  - `name`: stable UpperCamelCase; becomes `i18n::Text::Name`. Never reuse
+    a name for different text.
+  - `en`: the English text, exactly as drawn.
+  - `note`: for translators: where it appears and what each placeholder is.
+  - `format`: `"c"` for a format the firmware fills with `snprintf`, `"lvgl"`
+    for one passed to `lv_label_set_text_fmt`. LVGL's printf has no floating
+    point (`LV_USE_FLOAT 0`), so `lvgl` formats may not use `%f`/`%g`/`%e`.
+  - `label` (the box it is drawn in), or `partOf` (the format it is drawn
+    inside, such as the weekday names inside `ClockDate`).
+  - `measure`: sample arguments for a format, so the measuring test can draw
+    the longest realistic text. `@Name` stands for another entry's text in
+    the same language; `{"format": "@Name", "args": [...]}` nests a format.
+  - `englishOnly`: World Radio's developer-image strings (plan decision 8).
+  - `knownOverflow`: board → reason, for English that already overflows its
+    box (see below).
+  - `translations`: language → text, for every language after English.
+
+Units (km/h, bpm, rpm, W, kcal, m, km), AM/PM, UTC, GPS fix codes and `--`
+are not strings: they stay literals in the code.
+
+## Changing text
+
+1. Edit `device-strings.json` (add or change the entry; give new text a box).
+2. Run `python3 esp32/tools/generate_device_strings.py`. It validates the file
+   and writes `esp32/lib/i18n/device_strings.generated.hpp` (the `Text` enum
+   and one table per language) and `esp32/i18n/generated/glyphs.json` (the
+   characters each font size needs). `--check` fails when either is stale.
+3. Use `i18n::tr(i18n::Text::Name)` in the code. A buffer that receives
+   translated text is sized for about 1.67 times the English.
+4. Run the tests below.
+
+## Tests
+
+| Test | Where | Checks |
+| --- | --- | --- |
+| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with a word (two or more letters) anywhere in display code: all of `lib/gui/src`, `social_riders_view.cpp`, `mapNearbyLayout.hpp`, and the display functions and `setDestinationPickerStatus` calls in `maps.cpp`, `main.cpp` and `ble_navigation.cpp`. Log and assert arguments, comments and include paths are skipped; units, GPS fix codes and a few never-drawn literals are allowlisted with a reason |
+| `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
+| `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
+
+The measuring check needs the pinned LVGL checkout, as the e-paper replay
+does:
+
+```sh
+EPAPER_LVGL_SOURCE=/path/to/lvgl-7f07a129 tools/dev-env tools/dev-check --check device-strings-measure
+python3 esp32/tools/measure_device_strings.py --lvgl-source /path/to/lvgl --report /tmp/widths.json
+```
+
+It fails on any overflow that is not recorded, and on a recorded overflow
+that no longer happens. The English overflows recorded when the table was
+built (all pre-existing, none changed by the move):
+
+| String | Board | What happens |
+| --- | --- | --- |
+| `RideStatusGpsStale` | 1.75 | 164 px in the 132 px status band; clipped |
+| `NavigationNoSavedDestinations` | 1.75 | the 308 px line reaches 2 px past the circle at its top row |
+| `NearbyCategoryRestaurants`, `NearbyCategoryToilets`, `NearbyCategoryGasStations` | 2.06 | the tile label is 106 px wide, so these wrap to one line more than the tile was laid out for |
+| `WorldRadioNext` | 1.75 | the button sits outside the circle (developer image) |
+
+## Decisions made when the table was built
+
+- Removed as dead: `sourceFreshnessLabel` and its seven labels (never drawn).
+- The ride header status no longer has the unreachable `LEGACY RIDE` and
+  `LIVE` words: `statusLabel` returns an empty string whenever
+  `shouldShowStatus` is false, which is when those were returned.
+- The zone strip's value placeholder `ZONE` and the automation card's default
+  title `Ride Detection` were always replaced before being drawn; they are
+  now empty. The zone label `ZONE n` / `Zn` is a format (`RideZoneStripLabel`,
+  `RideZoneStripLabelShort`).
+- "onto" in a navigation instruction is drawn from `NavigationInstructionOnto`;
+  the phone's English " onto " is still what the firmware splits on (plan
+  section 4).
+- The absent-category sentence on Nearby is one format,
+  `NearbyAbsentCategories`, filled with the translated names joined by
+  `NearbyAbsentListSeparator`.
+- The destination-status messages the firmware stores for the phone and the
+  screen (`ble_navigation.cpp`) are looked up when stored; World Radio's
+  runtime status messages are protocol data and not drawn.
+- The destination list moved from `mainScr.cpp` to `destinationPicker.cpp`
+  and Nearby to `nearbyScr.cpp`, without behaviour change.
+- `ride_metric_typography::supportsText()` now checks whole UTF-8 code points
+  (it used to ask the font for each byte).

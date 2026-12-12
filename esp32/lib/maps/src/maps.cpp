@@ -44,6 +44,7 @@
 #include "mapDesignReplay.hpp"
 #include "mapRoadRaster.hpp"
 #include "../../ui_scheduler/ui_scheduler.hpp"
+#include "../../i18n/i18n.hpp"
 
 #ifndef FIRMWARE_DIAGNOSTICS
 #define FIRMWARE_DIAGNOSTICS 1
@@ -5182,7 +5183,8 @@ void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {
   title_dsc.opa = LV_OPA_COVER;
   title_dsc.font = &lv_font_montserrat_24;
   title_dsc.align = LV_TEXT_ALIGN_CENTER;
-  title_dsc.text = sdPresent ? "No map for this area" : "No microSD card";
+  title_dsc.text = i18n::tr(sdPresent ? i18n::Text::MapNoMapForArea
+                                       : i18n::Text::MapNoSdCard);
   lv_area_t title_area = {0, (int16_t)(h / 2 - 46), (int16_t)(w - 1),
                           (int16_t)(h / 2 - 16)};
   lv_draw_label(&layer, &title_dsc, &title_area);
@@ -5195,8 +5197,8 @@ void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {
   hint_dsc.align = LV_TEXT_ALIGN_CENTER;
   // Storage is chosen once per boot, so a newly inserted card needs a restart.
   // Keep that hint on one line: a second line sits under the rider marker.
-  hint_dsc.text = sdPresent ? "Download a map\nin the Bicino app"
-                            : "Insert a microSD card and restart";
+  hint_dsc.text = i18n::tr(sdPresent ? i18n::Text::MapDownloadHint
+                                     : i18n::Text::MapInsertSdHint);
   lv_area_t hint_area = {16, (int16_t)(h / 2 - 6), (int16_t)(w - 17),
                          (int16_t)(h / 2 + 58)};
   lv_draw_label(&layer, &hint_dsc, &hint_area);

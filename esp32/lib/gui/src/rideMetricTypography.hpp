@@ -72,15 +72,15 @@ struct TextBounds {
 // Every digit has the same advance, and kerning is disabled. Therefore
 // measuring a value measures its entire format class (e.g. D:DD:DD), not
 // whichever glyphs happen to occur this second. No history/first-value cache.
+// Checks whole UTF-8 code points, so "°" asks the font for U+00B0 rather than
+// for its two bytes 0xC2 and 0xB0.
 inline bool supportsText(const lv_font_t *font, const char *text) {
-  for (std::size_t i = 0; text[i] != '\0'; ++i) {
-    lv_font_glyph_dsc_t glyph{};
-    if (!lv_font_get_glyph_dsc(font, &glyph,
-                               static_cast<uint8_t>(text[i]), 0) ||
-        glyph.is_placeholder)
-      return false;
-  }
-  return true;
+  return ride_metric_font_selection::everyCodePoint(
+      text, [font](uint32_t codePoint) {
+        lv_font_glyph_dsc_t glyph{};
+        return lv_font_get_glyph_dsc(font, &glyph, codePoint, 0) &&
+               !glyph.is_placeholder;
+      });
 }
 
 template <std::size_t N>

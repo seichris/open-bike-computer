@@ -5,7 +5,13 @@ the f/e/g/a conversions out of lv_sprintf_builtin.c. Such a conversion prints
 its letter and consumes no argument, so every later conversion reads the wrong
 one: a later %s dereferences half of a double (PR378: Nearby results reboot).
 Format numbers as integers, or pre-format them with snprintf.
+
+Device text comes from esp32/i18n/device-strings.json through i18n::tr(). A
+format argument tr(Text::Name) is checked against that entry in every
+language: it must be marked "format": "lvgl" (the generator refuses float
+conversions in those), so a C-only format cannot reach LVGL's printf.
 """
+import json
 from pathlib import Path
 import re
 import unittest
@@ -25,6 +31,20 @@ FLOAT_CONVERSIONS = set("fFeEgGaA")
 # A checkable format is string literals, optionally joined with LVGL symbols.
 LITERAL_FORMAT = re.compile(r'(?:\s*(?:"(?:[^"\\]|\\.)*"|LV_SYMBOL_\w+))+\s*')
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+# A table lookup: tr(Text::Name) or i18n::tr(i18n::Text::Name).
+TABLE_FORMAT = re.compile(r"\s*(?:i18n::)?tr\(\s*(?:i18n::)?Text::(\w+)\s*\)\s*")
+STRINGS = ROOT / "i18n" / "device-strings.json"
+
+
+def table_entries():
+    document = json.loads(STRINGS.read_text(encoding="utf-8"))
+    return {entry["name"]: entry for entry in document["strings"]}, document["languages"]
+
+
+def table_texts(entry, languages):
+    if entry.get("englishOnly"):
+        return [entry["en"]]
+    return [entry["en"]] + [entry["translations"][code] for code in languages[1:]]
 
 
 def without_comments(text):
@@ -139,7 +159,23 @@ class LvglFormatStringTests(unittest.TestCase):
     def test_lvgl_formats_have_no_float_conversion(self):
         checked = []
         offending = []
+        entries, languages = table_entries()
         for location, function, argument in lvgl_format_calls():
+            table = TABLE_FORMAT.fullmatch(argument)
+            if table:
+                entry = entries.get(table.group(1))
+                if entry is None:
+                    offending.append("%s: unknown string %s" % (location, table.group(1)))
+                    continue
+                if entry.get("format") != "lvgl":
+                    offending.append("%s: %s formats %s, which is not marked "
+                                     '"format": "lvgl"' % (location, function, entry["name"]))
+                for format_string in table_texts(entry, languages):
+                    checked.append(format_string)
+                    if has_float_conversion(format_string):
+                        offending.append("%s: %s(%s=%r)" % (location, function,
+                                                            entry["name"], format_string))
+                continue
             if not LITERAL_FORMAT.fullmatch(argument):
                 offending.append("%s: %s format is not a literal: %s"
                                  % (location, function, argument))
@@ -148,9 +184,21 @@ class LvglFormatStringTests(unittest.TestCase):
             checked.append(format_string)
             if has_float_conversion(format_string):
                 offending.append("%s: %s(%r)" % (location, function, format_string))
-        # Not vacuous: the Nearby results status is among the checked calls.
+        # Not vacuous: the Nearby results status (from the string table) is
+        # among the checked calls.
         self.assertTrue(any("places - " in value for value in checked), checked)
         self.assertEqual(offending, [], "\n" + "\n".join(offending))
+
+
+    def test_lvgl_table_formats_have_no_float_conversion(self):
+        # Also covers lvgl formats not (yet) passed to a formatter above.
+        entries, languages = table_entries()
+        lvgl = [entry for entry in entries.values() if entry.get("format") == "lvgl"]
+        self.assertTrue(lvgl)
+        for entry in lvgl:
+            for format_string in table_texts(entry, languages):
+                self.assertFalse(has_float_conversion(format_string),
+                                 "%s: %r" % (entry["name"], format_string))
 
 
 if __name__ == "__main__":

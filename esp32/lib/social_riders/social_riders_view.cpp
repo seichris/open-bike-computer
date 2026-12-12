@@ -1,5 +1,6 @@
 #include "social_riders_view.hpp"
 #include "../utils/src/startup_constructed.hpp"
+#include "../i18n/i18n.hpp"
 #include <esp_heap_caps.h>
 #include <cstdio>
 namespace social_riders {
@@ -108,7 +109,7 @@ void showFallbackOrientation(lv_obj_t *parent,bool courseUp) {
   }
   if(created || orientationCourseUp!=courseUp) {
     orientationCourseUp=courseUp;
-    lv_label_set_text(orientation,courseUp?"Friends: course up":"Friends: north up");
+    lv_label_set_text(orientation,i18n::tr(courseUp?i18n::Text::FriendsCourseUp:i18n::Text::FriendsNorthUp));
     lv_obj_align(orientation,LV_ALIGN_CENTER,0,80);
   }
   const bool wasHidden=lv_obj_has_flag(orientation,LV_OBJ_FLAG_HIDDEN);

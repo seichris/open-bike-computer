@@ -19,6 +19,7 @@
 #include "mainScr.hpp"
 #include "../../ride_automation/ride_automation_runtime.hpp"
 #include "../../utils/src/startup_constructed.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <algorithm>
 #include <array>
@@ -217,7 +218,7 @@ lv_obj_t *createHeader(lv_obj_t *page) {
   lv_obj_set_style_text_color(status, lv_color_hex(0x66DD88), 0);
   lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text_static(status, "LEGACY RIDE");
+  lv_label_set_text_static(status, "");
   return status;
 }
 
@@ -304,7 +305,8 @@ lv_obj_t *createHeartIcon(lv_obj_t *page) {
 void createZoneMetric(lv_obj_t *page,
                       const ride_telemetry_layout::Rect &rect) {
   displayedZoneIndex = -2;
-  rideZoneTitle = createMetricTitle(page, "HR zone", rect);
+  rideZoneTitle =
+      createMetricTitle(page, i18n::tr(i18n::Text::RideHeartRateZone), rect);
 
   for (lv_obj_t *&segment : rideZoneSegments) {
     segment = lv_obj_create(page);
@@ -576,9 +578,12 @@ void updateConfigurableSlots(
       continue;
     const auto rect =
         ride_telemetry_layout::configurableSlotRect(rideLayout, index);
-    char title[40]{};
+    // Room for a translated title and its unit.
+    char title[64]{};
     if (ride_stats_family::unitInTitle(index) && widget.unit[0] != '\0')
-      std::snprintf(title, sizeof(title), "%s %s", widget.title, widget.unit);
+      std::snprintf(title, sizeof(title),
+                    i18n::tr(i18n::Text::RideTileTitleWithUnit), widget.title,
+                    widget.unit);
     else
       std::snprintf(title, sizeof(title), "%s", widget.title);
     setMetricTitleIfChanged(slot.labels.title, title,
@@ -715,9 +720,10 @@ void createAutomationPanel(lv_obj_t *page) {
   lv_obj_set_flex_align(rideAutomationActions, LV_FLEX_ALIGN_SPACE_BETWEEN,
                         LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_clear_flag(rideAutomationActions, LV_OBJ_FLAG_SCROLLABLE);
-  createAutomationAction(rideAutomationActions, "Not Now", 0x777777,
+  createAutomationAction(rideAutomationActions, i18n::tr(i18n::Text::RideDetectionNotNow), 0x777777,
                          rideDetectedDismissEvent);
-  createAutomationAction(rideAutomationActions, "Start Ride", 0x66DD88,
+  createAutomationAction(rideAutomationActions,
+                         i18n::tr(i18n::Text::RideDetectionStartRide), 0x66DD88,
                          rideDetectedStartEvent);
 
   lv_obj_add_flag(rideAutomationPanel, LV_OBJ_FLAG_HIDDEN);
@@ -731,74 +737,75 @@ void updateAutomationPanel(uint32_t nowMs) {
     return;
   }
 
-  const char *title = "Ride Detection";
+  // Every phase that shows the panel sets its own title.
+  const char *title = "";
   const char *detail = "";
-  char detailBuffer[128]{};
+  char detailBuffer[192]{};
   bool showActions = false;
   bool showProgress = false;
   uint32_t borderColor = 0x66DD88;
   switch (snapshot.phase) {
   case ride_automation_runtime::UiPhase::StartCandidate:
-    title = "Detecting ride";
-    detail = "Checking sustained cycling evidence";
+    title = i18n::tr(i18n::Text::RideDetectionDetecting);
+    detail = i18n::tr(i18n::Text::RideDetectionDetectingDetail);
     showProgress = true;
     break;
   case ride_automation_runtime::UiPhase::StartPrompt:
-    title = "Start Ride?";
+    title = i18n::tr(i18n::Text::RideDetectionStartPrompt);
     snprintf(detailBuffer, sizeof(detailBuffer),
-             "Cycling detected. Start on Apple Watch? %us remaining",
+             i18n::tr(i18n::Text::RideDetectionStartPromptDetail),
              static_cast<unsigned>(snapshot.remainingSeconds));
     detail = detailBuffer;
     showActions = true;
     break;
   case ride_automation_runtime::UiPhase::Starting:
-    title = "Starting";
-    detail = "Waiting for Apple Watch to confirm the workout";
+    title = i18n::tr(i18n::Text::RideDetectionStarting);
+    detail = i18n::tr(i18n::Text::RideDetectionStartingDetail);
     showProgress = true;
     break;
   case ride_automation_runtime::UiPhase::PauseCandidate:
-    title = "Checking stop";
-    detail = "The ride stays running until Apple Watch confirms";
+    title = i18n::tr(i18n::Text::RideDetectionCheckingStop);
+    detail = i18n::tr(i18n::Text::RideDetectionCheckingStopDetail);
     showProgress = true;
     break;
   case ride_automation_runtime::UiPhase::AwaitingPause:
-    title = "Pausing";
-    detail = "Waiting for Apple Watch confirmation";
+    title = i18n::tr(i18n::Text::RideDetectionPausing);
+    detail = i18n::tr(i18n::Text::RideDetectionAwaitingWatch);
     showProgress = true;
     break;
   case ride_automation_runtime::UiPhase::ResumeCandidate:
-    title = "Checking motion";
-    detail = "Confirming that the ride has resumed";
+    title = i18n::tr(i18n::Text::RideDetectionCheckingMotion);
+    detail = i18n::tr(i18n::Text::RideDetectionCheckingMotionDetail);
     showProgress = true;
     break;
   case ride_automation_runtime::UiPhase::AwaitingResume:
-    title = "Resuming";
-    detail = "Waiting for Apple Watch confirmation";
+    title = i18n::tr(i18n::Text::RideDetectionResuming);
+    detail = i18n::tr(i18n::Text::RideDetectionAwaitingWatch);
     showProgress = true;
     break;
   case ride_automation_runtime::UiPhase::RideResumed:
-    title = "Ride resumed";
-    detail = "Apple Watch confirmed moving time is running";
+    title = i18n::tr(i18n::Text::RideDetectionResumed);
+    detail = i18n::tr(i18n::Text::RideDetectionResumedDetail);
     break;
   case ride_automation_runtime::UiPhase::SensorDegraded:
     // Source health is diagnostic state, not a modal ride action. Keep the
     // stats page unobstructed until there is a candidate or decision to show.
     break;
   case ride_automation_runtime::UiPhase::Error:
-    title = "Ride not started";
+    title = i18n::tr(i18n::Text::RideDetectionErrorTitle);
     borderColor = 0xFF6666;
     switch (snapshot.error) {
     case ride_automation_runtime::UiError::PhoneOrWatchUnavailable:
-      detail = "Open Bicino on iPhone to start the Watch workout";
+      detail = i18n::tr(i18n::Text::RideDetectionErrorPhoneUnavailable);
       break;
     case ride_automation_runtime::UiError::SessionMismatch:
-      detail = "Reconnect Bicino to the current Watch workout";
+      detail = i18n::tr(i18n::Text::RideDetectionErrorSessionMismatch);
       break;
     case ride_automation_runtime::UiError::Rejected:
-      detail = "The ride request was not accepted";
+      detail = i18n::tr(i18n::Text::RideDetectionErrorRejected);
       break;
     case ride_automation_runtime::UiError::None:
-      detail = "Apple Watch did not confirm the request";
+      detail = i18n::tr(i18n::Text::RideDetectionErrorNoConfirmation);
       break;
     }
     break;
@@ -865,7 +872,8 @@ void updateMetricLayout(const ride_telemetry_presenter::ViewModel &model) {
   rideMetricPlacement =
       ride_telemetry_layout::makeMetricPlacement(rideLayout, mode);
   setMetricTitleIfChanged(rideMoving.title,
-                           model.usesWorkout ? "Moving" : "Elapsed",
+                           model.usesWorkout ? i18n::tr(i18n::Text::RideMovingTime)
+                                             : i18n::tr(i18n::Text::RideElapsedTime),
                            rideMetricPlacement.elapsed);
 
   positionMetric(rideHeartRate, rideMetricPlacement.heartRate);
@@ -1011,16 +1019,17 @@ void rideTelemetryScr(_lv_obj_t *screen) {
   setMetricTitleIfChanged(rideSpeedUnit, "km/h", rideLayout.heroUnit);
 
   rideHeartRate =
-      createMetric(ridePage, "Heart rate", rideLayout.metrics[0]);
+      createMetric(ridePage, i18n::tr(i18n::Text::RideHeartRate), rideLayout.metrics[0]);
   rideHeartRateHeart = createHeartIcon(ridePage);
   createZoneMetric(ridePage, rideLayout.metrics[1]);
   rideDistance =
-      createMetric(ridePage, "Distance", rideLayout.metrics[2]);
-  rideMoving = createMetric(ridePage, "Moving", rideLayout.metrics[3]);
+      createMetric(ridePage, i18n::tr(i18n::Text::RideDistance), rideLayout.metrics[2]);
+  rideMoving =
+      createMetric(ridePage, i18n::tr(i18n::Text::RideMovingTime), rideLayout.metrics[3]);
   rideBottomLeft =
-      createMetric(ridePage, "Altitude m", rideLayout.metrics[4]);
+      createMetric(ridePage, i18n::tr(i18n::Text::RideAltitude), rideLayout.metrics[4]);
   rideBottomRight =
-      createMetric(ridePage, "Route left", rideLayout.metrics[5]);
+      createMetric(ridePage, i18n::tr(i18n::Text::RideRouteRemaining), rideLayout.metrics[5]);
 
   rideStartWorkoutHitTarget = lv_obj_create(ridePage);
   lv_obj_remove_style_all(rideStartWorkoutHitTarget);
@@ -1072,7 +1081,8 @@ void rideTelemetryScr(_lv_obj_t *screen) {
                                   : &lv_font_montserrat_18,
       0);
   lv_obj_set_style_text_color(rideStartWorkoutLabel, lv_color_black(), 0);
-  lv_label_set_text_static(rideStartWorkoutLabel, "Start Workout");
+  lv_label_set_text_static(rideStartWorkoutLabel,
+                           i18n::tr(i18n::Text::RideStartWorkout));
 
   createAutomationPanel(ridePage);
 
@@ -1101,15 +1111,16 @@ void updateRideTelemetryEvent(lv_event_t *) {
   if (rideMetricPlacement.showStartWorkoutButton) {
     switch (startWorkoutPresentation) {
     case WorkoutStartRequestPresentation::StartOnIPhone:
-      setLabelIfChanged(rideStartWorkoutLabel, "Start Workout");
+      setLabelIfChanged(rideStartWorkoutLabel, i18n::tr(i18n::Text::RideStartWorkout));
       setStartWorkoutDisabled(rideStartWorkoutRequestPending);
       break;
     case WorkoutStartRequestPresentation::StartOnAppleWatch:
-      setLabelIfChanged(rideStartWorkoutLabel, "Start on Apple Watch");
+      setLabelIfChanged(rideStartWorkoutLabel,
+                        i18n::tr(i18n::Text::RideStartOnAppleWatch));
       setStartWorkoutDisabled(true);
       break;
     case WorkoutStartRequestPresentation::Unavailable:
-      setLabelIfChanged(rideStartWorkoutLabel, "Start Workout");
+      setLabelIfChanged(rideStartWorkoutLabel, i18n::tr(i18n::Text::RideStartWorkout));
       setStartWorkoutDisabled(true);
       break;
     }
@@ -1125,11 +1136,13 @@ void updateRideTelemetryEvent(lv_event_t *) {
   const bool ended = model.usesWorkout &&
                      model.sessionState ==
                          workout_telemetry_protocol::SessionState::Ended;
-  setMetricTitleIfChanged(rideSpeedUnit, ended ? "average km/h" : "km/h",
+  setMetricTitleIfChanged(rideSpeedUnit,
+                          ended ? i18n::tr(i18n::Text::RideAverageSpeedUnit) : "km/h",
                            rideLayout.heroUnit);
   if (model.usesWorkout) {
     setMetricTitleIfChanged(rideHeartRate.title,
-                             ended ? "Average HR" : "Heart rate",
+                             ended ? i18n::tr(i18n::Text::RideAverageHeartRate)
+                                   : i18n::tr(i18n::Text::RideHeartRate),
                              rideMetricPlacement.heartRate);
   }
 

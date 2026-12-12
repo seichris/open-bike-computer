@@ -541,7 +541,9 @@ exist and a third is the simulator.
 One gap: `mainScr.cpp` is too tangled to compile on the host. Step 1 moves
 the text-bearing parts that are still in it (destination list, Nearby, the
 map messages) into files of their own, as PR 1070 did for the Map +
-Navigation overlay.
+Navigation overlay. Done: the destination list is in `destinationPicker.cpp`
+and Nearby in `nearbyScr.cpp`; the map messages were already drawn by
+`Maps::showNoMap` in `maps.cpp`.
 
 A host render is not light from the panel. Each step still gets one look at
 each real board, for what a render cannot show: whether accents at 12 and
@@ -594,6 +596,9 @@ The first translations can come from the same process as the app's, followed
 by one read-through per language on the contact sheets.
 
 ## 8. Steps
+
+Step 1 is built: [device strings](device-strings.md) describes the table,
+the generator, the tests and what the measuring test found.
 
 Four steps. Each one builds part of the final design and ships on its own;
 none adds a stopgap that a later step removes. Sizes are for the 1.75

@@ -65,6 +65,9 @@ commit and the locked source-tree digest before compiling. CI fetches that exact
 commit into runner temporary storage and executes the same registered check.
 No firmware runtime or connected board is needed. AMOLED preview regeneration
 also runs this replay before emitting its existing assets.
+The full-level `device-strings-measure` check uses the same `EPAPER_LVGL_SOURCE`
+to measure every device string in its box with the firmware's fonts and
+production `lv_conf.h` (see [device strings](device-strings.md)).
 
 Host checks receive their own temporary directories and compiler module caches.
 Local app-container checks keep Debug/Release DerivedData under this worktree's

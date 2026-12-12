@@ -12,8 +12,45 @@
 
 #include <cassert>
 #include <cstring>
+#include <vector>
+
+// supportsText() asks the font for whole code points, never for UTF-8 bytes.
+static std::vector<uint32_t> codePoints(const char *text) {
+  std::vector<uint32_t> found;
+  ride_metric_font_selection::everyCodePoint(text, [&](uint32_t codePoint) {
+    found.push_back(codePoint);
+    return true;
+  });
+  return found;
+}
+
+static void testUtf8CodePoints() {
+  using Points = std::vector<uint32_t>;
+  assert(codePoints("") == Points{});
+  assert(codePoints("Z3") == (Points{'Z', '3'}));
+  // Degree sign (2 bytes), bullet (3 bytes), CJK (3 bytes), emoji (4 bytes).
+  assert(codePoints("12\xC2\xB0") == (Points{'1', '2', 0xB0}));
+  assert(codePoints("a\xE2\x80\xA2" "b") == (Points{'a', 0x2022, 'b'}));
+  assert(codePoints("\xE9\x80\x9F\xE5\xBA\xA6") == (Points{0x901F, 0x5EA6}));
+  assert(codePoints("\xF0\x9F\x9A\xB2") == (Points{0x1F6B2}));
+  // Malformed input never reaches the font as a Latin-1 byte.
+  assert(codePoints("\xB0") == (Points{0xFFFD}));
+  assert(codePoints("\xC2") == (Points{0xFFFD}));
+  assert(codePoints("\xC2" "A") == (Points{0xFFFD, 'A'}));
+  assert(codePoints("\xC0\xAF") == (Points{0xFFFD}));  // overlong '/'
+  assert(codePoints("\xED\xA0\x80") == (Points{0xFFFD}));  // surrogate
+  // A font with ASCII and the degree sign only: the old byte loop accepted
+  // "12°" only by asking for U+00C2 and U+00B0; now it asks for U+00B0 alone.
+  const auto asciiAndDegree = [](uint32_t codePoint) {
+    return (codePoint >= 0x20 && codePoint <= 0x7E) || codePoint == 0xB0;
+  };
+  assert(ride_metric_font_selection::everyCodePoint("12\xC2\xB0", asciiAndDegree));
+  assert(!ride_metric_font_selection::everyCodePoint("\xE9\x80\x9F", asciiAndDegree));
+  assert(!ride_metric_font_selection::everyCodePoint("\xC3\xA9", asciiAndDegree));
+}
 
 int main() {
+  testUtf8CodePoints();
   static_assert(navigation_content_mode::forNavigationState(false) ==
                 navigation_content_mode::Mode::FavoriteDestinations);
   static_assert(navigation_content_mode::forNavigationState(true) ==
@@ -372,9 +409,9 @@ int main() {
       assert(zonePresentation.heartVisible);
       assert(zonePresentation.labelVisible);
       assert(zonePresentation.labelZoneNumber == nextZone + 1);
-      assert(zonePresentation.labelText[0] == 'Z');
-      assert(zonePresentation.labelText[5] == '1' + nextZone);
-      assert(zonePresentation.labelText[6] == '\0');
+      const char expectedLabel[] = {'Z', 'O', 'N', 'E', ' ',
+                                    static_cast<char>('1' + nextZone), '\0'};
+      assert(std::strcmp(zonePresentation.labelText.data(), expectedLabel) == 0);
       assert(zonePresentation.foregroundColor ==
              ride_telemetry_layout::zoneForegroundColorHex(nextZone));
       for (std::size_t index = 0;

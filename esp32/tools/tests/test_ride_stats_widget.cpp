@@ -38,7 +38,10 @@ int main() {
     const auto presentation = ride_stats_widget::make(widget, model);
     assert(presentation.kind != ride_stats_widget::PresentationKind::Empty);
     assert(presentation.title[0] != '\0');
-    assert(presentation.value[0] != '\0');
+    // An available zone strip draws its segments, not a value text.
+    assert(presentation.value[0] != '\0' ||
+           (presentation.kind == ride_stats_widget::PresentationKind::ZoneStrip &&
+            presentation.available));
     assert(ride_stats_widget::maximumFormattedValueBytes(widget) <
            presentation.value.size());
   }

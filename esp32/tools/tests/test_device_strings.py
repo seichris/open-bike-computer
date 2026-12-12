@@ -1,0 +1,376 @@
+"""The device-string table: one source for every text the Bicino draws.
+
+esp32/i18n/device-strings.json is read by esp32/tools/generate_device_strings.py,
+which writes esp32/lib/i18n/device_strings.generated.hpp (read through
+i18n::tr()) and esp32/i18n/generated/glyphs.json. See docs/device-strings.md.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ESP32_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ESP32_ROOT / "tools"))
+sys.path.insert(0, str(ESP32_ROOT / "tools" / "tests"))
+
+import generate_device_strings as generator  # noqa: E402
+import generate_montserrat_fonts as montserrat  # noqa: E402
+from test_lvgl_format_strings import without_comments  # noqa: E402
+
+ENGLISH_FIXTURE = ESP32_ROOT / "tools" / "tests" / "fixtures" / "device-strings-english-2fa04a5f.json"
+
+SCANNED = ("lib", "src", "include")
+NOT_SCANNED = {"lvgl", "fonts", "i18n"}
+
+# Where device text is written. Every string literal in these places is
+# checked, wherever it appears (a setter, a wrapper, a return, an initialiser,
+# an assignment, an snprintf), so text cannot reach the screen by a path the
+# guard does not know.
+DISPLAY_DIRECTORIES = ("lib/gui/src",)
+DISPLAY_FILES = ("lib/social_riders/social_riders_view.cpp", "lib/maps/src/mapNearbyLayout.hpp")
+# Files that mix display text with protocol or diagnostics code: only these
+# function bodies are display code.
+DISPLAY_FUNCTIONS = {
+    "lib/maps/src/maps.cpp": ("void Maps::showNoMap",),
+    "src/main.cpp": ("static void updateMapActivationProgressOverlay",
+                     "static void prepareShutdownDeferredNotice"),
+    "lib/ble_navigation/ble_navigation.cpp": ("static bool handleDestinationPickerPayload",),
+}
+# Calls whose arguments are device text wherever they appear in these files.
+DISPLAY_CALLS = {
+    "lib/ble_navigation/ble_navigation.cpp": ("setDestinationPickerStatus",),
+}
+# Arguments of these calls are diagnostics or compile-time checks, not text on
+# the screen. snprintf is not here: it often builds text that is drawn.
+DIAGNOSTIC_CALL = re.compile(
+    r"\b(?:log_[a-z]|Serial\s*\.\s*\w+|ESP_(?:DRAM_)?LOG[A-Z]|ets_printf|printf|"
+    r"static_assert|assert|LV_LOG_\w+|LV_ASSERT\w*)\s*\(")
+PREPROCESSOR_PATH = re.compile(r"(?m)^[ \t]*#[ \t]*(?:include|pragma|error|warning)\b.*$")
+STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+ESCAPE = re.compile(r"\\(?:x[0-9A-Fa-f]+|[0-7]{1,3}|.)")
+# A printf conversion is not a word ("%u", "%d%%", "%s", "%lu").
+CONVERSION = re.compile(r"%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|h|ll|l|z|j|t|L)?[a-zA-Z%]")
+WORD = re.compile(r"[A-Za-z]{2,}")
+# Words that stay as they are in every language (docs/device-strings.md).
+ALLOWED_WORDS = {
+    "km": "unit", "bpm": "unit", "rpm": "unit", "kcal": "unit",
+    "UTC": "time zone label", "AM": "12-hour clock", "PM": "12-hour clock",
+    "DGPS": "GPS fix code", "PPS": "GPS fix code", "RTK": "GPS fix code",
+    "TIME": "GPS fix code", "EST": "GPS fix code (estimated)",
+}
+# Literals in display files that are not drawn text: (file, pattern) -> reason.
+ALLOWED_LITERALS = {
+    ("lib/gui/src/mainScreenRegistry.hpp",
+     r"map guidance|ride telemetry|power and cadence|speed|elevation|map|nearby|"
+     r"navigation|world radio|battery status|clock|music"):
+        "screen names for logs and diagnostics, never drawn",
+    ("lib/gui/src/mapSchedulerEpaper.cpp",
+     r"foreground|base|coalesced|duplicate|invalid|stale|deadband|incompatible|none"):
+        "disposition names for FIRMWARE_DIAGNOSTICS logs",
+    ("lib/gui/src/musicPresenter.hpp", r"[A-Za-z*]{30,}|AE|ae|Th|th|ss|OE|oe"):
+        "transliteration tables that fold accented letters of phone text",
+    ("lib/gui/src/navScr.cpp", r" onto "):
+        "the phone's English instruction is split on this (plan section 4)",
+    ("lib/gui/src/mapGuidanceLayout.hpp", r" onto "):
+        "the phone's English instruction is split on this (plan section 4)",
+    ("lib/ble_navigation/ble_navigation.cpp", r"DLST|DNST"):
+        "BLE payload tags",
+}
+
+
+def source_files(root=ESP32_ROOT):
+    for directory in SCANNED:
+        for path in sorted((root / directory).rglob("*")):
+            if path.suffix not in {".c", ".cpp", ".h", ".hpp"}:
+                continue
+            if NOT_SCANNED & set(path.relative_to(root).parts):
+                continue
+            yield path
+
+
+def blanked(text, start, end):
+    return text[:start] + "".join(c if c == "\n" else " " for c in text[start:end]) + text[end:]
+
+
+def matching(text, opening):
+    """Index just past the bracket that closes text[opening]."""
+    pairs = {"(": ")", "{": "}"}
+    close = pairs[text[opening]]
+    depth = 0
+    quote = None
+    index = opening
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 2
+                continue
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == text[opening]:
+            depth += 1
+        elif char == close:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    raise AssertionError("unbalanced %r at offset %d" % (text[opening], opening))
+
+
+def display_text(text):
+    """Source without comments, preprocessor paths and diagnostic call arguments."""
+    text = PREPROCESSOR_PATH.sub(lambda match: " " * len(match.group(0)), without_comments(text))
+    position = 0
+    while True:
+        match = DIAGNOSTIC_CALL.search(text, position)
+        if not match:
+            return text
+        end = matching(text, match.end() - 1)
+        text = blanked(text, match.end(), end - 1)
+        position = end
+
+
+def display_regions(root=ESP32_ROOT):
+    """(relative path, text with only display code left) for every display place."""
+    files = [path for directory in DISPLAY_DIRECTORIES
+             for path in sorted((root / directory).rglob("*"))
+             if path.suffix in {".c", ".cpp", ".h", ".hpp"} and "fonts" not in path.parts]
+    files += [root / name for name in DISPLAY_FILES]
+    for path in files:
+        yield path.relative_to(root).as_posix(), display_text(path.read_text(errors="replace"))
+    for name in sorted(set(DISPLAY_FUNCTIONS) | set(DISPLAY_CALLS)):
+        text = display_text((root / name).read_text(errors="replace"))
+        keep = []
+        for signature in DISPLAY_FUNCTIONS.get(name, ()):
+            start = text.find(signature)
+            if start < 0:
+                raise AssertionError("%s: display function %r not found" % (name, signature))
+            keep.append((start, matching(text, text.index("{", start))))
+        for call in DISPLAY_CALLS.get(name, ()):
+            for match in re.finditer(r"\b%s\s*\(" % call, text):
+                keep.append((match.end() - 1, matching(text, match.end() - 1)))
+        kept = [" "] * len(text)
+        for start, end in keep:
+            kept[start:end] = text[start:end]
+        yield name, "".join(c if c == "\n" else kept[i] for i, c in enumerate(text))
+
+
+def has_words(literal: str) -> bool:
+    plain = CONVERSION.sub(" ", ESCAPE.sub(" ", literal))
+    return any(word not in ALLOWED_WORDS for word in WORD.findall(plain))
+
+
+def allowed(path: str, literal: str) -> bool:
+    return any(path == file and re.fullmatch(pattern, literal)
+               for (file, pattern) in ALLOWED_LITERALS)
+
+
+def drawn_literals(root=ESP32_ROOT):
+    """(location, literal) for literals with words in display code, outside the allowlist."""
+    for path, text in display_regions(root):
+        for match in STRING_LITERAL.finditer(text):
+            literal = match.group(1)
+            if has_words(literal) and not allowed(path, literal):
+                yield "%s:%d" % (path, text.count("\n", 0, match.start()) + 1), literal
+
+
+class DeviceStringTableTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.document = generator.load()
+        cls.entries = generator.entries_by_name(cls.document)
+
+    def test_table_is_valid(self):
+        generator.validate(self.document)
+
+    def test_generated_files_are_fresh(self):
+        for path, content in generator.outputs(self.document):
+            self.assertTrue(path.exists(), path)
+            self.assertEqual(
+                path.read_text(encoding="utf-8"), content,
+                "%s is stale: run python3 esp32/tools/generate_device_strings.py"
+                % path.relative_to(ESP32_ROOT.parent))
+
+    def test_every_language_has_every_string(self):
+        languages = self.document["languages"]
+        self.assertEqual(languages[0], "en")
+        for entry in self.document["strings"]:
+            for language in languages:
+                text = generator.text_for(entry, language)
+                self.assertTrue(text, "%s: empty %s text" % (entry["name"], language))
+            if entry.get("englishOnly"):
+                self.assertEqual(entry["translations"], {}, entry["name"])
+            else:
+                self.assertEqual(set(entry["translations"]), set(languages[1:]), entry["name"])
+
+    def test_placeholders_match_english_in_kind_and_order(self):
+        for entry in self.document["strings"]:
+            english = generator.conversions(entry["en"])
+            self.assertEqual(bool(entry.get("format")), bool(english), entry["name"])
+            for language in self.document["languages"][1:]:
+                if entry.get("englishOnly"):
+                    continue
+                self.assertEqual(generator.conversions(entry["translations"][language]),
+                                 english, "%s (%s)" % (entry["name"], language))
+
+    def test_validation_rejects_mismatched_placeholders(self):
+        document = copy.deepcopy(self.document)
+        document["languages"] = ["en", "de"]
+        for entry in document["strings"]:
+            if not entry.get("englishOnly"):
+                entry["translations"]["de"] = entry["en"]
+        generator.validate(document)  # the copy itself is valid
+        target = next(entry for entry in document["strings"]
+                      if entry["name"] == "NearbyAbsentCategories")
+        target["translations"]["de"] = "Keine %s im Umkreis von %u km"  # %.0f -> %u
+        with self.assertRaisesRegex(generator.StringTableError, "placeholders"):
+            generator.validate(document)
+        target["translations"]["de"] = "Im Umkreis von %.0f km keine %s"  # order
+        with self.assertRaisesRegex(generator.StringTableError, "placeholders"):
+            generator.validate(document)
+        target["translations"]["de"] = ""
+        with self.assertRaisesRegex(generator.StringTableError, "missing de"):
+            generator.validate(document)
+
+    def test_validation_rejects_float_conversions_in_lvgl_formats(self):
+        document = copy.deepcopy(self.document)
+        target = next(entry for entry in document["strings"] if entry.get("format") == "lvgl")
+        target["en"] = target["en"] + " %.1f"
+        with self.assertRaisesRegex(generator.StringTableError, "LV_USE_FLOAT"):
+            generator.validate(document)
+
+    def test_every_character_is_in_its_font(self):
+        glyphs = generator.glyphs(self.document)
+        self.assertTrue(glyphs)
+        for size, characters in glyphs.items():
+            missing = sorted({ch for ch in characters if ord(ch) not in montserrat.BASE_CODE_POINTS})
+            self.assertEqual(missing, [], "Montserrat %d lacks %r" % (size, missing))
+        # The measured texts include every character pattern arguments add.
+        for entry in self.document["strings"]:
+            for language in self.document["languages"]:
+                for text in generator.measured_texts(self.document, entry, language):
+                    missing = sorted({ch for ch in text if ch != "\n"
+                                      and ord(ch) not in montserrat.BASE_CODE_POINTS})
+                    self.assertEqual(missing, [], "%s (%s): %r" % (entry["name"], language, missing))
+
+    def test_english_is_the_text_drawn_before_the_table(self):
+        # Literals as they stood in the source at 2fa04a5f, before the move.
+        fixture = json.loads(ENGLISH_FIXTURE.read_text(encoding="utf-8"))["strings"]
+        for name, text in fixture.items():
+            self.assertIn(name, self.entries, name)
+            self.assertEqual(self.entries[name]["en"], text, name)
+        # Entries the move added; each is pinned to the output it replaces.
+        added = sorted(set(self.entries) - set(fixture))
+        self.assertEqual(added, ["NearbyAbsentCategories", "RideZoneStripLabel",
+                                 "RideZoneStripLabelShort"])
+        self.assertEqual(generator.printf(self.entries["RideZoneStripLabel"]["en"], [3]), "ZONE 3")
+        self.assertEqual(generator.printf(self.entries["RideZoneStripLabelShort"]["en"], [3]), "Z3")
+        self.assertEqual(
+            generator.printf(self.entries["NearbyAbsentCategories"]["en"], ["shops, toilets", 10.0]),
+            "No shops, toilets within 10 km")
+        # Patterns that replaced composed literals give the same output.
+        instruction = "Turn left onto Main Street"
+        self.assertEqual(
+            generator.printf(self.entries["NavigationInstructionOnto"]["en"],
+                             [instruction.index(" onto "), instruction, "Main Street"]),
+            "Turn left\nonto\nMain Street")
+        self.assertEqual(generator.printf(self.entries["ClockDate"]["en"], ["WED", 7, "MAY"]),
+                         "WED 7 MAY")
+        self.assertEqual(generator.printf(self.entries["RideTileTitleWithUnit"]["en"],
+                                          ["Speed", "km/h"]), "Speed km/h")
+
+    def test_every_string_is_used_and_every_reference_exists(self):
+        used = set()
+        for path in source_files():
+            used |= set(re.findall(r"\bText::(\w+)", path.read_text(errors="replace")))
+        used.discard("Count")
+        self.assertEqual(sorted(set(self.entries) - used), [], "strings no code draws")
+        self.assertEqual(sorted(used - set(self.entries)), [], "names the table lacks")
+
+    def test_no_literal_text_in_display_code(self):
+        offending = ["%s: %r" % item for item in drawn_literals()]
+        self.assertEqual(offending, [], "\nmove these into esp32/i18n/device-strings.json "
+                         "(or, if never drawn, add them to ALLOWED_LITERALS with a reason):\n"
+                         + "\n".join(offending))
+
+    def test_literal_scan_finds_text_on_every_path(self):
+        # Each way device text has been written in this code base, with words.
+        samples = {
+            "lib/gui/src/elevationScr.cpp": '(void)makeMetric(root, 1, "NEW ENGLISH TITLE", 2);',
+            "lib/gui/src/musicPresenter.hpp": 'copyText(model.subtitle, "Hold on a moment");',
+            "lib/gui/src/rideTelemetryPresenter.hpp": 'inline const char *f() { return "Paused"; }',
+            "lib/gui/src/preConnectionPresentation.hpp": 'constexpr Copy c{Group::Welcome, "Title", "Body"};',
+            "lib/gui/src/clockFacePresenter.hpp": 'void f(M &x) { x.title = "Waiting"; }',
+            "lib/gui/src/epaper_ui.cpp": 'const char *t = ok ? "Ready" : "Not ready";',
+            "lib/gui/src/nearbyScr.cpp": 'const char *names[] = {"Shops", "Cafes"};',
+            "lib/gui/src/rideTelemetryScr.cpp": 'snprintf(buffer, size, "%u laps", n);',
+            "lib/social_riders/social_riders_view.cpp": 'lv_label_set_text(x, "Friends");',
+        }
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in {name for name in DISPLAY_FILES} | set(DISPLAY_FUNCTIONS) | set(DISPLAY_CALLS):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text((ESP32_ROOT / name).read_text(errors="replace"))
+        for directory in DISPLAY_DIRECTORIES:
+            (root / directory).mkdir(parents=True, exist_ok=True)
+        for name, line in samples.items():
+            path = root / name
+            original = (ESP32_ROOT / name).read_text(errors="replace")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(original + "\n" + line + "\n")
+        found = {literal for _, literal in drawn_literals(root)}
+        for line in samples.values():
+            for literal in STRING_LITERAL.findall(line):
+                if WORD.search(literal):
+                    self.assertIn(literal, found, line)
+        # A DNST status message and the no-map canvas text in mixed files.
+        ble = root / "lib/ble_navigation/ble_navigation.cpp"
+        ble.write_text(ble.read_text() + '\nvoid g() { setDestinationPickerStatus(a, b, c, "Route ready"); }\n')
+        maps = root / "lib/maps/src/maps.cpp"
+        maps.write_text(maps.read_text().replace(
+            "void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {",
+            'void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {\n  hint = "Map missing";', 1))
+        found = {literal for _, literal in drawn_literals(root)}
+        self.assertIn("Route ready", found)
+        self.assertIn("Map missing", found)
+        # Diagnostics stay out of it.
+        self.assertNotIn("BLE Destination: rejected catalog chunk", found)
+
+    def test_literal_scan_flags_every_table_text(self):
+        # Put back as a literal, every English string with a word is caught;
+        # only these word-less patterns would pass unnoticed.
+        exempt = sorted(entry["name"] for entry in self.document["strings"]
+                        if not has_words(entry["en"].replace("\n", " ")))
+        self.assertEqual(exempt, ["ClockDate", "NearbyAbsentListSeparator", "NearbyChooserRow",
+                                  "RideTileTitleWithUnit", "RideZoneStripLabelShort"])
+
+    def test_literal_scan_finds_words(self):
+        self.assertTrue(has_words("Close"))
+        self.assertTrue(has_words("No map\\nhere"))
+        self.assertTrue(has_words("%u places - %u km"))
+        self.assertTrue(has_words("\\xC2\\xB0 Off"))
+        self.assertFalse(has_words("%u%%"))
+        self.assertFalse(has_words("%s  %s"))
+        self.assertFalse(has_words("%lu.%lu km"))
+        self.assertFalse(has_words("--"))
+        self.assertFalse(has_words("W"))
+        self.assertFalse(has_words("\\xC2\\xB0"))
+
+    def test_generated_header_is_dependency_free(self):
+        header = generator.HEADER_OUTPUT.read_text(encoding="utf-8")
+        includes = re.findall(r'#include\s+[<"]([^>"]+)[>"]', header)
+        self.assertEqual(sorted(includes), ["cstddef", "cstdint"])
+        handwritten = (generator.HEADER_OUTPUT.parent / "i18n.hpp").read_text(encoding="utf-8")
+        includes = re.findall(r'#include\s+[<"]([^>"]+)[>"]', handwritten)
+        self.assertTrue(set(includes) <= {"device_strings.generated.hpp", "cstddef", "cstdint"},
+                        includes)
+
+
+if __name__ == "__main__":
+    unittest.main()

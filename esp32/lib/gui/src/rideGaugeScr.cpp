@@ -1,6 +1,7 @@
 #include "rideGaugeScr.hpp"
 #include "../../board/board.hpp"
 #include "rideMetricTypography.hpp"
+#include "../../i18n/i18n.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -139,8 +140,10 @@ void icon(lv_obj_t *parent, const lv_point_precise_t *points, size_t count,
 Dial sensorRow(lv_obj_t *page, int size, int y, bool watts) {
   const int x = -size * 31 / 100;
   const uint32_t color = monochrome ? foreground : (watts ? violet : mint);
-  auto *title = label(page, watts ? "Power" : "Cadence", &lv_font_montserrat_18,
-                      muted, 0, 0);
+  auto *title = label(page,
+                      i18n::tr(watts ? i18n::Text::GaugePower
+                                     : i18n::Text::GaugeCadence),
+                      &lv_font_montserrat_18, muted, 0, 0);
   lv_obj_align(title, LV_ALIGN_LEFT_MID, (lv_obj_get_width(page) / 2) + x,
                y - size * 7 / 100);
   auto *value = label(page, "", &lv_font_montserrat_48, foreground, 0, 0);
@@ -174,7 +177,8 @@ void showSpeed(lv_obj_t *page, const Model &ride, bool animate) {
     speed.value =
         label(page, "", &lv_font_montserrat_48, foreground, 0, -size * 11 / 100);
     label(page, "km/h", &lv_font_montserrat_24, foreground, 0, 0);
-    label(page, "avg km/h", &lv_font_montserrat_14, muted, 0, size * 14 / 100);
+    label(page, i18n::tr(i18n::Text::GaugeAverageSpeedUnit),
+          &lv_font_montserrat_14, muted, 0, size * 14 / 100);
     auto *pill = box(page, size * 42 / 100, size * 11 / 100, 0, size * 24 / 100,
                      background);
     lv_obj_set_style_border_width(pill, 1, 0);
@@ -203,8 +207,10 @@ void showPowerCadence(lv_obj_t *page, const Model &ride, bool animate) {
     box(page, size * 66 / 100, 1, 0, size * 23 / 100, 0x393940);
     box(page, 1, size / 10, 0, size * 32 / 100, 0x393940);
     const int x = size * 17 / 100;
-    label(page, "Elapsed", &lv_font_montserrat_14, muted, -x, size * 28 / 100);
-    label(page, "Avg rpm", &lv_font_montserrat_14, muted, x, size * 28 / 100);
+    label(page, i18n::tr(i18n::Text::GaugeElapsed), &lv_font_montserrat_14, muted, -x,
+          size * 28 / 100);
+    label(page, i18n::tr(i18n::Text::GaugeAverageCadence), &lv_font_montserrat_14, muted, x,
+          size * 28 / 100);
     elapsed =
         label(page, "", &lv_font_montserrat_24, foreground, -x, size * 35 / 100);
     averageCadence =
