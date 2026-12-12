@@ -738,7 +738,8 @@ class NavigationEngine: NSObject, ObservableObject {
                                         longitude: currentLocation.coordinate.longitude),
                 to: route.destination.coordinate
             ) < 35
-        if runtimeSnapshot.maneuver == .arrive,
+        if runtimeSnapshot.currentStepIndex == route.steps.count - 1,
+           runtimeSnapshot.maneuver == .arrive,
            runtimeSnapshot.distanceToManeuverMeters < 20,
            isNearOfflineFinish {
             print("Navigation complete!")

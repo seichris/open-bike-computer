@@ -79,33 +79,22 @@ nonisolated enum ManeuverV1: String, Codable, CaseIterable, Equatable {
     }
 
     static func infer(from instruction: String) -> ManeuverV1 {
-        let lowercased = instruction.lowercased()
-        if lowercased.contains("u-turn") || lowercased.contains("uturn") {
-            return .uTurn
-        }
-        if lowercased.contains("roundabout") {
-            return .roundabout
-        }
-        if lowercased.contains("arrive") || lowercased.contains("destination") {
+        // Only the action supplies a direction. Street names can themselves
+        // contain whole instructions ("Left Bank", "Destination Drive").
+        let words = instruction.lowercased().split { !$0.isLetter && $0 != "-" }
+        let clause = words.prefix { !["onto", "on", "toward", "towards", "into"].contains($0) }
+        if clause.contains("u-turn") || clause.contains("uturn") { return .uTurn }
+        if clause.contains("roundabout") { return .roundabout }
+        if clause.contains("arrive") || clause.contains("arrived") ||
+            clause.starts(with: ["your", "destination"]) || clause.starts(with: ["destination", "is"]) {
             return .arrive
         }
-        if lowercased.contains("slight left") {
-            return .slightLeft
-        }
-        if lowercased.contains("sharp left") {
-            return .sharpLeft
-        }
-        if lowercased.contains("left") {
-            return .left
-        }
-        if lowercased.contains("slight right") {
-            return .slightRight
-        }
-        if lowercased.contains("sharp right") {
-            return .sharpRight
-        }
-        if lowercased.contains("right") {
-            return .right
+        for (index, word) in clause.enumerated() where word == "left" || word == "right" {
+            let modifier = index > 0 ? clause[index - 1] : nil
+            if word == "left" {
+                return modifier == "slight" ? .slightLeft : modifier == "sharp" ? .sharpLeft : .left
+            }
+            return modifier == "slight" ? .slightRight : modifier == "sharp" ? .sharpRight : .right
         }
         return .straight
     }

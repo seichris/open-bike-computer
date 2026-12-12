@@ -135,6 +135,12 @@ enum MapKitStepLanguageTests {
     ]
 
     static func testEnglishStepsStayExactlyAsMapKitWroteThem() {
+        let mixed = normalize(["Continue on Wright Street", "Turn right onto Left Bank Road",
+                               "Turn left onto Destination Drive", "Arrive at destination"])
+        assertEqual(mixed.map { $0.maneuver }, [.straight, .right, .left, .arrive],
+                    "street text cannot supply an action or an arrival")
+        assert(normalize(["Arrive at destination", "Arrive at destination"]).first?.maneuver != .arrive,
+               "only a terminal maneuver may finish navigation")
         let input = steps(english)
         let output = MapKitStepLanguageV1.normalized(input, points: straightPoints(english.count + 2))
         assertEqual(output, input, "English MapKit steps keep their text and inferred maneuver")

@@ -26,7 +26,8 @@ nonisolated enum MapKitStepLanguageV1 {
             // Magic Roundabout") cannot make a step look English. The
             // maneuver ignores only a real name: a rejected place such as "el
             // paso de peatones y realiza un cambio de sentido" carries the turn.
-            if isEnglish(removing(streetCandidate(in: step.instruction), from: step.instruction)) {
+            if (step.maneuver != .arrive || index == lastIndex),
+               isEnglish(removing(streetCandidate(in: step.instruction), from: step.instruction)) {
                 return step
             }
             let wording = removing(street, from: step.instruction)
@@ -34,7 +35,7 @@ nonisolated enum MapKitStepLanguageV1 {
             if index == lastIndex {
                 // MapKit always ends a route with the arrival.
                 maneuver = .arrive
-            } else if let worded = Self.maneuver(fromWording: wording) {
+            } else if let worded = Self.maneuver(fromWording: wording), worded != .arrive {
                 maneuver = worded
             } else if let degrees = Self.turnDegrees(at: step.geometryEndIndex, in: points) {
                 maneuver = Self.maneuver(forTurnDegrees: degrees)

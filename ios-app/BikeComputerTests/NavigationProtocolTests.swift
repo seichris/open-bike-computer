@@ -931,6 +931,7 @@ struct NavigationProtocolTests {
             return
         }
         testIconMapping()
+        testGuidanceStreetNamesOnBothControllers()
         testRouteEndpointExtraction()
         testRouteRemainingDistance()
         testRouteDeviationDetection()
@@ -4290,6 +4291,31 @@ struct NavigationProtocolTests {
         } catch {
             assert(false, "App Attest golden vector validates: \(error)")
         }
+    }
+
+    static func testGuidanceStreetNamesOnBothControllers() {
+        let points = [0.0, 0.0001, 0.001, 0.002, 0.003].map {
+            CLLocationCoordinate2D(latitude: 0, longitude: $0)
+        }
+        let instructions = ["Turn left onto Destination Drive", "Continue on Wright Street",
+                            "Turn right onto Left Bank Road", "Arrive at destination"]
+        let steps = instructions.enumerated().map { i, name in
+            TestRouteStep(instructions: name, coordinates: [points[i], points[i + 1]])
+        }
+        let route = TestRoute(steps: steps, coordinates: points)
+        let phone = try! MapKitRouteAdapter.route(from: route, fallbackSource: nil)
+        let watch = try! MapKitNavigationRouteAdapterV1.route(
+            from: route, source: phone.source.coordinate, sourceLabel: "A",
+            destinationLabel: "B", localeIdentifier: "en_US"
+        )
+        for candidate in [phone, watch] {
+            assertEqual(candidate.steps.map { $0.maneuver }, [.left, .straight, .right, .arrive],
+                        "the directive determines both controllers' arrows")
+        }
+        let engine = NavigationEngine()
+        engine.startNavigation(with: route, initialLocation: CLLocation(latitude: 0, longitude: 0))
+        assert(engine.isNavigating, "a short first turn on Destination Drive cannot end navigation")
+        engine.stopNavigation()
     }
 
     static func testIconMapping() {
