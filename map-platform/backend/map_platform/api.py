@@ -3,6 +3,7 @@ from __future__ import annotations
 import html
 import logging
 import os
+import re
 import secrets
 import time
 from dataclasses import asdict
@@ -133,6 +134,8 @@ from .topography_sources import (
 )
 from .strava_client import StravaTransport
 from .strava_development import DEVELOPMENT_HEADER, StravaDevelopmentBridge
+from .strava_events import StravaEventService, StravaWebhookConfig
+from .strava_settling import StravaRideSettler
 from .strava_rides import (
     StravaRideService,
     StravaSendBudget,
@@ -181,6 +184,28 @@ def _project_building_progress(
     result["progress"] = merged
     result["buildingProgress"] = projected
 
+
+_STRAVA_EVENT_PATH = re.compile(r"(/v1/integrations/strava/events/)[^?\s\"]*")
+
+
+class _StravaEventPathFilter(logging.Filter):
+    """Blank the secret segment of the Strava webhook address in access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                _STRAVA_EVENT_PATH.sub(r"\1<redacted>", value) if isinstance(value, str) else value
+                for value in record.args
+            )
+        elif isinstance(record.msg, str):
+            record.msg = _STRAVA_EVENT_PATH.sub(r"\1<redacted>", record.msg)
+        return True
+
+
+def _redact_strava_event_paths() -> None:
+    logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, _StravaEventPathFilter) for item in logger.filters):
+        logger.addFilter(_StravaEventPathFilter())
 
 def create_app(
     *,
@@ -292,6 +317,11 @@ def create_app(
     strava_rides = StravaRideService(
         integration=strava_integration, budget=StravaSendBudget.from_environment(),
     )
+    strava_events = StravaEventService(
+        StravaRideSettler(strava_rides), StravaWebhookConfig.from_environment(),
+    )
+    # The webhook's address holds a secret: no access log line may carry it.
+    _redact_strava_event_paths()
     strava_forwarding = strava_bridge is not None and deployment_channel == "development"
     if strava_forwarding and strava_integration.config.is_fully_configured:
         raise ValueError("Strava development forwarding cannot use local OAuth credentials")
@@ -1769,12 +1799,42 @@ def create_app(
             request, clientInstallationId, x_installation_token
         )
         response.headers["Cache-Control"] = "private, no-store"
-        authorization_id, queries = parse_ride_states(request_body, now=time.time())
+        authorization_id, queries, look = parse_ride_states(request_body, now=time.time())
         if strava_forwarding:
             return forward_strava_request(request, installation_id, body=request_body)
-        return strava_rides.ride_states(
+        states = strava_rides.ride_states(
             installation_id, authorization_id, queries, development=development,
         )
+        if look and states["authorizationId"] == authorization_id:
+            # The rider's rides section is on screen: look again at old claims.
+            strava_events.request_looks(authorization_id)
+        return states
+
+    @app.get("/v1/integrations/strava/events/{secret}", response_model=None)
+    def verify_strava_event_subscription(
+        secret: str,
+        hub_mode: str | None = Query(default=None, alias="hub.mode"),
+        hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
+        hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
+    ) -> dict[str, str]:
+        if not strava_events.config.matches_path(secret):
+            raise HTTPException(status_code=404, detail="Not Found")
+        return strava_events.verify_subscription(hub_mode, hub_verify_token, hub_challenge)
+
+    @app.post("/v1/integrations/strava/events/{secret}", response_model=None)
+    def receive_strava_event(
+        secret: str,
+        request_body: bytes = Depends(captured_request_body),
+    ) -> dict[str, bool]:
+        # Strava retries only a non-200, and events are prompts, not proof:
+        # every event at the right address is answered at once, used or not.
+        if not strava_events.config.matches_path(secret):
+            raise HTTPException(status_code=404, detail="Not Found")
+        try:
+            strava_events.receive(request_body)
+        except Exception:  # noqa: BLE001 - the reads settle what an event would
+            _LOGGER.warning("Strava event not taken")
+        return {"received": True}
 
     @app.delete("/v1/integrations/strava/connection", response_model=None)
     def disconnect_strava(

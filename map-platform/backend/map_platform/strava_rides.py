@@ -204,9 +204,13 @@ def parse_report(body: bytes) -> StravaRideReport:
     )
 
 
-def parse_ride_states(body: bytes, *, now: float) -> tuple[str, tuple[StravaRideQuery, ...]]:
+def parse_ride_states(
+    body: bytes, *, now: float,
+) -> tuple[str, tuple[StravaRideQuery, ...], bool]:
+    """The authorization, the rides asked about, and whether the rider's rides
+    section is on screen, which asks the server to look again at old claims."""
     document = _json_object(body)
-    _only_keys(document, {"authorizationId", "rides"})
+    _only_keys(document, {"authorizationId", "rides", "look"})
     authorization_id = document.get("authorizationId")
     rides = document.get("rides")
     if (
@@ -223,7 +227,7 @@ def parse_ride_states(body: bytes, *, now: float) -> tuple[str, tuple[StravaRide
         _only_keys(ride, {"workoutId", "startedAt", "endedAt"})
         started_at, ended_at = _ride_times(ride, now=now)
         queries.append(StravaRideQuery(_workout_id(ride.get("workoutId")), started_at, ended_at))
-    return authorization_id, tuple(queries)
+    return authorization_id, tuple(queries), _flag(document, "look")
 
 
 class StravaRideService:

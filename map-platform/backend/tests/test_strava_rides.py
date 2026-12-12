@@ -605,10 +605,11 @@ class StravaRideParsingTests(unittest.TestCase):
     def test_ride_states_are_asked_in_bounded_batches(self):
         ride = {"workoutId": WORKOUT, "startedAt": "2030-03-16T07:00:00Z",
                 "endedAt": "2030-03-16T08:00:00Z"}
-        authorization, queries = parse_ride_states(json.dumps({
+        authorization, queries, look = parse_ride_states(json.dumps({
             "authorizationId": "auth_" + "a" * 32, "rides": [ride] * 200,
         }).encode(), now=self.now)
         self.assertEqual(len(queries), 200)
+        self.assertFalse(look)
         for rides in ([], [ride] * 201, [dict(ride, extra=1)]):
             with self.assertRaises(StravaIntegrationError):
                 parse_ride_states(json.dumps({

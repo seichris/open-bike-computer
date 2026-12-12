@@ -107,22 +107,35 @@ class StravaRideSettler:
 
     # The pass
 
-    def settle(self) -> dict[str, int]:
-        """One pass over the rides being confirmed. Safe to run often."""
+    def settle(
+        self,
+        *,
+        before: tuple[Callable[[StravaClient, dict[str, int]], None], ...] = (),
+        after: tuple[Callable[[StravaClient, dict[str, int]], None], ...] = (),
+    ) -> dict[str, int]:
+        """One pass over the rides being confirmed. Safe to run often.
+
+        ``before`` runs ahead of the scheduled reads (webhook events, which
+        settle rides with one read); ``after`` runs behind them (the looks a
+        rider's open rides section asked for). All share the read budget."""
         client = self.integration.client
         counts = {"reads": 0, "settled": 0}
         if client is None or not self.integration.config.enabled:
             return counts
-        now = self._clock()
-        with self.rides._immediate() as connection:
-            self.rides._close_expired_sends(connection, now=now)
-            work = self._due_work(connection, now)
         try:
+            for step in before:
+                step(client, counts)
+            now = self._clock()
+            with self.rides._immediate() as connection:
+                self.rides._close_expired_sends(connection, now=now)
+                work = self._due_work(connection, now)
             for item in work:
                 if counts["reads"] >= self.maximum_reads_per_pass:
                     break
                 settled = self._settle_one(client, item, counts)
                 counts["settled"] += int(settled)
+            for step in after:
+                step(client, counts)
             self._usage_check(client, counts)
         except _Stop:
             pass
@@ -379,6 +392,25 @@ class StravaRideSettler:
                 "SELECT state FROM strava_rides WHERE ride_id = ?", (item.ride_id,),
             ).fetchone()
         return state is not None and state[0] != "confirming"
+
+    def _settle_from_elsewhere(self, item: _Work, activity_id: str) -> bool:
+        """Strava named this ride's activity outside the schedule (a create
+        event): settle it unless a send is in flight or it moved on."""
+        now = self._clock()
+        with self.rides._immediate() as connection:
+            row = connection.execute(
+                """
+                SELECT state, EXISTS (
+                    SELECT 1 FROM strava_ride_sends WHERE ride_id = strava_rides.ride_id AND open = 1
+                ) AS sending
+                FROM strava_rides WHERE ride_id = ?
+                """,
+                (item.ride_id,),
+            ).fetchone()
+            if row is None or row["sending"] or row["state"] not in ("confirming", "couldNotConfirm"):
+                return False
+            self._on_strava(connection, item, activity_id, now)
+        return True
 
     def _count_slot(self, item: _Work, kind: str) -> bool:
         now = self._clock()
