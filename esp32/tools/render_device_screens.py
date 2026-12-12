@@ -125,8 +125,7 @@ INCLUDE_FOLDERS = (
 NOT_RENDERED: list[dict] = [
     {
         "screen": "map",
-        "states": "map tiles, route line, rider arrow, POI and street labels, "
-                  "\"No map data\" and the other map messages (Maps::showNoMap)",
+        "states": "map tiles, route geometry, rider arrow, POI and street labels",
         "reason": "drawn by lib/maps (tile reader, canvas renderer, SD card and "
                   "PSRAM caches), not by LVGL widgets; the host has no map file "
                   "system. The map-navigation and friends frames draw their "

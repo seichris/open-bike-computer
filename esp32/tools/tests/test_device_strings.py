@@ -41,7 +41,6 @@ DISPLAY_FILES = ("lib/social_riders/social_riders_view.cpp", "lib/maps/src/mapNe
 # Files that mix display text with protocol or diagnostics code: only these
 # function bodies are display code.
 DISPLAY_FUNCTIONS = {
-    "lib/maps/src/maps.cpp": ("void Maps::showNoMap",),
     "src/main.cpp": ("static void updateMapActivationProgressOverlay",
                      "static void prepareShutdownDeferredNotice"),
     "lib/ble_navigation/ble_navigation.cpp": ("static bool handleDestinationPickerPayload",),
@@ -350,6 +349,7 @@ class DeviceStringTableTests(unittest.TestCase):
         # Each way device text has been written in this code base, with words.
         samples = {
             "lib/gui/src/elevationScr.cpp": '(void)makeMetric(root, 1, "NEW ENGLISH TITLE", 2);',
+            "lib/gui/src/mapAvailabilityMessage.hpp": 'lv_label_set_text_static(hint, "Map missing");',
             "lib/gui/src/musicPresenter.hpp": 'copyText(model.subtitle, "Hold on a moment");',
             "lib/gui/src/rideTelemetryPresenter.hpp": 'inline const char *f() { return "Paused"; }',
             "lib/gui/src/preConnectionPresentation.hpp": 'constexpr Copy c{Group::Welcome, "Title", "Body"};',
@@ -375,13 +375,9 @@ class DeviceStringTableTests(unittest.TestCase):
             for literal in STRING_LITERAL.findall(line):
                 if WORD.search(literal):
                     self.assertIn(literal, found, line)
-        # A DNST status message and the no-map canvas text in mixed files.
+        # A DNST status message in a mixed file.
         ble = root / "lib/ble_navigation/ble_navigation.cpp"
         ble.write_text(ble.read_text() + '\nvoid g() { setDestinationPickerStatus(a, b, c, "Route ready"); }\n')
-        maps = root / "lib/maps/src/maps.cpp"
-        maps.write_text(maps.read_text().replace(
-            "void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {",
-            'void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {\n  hint = "Map missing";', 1))
         found = {literal for _, literal in drawn_literals(root)}
         self.assertIn("Route ready", found)
         self.assertIn("Map missing", found)

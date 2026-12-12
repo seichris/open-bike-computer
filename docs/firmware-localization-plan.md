@@ -14,7 +14,7 @@ companion release until the new firmware reaches all supported boards.
   street. Route V1 archives retain the English sentence and original schema.
   See [device strings](device-strings.md) and the
   [BLE contract](ble-protocol.md#device-language).
-- The active host baseline covers 2,227 frames. The original 348 English
+- The active host baseline covers 2,265 frames. The original 348 English
   frames remain available for comparison.
 
 **Release evidence** — for each candidate, record each target’s binary size
@@ -576,8 +576,8 @@ One gap: `mainScr.cpp` is too tangled to compile on the host. Step 1 moves
 the text-bearing parts that are still in it (destination list, Nearby, the
 map messages) into files of their own, as PR 1070 did for the Map +
 Navigation overlay. Done: the destination list is in `destinationPicker.cpp`
-and Nearby in `nearbyScr.cpp`; the map messages were already drawn by
-`Maps::showNoMap` in `maps.cpp`.
+and Nearby in `nearbyScr.cpp`. Missing-map and missing-card messages now live in
+`mapAvailabilityMessage.hpp` so the host can also draw them above a route.
 
 A host render is not light from the panel. Each step still gets one look at
 each real board, for what a render cannot show: whether accents at 12 and
