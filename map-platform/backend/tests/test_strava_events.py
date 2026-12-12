@@ -173,6 +173,10 @@ class StravaEventTests(StravaSettlingTests):
         self.events.receive(event(object_type="athlete", aspect="update", object_id=44,
                                   updates={"authorized": "false"}))
         self.client.refresh_error = StravaClientError("strava_token_rejected", status_code=400)
+        # Strava is asked again for this rider only after a quarter hour.
+        self.settle()
+        self.assertEqual(self.ride_rows(), 1)
+        self.clock.value += 15 * 60
         self.settle()
         self.assertEqual(self.ride_rows(), 0)
         ended = self.integration.connection_status(PHONE)
@@ -225,6 +229,69 @@ class StravaEventTests(StravaSettlingTests):
         self.events.receive(event())
         self.integration.disconnect(PHONE)
         self.assertEqual(self.queued(), [])
+
+
+    # Bounds on forged or repeated events
+
+    def queued_count(self):
+        with sqlite3.connect(self.store.path) as connection:
+            return connection.execute("SELECT COUNT(*) FROM strava_events").fetchone()[0]
+
+    def test_the_same_event_is_queued_once_and_a_rider_has_a_bound(self):
+        self.sent()
+        revoked = event(object_type="athlete", aspect="update", object_id=44, updates={"authorized": "false"})
+        for _ in range(500):
+            self.events.receive(revoked)
+            self.events.receive(event())
+        self.assertEqual(self.queued_count(), 2)
+        for object_id in range(1000, 1100):
+            self.events.receive(event(object_id=object_id))
+        self.assertEqual(self.queued_count(), 20)
+
+    def test_a_revoked_access_event_asks_strava_at_most_once_a_quarter_hour(self):
+        self.sent()
+        revoked = event(object_type="athlete", aspect="update", object_id=44, updates={"authorized": "false"})
+        refreshes = self.client.refresh_count
+        for _ in range(20):
+            self.events.receive(revoked)
+            self.settle()
+            self.clock.value += 30
+        self.assertEqual(self.client.refresh_count - refreshes, 1)
+        self.clock.value += 15 * 60
+        self.events.receive(revoked)
+        self.settle()
+        self.assertEqual(self.client.refresh_count - refreshes, 2)
+
+    def test_forged_create_events_never_starve_the_scheduled_reads(self):
+        self.sent()
+        for object_id in range(1000, 1100):
+            self.events.receive(event(object_id=object_id))
+        self.clock.value = self.granted_at + 60
+        for _ in range(4):
+            self.settle()
+            self.clock.value += 30
+        self.assertIn("status", self.kinds())
+        # At most ten event reads a day for one rider.
+        for _ in range(200):
+            self.events.receive(event(object_id=5000 + _))
+            self.settle()
+            self.clock.value += 30
+        self.assertLessEqual(self.kinds().count("activity"), 10)
+
+    def test_a_rider_without_activity_reading_gets_no_event_reads(self):
+        authorization = self.connect(PHONE, scope="read,activity:write")
+        grant = self.ask(PHONE, authorization)
+        self.report(PHONE, grant, "beingConfirmed", upload_id="9007199254740995")
+        self.granted_at = self.clock()
+        self.reads.activities["31"] = (401, None)
+        self.events.receive(event())
+        self.assertEqual(self.queued_count(), 0)
+        refreshes = self.client.refresh_count
+        for _ in range(4):
+            self.settle()
+            self.clock.value += 301
+        self.assertEqual(self.kinds().count("activity"), 0)
+        self.assertEqual(self.client.refresh_count, refreshes)
 
 
 class StravaEventConfigTests(unittest.TestCase):

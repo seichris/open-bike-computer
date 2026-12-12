@@ -33,13 +33,20 @@ from dataclasses import dataclass
 from .strava_client import StravaActivityIdentity, StravaClient, StravaClientError
 from .strava_integrations import StravaIntegrationError
 from .strava_outcomes import classify
-from .strava_settling import StravaRideSettler, _Stop, _Work
+from .strava_rides import _window_end
+from .strava_settling import _ACTIVITY_READ_SCOPES, StravaRideSettler, _Stop, _Work
 
 STRAVA_EVENT_SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 STRAVA_EVENT_MAXIMUM_BYTES = 4 * 1024
 STRAVA_EVENT_ATTEMPTS = 3
 STRAVA_EVENT_RETRY_SECONDS = 5 * 60
 STRAVA_EVENT_RETENTION_SECONDS = 24 * 60 * 60
+# Bounds on what anyone who learns the address can make the server do.
+STRAVA_EVENTS_PER_AUTHORIZATION = 20
+STRAVA_EVENTS_QUEUED = 5000
+STRAVA_EVENTS_PER_PASS = 50
+STRAVA_EVENT_READS_PER_DAY = 10
+STRAVA_DEAUTHORIZATION_CHECK_SECONDS = 15 * 60
 STRAVA_LOOK_RIDES = 10
 STRAVA_LOOK_INTERVAL_SECONDS = 60 * 60
 STRAVA_LOOK_WINDOW_SECONDS = 7 * 24 * 60 * 60
@@ -118,11 +125,23 @@ class StravaEventService:
         with self.rides._immediate() as connection:
             if event["object_type"] == "athlete":
                 if event["deauthorized"]:
-                    _queue(connection, authorization_id, "deauthorized", None, now)
+                    budget = connection.execute(
+                        "SELECT deauthorization_checked_at FROM strava_event_budget WHERE authorization_id = ?",
+                        (authorization_id,),
+                    ).fetchone()
+                    checked = None if budget is None else budget["deauthorization_checked_at"]
+                    due = now if checked is None else max(
+                        now, float(checked) + STRAVA_DEAUTHORIZATION_CHECK_SECONDS,
+                    )
+                    _queue(connection, authorization_id, "deauthorized", None, now, due=due)
                 return
             activity_id = event["object_id"]
             if event["aspect_type"] == "create":
-                if _rides_to_settle(connection, authorization_id, now):
+                # Only a rider who allows activity reading can have one read.
+                if (
+                    set(record.bundle.granted_scopes) & _ACTIVITY_READ_SCOPES
+                    and _rides_to_settle(connection, authorization_id, now)
+                ):
                     _queue(connection, authorization_id, "create", activity_id, now)
                 return
             if event["aspect_type"] != "delete":
@@ -198,8 +217,8 @@ class StravaEventService:
                 (now - STRAVA_EVENT_RETENTION_SECONDS, STRAVA_EVENT_ATTEMPTS),
             )
             events = connection.execute(
-                "SELECT * FROM strava_events WHERE next_attempt_at <= ? ORDER BY event_id",
-                (now,),
+                "SELECT * FROM strava_events WHERE next_attempt_at <= ? ORDER BY event_id LIMIT ?",
+                (now, STRAVA_EVENTS_PER_PASS),
             ).fetchall()
         for event in events:
             done = self._handle(client, event, counts)
@@ -224,6 +243,16 @@ class StravaEventService:
         if event["kind"] == "deauthorized":
             # Counts once Strava refuses the refresh token, which deletes
             # everything held for the rider. A passing error asks again.
+            # Strava is asked at most once a quarter hour for one rider.
+            with self.rides._immediate() as connection:
+                _budget(connection, event["authorization_id"], self._clock())
+                connection.execute(
+                    """
+                    UPDATE strava_event_budget SET deauthorization_checked_at = ?
+                    WHERE authorization_id = ?
+                    """,
+                    (self._clock(), event["authorization_id"]),
+                )
             integration = settler.integration
             try:
                 with self.store.serialize_provider_mutations():
@@ -238,7 +267,9 @@ class StravaEventService:
             now = self._clock()
             with self.rides._immediate() as connection:
                 candidates = _rides_to_settle(connection, event["authorization_id"], now)
-            if not candidates:
+            if not candidates or not set(record.bundle.granted_scopes) & _ACTIVITY_READ_SCOPES:
+                return True
+            if not self._take_event_read(event["authorization_id"]):
                 return True
             settler._take_read(counts)
             try:
@@ -269,9 +300,21 @@ class StravaEventService:
                 """,
                 (event["authorization_id"], activity_id),
             ).fetchone()
-        if ride is None:
+        if ride is None or not self._take_event_read(event["authorization_id"]):
             return True
         return self._look_at(client, record, ride["ride_id"], counts, deleted_event=True)
+
+    def _take_event_read(self, authorization_id: str) -> bool:
+        """Whether events may still cost this rider a read today."""
+        with self.rides._immediate() as connection:
+            budget = _budget(connection, authorization_id, self._clock())
+            if int(budget["reads"]) >= STRAVA_EVENT_READS_PER_DAY:
+                return False
+            connection.execute(
+                "UPDATE strava_event_budget SET reads = reads + 1 WHERE authorization_id = ?",
+                (authorization_id,),
+            )
+        return True
 
     def do_looks(self, client: StravaClient, counts: dict[str, int]) -> None:
         with self.rides._immediate() as connection:
@@ -449,15 +492,41 @@ def _rides_to_settle(connection: sqlite3.Connection, authorization_id: str, now:
 
 def _queue(
     connection: sqlite3.Connection, authorization_id: str, kind: str,
-    activity_id: str | None, now: float,
+    activity_id: str | None, now: float, *, due: float | None = None,
 ) -> None:
+    """Queue one event: the same event again, or one past a rider's or the
+    server's bound, is dropped (the scheduled reads still settle the rides)."""
     connection.execute(
         """
-        INSERT INTO strava_events(authorization_id, kind, activity_id, received_at, next_attempt_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT OR IGNORE INTO strava_events(
+            authorization_id, kind, activity_id, received_at, next_attempt_at
+        )
+        SELECT ?, ?, ?, ?, ?
+        WHERE (SELECT COUNT(*) FROM strava_events WHERE authorization_id = ?) < ?
+          AND (SELECT COUNT(*) FROM strava_events) < ?
         """,
-        (authorization_id, kind, activity_id, now, now),
+        (
+            authorization_id, kind, activity_id, now, now if due is None else due,
+            authorization_id, STRAVA_EVENTS_PER_AUTHORIZATION, STRAVA_EVENTS_QUEUED,
+        ),
     )
+
+
+def _budget(connection: sqlite3.Connection, authorization_id: str, now: float) -> sqlite3.Row:
+    """The rider's event budget row, its day counter started afresh at UTC midnight."""
+    day_end = _window_end("day", now)
+    connection.execute(
+        """
+        INSERT INTO strava_event_budget(authorization_id, day_end, reads) VALUES (?, ?, 0)
+        ON CONFLICT(authorization_id) DO UPDATE SET
+            reads = CASE WHEN day_end = excluded.day_end THEN reads ELSE 0 END,
+            day_end = excluded.day_end
+        """,
+        (authorization_id, day_end),
+    )
+    return connection.execute(
+        "SELECT * FROM strava_event_budget WHERE authorization_id = ?", (authorization_id,),
+    ).fetchone()
 
 
 def _event(body: bytes) -> dict | None:

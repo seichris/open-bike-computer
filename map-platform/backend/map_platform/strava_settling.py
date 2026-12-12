@@ -62,6 +62,11 @@ class _Stop(Exception):
     """Strava's limits or the read budget end this pass."""
 
 
+class _PromptShareUsed(_Stop):
+    """Webhook events and looks used their part of the reads: the scheduled
+    reads go on without them."""
+
+
 @dataclass(frozen=True)
 class _Work:
     ride_id: str
@@ -104,6 +109,9 @@ class StravaRideSettler:
         self.integration = rides.integration
         self._clock = clock or rides._clock
         self.maximum_reads_per_pass = maximum_reads_per_pass
+        # Reads prompted by events and looks take at most half of the share,
+        # so a flood of them can never stop the scheduled reads.
+        self._prompted = False
 
     # The pass
 
@@ -122,9 +130,10 @@ class StravaRideSettler:
         counts = {"reads": 0, "settled": 0}
         if client is None or not self.integration.config.enabled:
             return counts
+        counts["prompted"] = 0
         try:
             for step in before:
-                step(client, counts)
+                self._prompted_step(step, client, counts)
             now = self._clock()
             with self.rides._immediate() as connection:
                 self.rides._close_expired_sends(connection, now=now)
@@ -135,10 +144,11 @@ class StravaRideSettler:
                 settled = self._settle_one(client, item, counts)
                 counts["settled"] += int(settled)
             for step in after:
-                step(client, counts)
+                self._prompted_step(step, client, counts)
             self._usage_check(client, counts)
         except _Stop:
             pass
+        counts.pop("prompted", None)
         return counts
 
     def _due_work(self, connection: sqlite3.Connection, now: float) -> list[_Work]:
@@ -550,10 +560,27 @@ class StravaRideSettler:
 
     # Strava's limits
 
+    def _prompted_step(
+        self,
+        step: Callable[[StravaClient, dict[str, int]], None],
+        client: StravaClient,
+        counts: dict[str, int],
+    ) -> None:
+        self._prompted = True
+        try:
+            step(client, counts)
+        except _PromptShareUsed:
+            pass
+        finally:
+            self._prompted = False
+
     def _take_read(self, counts: dict[str, int]) -> None:
         """Count one read against the settle job's share, or stop the pass."""
         if counts["reads"] >= self.maximum_reads_per_pass:
             raise _Stop
+        prompted = self._prompted
+        if prompted and counts.get("prompted", 0) >= max(1, self.maximum_reads_per_pass // 2):
+            raise _PromptShareUsed
         now = self._clock()
         with self.rides._immediate() as connection:
             if (
@@ -581,6 +608,14 @@ class StravaRideSettler:
                 if used is not None and int(used[0]) >= share:
                     raise _Stop
                 keys.append((key, end))
+                if prompted:
+                    prompted_key = f"prompted:{key}"
+                    used = connection.execute(
+                        "SELECT reads FROM strava_read_counts WHERE window = ?", (prompted_key,),
+                    ).fetchone()
+                    if used is not None and int(used[0]) >= max(1, share // 2):
+                        raise _PromptShareUsed
+                    keys.append((prompted_key, end))
             for key, end in keys:
                 connection.execute(
                     """
@@ -590,6 +625,8 @@ class StravaRideSettler:
                     (key, end),
                 )
         counts["reads"] += 1
+        if prompted:
+            counts["prompted"] = counts.get("prompted", 0) + 1
 
     def _observe(self, limits: StravaLimitHeaders, status_code: int) -> None:
         """Keep Strava's numbers and hold whatever window they show full."""
