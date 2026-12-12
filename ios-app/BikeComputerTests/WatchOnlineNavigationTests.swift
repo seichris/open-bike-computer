@@ -627,6 +627,17 @@ enum WatchOnlineNavigationTests {
             "explicit online routing may succeed despite advisory no-path state"
         )
         let loadedRouteID = harness.manager.snapshot?.routeID
+        let initial = harness.manager.snapshot
+        let cachedFix = harness.location.latestLocation
+        for (age, accuracy) in [(1.0, 5.0), (0, 101), (-8, 5)] {
+            harness.location.emit(CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0.001),
+                altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 5,
+                course: 90, speed: 5, timestamp: Date().addingTimeInterval(-age)
+            ))
+        }
+        harness.location.latestLocation = cachedFix
+        expect(harness.manager.snapshot == initial, "reordered, inaccurate and future fixes cannot advance guidance")
         harness.network.send(.unavailable)
         expect(
             harness.manager.snapshot?.routeID == loadedRouteID &&

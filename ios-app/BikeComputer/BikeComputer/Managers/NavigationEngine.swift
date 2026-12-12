@@ -83,6 +83,7 @@ class NavigationEngine: NSObject, ObservableObject {
     private var initialNavigationLocation: CLLocation?
     private var lastDeviceGpsLocation: (location: CLLocation, convertFromMapKitRoute: Bool)?
     private var latestExternalGpsLocation: CLLocation?
+    private var lastLiveFixAt: Date?
     private var hasAcceptedLiveLocation = false
     private var lastSentGeometrySegmentIndex: Int?
     private var routeCoordinatesCache: [CLLocationCoordinate2D] = []
@@ -207,8 +208,11 @@ class NavigationEngine: NSObject, ObservableObject {
 
     @discardableResult
     func processExternalLocation(_ location: CLLocation) -> Bool {
-        latestExternalGpsLocation = location
         expireOfflineNavigationIfNeeded()
+        guard NavigationLocationSampleV1(location: location).isUsableLiveFix(at: now(), after: lastLiveFixAt)
+        else { return false }
+        lastLiveFixAt = location.timestamp
+        latestExternalGpsLocation = location
         guard !isSimulationMode else { return false }
         let acceptedRouteLocation: CLLocation?
         if shouldAcceptLiveLocation(location) {
@@ -310,6 +314,7 @@ class NavigationEngine: NSObject, ObservableObject {
         stopSimulation()
         stopRideTelemetryTimer()
         navigationRuntime = runtime
+        lastLiveFixAt = nil
         offlineDeleteAfter = deleteAfter
         usesOfflineArchive = mode == .offline
         currentRoute = sharedRoute
@@ -423,6 +428,7 @@ class NavigationEngine: NSObject, ObservableObject {
             return
         }
         currentRoute = sharedRoute
+        lastLiveFixAt = normalizedCurrentLocation.timestamp
         // A reroute is a different geometry: its profile is resolved anew.
         elevationProgress = nil
         elevationRoute = NavigationElevationRouteV1(

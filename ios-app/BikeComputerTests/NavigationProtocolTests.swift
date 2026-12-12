@@ -970,6 +970,7 @@ struct NavigationProtocolTests {
         testNavigationCourseResolver()
         testRouteGeometryMath()
         testRouteGeometryTransmissionPolicy()
+        testLiveGuidanceRejectsInvalidFixes()
         testNavigationEngineUsesRouteBearingForInvalidCourse()
         testShanghaiNormalAndTestNavigationShareWGSDeviceSpace()
         testHongKongBorderStartKeepsGPSFix()
@@ -7442,6 +7443,35 @@ struct NavigationProtocolTests {
             ),
             "backtracking or a replacement route refreshes geometry"
         )
+    }
+
+    @MainActor
+    static func testLiveGuidanceRejectsInvalidFixes() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+        func fix(_ meters: Double, _ offset: Double, accuracy: Double = 3) -> CLLocation {
+            CLLocation(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: meters / 111_195),
+                       altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 3,
+                       course: 90, speed: 5, timestamp: clock.date.addingTimeInterval(offset))
+        }
+        let route = TestRoute(instructions: "Arrive", coordinates: [fix(0, 0).coordinate, fix(1000, 0).coordinate])
+        engine.startNavigation(with: route, initialLocation: fix(0, -9))
+        assert(engine.processExternalLocation(fix(50, -3)), "first live fix accepted")
+        let count = manager.sentGPSPositions.count
+        for rejected in [fix(999, -5), fix(999, -3), fix(999, -12), fix(999, 3),
+                         fix(999, -1, accuracy: -1), fix(999, -1, accuracy: 101)] {
+            assert(!engine.processExternalLocation(rejected), "bad observation rejected")
+        }
+        assert(engine.isNavigating && manager.sentGPSPositions.count == count,
+               "reordered fixes cannot publish a pose or trigger arrival")
+        assert(engine.processExternalLocation(fix(50, -2)) && engine.processExternalLocation(fix(60, -1)),
+               "new captures at the same coordinate and subsequent progress are accepted")
+        assert((engine.routeRemainingDistance ?? 0) > 900, "monotonic distance was not poisoned")
+        engine.stopNavigation()
     }
 
     @MainActor

@@ -564,16 +564,7 @@ final class WatchNavigationManager: ObservableObject {
     }
 
     private func receive(_ locations: [CLLocation]) {
-        guard let location = locations.last,
-              RouteCoordinateV1(
-                latitude: location.coordinate.latitude,
-                longitude: location.coordinate.longitude
-              ).isValid,
-              location.horizontalAccuracy >= 0,
-              now().timeIntervalSince(location.timestamp) >= -5,
-              now().timeIntervalSince(location.timestamp) <= 60 else {
-            return
-        }
+        guard let location = locations.last else { return }
         let sample = NavigationLocationSampleV1(
             coordinate: RouteCoordinateV1(
                 latitude: location.coordinate.latitude,
@@ -585,6 +576,12 @@ final class WatchNavigationManager: ObservableObject {
             altitudeMeters: location.altitude,
             timestamp: location.timestamp
         )
+        // A retry can explicitly reuse the latest fix to make an initial
+        // request, without feeding an active matcher twice.
+        let retry: Bool
+        if case .waitingForOnlineLocation = state { retry = sample == lastLocation } else { retry = false }
+        guard sample.isUsableLiveFix(at: now(), after: retry ? nil : lastLocation?.timestamp,
+                                     futureTolerance: 5) else { return }
         lastLocation = sample
         invalidateRequestAfterMaterialMotion(to: sample.coordinate)
 
@@ -1084,10 +1081,6 @@ final class WatchNavigationManager: ObservableObject {
     private func isUsableRoutingLocation(
         _ location: NavigationLocationSampleV1
     ) -> Bool {
-        location.coordinate.isValid &&
-            location.horizontalAccuracyMeters >= 0 &&
-            location.horizontalAccuracyMeters <= 100 &&
-            now().timeIntervalSince(location.timestamp) >= -5 &&
-            now().timeIntervalSince(location.timestamp) <= 60
+        location.isUsableLiveFix(at: now(), after: nil, futureTolerance: 5)
     }
 }

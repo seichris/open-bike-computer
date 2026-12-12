@@ -7,6 +7,15 @@ struct NavigationLocationSampleV1: Equatable {
     let speedMetersPerSecond: Double
     let altitudeMeters: Double
     let timestamp: Date
+
+    /// Apply only at the live input boundary. Recovery, simulation and BLE
+    /// readiness replays do not represent new observations.
+    func isUsableLiveFix(at now: Date, after previous: Date?, futureTolerance: TimeInterval = 1) -> Bool {
+        coordinate.isValid && (0...100).contains(horizontalAccuracyMeters) &&
+            courseDegrees.isFinite && speedMetersPerSecond.isFinite && altitudeMeters.isFinite &&
+            (-futureTolerance...10).contains(now.timeIntervalSince(timestamp)) &&
+            (previous.map { timestamp > $0 } ?? true)
+    }
 }
 
 enum NavigationModeV1: String, Codable, Equatable {

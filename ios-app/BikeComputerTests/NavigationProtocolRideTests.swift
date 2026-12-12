@@ -9268,19 +9268,21 @@ extension NavigationProtocolTests {
             CLLocationCoordinate2D(latitude: 37.0100, longitude: -122.0000),
         ])
         let base = Date()
+        let observationClock = TestClock(base)
         func fix(northMeters: Double, second: Int) -> CLLocation {
-            CLLocation(
+            observationClock.date = base.addingTimeInterval(Double(second))
+            return CLLocation(
                 coordinate: CLLocationCoordinate2D(
                     latitude: start.coordinate.latitude + northMeters / 111_000,
                     longitude: start.coordinate.longitude),
                 altitude: 0, horizontalAccuracy: 5, verticalAccuracy: -1,
                 course: 0, speed: -1,
-                timestamp: base.addingTimeInterval(Double(second) - 600))
+                timestamp: observationClock.date)
         }
         let manager = TestBLEManager()
         manager.isConnected = true
         manager.isNavigationReady = true
-        let engine = NavigationEngine()
+        let engine = NavigationEngine(now: observationClock.now)
         engine.setBLEManager(manager)
         engine.startNavigation(with: route, initialLocation: start)
         let jitter = [0.0, 2.5, -1.5, 3.0, -2.0, 4.0, -3.5]
@@ -10246,7 +10248,7 @@ extension NavigationProtocolTests {
         manager.isConnected = true
         manager.isNavigationReady = true
 
-        let clock = TestClock()
+        let clock = TestClock(Date())
         let engine = NavigationEngine(now: clock.now)
         engine.setBLEManager(manager)
 
