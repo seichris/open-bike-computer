@@ -38,9 +38,12 @@ text can follow the rider's language.
   instruction**, English included, in the device's language from one set of
   templates. Do not render text on the phone.
 - Four steps. Each builds part of the final design, with no stopgap to
-  remove later, and ships on its own. The first two change nothing a rider
-  reads in English except that "Straße", "Champs-Élysées" and "Łódź" stop
-  losing their marks.
+  remove later, and ships on its own. Step 1 changes nothing a rider sees.
+  Step 2 changes what an English rider reads in four ways: names keep their
+  marks ("Straße", "Champs-Élysées", "Łódź"), turn instructions come from the
+  app's templates instead of the route service's and Apple Maps' sentences,
+  device status texts are chosen by state, and a Bicino on older firmware is
+  asked to update before it navigates. Its checks cover all four.
 
 ## Decisions for Chris
 
@@ -388,12 +391,22 @@ service's own sentences:
 What it costs: the route service gives a turn type and a sentence today, not
 the street as a field. The service adds `street` and `exit` to each maneuver
 (a small backend change). Apple Maps has no such fields, so for its steps the
-app keeps reading the street out of the sentence as it does today. English
+app keeps reading the street out of the sentence as it does today. The same
+reader is the fallback for any route-service maneuver without the fields: a
+route saved before the deploy, an app that reaches an older server, or a
+server rolled back. The service deploys first, and the app's step-2 release
+follows only once the fields are live; a test feeds the app a maneuver without
+them and expects the street read from the sentence. English
 comes from the same templates as the other languages, so there is one code
 path, and its wording is checked against today's on the same routes.
 
 **The street line and the split.** The app sends the action and the street as
-two parts with a separator, and the device stops looking for " onto ".
+two parts with a separator, and the device stops looking for " onto ". A
+packet with no separator is an action with an empty street, which the device
+draws whole. Arrivals and roundabouts without a name use that form anyway, so
+a packet from an older client, such as a Watch app that updates after the
+iPhone app, still shows its whole English sentence instead of nothing. The
+host tests cover both forms, and `docs/ble-protocol.md` states it.
 
 **The 63 bytes.** A German or French sentence is about a quarter longer than
 the English one, and a Chinese character is three bytes. With the street sent
@@ -450,6 +463,15 @@ firmware does not advertise bit `12` is asked to update through the app's
 existing firmware-update flow before it navigates; the firmware and the app
 of each step are released together. The minimum client version is recorded
 in `docs/ble-protocol.md` as usual.
+
+**Release order and recovery.** Recovery from a bad step-2 release is a
+forward fix: an App Store release cannot be rolled back, and with no writer
+for older firmware, putting a board back on step-1 firmware would stop it
+navigating with the new app. So the order is fixed. The route service deploys
+first. Step-2 firmware for every shipped target (1.75, 2.06 and the 1.75 GNSS
+variant) passes its own physical gate and is published. Only then does the
+app go out. If a target's firmware has to be withdrawn after that, the fix is
+a new firmware release for that target, not a downgrade.
 
 **The Ride Stats preview in the app** is rendered from the firmware's own
 screen code into an image atlas (`tools/ride_stats_preview`). Once the tile
@@ -579,7 +601,7 @@ production image.
 | Step | Delivers | Size | Board check | Rides on |
 | --- | --- | --- | --- | --- |
 | **1. String table, English only** | Every device string moved into the string file and looked up by name. The generator, the tests of section 7, the measuring test and the render sheets exist, for English. Text-bearing parts moved out of `mainScr.cpp`. | About +5 KB (estimate) | None beyond the release's usual start-up check: the renders before and after must be identical pixel for pixel. | Any firmware release. No app change. |
-| **2. Letters, language plumbing and instructions** | The 211 Western and Central European letters in all fonts. Capability bit `12`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75 and 2.06: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens. E-paper: names on its panel. A spoken ride on a phone per language. | One firmware release, one app release and a route-service deploy, together. The app asks older firmware to update. |
+| **2. Letters, language plumbing and instructions** | The 211 Western and Central European letters in all fonts. Capability bit `12`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75, 2.06 and the 1.75 GNSS variant, each its own gate: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens; a one-part packet still drawn whole. E-paper: names on its panel. A spoken ride on a phone per language. | A route-service deploy, then firmware for every shipped target after its gate, then the app (section 5, "Release order and recovery"). The app asks older firmware to update. |
 | **3. German, French, Spanish, Italian** | The device's own screens in four languages. The app's "Bicino language" choice, each language's dates and decimal comma, layout fixes, the Ride Stats preview per language. | About +20 KB (estimate) | 1.75 and 2.06: one pass through every screen in the longest language, plus the screens the measuring test flagged, in each language. GNSS: start-up and one screen. E-paper: its own strings. | One firmware release and one app release. |
 | **4. Chinese, both variants** | The device's screens and instruction wording in Traditional and Simplified Chinese from fonts in the image, with 16 px as the smallest Chinese size. Street and place names in Latin letters. | About +250 KB (estimate) | 1.75 and 2.06: every screen, with attention to 16 px text and line breaks. A ride with moving numbers for frame time. Not e-paper. | One firmware release and one app release. |
 
@@ -615,7 +637,15 @@ gate.
   may take some first.
 - **A Bicino that misses the update.** With no compatibility path, a board
   whose firmware predates step 2 gets no turn instructions until it is
-  updated. The app's update flow has to make that one tap.
+  updated. The app's update flow has to make that one tap. Recovery is a
+  forward fix only, which is why the firmware for every target passes its
+  gate before the app ships (section 5).
+- **Clients that update late.** A Watch app older than the iPhone app still
+  sends today's one-part packet; step-2 firmware draws it whole as the action
+  (section 4), in English, until the Watch app updates.
+- **Missing street fields.** Routes saved before the route-service deploy,
+  or a rolled-back server, have no `street` or `exit`; the app reads the
+  street from the sentence, as it does for Apple Maps (section 4).
 - **English wording moves to templates.** Today's English comes from the
   route service and Apple Maps. Step 2 replaces it with the app's own
   sentences; a comparison over saved routes has to show nothing got worse.
