@@ -24,6 +24,10 @@ keep the two alike. The first row that fits decides:
 11. Anything else (a 5xx, a 2xx without an upload ID): unclear on the post;
     the status read is repeated.
 
+An answer that is not UTF-8 JSON, is over 64 KiB, or nests arrays and objects
+more than 32 deep counts as no answer: unclear on the post, read again on a
+status read.
+
 Wording is matched after JSON and HTML escapes are undone, without regard to
 case. Nothing of Strava's wording leaves this module: the result is one of
 Bicino's own codes and, at most, an activity number.
@@ -79,6 +83,9 @@ _ACTIVITY_NUMBER = re.compile(r"(?:/activities/|(?<![a-z])activity\s+)([1-9][0-9
 _JSON_ESCAPE = re.compile(r"\\(?:u([0-9a-fA-F]{4})|([\"\\/bfnrt]))")
 _JSON_SIMPLE = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 MAXIMUM_ANSWER_BYTES = 64 * 1024
+# Strava's answers are flat. Anything nested deeper is no answer, decided
+# before parsing so that every parser (and the app's) gives the same result.
+MAXIMUM_ANSWER_DEPTH = 32
 
 
 @dataclass(frozen=True)
@@ -136,8 +143,14 @@ def _document(body: bytes) -> dict[str, object]:
     if len(body) > MAXIMUM_ANSWER_BYTES:
         return {}
     try:
-        value = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return {}
+    if _depth(text) > MAXIMUM_ANSWER_DEPTH:
+        return {}
+    try:
+        value = json.loads(text)
+    except (ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -151,6 +164,28 @@ def _envelope_text(errors: object) -> str:
         for item in errors[:16] if isinstance(item, dict)
         for key in ("code", "field")
     )
+
+
+def _depth(text: str) -> int:
+    """How deeply arrays and objects nest, outside strings."""
+    depth = deepest = 0
+    in_string = escaped = False
+    for character in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+        elif character == '"':
+            in_string = True
+        elif character in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif character in "]}":
+            depth -= 1
+    return deepest
 
 
 def _text(value: object) -> str:

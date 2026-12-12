@@ -49,7 +49,9 @@ itself is described in `map-platform/backend/map_platform/strava_outcomes.py`;
 the first row that fits decides. Every case with Strava's wording appears in
 plain form, in upper case, HTML-escaped, with JSON escapes left in the text,
 with both, and with the JSON encoder's own escapes. Each case gives the
-outcome, the activity number and the upload ID. Activity and upload IDs
+outcome, the activity number and the upload ID. An answer that is not UTF-8 JSON, is over 64 KiB or
+nests arrays and objects more than 32 deep is no answer; the depth is counted
+before parsing, outside strings, so every parser gives the same result. Activity and upload IDs
 exceed 53 bits, so a reader that goes through a double fails.
 
 `test_strava_outcomes.py` checks the server against every case; the app's
