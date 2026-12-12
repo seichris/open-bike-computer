@@ -863,6 +863,11 @@ struct NavigationProtocolTests {
             return
         }
         if CommandLine.arguments.contains("--firmware-install-intent-only") {
+            testFirmwareUpdateAvailabilitySemantics()
+            testFirmwareOperationReceiptReconciliation()
+            await testFirmwareManifestChannelSelection()
+            await testFirmwareInstallRejectsOversizedImageBeforeAnyWrite()
+            await testFirmwarePendingIdentityReconciliation()
             testFirmwareLocalPreparationRecovery()
             await testFirmwareStalePendingRecordRecovery()
             await testFirmwareInstallRetainsOriginalDevice()

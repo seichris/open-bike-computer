@@ -816,6 +816,18 @@ private struct MainFirmwareUpdateSection: View {
 
                 ForgetUnfinishedFirmwareUpdateButton(manager: manager)
             }
+        } else if let error = manager.errorMessage, bleManager.isNavigationReady {
+            // Refresh failures invalidate the offer. Keep a way to check again
+            // even though the old Install button has gone away.
+            Section(header: Text("Firmware Update")) {
+                Text(error).font(.caption).foregroundColor(.red)
+                Button {
+                    manager.checkForUpdate(bleManager: bleManager)
+                } label: {
+                    Label("Check for Firmware Update", systemImage: "square.and.arrow.down")
+                }
+                .disabled(manager.isBusy)
+            }
         }
     }
 }

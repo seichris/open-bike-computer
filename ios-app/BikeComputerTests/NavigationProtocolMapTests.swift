@@ -8229,6 +8229,7 @@ extension NavigationProtocolTests {
             ble.setConnectedDeviceIDForTesting(device)
             ble.isNavigationReady = ready
             let object: [String: Any] = ["enabled": false, "mode": "",
+                "bootCheckpoint": ["normalReady": true, "profile": pending.target + "_PRODUCTION", "otaState": "valid"],
                 "firmwareOperation": ["protocolVersion": 1, "operationId": id, "imageSha256": hash, "result": result]]
             let body = try! JSONSerialization.data(withJSONObject: object)
             assert(ble.handleDeviceTransferStatusNotification(Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + body), "receipt parses")
@@ -8384,6 +8385,19 @@ extension NavigationProtocolTests {
         }
     }
 
+    private static func signedOffer(_ manifest: FirmwareReleaseManifest, key: P256.Signing.PrivateKey,
+                                    build: Int? = nil) -> Data {
+        func copy(signature: String?) -> FirmwareReleaseManifest {
+            FirmwareReleaseManifest(
+                schemaVersion: manifest.schemaVersion, target: manifest.target, version: manifest.version,
+                build: build ?? manifest.build, gitSha: manifest.gitSha, size: manifest.size, sha256: manifest.sha256,
+                url: manifest.url, minUpdaterProtocol: manifest.minUpdaterProtocol, signature: signature)
+        }
+        let payload = Data(FirmwareManifestSignatureVerifier.canonicalPayload(for: copy(signature: nil)).utf8)
+        let signature = try! key.signature(for: payload).derRepresentation.base64EncodedString()
+        return try! JSONEncoder().encode(copy(signature: signature))
+    }
+
     @MainActor
     static func testFirmwareManifestChannelSelection() async {
         let key = P256.Signing.PrivateKey()
@@ -8394,19 +8408,13 @@ extension NavigationProtocolTests {
         let base = "https://firmware.invalid/firmware/WAVESHARE_AMOLED_175"
         func signed(build: Int, size: Int, updater: Int = 1,
                     signer: P256.Signing.PrivateKey? = nil) -> Data {
-            var manifest = FirmwareReleaseManifest(
+            let manifest = FirmwareReleaseManifest(
                 schemaVersion: 1, target: "WAVESHARE_AMOLED_175", version: "0.4.\(build)", build: build,
                 gitSha: String(repeating: "c", count: 40), size: size,
                 sha256: String(repeating: "d", count: 64),
                 url: URL(string: "https://firmware.invalid/\(build).bin")!,
                 minUpdaterProtocol: updater, signature: nil)
-            let payload = Data(FirmwareManifestSignatureVerifier.canonicalPayload(for: manifest).utf8)
-            manifest = FirmwareReleaseManifest(
-                schemaVersion: manifest.schemaVersion, target: manifest.target, version: manifest.version,
-                build: manifest.build, gitSha: manifest.gitSha, size: manifest.size, sha256: manifest.sha256,
-                url: manifest.url, minUpdaterProtocol: manifest.minUpdaterProtocol,
-                signature: try! (signer ?? key).signature(for: payload).derRepresentation.base64EncodedString())
-            return try! JSONEncoder().encode(manifest)
+            return signedOffer(manifest, key: signer ?? key)
         }
         let legacy = signed(build: 110, size: 3_000_000)
         let migrated = signed(build: 120, size: 3_500_000)
@@ -8500,7 +8508,6 @@ extension NavigationProtocolTests {
         configuration.protocolClasses = [FirmwarePausedDownloadProtocol.self]
         let session = URLSession(configuration: configuration)
         var downloads = 0
-        FirmwarePausedDownloadProtocol.onStart = { _ in Task { @MainActor in downloads += 1 } }
         defer { session.invalidateAndCancel(); FirmwarePausedDownloadProtocol.onStart = nil }
         let manager = FirmwareUpdateManager(defaults: defaults, session: session)
         // Verified manifest for a dual-4-MiB release that no longer fits 3 MiB.
@@ -8509,7 +8516,21 @@ extension NavigationProtocolTests {
             gitSha: String(repeating: "e", count: 40), size: 3_200_000,
             sha256: String(repeating: "f", count: 64),
             url: URL(string: "https://firmware.invalid/130.bin")!, minUpdaterProtocol: 1, signature: "s")
-        manager.setVerifiedManifestForTesting(manifest)
+        let key = P256.Signing.PrivateKey()
+        manager.manifestPublicKeyForTesting = key.publicKey.x963Representation.base64EncodedString()
+        manager.manifestBaseURLString = "https://firmware.invalid"
+        let dual = signedOffer(manifest, key: key)
+        let legacy = signedOffer(FirmwareReleaseManifest(
+            schemaVersion: 1, target: manifest.target, version: "0.4.0", build: 105,
+            gitSha: manifest.gitSha, size: 2_900_000, sha256: manifest.sha256, url: manifest.url,
+            minUpdaterProtocol: 1, signature: nil), key: key)
+        FirmwarePausedDownloadProtocol.onStart = { request in
+            Task { @MainActor in
+                let path = request.request.url!.path
+                if !path.hasSuffix("/manifest.json") { downloads += 1 }
+                request.complete(with: path.contains("/dual4m/") ? dual : legacy)
+            }
+        }
         let ble = BLEManager()
         ble.setConnectedDeviceIDForTesting("ota-slot-device")
         ble.isConnected = true
@@ -8529,13 +8550,21 @@ extension NavigationProtocolTests {
                     }
                 }
             }))
-        manager.installLatest(bleManager: ble)
-        for _ in 0..<400 where manager.errorMessage == nil {
+        _ = ble.handleDeviceTransferStatusNotification(
+            Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) +
+            Data(legacyStatus.replacingOccurrences(of: "3145728", with: "4194304").utf8))
+        manager.checkForUpdate(bleManager: ble)
+        for _ in 0..<400 where manager.latestManifest == nil {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
-        assertEqual(manager.errorMessage,
-                    FirmwareUpdateError.layoutMigrationRequired(version: "0.5.0", build: 130).errorDescription,
-                    "a legacy-layout device is told to migrate instead of attempting OTA")
+        assertEqual(manager.latestManifest?.build, 130, "first board receives dual-slot offer")
+        ble.setConnectedDeviceIDForTesting("same-build-legacy")
+        manager.installLatest(bleManager: ble)
+        for _ in 0..<400 where manager.layoutMigrationNotice == nil {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        assertEqual(manager.layoutMigrationNotice?.build, 130, "new board is shown the migration notice")
+        assertEqual(manager.latestManifest?.build, 105, "legacy board gets its own compatible offer")
         assertEqual(packets, ["DSTS"], "only the fresh status read happens; no maintenance or transfer command")
         assertEqual(downloads, 0, "the image is never downloaded")
         assert(defaults.data(forKey: "firmware.pendingUpdate") == nil, "no pending operation is recorded")
@@ -8544,7 +8573,8 @@ extension NavigationProtocolTests {
 
     @MainActor
     static func testFirmwareInstallRetainsOriginalDevice() async {
-        for boundary in ["download", "eligibility", "before-task", "reconnect", "unchanged"] {
+        for boundary in ["download", "eligibility", "before-task", "reconnect", "withdrawn", "replaced",
+                         "refresh-error", "manual-error", "origin", "other-board", "busy", "refused", "unchanged"] {
             let suite = "firmware-intent-test.\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
@@ -8563,9 +8593,11 @@ extension NavigationProtocolTests {
                 sha256: FirmwareUpdateManager.sha256Hex(image),
                 url: URL(string: "https://firmware.invalid/image.bin")!,
                 minUpdaterProtocol: 1, signature: nil)
-            // This fixture starts at the already-verified manifest cache. It
-            // tests install orchestration, without changing production trust.
-            manager.setVerifiedManifestForTesting(manifest)
+            let key = P256.Signing.PrivateKey()
+            manager.manifestPublicKeyForTesting = key.publicKey.x963Representation.base64EncodedString()
+            manager.manifestBaseURLString = "https://firmware.invalid"
+            let offer = signedOffer(manifest, key: key)
+            let replacement = signedOffer(manifest, key: key, build: boundary == "withdrawn" ? 1 : 88)
             let ble = BLEManager()
             func ready() {
                 ble.setConnectedDeviceIDForTesting("ota-intent-device-a")
@@ -8595,8 +8627,20 @@ extension NavigationProtocolTests {
             ble.installNavigationWriteEndpoint(endpoint)
             var download: FirmwarePausedDownloadProtocol?
             var downloadCount = 0
+            var offers = 0
             FirmwarePausedDownloadProtocol.onStart = { request in
                 Task { @MainActor in
+                    if request.request.url!.lastPathComponent == "manifest.json" {
+                        offers += 1
+                        if offers > 1 && ["withdrawn", "replaced"].contains(boundary) {
+                            request.complete(with: replacement)
+                        } else if offers > 1 && ["refresh-error", "manual-error"].contains(boundary) {
+                            request.complete(with: Data("invalid".utf8))
+                        } else {
+                            request.complete(with: offer)
+                        }
+                        return
+                    }
                     downloadCount += 1
                     download = request
                 }
@@ -8608,6 +8652,19 @@ extension NavigationProtocolTests {
                 assert(condition(), "firmware intent fixture reached \(boundary) boundary")
             }
 
+            manager.checkForUpdate(bleManager: ble)
+            await waitUntil { manager.latestManifest?.build == 87 }
+            if boundary == "manual-error" {
+                manager.checkForUpdate(bleManager: ble)
+                await waitUntil { manager.errorMessage != nil }
+                assert(manager.latestManifest == nil, "failed manual refresh removes the offer")
+                continue
+            }
+            if boundary == "origin" {
+                manager.manifestBaseURLString += "/different"
+                assert(manager.latestManifest == nil, "origin changes invalidate the offer")
+            }
+            if boundary == "other-board" { ble.setConnectedDeviceIDForTesting("ota-intent-device-b") }
             manager.installLatest(bleManager: ble)
             if boundary == "before-task" {
                 ble.setConnectedDeviceIDForTesting("ota-intent-device-b")
@@ -8620,6 +8677,16 @@ extension NavigationProtocolTests {
                 ble.setConnectedDeviceIDForTesting("ota-intent-device-b")
             }
             status(eligible)
+            if ["withdrawn", "replaced", "refresh-error", "origin", "other-board"].contains(boundary) {
+                await waitUntil { !manager.isBusy || download != nil }
+                assertEqual(offers, 2, "install rechecks the live channel")
+                assertEqual(downloadCount, 0, "stale selection never downloads the immutable image")
+                assertEqual(packets, ["DSTS"], "no prepare for changed offer or board")
+                let revised: Int? = boundary == "refresh-error" ? nil :
+                    boundary == "withdrawn" ? 1 : boundary == "replaced" ? 88 : 87
+                assertEqual(manager.latestManifest?.build, revised, "only the refreshed offer survives")
+                continue
+            }
             if boundary == "eligibility" {
                 await waitUntil { !manager.isBusy || download != nil }
                 assert(download == nil, "stale eligibility must stop before downloading an update")
@@ -8645,22 +8712,43 @@ extension NavigationProtocolTests {
                     ble.installNavigationWriteEndpoint(endpoint)
                     assert(ble.transferConnectionEpoch != oldEpoch, "fixture reconnect changes epoch")
                 }
+                if boundary == "busy" {
+                    status(#"{"enabled":true,"mode":"debug","firmware":{"otaEligible":true}}"#)
+                } else if boundary == "refused" {
+                    ble.installNavigationWriteEndpoint(nil)
+                }
                 download!.complete(with: image)
+                if boundary == "busy" || boundary == "refused" {
+                    await waitUntil { !manager.isBusy }
+                    assert(!packets.contains("DTRNprepare|firmware"), "local refusal sends no prepare")
+                    assert(defaults.data(forKey: "firmware.pendingUpdate") == nil,
+                           "untransmitted preparation never blocks a second install")
+                    status(eligible)
+                    ble.installNavigationWriteEndpoint(endpoint)
+                    packets.removeAll()
+                    manager.installLatest(bleManager: ble)
+                    await waitUntil { packets.contains("DSTS") }
+                    status(eligible)
+                    await waitUntil { downloadCount == 2 }
+                    download!.complete(with: image)
+                }
                 await waitUntil { !manager.isBusy || packets.contains("DTRNprepare|firmware") }
             }
             let prepared = packets.contains("DTRNprepare|firmware")
-            assertEqual(prepared, boundary == "unchanged",
+            let shouldPrepare = ["unchanged", "busy", "refused"].contains(boundary)
+            assertEqual(prepared, shouldPrepare,
                         "only the original live connection may enter firmware maintenance after \(boundary)")
             await waitUntil { !manager.isBusy }
-            if boundary != "unchanged" {
+            if !shouldPrepare {
                 assertEqual(manager.errorMessage, FirmwareUpdateError.deviceNotReady.errorDescription,
                             "changed install owner is rejected at \(boundary)")
             }
-            if boundary == "unchanged", let data = defaults.data(forKey: "firmware.pendingUpdate") {
+            if shouldPrepare, let data = defaults.data(forKey: "firmware.pendingUpdate") {
                 let pending = try! JSONDecoder().decode(PendingFirmwareUpdate.self, from: data)
                 assertEqual(pending.deviceID, "ota-intent-device-a", "pending OTA keeps the original device")
+                assertEqual(pending.transactionStage, .maintenanceRequested, "prepare uncertainty survives errors")
             } else {
-                assert(boundary != "unchanged", "a possibly accepted command retains its pending operation")
+                assert(!shouldPrepare, "a possibly accepted command retains its pending operation")
                 manager.reconcilePendingUpdate(bleManager: ble)
                 assert(defaults.data(forKey: "firmware.pendingUpdate") == nil,
                        "an aborted local preparation remains retryable after status reconciliation")
@@ -8784,8 +8872,8 @@ extension NavigationProtocolTests {
         _ = store(withCorrelation)
         FirmwareUpdateManager(defaults: defaults).reconcilePendingUpdate(bleManager: board(build: 110))
         let correlated = try! JSONDecoder().decode(PendingFirmwareUpdate.self, from: defaults.data(forKey: key)!)
-        assertEqual(correlated.transactionStage, .rolledBack,
-                    "a correlated record keeps its own rollback resolution, which no longer blocks installs")
+        assertEqual(correlated.transactionStage, .failed,
+                    "a legacy unresolved record does not claim confirmed rollback")
 
         // A refused install names the reason and leaves the record untouched.
         var forOtherBoard = legacy; forOtherBoard.deviceID = "device-a"
@@ -8918,6 +9006,63 @@ extension NavigationProtocolTests {
             "a post-commit transaction returning to the old ready image is rollback"
         )
 
+        func stored() -> PendingFirmwareUpdate {
+            try! JSONDecoder().decode(PendingFirmwareUpdate.self, from: defaults.data(forKey: "firmware.pendingUpdate")!)
+        }
+        for outcome in [FirmwareUpdateTransactionStage.rolledBack, .failed, .cancelled] {
+            var terminal = stored()
+            terminal.transactionStage = outcome
+            defaults.set(try! JSONEncoder().encode(terminal), forKey: "firmware.pendingUpdate")
+            for device in ["device-a", "device-b", "device-a"] {
+                cancelledBLE.setConnectedDeviceIDForTesting(device)
+                FirmwareUpdateManager(defaults: defaults).reconcilePendingUpdate(bleManager: cancelledBLE)
+                assertEqual(stored(), terminal, "terminal history is immutable on poll and device change")
+                assert(!FirmwareUpdateManager.blocksNewInstall(stored()), "a finished record cannot block another install")
+            }
+        }
+
+        var lostFinalize = postCommit
+        lostFinalize.transactionStage = .finalizing
+        defaults.set(try! JSONEncoder().encode(lostFinalize), forKey: "firmware.pendingUpdate")
+        cancelledBLE.setConnectedDeviceIDForTesting("device-b")
+        rollbackManager.reconcilePendingUpdate(bleManager: cancelledBLE)
+        assertEqual(stored(), lostFinalize, "another board cannot erase the finalize boundary")
+        cancelledBLE.setConnectedDeviceIDForTesting("device-a")
+        rollbackManager.reconcilePendingUpdate(bleManager: cancelledBLE)
+        assertEqual(stored().transactionStage, .failed, "lost finalize response alone cannot prove rollback")
+
+        let release = FirmwareReleaseManifest(schemaVersion: 1, target: postCommit.target, version: postCommit.version,
+            build: postCommit.build, gitSha: postCommit.gitSha, size: 30, sha256: String(repeating: "d", count: 64),
+            url: URL(string: "https://firmware.invalid/100.bin")!, minUpdaterProtocol: 1, signature: nil)
+        for (suffix, state, current, installed) in [
+            ("_PRODUCTION", "valid", true, true), ("_PRODUCTION", "untracked", true, false),
+            ("_PRODUCTION", "undefined", true, false), ("_PRODUCTION", "pending_verify", false, false),
+            ("_PERSONAL", "valid", false, false), ("_USB_RECOVERY_VALIDATION", "valid", false, false),
+            ("", "valid", false, false)
+        ] {
+            defaults.set(try! JSONEncoder().encode(postCommit), forKey: "firmware.pendingUpdate")
+            let ble = BLEManager()
+            ble.setConnectedDeviceIDForTesting("device-a")
+            ble.isNavigationReady = true
+            var checkpoint: [String: Any] = ["normalReady": true, "otaState": state]
+            if !suffix.isEmpty { checkpoint["profile"] = release.target + suffix }
+            let object: [String: Any] = ["enabled": false, "mode": "", "bootCheckpoint": checkpoint,
+                "firmware": ["target": release.target, "version": release.version, "build": release.build,
+                             "gitSha": release.gitSha]]
+            let body = try! JSONSerialization.data(withJSONObject: object)
+            assert(ble.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + body), "boot checkpoint parses")
+            let manager = FirmwareUpdateManager(defaults: defaults)
+            assertEqual(manager.availabilityMessage(for: release, bleManager: ble) == "firmware is current",
+                        current, "display checks source and profile \(suffix) \(state)")
+            manager.reconcilePendingUpdate(bleManager: ble)
+            assertEqual(defaults.data(forKey: "firmware.pendingUpdate") == nil, installed,
+                        "only confirmed production OTA completes \(suffix) \(state)")
+            if state == "pending_verify" {
+                assertEqual(stored().transactionStage, .rebooting, "a trial remains unresolved")
+            }
+        }
+
         defaults.set(
             try! JSONEncoder().encode(requested),
             forKey: "firmware.pendingUpdate"
@@ -8960,6 +9105,25 @@ extension NavigationProtocolTests {
             "firmware update status unresolved",
             "lost acknowledgement remains unresolved and is never replayed blindly"
         )
+        assertEqual(stored().transactionStage, .maintenanceRequested, "active maintenance preserves possible send")
+        let idleStatus = """
+        {"enabled":false,"mode":"","maintenance":{"supported":true,"active":false,"stage":"normal"},"bootCheckpoint":{"normalReady":true,"maintenance":false},"firmware":{"status":"idle","target":"WAVESHARE_AMOLED_175","version":"0.3.4","build":96}}
+        """
+        for stage in [FirmwareUpdateTransactionStage.maintenanceRequested, .unresolved] {
+            var interrupted = lostAcknowledgement
+            interrupted.transactionStage = stage
+            interrupted.operationID = String(repeating: "e", count: 32)
+            interrupted.imageSHA256 = String(repeating: "f", count: 64)
+            defaults.set(try! JSONEncoder().encode(interrupted), forKey: "firmware.pendingUpdate")
+            let relaunched = FirmwareUpdateManager(defaults: defaults)
+            relaunched.reconcilePendingUpdate(bleManager: cancelledBLE)
+            assertEqual(stored(), interrupted, "no status received since relaunch")
+            assert(maintenanceBLE.handleDeviceTransferStatusNotification(
+                Data(DeviceBLEProtocol.deviceTransferStatusPrefix.utf8) + Data(idleStatus.utf8)), "fresh idle status")
+            relaunched.reconcilePendingUpdate(bleManager: maintenanceBLE)
+            assertEqual(stored().transactionStage, .cancelled, "fresh same-board idle resolves prepare-only uncertainty")
+            assert(!FirmwareUpdateManager.blocksNewInstall(stored()), "retry allowed only after idle confirmation")
+        }
     }
 
     static func testFirmwareDeviceClientSendsSignedBeginRequest() {
