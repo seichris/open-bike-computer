@@ -42,7 +42,10 @@ STRAVA_TOKEN_REFRESH_MARGIN_SECONDS = 5 * 60
 STRAVA_UPLOAD_TOKEN_MINIMUM_SECONDS = 15 * 60
 STRAVA_ACTIVITY_UPLOAD_SCOPE = "activity:write"
 STRAVA_ACTIVITY_UPLOAD_MODES = ("off", "development", "on")
-STRAVA_OAUTH_PURPOSES = ("routeImport", "rideUpload")
+# ``connect`` is the one sign-in of apps that name it: it asks for every
+# permission route import and ride upload need, and is always held for the
+# app's confirmation. The other two are served as before for older apps.
+STRAVA_OAUTH_PURPOSES = ("routeImport", "rideUpload", "connect")
 # Who must confirm every sign-in: Bicino Dev installations only (the default),
 # or everyone.
 STRAVA_SIGN_IN_CONFIRMATION_MODES = ("development", "on")
@@ -52,13 +55,24 @@ STRAVA_SIGN_IN_CONFIRMATION_SECONDS = 5 * 60
 STRAVA_SIGN_IN_CONFIRMATION_HEADER = "X-Bicino-Strava-Sign-In-Confirmation"
 STRAVA_SIGN_IN_CONFIRMATION_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 STRAVA_CONNECTION_IDLE_DAYS = 30
+# A phone that has not used Bicino's server for this long counts as
+# disconnected. The deployment chooses the value up to this limit.
+STRAVA_CONNECTION_IDLE_MAXIMUM_DAYS = 180
+# After a Strava authorization is deleted, only its own ID, why it ended and
+# when are kept, so a phone that was away can still be told.
+STRAVA_ENDED_AUTHORIZATION_RETENTION_SECONDS = 90 * 24 * 60 * 60
+STRAVA_AUTHORIZATION_ID_PATTERN = re.compile(r"auth_[A-Za-z0-9_-]{32}")
+STRAVA_ENDING_REASONS = ("disconnected", "disconnectedEverywhere", "idle", "revoked")
 STRAVA_PENDING_REVOCATION_SECONDS = 30 * 24 * 60 * 60
 STRAVA_STORAGE_SCHEMA_VERSION = 2
 STRAVA_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 STRAVA_SESSION_ID_PATTERN = re.compile(r"oauth_[A-Za-z0-9_-]{24,128}")
 STRAVA_STATE_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,256}")
 STRAVA_INSTALLATION_ID_PATTERN = re.compile(r"inst_v2_[0-9a-f]{32}")
-_KNOWN_CALLBACK_SCOPES = frozenset({"read", "read_all", STRAVA_ACTIVITY_UPLOAD_SCOPE})
+STRAVA_ACTIVITY_READ_SCOPES = ("activity:read", "activity:read_all")
+_KNOWN_CALLBACK_SCOPES = frozenset(
+    {"read", "read_all", *STRAVA_ACTIVITY_READ_SCOPES, STRAVA_ACTIVITY_UPLOAD_SCOPE}
+)
 # Released apps reject a connection status that names any other scope, so the
 # upload permission is reported through its own field instead.
 _STATUS_SCOPES = frozenset({"read", "read_all"})
@@ -75,6 +89,7 @@ class StravaIntegrationError(RuntimeError):
         "invalid_strava_route_id": "The Strava route URL is invalid.",
         "installation_credential_required": "A Bicino installation credential is required.",
         "strava_not_connected": "Connect Bicino to Strava to continue.",
+        "strava_sign_in_unconfirmed": "Connect Strava again on this iPhone to continue.",
         "strava_scope_required": "Reconnect Strava with private-route permission.",
         "strava_activity_scope_required": "Reconnect Strava and allow uploading activities.",
         "strava_activity_upload_unavailable": "Ride upload to Strava is not available.",
@@ -125,6 +140,9 @@ class StravaConnectionRecord:
     # The upload consent of a connection owned by one installation. It is read
     # with the tokens, so the two always describe the same sign-in.
     allows_activity_upload: bool = False
+    # Bicino's own random ID of this authorization. It stays while the server
+    # holds the authorization and is never derived from anything of Strava's.
+    authorization_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +156,8 @@ class StravaOAuthSession:
     activity_upload: bool = False
     # The sign-in takes effect only once the app that started it confirms it.
     confirmation_required: bool = False
+    # The one sign-in (purpose ``connect``): every permission was asked for.
+    full_access: bool = False
 
 
 @dataclass(frozen=True)
@@ -148,6 +168,17 @@ class StravaConnectionAccess:
     # The connection belongs to this installation alone. Its upload consent
     # then lives on the connection itself, not on a link.
     owned: bool = False
+    # This installation was linked by a sign-in that its own app confirmed.
+    sign_in_confirmed: bool = False
+
+
+@dataclass(frozen=True)
+class StravaConnectionEnding:
+    """Why an authorization a phone knew ended, and when the server deleted it."""
+
+    reason: str
+    ended_at: float
+    deleted_at: float | None
 
 
 @dataclass(frozen=True)
@@ -344,7 +375,7 @@ class StravaIntegrationConfig:
             "MAP_PLATFORM_STRAVA_CONNECTION_IDLE_TTL_DAYS",
             default=STRAVA_CONNECTION_IDLE_DAYS,
             minimum=1,
-            maximum=STRAVA_CONNECTION_IDLE_DAYS,
+            maximum=STRAVA_CONNECTION_IDLE_MAXIMUM_DAYS,
         )
         if not configured:
             return cls(
@@ -434,8 +465,11 @@ class StravaIntegrationStore:
         expires_at: float,
         activity_upload: bool = False,
         confirmation_required: bool = False,
+        full_access: bool = False,
     ) -> None:
         _validate_session_values(session_id, state, installation_id)
+        if full_access and not confirmation_required:
+            raise ValueError("the one Strava sign-in is always held for confirmation")
         with self._transaction() as connection:
             connection.execute(
                 """
@@ -443,8 +477,8 @@ class StravaIntegrationStore:
                     session_id, state_hash, installation_id,
                     deployment_channel, created_at, expires_at,
                     consumed_at, terminal_result, activity_upload,
-                    confirmation_required
-                ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+                    confirmation_required, full_access
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -455,6 +489,7 @@ class StravaIntegrationStore:
                     expires_at,
                     bool(activity_upload),
                     bool(confirmation_required),
+                    bool(full_access),
                 ),
             )
 
@@ -472,7 +507,7 @@ class StravaIntegrationStore:
                 """
                 SELECT session_id, installation_id, deployment_channel,
                        created_at, expires_at, consumed_at, activity_upload,
-                       confirmation_required
+                       confirmation_required, full_access
                 FROM oauth_sessions
                 WHERE state_hash = ?
                 """,
@@ -507,6 +542,7 @@ class StravaIntegrationStore:
                 expires_at=float(row[4]),
                 activity_upload=bool(row[6]),
                 confirmation_required=bool(row[7]),
+                full_access=bool(row[8]),
             )
         finally:
             connection.close()
@@ -575,7 +611,8 @@ class StravaIntegrationStore:
             row = connection.execute(
                 """
                 SELECT created_at, expires_at, consumed_at, activity_upload,
-                       confirmation_hash, held_key_id, held_nonce, held_ciphertext
+                       confirmation_hash, held_key_id, held_nonce, held_ciphertext,
+                       full_access
                 FROM oauth_sessions
                 WHERE session_id = ? AND installation_id = ? AND deployment_channel = ?
                   AND terminal_result = 'approved'
@@ -598,7 +635,10 @@ class StravaIntegrationStore:
             connection.commit()
         finally:
             connection.close()
-        created_at, expires_at, consumed_at, activity_upload, expected, key_id, nonce, sealed = row
+        (
+            created_at, expires_at, consumed_at, activity_upload, expected,
+            key_id, nonce, sealed, full_access,
+        ) = row
         if (
             consumed_at is None
             or float(consumed_at) + STRAVA_SIGN_IN_CONFIRMATION_SECONDS <= now
@@ -623,6 +663,7 @@ class StravaIntegrationStore:
                 expires_at=float(expires_at),
                 activity_upload=bool(activity_upload),
                 confirmation_required=True,
+                full_access=bool(full_access),
             ),
             code=code,
             scopes=scopes,
@@ -659,26 +700,37 @@ class StravaIntegrationStore:
         previous_link: tuple[str, str] | None = None,
         migrate_production_links: bool = False,
         end_upload_consents: bool = False,
+        confirmed: bool = False,
     ) -> None:
         """Store a sign-in's tokens.
 
         A sign-in never turns uploads on by itself: every link or connection it
         writes starts without the upload consent, which only
-        ``allow_activity_upload`` records.
+        ``allow_activity_upload`` records. ``confirmed`` says that the app which
+        started the sign-in confirmed it; only such a link is recorded as one.
+
+        The authorization keeps its ID while the server holds it for the same
+        athlete. A row that had ended, or that held another athlete, gets a new
+        one, and the old one is recorded as ended and deleted.
         """
         key_id, nonce, ciphertext = self._encrypt(installation_id, bundle)
         grants_activity_upload = STRAVA_ACTIVITY_UPLOAD_SCOPE in bundle.granted_scopes
         with self._transaction() as connection:
+            authorization_id = self._continuing_authorization_id(
+                connection, installation_id, bundle.athlete_id, now=connected_at,
+            )
             updated = connection.execute(
                 """
                 INSERT INTO connections(
                     installation_id, key_id, nonce, ciphertext,
                     token_revision, connected_at, last_used_at,
                     state, refresh_lease_id, refresh_lease_expires_at,
-                    updated_at, revocation_started_at, allows_activity_upload
-                ) VALUES (?, ?, ?, ?, 1, ?, ?, 'active', NULL, NULL, ?, NULL, 0)
+                    updated_at, revocation_started_at, allows_activity_upload,
+                    authorization_id
+                ) VALUES (?, ?, ?, ?, 1, ?, ?, 'active', NULL, NULL, ?, NULL, 0, ?)
                 ON CONFLICT(installation_id) DO UPDATE SET
                     allows_activity_upload = 0,
+                    authorization_id = excluded.authorization_id,
                     key_id = excluded.key_id,
                     nonce = excluded.nonce,
                     ciphertext = excluded.ciphertext,
@@ -700,6 +752,7 @@ class StravaIntegrationStore:
                     connected_at,
                     connected_at,
                     connected_at,
+                    authorization_id,
                     link is None or migrate_production_links,
                 ),
             )
@@ -720,15 +773,16 @@ class StravaIntegrationStore:
                     f"""
                     INSERT INTO {table}(
                         deployment_channel, installation_id, grant_id, last_used_at,
-                        allows_private_routes, allows_activity_upload
-                    ) VALUES (?, ?, ?, ?, ?, 0)
+                        allows_private_routes, allows_activity_upload, sign_in_confirmed
+                    ) VALUES (?, ?, ?, ?, ?, 0, ?)
                     ON CONFLICT(deployment_channel, installation_id) DO UPDATE SET
                         grant_id = excluded.grant_id, last_used_at = excluded.last_used_at,
                         allows_private_routes = excluded.allows_private_routes,
-                        allows_activity_upload = 0
+                        allows_activity_upload = 0,
+                        sign_in_confirmed = excluded.sign_in_confirmed
                     """,
                     (channel, linked_installation, installation_id, connected_at,
-                     "read_all" in bundle.granted_scopes),
+                     "read_all" in bundle.granted_scopes, bool(confirmed)),
                 )
                 if not grants_activity_upload or end_upload_consents:
                     # The newest provider token cannot upload, or the one before
@@ -749,20 +803,97 @@ class StravaIntegrationStore:
                     if migrate_production_links:
                         # Same-athlete legacy rows have already been consolidated.
                         # A remaining row belongs to a prior connection.
-                        connection.execute(
+                        ended = connection.execute(
                             """
                             UPDATE connections
                             SET state = 'pending_revocation', revocation_started_at = ?,
                                 refresh_lease_id = NULL, refresh_lease_expires_at = NULL, updated_at = ?
                             WHERE installation_id = ? AND state = 'active'
+                            RETURNING authorization_id
                             """,
                             (connected_at, connected_at, linked_installation),
-                        )
+                        ).fetchone()
+                        if ended is not None:
+                            self._end_authorization(
+                                connection, ended[0], "disconnected", now=connected_at,
+                            )
                     else:
-                        connection.execute(
-                            "DELETE FROM connections WHERE installation_id = ?",
+                        removed = connection.execute(
+                            """
+                            DELETE FROM connections WHERE installation_id = ?
+                            RETURNING authorization_id
+                            """,
                             (linked_installation,),
-                        )
+                        ).fetchone()
+                        if removed is not None:
+                            self._end_authorization(
+                                connection, removed[0], "disconnected",
+                                now=connected_at, deleted=True,
+                            )
+
+    def _continuing_authorization_id(
+        self, connection: sqlite3.Connection, grant_id: str, athlete_id: str, *, now: float,
+    ) -> str:
+        """The ID the authorization stored under ``grant_id`` has after this sign-in."""
+        row = connection.execute(
+            """
+            SELECT authorization_id, state, key_id, nonce, ciphertext
+            FROM connections WHERE installation_id = ?
+            """,
+            (grant_id,),
+        ).fetchone()
+        if row is None:
+            return _new_authorization_id()
+        previous_id, state, key_id, nonce, ciphertext = row
+        same_athlete = False
+        try:
+            same_athlete = self._decrypt(
+                installation_id=grant_id, key_id=str(key_id),
+                nonce=bytes(nonce), ciphertext=bytes(ciphertext),
+            ).athlete_id == athlete_id
+        except StravaIntegrationError:
+            same_athlete = False
+        if previous_id is not None and state == "active" and same_athlete:
+            return str(previous_id)
+        if previous_id is not None:
+            # The authorization this row held has ended: it was being revoked,
+            # or it was another athlete's. Its tokens are replaced now.
+            self._end_authorization(
+                connection, previous_id, "disconnected", now=now, deleted=True,
+            )
+        return _new_authorization_id()
+
+    @staticmethod
+    def _end_authorization(
+        connection: sqlite3.Connection,
+        authorization_id: object,
+        reason: str,
+        *,
+        now: float,
+        deleted: bool = False,
+    ) -> None:
+        """Record that an authorization ended, and when its data was deleted.
+
+        The first reason recorded stands. A deletion is recorded once.
+        """
+        if authorization_id is None:
+            return
+        if reason not in STRAVA_ENDING_REASONS:
+            raise ValueError("Strava ending reason is invalid")
+        connection.execute(
+            """
+            INSERT INTO strava_ended_authorizations(
+                authorization_id, reason, ended_at, deleted_at
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT(authorization_id) DO UPDATE SET
+                deleted_at = COALESCE(strava_ended_authorizations.deleted_at, excluded.deleted_at)
+            """,
+            (str(authorization_id), reason, now, now if deleted else None),
+        )
+        # The ending answers every phone now; why each phone left is not needed.
+        connection.execute(
+            "DELETE FROM strava_link_departures WHERE authorization_id = ?", (str(authorization_id),),
+        )
 
     def _migrate_production_links(
         self, connection: sqlite3.Connection, grant_id: str, athlete_id: str,
@@ -818,20 +949,22 @@ class StravaIntegrationStore:
 
     def use_connection_link_access(
         self, channel: str, installation_id: str,
-    ) -> tuple[str, bool, bool] | None:
-        """Return the grant, private-route consent and upload consent of one link."""
+    ) -> tuple[str, bool, bool, bool] | None:
+        """Return the grant, private-route consent, upload consent and whether
+        the link's sign-in was confirmed by its own app."""
         with self._transaction() as connection:
             for table in _LINK_TABLES:
                 row = connection.execute(
                     f"""
                     UPDATE {table} SET last_used_at = ?
                     WHERE deployment_channel = ? AND installation_id = ?
-                    RETURNING grant_id, allows_private_routes, allows_activity_upload
+                    RETURNING grant_id, allows_private_routes, allows_activity_upload,
+                              sign_in_confirmed
                     """,
                     (self._clock(), channel, installation_id),
                 ).fetchone()
                 if row is not None:
-                    return str(row[0]), bool(row[1]), bool(row[2])
+                    return str(row[0]), bool(row[1]), bool(row[2]), bool(row[3])
         return None
 
     def allow_activity_upload(self, channel: str, installation_id: str, grant_id: str) -> bool:
@@ -864,19 +997,144 @@ class StravaIntegrationStore:
         return False
 
     def expire_connection_links(self, *, cutoff: float) -> None:
+        now = self._clock()
         with self._transaction() as connection:
             for table in _LINK_TABLES:
+                connection.execute(
+                    f"""
+                    INSERT OR REPLACE INTO strava_link_departures(
+                        deployment_channel, installation_id, authorization_id, reason, departed_at
+                    )
+                    SELECT links.deployment_channel, links.installation_id,
+                           connections.authorization_id, 'idle', ?
+                    FROM {table} AS links
+                    JOIN connections ON connections.installation_id = links.grant_id
+                    WHERE links.last_used_at <= ? AND connections.authorization_id IS NOT NULL
+                    """,
+                    (now, cutoff),
+                )
                 connection.execute(f"DELETE FROM {table} WHERE last_used_at <= ?", (cutoff,))
 
     def unlink_connection(self, channel: str, installation_id: str) -> bool:
         """Remove one link and queue provider revocation only after the last link."""
         with self._transaction() as connection:
-            return self._remove_link(connection, channel, installation_id, now=self._clock())
+            return self._remove_link(
+                connection, channel, installation_id, now=self._clock(), departure="disconnected",
+            )
+
+    def remove_all_links(self, grant_id: str, *, reason: str) -> str | None:
+        """End an authorization for every phone. Returns its ID if it was active.
+
+        The authorization is queued for revocation at once, so no phone can use
+        it again, whatever happens to the revocation request that follows.
+        """
+        now = self._clock()
+        with self._transaction() as connection:
+            for table in _LINK_TABLES:
+                connection.execute(f"DELETE FROM {table} WHERE grant_id = ?", (grant_id,))
+            ended = connection.execute(
+                """
+                UPDATE connections
+                SET state = 'pending_revocation', revocation_started_at = ?,
+                    refresh_lease_id = NULL, refresh_lease_expires_at = NULL,
+                    updated_at = ?
+                WHERE installation_id = ? AND state = 'active'
+                RETURNING authorization_id
+                """,
+                (now, now, grant_id),
+            ).fetchone()
+            if ended is None:
+                return None
+            self._end_authorization(connection, ended[0], reason, now=now)
+            return None if ended[0] is None else str(ended[0])
+
+    def other_link_count(self, grant_id: str, channel: str, installation_id: str) -> int:
+        """How many other phones use this authorization."""
+        with self._transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT COUNT(*) FROM strava_installation_links
+                WHERE grant_id = ?
+                  AND NOT (deployment_channel = ? AND installation_id = ?)
+                """,
+                (grant_id, channel, installation_id),
+            ).fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def active_grant_for_authorization(self, authorization_id: str) -> str | None:
+        """The grant that holds this authorization, while it is active."""
+        if STRAVA_AUTHORIZATION_ID_PATTERN.fullmatch(authorization_id) is None:
+            return None
+        with self._transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT installation_id FROM connections
+                WHERE authorization_id = ? AND state = 'active'
+                """,
+                (authorization_id,),
+            ).fetchone()
+        return None if row is None else str(row[0])
+
+    def ending(self, authorization_id: str) -> StravaConnectionEnding | None:
+        if STRAVA_AUTHORIZATION_ID_PATTERN.fullmatch(authorization_id) is None:
+            return None
+        with self._transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT reason, ended_at, deleted_at FROM strava_ended_authorizations
+                WHERE authorization_id = ?
+                """,
+                (authorization_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return StravaConnectionEnding(
+            reason=str(row[0]),
+            ended_at=float(row[1]),
+            deleted_at=None if row[2] is None else float(row[2]),
+        )
+
+    def departure(
+        self, channel: str, installation_id: str, authorization_id: str,
+    ) -> tuple[str, float] | None:
+        """Why and when this phone left an authorization that lives on."""
+        with self._transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT reason, departed_at FROM strava_link_departures
+                WHERE deployment_channel = ? AND installation_id = ? AND authorization_id = ?
+                """,
+                (channel, installation_id, authorization_id),
+            ).fetchone()
+        return None if row is None else (str(row[0]), float(row[1]))
+
+    def prune_endings(self, *, cutoff: float) -> int:
+        """Forget endings whose deletion is older than the retention period."""
+        with self._transaction() as connection:
+            cursor = connection.execute(
+                """
+                DELETE FROM strava_ended_authorizations
+                WHERE COALESCE(deleted_at, ended_at) <= ?
+                  AND (
+                      deleted_at IS NOT NULL
+                      OR NOT EXISTS (
+                          SELECT 1 FROM connections
+                          WHERE connections.authorization_id
+                              = strava_ended_authorizations.authorization_id
+                      )
+                  )
+                """,
+                (cutoff,),
+            )
+            connection.execute(
+                "DELETE FROM strava_link_departures WHERE departed_at <= ?", (cutoff,),
+            )
+            return max(cursor.rowcount, 0)
 
     @staticmethod
     def _remove_link(
         connection: sqlite3.Connection, channel: str, installation_id: str, *, now: float,
-        keep_grant: str | None = None,
+        keep_grant: str | None = None, departure: str | None = None,
     ) -> bool:
         detached = []
         for table in _LINK_TABLES:
@@ -891,9 +1149,22 @@ class StravaIntegrationStore:
             ).fetchone()
             if removed is not None:
                 detached.append(removed[0])
+        if departure is not None:
+            for grant_id in detached:
+                connection.execute(
+                    """
+                    INSERT OR REPLACE INTO strava_link_departures(
+                        deployment_channel, installation_id, authorization_id, reason, departed_at
+                    )
+                    SELECT ?, ?, authorization_id, ?, ?
+                    FROM connections
+                    WHERE installation_id = ? AND authorization_id IS NOT NULL
+                    """,
+                    (channel, installation_id, departure, now, grant_id),
+                )
         pending = False
         for grant_id in detached:
-            cursor = connection.execute(
+            ended = connection.execute(
                 """
                 UPDATE connections
                 SET state = 'pending_revocation', revocation_started_at = ?,
@@ -901,10 +1172,17 @@ class StravaIntegrationStore:
                     updated_at = ?
                 WHERE installation_id = ? AND state = 'active'
                   AND NOT EXISTS (SELECT 1 FROM strava_installation_links WHERE grant_id = ?)
+                RETURNING authorization_id
                 """,
                 (now, now, grant_id, grant_id),
-            )
-            pending |= cursor.rowcount > 0
+            ).fetchone()
+            if ended is not None:
+                pending = True
+                # The last phone left. The phone knows why; the record is for
+                # the server's later confirmation that the data is deleted.
+                StravaIntegrationStore._end_authorization(
+                    connection, ended[0], "disconnected", now=now,
+                )
         return pending
 
     def connection(
@@ -919,7 +1197,7 @@ class StravaIntegrationStore:
                 f"""
                 SELECT installation_id, key_id, nonce, ciphertext,
                        token_revision, connected_at, last_used_at, state,
-                       allows_activity_upload
+                       allows_activity_upload, authorization_id
                 FROM connections
                 WHERE installation_id = ? AND {state_clause}
                 """,
@@ -941,6 +1219,7 @@ class StravaIntegrationStore:
             last_used_at=float(row[6]),
             state=str(row[7]),
             allows_activity_upload=bool(row[8]),
+            authorization_id=None if row[9] is None else str(row[9]),
         )
         if self._key_ring is not None and row[1] != self._key_ring.current_key_id:
             self._reencrypt(record)
@@ -1074,11 +1353,12 @@ class StravaIntegrationStore:
         installation_id: str,
         *,
         started_at: float | None = None,
+        reason: str = "disconnected",
     ) -> bool:
         now = self._clock()
         revocation_started_at = now if started_at is None else started_at
         with self._transaction() as connection:
-            cursor = connection.execute(
+            ended = connection.execute(
                 """
                 UPDATE connections
                 SET state = 'pending_revocation',
@@ -1093,29 +1373,46 @@ class StravaIntegrationStore:
                   AND NOT EXISTS (
                       SELECT 1 FROM strava_installation_links WHERE grant_id = connections.installation_id
                   )
+                RETURNING authorization_id
                 """,
                 (revocation_started_at, now, installation_id),
-            )
-            return cursor.rowcount == 1
+            ).fetchone()
+            if ended is None:
+                return False
+            self._end_authorization(connection, ended[0], reason, now=now)
+            return True
 
-    def delete_connection(self, installation_id: str) -> bool:
+    def delete_connection(self, installation_id: str, *, reason: str = "disconnected") -> bool:
+        """Delete an authorization and everything kept with it.
+
+        ``reason`` applies only when no ending was recorded before.
+        """
+        now = self._clock()
         with self._transaction() as connection:
-            cursor = connection.execute(
-                "DELETE FROM connections WHERE installation_id = ?",
+            removed = connection.execute(
+                "DELETE FROM connections WHERE installation_id = ? RETURNING authorization_id",
                 (installation_id,),
-            )
-            return cursor.rowcount == 1
+            ).fetchone()
+            if removed is None:
+                return False
+            self._end_authorization(connection, removed[0], reason, now=now, deleted=True)
+            return True
 
     def delete_rejected_connection(self, record: StravaConnectionRecord) -> None:
+        """Delete an authorization whose refresh token Strava refused for good."""
+        now = self._clock()
         with self._transaction() as connection:
-            connection.execute(
+            removed = connection.execute(
                 """
                 DELETE FROM connections
                 WHERE installation_id = ? AND token_revision = ? AND connected_at = ?
                   AND state = 'active'
+                RETURNING authorization_id
                 """,
                 (record.installation_id, record.token_revision, record.connected_at),
-            )
+            ).fetchone()
+            if removed is not None:
+                self._end_authorization(connection, removed[0], "revoked", now=now, deleted=True)
 
     def pending_revocation_ids(self) -> tuple[str, ...]:
         with self._transaction() as connection:
@@ -1148,12 +1445,21 @@ class StravaIntegrationStore:
             return 0
         with self._transaction() as connection:
             deleted = 0
+            now = self._clock()
             for installation_id in installation_ids:
-                cursor = connection.execute(
-                    "DELETE FROM connections WHERE installation_id = ? AND state = 'pending_revocation'",
+                removed = connection.execute(
+                    """
+                    DELETE FROM connections
+                    WHERE installation_id = ? AND state = 'pending_revocation'
+                    RETURNING authorization_id
+                    """,
                     (installation_id,),
-                )
-                deleted += max(cursor.rowcount, 0)
+                ).fetchone()
+                if removed is not None:
+                    deleted += 1
+                    self._end_authorization(
+                        connection, removed[0], "disconnected", now=now, deleted=True,
+                    )
             return deleted
 
     def idle_connection_ids(self, *, cutoff: float) -> tuple[str, ...]:
@@ -1233,6 +1539,11 @@ class StravaIntegrationStore:
                     ("held_nonce", "BLOB"), ("held_ciphertext", "BLOB"),
                 ):
                     self._add_column_if_missing(connection, "oauth_sessions", column, definition)
+                # The one sign-in, which asked for every permission.
+                self._add_column_if_missing(
+                    connection, "oauth_sessions", "full_access",
+                    "INTEGER NOT NULL DEFAULT 0 CHECK(full_access IN (0, 1))",
+                )
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS connections(
@@ -1297,6 +1608,56 @@ class StravaIntegrationStore:
                         connection, table, "allows_activity_upload",
                         "INTEGER NOT NULL DEFAULT 0 CHECK(allows_activity_upload IN (0, 1))",
                     )
+                    # Set only by a sign-in that the phone's own app confirmed.
+                    # The previous controller leaves the default when it writes.
+                    self._add_column_if_missing(
+                        connection, table, "sign_in_confirmed",
+                        "INTEGER NOT NULL DEFAULT 0 CHECK(sign_in_confirmed IN (0, 1))",
+                    )
+                # Bicino's own ID of each authorization. A row the previous
+                # controller wrote has none until the next start fills it in.
+                self._add_column_if_missing(connection, "connections", "authorization_id", "TEXT")
+                connection.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS connections_authorization
+                    ON connections(authorization_id) WHERE authorization_id IS NOT NULL
+                    """
+                )
+                for (grant_id,) in connection.execute(
+                    "SELECT installation_id FROM connections WHERE authorization_id IS NULL"
+                ).fetchall():
+                    connection.execute(
+                        "UPDATE connections SET authorization_id = ? WHERE installation_id = ?",
+                        (_new_authorization_id(), grant_id),
+                    )
+                # What is left of an authorization once it ended: its own ID,
+                # why it ended and when its data was deleted. Nothing of Strava's.
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS strava_ended_authorizations(
+                        authorization_id TEXT PRIMARY KEY,
+                        reason TEXT NOT NULL CHECK(reason IN (
+                            'disconnected', 'disconnectedEverywhere', 'idle', 'revoked'
+                        )),
+                        ended_at REAL NOT NULL,
+                        deleted_at REAL
+                    )
+                    """
+                )
+                # A phone that left an authorization other phones still use:
+                # why it left (it disconnected, or was away too long) and when.
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS strava_link_departures(
+                        deployment_channel TEXT NOT NULL,
+                        installation_id TEXT NOT NULL,
+                        authorization_id TEXT NOT NULL,
+                        reason TEXT NOT NULL CHECK(reason IN ('disconnected', 'idle')),
+                        departed_at REAL NOT NULL,
+                        PRIMARY KEY (deployment_channel, installation_id, authorization_id)
+                    )
+                    """
+                )
                 connection.execute(
                     """
                     CREATE VIEW IF NOT EXISTS strava_installation_links AS
@@ -1530,12 +1891,17 @@ class StravaIntegrationService:
         upload_permitted = self._activity_upload_permitted(development)
         if purpose == "rideUpload" and not upload_permitted:
             raise StravaIntegrationError("strava_activity_upload_unavailable", status_code=404)
+        full_access = purpose == "connect"
         grant_uploads, installation_uploads = (
             self._current_activity_upload(installation_id, development)
-            if purpose is not None and self.config.activity_upload_mode != "off"
+            if purpose is not None and not full_access
+            and self.config.activity_upload_mode != "off"
             else (False, False)
         )
         # The installation consents when it asks now, or keeps a consent it has.
+        # The one sign-in records no per-link consent: upload is a switch in the
+        # app, and the send grants that replace the upload token go to any phone
+        # whose own sign-in was confirmed. Until then it gets no upload token.
         activity_upload = upload_permitted and (purpose == "rideUpload" or installation_uploads)
         # Strava keeps one authorization per athlete, shared by every
         # installation of that athlete. A route-only reconnect here must not take
@@ -1555,10 +1921,19 @@ class StravaIntegrationService:
             created_at=now,
             expires_at=expires_at,
             activity_upload=activity_upload,
-            # A consent to upload is only ever recorded through a confirmation.
-            confirmation_required=must_confirm or activity_upload,
+            # A consent to upload is only ever recorded through a confirmation,
+            # and the one sign-in is always held.
+            confirmation_required=must_confirm or activity_upload or full_access,
+            full_access=full_access,
         )
-        urls = client.authorization_urls(state, activity_upload=request_upload_scope)
+        # Only a "connect" sign-in asks for the activity reads. Apps from
+        # before the one sign-in accept only their own scope lists, so any
+        # other sign-in is served as before and can still narrow the shared
+        # grant (plan, decision 14 and test T8) until an app that accepts the
+        # full list is the only one in use.
+        urls = client.authorization_urls(
+            state, activity_upload=request_upload_scope, full_access=full_access,
+        )
         return StravaOAuthStart(
             session_id=session_id,
             app_authorization_url=urls.app_url,
@@ -1681,7 +2056,9 @@ class StravaIntegrationService:
             if self.store.connection_exists(_SHARED_OWNER_GRANT):
                 raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
             grant_id = _SHARED_OWNER_GRANT
-        shared = grant_id is not None or self._development_open
+        # The one sign-in always uses the athlete's shared authorization, so
+        # that every phone of the rider stands under the same one.
+        shared = grant_id is not None or self._development_open or session.full_access
         if not shared and not upload_consent:
             # Nobody else uses a connection owned by one installation, so it
             # records only what that installation asked for.
@@ -1705,6 +2082,8 @@ class StravaIntegrationService:
                 connected_at=self._clock(),
                 link=(session.deployment_channel, session.installation_id),
                 migrate_production_links=self._development_open,
+                # Only a held sign-in reaches here after its app confirmed it.
+                confirmed=session.confirmation_required,
                 # A consent is only good while the grant keeps the scope. The
                 # controller before ride upload drops the scope without ending
                 # the consents, so a grant that regains it starts with none.
@@ -1747,7 +2126,10 @@ class StravaIntegrationService:
         channel = self._caller_channel(installation_id, development)
         link = self.store.use_connection_link_access(channel, installation_id)
         if link is not None:
-            return StravaConnectionAccess(*link)
+            grant_id, allows_private, allows_upload, confirmed = link
+            return StravaConnectionAccess(
+                grant_id, allows_private, allows_upload, sign_in_confirmed=confirmed,
+            )
         if development:
             return StravaConnectionAccess(None, True, False)
         # A connection owned by this installation alone. Its upload consent
@@ -1792,8 +2174,19 @@ class StravaIntegrationService:
         return True, access.allows_activity_upload
 
     def connection_status(
-        self, installation_id: str, *, development: bool = False,
+        self,
+        installation_id: str,
+        *,
+        development: bool = False,
+        authorization_id: str | None = None,
     ) -> dict[str, object]:
+        """The phone's Strava connection.
+
+        ``authorization_id`` is the authorization the phone last knew. When it
+        is not the one the phone stands under now, the answer says what became
+        of it, as far as the server still knows: why it ended, and whether the
+        server has deleted what it held for it.
+        """
         access = self._installation_access(installation_id, development)
         connection_id, allows_private = access.connection_id, access.allows_private
         if not self.config.enabled or self.config.key_ring is None:
@@ -1808,7 +2201,7 @@ class StravaIntegrationService:
         upload_available = self._activity_upload_permitted(development)
         record = self.store.connection(connection_id) if connection_id is not None else None
         if record is None:
-            return {
+            status: dict[str, object] = {
                 "enabled": True,
                 "connected": False,
                 "grantedScopes": [],
@@ -1816,12 +2209,19 @@ class StravaIntegrationService:
                 "activityUploadAvailable": upload_available,
                 "canUploadActivities": False,
             }
+            ended = self._ending_for(
+                authorization_id, current=None,
+                caller=(self._caller_channel(installation_id, development), installation_id),
+            )
+            if ended is not None:
+                status["ended"] = ended
+            return status
         self.store.touch_connection(record.installation_id, now=self._clock())
         scopes = [
             scope for scope in record.bundle.granted_scopes
             if scope in _STATUS_SCOPES and (scope != "read_all" or allows_private)
         ]
-        return {
+        status = {
             "enabled": True,
             "connected": True,
             "grantedScopes": scopes,
@@ -1832,6 +2232,65 @@ class StravaIntegrationService:
             ),
             "connectedAt": _iso_timestamp(record.connected_at),
         }
+        if record.authorization_id is not None:
+            # Reported in a field of its own: released apps reject a
+            # ``grantedScopes`` list that names any other permission.
+            status["authorization"] = {
+                "id": record.authorization_id,
+                "grantedScopes": [
+                    scope for scope in record.bundle.granted_scopes
+                    if scope != "read_all" or allows_private
+                ],
+                "signInConfirmed": access.sign_in_confirmed and not access.owned,
+                "otherPhones": (
+                    0 if access.owned else self.store.other_link_count(
+                        record.installation_id,
+                        self._caller_channel(installation_id, development),
+                        installation_id,
+                    )
+                ),
+            }
+        ended = self._ending_for(
+            authorization_id, current=record.authorization_id,
+            caller=(self._caller_channel(installation_id, development), installation_id),
+        )
+        if ended is not None:
+            status["ended"] = ended
+        return status
+
+    def _ending_for(
+        self, authorization_id: str | None, *, current: str | None,
+        caller: tuple[str, str],
+    ) -> dict[str, object] | None:
+        """What the server knows of an authorization the phone no longer has."""
+        if authorization_id is None or authorization_id == current:
+            return None
+        ending = self.store.ending(authorization_id)
+        if ending is not None:
+            return {
+                "authorizationId": authorization_id,
+                "reason": ending.reason,
+                "endedAt": _iso_timestamp(ending.ended_at),
+                "deletedAt": (
+                    None if ending.deleted_at is None else _iso_timestamp(ending.deleted_at)
+                ),
+            }
+        if current is None and self.store.active_grant_for_authorization(authorization_id) is not None:
+            # The authorization lives on for the rider's other phones, and this
+            # phone, connected to nothing, is no longer among them: it
+            # disconnected, or was away too long. (A phone that signed in as
+            # someone else knows why.)
+            departure = self.store.departure(caller[0], caller[1], authorization_id)
+            if departure is None:
+                return None
+            reason, departed_at = departure
+            return {
+                "authorizationId": authorization_id,
+                "reason": reason,
+                "endedAt": _iso_timestamp(departed_at),
+                "deletedAt": None,
+            }
+        return None
 
     def confirm_sign_in(
         self,
@@ -1922,38 +2381,112 @@ class StravaIntegrationService:
             return self._disconnect(installation_id, development)
 
     def _disconnect(self, installation_id: str, development: bool) -> dict[str, object]:
+        """Disconnect this phone.
+
+        While other phones of the rider use the authorization, the server keeps
+        it for them and says how many there are. The last phone's disconnect
+        asks Strava to withdraw Bicino's access and deletes what the server
+        holds; ``serverDeleted`` is true only once that deletion is done.
+        """
         connection_id, _ = self._connection_access(installation_id, development)
         if connection_id is not None and connection_id != installation_id:
-            pending = self.store.unlink_connection(
-                self._caller_channel(installation_id, development), installation_id
-            )
-            return {"disconnected": True, "revocationPending": pending}
+            channel = self._caller_channel(installation_id, development)
+            record = self._readable_connection(connection_id)
+            authorization_id = None if record is None else record.authorization_id
+            last = self.store.unlink_connection(channel, installation_id)
+            if not last:
+                return {
+                    "disconnected": True,
+                    "revocationPending": False,
+                    "authorizationId": authorization_id,
+                    "otherPhones": self.store.other_link_count(
+                        connection_id, channel, installation_id,
+                    ),
+                    "serverDeleted": False,
+                }
+            deleted = self._revoke_and_delete(connection_id)
+            return {
+                "disconnected": True,
+                "revocationPending": not deleted,
+                "authorizationId": authorization_id,
+                "otherPhones": 0,
+                "serverDeleted": deleted,
+            }
         if connection_id is None or not self.store.connection_exists(installation_id):
+            # Nothing is held for this phone. What became of an authorization
+            # it knew is answered by the connection status.
             return {"disconnected": True, "revocationPending": False}
-        if self.client is None or self.config.key_ring is None:
-            self.store.delete_connection(installation_id)
-            return {"disconnected": True, "revocationPending": False}
-        try:
-            record = self.store.connection(installation_id, include_pending=True)
-        except StravaIntegrationError:
-            # A missing/retired key or corrupted ciphertext must not prevent an
-            # installation from disabling its local connection immediately.
-            # Revocation is impossible without a decryptable access token.
-            self.store.delete_connection(installation_id)
-            return {"disconnected": True, "revocationPending": False}
-        if record is None:
-            self.store.delete_connection(installation_id)
-            return {"disconnected": True, "revocationPending": False}
+        record = self._readable_connection(installation_id)
         self.store.mark_pending_revocation(installation_id)
+        deleted = self._revoke_and_delete(installation_id)
+        return {
+            "disconnected": True,
+            "revocationPending": not deleted,
+            "authorizationId": None if record is None else record.authorization_id,
+            "otherPhones": 0,
+            "serverDeleted": deleted,
+        }
+
+    def disconnect_everywhere(
+        self, installation_id: str, *, development: bool = False,
+    ) -> dict[str, object]:
+        """End the rider's authorization for every phone and delete it.
+
+        Only a phone whose own sign-in was confirmed may do this: a phone linked
+        by a sign-in link that someone else approved must not be able to end
+        that rider's connection on their phones.
+        """
+        self._require_enabled()
+        with self.store.serialize_provider_mutations():
+            access = self._installation_access(installation_id, development)
+            if access.connection_id is None or access.owned:
+                if access.owned and self.store.connection_exists(installation_id):
+                    raise StravaIntegrationError("strava_sign_in_unconfirmed", status_code=403)
+                raise StravaIntegrationError("strava_not_connected", status_code=401)
+            if not access.sign_in_confirmed:
+                raise StravaIntegrationError("strava_sign_in_unconfirmed", status_code=403)
+            authorization_id = self.store.remove_all_links(
+                access.connection_id, reason="disconnectedEverywhere",
+            )
+            if authorization_id is None:
+                raise StravaIntegrationError("strava_not_connected", status_code=401)
+            deleted = self._revoke_and_delete(access.connection_id)
+        return {
+            "disconnected": True,
+            "revocationPending": not deleted,
+            "authorizationId": authorization_id,
+            "otherPhones": 0,
+            "serverDeleted": deleted,
+        }
+
+    def _readable_connection(self, grant_id: str) -> StravaConnectionRecord | None:
+        try:
+            return self.store.connection(grant_id, include_pending=True)
+        except StravaIntegrationError:
+            return None
+
+    def _revoke_and_delete(self, grant_id: str) -> bool:
+        """Ask Strava to withdraw Bicino's access, then delete the authorization.
+
+        Returns whether it is deleted now. While Strava cannot be reached, the
+        authorization stays queued for revocation and maintenance finishes it.
+        """
+        if self.client is None or self.config.key_ring is None:
+            self.store.delete_connection(grant_id)
+            return True
+        record = self._readable_connection(grant_id)
+        if record is None:
+            # A missing/retired key or corrupted ciphertext must not keep the
+            # data: revocation is impossible without a readable token.
+            self.store.delete_connection(grant_id)
+            return True
         try:
             self.client.revoke(record.bundle.refresh_token)
         except StravaClientError as exc:
-            if exc.code == "strava_temporarily_unavailable" or exc.code == "strava_rate_limited":
-                return {"disconnected": True, "revocationPending": True}
-            self.store.delete_connection(installation_id)
-            return {"disconnected": True, "revocationPending": False}
-        self.store.delete_connection(installation_id)
-        return {"disconnected": True, "revocationPending": False}
+            if exc.code in {"strava_temporarily_unavailable", "strava_rate_limited"}:
+                return False
+        self.store.delete_connection(grant_id)
+        return True
 
     def athlete_routes(
         self,
@@ -2028,6 +2561,7 @@ class StravaIntegrationService:
             raise ValueError("Strava maintenance batch is invalid")
         removed_sessions = self.store.prune_oauth_sessions()
         now = self._clock()
+        self.store.prune_endings(cutoff=now - STRAVA_ENDED_AUTHORIZATION_RETENTION_SECONDS)
         revocation_cutoff = now - STRAVA_PENDING_REVOCATION_SECONDS
         expired_ids = self.store.expired_pending_revocation_ids(
             cutoff=revocation_cutoff
@@ -2046,13 +2580,14 @@ class StravaIntegrationService:
             self.store.expire_connection_links(cutoff=cutoff)
             idle_ids = self.store.idle_connection_ids(cutoff=cutoff)
             for installation_id in idle_ids[:maximum_revocations]:
-                # The connection has already reached its 30-day idle retention
-                # limit. Give Strava one revocation attempt in this pass, but make
-                # the encrypted credential eligible for deletion even if that
+                # No phone has used the connection within the idle limit. Give
+                # Strava one revocation attempt in this pass, but make the
+                # encrypted credential eligible for deletion even if that
                 # attempt cannot reach Strava.
                 self.store.mark_pending_revocation(
                     installation_id,
                     started_at=cutoff,
+                    reason="idle",
                 )
         completed = 0
         expired = 0
@@ -2321,6 +2856,10 @@ def _token_aad(installation_id: str, key_id: str) -> bytes:
 
 def _held_sign_in_aad(session_id: str, key_id: str) -> bytes:
     return f"bicino-strava-held-sign-in-v1\0{session_id}\0{key_id}".encode("utf-8")
+
+
+def _new_authorization_id() -> str:
+    return "auth_" + secrets.token_urlsafe(24)
 
 
 def _state_hash(state: str) -> str:

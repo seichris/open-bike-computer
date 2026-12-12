@@ -215,6 +215,12 @@ only with Production. Startup fails closed if an enabled or partially supplied
 configuration is invalid, including a callback/channel mismatch or an
 encryption key that does not decode to exactly 32 bytes.
 
+`MAP_PLATFORM_STRAVA_CONNECTION_IDLE_TTL_DAYS` accepts up to 180 days, but
+images built before the Strava authorization change accept at most 30 and
+refuse to start with a larger value. Raise it above 30 only once no such image
+is a rollback target, and set it back to 30 or less before rolling back to
+one.
+
 API and maintenance must share the same Strava client and encryption settings
 because both can revoke athlete tokens. Coolify injects its application environment
 file into every service. The production and development Compose manifests
@@ -458,6 +464,8 @@ previously known-good lock in a new pull request: both image anchors and both
 adjacent source commit markers. Restoring a digest without its matching marker
 fails provenance verification. Restore `compose.yaml` or
 `compose.development.yaml` as a unit; never copy one channel's lock over the
-other. Git history records the exact source commit and image used by every
+other. An older image may accept fewer settings than the current one, such as
+a [Strava idle limit](#strava-route-import-configuration) above 30 days; set
+those back first. Git history records the exact source commit and image used by every
 deployment. Coolify's rollback remains available for incident response, but
 follow it with a Git revert so declared state matches the running state.

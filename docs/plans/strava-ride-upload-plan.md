@@ -824,8 +824,9 @@ its own confirmation.
   or **Disconnect everywhere** is used, or a revocation on strava.com is
   confirmed, the server deletes everything it holds for the rider: the
   authorization with its athlete number and tokens, and all rows. It keeps
-  only the ended authorization's own ID and the time of deletion, for 90
-  days, so that it can say so.
+  only the ended authorization's own ID, why it ended (one of Bicino's own
+  codes) and when it ended and was deleted, for 90 days, so that it can say
+  so and why.
 - Only the server's answer that the deletion is done lets the app say:
   "Bicino's server deleted your Strava connection and upload records." A
   phone that was offline says it when it next reaches the server, and not
@@ -1098,7 +1099,7 @@ no device. Rides without a Bicino are still uploaded.
   Strava's upload and activity IDs for seven days. It never sees the ride
   file and stores nothing else Strava returns, and none of its wording.
   After a deletion it keeps, for 90 days, only its own ID of the ended
-  connection and the time of the deletion.
+  connection, why it ended, and when it ended and was deleted.
 - Disconnecting Strava in Bicino stops uploads at once, removes the records
   on that phone and the imported Strava routes on it and on its Apple
   Watch, and deletes what the server holds for the rider once no phone of

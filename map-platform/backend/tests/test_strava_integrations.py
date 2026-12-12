@@ -19,6 +19,7 @@ from map_platform.strava_client import (
     StravaTokenResponse,
 )
 from map_platform.strava_integrations import (
+    STRAVA_ENDED_AUTHORIZATION_RETENTION_SECONDS,
     STRAVA_PENDING_REVOCATION_SECONDS,
     STRAVA_ROUTE_CACHE_SECONDS,
     StravaConnectionRecord,
@@ -87,11 +88,13 @@ class FakeStravaClient:
         self.routes_calls = []
         self.revoke_count = 0
         self.upload_scope_requests = []
+        self.full_access_requests = []
         self.exchanged_codes = []
         self._lock = threading.Lock()
 
-    def authorization_urls(self, state, *, activity_upload=False):
+    def authorization_urls(self, state, *, activity_upload=False, full_access=False):
         self.upload_scope_requests.append(activity_upload)
+        self.full_access_requests.append(full_access)
         return StravaAuthorizationURLs(
             app_url=f"strava://oauth/mobile/authorize?state={state}",
             web_url=f"https://www.strava.com/oauth/mobile/authorize?state={state}",
@@ -209,6 +212,26 @@ class StravaConfigurationTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 StravaIntegrationConfig.from_environment("production")
+
+    def test_idle_limit_may_reach_one_hundred_eighty_days(self):
+        for value, expected in (("30", 30), ("180", 180), ("1", 1)):
+            with patch.dict(
+                os.environ,
+                self.strava_environment | {"MAP_PLATFORM_STRAVA_CONNECTION_IDLE_TTL_DAYS": value},
+                clear=True,
+            ):
+                self.assertEqual(
+                    StravaIntegrationConfig.from_environment("production").connection_idle_days,
+                    expected,
+                )
+        for value in ("0", "181"):
+            with patch.dict(
+                os.environ,
+                self.strava_environment | {"MAP_PLATFORM_STRAVA_CONNECTION_IDLE_TTL_DAYS": value},
+                clear=True,
+            ):
+                with self.assertRaises(ValueError):
+                    StravaIntegrationConfig.from_environment("production")
 
     def test_sign_in_confirmation_defaults_to_development_and_rejects_unknown_values(self):
         for value, expected in (
@@ -524,6 +547,323 @@ class StravaIntegrationServiceTests(unittest.TestCase):
                 confirmation=result.confirmation, development=development,
             )
         return result
+
+    FULL_SCOPES = "read,read_all,activity:read,activity:read_all,activity:write"
+
+    def connect_phone(self, service, installation, *, athlete="44", token="access", confirm=True):
+        """The one sign-in, approved by ``athlete`` on Strava's page."""
+        self.client.exchange_result = replace(
+            self.client.exchange_result, athlete_id=athlete, access_token=token,
+            expires_at=int(self.clock()) + 6 * 60 * 60,
+        )
+        started = service.start_oauth(installation, purpose="connect")
+        state = parse_qs(urlparse(started.web_authorization_url).query)["state"][0]
+        returned = service.complete_oauth(
+            state=state, code="code", scope=self.FULL_SCOPES, denied=False,
+        )
+        self.assertEqual(returned.result, "connected")
+        # The one sign-in is always held for its app's confirmation.
+        self.assertIsNotNone(returned.confirmation)
+        if confirm:
+            service.confirm_sign_in(
+                installation, session_id=returned.session_id,
+                confirmation=returned.confirmation,
+            )
+        return returned
+
+    def test_one_sign_in_asks_for_every_permission_and_reports_its_authorization(self):
+        service = self.own_connections()
+        self.connect_phone(service, INSTALLATION_ID, confirm=False)
+        self.assertEqual(self.client.full_access_requests[-1], True)
+        # Until the app confirms it, the sign-in has changed nothing.
+        self.assertFalse(service.connection_status(INSTALLATION_ID)["connected"])
+
+        self.connect_phone(service, INSTALLATION_ID)
+        status = service.connection_status(INSTALLATION_ID)
+        self.assertTrue(status["connected"])
+        # Released apps reject any other scope in this list.
+        self.assertEqual(status["grantedScopes"], ["read", "read_all"])
+        authorization = status["authorization"]
+        self.assertRegex(authorization["id"], r"^auth_[A-Za-z0-9_-]{32}$")
+        self.assertEqual(authorization["grantedScopes"], sorted(self.FULL_SCOPES.split(",")))
+        self.assertTrue(authorization["signInConfirmed"])
+        self.assertEqual(authorization["otherPhones"], 0)
+        # The one sign-in records no upload consent of its own.
+        self.assertFalse(status["canUploadActivities"])
+        self.assertNotIn("ended", status)
+
+        # A later sign-in by the same athlete keeps the authorization's ID.
+        self.connect_phone(service, INSTALLATION_ID, token="newer")
+        self.assertEqual(
+            service.connection_status(INSTALLATION_ID)["authorization"]["id"],
+            authorization["id"],
+        )
+
+    def test_routes_only_sign_in_asks_for_the_route_scopes_as_before(self):
+        service = self.own_connections()
+        service.start_oauth(INSTALLATION_ID, purpose="routeImport")
+        self.assertEqual(self.client.full_access_requests[-1], False)
+        self.assertEqual(self.client.upload_scope_requests[-1], False)
+
+    def test_a_later_route_sign_in_is_served_with_its_own_scope_list(self):
+        # Apps from before the one sign-in reject any other list, even under a
+        # grant that reads activities (plan, decision 14).
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        service.start_oauth(second, purpose="routeImport")
+        self.assertEqual(self.client.full_access_requests[-1], False)
+        service.start_oauth(second, purpose="rideUpload")
+        self.assertEqual(self.client.full_access_requests[-1], False)
+
+    def test_phones_of_one_rider_share_the_authorization_until_the_last_leaves(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        known = service.connection_status(first)["authorization"]["id"]
+        self.assertEqual(service.connection_status(second)["authorization"]["id"], known)
+        self.assertEqual(service.connection_status(first)["authorization"]["otherPhones"], 1)
+
+        left = service.disconnect(first)
+        self.assertEqual(
+            (left["otherPhones"], left["serverDeleted"], left["authorizationId"]),
+            (1, False, known),
+        )
+        self.assertEqual(self.client.revoke_count, 0)
+        self.assertTrue(service.connection_status(second)["connected"])
+
+        last = service.disconnect(second)
+        self.assertEqual(
+            (last["otherPhones"], last["serverDeleted"], last["revocationPending"]),
+            (0, True, False),
+        )
+        self.assertEqual(self.client.revoke_count, 1)
+        ended = service.connection_status(second, authorization_id=known)["ended"]
+        self.assertEqual(ended["authorizationId"], known)
+        self.assertEqual(ended["reason"], "disconnected")
+        self.assertIsNotNone(ended["deletedAt"])
+        self.assertIsNone(self.store.active_grant_for_authorization(known))
+
+    def test_a_phone_dropped_from_a_live_authorization_learns_it_was_idle(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        known = service.connection_status(first)["authorization"]["id"]
+        self.clock.value += 20 * 24 * 60 * 60
+        service.connection_status(second)
+        self.clock.value += 15 * 24 * 60 * 60
+        service.maintenance()
+
+        status = service.connection_status(first, authorization_id=known)
+        self.assertFalse(status["connected"])
+        self.assertEqual(status["ended"]["reason"], "idle")
+        self.assertIsNone(status["ended"]["deletedAt"])
+        self.assertTrue(service.connection_status(second)["connected"])
+
+    def test_a_phone_that_left_a_live_authorization_learns_it_disconnected(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        known = service.connection_status(first)["authorization"]["id"]
+        answer = service.disconnect(first)
+        self.assertFalse(answer["serverDeleted"])
+        self.clock.value += 60
+        status = service.connection_status(first, authorization_id=known)
+        self.assertFalse(status["connected"])
+        self.assertEqual(status["ended"]["reason"], "disconnected")
+        self.assertIsNotNone(status["ended"]["endedAt"])
+        self.assertIsNone(status["ended"]["deletedAt"])
+        # Another phone that never held it is told nothing.
+        stranger = service.connection_status("inst_v2_" + "c" * 32, authorization_id=known)
+        self.assertNotIn("ended", stranger)
+        # Once the authorization itself ends, its ending answers instead.
+        service.disconnect(second)
+        ended = service.connection_status(first, authorization_id=known)["ended"]
+        self.assertEqual(ended["reason"], "disconnected")
+        self.assertIsNotNone(ended["deletedAt"])
+
+    def test_an_authorization_no_phone_used_ends_as_idle_and_is_deleted(self):
+        service = self.own_connections()
+        self.connect_phone(service, INSTALLATION_ID)
+        known = service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        self.clock.value += 31 * 24 * 60 * 60
+        service.maintenance()
+
+        ended = service.connection_status(INSTALLATION_ID, authorization_id=known)["ended"]
+        self.assertEqual(ended["reason"], "idle")
+        self.assertIsNotNone(ended["deletedAt"])
+        self.assertEqual(self.client.revoke_count, 1)
+
+    def test_last_disconnect_while_strava_is_away_is_finished_by_maintenance(self):
+        service = self.own_connections()
+        self.connect_phone(service, INSTALLATION_ID)
+        known = service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        self.client.revoke_error = StravaClientError("strava_temporarily_unavailable", status_code=503)
+
+        result = service.disconnect(INSTALLATION_ID)
+        self.assertEqual((result["revocationPending"], result["serverDeleted"]), (True, False))
+        self.assertFalse(service.connection_status(INSTALLATION_ID)["connected"])
+        ended = service.connection_status(INSTALLATION_ID, authorization_id=known)["ended"]
+        self.assertEqual((ended["reason"], ended["deletedAt"]), ("disconnected", None))
+
+        self.client.revoke_error = None
+        self.assertEqual(service.maintenance()["completedRevocations"], 1)
+        ended = service.connection_status(INSTALLATION_ID, authorization_id=known)["ended"]
+        self.assertEqual(ended["reason"], "disconnected")
+        self.assertIsNotNone(ended["deletedAt"])
+
+    def test_disconnect_everywhere_ends_the_authorization_for_every_phone(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        known = service.connection_status(first)["authorization"]["id"]
+
+        result = service.disconnect_everywhere(second)
+        self.assertEqual(
+            (result["authorizationId"], result["serverDeleted"], result["revocationPending"]),
+            (known, True, False),
+        )
+        self.assertEqual(self.client.revoke_count, 1)
+        for phone in (first, second):
+            status = service.connection_status(phone, authorization_id=known)
+            self.assertFalse(status["connected"])
+            self.assertEqual(status["ended"]["reason"], "disconnectedEverywhere")
+            self.assertIsNotNone(status["ended"]["deletedAt"])
+        with self.assertRaises(StravaIntegrationError) as caught:
+            service.disconnect_everywhere(first)
+        self.assertEqual(caught.exception.status_code, 401)
+
+    def test_disconnect_everywhere_needs_a_sign_in_this_phone_confirmed(self):
+        # Production in its default confirmation mode does not hold the
+        # route-import sign-ins of released apps, so their links are unconfirmed.
+        service = self.open_production()
+        rider, forwarded = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.authorize(service, rider, "read,read_all")
+        self.authorize(service, forwarded, "read,read_all")
+        self.assertFalse(service.connection_status(forwarded)["authorization"]["signInConfirmed"])
+        with self.assertRaises(StravaIntegrationError) as caught:
+            service.disconnect_everywhere(forwarded)
+        self.assertEqual(
+            (caught.exception.code, caught.exception.status_code),
+            ("strava_sign_in_unconfirmed", 403),
+        )
+        self.assertEqual(self.client.revoke_count, 0)
+        self.assertTrue(service.connection_status(rider)["connected"])
+
+        # A sign-in this phone confirms makes the link its own.
+        self.authorize(service, forwarded, self.FULL_SCOPES, purpose="connect")
+        self.assertTrue(service.connection_status(forwarded)["authorization"]["signInConfirmed"])
+        service.disconnect_everywhere(forwarded)
+        self.assertFalse(service.connection_status(rider)["connected"])
+
+    def test_disconnect_everywhere_while_strava_is_away_stops_every_phone_at_once(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        self.client.revoke_error = StravaClientError("strava_rate_limited", status_code=429)
+
+        result = service.disconnect_everywhere(first)
+        self.assertEqual((result["revocationPending"], result["serverDeleted"]), (True, False))
+        for phone in (first, second):
+            self.assert_upload_refused(service, phone, "strava_not_connected")
+        self.client.revoke_error = None
+        self.assertEqual(service.maintenance()["completedRevocations"], 1)
+
+    def test_a_new_athlete_on_an_owned_connection_gets_a_new_authorization(self):
+        self.store.put_connection(
+            INSTALLATION_ID, bundle(expires_at=int(self.clock()) + 3600), connected_at=self.clock(),
+        )
+        first_id = self.store.connection(INSTALLATION_ID).authorization_id
+        self.store.put_connection(
+            INSTALLATION_ID, bundle(expires_at=int(self.clock()) + 7200), connected_at=self.clock(),
+        )
+        self.assertEqual(self.store.connection(INSTALLATION_ID).authorization_id, first_id)
+        self.assertIsNone(self.store.ending(first_id))
+
+        other = replace(bundle(expires_at=int(self.clock()) + 3600), athlete_id="55")
+        self.store.put_connection(INSTALLATION_ID, other, connected_at=self.clock())
+        second_id = self.store.connection(INSTALLATION_ID).authorization_id
+        self.assertNotEqual(second_id, first_id)
+        ending = self.store.ending(first_id)
+        self.assertEqual(ending.reason, "disconnected")
+        self.assertIsNotNone(ending.deleted_at)
+
+    def test_a_refused_sign_in_write_records_no_ending(self):
+        grant = "strava_athlete_random"
+        self.store.put_connection(
+            grant, bundle(expires_at=int(self.clock()) + 3600), connected_at=self.clock(),
+            link=("production", INSTALLATION_ID),
+        )
+        known = self.store.connection(grant).authorization_id
+        self.store.unlink_connection("production", INSTALLATION_ID)
+        self.assertEqual(self.store.ending(known).reason, "disconnected")
+        # A linked sign-in cannot take over a row that is being revoked. The
+        # refusal must leave no trace of a deletion that never happened.
+        with self.assertRaises(StravaIntegrationError):
+            self.store.put_connection(
+                grant, bundle(expires_at=int(self.clock()) + 7200), connected_at=self.clock(),
+                link=("production", "inst_v2_" + "b" * 32),
+            )
+        self.assertIsNone(self.store.ending(known).deleted_at)
+        self.assertEqual(
+            self.store.connection(grant, include_pending=True).authorization_id, known,
+        )
+
+    def test_an_authorization_strava_refused_ends_as_revoked(self):
+        self.connect()
+        record = self.store.connection(INSTALLATION_ID)
+        self.store.delete_rejected_connection(record)
+        ending = self.store.ending(record.authorization_id)
+        self.assertEqual(ending.reason, "revoked")
+        self.assertIsNotNone(ending.deleted_at)
+
+    def test_endings_are_forgotten_ninety_days_after_deletion(self):
+        service = self.own_connections()
+        self.connect_phone(service, INSTALLATION_ID)
+        known = service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        service.disconnect(INSTALLATION_ID)
+        self.clock.value += STRAVA_ENDED_AUTHORIZATION_RETENTION_SECONDS - 60
+        service.maintenance()
+        self.assertIsNotNone(self.store.ending(known))
+        self.clock.value += 120
+        service.maintenance()
+        self.assertIsNone(self.store.ending(known))
+        self.assertNotIn(
+            "ended", service.connection_status(INSTALLATION_ID, authorization_id=known),
+        )
+        # Nothing but Bicino's own ID, the reason and two times is kept.
+        with sqlite3.connect(self.store.path) as connection:
+            columns = [
+                row[1] for row in
+                connection.execute("PRAGMA table_info(strava_ended_authorizations)")
+            ]
+        self.assertEqual(columns, ["authorization_id", "reason", "ended_at", "deleted_at"])
+
+    def test_a_phone_that_switched_athletes_is_not_told_it_was_idle(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        known = service.connection_status(first)["authorization"]["id"]
+        self.connect_phone(service, first, athlete="55", token="other")
+        status = service.connection_status(first, authorization_id=known)
+        self.assertNotEqual(status["authorization"]["id"], known)
+        self.assertNotIn("ended", status)
+        self.assertTrue(service.connection_status(second)["connected"])
+
+    def test_an_unknown_authorization_id_tells_nothing(self):
+        service = self.own_connections()
+        self.connect_phone(service, INSTALLATION_ID)
+        for unknown in ("auth_" + "x" * 32, "not-an-id"):
+            self.assertNotIn(
+                "ended", service.connection_status(INSTALLATION_ID, authorization_id=unknown),
+            )
 
     def open_production(self, mode="on", *, sign_in_confirmation="development"):
         return StravaIntegrationService(
@@ -1322,12 +1662,16 @@ class StravaIntegrationServiceTests(unittest.TestCase):
             link=("production", INSTALLATION_ID),
         )
         with sqlite3.connect(self.store.path) as connection:
-            connection.execute("ALTER TABLE strava_athlete_links DROP COLUMN allows_activity_upload")
-            connection.execute("ALTER TABLE shared_owner_links DROP COLUMN allows_activity_upload")
+            for table in ("strava_athlete_links", "shared_owner_links"):
+                connection.execute(f"ALTER TABLE {table} DROP COLUMN allows_activity_upload")
+                connection.execute(f"ALTER TABLE {table} DROP COLUMN sign_in_confirmed")
+            connection.execute("DROP INDEX connections_authorization")
+            connection.execute("ALTER TABLE connections DROP COLUMN authorization_id")
+            connection.execute("DROP TABLE strava_ended_authorizations")
             connection.execute("ALTER TABLE oauth_sessions DROP COLUMN activity_upload")
             for column in (
                 "confirmation_required", "confirmation_hash", "held_key_id", "held_nonce",
-                "held_ciphertext",
+                "held_ciphertext", "full_access",
             ):
                 connection.execute(f"ALTER TABLE oauth_sessions DROP COLUMN {column}")
             # The release with ride upload added these two; they are unused now.
@@ -1336,9 +1680,19 @@ class StravaIntegrationServiceTests(unittest.TestCase):
             connection.execute("ALTER TABLE connections DROP COLUMN allows_activity_upload")
 
         upgraded = StravaIntegrationStore(self.store.path, key_ring=self.ring, clock=self.clock)
+        # A link from before is not one its own app confirmed.
         self.assertEqual(
             upgraded.use_connection_link_access("production", INSTALLATION_ID),
-            ("strava_athlete_random", True, False),
+            ("strava_athlete_random", True, False, False),
+        )
+        # Every authorization from before gets an ID of its own.
+        backfilled = upgraded.connection("strava_athlete_random").authorization_id
+        self.assertRegex(backfilled, r"^auth_[A-Za-z0-9_-]{32}$")
+        self.assertEqual(
+            StravaIntegrationStore(
+                self.store.path, key_ring=self.ring, clock=self.clock,
+            ).connection("strava_athlete_random").authorization_id,
+            backfilled,
         )
         # The previous controller names its columns, so a rollback keeps working.
         with sqlite3.connect(self.store.path) as connection:
@@ -1355,7 +1709,7 @@ class StravaIntegrationServiceTests(unittest.TestCase):
             )
         self.assertEqual(
             upgraded.use_connection_link_access("production", "inst_v2_" + "e" * 32),
-            ("strava_athlete_random", True, False),
+            ("strava_athlete_random", True, False, False),
         )
         self.assertEqual(
             StravaIntegrationStore(
@@ -1389,8 +1743,16 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         self.assertFalse(service.disconnect(first, development=True)["revocationPending"])
         self.assertEqual(service.maintenance()["completedRevocations"], 0)
         self.assertTrue(service.connection_status(INSTALLATION_ID)["connected"])
-        self.assertTrue(service.disconnect(INSTALLATION_ID)["revocationPending"])
-        self.assertEqual(service.maintenance()["completedRevocations"], 1)
+        # The last phone's disconnect withdraws access at Strava and deletes
+        # the authorization at once.
+        revocations = self.client.revoke_count
+        last = service.disconnect(INSTALLATION_ID)
+        self.assertEqual(
+            (last["revocationPending"], last["serverDeleted"], last["otherPhones"]),
+            (False, True, 0),
+        )
+        self.assertEqual(self.client.revoke_count, revocations + 1)
+        self.assertEqual(service.maintenance()["completedRevocations"], 0)
         service.athlete_routes(second, development=True, page=1)
         self.assertEqual(self.client.routes_calls[-1], ("55", "access-55", 1))
 
