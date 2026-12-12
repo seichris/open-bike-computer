@@ -164,13 +164,19 @@ extension WatchDeviceLink {
         let savedCredential = credential!
         resetTransport(keepingPeripheral: false)
         phonePreparationAccepted = false
-        phonePreparationSubmissionOutstanding = true
+        pendingPreparationRequestID = UUID()
         connect(peer, credential: savedCredential)
     }
     func testStartPendingPreparationWithoutPeripheral() {
         resetTransport(keepingPeripheral: false)
         phonePreparationAccepted = false
-        phonePreparationSubmissionOutstanding = true
+        pendingPreparationRequestID = UUID()
     }
+    func testRequest(_ preparationID: UUID) -> WatchDirectRidePreparationRequestV1 {
+        try! .init(requestID: pendingPreparationRequestID ?? UUID(), preparationID: preparationID,
+                   operation: .prepare, deviceID: "00112233445566778899aabbccddeeff")
+    }
+    func testSubmitPreparation() { requestPhonePreparationIfNeeded(force: true) }
+    var testStore: WatchControllerCredentialStore { credentialStore }
     var testBusyLeaseDisconnectPending: Bool { disconnectingForBusyLease }
 }

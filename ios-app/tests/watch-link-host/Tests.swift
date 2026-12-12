@@ -36,7 +36,7 @@ enum Tests {
             link = WatchDeviceLink(credentialStore: WatchControllerCredentialStore(), defaults: defaults)
             #endif
             peer = link.testStartReady(preparationID: id, appACK: appACK)
-            link.onDirectRidePreparationChange = { [weak self] op, _, id in
+            link.onDirectRidePreparationChange = { [weak self] op, _, id, _ in
                 guard let self else { return .transportUnavailable }
                 self.calls.append((op, id))
                 return self.disposition
@@ -83,6 +83,56 @@ enum Tests {
         }.map(\.data)
     }
     static func main() async {
+        await run("ineligible Watch never prepares and releases terminal demand locally") {
+            for wrongDevice in [false, true] {
+                let f = Fixture(); defer { f.close() }
+                f.link.testStore.values = wrongDevice ? [.init(deviceID: String(repeating: "0", count: 32))] : []
+                f.link.controllerCredentialsDidChange()
+                expect(f.releases == [f.id] && f.link.testIntent == nil, "release exact revoked preparation")
+                f.link.setWorkoutDemand(true)
+                f.link.endWorkoutDemandAfterSending(.init(identity: .init(state: .ended)))
+                f.link.endNavigationDemandAfterClearing()
+                expect(!f.link.testDemand.requiresConnection && f.prepares.isEmpty, "no terminal-only handoff")
+                f.link.setWorkoutDemand(true)
+                expect(f.link.state == .notEnrolled && f.prepares.isEmpty, "no preparation without selected credential")
+                f.link.testStore.values = [.init()]
+                f.link.controllerCredentialsDidChange()
+                expect(f.prepares.count == 1 && f.link.testDemand.workoutActive, "promotion resumes live demand")
+            }
+        }
+        await run("ineligible Watch retries the exact durable release after demand ends") {
+            let f = Fixture(); defer { f.close() }
+            f.disposition = .transportUnavailable
+            f.link.testStore.values = []
+            f.link.controllerCredentialsDidChange()
+            f.link.endNavigationDemandAfterClearing()
+            expect(f.link.testIntent?.operation == .release, "release survives WC failure")
+            f.disposition = .submitted
+            await settle(); f.clock.advance(by: .seconds(2)); await settle()
+            expect(f.link.testIntent == nil && Set(f.releases) == [f.id], "idle retry releases only the original bike")
+        }
+        await run("a late result cannot change a newer preparation attempt") {
+            let f = Fixture(); defer { f.close() }
+            f.link.completeInitialDemandRestoration()
+            handBack(f)
+            let id = f.prepares[0]
+            let first = f.link.testRequest(id)
+            await settle(); f.clock.advance(by: .seconds(5)); await settle()
+            f.clock.advance(by: .seconds(1)); await settle()
+            let second = f.link.testRequest(id)
+            expect(first.requestID != second.requestID && f.prepares == [id,id], "fresh request for same preparation")
+            f.link.directRidePreparationDidRespond(request: first, response: .init(requestID: first.requestID, accepted: true))
+            expect(!f.link.testPreparationAccepted, "expired acceptance ignored")
+            f.link.directRidePreparationDidRespond(request: second, response: .init(requestID: second.requestID, accepted: true))
+            let cancellations = f.link.testCentral.cancellations
+            for stale in [first, second] {
+                f.link.directRidePreparationDidRespond(request: stale, response: .init(
+                    requestID: stale.requestID, accepted: false, errorCode: "phone_navigation_active"))
+                f.link.directRidePreparationSubmissionDidFail(request: stale)
+            }
+            expect(f.link.testPreparationAccepted && f.link.testCentral.cancellations == cancellations,
+                   "stale busy, failure and duplicates cannot cancel accepted link")
+        }
         await run("motion heartbeats submit each sample once and reject regressions") {
             let f = Fixture(); defer { f.close() }
             for _ in 0..<20 {
@@ -204,9 +254,7 @@ enum Tests {
             for finishBeforeRetry in [false, true] {
                 let f = Fixture(); defer { f.close() }
                 f.link.testStartPendingPreparation(f.peer)
-                let request = try! WatchDirectRidePreparationRequestV1(
-                    preparationID: f.id, operation: .prepare,
-                    deviceID: "00112233445566778899aabbccddeeff")
+                let request = f.link.testRequest(f.id)
                 f.link.directRidePreparationDidRespond(request: request,
                     response: .init(requestID: request.requestID, accepted: false,
                                     errorCode: "phone_navigation_active"))
@@ -230,9 +278,7 @@ enum Tests {
         await run("rejected preparation without a link leaves no busy disconnect marker") {
             let f = Fixture(); defer { f.close() }
             f.link.testStartPendingPreparationWithoutPeripheral()
-            let request = try! WatchDirectRidePreparationRequestV1(
-                preparationID: f.id, operation: .prepare,
-                deviceID: "00112233445566778899aabbccddeeff")
+            let request = f.link.testRequest(f.id)
             f.link.directRidePreparationDidRespond(request: request,
                 response: .init(requestID: request.requestID, accepted: false,
                                 errorCode: "phone_navigation_active"))
@@ -251,7 +297,7 @@ enum Tests {
             for (activity, message) in cases {
                 let f = Fixture(); defer { f.close() }
                 f.link.testStartPendingPreparationWithoutPeripheral()
-                let request = prepare(f.id)
+                let request = f.link.testRequest(f.id)
                 f.link.directRidePreparationDidRespond(request: request,
                     response: .init(requestID: request.requestID, accepted: false,
                                     errorCode: "phone_navigation_active",
@@ -549,7 +595,7 @@ enum Tests {
                                               sleep: { try await f.clock.sleep($0) })
                 defer { restored.testDispose() }
                 var released: [UUID] = []
-                restored.onDirectRidePreparationChange = { operation, _, id in
+                restored.onDirectRidePreparationChange = { operation, _, id, _ in
                     if operation == .release { released.append(id) }
                     return .submitted
                 }
@@ -706,7 +752,7 @@ enum Tests {
             )
             defer { link.testDispose() }
             var releases: [UUID] = []
-            link.onDirectRidePreparationChange = { operation, _, identity in
+            link.onDirectRidePreparationChange = { operation, _, identity, _ in
                 if operation == .release { releases.append(identity) }
                 return .submitted
             }
@@ -808,7 +854,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             f.link.directRidePreparationDidRespond(request: successor,
                 response: .init(requestID: successor.requestID, accepted: false,
                                 errorCode: "phone_navigation_active"))
@@ -838,7 +884,7 @@ enum Tests {
             let f = Fixture(); defer { f.close() }
             f.link.completeInitialDemandRestoration()
             f.link.setDemand(navigation: false, workout: true)
-            let request = prepare(f.id)
+            let request = f.link.testRequest(f.id)
             for code in ["phone_navigation_active", "device_transfer_active"] {
                 f.link.directRidePreparationDidRespond(request: request,
                     response: .init(requestID: request.requestID, accepted: false,
@@ -860,10 +906,10 @@ enum Tests {
                     return
                 }
                 if failure == "reply error" {
-                    f.link.directRidePreparationSubmissionDidFail(request: prepare(successorID))
+                    f.link.directRidePreparationSubmissionDidFail(request: f.link.testRequest(successorID))
                 } else {
                     f.disposition = .counterpartUnreachable
-                    let successor = prepare(successorID)
+                    var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
                     f.link.directRidePreparationDidRespond(request: successor,
                         response: .init(requestID: successor.requestID, accepted: false,
                                         errorCode: "phone_navigation_active"))
@@ -887,7 +933,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             f.link.directRidePreparationSubmissionDidFail(request: successor)
             await settle(); f.clock.advance(by: .seconds(1)); await settle()
             expect(f.link.testCentral.connections.count == 1,
@@ -911,7 +957,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             f.link.directRidePreparationSubmissionDidFail(request: successor)
             await settle(); f.clock.advance(by: .seconds(1)); await settle()
             f.link.testFinishReconnect(f.peer)
@@ -939,7 +985,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             f.link.directRidePreparationSubmissionDidFail(request: successor)
             await settle(); f.clock.advance(by: .seconds(1)); await settle()
             f.link.testFinishReconnect(f.peer)
@@ -1035,7 +1081,7 @@ enum Tests {
                                            sleep: { try await f.clock.sleep($0) })
             defer { restored.testDispose() }
             var prepared: [UUID] = []
-            restored.onDirectRidePreparationChange = { operation, _, id in
+            restored.onDirectRidePreparationChange = { operation, _, id, _ in
                 if operation == .prepare { prepared.append(id) }
                 return .submitted
             }
@@ -1056,7 +1102,7 @@ enum Tests {
             let restored = WatchDeviceLink(credentialStore: WatchControllerCredentialStore(), defaults: f.defaults,
                                            sleep: { try await f.clock.sleep($0) })
             defer { restored.testDispose() }
-            restored.onDirectRidePreparationChange = { _, _, _ in .submitted }
+            restored.onDirectRidePreparationChange = { _, _, _, _ in .submitted }
             restored.completeInitialDemandRestoration()
             expect(f.defaults.string(forKey: "watchDeviceLink.phoneNavigationHandback.v1") == nil,
                    "no recovered ride leaves no hold behind")
@@ -1073,7 +1119,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             f.link.directRidePreparationDidRespond(request: successor,
                 response: .init(requestID: successor.requestID, accepted: false,
                                 errorCode: "phone_navigation_active"))
@@ -1095,7 +1141,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             for asks in 2...4 {
                 f.link.directRidePreparationDidRespond(request: successor,
                     response: .init(requestID: successor.requestID, accepted: false,
@@ -1115,7 +1161,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             f.link.directRidePreparationDidRespond(request: successor,
                 response: .init(requestID: successor.requestID, accepted: false,
                                 errorCode: "phone_navigation_active"))
@@ -1133,7 +1179,7 @@ enum Tests {
                 expect(false, "the retained ride requests a successor preparation")
                 return
             }
-            let successor = prepare(successorID)
+            var successor: WatchDirectRidePreparationRequestV1 { f.link.testRequest(successorID) }
             f.link.directRidePreparationDidRespond(request: successor,
                 response: .init(requestID: successor.requestID, accepted: false,
                                 errorCode: "phone_navigation_active"))
@@ -1169,14 +1215,16 @@ enum Tests {
             defer { link.testDispose(); clock.cancelAll() }
             let id = UUID()
             _ = link.testStartReady(preparationID: id)
-            link.onDirectRidePreparationChange = { _, _, _ in .submitted }
-            let request = prepare(id)
+            link.onDirectRidePreparationChange = { _, _, _, _ in .submitted }
+            link.testSubmitPreparation()
+            var request: WatchDirectRidePreparationRequestV1 { link.testRequest(id) }
             link.directRidePreparationDidRespond(request: request,
                 response: .init(requestID: request.requestID, accepted: false,
                                 errorCode: "phone_navigation_active"))
             expect(link.state.isReady && link.transportPhase == .ready,
                    "before restoration the phone may be answering for its own recovery")
             link.completeInitialDemandRestoration()
+            link.testSubmitPreparation()
             link.directRidePreparationDidRespond(request: request,
                 response: .init(requestID: request.requestID, accepted: false,
                                 errorCode: "phone_navigation_active"))

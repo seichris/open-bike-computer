@@ -35,7 +35,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     @Published private(set) var transportFailureReason:
         RideBLETransportFailureReasonV1?
     var onDirectRidePreparationChange:
-        ((WatchDirectRidePreparationOperationV1, String, UUID)
+        ((WatchDirectRidePreparationOperationV1, String, UUID, UUID)
             -> WatchDirectRidePreparationSubmissionDispositionV1)?
     var onRideAutomationFrame: ((RideAutomationFrame) -> Void)?
     var onTransportDiagnostic:
@@ -152,7 +152,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     private var preparedPhoneDeviceID: String?
     private var preparedPhonePreparationID: UUID?
     private var phonePreparationAccepted = false
-    private var phonePreparationSubmissionOutstanding = false
+    // Stable preparation IDs bind releases. A new request ID owns each reply.
+    private var pendingPreparationRequestID: UUID?
     private var phonePreparationReleasePending = false
     private var phonePreparationAttempt = 0
     private var phonePreparationRetryTask: Task<Void, Never>?
@@ -281,6 +282,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         defer { completeDeferredRestorationIfNeeded() }
 
         releasePhonePreparationIfNeeded()
+        if previousDeviceID != nil { discardUndeliverableReleases() }
         phoneNavigationHandback = nil
 
         let canRetainReadySession = transportStateMachine.isReady &&
@@ -302,7 +304,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             resetTransport(keepingPeripheral: false)
         }
         credentials = eligibleCredentials(from: credentials)
-        requestPhonePreparationIfNeeded()
+        if canRetainReadySession { requestPhonePreparationIfNeeded() }
         guard hasDemand else {
             if !canRetainReadySession { state = .idle }
             return
@@ -394,6 +396,11 @@ final class WatchDeviceLink: NSObject, ObservableObject {
 
         guard hasDemand else { return }
         if credentials.isEmpty {
+            if state == .scanning {
+                central.stopScan()
+                operationTimeoutTask?.cancel()
+            }
+            relinquishIneligiblePreparation()
             state = .notEnrolled
         } else if !transportStateMachine.isReady {
             beginIfNeeded()
@@ -407,7 +414,9 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             stop()
             return
         }
-        requestPhonePreparationIfNeeded()
+        if transportStateMachine.phase != .idle || state == .scanning {
+            requestPhonePreparationIfNeeded()
+        }
         beginIfNeeded()
     }
 
@@ -417,13 +426,15 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     ) {
         guard !gracefulStopPending, !phonePreparationReleasePending,
               request.operation == .prepare,
+              pendingPreparationRequestID == request.requestID,
               request.deviceID == preparedPhoneDeviceID,
               request.preparationID == preparedPhonePreparationID,
+              request.requestID == response.requestID,
               request.deviceID == selectedBikeComputerEnvelope?.deviceID,
               hasDemand else { return }
         phonePreparationResponseTimeoutTask?.cancel()
         phonePreparationResponseTimeoutTask = nil
-        phonePreparationSubmissionOutstanding = false
+        pendingPreparationRequestID = nil
         if response.accepted {
             phonePreparationAccepted = true
             phonePreparationAttempt = 0
@@ -494,12 +505,13 @@ final class WatchDeviceLink: NSObject, ObservableObject {
     ) {
         guard !gracefulStopPending, !phonePreparationReleasePending,
               request.operation == .prepare,
+              pendingPreparationRequestID == request.requestID,
               request.deviceID == preparedPhoneDeviceID,
               request.preparationID == preparedPhonePreparationID,
               hasDemand else { return }
         phonePreparationResponseTimeoutTask?.cancel()
         phonePreparationResponseTimeoutTask = nil
-        phonePreparationSubmissionOutstanding = false
+        pendingPreparationRequestID = nil
         phonePreparationAccepted = false
         suspendPhoneNavigationDeferral()
         schedulePhonePreparationRetry()
@@ -701,17 +713,6 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         guard hasDemand, !transportStateMachine.isReady,
               !gracefulStopPending,
               transportStateMachine.phase != .recovering else { return }
-        if state == .busy {
-            requestPhonePreparationIfNeeded(force: true)
-        } else {
-            requestPhonePreparationIfNeeded()
-        }
-        guard !phonePreparationReleasePending else {
-            let message = String(localized: "Previous iPhone handoff is pending. Open Bicino on iPhone and Watch.")
-            lastError = message
-            state = .failed(message)
-            return
-        }
         switch state {
         case .scanning, .connecting, .discovering, .authenticating,
                 .claimingLease:
@@ -724,11 +725,21 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 from: try credentialStore.allActiveCredentials()
             )
         } catch {
+            credentials = []
+            releasePhonePreparationIfNeeded()
             fail(String(localized: "Watch credential could not be read"))
             return
         }
         guard !credentials.isEmpty else {
+            relinquishIneligiblePreparation()
             state = .notEnrolled
+            return
+        }
+        requestPhonePreparationIfNeeded(force: state == .busy)
+        guard !phonePreparationReleasePending else {
+            let message = String(localized: "Previous iPhone handoff is pending. Open Bicino on iPhone and Watch.")
+            lastError = message
+            state = .failed(message)
             return
         }
         _ = central
@@ -778,6 +789,19 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         return allCredentials.filter(selectedBikeComputerEnvelope.selects)
     }
 
+    private func discardUndeliverableReleases() {
+        // A terminal frame belongs only to the previous selection. Keep any
+        // live workout or guidance for resynchronization after enrollment.
+        if demand.workoutReleasePending { latestWorkoutFrames = nil }
+        demand.completePendingReleases()
+    }
+
+    private func relinquishIneligiblePreparation() {
+        discardUndeliverableReleases()
+        releasePhonePreparationIfNeeded()
+        if !hasDemand { phoneNavigationHandback = nil }
+    }
+
     private func requestPhonePreparationIfNeeded(force: Bool = false) {
         guard !gracefulStopPending, hasDemand,
               let deviceID = selectedBikeComputerEnvelope?.deviceID else {
@@ -794,20 +818,22 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 return
             }
         }
+        // Selection can reach the Watch before enrollment or after revocation.
+        guard credentials.contains(where: { $0.deviceID == deviceID }),
+              force || !phonePreparationAccepted || preparedPhoneDeviceID != deviceID,
+              pendingPreparationRequestID == nil else { return }
         if preparedPhoneDeviceID != deviceID {
             guard releasePhonePreparationIfNeeded() else { return }
             preparedPhoneDeviceID = deviceID
             preparedPhonePreparationID = UUID()
             phonePreparationAccepted = false
-            phonePreparationSubmissionOutstanding = false
+            pendingPreparationRequestID = nil
             phonePreparationReleasePending = false
             phonePreparationAttempt = 0
             persistPhonePreparationIntent(operation: .prepare)
         }
         guard let preparationID = preparedPhonePreparationID,
-              !phonePreparationReleasePending,
-              force || !phonePreparationAccepted,
-              !phonePreparationSubmissionOutstanding else { return }
+              !phonePreparationReleasePending else { return }
         // The phone keeps rejecting until its navigation ends, which may take
         // hours. Ask again on the backoff (at most every 30 s) rather than
         // after every workout snapshot. A fresh preparation asks at once.
@@ -820,22 +846,25 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         phonePreparationRetryTask?.cancel()
         phonePreparationRetryTask = nil
         phonePreparationAttempt = min(phonePreparationAttempt + 1, 6)
+        let requestID = UUID()
+        pendingPreparationRequestID = requestID
         let disposition = onDirectRidePreparationChange?(
             .prepare,
             deviceID,
-            preparationID
+            preparationID,
+            requestID
         ) ?? .transportUnavailable
+        guard pendingPreparationRequestID == requestID else { return }
         switch disposition {
         case .submitted:
-            phonePreparationSubmissionOutstanding = true
-            startPhonePreparationResponseTimeout()
+            startPhonePreparationResponseTimeout(requestID: requestID)
         case .activationPending:
             // This Watch's own session is still activating, typically right
             // after a relaunch; completion asks again. The phone is not gone.
-            phonePreparationSubmissionOutstanding = false
+            pendingPreparationRequestID = nil
             schedulePhonePreparationRetry()
         case .transportUnavailable, .counterpartUnreachable, .encodingFailed:
-            phonePreparationSubmissionOutstanding = false
+            pendingPreparationRequestID = nil
             suspendPhoneNavigationDeferral()
             schedulePhonePreparationRetry()
         }
@@ -851,16 +880,20 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         phonePreparationRetryTask = nil
         phonePreparationResponseTimeoutTask?.cancel()
         phonePreparationResponseTimeoutTask = nil
-        phonePreparationSubmissionOutstanding = false
+        pendingPreparationRequestID = nil
         phonePreparationAccepted = false
         phonePreparationReleasePending = true
         persistPhonePreparationIntent(operation: .release)
         let disposition = onDirectRidePreparationChange?(
             .release,
             deviceID,
-            preparationID
+            preparationID,
+            UUID()
         ) ?? .transportUnavailable
-        guard disposition == .submitted else { return false }
+        guard disposition == .submitted else {
+            schedulePhonePreparationRetry()
+            return false
+        }
         clearPendingPhonePreparationReconciliation(
             deviceID: deviceID,
             preparationID: preparationID
@@ -885,7 +918,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             let disposition = onDirectRidePreparationChange?(
                 .release,
                 request.deviceID,
-                request.preparationID
+                request.preparationID,
+                UUID()
             ) ?? .transportUnavailable
             if disposition == .submitted {
                 clearPendingPhonePreparationReconciliation(
@@ -954,7 +988,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         defaults.set(data, forKey: directRidePreparationIntentKey)
     }
 
-    private func startPhonePreparationResponseTimeout() {
+    private func startPhonePreparationResponseTimeout(requestID: UUID) {
         phonePreparationResponseTimeoutTask?.cancel()
         let deviceID = preparedPhoneDeviceID
         let preparationID = preparedPhonePreparationID
@@ -967,15 +1001,15 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                   self.hasDemand,
                   self.preparedPhoneDeviceID == deviceID,
                   self.preparedPhonePreparationID == preparationID,
-                  self.phonePreparationSubmissionOutstanding else { return }
+                  self.pendingPreparationRequestID == requestID else { return }
             self.phonePreparationResponseTimeoutTask = nil
-            self.phonePreparationSubmissionOutstanding = false
+            self.pendingPreparationRequestID = nil
             self.schedulePhonePreparationRetry()
         }
     }
 
     private func schedulePhonePreparationRetry() {
-        guard hasDemand, !gracefulStopPending,
+        guard hasDemand || phonePreparationReleasePending, !gracefulStopPending,
               !phonePreparationAccepted || phonePreparationReleasePending,
               phonePreparationRetryTask == nil else { return }
         let deviceID = preparedPhoneDeviceID
@@ -987,9 +1021,13 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             try? await sleep(.seconds(delay))
             guard !Task.isCancelled, let self else { return }
             self.phonePreparationRetryTask = nil
-            guard self.hasDemand,
+            guard self.hasDemand || self.phonePreparationReleasePending,
                   self.preparedPhoneDeviceID == deviceID,
                   self.preparedPhonePreparationID == preparationID else {
+                return
+            }
+            if !self.hasDemand {
+                self.releasePhonePreparationIfNeeded()
                 return
             }
             self.deferredPreparationRetryDue = true
