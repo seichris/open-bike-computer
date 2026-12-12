@@ -558,8 +558,13 @@ enum NavigationInstructionWriterTests {
         assertEqual(NavigationEngine.displayInstruction(seventh, in: .english),
                     "At the roundabout, take the seventh exit onto Drove Road", "the seventh exit, whole")
         let walk = NavigationTurnV1(kind: .left, street: "Avenida Infante Dom Henrique", walkAfterMeters: 140)
+        let metric = NavigationInstructionWriterV1.displaySentence(for: walk, in: .german, usesMetricSystem: true)
+        let us = NavigationInstructionWriterV1.displaySentence(for: walk, in: .german, usesMetricSystem: false)
+        assertEqual(metric, "Links abbiegen auf Avenida Infante Dom Henrique. Fahrrad 140 m schieben",
+                    "with the walk, in metres")
+        assertEqual(us, "Links abbiegen auf Avenida Infante Dom Henrique. Fahrrad 450 ft schieben", "or in feet")
         assertEqual(NavigationEngine.displayInstruction(walk, in: .german),
-                    "Links abbiegen auf Avenida Infante Dom Henrique. Fahrrad 140 m schieben", "with the walk")
+                    NavigationInstructionWriterV1.riderUsesMetricSystem ? metric : us, "in the rider's units")
         assertEqual(NavigationEngine.displayInstruction(NavigationTurnV1(kind: .straight, street: "Main Street"),
                                                         in: .english), "Main Street", "a plain continue: its street")
     }
@@ -587,12 +592,22 @@ enum NavigationInstructionWriterTests {
             assert(short.hasSuffix("At the roundabout, take the \(word) exit"),
                    "a short write keeps the exit and drops the street: \(short)")
         }
+        // The packet uses the rider's units; the sentence is checked in both.
+        func riderWalk(_ meters: Double) -> String {
+            NavigationInstructionWriterV1.riderUsesMetricSystem ? "\(Int(meters)) m" : "\(Int((meters * 3.280_839_895 / 50).rounded()) * 50) ft"
+        }
         let walk = NavigationTurnV1(kind: .left, street: longStreet, walkAfterMeters: 140)
         let walkPacket = packet(walk, maxLength: 96)
-        assert(walkPacket.hasSuffix(". Walk your bike 140 m") && walkPacket.contains("Turn left onto Av"),
+        assert(walkPacket.hasSuffix(". Walk your bike \(riderWalk(140))") && walkPacket.contains("Turn left onto Av"),
                "the walk notice outlasts the street: \(walkPacket)")
+        for (metric, length) in [(true, "140 m"), (false, "450 ft")] {
+            let sentence = NavigationInstructionWriterV1.deviceSentence(
+                for: walk, maximumBytes: 63, usesMetricSystem: metric, spelling: DeviceText.drawable)
+            assert(sentence.hasSuffix(". Walk your bike \(length)") && sentence.contains("Turn left onto Av"),
+                   "the walk notice outlasts the street in \(length): \(sentence)")
+        }
         let spelled = packet(NavigationTurnV1(kind: .right, street: "Straße des 17. Juni", walkAfterMeters: 60), maxLength: 96)
-        assert(spelled.hasSuffix("Turn right onto Strasse des 17. Juni. Walk your bike 60 m"),
+        assert(spelled.hasSuffix("Turn right onto Strasse des 17. Juni. Walk your bike \(riderWalk(60))"),
                "spelled for the Bicino's fonts: \(spelled)")
         let fixed = NavigationPacketBuilder.data(from: "1|0|" + String(repeating: "x", count: 80), maxLength: 96)!
         assertEqual(fixed.count, 4 + 63, "a fixed text is cut at 63 bytes")
@@ -625,7 +640,15 @@ enum NavigationInstructionWriterTests {
             assert(String(data: data, encoding: .utf8) != nil, "valid UTF-8 at \(limit) bytes")
         }
         let roomy = String(decoding: WatchRidePacketEncoderV1.maneuver(snapshot(chinese), maximumBytes: 96), as: UTF8.self)
-        assert(roomy.hasSuffix(". Walk your bike 200 m"), "the walk notice outlasts the street: \(roomy)")
+        let riderWalk = NavigationInstructionWriterV1.walkNotice(meters: 200, in: .english)
+        assertEqual(riderWalk, NavigationInstructionWriterV1.riderUsesMetricSystem
+                        ? "Walk your bike 200 m" : "Walk your bike 650 ft", "the rider's units")
+        assert(roomy.hasSuffix(". " + riderWalk), "the walk notice outlasts the street: \(roomy)")
+        for (metric, length) in [(true, "200 m"), (false, "650 ft")] {
+            let sentence = NavigationInstructionWriterV1.deviceSentence(
+                for: chinese, maximumBytes: 63, usesMetricSystem: metric)
+            assert(sentence.hasSuffix(". Walk your bike \(length)"), "in \(length): \(sentence)")
+        }
     }
 
     /// Archives written by main's code (before this change) and by this
