@@ -9225,8 +9225,11 @@ extension NavigationProtocolTests {
         let engine = NavigationEngine()
         engine.setBLEManager(manager)
         engine.startNavigation(with: route, initialLocation: start)
-        engine.processExternalLocation(start)
-        engine.processExternalLocation(pastEndpoint)
+        let captured = Date()
+        assert(engine.processExternalLocation(freshNavigationFix(start, at: captured.addingTimeInterval(-1))),
+               "the start observation is accepted")
+        assert(engine.processExternalLocation(freshNavigationFix(pastEndpoint, at: captured)),
+               "the beyond-endpoint observation is accepted")
 
         assertEqual(engine.currentInstruction, "Turn left", "passing far from the endpoint does not skip the maneuver")
         assert(
@@ -9325,9 +9328,11 @@ extension NavigationProtocolTests {
 
         let engine = NavigationEngine()
         engine.startNavigation(with: route, initialLocation: start)
-        engine.processExternalLocation(start)
-        engine.processExternalLocation(finalSegmentStart)
-        engine.processExternalLocation(crossing)
+        let captured = Date()
+        for (offset, point) in [start, finalSegmentStart, crossing].enumerated() {
+            let fix = freshNavigationFix(point, at: captured.addingTimeInterval(Double(offset) - 2))
+            assert(engine.processExternalLocation(fix), "each crossing observation is accepted")
+        }
 
         assert(
             abs(engine.distanceToManeuver - expectedDistance) <= 2,
@@ -10266,8 +10271,9 @@ extension NavigationProtocolTests {
 
         engine.startNavigation(with: originalRoute, initialLocation: start)
         clock.advance(by: 10)
-        engine.processExternalLocation(progress)
-        engine.processExternalLocation(latest)
+        engine.processExternalLocation(freshNavigationFix(progress, at: clock.date.addingTimeInterval(-1)))
+        let latestFix = freshNavigationFix(latest, at: clock.date)
+        engine.processExternalLocation(latestFix)
         guard let telemetryBeforeReplacement = manager.sentGPSPositions.last else {
             assert(false, "navigation should send telemetry before rerouting")
             return
@@ -10298,7 +10304,7 @@ extension NavigationProtocolTests {
         clock.advance(by: 5)
         engine.replaceRoute(
             with: replacementRoute,
-            currentLocation: latest
+            currentLocation: latestFix
         )
 
         assertEqual(engine.currentInstruction, "Continue", "replacement skips an already-passed first maneuver")
@@ -10331,7 +10337,9 @@ extension NavigationProtocolTests {
         assertEqual(elapsedAfterReplacement, 15, "route replacement preserves elapsed ride time")
 
         clock.advance(by: 1)
-        engine.processExternalLocation(testLocation(latitude: 37.0010, longitude: -121.9995))
+        assert(engine.processExternalLocation(freshNavigationFix(
+            testLocation(latitude: 37.0010, longitude: -121.9995), at: clock.date
+        )), "the post-reroute observation is accepted")
         guard let telemetryAfterMoreProgress = manager.sentGPSPositions.last else {
             assert(false, "navigation should continue sending telemetry after rerouting")
             return
