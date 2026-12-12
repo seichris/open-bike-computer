@@ -41,6 +41,10 @@ struct NavigationSnapshotV1: Equatable {
     /// Monotonic progress along `route.points` (unscaled haversine metres), the
     /// axis of a route elevation profile for the same geometry.
     var distanceAlongGeometryMeters: Double? = nil
+    var projection: NavigationGeometryV1.Projection? = nil
+    /// A step entered the arrival band but is still ahead on this fix.
+    var imminentStep: NavigationRouteStepV1? = nil
+    var imminentDistanceMeters: Double? = nil
 }
 
 enum NavigationRuntimeError: Error, Equatable {
@@ -233,7 +237,8 @@ struct NavigationRuntimeV1 {
                 offRouteDistanceMeters: snapshot.offRouteDistanceMeters,
                 mode: mode,
                 routeWindow: snapshot.routeWindow,
-                distanceAlongGeometryMeters: snapshot.distanceAlongGeometryMeters
+                distanceAlongGeometryMeters: snapshot.distanceAlongGeometryMeters,
+                projection: snapshot.projection
             )
         }
     }
@@ -294,6 +299,7 @@ struct NavigationRuntimeV1 {
         )
         lastDistanceAlongGeometry = distanceAlongGeometry
         let distanceAlong = distanceAlongGeometry * scale
+        let previousStep = currentStepIndex
         if isInitialProjection {
             let projectedStep = stepIndex(
                 forDistanceAlong: distanceAlong,
@@ -358,12 +364,17 @@ struct NavigationRuntimeV1 {
                 max(expected * remainingDistance / referenceTotal, 0)
             )
         }()
-        let window = NavigationGeometryV1.compressedRouteWindow(
-            points: route.points,
-            startingAt: NavigationGeometryV1.routeWindowStartIndex(
-                for: selectedProjection
-            )
-        ) ?? Data()
+        let window = NavigationGeometryV1.forwardWindow(points: route.points, from: selectedProjection)
+        var imminent: NavigationRouteStepV1?
+        var imminentDistance: Double?
+        if !isInitialProjection, currentStepIndex == previousStep + 1, !isOffRoute {
+            let prior = route.steps[previousStep]
+            let ahead = cumulativeDistances[prior.geometryEndIndex] - distanceAlongGeometry
+            if ahead > 0.5, ahead <= 20, selectedProjection.crossTrackDistanceMeters < 20 {
+                imminent = prior
+                imminentDistance = ahead
+            }
+        }
 
         let next = NavigationSnapshotV1(
             navigationGeneration: generation,
@@ -380,8 +391,11 @@ struct NavigationRuntimeV1 {
                 ? selectedProjection.crossTrackDistanceMeters
                 : nil,
             mode: mode,
-            routeWindow: window,
-            distanceAlongGeometryMeters: distanceAlongGeometry
+            routeWindow: window ?? Data(),
+            distanceAlongGeometryMeters: distanceAlongGeometry,
+            projection: selectedProjection,
+            imminentStep: imminent,
+            imminentDistanceMeters: imminentDistance
         )
         snapshot = next
         lastProcessedSample = sample
@@ -518,53 +532,38 @@ struct NavigationRuntimeV1 {
         scale: Double
     ) {
         guard currentStepIndex < route.steps.count - 1 else { return }
-        let step = route.steps[currentStepIndex]
-        let stepEndDistance = cumulativeDistances[step.geometryEndIndex] * scale
-        let endpointDistance = NavigationGeometryV1.distance(
-            from: sample.coordinate,
-            to: route.points[step.geometryEndIndex]
-        )
-        let reachedEndpoint = endpointDistance < 20 &&
-            distanceAlong >= stepEndDistance - 20
-        // A delayed GPS fix can land well into the next route segment without
-        // ever entering the endpoint radius. Only accept that gap when the
-        // observed travel chord crossed the maneuver endpoint. Progress along
-        // a later route segment alone is insufficient: on a corner it can be
-        // a shortcut that intentionally needs off-route/reroute handling.
-        let passedEndpointOnRoute: Bool = {
-            guard distanceAlong >= stepEndDistance + 20,
-                  let previousSample = lastProcessedSample else {
-                return false
+        let originalStep = currentStepIndex
+        let travel = [lastProcessedSample?.coordinate ?? sample.coordinate, sample.coordinate]
+        let distances = NavigationGeometryV1.cumulativeDistances(for: travel)
+        var lastCrossing = 0.0
+
+        while currentStepIndex < route.steps.count - 1 {
+            let step = route.steps[currentStepIndex]
+            let end = route.points[step.geometryEndIndex]
+            let remaining = cumulativeDistances[step.geometryEndIndex] * scale - distanceAlong
+            let near = NavigationGeometryV1.distance(from: sample.coordinate, to: end) < 20
+            // Proximity may advance one instruction. To skip any more, the
+            // same travel chord must have crossed them in order, including
+            // intervening bends. A shortcut or a loop is not such evidence.
+            if currentStepIndex == originalStep, near, remaining >= 0, remaining <= 20 {
+                currentStepIndex += 1
+                return
             }
-            let observedTravel = [
-                previousSample.coordinate,
-                sample.coordinate
-            ]
-            let observedDistances = NavigationGeometryV1.cumulativeDistances(
-                for: observedTravel
-            )
-            guard observedDistances.last ?? 0 > 0 else { return false }
-            let endpointProjections = NavigationGeometryV1.projections(
-                of: route.points[step.geometryEndIndex],
-                onto: observedTravel,
-                cumulativeDistances: observedDistances
-            )
-            let crossingTolerance = max(
-                20,
-                max(
-                    previousSample.horizontalAccuracyMeters,
-                    sample.horizontalAccuracyMeters
-                )
-            )
-            return endpointProjections.contains {
-                $0.crossTrackDistanceMeters <= crossingTolerance
+            guard remaining <= 0 else { return }
+            if !near && remaining > -20 { return }
+            let first = currentStepIndex == originalStep ? step.geometryEndIndex : step.geometryStartIndex
+            for vertex in first...step.geometryEndIndex {
+                guard let crossing = NavigationGeometryV1.projections(
+                    of: route.points[vertex], onto: travel, cumulativeDistances: distances
+                ).first, crossing.crossTrackDistanceMeters <= 20,
+                   crossing.distanceAlongRouteMeters + 0.5 >= lastCrossing else {
+                    if currentStepIndex == originalStep, near { currentStepIndex += 1 }
+                    return
+                }
+                lastCrossing = max(lastCrossing, crossing.distanceAlongRouteMeters)
             }
-        }()
-        guard reachedEndpoint || passedEndpointOnRoute else { return }
-        // Never consume multiple maneuvers from one GPS fix. Loopbacks and
-        // short adjacent steps can put several endpoints inside the arrival
-        // radius, but each instruction must still become observable.
-        currentStepIndex += 1
+            currentStepIndex += 1
+        }
     }
 
     private mutating func updateDeviation(

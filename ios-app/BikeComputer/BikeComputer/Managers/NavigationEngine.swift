@@ -87,7 +87,6 @@ class NavigationEngine: NSObject, ObservableObject {
     private var hasAcceptedLiveLocation = false
     private var lastSentGeometrySegmentIndex: Int?
     private var routeCoordinatesCache: [CLLocationCoordinate2D] = []
-    private var routeProgressMatcher = RouteProgressMatcher()
     private(set) var routeCoordinateExtractionCount = 0
     private var geometrySendInterval: TimeInterval = 2.0
     private var lastGeometrySendTime: Date = .distantPast
@@ -507,7 +506,6 @@ class NavigationEngine: NSObject, ObservableObject {
         elevationRoute = nil
         elevationProgress = nil
         routeCoordinatesCache.removeAll(keepingCapacity: false)
-        routeProgressMatcher.reset()
         currentStepIndex = 0
         currentSnapshot = nil
         lastManeuverStepIndex = nil
@@ -794,13 +792,16 @@ class NavigationEngine: NSObject, ObservableObject {
         location: CLLocation
     ) {
         guard let onSpokenDirectionsEvent else { return }
+        // Give the imminent cue this fix. The planner deduplicates by step,
+        // and a second cue on the same fix could interrupt the turn.
+        let imminent = snapshot.imminentStep
         onSpokenDirectionsEvent(.progress(SpokenDirectionsProgressV1(
             routeID: snapshot.routeID,
             navigationGeneration: snapshot.navigationGeneration,
-            stepIndex: snapshot.currentStepIndex,
-            instruction: snapshot.instruction,
-            maneuver: snapshot.maneuver,
-            distanceToManeuverMeters: snapshot.distanceToManeuverMeters,
+            stepIndex: snapshot.currentStepIndex - (imminent == nil ? 0 : 1),
+            instruction: imminent?.instruction ?? snapshot.instruction,
+            maneuver: imminent?.maneuver ?? snapshot.maneuver,
+            distanceToManeuverMeters: snapshot.imminentDistanceMeters ?? snapshot.distanceToManeuverMeters,
             speedMetersPerSecond: location.speed,
             isOffRoute: snapshot.offRouteDistanceMeters != nil,
             announcesOffRoute: snapshot.mode == .offline
@@ -1232,17 +1233,11 @@ class NavigationEngine: NSObject, ObservableObject {
         let wgsCoordinate = convertFromMapKitRoute
             ? CoordinateConverter.gcj02ToWGS84(coordinate: location.coordinate)
             : location.coordinate
-        let routeProjection = isNavigating
-            ? routeProgressMatcher.projection(
-                to: wgsCoordinate,
-                on: routeCoordinatesCache
-            )
-            : nil
-        let routeBearing = routeProjection.flatMap {
-            RouteGeometryMath.bearing(
-                for: $0,
-                routePoints: routeCoordinatesCache
-            )
+        let routeProjection = activeDeviceSnapshot?.projection
+        let routeBearing = routeProjection.flatMap { projection -> CLLocationDirection? in
+            let index = projection.segmentIndex
+            guard routeCoordinatesCache.indices.contains(index + 1) else { return nil }
+            return NavigationHeading.bearing(from: routeCoordinatesCache[index], to: routeCoordinatesCache[index + 1])
         }
         let heading = courseResolver.resolve(
             measuredCourse: location.course,
@@ -1300,7 +1295,6 @@ extension NavigationEngine {
     private func cacheRouteCoordinates(from route: NavigationRouteV1) {
         guard !route.points.isEmpty else {
             routeCoordinatesCache = []
-            routeProgressMatcher.reset()
             return
         }
         routeCoordinatesCache = route.points.map {
@@ -1309,61 +1303,17 @@ extension NavigationEngine {
                 longitude: $0.longitude
             )
         }
-        routeProgressMatcher.reset()
         routeCoordinateExtractionCount += 1
     }
 
-    func extractSlidingWindowGeometry(currentLocation: CLLocation) -> Data? {
-        guard currentRoute != nil,
-              !routeCoordinatesCache.isEmpty,
-              let projection = routeProgressMatcher.projection(
-                to: currentLocation.coordinate,
-                on: routeCoordinatesCache
-              ) else { return nil }
-        return extractSlidingWindowGeometry(
-            currentLocation: currentLocation,
-            projection: projection
-        )
+    private var activeDeviceSnapshot: NavigationSnapshotV1? {
+        guard isNavigating else { return nil }
+        return detourEngine?.phase == .following ? detourRuntime.snapshot : navigationRuntime.snapshot
     }
 
-    private func extractSlidingWindowGeometry(
-        currentLocation: CLLocation,
-        projection: RouteGeometryProjection
-    ) -> Data? {
-        let windowPoints = RouteGeometryMath.slidingWindow(
-            riderCoordinate: currentLocation.coordinate,
-            routePoints: routeCoordinatesCache,
-            maximumPointCount: geometryWindowSize,
-            projection: projection
-        )
-        guard !windowPoints.isEmpty else { return nil }
-
-        return compressRoutePoints(windowPoints)
-    }
-
-    private func compressRoutePoints(_ points: [CLLocationCoordinate2D]) -> Data {
-        guard let first = points.first else { return Data() }
-
-        var data = Data()
-        let startLat = Int32(first.latitude * 1_000_000)
-        let startLon = Int32(first.longitude * 1_000_000)
-        withUnsafeBytes(of: startLat.littleEndian) { data.append(contentsOf: $0) }
-        withUnsafeBytes(of: startLon.littleEndian) { data.append(contentsOf: $0) }
-
-        var previousLat = startLat
-        var previousLon = startLon
-        for point in points.dropFirst() {
-            let lat = Int32(point.latitude * 1_000_000)
-            let lon = Int32(point.longitude * 1_000_000)
-            let deltaLat = Int16(clamping: lat - previousLat)
-            let deltaLon = Int16(clamping: lon - previousLon)
-            withUnsafeBytes(of: deltaLat.littleEndian) { data.append(contentsOf: $0) }
-            withUnsafeBytes(of: deltaLon.littleEndian) { data.append(contentsOf: $0) }
-            previousLat = lat
-            previousLon = lon
-        }
-
-        return data
+    func extractSlidingWindowGeometry(currentLocation _: CLLocation) -> Data? {
+        guard let window = activeDeviceSnapshot?.routeWindow, !window.isEmpty else { return nil }
+        return window
     }
 
     func sendRouteGeometryIfNeeded(currentLocation: CLLocation) {
@@ -1376,20 +1326,13 @@ extension NavigationEngine {
 
         let currentTime = now()
         guard currentTime.timeIntervalSince(lastGeometrySendTime) >= geometrySendInterval else { return }
-        guard let projection = routeProgressMatcher.projection(
-            to: currentLocation.coordinate,
-            on: routeCoordinatesCache
-        ) else { return }
+        guard let projection = activeDeviceSnapshot?.projection else { return }
         guard RouteGeometryTransmissionPolicy.shouldSend(
             currentSegmentIndex: projection.segmentIndex,
             lastSentSegmentIndex: lastSentGeometrySegmentIndex,
             maximumPointCount: geometryWindowSize
         ) else { return }
-        guard let geometryData = extractSlidingWindowGeometry(
-            currentLocation: currentLocation,
-            projection: projection
-        ) else { return }
-
+        guard let geometryData = extractSlidingWindowGeometry(currentLocation: currentLocation) else { return }
         guard bleManager.sendRouteGeometry(geometryData) else { return }
         lastGeometrySendTime = currentTime
         lastSentGeometrySegmentIndex = projection.segmentIndex

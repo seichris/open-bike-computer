@@ -95,8 +95,24 @@ nonisolated enum NavigationGeometryV1 {
         return data
     }
 
-    static func routeWindowStartIndex(for projection: Projection) -> Int {
-        projection.segmentIndex + (projection.fraction >= 0.5 ? 1 : 0)
+    /// Begin at the matched pass, keeping even the final partial edge.
+    static func forwardWindow(points: [RouteCoordinateV1], from projection: Projection) -> Data? {
+        let index = projection.segmentIndex
+        guard index >= 0, index < points.count - 1 else { return nil }
+        let start = points[index], end = points[index + 1]
+        let origin = RouteCoordinateV1(
+            latitude: start.latitude + (end.latitude - start.latitude) * projection.fraction,
+            longitude: start.longitude + (end.longitude - start.longitude) * projection.fraction
+        )
+        var window = [origin]
+        for point in points[(index + 1)...] {
+            if let last = window.last,
+               scaledCoordinate(point.latitude) == scaledCoordinate(last.latitude),
+               scaledCoordinate(point.longitude) == scaledCoordinate(last.longitude) { continue }
+            window.append(point)
+            if window.count == 30 { break }
+        }
+        return compressedRouteWindow(points: window, startingAt: 0)
     }
 
     static func isRouteWindowDeltaEncodable(

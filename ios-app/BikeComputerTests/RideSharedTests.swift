@@ -2756,6 +2756,32 @@ enum RideSharedTests {
             return sample(latitude: latitude, longitude: longitude, timestamp: timestamp)
         }
 
+        let straight = try route(
+            [0, 100, 150, 180, 500].map { point(0, Double($0) / 111_195) },
+            [(0, 1, "Continue", .straight), (1, 2, "Left", .left),
+             (2, 3, "Right", .right), (3, 4, "Arrive", .arrive)]
+        )
+        var gap = NavigationRuntimeV1()
+        _ = try gap.start(route: straight, mode: .offline, initialLocation: fix(0, 60 / 111_195))
+        for meters in [220.0, 235, 305, 500] {
+            let result = try gap.process(fix(0, meters / 111_195))
+            expect(result.currentStepIndex == 3 && result.imminentStep == nil,
+                   "one delayed fix crosses all proven endpoints without obsolete voice cues")
+        }
+
+        let sparse = try route([point(0, 0), point(0, 0.01)], [(0, 1, "Arrive", .arrive)])
+        var window = NavigationRuntimeV1()
+        _ = try window.start(route: sparse, mode: .offline)
+        for percentage in [49, 50, 51, 99] {
+            let result = try window.process(fix(0, Double(percentage) / 10_000))
+            let bytes = result.routeWindow
+            expect(bytes.count == 12, "a sparse final edge remains drawable")
+            let start = bytes.withUnsafeBytes { Int32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: Int32.self)) }
+            let delta = bytes.withUnsafeBytes { Int16(littleEndian: $0.loadUnaligned(fromByteOffset: 10, as: Int16.self)) }
+            expect(abs(Int(start) - percentage * 100) <= 1 && Int(start) + Int(delta) == 10_000,
+                   "device window begins at the projection and ends at the destination")
+        }
+
         // Home is both start and finish; the fix is nearer the closing street.
         let loop = try route(
             [point(51.5, -0.1), point(51.501, -0.1), point(51.501, -0.098),

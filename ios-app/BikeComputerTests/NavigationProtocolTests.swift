@@ -970,6 +970,7 @@ struct NavigationProtocolTests {
         testNavigationCourseResolver()
         testRouteGeometryMath()
         testRouteGeometryTransmissionPolicy()
+        testGuidanceAcrossTurnAndReturn()
         testLiveGuidanceRejectsInvalidFixes()
         testNavigationEngineUsesRouteBearingForInvalidCourse()
         testShanghaiNormalAndTestNavigationShareWGSDeviceSpace()
@@ -7443,6 +7444,55 @@ struct NavigationProtocolTests {
             ),
             "backtracking or a replacement route refreshes geometry"
         )
+    }
+
+    @MainActor
+    static func testGuidanceAcrossTurnAndReturn() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+        func fix(_ meters: Double) -> CLLocation {
+            CLLocation(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: meters / 111_195),
+                       altitude: 0, horizontalAccuracy: 3, verticalAccuracy: 3,
+                       course: -1, speed: 5, timestamp: clock.date)
+        }
+        func start(turn: Double, end: Double) {
+            let points = [fix(0).coordinate, fix(turn).coordinate, fix(end).coordinate]
+            let route = TestRoute(steps: [
+                TestRouteStep(instructions: "Turn left", coordinates: Array(points.prefix(2))),
+                TestRouteStep(instructions: "Continue", coordinates: Array(points.suffix(2)))
+            ], coordinates: points)
+            engine.startNavigation(with: route, initialLocation: fix(0))
+        }
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var nowTurns = 0
+        engine.onSpokenDirectionsEvent = { event in
+            if case .speak(let cue) = planner.handle(event), cue.kind == .now { nowTurns += 1 }
+        }
+        start(turn: 100, end: 500)
+        for meters in [65.0, 85, 86] {
+            clock.advance(by: 4)
+            engine.processExternalLocation(fix(meters))
+        }
+        assert(nowTurns == 1, "a gap from 35 to 15 meters announces the upcoming turn exactly once")
+        engine.stopNavigation()
+        start(turn: 200, end: 0)
+        for meters in [50.0, 100, 150, 200, 140, 100, 60] {
+            clock.advance(by: 4)
+            engine.processExternalLocation(fix(meters))
+        }
+        let heading = engine.lastDeviceCourseForTesting
+        assert(heading?.segmentIndex == 1 && abs((heading?.heading ?? 0) - 270) < 1,
+               "the accepted return pass determines fallback course")
+        guard let window = engine.extractSlidingWindowGeometry(currentLocation: fix(60)) else {
+            fatalError("missing return window")
+        }
+        assert(window.count == 12 && Int16(bitPattern: readUInt16LE(window, offset: 10)) < 0,
+               "the return window points west without an outbound leg")
+        engine.stopNavigation()
     }
 
     @MainActor
