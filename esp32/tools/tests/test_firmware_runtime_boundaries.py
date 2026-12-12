@@ -250,6 +250,133 @@ int main() {
 }
 ''')
 
+    def test_imu_standby_after_drain(self):
+        power = section("lib/power/power.cpp", "void Power::powerOffPeripherals()",
+                        "sleep_audit::peripheralsReturned();")
+        self.assertLess(power.index("imu::prepareForSleep()"), power.index("Wire.end()"))
+        self.assertIn("board::power::qualifiedPowerControl", power)
+        path = "lib/waveshare_board/qmi8658"
+        self.run_cpp(r'''
+#include <cassert>
+#include <cstdint>
+#include <math.h>
+#define WAVESHARE_IMU_DIAGNOSTICS 1
+struct { void printf(const char *, ...) {} void println(const char *) {} } Serial;
+uint32_t now = 0;
+void delay(unsigned ms) { now += ms; }
+uint32_t millis() { return now; }
+namespace waveshare_board {
+constexpr uint8_t QMI8658_ADDR_PRIMARY = 0x6B, QMI8658_ADDR_FALLBACK = 0x6A;
+namespace i2c {
+uint8_t address = 0, regs[256] = {};
+int failedWrite = -1, writes = 0;
+bool mismatch = false;
+bool probe(uint8_t addr, const char *, int) { return addr == address; }
+bool readRegister8(uint8_t addr, uint8_t reg, uint8_t &v, const char *, int) {
+  assert(addr == address);
+  v = mismatch && reg == 8 ? 3 : regs[reg];
+  return true;
+}
+bool readRegisterBlock8(uint8_t addr, uint8_t reg, uint8_t *v, uint8_t len,
+                        const char *name, int tries) {
+  for (int i=0; i<len; ++i) readRegister8(addr, reg+i, v[i], name, tries);
+  return true;
+}
+bool writeRegister8(uint8_t addr, uint8_t reg, uint8_t v, const char *, int) {
+  assert(addr == address);
+  ++writes;
+  if (reg == failedWrite) return false;
+  regs[reg] = v;
+  return true;
+}
+}
+}
+''' + section(path + ".hpp", "namespace waveshare_board", "} // namespace waveshare_board") +
+        "}\n" + section(path + ".cpp", "namespace waveshare_board", "} // namespace waveshare_board") +
+        r'''}
+int main() {
+  using namespace waveshare_board::imu;
+  using namespace waveshare_board::i2c;
+  assert(!begin() && prepareForSleep() == Standby::Missing && !writes);
+  regs[0] = 5; regs[0x4d] = 0x80;
+  for (address = 0x6a; address <= 0x6b; ++address) {
+    assert(begin() && regs[8] == 3);
+    regs[2] |= 0x20;
+    auto start = now;
+    assert(prepareForSleep() == Standby::Verified && now - start >= 20);
+    assert(regs[8] == 0 && regs[2] == 0x61 && !status().configured);
+    assert(begin() && regs[8] == 3 && regs[2] == 0x40);
+    regs[0] = 0xff;
+    int before = writes;
+    assert(prepareForSleep() == Standby::Failed && writes == before);
+    regs[0] = 5;
+    failedWrite = 8;
+    assert(prepareForSleep() == Standby::Failed && regs[2] == 0x40);
+    failedWrite = 3;
+    assert(!begin() && status().present);
+    failedWrite = -1;
+    mismatch = true;
+    assert(prepareForSleep() == Standby::Failed);
+    mismatch = false;
+    assert(prepareForSleep() == Standby::Verified);
+  }
+}
+''')
+
+    def test_live_battery_availability_and_cache(self):
+        axp = "lib/waveshare_board/axp2101"
+        self.run_cpp(r'''
+#include <cassert>
+#include "power/sleep_audit_policy.hpp"
+uint32_t now = 1;
+uint32_t millis() { return now; }
+namespace waveshare_board::axp2101 {
+bool pmuAvailable = true;
+bool begin() { return true; }
+uint8_t regs[256] = {};
+int failure = -1;
+bool readRegister(uint8_t reg, uint8_t &v) {
+  v = regs[reg];
+  return failure != reg;
+}
+''' + section(axp + ".hpp", "struct PowerStatus", "struct PowerButtonEvents") +
+        section(axp + ".cpp", "constexpr uint8_t AXP2101_STATUS1_REG", "constexpr uint8_t AXP2101_LDO") +
+        section(axp + ".cpp", "bool readPowerStatus", "bool readBatteryPercentage") +
+        "}\n" +
+        "class Battery" + (ROOT / "lib/battery/battery.hpp").read_text().split("class Battery", 1)[1] +
+        section("lib/battery/battery.cpp", "Battery::Battery()", "bool Battery::readBatteryPercent(") +
+        r'''
+int main() {
+  using namespace waveshare_board::axp2101;
+  Battery battery;
+  uint8_t pct = 0;
+  bool charging = false;
+  regs[0] = 0x28; regs[0xa4] = 72;
+  assert(!battery.readBatteryStatus(pct, charging));
+  regs[0x18] = 8;
+  now += 4999;
+  assert(!battery.readBatteryStatus(pct, charging));
+  ++now;
+  assert(battery.readBatteryStatus(pct, charging) && pct == 72 && charging);
+  for (int reg : {0, 1, 0x18, 0xa4}) {
+    now += 5000;
+    failure = reg;
+    assert(!battery.readBatteryStatus(pct, charging) && !charging);
+  }
+  failure = -1;
+  regs[0] = 0x20;
+  assert(!readBatteryStatus(pct, charging));
+  regs[0] = 8;
+  regs[0xa4] = 0;
+  now += 5000;
+  assert(battery.readBatteryStatus(pct, charging) && !pct && !charging);
+  regs[0] = 0x28; regs[1] = 4; regs[0xa4] = 100;
+  assert(readBatteryStatus(pct, charging) && pct == 100 && !charging);
+  regs[0xa4] = 101;
+  assert(!readBatteryStatus(pct, charging));
+}
+''')
+
 
 if __name__ == "__main__":
     unittest.main()
