@@ -1,5 +1,6 @@
 #include "ride_diagnostics_transfer_policy.hpp"
 #include "device_transfer_network_owner.hpp"
+#include "ble_link_snapshot.hpp"
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -31,7 +32,15 @@ void vTaskDelete(TaskHandle_t handle) {
 }
 int xSemaphoreTake(void *, int) { return pdTRUE; }
 void xSemaphoreGive(void *) {}
-struct { bool connected = true; bool isConnected() { return connected; } } bleNavServer;
+static ble_link_snapshot::Link owner = [] {
+  ble_link_snapshot::Registry registry;
+  auto link = registry.admit(1, 1, 1, false);
+  link.role = ble_link_snapshot::Role::Owner;
+  link.session = 42;
+  return link;
+}();
+static auto diagnosticsStartRecipient = owner.recipient();
+static auto ownerLink() { return owner; }
 struct { template<class... T> void printf(const char *, T...) {} void println(const char *) {} } Serial;
 namespace device_transfer { struct HttpTransferStatus { bool enabled = false; std::string lastErrorCode; }; }
 struct {
@@ -61,7 +70,9 @@ void reset() {
   taskState = eSuspended; diagnosticsSessionStartTaskHandle = &task;
   diagnosticsSessionPreparationComplete = true; diagnosticsSessionStartInProgress = true;
   diagnosticsSessionStartGeneration = diagnosticsSessionActiveGeneration = 7;
-  bleNavServer.connected = true; bleSessionSupportsRideDiagnostics = true;
+  owner.connected = true;
+  owner.session = diagnosticsStartRecipient.session;
+  bleSessionSupportsRideDiagnostics = true;
   diagnosticsStorageResult = Storage::ReadyRemovable; diagnosticsSealResult = Seal::Ready;
   deviceTransferHttp.state = {};
   shutdownWritesClosed = false; shutdownWritesInFlight = 0;
@@ -76,7 +87,10 @@ int main() {
   processCompletedDiagnosticsSessionStart(); assert(deletes == 1 && enables == 1);
   reset(); diagnosticsSessionStartGeneration = 8; // Cancelled while sealing.
   processCompletedDiagnosticsSessionStart(); assert(deletes == 1 && enables == 0 && released == 1);
-  reset(); bleNavServer.connected = false;
+  reset(); owner.connected = false;
+  processCompletedDiagnosticsSessionStart(); assert(enables == 0 && released == 1);
+  // Same handle, but another session took over during preparation.
+  reset(); ++owner.session;
   processCompletedDiagnosticsSessionStart(); assert(enables == 0 && released == 1);
   reset(); diagnosticsSealResult = Seal::FlushFailed;
   processCompletedDiagnosticsSessionStart();
