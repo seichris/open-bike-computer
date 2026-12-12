@@ -28,6 +28,8 @@ import json
 import os
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from .strava_client import StravaActivityIdentity, StravaClient, StravaClientError
@@ -271,7 +273,8 @@ class StravaEventService:
                 return True
             if not self._take_event_read(event["authorization_id"]):
                 return True
-            settler._take_read(counts)
+            with self._refund_unless_read(event["authorization_id"]):
+                settler._take_read(counts)
             try:
                 answer = client.activity_identity(activity_id, record.bundle.access_token)
             except StravaClientError:
@@ -302,7 +305,8 @@ class StravaEventService:
             ).fetchone()
         if ride is None or not self._take_event_read(event["authorization_id"]):
             return True
-        return self._look_at(client, record, ride["ride_id"], counts, deleted_event=True)
+        with self._refund_unless_read(event["authorization_id"]):
+            return self._look_at(client, record, ride["ride_id"], counts, deleted_event=True)
 
     def _take_event_read(self, authorization_id: str) -> bool:
         """Whether events may still cost this rider a read today."""
@@ -315,6 +319,23 @@ class StravaEventService:
                 (authorization_id,),
             )
         return True
+
+    @contextmanager
+    def _refund_unless_read(self, authorization_id: str) -> Iterator[None]:
+        """Give the rider's event read back when the pass stops before Strava
+        answers: a held window must not use up a day's events unread."""
+        try:
+            yield
+        except _Stop:
+            with self.rides._immediate() as connection:
+                connection.execute(
+                    """
+                    UPDATE strava_event_budget SET reads = MAX(reads - 1, 0)
+                    WHERE authorization_id = ?
+                    """,
+                    (authorization_id,),
+                )
+            raise
 
     def do_looks(self, client: StravaClient, counts: dict[str, int]) -> None:
         with self.rides._immediate() as connection:

@@ -278,6 +278,43 @@ class StravaEventTests(StravaSettlingTests):
             self.clock.value += 30
         self.assertLessEqual(self.kinds().count("activity"), 10)
 
+    def hold(self, until):
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO strava_limit_holds(scope, until) VALUES ('app', ?)", (until,),
+            )
+
+    def test_grants_run_out_while_strava_holds_the_reads(self):
+        authorization, _ = self.sent()
+        open_grant = self.ask(PHONE, authorization, workout=OTHER_WORKOUT, ended_ago=2 * DAY)
+        self.assertEqual(open_grant["answer"], "grant")
+        self.clock.value += 7 * 3600
+        self.hold(self.clock() + DAY)
+        self.events.receive(event())
+        self.settle()
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT open, outcome FROM strava_ride_sends WHERE send_id = ?",
+                    (open_grant["sendId"],),
+                ).fetchone(),
+                (0, "noReport"),
+            )
+
+    def test_a_held_window_does_not_use_up_a_riders_event_reads(self):
+        self.sent()
+        self.reads.activities["31"] = (200, StravaActivityIdentity("31", "bicino-" + WORKOUT + ".tcx", None))
+        self.events.receive(event())
+        self.hold(self.clock() + 900)
+        for _ in range(12):
+            self.clock.value += 31
+            self.settle()
+        self.assertEqual(self.kinds(), [])
+        self.clock.value += 900
+        self.settle()
+        self.assertEqual(self.kinds(), ["activity"])
+        self.assertEqual(self.state()["state"], "onStrava")
+
     def test_a_rider_without_activity_reading_gets_no_event_reads(self):
         authorization = self.connect(PHONE, scope="read,activity:write")
         grant = self.ask(PHONE, authorization)

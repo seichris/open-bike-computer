@@ -131,6 +131,9 @@ class StravaRideSettler:
         if client is None or not self.integration.config.enabled:
             return counts
         counts["prompted"] = 0
+        # Grants run out whatever Strava's limits say: close them first.
+        with self.rides._immediate() as connection:
+            self.rides._close_expired_sends(connection, now=self._clock())
         try:
             for step in before:
                 self._prompted_step(step, client, counts)
