@@ -1,6 +1,6 @@
 # App Store privacy disclosures
 
-Updated for the optional Friends and Group Riding release on October 20, 2026.
+Updated for the optional Strava ride upload on December 11, 2026.
 
 This file is the source-of-truth answer sheet for App Store Connect. It does not
 publish or change App Store Connect. Reconfirm the production configuration and
@@ -44,13 +44,26 @@ ID and token bundle linked to that installation.
 | Email Address | Yes | App Functionality | Yes | No | Firebase Authentication stores the email or private relay address supplied by the selected sign-in provider. |
 | Photos or Videos | Yes | App Functionality | Yes | No | The optional profile photo is sanitized and stored privately; group invitations can expose route-map preview images through an unguessable public preview URL. |
 | Contacts | Yes | App Functionality | Yes | No | The optional friends feature stores the rider’s accepted friendships, which form the account’s social graph. The app does not read the phone address book. |
-| Health | No | — | — | — | HealthKit values and workout routes remain within HealthKit and the rider's paired Watch/iPhone workflow. They are not uploaded to a developer or third-party server. |
+| Health | No | — | — | — | HealthKit values and workout routes are never sent to a Bicino server or to any SDK or vendor acting for Bicino. When the rider turns on the optional Strava ride upload, the iPhone sends the finished ride (track, distance, energy, heart rate) straight to the rider's own Strava account; Bicino's service only hands the iPhone a short-lived Strava credential and never receives the ride. See the note below the table. |
 | Fitness | Yes | App Functionality | Yes | No | Creating or joining a group ride, or enabling a friend’s live sharing toggle, shares GPS-derived speed, distance, moving time, and elapsed time with that audience. HealthKit measurements remain excluded. |
 | Crash Data / Performance Data | No | — | — | — | The app contains no developer or third-party crash-reporting or performance SDK. Apple-operated diagnostics are not developer collection unless exported to the developer. |
 
 For all ten selected types, choose **App Functionality**, **Data Linked to the
 User**, and **Not Used for Tracking**. Apple treats linkage through a device or
 other identifier as linked even when the app has no account or real-world name.
+
+**Health and the Strava ride upload — confirm before submission.** The answer
+above reads Apple's definition as covering data that Bicino, or a partner whose
+code or service works for Bicino, can access. A ride the rider chooses to send
+to their own Strava account is neither: Bicino never receives it and Strava
+holds it for the rider under the rider's own Strava agreement. If Apple's
+current guidance or App Review treats such a rider-directed export as
+collection, change Health to **Yes** (App Functionality, Linked, Not Used for
+Tracking), add `NSPrivacyCollectedDataTypeHealth` to
+`BikeComputer/PrivacyInfo.xcprivacy`, and update the manifest test in
+`ios-app/scripts/tests/test_workout_release_assets.py` in the same change.
+Whatever the label says, the permission text, the in-app setting, and the
+privacy policy must each say that rides go to Strava.
 
 ## Production checks before publishing answers
 
@@ -83,6 +96,13 @@ other identifier as linked even when the app has no account or real-world name.
   private, no-store`, are not persisted by the backend, and are cached on
   iPhone and Watch for no more than seven days from each successful import or
   reload.
+- Confirm Strava ride upload stays off until the rider turns it on and allows
+  uploads at Strava, sends the ride file only from the iPhone to
+  `www.strava.com`, and that the upload-credential request to the Bicino
+  service carries no ride, route, or Health data and leaves none in storage or
+  logs. Confirm that turning the setting off or disconnecting Strava stops
+  uploads at once, and that the iPhone's upload record holds no route or
+  heart-rate data and is dropped after 90 days.
 - Confirm the authenticated athlete route catalog returns only allow-listed
   summary fields, remains in iPhone memory only while the import page is open,
   and never exposes athlete IDs or OAuth tokens to the app.
