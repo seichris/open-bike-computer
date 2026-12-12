@@ -218,6 +218,7 @@ struct RideBLETransportStateMachineV1: Equatable, Sendable {
                 return .rejectedInvalidTransition
             }
             self.leaseGeneration = leaseGeneration
+            if capabilitySchemaVersion != nil { phase = .ready }
             applied = true
 
         case .capabilitiesAccepted(
@@ -229,12 +230,12 @@ struct RideBLETransportStateMachineV1: Equatable, Sendable {
             }
             guard (phase == .negotiating || phase == .ready),
                   isAuthenticated,
-                  leaseGeneration != nil,
+                  role == .ownerPhone || leaseGeneration != nil,
                   schemaVersion != 0 else {
                 return .rejectedInvalidTransition
             }
             capabilitySchemaVersion = schemaVersion
-            phase = .ready
+            if leaseGeneration != nil { phase = .ready }
             applied = true
 
         case .writerChanged(let eventGeneration, let state):
@@ -302,6 +303,13 @@ struct RideBLETransportStateMachineV1: Equatable, Sendable {
             guard eventGeneration == generation else {
                 return .ignoredStaleGeneration
             }
+            if role == .ownerPhone, phase == .ready {
+                leaseGeneration = nil
+                writerState = .idle
+                phase = .negotiating
+                applied = true
+                break
+            }
             guard phase == .stopping, shutdownPhase == .releasingLease else {
                 return .rejectedInvalidTransition
             }
@@ -359,5 +367,199 @@ struct RideBLETransportStateMachineV1: Equatable, Sendable {
         capabilitySchemaVersion = nil
         writerState = .idle
         lastFailure = nil
+    }
+}
+
+// MARK: - Owner authorization
+
+/// The phone remains signed in for settings, diagnostics and Music while the
+/// Watch owns the ride. A capability result is required before any claim.
+/// No timer ever converts a refusal to a handback.
+struct PhoneRideLeaseV1: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case disconnected, negotiating, idle, claiming, leading, releasing, yielded
+    }
+
+    enum Command: String, Equatable, Sendable {
+        case claim = "LEASE_CLAIM"
+        case handback = "LEASE_CLAIM|handback"
+        case heartbeat = "LEASE_HEARTBEAT"
+        case release = "LEASE_RELEASE"
+    }
+
+    private(set) var phase: Phase = .disconnected
+    private(set) var explicitLease = false
+    private(set) var awaiting: Command?
+    private(set) var watchLeads = false
+    private(set) var wantsRide = false
+    private(set) var lastRequest: TimeInterval = 0
+    private(set) var lastGrant: TimeInterval = 0
+    private var reclaimAfterRelease = false
+    private var handbackPending = false
+    private var requestedHandback = false
+    private var drainBeforeRelease = false
+
+    var maySendRide: Bool { phase == .leading && !watchLeads }
+    var maySendPosition: Bool { !watchLeads && (phase == .idle || maySendRide) }
+    var negotiated: Bool { phase != .disconnected && phase != .negotiating }
+    var waitingForReply: Bool { awaiting != nil }
+
+    mutating func disconnected() {
+        // A handback is a one-shot decision. Never reconstruct one on launch.
+        self = Self()
+    }
+
+    mutating func authenticated(yielded: Bool) {
+        self = Self()
+        watchLeads = yielded
+        phase = .negotiating
+    }
+
+    mutating func capabilities(explicit: Bool) {
+        guard phase == .negotiating else { return }
+        explicitLease = explicit
+        phase = watchLeads ? .yielded : .idle
+    }
+
+    mutating func setDemand(_ value: Bool) {
+        if wantsRide && !value { drainBeforeRelease = true }
+        if value { drainBeforeRelease = false }
+        wantsRide = value
+    }
+
+    mutating func yield() {
+        watchLeads = true
+        reclaimAfterRelease = false
+        handbackPending = false
+        requestedHandback = false
+        drainBeforeRelease = false
+        if phase == .idle { phase = .yielded }
+    }
+
+    mutating func exactWatchRelease() {
+        guard watchLeads else { return }
+        watchLeads = false
+        if phase == .yielded { phase = .idle }
+        reclaimAfterRelease = true
+    }
+
+    /// Only invoked by the rider's explicit Continue on iPhone action.
+    mutating func continueOnPhone() {
+        guard negotiated, awaiting == nil, !maySendRide else { return }
+        requestedHandback = true
+    }
+
+    mutating func next(now: TimeInterval, pendingRide: Bool) -> Command? {
+        guard negotiated, awaiting == nil else { return nil }
+        let command: Command
+        if requestedHandback {
+            requestedHandback = false
+            command = explicitLease ? .handback : .claim
+            handbackPending = true
+            phase = .claiming
+        } else if watchLeads {
+            guard phase == .leading else { return nil }
+            command = .release
+            phase = .releasing
+        } else if phase == .idle && (wantsRide || reclaimAfterRelease || pendingRide) {
+            reclaimAfterRelease = false
+            command = .claim
+            phase = .claiming
+        } else if phase == .leading {
+            if !wantsRide && !pendingRide {
+                // Give producers one turn to enqueue the terminal state.
+                if drainBeforeRelease {
+                    drainBeforeRelease = false
+                    return nil
+                }
+                command = .release
+                phase = .releasing
+            } else if now - lastGrant >= 5 {
+                command = .heartbeat
+            } else {
+                return nil
+            }
+        } else {
+            return nil
+        }
+        lastRequest = now
+        awaiting = command
+        return command
+    }
+
+    enum Outcome: Equatable { case ignored, accepted, refused, lost }
+    mutating func receive(_ message: String, now: TimeInterval) -> Outcome {
+        guard let sent = awaiting else { return .ignored }
+        defer { if awaiting == nil { handbackPending = false } }
+        switch message {
+        case "LEASE_OK" where sent != .release:
+            // A grant racing a prepare is released immediately. It must not
+            // reopen the writer, even for one flush.
+            if handbackPending { watchLeads = false }
+            phase = .leading
+            lastGrant = now
+        case "LEASE_RELEASED" where sent == .release, "ERROR|lease_not_held" where sent == .release:
+            guard sent == .release else { return .ignored }
+            phase = watchLeads ? .yielded : .idle
+        case "ERROR|lease_busy", "ERROR|lease_reserved", "ERROR|owner_busy":
+            awaiting = nil
+            watchLeads = true
+            phase = .yielded
+            return .refused
+        case "ERROR|lease_not_held", "ERROR|lease_rejected":
+            awaiting = nil
+            phase = watchLeads ? .yielded : .idle
+            return .lost
+        default:
+            return .ignored
+        }
+        awaiting = nil
+        return .accepted
+    }
+
+    func timedOut(now: TimeInterval) -> Bool {
+        awaiting != nil && now - lastRequest >= 8
+    }
+}
+
+struct BicinoLinkStatusV1: Equatable, Sendable {
+    enum Bond: String, Equatable, Sendable { case none, stored, encrypted, retiring }
+    let nonce: String
+    let connectedYield: Bool
+    let bond: Bond
+    let encrypted: Bool
+    let watchLeads: Bool
+
+    init?(_ message: String) {
+        let fields = message.split(separator: "|", omittingEmptySubsequences: false)
+        guard fields.count == 6, fields[0] == "LINK_STATUS",
+              (1...16).contains(fields[1].utf8.count),
+              fields[1] == "bond" || fields[1].utf8.allSatisfy({
+                  (48...57).contains($0) || (97...102).contains($0)
+              }),
+              let bond = Bond(rawValue: String(fields[3])),
+              [fields[2], fields[4], fields[5]].allSatisfy({ $0 == "0" || $0 == "1" }),
+              bond != .encrypted || fields[4] == "1",
+              bond != .none || fields[4] == "0" else { return nil }
+        nonce = String(fields[1])
+        connectedYield = fields[2] == "1"
+        self.bond = bond
+        encrypted = fields[4] == "1"
+        watchLeads = fields[5] == "1"
+    }
+}
+
+enum WatchHandoffFlowV1: String, Codable, Sendable {
+    case disconnect
+    case endSession
+    case connected
+
+    static func choose(explicit: Bool, watchSupportsConnected: Bool,
+                       freshStatus: BicinoLinkStatusV1?) -> Self {
+        guard explicit else { return .disconnect }
+        guard watchSupportsConnected, freshStatus?.connectedYield == true else {
+            return .endSession
+        }
+        return .connected
     }
 }

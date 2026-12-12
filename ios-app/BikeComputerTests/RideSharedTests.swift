@@ -79,6 +79,54 @@ enum RideSharedTests {
     }
 
     private static func testRideBLETransportStateMachine() throws {
+        var phone = PhoneRideLeaseV1()
+        phone.authenticated(yielded: false)
+        expect(phone.next(now: 0, pendingRide: true) == nil && !phone.maySendRide,
+               "Queued ride waits for capabilities")
+        phone.capabilities(explicit: true)
+        expect(phone.next(now: 0, pendingRide: false) == nil && phone.maySendPosition,
+               "Idle owner drives map without a claim")
+        phone.setDemand(true)
+        expect(phone.next(now: 1, pendingRide: false) == .claim && !phone.maySendRide,
+               "Ride begins with an ordinary claim")
+        expect(phone.receive("LEASE_OK", now: 2) == .accepted && phone.maySendRide, "Granted")
+        expect(phone.next(now: 7, pendingRide: false) == .heartbeat, "Renews lease")
+        phone.yield()
+        expect(phone.receive("LEASE_OK", now: 8) == .accepted && !phone.maySendPosition,
+               "Heartbeat crossing a yield cannot reopen the writer")
+        expect(phone.next(now: 8, pendingRide: false) == .release, "Connected yield releases")
+        expect(phone.receive("LEASE_RELEASED", now: 9) == .accepted, "Release acknowledged")
+        phone.disconnected()
+        phone.authenticated(yielded: true)
+        phone.capabilities(explicit: true)
+        phone.setDemand(true)
+        expect(phone.next(now: 500, pendingRide: true) == nil && !phone.maySendPosition,
+               "Restart with persisted yield cannot write or claim")
+        phone.exactWatchRelease()
+        expect(phone.next(now: 501, pendingRide: false) == .claim, "Exact release uses ordinary claim")
+        expect(phone.receive("ERROR|lease_reserved", now: 502) == .refused &&
+               phone.next(now: 900, pendingRide: true) == nil, "No automatic handback after refusal")
+        phone.continueOnPhone()
+        expect(phone.next(now: 901, pendingRide: false) == .handback, "Only explicit rider handback")
+        phone.yield()
+        expect(phone.receive("LEASE_OK", now: 902) == .accepted && !phone.maySendRide,
+               "New Watch prepare wins over delayed handback")
+        let status = BicinoLinkStatusV1("LINK_STATUS|f12|1|stored|0|0")
+        expect(WatchHandoffFlowV1.choose(explicit: true, watchSupportsConnected: true,
+                                         freshStatus: status) == .connected &&
+               WatchHandoffFlowV1.choose(explicit: true, watchSupportsConnected: false,
+                                         freshStatus: status) == .endSession &&
+               WatchHandoffFlowV1.choose(explicit: true, watchSupportsConnected: true,
+                                         freshStatus: nil) == .endSession &&
+               WatchHandoffFlowV1.choose(explicit: false, watchSupportsConnected: true,
+                                         freshStatus: nil) == .disconnect,
+               "Only a fresh compatible status permits connected yield")
+        expect(BicinoLinkStatusV1("LINK_STATUS|a|1|encrypted|0|0") == nil, "Conflicting proof denied")
+        let request = try WatchDirectRidePreparationRequestV1(
+            preparationID: UUID(), operation: .prepare, deviceID: String(repeating: "a", count: 32),
+            supportsConnectedYield: nil)
+        let decoded = try WatchDirectRidePreparationRequestV1.decode(request.encoded())
+        expect(decoded.supportsConnectedYield == nil, "Old Watch never opts in implicitly")
         for role in [
             RideBLEControllerRoleV1.ownerPhone,
             .scopedWatch,
@@ -105,18 +153,18 @@ enum RideSharedTests {
                 transport.reduce(.capabilitiesAccepted(
                     generation: 1,
                     schemaVersion: 20
-                )) == .rejectedInvalidTransition,
+                )) == (role == .ownerPhone ? .applied : .rejectedInvalidTransition) && !transport.isReady,
                 "\(role.rawValue) cannot report Ready before its firmware lease"
             )
             expect(
                 transport.reduce(.leaseAccepted(
                     generation: 1,
                     leaseGeneration: 7
-                )) == .applied &&
+                )) == (role == .ownerPhone ? .becameReady : .applied) &&
                     transport.reduce(.capabilitiesAccepted(
                         generation: 1,
                         schemaVersion: 20
-                    )) == .becameReady &&
+                    )) == (role == .ownerPhone ? .applied : .becameReady) &&
                     transport.isReady,
                 "\(role.rawValue) becomes Ready only after auth, lease, and capabilities"
             )

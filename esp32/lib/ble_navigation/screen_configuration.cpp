@@ -682,7 +682,8 @@ const Snapshot &activeSnapshot() { return active; }
 uint32_t contentChangeCount() { return contentChanges; }
 
 CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
-                     const uint8_t *document, std::size_t length) {
+                     const uint8_t *document, std::size_t length,
+                     screen_configuration_protocol::MusicEdit music) {
   CommitOutcome outcome{};
   outcome.revision = active.revision;
   if (!ready || requestID == 0 || document == nullptr || length < 4) {
@@ -710,6 +711,11 @@ CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
                          ? CommitResult::Unsupported
                          : CommitResult::Malformed;
     recordReplay(requestID, candidateCRC, outcome);
+    return outcome;
+  }
+
+  if (!music.allows(active.document, candidate)) {
+    outcome.result = CommitResult::Unsupported;
     return outcome;
   }
 

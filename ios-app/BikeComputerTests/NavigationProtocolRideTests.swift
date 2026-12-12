@@ -2454,6 +2454,54 @@ extension NavigationProtocolTests {
             hadPendingTransport: true,
             hasSuccessor: true
         ), "forgetting with a successor keeps reconnection available")
+        assert(BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "CBErrorDomain",
+            code: 14
+        )), "a Bicino that lost its bond asks the rider to forget it")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "CBErrorDomain",
+            code: 6
+        )), "an ordinary link loss (connection timeout) is not a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "HostTransport",
+            code: 14
+        )), "only CoreBluetooth reports a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(nil))
+        let heldBicino = UUID()
+        assert(BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID(), heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "a Bicino iOS keeps connected is reached through that link")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID()],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "another connected accessory is never adopted")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: true,
+            reconnectsAutomatically: true
+        ), "a session in progress is left alone")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: false
+        ), "no reconnect after the rider disconnected")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: nil,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "nothing to adopt without a saved Bicino")
+        assert(BLELinkEndPolicy.command == "SESSION_END",
+               "the firmware's ownership command name")
+        assert(BLELinkEndPolicy.cancelDelay > 0 && BLELinkEndPolicy.cancelDelay <= 2,
+               "the Bicino gets time to end the link before the app cancels it")
         let serviceChangeWindow = BLEServiceChangePolicy.repeatWindow
         assertEqual(
             BLEServiceChangePolicy.action(
@@ -3888,6 +3936,53 @@ extension NavigationProtocolTests {
     }
 
     static func testBLEManagerRequiresNavigationReadinessForWrites() {
+        do {
+            let owner = BLEManager()
+            owner.isConnected = true
+            owner.isNavigationReady = true
+            var wire: [Data] = []
+            var commands: [String] = []
+            owner.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true }, write: { wire.append($0) }
+            ))
+            owner.installOwnerSessionForTesting { commands.append($0) }
+            let caps = Data("CAPS".utf8) + Data([DeviceBLEProtocol.deviceCapabilitiesVersion])
+            assertEqual(wire, [caps], "Capabilities go first at sign-in")
+            owner.setPhoneNavigationActive(true)
+            _ = owner.sendNavigationData("2|120|Turn left")
+            assert(wire == [caps] && commands.isEmpty, "No ride or claim before a capability answer")
+            _ = owner.requestDeviceCapabilities()
+            assert(wire == [caps, caps], "Held priority ride cannot starve capability recovery")
+            owner.finishOwnerNegotiationForTesting()
+            assert(commands.first?.hasPrefix("LINK_STATUS|") == true &&
+                   commands.last == "LEASE_CLAIM" && wire == [caps, caps], "Claim waits for fresh capabilities")
+            owner.injectLeaseResponseForTesting("LEASE_OK")
+            assertEqual(wire.last, Data("2|120|Turn left".utf8), "Grant releases pending ride")
+            owner.clearConnectionStateForTesting()
+            owner.isConnected = true
+            owner.isNavigationReady = true
+            owner.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true }, write: { wire.append($0) }
+            ))
+            commands.removeAll()
+            owner.installOwnerSessionForTesting(yielded: true) { commands.append($0) }
+            owner.finishOwnerNegotiationForTesting()
+            let before = wire
+            _ = owner.sendNavigationData("2|120|Turn left")
+            _ = owner.sendGPSPosition(lat: 25, lon: 55)
+            assert(wire == before && !commands.contains(where: { $0.hasPrefix("LEASE_") }),
+                   "Restored connected yield sends neither position nor ride nor renewal")
+            owner.continueOnPhone()
+            assert(commands.last == "LEASE_CLAIM|handback", "Explicit handback uses a distinct command")
+            owner.injectLeaseResponseForTesting("ERROR|lease_busy")
+            let refused = commands
+            owner.setPhoneRecording(true)
+            assert(owner.watchLeadsRide && refused == commands, "Live Watch refusal cannot cause an automatic retry")
+            owner.clearConnectionStateForTesting()
+        }
+
         let manager = BLEManager()
         manager.isConnected = true
 

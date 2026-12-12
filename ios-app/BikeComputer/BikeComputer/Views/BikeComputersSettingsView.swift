@@ -38,6 +38,17 @@ struct BikeComputersSettingsView: View {
     var body: some View {
         Form {
             bikeComputerSection
+            if bleManager.isConnected && bleManager.watchLeadsRide {
+                Section {
+                    Button("Continue on iPhone") { bleManager.continueOnPhone() }
+                }
+            }
+            if let error = bleManager.linkOperationError {
+                Section { Text(error).foregroundStyle(.orange) }
+            }
+            if bleManager.linkStatus?.bond == .retiring {
+                MusicRetirementSection()
+            }
             if let message = bleManager.rideRecoveryMessage {
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -632,6 +643,17 @@ private struct BikeComputerDetailView: View {
                         title: String(localized: "Status"),
                         value: bleManager.isConnected(to: device) ? String(localized: "Connected") : String(localized: "Disconnected")
                     )
+                }
+
+                if bleManager.bluetoothPairingLostDeviceID == device.deviceID,
+                   !bleManager.isConnected(to: device) {
+                    Section {
+                        Label(
+                            BLEBondLossPolicy.message,
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(.orange)
+                    }
                 }
 
                 if !device.isLegacy {

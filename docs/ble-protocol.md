@@ -342,9 +342,62 @@ Watch must then send protected `LEASE_CLAIM`. `LEASE_RENEW` and
 `LEASE_RELEASE` gives it up. The holder identity includes the full controller
 ID, a fresh non-zero authentication-session ID, and role. Every accepted ride
 write refreshes the lease. Disconnect, revocation, or timeout releases it.
-Owner sessions claim during authentication and may reclaim an expired lease on
+In released firmware, owner sessions claim during authentication and may reclaim an expired lease on
 their first ride write for compatibility with iPhone versions predating the
 lease commands. A scoped Watch never receives that compatibility bypass.
+
+#### Experimental explicit leases and Music
+
+These extensions are gated by the build and the client version. Keep the
+[physical acceptance gates](plans/two-link-ble-plan.md) open until measured.
+They reuse the existing authenticated channels and add no characteristic.
+
+| Client version | CAP2 extended bit | Meaning |
+| --- | --- | --- |
+| 41+ | 12 | Explicit owner leases and protected `SESSION_END` |
+| 42+ | 13 | Music pairing lifecycle on a compatible board |
+
+In this profile sign-in creates a control session. A new owner sends `CAPS`
+with its client version first. The owner mode becomes explicit on that
+request. Its ride queue waits for a valid reply and `LEASE_OK`. Old owners
+can take a free, unreserved lease with their first ride write. Position
+alone moves the map only when no other writer or reservation exists. In
+extended position packets an absent distance, elapsed time and Route Left
+are each encoded as little-endian `0xffffffff`. Only a writer supplies
+ride totals. Watch sessions always require a claim.
+
+The phone claims on ride demand, renews while leading and releases when
+drained. On unexpected Watch loss the reservation lasts a provisional 120 s.
+A new Watch attempt can reclaim it. An ordinary owner claim receives
+`ERROR|lease_reserved`. Only a rider choosing Continue on iPhone authorizes
+`LEASE_CLAIM|handback`. A live writer still wins with `ERROR|lease_busy`.
+A Watch receives `ERROR|owner_busy` during an incompatible owner operation.
+Settings remain available while yielded. Disruptive changes return
+`ERROR|ride_active`. `SESSION_END` releases only the caller and allows
+an independently encrypted media connection to remain.
+
+Each owner session reads a protected `LINK_STATUS|<nonce>` and repeats it
+before accepting a Watch prepare. A nonce is 1–16 lowercase hexadecimal
+characters. A prepare uses a leading `f` to request fast advertising.
+The protected reply is
+`LINK_STATUS|<nonce>|<connectedYield>|<bond>|<encrypted>|<watchLeads>`.
+Flags use 0 or 1. Bond states are `none`, `stored`, `encrypted`, `retiring`.
+A fresh positive status and a compatible Watch request allow connected
+yield. The phone stays silent for ride, position and renewal until release.
+A stale reply or timeout falls back to ending the session. Legacy peers use
+CoreBluetooth cancellation. WatchConnectivity carries optional
+`supportsConnectedYield` and `connectedYield` booleans, so older versions
+can omit both.
+
+Only a rider-initiated Pair opens the Music pairing window. `BOND_RETIRE`
+stops Music and keeps keys through restarts. The rider forgets the matching
+entry in iOS Bluetooth settings. `BOND_ERASE` removes keys only after
+encryption has ended. `BOND_CANCEL` resumes normal operation. Successful
+changes reply using the same status layout with `bond` in place of a nonce.
+A still-encrypted or failed change returns `ERROR|bond_encrypted` or
+`ERROR|bond_change_failed`.
+
+#### Watch selection and reconciliation
 
 The iPhone publishes the active ownership-v2 DeviceID to Watch in a versioned
 `applicationContext` field. Watch filters its device-local Keychain credentials

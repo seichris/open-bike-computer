@@ -35,6 +35,14 @@ FIXTURE = r'''
 #include <string>
 #include <vector>
 
+#include "ble_navigation/ble_link_outbox.hpp"
+#define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 2
+using ble_link_snapshot::Link;
+using ble_link_snapshot::Recipient;
+using ble_link_snapshot::Key;
+constexpr unsigned kNavigationSubscription = 1, kAuthSubscription = 4,
+                   kScreenSubscription = 8, kAutomationSubscription = 2;
+constexpr auto kDeferredNotificationCapacity = ble_link_outbox::capacity;
 #include "ble_navigation/ride_command_admission.hpp"
 #include "ble_navigation/ride_delivery_protocol.hpp"
 
@@ -46,7 +54,6 @@ enum class AuthenticatedChannel { Navigation };
 using TickType_t = int;
 constexpr int pdTRUE = 1;
 constexpr int pdMS_TO_TICKS(int ms) { return ms; }
-constexpr uint16_t BLE_HS_CONN_HANDLE_NONE = 0xFFFF;
 struct portMUX_TYPE { int unused = 0; };
 #define portMUX_INITIALIZER_UNLOCKED {}
 #define portENTER_CRITICAL(mux) (void)(mux)
@@ -57,7 +64,10 @@ static bool deviceOwnershipReady = true;
 static int ownershipLockToken = 1, transportLockToken = 1;
 static void *deviceOwnershipMutex = &ownershipLockToken;
 static void *notificationTransportMutex = &transportLockToken;
-static uint16_t activeConnHandle = 1;
+static ble_link_snapshot::Registry links;
+static Link ownerLink() { return links.byRole(ble_link_snapshot::Role::Owner); }
+static Link writerLink() { return ownerLink(); }
+static Link lookupLink(Key key) { return links.find(key); }
 static std::atomic<uint32_t> ridePayloadGeneration{5};
 static uint32_t currentLease = 3;
 static bool lockAvailable = true;
@@ -82,11 +92,12 @@ static uint32_t millis() { return now; }
 static uint32_t protectedSession, protectedLease;
 
 struct OwnershipStub {
-  uint32_t authenticatedRideLeaseGeneration(uint32_t) { return currentLease; }
-  bool isSessionAuthenticated() { return bleSessionAuthenticated; }
+  uint64_t sessionId(Key link) { return lookupLink(link).session; }
+  uint32_t authenticatedRideLeaseGeneration(uint32_t, Key) { return currentLease; }
+  bool isSessionAuthenticated(Key) { return bleSessionAuthenticated; }
   bool protectAuthenticatedPayload(device_ownership::AuthenticatedChannel,
                                    const std::string &payload,
-                                   std::string &frame) {
+                                   std::string &frame, Key) {
     protectedSession = ridePayloadGeneration.load();
     protectedLease = currentLease;
     frame = payload;
@@ -112,6 +123,8 @@ enum class WakeReason { Ble };
 static void notify(WakeReason) {}
 }  // namespace ui_scheduler
 static NimBLECharacteristic statusCharacteristic;
+static NimBLECharacteristic *authCharacteristic = nullptr;
+static NimBLECharacteristic *screenConfigurationCharacteristic = nullptr;
 static NimBLECharacteristic *mapTransferStatusCharacteristic = &statusCharacteristic;
 
 // --- Extracted firmware --------------------------------------------------
@@ -121,16 +134,18 @@ static std::atomic<bool> deferredNotificationEventPending{false};
 static std::atomic<uint32_t> deferredNotificationDrops{0};
 @QUEUE@
 @ENQUEUE@
+static_assert(kDeferredNotificationBytes == ble_link_outbox::payloadBytes);
 @ADMISSION@
 static bool notifyAuthenticatedNavigation(
     NimBLECharacteristic *, const uint8_t *, size_t,
-    NotificationKind = NotificationKind::Control);
+    NotificationKind = NotificationKind::Control, Recipient = {});
 @WRAPPERS@
 @DEFERRED@
 
 #include "ble_navigation/map_transfer_status_chunk_session.hpp"
 #include "ble_navigation/transfer_control_dispatch.hpp"
 static map_transfer_status_protocol::ChunkTransmission pendingDeviceTransferStatusChunks;
+static Recipient pendingDeviceTransferStatusRecipient{};
 static std::atomic<bool> pendingDeviceTransferStatusContinuation{false};
 static bool pendingDeviceTransferStatusRefresh = false;
 static void queueTransferControl(ble_transfer::Action, uint8_t) { assert(false); }
@@ -154,7 +169,10 @@ static void reset(uint32_t session, uint32_t lease) {
   lockAvailable = true;
   lockAttempts = 0;
   whileTakingLock = nullptr;
-  deferredNotificationHead = deferredNotificationTail = deferredNotificationCount = 0;
+  links = {};
+  const auto ready = links.admit(1, 0, 100, true);
+  assert(links.setSession(ready, ble_link_snapshot::Role::Owner, session, 0));
+  notificationQueues = {};
   deferredNotificationDrops = 0;
   ride_diagnostics::records.clear();
   pendingRideAcknowledgement = {};
@@ -166,7 +184,7 @@ static void pendOldAcknowledgement(uint32_t lease) {
   lockAvailable = false;
   notifyRideDeliveryAcknowledgement(acknowledgement(lease));
   lockAvailable = true;
-  assert(deferredNotificationCount == 0);
+  assert(notificationQueues.depth() == 0);
   assert(pendingRideAcknowledgement.pending);
 }
 
@@ -177,35 +195,37 @@ static bool lastRecordIs(const char *phase) {
 }
 
 static DeferredNotification drainOne() {
-  assert(deferredNotificationCount > 0);
-  auto packet = deferredNotifications[deferredNotificationHead];
-  deferredNotificationHead = (deferredNotificationHead + 1) % kDeferredNotificationCapacity;
-  --deferredNotificationCount;
+  assert(notificationQueues.depth() > 0);
+  DeferredNotification packet;
+  assert(notificationQueues.next(packet));
+  assert(links.owns(packet.recipient));
+  notificationQueues.complete(packet, true, false);
   return packet;
 }
 
 static void statusBurst(bool competingControl) {
   reset(5, 3);
   const auto chunkBytes = map_transfer_status_protocol::chunkPayloadBytes(293);
+  pendingDeviceTransferStatusRecipient = ownerLink().recipient();
   assert(pendingDeviceTransferStatusChunks.beginStable(std::string(2106, 'x'), chunkBytes));
   assert(pendingDeviceTransferStatusChunks.chunkCount() == 17);
   pumpPendingDeviceTransferStatusChunks();
-  assert(deferredNotificationCount == kDeferredNotificationCapacity - 1);
+  assert(notificationQueues.depth() == kDeferredNotificationCapacity - 1);
   // Even a producer that observed free space before another enqueue must yield.
   const uint8_t control = 42;
-  assert(!enqueueDeferredNotification(mapTransferStatusCharacteristic, 1, &control, 1,
+  assert(!enqueueDeferredNotification(mapTransferStatusCharacteristic, ownerLink(), &control, 1,
                                       NotificationKind::Bulk));
   if (competingControl)
     assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
   notifyRideDeliveryAcknowledgement(acknowledgement(3));
-  assert(deferredNotificationCount == kDeferredNotificationCapacity);
+  assert(notificationQueues.depth() == kDeferredNotificationCapacity);
   assert(deferredNotificationAvailableCapacity() == 0);
   for (int i = 0; i < 10; ++i) resendPendingRideAcknowledgement();
   assert(pendingRideAcknowledgement.pending == competingControl);
   assert(pendingRideAcknowledgement.attempts == 0);
   assert(deferredNotificationDrops == (competingControl ? 1U : 0U));
   int status = 0, replies = 0, controls = 0;
-  for (int i = 0; i < 30 && deferredNotificationCount; ++i) {
+  for (int i = 0; i < 30 && notificationQueues.depth(); ++i) {
     auto packet = drainOne();
     if (packet.length == 1) {
       assert(packet.payload[0] == control && status == 7);
@@ -243,7 +263,7 @@ int main() {
   drainOne();
   resendPendingRideAcknowledgement();
   assert(!pendingRideAcknowledgement.pending && lastRecordIs("fenced"));
-  assert(deferredNotificationCount == kDeferredNotificationCapacity - 1);
+  assert(notificationQueues.depth() == kDeferredNotificationCapacity - 1);
 
   // No drain at all. Check deadline math across the 32-bit clock wrap.
   reset(5, 3);
@@ -265,36 +285,37 @@ int main() {
   pendOldAcknowledgement(3);
   whileTakingLock = [] { ridePayloadGeneration = 6; currentLease = 4; };
   resendPendingRideAcknowledgement();
-  assert(deferredNotificationCount == 0 && "a stale acknowledgement never enters the new session");
+  assert(notificationQueues.depth() == 0 && "a stale acknowledgement never enters the new session");
   assert(!pendingRideAcknowledgement.pending && "the fenced acknowledgement is retired");
   assert(lastRecordIs("fenced"));
   const int attemptsAfterFence = lockAttempts;
   resendPendingRideAcknowledgement();
-  assert(lockAttempts == attemptsAfterFence && deferredNotificationCount == 0);
+  assert(lockAttempts == attemptsAfterFence && notificationQueues.depth() == 0);
   // The new session's own notifications still pass.
   const uint8_t fresh[] = {1, 2, 3};
   assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, fresh, 3));
-  assert(deferredNotificationCount == 1 && protectedSession == 6 && protectedLease == 4);
+  assert(notificationQueues.depth() == 1 && protectedSession == 6 && protectedLease == 4);
 
   // The lease alone is replaced on the same link.
   reset(7, 3);
   pendOldAcknowledgement(3);
   whileTakingLock = [] { currentLease = 5; };
   resendPendingRideAcknowledgement();
-  assert(deferredNotificationCount == 0 && !pendingRideAcknowledgement.pending);
+  assert(notificationQueues.depth() == 0 && !pendingRideAcknowledgement.pending);
   assert(lastRecordIs("fenced"));
 
   // Nothing changed: the original acknowledgement is resent once.
   reset(8, 2);
   pendOldAcknowledgement(2);
   resendPendingRideAcknowledgement();
-  assert(deferredNotificationCount == 1 && protectedSession == 8 && protectedLease == 2);
+  assert(notificationQueues.depth() == 1 && protectedSession == 8 && protectedLease == 2);
   uint8_t expected[ride_delivery_protocol::ACK_SIZE]{};
   assert(ride_delivery_protocol::encodeAcknowledgement(
              acknowledgement(2), expected, sizeof(expected)) ==
          ride_delivery_protocol::ACK_SIZE);
-  assert(deferredNotifications[0].length == sizeof(expected));
-  assert(std::memcmp(deferredNotifications[0].payload, expected, sizeof(expected)) == 0);
+  const auto delivered = drainOne();
+  assert(delivered.length == sizeof(expected));
+  assert(std::memcmp(delivered.payload, expected, sizeof(expected)) == 0);
   assert(!pendingRideAcknowledgement.pending && lastRecordIs("resent"));
 
   // A busy lock is retried a bounded number of times, then dropped.
@@ -306,7 +327,7 @@ int main() {
   assert(pendingRideAcknowledgement.pending);
   resendPendingRideAcknowledgement();
   assert(!pendingRideAcknowledgement.pending && lastRecordIs("dropped"));
-  assert(deferredNotificationCount == 0);
+  assert(notificationQueues.depth() == 0);
 
   // An unauthenticated session is never sent to, and the session that
   // follows it cannot receive the old acknowledgement either.
@@ -314,11 +335,11 @@ int main() {
   pendOldAcknowledgement(7);
   bleSessionAuthenticated = false;
   resendPendingRideAcknowledgement();
-  assert(deferredNotificationCount == 0 && pendingRideAcknowledgement.pending);
+  assert(notificationQueues.depth() == 0 && pendingRideAcknowledgement.pending);
   bleSessionAuthenticated = true;
   ridePayloadGeneration = 11;
   resendPendingRideAcknowledgement();
-  assert(deferredNotificationCount == 0 && !pendingRideAcknowledgement.pending);
+  assert(notificationQueues.depth() == 0 && !pendingRideAcknowledgement.pending);
   assert(lastRecordIs("fenced"));
   return 0;
 }
