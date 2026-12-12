@@ -1,5 +1,5 @@
-# control-plane-source-commit: f0282c3264123356d0992aa3bfa637e0cdaae80b
-# worker-source-commit: f0282c3264123356d0992aa3bfa637e0cdaae80b
+# control-plane-source-commit: 159e9d78003d37a2ee2a86632c8584c7f24bfe7d
+# worker-source-commit: 159e9d78003d37a2ee2a86632c8584c7f24bfe7d
 
 # These digest-pinned images are the development deployment manifest. The
 # development promotion advances the API, maintenance, and worker together,
@@ -10,8 +10,8 @@
 # and `/app/config`. New images retain aliases at those paths so control-plane
 # and worker pins can advance independently without a coordinated outage.
 x-map-platform-images:
-  control-plane: &map-platform-control-plane-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:aeb93e15097fd688a52a5f24404a6f2b3124abfb22dfde762bbc68d366bbce38
-  worker: &map-platform-worker-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:aeb93e15097fd688a52a5f24404a6f2b3124abfb22dfde762bbc68d366bbce38
+  control-plane: &map-platform-control-plane-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:d5cab4f6228abf00941bf56bf6adab7cd378261b4e166bce6dffc666f4e36f22
+  worker: &map-platform-worker-image ghcr.io/seichris/open-bike-computer-map-platform@sha256:d5cab4f6228abf00941bf56bf6adab7cd378261b4e166bce6dffc666f4e36f22
 
 # Coolify also loads the application's .env into each service. Explicitly
 # override Strava settings for services that have no role in the integration.
