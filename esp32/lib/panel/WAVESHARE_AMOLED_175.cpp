@@ -417,6 +417,10 @@ static waveshare_board::touch::TouchFrame latestTouchFrame;
 static uint32_t touchFrameSequence = 0;
 static uint32_t touchActivityGeneration = 0;
 static bool suppressPrimaryTouchUntilRelease = false;
+static waveshare_board::touch_sampling_policy::ReadWindow touchReadWindow;
+// UI task only. Keep display wake separate from ordinary two-finger ownership.
+static bool displayTouchInactive = false;
+static bool consumingWakeTouch = false;
 static MultiTouchSuppressionPolicy multiTouchSuppressionPolicy = nullptr;
 static volatile uint32_t touchInterruptGeneration = 0;
 static uint32_t attemptedTouchInterruptGeneration = 0;
@@ -455,17 +459,40 @@ static void rearmTouchWakeInterruptIfInactive(bool sourceActive) {
 }
 
 waveshare_board::touch::TouchFrame getTouchFrameSnapshot() {
-  return latestTouchFrame;
+  auto frame = latestTouchFrame;
+  if (consumingWakeTouch) frame.count = 0;
+  return frame;
 }
 
 uint32_t getTouchActivityGeneration() { return touchActivityGeneration; }
 
 bool isPrimaryTouchSuppressed() {
-  return suppressPrimaryTouchUntilRelease;
+  return consumingWakeTouch || suppressPrimaryTouchUntilRelease;
 }
 
-void suppressPrimaryTouchUntilReleaseForDisplayWake() {
-  suppressPrimaryTouchUntilRelease = true;
+void setDisplayTouchInactive(bool inactive) {
+  // The FT3168 may have no decoded frame until LVGL resumes. Only an
+  // unattempted interrupt can still belong to this wake. An already
+  // acknowledged release must never arm suppression again.
+  if (displayTouchInactive && !inactive && hasUnattemptedTouchInterrupt()) {
+    consumingWakeTouch = true;
+  }
+  displayTouchInactive = inactive;
+}
+
+static void beginTouchAttempt(bool pending, bool hint, uint32_t now) {
+  if (displayTouchInactive && (pending || hint)) {
+    consumingWakeTouch = true;
+  } else if (consumingWakeTouch && !pending && !hint && !touchPressed &&
+             !touchReadWindow.active(now)) {
+    // An unreadable pulse ran out of retries with an idle controller.
+    consumingWakeTouch = false;
+  }
+}
+
+static void confirmTouchRelease() {
+  touchReadWindow.confirmRelease();
+  consumingWakeTouch = false;
 }
 
 void setMultiTouchSuppressionPolicy(MultiTouchSuppressionPolicy policy) {
@@ -483,6 +510,7 @@ static void publishTouchFrame(
   latestTouchFrame.sequence = ++touchFrameSequence;
   latestTouchFrame.sampledAtMs = now;
   if (latestTouchFrame.count != 0) {
+    if (displayTouchInactive) consumingWakeTouch = true;
     touchActivityGeneration = touchActivityGeneration + 1;
   }
   for (uint8_t index = 0; index < latestTouchFrame.count; ++index) {
@@ -509,7 +537,6 @@ static uint32_t touchBackoffUntilMs = 0;
 static uint32_t lastTouchErrorLogMs = 0;
 static uint32_t lastTouchDebugLogMs = 0;
 static uint32_t lastValidTouchMs = 0;
-static uint32_t touchFastPollUntilMs = 0;
 static bool lastTouchHintActive = false;
 static bool touchHintStateKnown = false;
 static uint8_t consecutiveTouchReadFailures = 0;
@@ -571,8 +598,7 @@ static void updateTouchHintState(bool active, uint32_t now) {
   lastTouchHintActive = active;
   touchHintStateKnown = true;
   if (changed && active) {
-    touchFastPollUntilMs =
-        now + waveshare_board::touch::HINT_FAST_POLL_WINDOW_MS;
+    touchReadWindow.arm(now, waveshare_board::touch::HINT_FAST_POLL_WINDOW_MS);
   }
 }
 
@@ -583,7 +609,7 @@ static uint32_t touchReadInterval(bool hintActive, uint32_t now) {
   if (touchPressed) {
     return waveshare_board::touch::ACTIVE_READ_INTERVAL_MS;
   }
-  if (now < touchFastPollUntilMs) {
+  if (touchReadWindow.active(now)) {
     return waveshare_board::touch::FAST_FALLBACK_READ_INTERVAL_MS;
   }
   return waveshare_board::touch::IDLE_FALLBACK_READ_INTERVAL_MS;
@@ -662,11 +688,13 @@ void readTouch() {
       touch_interrupt_gate::hasUnattemptedGeneration(
           interruptGenerationBeforeAttempt,
           attemptedTouchInterruptGeneration);
+  beginTouchAttempt(interruptPending, touchHintActive, now);
   if (interruptPending) {
     // A new edge receives exactly one throttle-bypassing attempt, including
     // controller initialization. If initialization or the read fails, normal
     // retry cadence applies until a newer edge arrives.
     attemptedTouchInterruptGeneration = interruptGenerationBeforeAttempt;
+    touchReadWindow.arm(now, waveshare_board::touch::HINT_FAST_POLL_WINDOW_MS);
   }
   updateTouchHintState(touchHintActive, now);
 
@@ -687,8 +715,8 @@ void readTouch() {
     }
   }
 
-  if (!touchHintActive && !touchPressed && !interruptPending &&
-      now >= touchFastPollUntilMs) {
+  if (!touchReadWindow.shouldAttemptRead(
+          touchHintActive, touchPressed, interruptPending, now)) {
     setTouchPressed(false);
     return;
   }
@@ -711,6 +739,11 @@ void readTouch() {
 
   uint8_t points = data[0] & 0x0F;
   if (points == 0) {
+    if (consumingWakeTouch) {
+      confirmTouchRelease();
+      setTouchPressed(false);
+      return;
+    }
     if (touchPressed && now - lastValidTouchMs <
                             waveshare_board::touch::ACTIVE_FAILURE_GRACE_MS) {
       touchBackoffUntilMs =
@@ -734,8 +767,7 @@ void readTouch() {
   touchX = rawX;
   touchY = rawY;
   lastValidTouchMs = now;
-  touchFastPollUntilMs =
-      now + waveshare_board::touch::TOUCH_FAST_POLL_WINDOW_MS;
+  touchReadWindow.arm(now, waveshare_board::touch::TOUCH_FAST_POLL_WINDOW_MS);
   setTouchPressed(true);
 }
 
@@ -749,7 +781,6 @@ static uint32_t touchBackoffUntilMs = 0;
 static uint32_t lastTouchErrorLogMs = 0;
 static uint32_t lastTouchDebugLogMs = 0;
 static uint32_t lastTouchRawLogMs = 0;
-static waveshare_board::touch_sampling_policy::ReadWindow touchReadWindow;
 #if DEVICE_REMOTE_DEBUG
 static uint32_t touchReadAttempts = 0;
 static uint32_t lastTouchReleaseMs = 0;
@@ -1092,6 +1123,7 @@ void readTouch() {
       touch_interrupt_gate::hasUnattemptedGeneration(
           interruptGenerationBeforeAttempt,
           attemptedTouchInterruptGeneration);
+  beginTouchAttempt(interruptPending, touchHintActive, now);
   if (interruptPending) {
     // Consume the one immediate attempt before initialization so an init
     // failure cannot leave the map renderer permanently interrupted.
@@ -1218,7 +1250,7 @@ void readTouch() {
   if (decodedFrame.count == 0) {
     // Only a valid, acknowledged release ends follow-up sampling. Keep failed
     // first reads and no-frame packets eligible for their bounded retries.
-    touchReadWindow.confirmRelease();
+    confirmTouchRelease();
     releaseAllTouches(now);
     return;
   }
@@ -1229,7 +1261,7 @@ void readTouch() {
   const auto activeFrame =
       waveshare_board::touch::activeCst9217Contacts(decodedFrame);
   if (activeFrame.count == 0) {
-    touchReadWindow.confirmRelease();
+    confirmTouchRelease();
     releaseAllTouches(now);
     return;
   }

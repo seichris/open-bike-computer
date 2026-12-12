@@ -946,8 +946,9 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
   lv_obj_t *const activeScreen = lv_screen_active();
   const uint32_t routeRevision = routeOverlay.revision();
 
-  observedTouchActivity = touchWake;
-  bool meaningfulActivity = touchWake;
+  // The IRQ can arrive after the scheduler wake-reason snapshot.
+  observedTouchActivity = touchWake || (touchPending && !signals.touchPending);
+  bool meaningfulActivity = observedTouchActivity;
   if (!signals.initialized) {
     signals.initialized = true;
     signals.screen = activeScreen;
@@ -991,7 +992,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
         routeRevision != signals.routeRevision ||
         audioActive != signals.audioActive ||
         rideAutomationAttention != signals.rideAutomationAttention ||
-        (touchPending && !signals.touchPending) || decodedTouchActivity;
+        decodedTouchActivity;
     signals.screen = activeScreen;
     signals.tile = activeTile;
     signals.connectCount = bleStats.connectCount;
@@ -2484,33 +2485,25 @@ void loop() {
   }
 
   const display_inactivity::Mode displayModeBeforeUpdate = currentDisplayMode;
+  bool touchWake = ui_scheduler::hasReason(
+      wakeReasons, ui_scheduler::WakeReason::Touch);
   constexpr bool kDecodedTouchPollingRequired = board::touch::wakePolling;
   if (display_inactivity::shouldPollTouchWhileDisplayInactive(
           displayModeBeforeUpdate, kDecodedTouchPollingRequired)) {
     // LVGL is throttled while dimmed and paused while off. Keep only the
     // proven, PM-locked controller reader alive so a decoded frame can restore
     // the UI. Tickless builds may light-sleep between these throttled polls.
-    readTouch();
-  }
-  bool touchWake = ui_scheduler::hasReason(
-      wakeReasons, ui_scheduler::WakeReason::Touch);
-  if constexpr (board::touch::wakePolling) {
-    // TP_INT may return HIGH before the latched edge is serviced. Keep its
-    // current LOW level as a supplemental wake signal; decoded-frame activity
-    // from the throttled reader remains authoritative.
+    // Capture the pending pulse before a release-only frame consumes it.
     touchWake = display_inactivity::touchWakeRequested(
-        currentDisplayMode, touchWake, isTouchWakeSourceActive());
+        currentDisplayMode, touchWake || hasUnattemptedTouchInterrupt(),
+        isTouchWakeSourceActive());
+    readTouch();
   }
   bool observedTouchActivity = false;
   const display_inactivity::Update displayUpdate =
       updateDisplayInactivityPolicy(now, touchWake, observedTouchActivity);
-  if (display_inactivity::isTouchWakeDisplayMode(displayModeBeforeUpdate) &&
-      displayUpdate.current != displayModeBeforeUpdate &&
-      observedTouchActivity) {
-    // The first contact only restores the display. Releasing it clears this
-    // suppression before a subsequent intentional UI gesture.
-    suppressPrimaryTouchUntilReleaseForDisplayWake();
-  }
+  setDisplayTouchInactive(
+      display_inactivity::isTouchWakeDisplayMode(displayUpdate.current));
   displayPowerManager.applyPendingPanelChange();
   if (displayPowerManager.takeFullRefreshRequired()) {
     panel_video::invalidateArrowWindow();

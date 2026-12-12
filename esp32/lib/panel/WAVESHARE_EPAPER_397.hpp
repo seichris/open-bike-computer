@@ -19,7 +19,7 @@ inline bool touchPressed = false;
 inline uint32_t getTouchActivityGeneration() { return 0; }
 inline bool isPrimaryTouchSuppressed() { return false; }
 inline bool hasUnattemptedTouchInterrupt() { return false; }
-inline void suppressPrimaryTouchUntilReleaseForDisplayWake() {}
+inline void setDisplayTouchInactive(bool) {}
 inline void setMultiTouchSuppressionPolicy(bool (*)()) {}
 inline void configureTouchWakeInterrupt() {}
 inline bool isTouchWakeSourceActive() { return false; }

@@ -529,6 +529,98 @@ int main() {
 }
 ''')
 
+    def test_display_wake_pointer_and_pinch_share_release(self):
+        path = "lib/panel/WAVESHARE_AMOLED_175.cpp"
+        panel = (ROOT / path).read_text()
+        self.assertEqual(panel.count("beginTouchAttempt(interruptPending,"), 2)
+        self.assertEqual(panel.count("    confirmTouchRelease();"), 3)
+        state = section(path, "bool touchPressed = false;", "#if AUTOMATIC_LIGHT_SLEEP")
+        gate = section(path, "waveshare_board::touch::TouchFrame getTouchFrameSnapshot()",
+                       "#ifdef WAVESHARE_AMOLED_206")
+        pinch = section("lib/gui/src/mainScr.cpp", "[[maybe_unused]] static map_pinch_zoom::Frame",
+                        "static void processMapPinchZoom()")
+        signal = section("src/main.cpp", "  // The IRQ can arrive after", "  if (!signals.initialized)")
+        self.run_cpp(r'''
+#include <cassert>
+#include "waveshare_board/touch_sampling_policy.hpp"
+#include "waveshare_board/cst9217_touch_frame.hpp"
+#include "utils/src/mapPinchZoom.hpp"
+#include "utils/src/touchInterruptGate.hpp"
+namespace waveshare_board::touch { constexpr uint16_t MAX_X=465, MAX_Y=465; }
+uint8_t touchCoordinateRotation() { return 0; }
+using MultiTouchSuppressionPolicy = bool (*)();
+bool hasUnattemptedTouchInterrupt();
+''' + state + gate + pinch + r'''
+int main() {
+  using namespace map_pinch_zoom;
+  setMultiTouchSuppressionPolicy([]{return true;});
+  waveshare_board::touch::TouchFrame frame;
+  frame.contacts[0] = {0,100,150,6};
+  frame.contacts[1] = {1,200,150,6};
+  // CST9217 pre-poll gets only an acknowledged release. No published
+  // pointer frame was required, and the next gesture must be delivered.
+  setDisplayTouchInactive(true);
+  ++touchInterruptGeneration;
+  beginTouchAttempt(true, false, 1);
+  attemptedTouchInterruptGeneration = touchInterruptGeneration;
+  confirmTouchRelease();
+  setDisplayTouchInactive(false);
+  frame.count = 1;
+  publishTouchFrame(frame, 50);
+  assert(!isPrimaryTouchSuppressed());
+  publishTouchFrame({}, 100);
+
+  // IRQ after the scheduler snapshot. LVGL resumes before any FT3168 read.
+  setDisplayTouchInactive(true);
+  ++touchInterruptGeneration;
+  bool touchWake = false, observedTouchActivity = false;
+  struct { bool touchPending = false; } signals;
+  const bool touchPending = hasUnattemptedTouchInterrupt();
+''' + signal + r'''
+  assert(observedTouchActivity && meaningfulActivity);
+  setDisplayTouchInactive(false);
+  beginTouchAttempt(true, false, 105);
+  attemptedTouchInterruptGeneration = touchInterruptGeneration;
+  touchReadWindow.arm(105, 700);
+  publishTouchFrame({}, 105); // Failed first read, not a hardware release.
+  beginTouchAttempt(false, false, 355);
+  publishTouchFrame(frame, 355);
+  assert(isPrimaryTouchSuppressed() && !getTouchFrameSnapshot().count);
+  confirmTouchRelease();
+  publishTouchFrame({}, 385);
+  publishTouchFrame(frame, 410);
+  assert(!isPrimaryTouchSuppressed());
+  publishTouchFrame({}, 450);
+
+  // A late decoded contact while dimmed must not reach either reader.
+  Controller pinch;
+  setDisplayTouchInactive(true);
+  frame.count = 2;
+  publishTouchFrame(frame, 500);
+  setDisplayTouchInactive(false);
+  touchPressed = true;
+  beginTouchAttempt(false, false, 2000);
+  assert(isPrimaryTouchSuppressed());
+  assert(pinch.update(pinchFrameFromTouch(getTouchFrameSnapshot()), 3).action == Action::None);
+  touchPressed = false;
+  confirmTouchRelease();
+  publishTouchFrame({}, 2100);
+  publishTouchFrame(frame, 2200);
+  assert(isPrimaryTouchSuppressed()); // ordinary pinch still owns both fingers
+  assert(pinch.update(pinchFrameFromTouch(getTouchFrameSnapshot()), 3).action == Action::Begin);
+  publishTouchFrame({}, 2300);
+  assert(!isPrimaryTouchSuppressed());
+
+  // No frame at all. Idle retries must end even across millis rollover.
+  setDisplayTouchInactive(true);
+  beginTouchAttempt(true, false, UINT32_MAX - 200);
+  touchReadWindow.arm(UINT32_MAX - 200, 700);
+  setDisplayTouchInactive(false);
+  beginTouchAttempt(false, false, 500);
+  assert(!isPrimaryTouchSuppressed() && !touchReadWindow.active(500));
+}
+''')
+
 
 if __name__ == "__main__":
     unittest.main()
