@@ -617,6 +617,25 @@ void startWorkoutEvent(lv_event_t *event) {
   updateRideTelemetryEvent(nullptr);
 }
 
+constexpr int32_t kRoundStartWorkoutGap = 12;
+
+// Text and icon share a centered row. Reserve ten pixels at either end,
+// including for the alternate Apple Watch caption and the pending spinner.
+void setStartWorkoutCaption(i18n::Text key) {
+  const char *text = i18n::tr(key);
+  if (lv_label_get_text(rideStartWorkoutLabel) == text) return;
+  const bool round = ride_telemetry_layout::usesRoundScreenSafeArea(
+      rideLayout.screenWidth, rideLayout.screenHeight);
+  const int32_t available = rideLayout.screenWidth -
+      2 * ride_telemetry_layout::kRoundStartWorkoutButtonHorizontalInset -
+      ride_telemetry_layout::kRoundStartWorkoutIconSize - kRoundStartWorkoutGap - 20;
+  const bool large = round &&
+      lv_text_get_width(text, std::strlen(text), &lv_font_montserrat_24, 0) <= available;
+  lv_obj_set_style_text_font(rideStartWorkoutLabel,
+                             large ? &lv_font_montserrat_24 : &lv_font_montserrat_18, 0);
+  lv_label_set_text_static(rideStartWorkoutLabel, text);
+}
+
 void setStartWorkoutHidden(bool hidden) {
   if (hidden) {
     lv_obj_add_flag(rideStartWorkoutHitTarget, LV_OBJ_FLAG_HIDDEN);
@@ -1058,7 +1077,7 @@ void rideTelemetryScr(_lv_obj_t *screen) {
       ride_telemetry_layout::usesRoundScreenSafeArea(
           rideLayout.screenWidth, rideLayout.screenHeight);
   lv_obj_set_style_pad_column(rideStartWorkoutButton,
-                              useRoundStartWorkoutContent ? 12 : 9, 0);
+                              useRoundStartWorkoutContent ? kRoundStartWorkoutGap : 9, 0);
   lv_obj_set_flex_flow(rideStartWorkoutButton, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(rideStartWorkoutButton, LV_FLEX_ALIGN_CENTER,
                         LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1083,14 +1102,8 @@ void rideTelemetryScr(_lv_obj_t *screen) {
                              LV_PART_INDICATOR);
   lv_obj_add_flag(rideStartWorkoutSpinner, LV_OBJ_FLAG_HIDDEN);
   rideStartWorkoutLabel = lv_label_create(rideStartWorkoutButton);
-  lv_obj_set_style_text_font(
-      rideStartWorkoutLabel,
-      useRoundStartWorkoutContent ? &lv_font_montserrat_24
-                                  : &lv_font_montserrat_18,
-      0);
   lv_obj_set_style_text_color(rideStartWorkoutLabel, lv_color_black(), 0);
-  lv_label_set_text_static(rideStartWorkoutLabel,
-                           i18n::tr(i18n::Text::RideStartWorkout));
+  setStartWorkoutCaption(i18n::Text::RideStartWorkout);
 
   createAutomationPanel(ridePage);
 
@@ -1133,16 +1146,15 @@ void updateRideTelemetryEvent(lv_event_t *) {
   if (rideMetricPlacement.showStartWorkoutButton) {
     switch (startWorkoutPresentation) {
     case WorkoutStartRequestPresentation::StartOnIPhone:
-      setLabelIfChanged(rideStartWorkoutLabel, i18n::tr(i18n::Text::RideStartWorkout));
+      setStartWorkoutCaption(i18n::Text::RideStartWorkout);
       setStartWorkoutDisabled(rideStartWorkoutRequestPending);
       break;
     case WorkoutStartRequestPresentation::StartOnAppleWatch:
-      setLabelIfChanged(rideStartWorkoutLabel,
-                        i18n::tr(i18n::Text::RideStartOnAppleWatch));
+      setStartWorkoutCaption(i18n::Text::RideStartOnAppleWatch);
       setStartWorkoutDisabled(true);
       break;
     case WorkoutStartRequestPresentation::Unavailable:
-      setLabelIfChanged(rideStartWorkoutLabel, i18n::tr(i18n::Text::RideStartWorkout));
+      setStartWorkoutCaption(i18n::Text::RideStartWorkout);
       setStartWorkoutDisabled(true);
       break;
     }
