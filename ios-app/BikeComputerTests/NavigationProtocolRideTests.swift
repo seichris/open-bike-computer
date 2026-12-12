@@ -8414,8 +8414,23 @@ extension NavigationProtocolTests {
         manager.deviceLanguageOverride = .it
         assertEqual(languagePackets().count, 3, "the rider's own choice reaches the device")
         assertEqual(readInt32LE(languagePackets()[2], offset: 5), 4, "Italian is language 4")
+        assertEqual(manager.deviceLanguagePickerSelection, .it, "the picker shows the supported override")
         manager.deviceLanguageOverride = nil
         assertEqual(readInt32LE(languagePackets().last!, offset: 5), 0, "without a choice the app's language returns")
+        assert(manager.deviceLanguagePickerSelection == nil, "an unsupported app language still follows the app")
+
+        // A new firmware image may offer fewer languages than the image
+        // where the preference was saved. Follow-app must remain selectable.
+        appLanguage = .de
+        manager.deviceLanguageOverride = .fr
+        assertEqual(manager.deviceLanguageOverride, .fr, "the saved choice is retained")
+        assertEqual(manager.deviceLanguagePickerSelection, .en, "the picker shows the actual override fallback")
+        assertEqual(manager.deviceLanguageRecord?.activeLanguage, .en, "the bike uses English for unsupported French")
+        manager.deviceLanguageOverride = nil
+        assert(manager.deviceLanguagePickerSelection == nil, "clearing a stale override selects follow-app")
+        assertEqual(readInt32LE(languagePackets().last!, offset: 5), 1, "clearing a stale override restores German")
+        appLanguage = .fr
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
 
         assert(manager.sendNavigationData("2|120|Turn left onto Kurfürstendamm"), "turns reach current firmware")
         assertEqual(navigationPackets().last, "2|120|Turn left\u{1F}Kurfürstendamm",

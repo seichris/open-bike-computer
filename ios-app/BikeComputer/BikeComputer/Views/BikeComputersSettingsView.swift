@@ -870,7 +870,7 @@ private struct BicinoHardwareSettingsSections: View {
            let deviceID = bleManager.connectedDeviceID, bleManager.isConnected {
             Section {
                 Picker("Bicino language", selection: Binding<RideBLEDeviceLanguageV1?>(
-                    get: { bleManager.deviceLanguageOverride.flatMap { record.holds($0) ? $0 : nil } },
+                    get: { bleManager.deviceLanguagePickerSelection },
                     set: { selection in
                         guard deviceID == bleManager.connectedDeviceID else { return }
                         bleManager.deviceLanguageOverride = selection

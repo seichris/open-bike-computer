@@ -6407,6 +6407,13 @@ class BLEManager: NSObject, ObservableObject {
         return deviceLanguageRecord?.holds(desired) == false ? .en : desired
     }
 
+    /// Only a missing preference means “Same as app”. If an image lacks the
+    /// saved choice, show the English fallback and keep the choice for images
+    /// that support it again. The rider can still select “Same as app”.
+    var deviceLanguagePickerSelection: RideBLEDeviceLanguageV1? {
+        deviceLanguageOverride == nil ? nil : requestedDeviceLanguage
+    }
+
     /// Sends map setting 42 to firmware with the device language: once per
     /// connection after the capability exchange, and again when the app's
     /// language or the rider's choice changes. The device draws English for
