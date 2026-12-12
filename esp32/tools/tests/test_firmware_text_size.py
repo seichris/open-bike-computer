@@ -110,7 +110,6 @@ int main() {
 #include <random>
 #include <sstream>
 #include <string>
-#include "gpxValueFormat.hpp"
 #include "device_transfer_http_limits.hpp"
 '''
         program += function('lib/storage/storage.cpp', 'std::string formatSize(') + '\n'
@@ -125,23 +124,7 @@ void checkTokens(const std::string &line) {
   assert(device_transfer::parseHttpRequestLine(line,method,path)==valid);
   if (valid) { assert(method==expected[0]); assert(path==expected[1]); }
 }
-template<class T> void checkValue(T input) {
-  std::ostringstream old; old<<input; assert(gpx_value_format::value(input)==old.str());
-}
 int main() {
-  checkValue(std::string("ride & trail")); checkValue("test");
-  char mutableText[]="map"; checkValue(mutableText);
-  checkValue('c'); checkValue(static_cast<unsigned char>('x'));
-  checkValue(true); checkValue(false);
-  checkValue(std::numeric_limits<uint64_t>::max());
-  checkValue(std::numeric_limits<int64_t>::min());
-  for (const double number : {0.,-0.,1.23456789,-180.,90.,1e-20,1e20}) {
-    checkValue(number);
-    for(int precision=0;precision<=12;++precision) {
-      std::ostringstream old; old<<std::fixed<<std::setprecision(precision)<<number;
-      assert(gpx_value_format::fixed(number,precision)==old.str());
-    }
-  }
   std::mt19937_64 random(4);
   for(int i=0;i<10000;++i) {
     const uint64_t bytes=i<4?std::array<uint64_t,4>{0,1023,1024,UINT64_MAX}[i]:random();
@@ -150,7 +133,6 @@ int main() {
     while(scaled>=1024&&order<4){scaled/=1024;++order;}
     std::ostringstream old; old<<std::fixed<<std::setprecision(2)<<scaled<<" "<<units[order];
     assert(formatSize(bytes)==old.str());
-    checkValue(static_cast<double>(static_cast<int64_t>(random()))/1000000.0);
   }
   for(uint32_t schema:{1U,2U}) for(uint32_t number:{0U,1U,UINT32_MAX}) {
     std::ostringstream old;
@@ -174,7 +156,7 @@ int main() {
             path = pathlib.Path(directory)
             (path / 'test.cpp').write_text(program)
             subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror',
-                '-Wno-sign-compare','-I'+str(ROOT/'lib/gpx/src'),
+                '-Wno-sign-compare',
                 '-I'+str(ROOT/'lib/device_transfer'),str(path/'test.cpp'),
                 '-o',str(path/'test')], check=True)
             subprocess.run([str(path/'test')],check=True)

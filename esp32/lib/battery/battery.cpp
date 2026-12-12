@@ -36,18 +36,6 @@ void Battery::initADC()
 #endif
 }
 
-/**
- * @brief Set battery voltage levels
- *
- * @param maxVoltage -> Full Charge voltage
- * @param minVoltage -> Min Charge voltage
- */
-void Battery::setBatteryLevels(float maxVoltage, float minVoltage)
-{
-  batteryMax = maxVoltage;
-  batteryMin = minVoltage;
-}
-
 bool Battery::readBatteryStatus(uint8_t &percentage, bool &charging) {
   const uint32_t now = millis();
   if (lastBatteryReadMs != 0 &&

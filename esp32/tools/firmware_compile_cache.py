@@ -24,7 +24,7 @@ NO_EXCEPTION_LIBRARIES = frozenset({"GFX Library for Arduino"})
 # Libraries that keep GCC's stack-smashing protector (-fstack-protector, the
 # Arduino default): everything that parses input from outside the device. The
 # map, firmware and device transfers and the HTTPS handlers, the BLE service
-# and the NimBLE host, the GPX/XML, NMEA and map-block parsers, and the Arduino
+# and the NimBLE host, the map-block parsers, and the Arduino
 # network glue. Every other application object, the Arduino core and the
 # remaining libraries are compiled with -fno-stack-protector: their functions
 # only ever see data the firmware produced itself, and the canary cost them
@@ -39,9 +39,6 @@ STACK_PROTECTED_LIBRARIES = frozenset({
     "ride_diagnostics",
     "ble_navigation",
     "NimBLE-Arduino",
-    "gpx",
-    "tinyxml2",
-    "gps",
     "maps",
     "Network",
     "WiFi",

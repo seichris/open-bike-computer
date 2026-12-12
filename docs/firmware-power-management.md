@@ -285,7 +285,7 @@ The light-sleep profiles protect these domains:
 - startup;
 - display/panel transactions;
 - map rendering;
-- storage and GPX access;
+- storage access;
 - device transfer and activation;
 - audio, codec, and I2S work; and
 - I2C transactions.

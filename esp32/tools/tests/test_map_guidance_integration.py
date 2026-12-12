@@ -373,8 +373,6 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertIn("device_debug::captureMapCameraForPanelFrame()", MAIN_SCREEN_SOURCE)
         self.assertLess(MAIN_SCREEN_SOURCE.index("Maps mapView;"),
                         MAIN_SCREEN_SOURCE.index("device_debug::captureMapCameraForPanelFrame()"))
-        widgets = (ESP32_ROOT / "lib/gui/src/widgets.hpp").read_text()
-        self.assertIn('"../../utils/src/gpsMath.hpp"', widgets)
 
         raw_map = function_body(MAP_RENDERER_SOURCE, "bool Maps::readVectorMap")
         raw_labels = function_body(MAP_RENDERER_SOURCE, "bool Maps::drawStreetLabels")

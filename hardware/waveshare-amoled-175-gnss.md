@@ -232,8 +232,8 @@ to 14 satellites at the window, one per epoch, which closes gate 2.
   lines the coprocessor drives
   ([README.md](README.md#9-pwr-key-wake-from-deep-sleep)).
 - 1PPS and STANDBY are unconnected; power saving of the receiver is not used.
-- The IceNav satellite screens read the receiver's satellite table but are
-  not wired into the configurable screens.
+- No screen shows the receiver's satellites; the inherited IceNav satellite
+  screens were removed.
 - No command is sent to the receiver (rate, constellations, PAIR/PQTM); it
   runs its defaults.
 - The record's satellites-in-view count reads the parser's satellite table,

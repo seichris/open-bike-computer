@@ -87,9 +87,11 @@ int main() {
                 (map_profile_protocol::POIS_RUNTIME_ENABLED ? NEARBY : MAP));
   static_assert(isMapBacked(MAP_GUIDANCE));
   static_assert(!isMapBacked(WORLD_RADIO));
-  static_assert(isEnabled(COMPASS, SUPPORTED_MASK));
+  // A tile with no descriptor (0 is unused) falls back to Map + Navigation.
+  constexpr tileName UNREGISTERED_TILE = static_cast<tileName>(0);
+  static_assert(isEnabled(UNREGISTERED_TILE, SUPPORTED_MASK));
 
-  assert(nextEnabled(COMPASS, SUPPORTED_MASK) ==
+  assert(nextEnabled(UNREGISTERED_TILE, SUPPORTED_MASK) ==
          (map_profile_protocol::POIS_RUNTIME_ENABLED ? NEARBY : NAV));
   assert(nextEnabled(NAV, static_cast<uint8_t>(SUPPORTED_MASK & ~screenBit(DeviceScreenId::WorldRadio))) ==
          BATTERY_STATUS);

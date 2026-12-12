@@ -121,13 +121,6 @@ struct UiSnapshot {
   ride_automation::DetectionHealth detectionHealth{};
 };
 
-struct ConfigurationSnapshot {
-  ride_automation::StartMode startMode = ride_automation::StartMode::Ask;
-  bool autoPauseEnabled = true;
-  uint8_t alertMode = 0;
-  uint32_t generation = 0;
-};
-
 void setCyclingMotionSource(const ride_automation::CyclingMotionSource *source);
 void beginFirmwareShadow();
 void processFirmwareShadow(uint32_t nowMs);
@@ -137,8 +130,5 @@ bool ingestTransportFrame(const uint8_t *data, std::size_t length,
 UiSnapshot uiSnapshot(uint32_t nowMs);
 bool respondToStartPrompt(bool accept, uint32_t nowMs);
 bool needsAttention(uint32_t nowMs);
-ConfigurationSnapshot configurationSnapshot();
-bool setLocalConfiguration(ride_automation::StartMode startMode,
-                           bool autoPauseEnabled, uint8_t alertMode);
 
 } // namespace ride_automation_runtime

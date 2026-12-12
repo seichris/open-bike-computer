@@ -16,11 +16,6 @@ constexpr uint16_t MAP_NONFULLSCREEN_RESERVED_HEIGHT =
     board::layout::mapNonFullscreenReservedHeight;
 constexpr uint8_t MAP_ANCHOR_X_PERCENT = board::layout::mapAnchorXPercent;
 constexpr uint8_t MAP_ANCHOR_Y_PERCENT = board::layout::mapAnchorYPercent;
-constexpr uint8_t MAP_TOOLBAR_OFFSET = board::layout::mapToolbarOffset;
-constexpr uint8_t MAP_TOOLBAR_SPACE = board::layout::mapToolbarSpace;
-constexpr uint8_t MAP_TOOLBAR_INSET = board::layout::mapToolbarInset;
-constexpr uint8_t MAP_TOOLBAR_FULLSCREEN_BOTTOM_MARGIN =
-    board::layout::mapToolbarFullscreenBottomMargin;
 
 // Drag preview shifts the map canvas by the inverse of mapDragDelta(). Both
 // touch controllers report display-calibrated coordinates; a board without

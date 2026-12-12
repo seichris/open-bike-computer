@@ -45,6 +45,7 @@
 #include "../../utils/src/mapPinchZoom.hpp"
 // #include "../../compass/compass.hpp"
 
+lv_timer_t *mainTimer = nullptr; // Main Screen Timer, paused until loadMainScreen()
 bool isMainScreen = false; // Flag to indicate main screen is selected
 
 bool isScrolled = true;    // Flag to indicate when tileview was scrolled
@@ -52,30 +53,11 @@ bool isReady = false;      // Flag to indicate when tileview scroll was finished
 bool isScrollingMap = false;  // Flag to indicate if map is scrolling
 bool canScrollMap = true;     // SIMPLIFIED: Always allow map scrolling
 uint8_t activeTile = 0;       // Current active tile
-uint8_t gpxAction = WPT_NONE; // Current Waypoint Action
-int heading = 0;              // Heading value (Compass or GPS)
 
 extern Gps gps;
 extern Battery battery;
-extern wayPoint loadWpt;
 
-uint8_t toolBarOffset = gui_layout::MAP_TOOLBAR_OFFSET;
-uint8_t toolBarSpace = gui_layout::MAP_TOOLBAR_SPACE;
 
-static void positionMapToolbarButtons(uint16_t mapHeight) {
-  if (!btnFullScreen || !btnZoomOut || !btnZoomIn) {
-    return;
-  }
-
-  const uint8_t inset = gui_layout::MAP_TOOLBAR_INSET;
-  lv_obj_set_pos(btnFullScreen, inset, mapHeight - toolBarOffset);
-  lv_obj_set_pos(btnZoomOut, inset, mapHeight - (toolBarOffset + toolBarSpace));
-  lv_obj_set_pos(btnZoomIn, inset,
-                 mapHeight - (toolBarOffset + (2 * toolBarSpace)));
-}
-
-lv_obj_t *tilesScreen;
-lv_obj_t *compassTile;
 lv_obj_t *navTile;
 lv_obj_t *rideStatsTile;
 static lv_obj_t *speedTile;
@@ -86,10 +68,6 @@ lv_obj_t *batteryStatusTile;
 lv_obj_t *worldRadioTile;
 lv_obj_t *elevationTile;
 lv_obj_t *mapTile;
-lv_obj_t *satTrackTile;
-lv_obj_t *btnFullScreen;
-lv_obj_t *btnZoomIn;
-lv_obj_t *btnZoomOut;
 
 static lv_obj_t *mapGuidanceOverlay;
 static lv_obj_t *mapGuidanceStreet;
@@ -275,21 +253,6 @@ uint64_t gpsSignature(uint32_t nowMs) {
   hashScalar(hash, gps.gpsData.pdop);
   hashScalar(hash, gps.gpsData.vdop);
   hashScalar(hash, gps.gpsData.satInView);
-  if (activeTile == SATTRACK) {
-    const uint8_t count = std::min<uint8_t>(gps.gpsData.satInView,
-                                            MAX_SATELLLITES_IN_VIEW);
-    for (uint8_t index = 0; index < count; ++index) {
-      const auto &satellite = gps.satTracker[index];
-      hashScalar(hash, satellite.active);
-      hashScalar(hash, satellite.satNum);
-      hashScalar(hash, satellite.elev);
-      hashScalar(hash, satellite.azim);
-      hashScalar(hash, satellite.snr);
-      hashScalar(hash, satellite.posX);
-      hashScalar(hash, satellite.posY);
-      hashText(hash, satellite.talker_id, sizeof(satellite.talker_id));
-    }
-  }
   return hash;
 }
 
@@ -1271,92 +1234,6 @@ static void refreshDestinationPickersAsync(void *userData) {
   lv_obj_invalidate(mainScreen);
 }
 
-/**
- * @brief Update compass screen event
- *
- * @param event
- */
-void updateCompassScr(lv_event_t *event) {
-  lv_obj_t *obj = (lv_obj_t *)lv_event_get_current_target(event);
-  if (obj == compassHeading) {
-    lv_label_set_text_fmt(compassHeading, "%5d\xC2\xB0", heading);
-    lv_img_set_angle(compassImg, -(heading * 10));
-  }
-  if (obj == latitude)
-    lv_label_set_text_fmt(latitude, "%s",
-                          latFormatString(gps.gpsData.latitude));
-  if (obj == longitude)
-    lv_label_set_text_fmt(longitude, "%s",
-                          lonFormatString(gps.gpsData.longitude));
-  if (obj == altitude)
-    lv_label_set_text_fmt(obj, "%4d m.", gps.gpsData.altitude);
-  if (obj == speedLabel)
-    lv_label_set_text_fmt(obj, "%3d Km/h", gps.gpsData.speed);
-  if (obj == sunriseLabel) {
-    lv_label_set_text_static(obj, gps.gpsData.sunriseHour);
-    lv_label_set_text_static(sunsetLabel, gps.gpsData.sunsetHour);
-  }
-}
-
-/**
- * @brief Get the active tile
- *
- * @param event
- */
-void getActTile(lv_event_t *event) {
-  if (isReady) {
-    isScrolled = true;
-    mapView.redrawMap = true;
-
-    if (activeTile == MAP) {
-      mapView.createMapScrSprites();
-      if (mapSet.mapFullScreen) {
-        lv_obj_add_flag(buttonBar, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(menuBtn, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(notifyBarHour, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(notifyBarIcons, LV_OBJ_FLAG_HIDDEN);
-      } else {
-        lv_obj_clear_flag(notifyBarHour, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(notifyBarIcons, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(menuBtn, LV_OBJ_FLAG_HIDDEN);
-
-        if (isBarOpen)
-          lv_obj_clear_flag(buttonBar, LV_OBJ_FLAG_HIDDEN);
-        else
-          lv_obj_add_flag(buttonBar, LV_OBJ_FLAG_HIDDEN);
-      }
-    } else if (activeTile != MAP) {
-      lv_obj_clear_flag(menuBtn, LV_OBJ_FLAG_HIDDEN);
-
-      if (isBarOpen)
-        lv_obj_clear_flag(buttonBar, LV_OBJ_FLAG_HIDDEN);
-    }
-  } else
-    isReady = true;
-
-  lv_obj_t *actTile = lv_tileview_get_tile_act(tilesScreen);
-  lv_coord_t tileX = lv_obj_get_x(actTile) / TFT_WIDTH;
-  activeTile = tileX;
-}
-
-/**
- * @brief Tile start scrolling event
- *
- * @param event
- */
-void scrollTile(lv_event_t *event) {
-  isScrolled = false;
-  isReady = false;
-  mapView.redrawMap = false;
-
-  if (mapSet.mapFullScreen) {
-    lv_obj_clear_flag(notifyBarHour, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(notifyBarIcons, LV_OBJ_FLAG_HIDDEN);
-  }
-
-  mapView.deleteMapScrSprites();
-}
-
 static bool prepareVisibleMapUpdate(uint32_t nowMs) {
   if (!isMapBackedTile(activeTile) || !mapView.hasMapCanvas()) {
     return false;
@@ -1563,17 +1440,6 @@ void updateMainScreen(lv_timer_t *t) {
 
   if (isScrolled && isMainScreen) {
     switch (activeTile) {
-    case COMPASS:
-      if (uiChangeTracker.take(ui_update_policy::Source::Gps)) {
-        heading = gps.gpsData.heading;
-        lv_obj_send_event(compassHeading, LV_EVENT_VALUE_CHANGED, NULL);
-        lv_obj_send_event(latitude, LV_EVENT_VALUE_CHANGED, NULL);
-        lv_obj_send_event(longitude, LV_EVENT_VALUE_CHANGED, NULL);
-        lv_obj_send_event(altitude, LV_EVENT_VALUE_CHANGED, NULL);
-        lv_obj_send_event(speedLabel, LV_EVENT_VALUE_CHANGED, NULL);
-      }
-      break;
-
     case MAP:
     case NEARBY:
     case MAP_GUIDANCE:
@@ -1642,12 +1508,6 @@ void updateMainScreen(lv_timer_t *t) {
       }
       break;
 
-    case SATTRACK:
-      if (uiChangeTracker.take(ui_update_policy::Source::Gps)) {
-        lv_obj_send_event(satTrackTile, LV_EVENT_VALUE_CHANGED, NULL);
-      }
-      break;
-
     default:
       break;
     }
@@ -1672,40 +1532,6 @@ void updateMainScreen(lv_timer_t *t) {
   }
 
   serviceMapPinchZoomOutBackdrop();
-}
-
-/**
- * @brief Map Gesture Event
- *
- * @param event
- */
-void gestureEvent(lv_event_t *event) {
-  lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
-
-  if (showMapToolBar) {
-    // if (activeTile == MAP && isMainScreen)
-    // {
-    //   switch (dir)
-    //   {
-    //     case LV_DIR_LEFT:
-    //       // mapView.panMap(1,0);
-    //       mapView.scrollMap(30,0);
-    //       break;
-    //     case LV_DIR_RIGHT:
-    //       // mapView.panMap(-1,0);
-    //       mapView.scrollMap(-30,0);
-    //       break;
-    //     case LV_DIR_TOP:
-    //       //mapView.panMap(0,1);
-    //       mapView.scrollMap(0,30);
-    //       break;
-    //     case LV_DIR_BOTTOM:
-    //       // mapView.panMap(0,-1);
-    //       mapView.scrollMap(0,-30);
-    //       break;
-    //   }
-    // }
-  }
 }
 
 /**
@@ -1752,67 +1578,6 @@ void updateMap(lv_event_t *event) {
 
 // LVGL formats labels without float support (lv_conf.h: LV_USE_FLOAT 0), so
 // show a dilution of precision as whole tenths.
-static void setDilutionLabel(lv_obj_t *label, const char *name, float value) {
-  const unsigned tenths = std::isfinite(value) && value > 0.0F
-      ? static_cast<unsigned>(std::min(value, 999.9F) * 10.0F + 0.5F)
-      : 0U;
-  lv_label_set_text_fmt(label, "%s: %u.%u", name, tenths / 10U, tenths % 10U);
-}
-
-/**
- * @brief Update Satellite Tracking
- *
- * @param event
- */
-void updateSatTrack(lv_event_t *event) {
-  if (gps.isDOPChanged()) {
-    setDilutionLabel(pdopLabel, "PDOP", gps.gpsData.pdop);
-    setDilutionLabel(hdopLabel, "HDOP", gps.gpsData.hdop);
-    setDilutionLabel(vdopLabel, "VDOP", gps.gpsData.vdop);
-  }
-
-  if (gps.isAltitudeChanged())
-    lv_label_set_text_fmt(altLabel, "ALT: %4dm.", gps.gpsData.altitude);
-
-  drawSatSNR();
-  drawSatSky();
-}
-
-/**
- * @brief Map Tool Bar Event
- *
- * @param event
- */
-void mapToolBarEvent(lv_event_t *event) {
-  if (mapPinchOwnsInput() || mapMultiTouchSuppressesPrimary()) {
-    return;
-  }
-  lv_event_code_t code = lv_event_get_code(event);
-
-  showMapToolBar = !showMapToolBar;
-  canScrollMap = !canScrollMap;
-
-  if (!mapSet.mapFullScreen) {
-    positionMapToolbarButtons(mapView.mapScrHeight);
-  } else {
-    positionMapToolbarButtons(
-        mapView.mapScrFull - gui_layout::MAP_TOOLBAR_FULLSCREEN_BOTTOM_MARGIN);
-  }
-
-  if (!showMapToolBar) {
-    lv_obj_clear_flag(btnFullScreen, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(btnZoomOut, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(btnZoomIn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(tilesScreen, LV_OBJ_FLAG_SCROLLABLE);
-    mapView.centerOnGps(gps.gpsData.latitude, gps.gpsData.longitude);
-  } else {
-    lv_obj_add_flag(btnFullScreen, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(btnZoomOut, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(btnZoomIn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(tilesScreen, LV_OBJ_FLAG_SCROLLABLE);
-  }
-}
-
 /**
  * @brief Scrool Map Event
  *
@@ -2076,48 +1841,6 @@ void scrollMapEvent(lv_event_t *event) {
     }
     }
   }
-}
-
-/**
- * @brief Full Screen Event Toolbar
- *
- * @param event
- */
-void fullScreenEvent(lv_event_t *event) {
-  if (mapPinchOwnsInput() || mapMultiTouchSuppressesPrimary()) {
-    return;
-  }
-  mapSet.mapFullScreen = !mapSet.mapFullScreen;
-
-  if (!mapSet.mapFullScreen) {
-    positionMapToolbarButtons(mapView.mapScrHeight);
-
-    if (isBarOpen)
-      lv_obj_clear_flag(buttonBar, LV_OBJ_FLAG_HIDDEN);
-    else
-      lv_obj_add_flag(buttonBar, LV_OBJ_FLAG_HIDDEN);
-
-    lv_obj_clear_flag(menuBtn, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(notifyBarHour, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(notifyBarIcons, LV_OBJ_FLAG_HIDDEN);
-  } else {
-    positionMapToolbarButtons(
-        mapView.mapScrFull - gui_layout::MAP_TOOLBAR_FULLSCREEN_BOTTOM_MARGIN);
-    lv_obj_add_flag(buttonBar, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(menuBtn, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(notifyBarHour, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(notifyBarIcons, LV_OBJ_FLAG_HIDDEN);
-  }
-
-  if (!map_profile_protocol::STABLE_CAMERA_ENABLED || !mapView.hasMapCanvas()) {
-    mapView.deleteMapScrSprites();
-    mapView.createMapScrSprites();
-  }
-
-  requestMapRender(map_render_policy::Reason::Style);
-
-  lv_obj_invalidate(tilesScreen);
-  lv_obj_send_event(mapTile, LV_EVENT_REFRESH, NULL);
 }
 
 /**
@@ -3481,9 +3204,6 @@ void createMainScr() {
 #if MAP_POIS_RUNTIME_ENABLED
   createNearbyScreen();
 #endif
-
-  // Set tilesScreen to same as mapTile for compatibility
-  tilesScreen = mapTile;
 
   // Map Tile Events
   lv_obj_add_event_cb(mapTile, updateMap, LV_EVENT_VALUE_CHANGED, NULL);

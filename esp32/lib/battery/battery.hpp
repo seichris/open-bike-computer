@@ -29,7 +29,6 @@ public:
   Battery();
 
   void initADC();
-  void setBatteryLevels(float maxVoltage, float minVoltage);
   float readBattery();
   bool readBatteryStatus(uint8_t &percentage, bool &charging);
   bool readBatteryPercent(uint8_t &percentage);

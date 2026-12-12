@@ -2,7 +2,7 @@
 
 Inventory taken on 2026-11-07 at `fd0689c8` (main after #769) and refreshed on 2026-11-09
 at `dd610395` (main after #797). Read-only survey of `esp32/src` and every non-vendored
-library under `esp32/lib` (about 112k lines; LVGL, esp_codec_dev, tinyxml2, fonts and image
+library under `esp32/lib` (about 112k lines; LVGL, esp_codec_dev, fonts and image
 arrays excluded).
 
 **Definition used.** An *implicit* state machine is lifecycle or phase state that
@@ -252,7 +252,7 @@ four places (`:4494`, `:6500`, `:6959`, `:7090`).
 
 **MAP-8 Legacy redraw flags** — `maps.hpp:755-757` `isPosMoved`, `redrawMap`, `followGps`.
 Set true in 32 places in `maps.cpp` and 18 in `gui/src`; cleared only in `mainScr.cpp`
-(`:979`, `:1297`, `:1549-1564`, `:2784`) and `buttonBar.cpp:45`. Coexists with the epoch
+(`:979`, `:1297`, `:1549-1564`, `:2784`). Coexists with the epoch
 pipeline; `isPosMoved` stays pending while a course-up heading is deferred (undocumented).
 
 **MAP-9 Pinch presentation** — `maps.hpp:674-699` `pinchPresentation.active/
@@ -350,7 +350,7 @@ both encode as `querySequence=0`; the view is reset in three places with differe
 field subsets.
 
 **UI-4 Tileview ownership flags** — `mainScr.cpp:41-47` `isMainScreen`, `isScrolled`,
-`isReady`, `activeTile`; `buttonBar.cpp:16` `isBarOpen`. OtherScreen / Scrolling /
+`isReady`, `activeTile`. OtherScreen / Scrolling /
 ScrollEndFirstEvent / Settled. `isMainScreen` set from 12 sites across four files;
 `activeTile` written from both tile position (`:1290`) and `showMainTile` (`:2733`).
 
@@ -387,17 +387,13 @@ product of three bools. The e-paper uses EP-5 instead.
 **UI-9 Pinch-out backdrop idle timer** — `mainScr.cpp:586` `idleSinceMs`; `0` doubles
 as "not started".
 
-**UI-10 Legacy GPX option flow** — `mainScr.cpp:48` raw `uint8_t gpxAction`;
-`buttonBar.cpp:13-15` `isWaypointOpt/isTrackOpt/isOptionLoaded`; `gpxScr.cpp:17-18`;
-`gpxDetailScr.cpp:26`. Reset to `WPT_NONE` in three places; option flags double-cleared
-in `optionEvent`. Mostly dormant.
+**UI-10 Legacy GPX option flow** — removed with the inherited IceNav settings, GPX and
+satellite screens.
 
-**UI-11 Widget edit mode** — `widgets.hpp:32-33` `canMoveWidget`, `widgetSelected` are
-`static` in a header, so each translation unit owns its own copy.
+**UI-11 Widget edit mode** — removed with the same screens.
 
 **UI-12 Minor latches** — `notifyBar.cpp:105-109` battery sample cache + `statusInitialized`;
-`searchSatScr.cpp:12-14` `skipSearch`/`isSearchingSat` with a 500 ms busy-wait;
-`settingsScr.cpp:11` `needReboot`; `elevationScr.cpp:51-58` and `rideTelemetryScr.cpp`
+`elevationScr.cpp:51-58` and `rideTelemetryScr.cpp`
 rendered/painted diff caches (caches, not phases).
 
 ## 4. Map transfer and activation (`lib/map_transfer`, `lib/map_transfer_http`)
@@ -841,14 +837,12 @@ unreachable because `powerButtonHonkAvailable` is forced false at `:683`.
 Beyond the explicit Barrier: DeferredStillDraining (`:165`, `:190`) and NoticeShown
 (terminal for the UI). Progress watchdog folds four counters into one `uint64`.
 
-**SYS-9 GPS one-shot time/fix flags** — `gps.cpp:16-18` `setTime` is initialised `true`
-and only ever assigned `true` again (`:118`), so the "set system time from GPS once"
-block (`:110`) can never run; `isTimeFixed` is never written. Still vestigial, but since
-#776 it ignores a real input: the 1.75 GNSS variant feeds receiver dates and times into
-`getGPSData` (`gnss_receiver.cpp:707-708`), yet the device sets no clock and computes no
-sunrise or sunset from them; only phone GPS packets sync the RTC
-(`ble_navigation.cpp:5863-5876`). `isGpsFixed` (`gps.cpp:17`) is the GNSS-only fix
-indicator, written at `gps.cpp:95`, `:99` and `gnss_receiver.cpp:712`; phone positions
+**SYS-9 GPS one-shot time/fix flags** — the never-run "set system time from GPS once"
+block, its `setTime`/`isTimeFixed` flags and the IceNav sunrise/sunset and time-zone code
+behind it were removed with the inherited IceNav screens. The 1.75 GNSS
+variant still feeds receiver dates and times into `getGPSData`, which ignores them; only
+phone GPS packets sync the RTC (`ble_navigation.cpp:5863-5876`). `isGpsFixed` (`gps.cpp:12`) is the GNSS-only fix
+indicator, written at `gps.cpp:85`, `:89` and `gnss_receiver.cpp:712`; phone positions
 never set it. The ride-source hysteresis formerly noted here is now a live two-source
 selector (POS-4).
 
@@ -1150,9 +1144,8 @@ Ranked by blast radius and by how many of the smells above a single enum would r
 11. **EP-1** e-paper presentation: done on 2026-11-10. Explicit sleep is a policy state and a
     latched fault retries with backoff instead of waiting for a reboot. Experimental board.
 
-Dead or vestigial state worth deleting outright: GPS `setTime`/`isTimeFixed` (SYS-9),
-speaker PWR-honk retry (SYS-7), `mountGeneration_` (SYS-3), pinch zoom-out backdrop
-fields (MAP-9), legacy GPX option flow (UI-10). The GNSS work adds unreachable code of
+Dead or vestigial state worth deleting outright: speaker PWR-honk retry (SYS-7), `mountGeneration_` (SYS-3), pinch zoom-out backdrop
+fields (MAP-9). The GNSS work adds unreachable code of
 its own: the UART receiver transport with `BaudProbe`, `probeLines` and
 `kMaxResetPulses` (POS-2; no profile selects UART), and the redundant
 `Arbiter::gnssFixSeen` (POS-1). #775 deleted the never-built legacy UART GPS path

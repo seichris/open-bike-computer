@@ -155,7 +155,7 @@ and production profiles continue to compile with tickless idle off and never
 request automatic light sleep.
 
 The experiment creates named `ESP_PM_NO_LIGHT_SLEEP` locks for startup,
-display/rotation/QSPI, map rendering, storage/GPX access, transfer and map
+display/rotation/QSPI, map rendering, storage access, transfer and map
 activation, audio/codec/I2S work, and shared I2C operations. The startup lock is
 held before automatic light sleep is configured and released only after a
 valid wake source is configured, setup finishes, and pending-activation resume

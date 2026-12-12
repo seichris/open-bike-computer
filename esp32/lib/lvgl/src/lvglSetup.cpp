@@ -8,19 +8,15 @@
 
 #include "lvglSetup.hpp"
 #include "../../power/power.hpp"
+#include "../../gui/src/mainScr.hpp"
 #include "../../gui/src/mainScreenEntryPolicy.hpp"
 
 #include <esp_timer.h>
 
 lv_display_t *display;
 
-lv_obj_t *searchSatScreen; // Search Satellite Screen
 lv_style_t styleThemeBkg;  // New Main Background Style
 lv_style_t styleObjectBkg; // New Objects Background Color
-lv_style_t styleObjectSel; // New Objects Selected Color
-
-lv_group_t *keyGroup; // GPIO group
-lv_obj_t *powerMsg;   // Power Message
 
 #include "../../settings/settings.hpp"
 
@@ -28,18 +24,9 @@ Power power;
 
 // External UI objects needed for direct map loading
 extern Maps mapView;
-extern lv_obj_t *buttonBar;
-extern lv_obj_t *menuBtn;
-extern lv_obj_t *notifyBarHour;
-extern lv_obj_t *notifyBarIcons;
-extern bool isBarOpen;
-extern uint8_t activeTile;
 extern bool isReady;
 extern MapSettings mapSet;
-extern uint8_t zoom;
 extern Gps gps;
-
-
 
 
 /**
@@ -81,8 +68,6 @@ void modifyTheme() {
   lv_style_init(&styleObjectBkg);
   lv_style_set_bg_color(&styleObjectBkg, lv_color_hex(objectColor));
   lv_style_set_border_color(&styleObjectBkg, lv_color_hex(objectColor));
-  lv_style_init(&styleObjectSel);
-  lv_style_set_bg_color(&styleObjectSel, lv_color_hex(0x757575));
 
   /*Initialize the new theme from the current theme*/
   lv_theme_t *th_act = lv_disp_get_theme(NULL);
@@ -114,25 +99,17 @@ void initLVGL() {
   // periodic esp_timer wakeup previously used only to call lv_tick_inc().
   lv_tick_set_cb(lvMonotonicTickMs);
 
-  //  Create Main Timer
+  // The main-screen timer stays paused until loadMainScreen().
   mainTimer = lv_timer_create(updateMainScreen, UPDATE_MAINSCR_PERIOD, NULL);
-  lv_timer_ready(mainTimer);
+  lv_timer_pause(mainTimer);
 
   modifyTheme();
 
   //  Create Screens
   log_i("Creating Screens...");
   createWaitingScr();
-  createSearchSatScr();
   createMainScr();
   createNotifyBar();
-  createSettingsScr();
-  createMapSettingsScr();
-  createDeviceSettingsScr();
-  createButtonBarScr();
-  createGpxDetailScreen();
-  createGpxListScreen();
-
 }
 
 /**
@@ -142,14 +119,11 @@ void initLVGL() {
 void loadMainScreen() {
   isMainScreen = true;
   isScrolled = true;
-  isSearchingSat = false;
-  gpxAction = WPT_NONE;
   lv_screen_load(mainScreen);
 
   isReady = true;
   mapView.redrawMap = true;
-  lv_timer_resume(mainTimer); // MISTAKE FIXED: Timer was paused in
-                              // createSearchSatScr and never resumed!
+  lv_timer_resume(mainTimer);
   mapView.createMapScrSprites();
 
   // The configured screen owns profile, zoom, projection, and the one initial

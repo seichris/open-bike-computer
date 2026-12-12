@@ -2,8 +2,8 @@
 """Regenerate the project-owned Montserrat fonts under lib/gui/src/fonts/.
 
 LVGL's built-in ``lv_font_montserrat_*`` fonts carry 60 FontAwesome symbol
-glyphs at every size. The firmware draws 21 of them, LVGL's own widgets eight
-more, and the three largest fonts render only a handful, so the built-in
+glyphs at every size. The firmware draws 13 of them, and the three largest
+fonts render only a handful, so the built-in
 fonts are disabled in ``lib/lvgl/lv_conf.h`` and the firmware ships its own
 copies with the same font names, the same Montserrat and FontAwesome sources,
 the same bpp and kerning as LVGL's ``scripts/built_in_font/built_in_font_gen.py``
@@ -79,16 +79,13 @@ GUI_SYMBOLS = (
     "BATTERY_EMPTY", "BATTERY_1", "BATTERY_2", "BATTERY_3", "BATTERY_FULL",
     "CHARGE",                       # notifyBar, waitingScr battery line
     "GPS", "WIFI", "SD_CARD",       # notifyBar, preConnectionIcons
-    "LEFT", "FILE",                 # gpx screens, button bar
-    "PLAY", "PAUSE", "SHUFFLE",     # worldRadioScr controls, gpx list
-    "LOOP", "OK", "WARNING",        # gpxDetailScr, preConnectionIcons, upgrade
-    "SETTINGS", "PLUS", "MINUS",    # device and map settings screens
+    "PLAY", "PAUSE", "SHUFFLE",     # worldRadioScr controls
+    "OK",                           # preConnectionIcons
 )
-# Symbols LVGL 9.2 widgets draw on their own: keyboard keys, the dropdown
-# arrow, the message-box close button and the default theme's checkbox mark.
-WIDGET_SYMBOLS = (
-    "BACKSPACE", "CLOSE", "DOWN", "KEYBOARD", "LEFT", "NEW_LINE", "OK", "RIGHT",
-)
+# Symbols LVGL 9.2 widgets draw on their own (keyboard keys, the dropdown
+# arrow, the message-box close button, the default theme's checkbox mark).
+# The firmware creates none of those widgets; the test fails if one appears.
+WIDGET_SYMBOLS: tuple[str, ...] = ()
 WIDGET_CREATORS = ("lv_keyboard_create", "lv_dropdown_create",
                    "lv_checkbox_create", "lv_msgbox_create")
 
