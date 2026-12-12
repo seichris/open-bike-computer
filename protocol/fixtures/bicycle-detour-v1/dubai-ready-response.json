@@ -10,6 +10,7 @@
     "endShapeIndex": 3,
     "instruction": "Bike south on 91b شارع.",
     "lengthMeters": 13.0,
+    "street": "91b شارع",
     "timeSeconds": 2.7,
     "type": 2
    },
@@ -40,6 +41,7 @@
     "endShapeIndex": 40,
     "instruction": "Bear right onto شارع الدرار.",
     "lengthMeters": 17.0,
+    "street": "شارع الدرار",
     "timeSeconds": 4.0,
     "type": 9
    },
@@ -50,6 +52,7 @@
     "endShapeIndex": 47,
     "instruction": "Keep left to stay on شارع الدرار.",
     "lengthMeters": 147.0,
+    "street": "شارع الدرار",
     "timeSeconds": 34.8,
     "type": 24
    },
@@ -60,6 +63,7 @@
     "endShapeIndex": 62,
     "instruction": "Turn left onto 81a شارع.",
     "lengthMeters": 327.0,
+    "street": "81a شارع",
     "timeSeconds": 70.9,
     "type": 15
    },
@@ -70,6 +74,7 @@
     "endShapeIndex": 74,
     "instruction": "Turn right onto 6d شارع.",
     "lengthMeters": 392.0,
+    "street": "6d شارع",
     "timeSeconds": 82.0,
     "type": 10
    },
@@ -80,6 +85,7 @@
     "endShapeIndex": 77,
     "instruction": "Turn left onto 71a شارع.",
     "lengthMeters": 159.0,
+    "street": "71a شارع",
     "timeSeconds": 35.2,
     "type": 15
    },
@@ -90,6 +96,7 @@
     "endShapeIndex": 81,
     "instruction": "Turn right onto شارع السطوة/D90.",
     "lengthMeters": 298.0,
+    "street": "شارع السطوة/D90",
     "timeSeconds": 61.1,
     "type": 10
    },
@@ -100,6 +107,7 @@
     "endShapeIndex": 117,
     "instruction": "Turn left onto شارع الإبداع.",
     "lengthMeters": 619.0,
+    "street": "شارع الإبداع",
     "timeSeconds": 135.2,
     "type": 15
    },
@@ -110,6 +118,7 @@
     "endShapeIndex": 120,
     "instruction": "Turn right onto شارع الوصل/D92.",
     "lengthMeters": 165.0,
+    "street": "شارع الوصل/D92",
     "timeSeconds": 34.0,
     "type": 10
    },
@@ -120,6 +129,7 @@
     "endShapeIndex": 136,
     "instruction": "Turn left onto 39b شارع.",
     "lengthMeters": 305.0,
+    "street": "39b شارع",
     "timeSeconds": 64.0,
     "type": 15
    },
