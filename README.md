@@ -204,6 +204,95 @@ See more pictures and videos from our community in [our gallery](https://bicino.
 3. **Ride.** Track your workout and check your live ride statistics on your bike computer.
 4. **Analyze.** Check your ride stats and GPS track in Apple Fitness and Strava.
 
+## High-level system architecture
+
+<p align="center">
+  <a href="https://bicino.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/bicino-logo-white.svg">
+      <img src="ios-app/BikeComputer/BikeComputer/Assets.xcassets/BicinoLogo.imageset/bicino-logo.svg" width="88" alt="Bicino">
+    </picture>
+  </a>
+</p>
+
+Bicino connects an iPhone and Apple Watch to an ESP32-powered bike computer.
+The map platform prepares offline map packs and provides hosted services.
+
+```mermaid
+flowchart TD
+    subgraph Devices["Bicino apps and hardware"]
+        Phone["📱 iPhone app<br/>SwiftUI · MapKit"]
+        Watch["⌚ Apple Watch<br/>watchOS · HealthKit"]
+        Device["🚲 Bicino bike computer<br/>ESP32-S3 · C++ · LVGL"]
+        SD[("💾 microSD<br/>Offline maps")]
+
+        Phone <-->|WatchConnectivity| Watch
+        Phone <-->|BLE / Wi-Fi transfers| Device
+        Watch -.->|Direct BLE| Device
+        Device <--> SD
+    end
+
+    subgraph Cloud["Bicino map platform"]
+        API["⚡ FastAPI backend<br/>Maps · routing · integrations"]
+        Extract["🌍 Map worker<br/>OSM Extract"]
+        Catalog["☁️ Cloudflare Worker<br/>Map catalog"]
+        D1[("D1<br/>Catalog metadata")]
+        R2[("Artifact storage<br/>Cloudflare R2")]
+
+        API -->|Map jobs| Extract
+        Extract -->|Map packs| R2
+        Catalog --> D1
+        Catalog -->|Artifact access| R2
+    end
+
+    Apple["Apple Maps / HealthKit"]
+    Strava["Strava API"]
+    OSM["OpenStreetMap"]
+
+    Phone <-->|HTTPS| API
+    Phone <-->|Library and grants| Catalog
+    Phone <-->|Apple APIs| Apple
+    Watch <--> Apple
+    API <--> Strava
+    OSM --> Extract
+
+    classDef app fill:#1d4ed8,stroke:#2563eb,color:#fff
+    classDef hardware fill:#166534,stroke:#16a34a,color:#fff
+    classDef cloud fill:#6d28d9,stroke:#8b5cf6,color:#fff
+    class Phone,Watch app
+    class Device,SD hardware
+    class API,Extract,Catalog,D1,R2 cloud
+
+    click Phone href "https://github.com/seichris/open-bike-computer/tree/main/ios-app/BikeComputer/BikeComputer" "Open iPhone app source" _blank
+    click Watch href "https://github.com/seichris/open-bike-computer/tree/main/ios-app/BikeComputer/BikeComputerWatch" "Open Apple Watch app source" _blank
+    click Device href "https://github.com/seichris/open-bike-computer/tree/main/esp32" "Open Bicino firmware source" _blank
+    click API href "https://github.com/seichris/open-bike-computer/tree/main/map-platform/backend" "Open Map platform API source" _blank
+    click Extract href "https://github.com/seichris/open-bike-computer/tree/main/tools/OSM_Extract" "Open Map generation source" _blank
+    click Catalog href "https://github.com/seichris/open-bike-computer/tree/main/map-platform/catalog" "Open Map catalog source" _blank
+```
+
+The dashed connection represents direct Watch-to-Bicino navigation, which has
+[release qualification gates](docs/watch-bicino-navigation-release-notes.md).
+The cloud diagram describes the repository's logical architecture; R2 and the
+catalog are subject to their [rollout configuration](docs/runbooks/cloudflare-r2-final-map-library.md),
+not a live deployment inventory. BLE and Wi-Fi responsibilities are described in
+the [device protocol](docs/ble-protocol.md).
+
+### Explore the source
+
+Use the component links below if your Mermaid renderer disables node clicks.
+
+| Component | Responsibility |
+| --- | --- |
+| [iPhone app](ios-app/BikeComputer/BikeComputer/) | SwiftUI, navigation, device management and workout recording |
+| [Apple Watch app](ios-app/BikeComputer/BikeComputerWatch/) | watchOS, HealthKit and direct ride control |
+| [Bicino firmware](esp32/) | ESP32-S3, LVGL, BLE, Wi-Fi and offline rendering |
+| [Map platform API](map-platform/backend/) | FastAPI, map jobs, routing and service integrations |
+| [Map generation](tools/OSM_Extract/) | OSM data extraction and map pack generation |
+| [Map catalog](map-platform/catalog/) | Cloudflare Worker, shared map metadata and download grants |
+
+[Shared communication contracts](protocol/) · [Deployment configuration](map-platform/deploy/) · [Hardware reference](hardware/) · [Technical documentation](docs/)
+
 ## Contributing
 
 Explore proposed and in-progress features on our [open roadmap](https://github.com/seichris/open-bike-computer/issues?q=is%3Aissue%20state%3Aopen%20label%3Afeature). Before starting code contributions, check our [CONTRIBUTING.md](CONTRIBUTING.md) for the best setup, custom device debugging and logging tools, and the [hardware docs](hardware/).
