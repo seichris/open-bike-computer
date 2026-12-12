@@ -587,7 +587,7 @@ class JobStore:
         if status in {JobStatus.VALIDATING, JobStatus.RESOLVING_SOURCE, JobStatus.EXTRACTING_PBF} and job.started_at is None:
             job.started_at = job.updated_at
         if (
-            status == JobStatus.READY
+            status in {JobStatus.READY, JobStatus.EXPIRED}
             and previous_status == JobStatus.READY
             and job.finished_at is not None
         ):
@@ -800,6 +800,20 @@ class JobStore:
                 self.save(job)
             yield
 
+    @contextmanager
+    def catalog_deletion_lease(self, object_key: str):
+        """Share publication/GC exclusion while allowing unrelated job updates."""
+        with self._artifact_key_lock(object_key):
+            with self._queue_lock():
+                jobs = self._list_for_destructive_cleanup()
+                pending = any(object_key in job.pending_artifact_keys for job in jobs)
+                references = [
+                    (job, artifact)
+                    for job in jobs for artifact in job.artifacts
+                    if artifact.object_key == object_key
+                ]
+            yield pending, references
+
     def queue_terminal_pending_artifacts(self, job_id: str) -> int:
         terminal_statuses = {JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.EXPIRED}
         with self._queue_lock():
@@ -848,7 +862,8 @@ class JobStore:
                 if (
                     job.status == JobStatus.EXPIRED
                     and job.artifacts
-                    and job.catalog_publication_state != "finalized"
+                    # Even a failed send may have committed remotely.
+                    and job.catalog_publication_state is None
                     and staging_budget != 0
                 ):
                     artifacts_to_stage = job.artifacts[
@@ -897,7 +912,7 @@ class JobStore:
                             or (
                                 (
                                     job.status != JobStatus.EXPIRED
-                                    or job.catalog_publication_state == "finalized"
+                                    or job.catalog_publication_state is not None
                                 )
                                 and any(
                                     artifact.object_key == object_key

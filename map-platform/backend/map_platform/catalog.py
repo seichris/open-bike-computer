@@ -7,7 +7,7 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -704,41 +704,52 @@ def publish_ready_job(
 ) -> MapJob:
     if client is None:
         return store.get(job_id)
-    job = store.get(job_id)
-    if job.status != JobStatus.READY:
-        return job
-    if job.catalog_publication_state == "finalized":
-        return job
-    job.catalog_publication_state = "pending"
-    job.catalog_publication_error = None
-    job.updated_at = utc_now_iso()
-    store.save(job)
-    try:
+    with store.lock_job_records():
+        job = store.get(job_id)
+        if not _needs_publication(job):
+            return job
+        # Persist intent before any remote action. A timed-out request,
+        # including one from a pre-upgrade worker, may already be committed.
         job.catalog_publication_id = publication_id(job, client.channel)
-        job.catalog_map_entry_id = map_entry_id(job)
+        job.catalog_publication_state = "pending"
+        job.catalog_publication_error = None
+        job.updated_at = utc_now_iso()
+        store.save(job)
+    error = None
+    try:
+        if not job.catalog_publication_id.startswith(f"publication:{client.channel}:"):
+            raise CatalogPublicationError("publication belongs to a different channel")
+        entry = map_entry_id(job)
         _verify_catalog_artifacts(job, artifact_store)
-        result = client.finalize(job)
+        # Expiry closes local delivery. Only replay the original publication
+        # with its immutable generation timestamp, never revive the local job.
+        result = client.finalize(replace(job, status=JobStatus.READY))
+        if (result["publicationId"] != job.catalog_publication_id
+                or result["mapEntryId"] != entry):
+            raise CatalogPublicationError("publication identity changed")
     except Exception as exc:
+        error = f"{type(exc).__name__}: catalog publication failed"
+    with store.lock_job_records():
         current = store.get(job_id)
-        current.catalog_publication_state = "failed"
-        current.catalog_publication_error = (
-            f"{type(exc).__name__}: catalog publication failed"
-        )
+        if (not _needs_publication(current)
+                or current.catalog_publication_id != job.catalog_publication_id):
+            return current
+        if error is None:
+            current.catalog_map_entry_id = entry
+        current.catalog_publication_state = "failed" if error else "finalized"
+        current.catalog_publication_error = error
         current.catalog_publication_attempts += 1
         current.catalog_publication_updated_at = utc_now_iso()
         current.updated_at = current.catalog_publication_updated_at
         store.save(current)
         return current
-    current = store.get(job_id)
-    current.catalog_publication_id = str(result["publicationId"])
-    current.catalog_map_entry_id = str(result["mapEntryId"])
-    current.catalog_publication_state = "finalized"
-    current.catalog_publication_error = None
-    current.catalog_publication_attempts += 1
-    current.catalog_publication_updated_at = utc_now_iso()
-    current.updated_at = current.catalog_publication_updated_at
-    store.save(current)
-    return current
+
+
+def _needs_publication(job: MapJob) -> bool:
+    if job.status == JobStatus.READY:
+        return job.catalog_publication_state in {None, "pending", "failed"}
+    return (job.status == JobStatus.EXPIRED and bool(job.artifacts)
+            and job.catalog_publication_state in {"pending", "failed"})
 
 
 def retry_ready_publications(
@@ -756,8 +767,7 @@ def retry_ready_publications(
         (
             job
             for job in store.list()
-            if job.status == JobStatus.READY
-            and job.catalog_publication_state != "finalized"
+            if _needs_publication(job)
         ),
         key=lambda value: (
             value.catalog_publication_updated_at
@@ -870,43 +880,39 @@ def delete_catalog_retention_artifacts(
     deleted = 0
     deferred = 0
     for authorization in authorizations:
-        referencing_jobs = []
-        for job in store.list():
-            references = [
-                artifact
-                for artifact in job.artifacts
-                if artifact.object_key == authorization["objectKey"]
-            ]
-            if not references:
-                continue
+        key = authorization["objectKey"]
+        with store.catalog_deletion_lease(key) as (pending, references):
             if any(
                 artifact.sha256 != authorization["sha256"]
                 or artifact.bytes != authorization["bytes"]
-                for artifact in references
+                for _, artifact in references
             ):
                 raise CatalogPublicationError(
                     "catalog retention identity conflicts with a local job"
                 )
-            referencing_jobs.append(job)
-        if any(
-            job.status != JobStatus.EXPIRED
-            or job.catalog_publication_state != "finalized"
-            for job in referencing_jobs
-        ):
-            deferred += 1
-            continue
-        claim = _validated_retention_authorization(
-            client.claim_retention_deletion(authorization),
-            channel=client.channel,
-            claimed=True,
-        )
-        artifact_store.delete(claim["objectKey"])
-        if not artifact_store.absent(claim["objectKey"]):
-            raise CatalogPublicationError(
-                "catalog-retained artifact remains after deletion"
+            if pending or any(
+                job.status != JobStatus.EXPIRED
+                or job.catalog_publication_state != "finalized"
+                for job, _ in references
+            ):
+                deferred += 1
+                continue
+            claim = _validated_retention_authorization(
+                client.claim_retention_deletion(authorization),
+                channel=client.channel,
+                claimed=True,
             )
-        client.confirm_retention_deletion(claim)
-        deleted += 1
+            if any(claim[field] != authorization[field] for field in (
+                "artifactId", "objectKey", "sha256", "bytes",
+            )):
+                raise CatalogPublicationError("catalog deletion claim changed identity")
+            artifact_store.delete(key)
+            if not artifact_store.absent(key):
+                raise CatalogPublicationError(
+                    "catalog-retained artifact remains after deletion"
+                )
+            client.confirm_retention_deletion(claim)
+            deleted += 1
     return {
         "authorized": len(authorizations),
         "deleted": deleted,
