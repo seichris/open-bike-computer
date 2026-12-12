@@ -1,0 +1,58 @@
+2026-12-12T14:21:53.100+0400 | MAC state 5
+2026-12-12T14:21:53.107+0400 | MAC scan_start why=power_on
+2026-12-12T14:21:54.071+0400 | MAC found rssi=-48 sinceScanMs=964
+2026-12-12T14:21:55.695+0400 | MAC connected n=1 sinceFoundMs=1624 sinceScanMs=2588
+2026-12-12T14:21:56.246+0400 | MAC services n=1 mtu=512
+2026-12-12T14:21:56.696+0400 | MAC characteristics n=8
+2026-12-12T14:21:56.876+0400 | MAC notify char=2A6E on=true error=none
+2026-12-12T14:21:57.056+0400 | MAC notify char=1002 on=true error=none
+2026-12-12T14:21:57.296+0400 | MAC notify char=2A6F on=true error=none
+2026-12-12T14:21:57.476+0400 | MAC notify char=1004 on=true error=none
+2026-12-12T14:21:57.746+0400 | MAC notify char=1005 on=true error=none
+2026-12-12T14:22:06.960+0400 | MAC disconnected upMs=11264 error=CBErrorDomain 7
+2026-12-12T14:22:06.961+0400 | MAC scan_start why=dropped
+2026-12-12T14:22:09.019+0400 | MAC found rssi=-47 sinceScanMs=2058
+2026-12-12T14:22:10.095+0400 | MAC connected n=2 sinceFoundMs=1075 sinceScanMs=3134
+2026-12-12T14:22:10.571+0400 | MAC services n=1 mtu=512
+2026-12-12T14:22:10.901+0400 | MAC characteristics n=8
+2026-12-12T14:22:11.022+0400 | MAC notify char=2A6E on=true error=none
+2026-12-12T14:22:11.171+0400 | MAC notify char=1002 on=true error=none
+2026-12-12T14:22:11.292+0400 | MAC notify char=2A6F on=true error=none
+2026-12-12T14:22:11.412+0400 | MAC notify char=1004 on=true error=none
+2026-12-12T14:22:11.591+0400 | MAC notify char=1005 on=true error=none
+2026-12-12T14:22:21.916+0400 | MAC disconnected upMs=11821 error=CBErrorDomain 7
+2026-12-12T14:22:21.917+0400 | MAC scan_start why=dropped
+2026-12-12T14:22:22.293+0400 | MAC found rssi=-51 sinceScanMs=376
+2026-12-12T14:22:23.234+0400 | MAC connected n=3 sinceFoundMs=941 sinceScanMs=1317
+2026-12-12T14:22:23.786+0400 | MAC services n=1 mtu=512
+2026-12-12T14:22:24.086+0400 | MAC characteristics n=8
+2026-12-12T14:22:24.206+0400 | MAC notify char=2A6E on=true error=none
+2026-12-12T14:22:24.325+0400 | MAC notify char=1002 on=true error=none
+2026-12-12T14:22:24.446+0400 | MAC notify char=2A6F on=true error=none
+2026-12-12T14:22:24.596+0400 | MAC notify char=1004 on=true error=none
+2026-12-12T14:22:24.776+0400 | MAC notify char=1005 on=true error=none
+2026-12-12T14:22:34.831+0400 | MAC disconnected upMs=11597 error=CBErrorDomain 7
+2026-12-12T14:22:34.832+0400 | MAC scan_start why=dropped
+2026-12-12T14:22:37.879+0400 | MAC found rssi=-52 sinceScanMs=3046
+2026-12-12T14:22:38.626+0400 | MAC connected n=4 sinceFoundMs=746 sinceScanMs=3793
+2026-12-12T14:22:39.161+0400 | MAC services n=1 mtu=512
+2026-12-12T14:22:39.461+0400 | MAC characteristics n=8
+2026-12-12T14:22:39.581+0400 | MAC notify char=2A6E on=true error=none
+2026-12-12T14:22:39.701+0400 | MAC notify char=1002 on=true error=none
+2026-12-12T14:22:39.821+0400 | MAC notify char=2A6F on=true error=none
+2026-12-12T14:22:39.942+0400 | MAC notify char=1004 on=true error=none
+2026-12-12T14:22:40.152+0400 | MAC notify char=1005 on=true error=none
+2026-12-12T14:22:50.146+0400 | MAC disconnected upMs=11520 error=CBErrorDomain 7
+2026-12-12T14:22:50.147+0400 | MAC scan_start why=dropped
+2026-12-12T14:22:52.215+0400 | MAC found rssi=-47 sinceScanMs=2068
+2026-12-12T14:22:53.205+0400 | MAC connected n=5 sinceFoundMs=990 sinceScanMs=3058
+2026-12-12T14:22:53.681+0400 | MAC services n=1 mtu=512
+2026-12-12T14:22:54.087+0400 | MAC characteristics n=8
+2026-12-12T14:22:54.207+0400 | MAC notify char=2A6E on=true error=none
+2026-12-12T14:22:54.328+0400 | MAC notify char=1002 on=true error=none
+2026-12-12T14:22:54.477+0400 | MAC notify char=2A6F on=true error=none
+2026-12-12T14:22:54.598+0400 | MAC notify char=1004 on=true error=none
+2026-12-12T14:22:54.807+0400 | MAC notify char=1005 on=true error=none
+2026-12-12T14:23:04.621+0400 | MAC disconnected upMs=11416 error=CBErrorDomain 7
+2026-12-12T14:23:04.622+0400 | MAC scan_start why=dropped
+2026-12-12T14:23:06.585+0400 | MAC hold_over

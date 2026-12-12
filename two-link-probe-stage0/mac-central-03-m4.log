@@ -1,0 +1,11 @@
+2026-12-12T15:54:47.904+0400 | MAC state 5
+2026-12-12T15:54:47.911+0400 | MAC scan_start why=power_on
+2026-12-12T15:54:48.573+0400 | MAC found rssi=-70 sinceScanMs=661
+2026-12-12T15:54:50.343+0400 | MAC connected n=1 sinceFoundMs=1770 sinceScanMs=2431
+2026-12-12T15:54:50.805+0400 | MAC services n=1 mtu=512
+2026-12-12T15:54:51.135+0400 | MAC characteristics n=8
+2026-12-12T15:54:51.254+0400 | MAC notify char=2A6E on=true error=none
+2026-12-12T15:54:51.375+0400 | MAC notify char=1002 on=true error=none
+2026-12-12T15:54:51.495+0400 | MAC notify char=2A6F on=true error=none
+2026-12-12T15:54:51.615+0400 | MAC notify char=1004 on=true error=none
+2026-12-12T15:54:51.795+0400 | MAC notify char=1005 on=true error=none
