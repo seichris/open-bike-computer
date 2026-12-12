@@ -321,7 +321,7 @@ class NavigationEngine: NSObject, ObservableObject {
         )
         cacheRouteCoordinates(from: sharedRoute)
         currentStepIndex = 0
-        currentInstruction = sharedRoute.steps[0].instruction
+        currentInstruction = Self.displayInstruction(sharedRoute.steps[0].resolvedTurn, in: .app)
         currentIconID = sharedRoute.steps[0].maneuver.deviceIconID
         distanceToManeuver = Int(min(sharedRoute.steps[0].distanceMeters.rounded(), Double(Int32.max)))
         isSimulationMode = isTestMode
@@ -587,7 +587,7 @@ class NavigationEngine: NSObject, ObservableObject {
         if simulationProgress >= 1.0 {
             simulationProgress = 1.0
             print("Simulation complete")
-            onSpokenDirectionsEvent?(.arrived(instruction: navigationRuntime.snapshot?.instruction))
+            onSpokenDirectionsEvent?(.arrived(turn: navigationRuntime.snapshot?.turn))
             stopNavigation()
             return
         }
@@ -731,7 +731,7 @@ class NavigationEngine: NSObject, ObservableObject {
            runtimeSnapshot.distanceToManeuverMeters < 20,
            isNearOfflineFinish {
             print("Navigation complete!")
-            onSpokenDirectionsEvent?(.arrived(instruction: runtimeSnapshot.instruction))
+            onSpokenDirectionsEvent?(.arrived(turn: runtimeSnapshot.turn))
             stopNavigation()
             return
         }
@@ -749,20 +749,23 @@ class NavigationEngine: NSObject, ObservableObject {
             currentStepIndex = runtimeSnapshot.currentStepIndex
             print("Advanced to step \(currentStepIndex)")
         }
-        let instruction = runtimeSnapshot.mode == .offline && runtimeSnapshot.offRouteDistanceMeters != nil
-            ? "Off route — return to saved route"
-            : displayInstruction(runtimeSnapshot.instruction)
+        let isOffSavedRoute = runtimeSnapshot.mode == .offline && runtimeSnapshot.offRouteDistanceMeters != nil
+        func instruction(in language: NavigationInstructionLanguageV1) -> String {
+            isOffSavedRoute
+                ? NavigationInstructionWriterV1.offRoute(in: language)
+                : Self.displayInstruction(runtimeSnapshot, in: language)
+        }
         let maneuverSnapshot = NavigationManeuverSnapshot(
             iconID: runtimeSnapshot.maneuver.deviceIconID,
             distance: Int(runtimeSnapshot.distanceToManeuverMeters),
-            instruction: instruction
+            instruction: instruction(in: .device)
         )
         currentSnapshot = maneuverSnapshot
         lastManeuverStepIndex = currentStepIndex
         lastManeuverRemainingDistance = runtimeSnapshot.distanceToManeuverMeters
         
         // Update published properties
-        currentInstruction = maneuverSnapshot.instruction
+        currentInstruction = instruction(in: .app)
         distanceToManeuver = maneuverSnapshot.distance
         currentIconID = maneuverSnapshot.iconID
         lastRouteRemainingMeters = runtimeSnapshot.routeRemainingDistanceMeters
@@ -780,7 +783,7 @@ class NavigationEngine: NSObject, ObservableObject {
         reportSpokenDirectionsProgress(runtimeSnapshot, location: currentLocation)
     }
 
-    /// Full provider text, not the shortened device instruction.
+    /// The step as data, not the shortened device instruction.
     private func reportSpokenDirectionsProgress(
         _ snapshot: NavigationSnapshotV1,
         location: CLLocation
@@ -790,7 +793,7 @@ class NavigationEngine: NSObject, ObservableObject {
             routeID: snapshot.routeID,
             navigationGeneration: snapshot.navigationGeneration,
             stepIndex: snapshot.currentStepIndex,
-            instruction: snapshot.instruction,
+            turn: snapshot.turn ?? NavigationTurnV1(kind: NavigationTurnKindV1(maneuver: snapshot.maneuver)),
             maneuver: snapshot.maneuver,
             distanceToManeuverMeters: snapshot.distanceToManeuverMeters,
             speedMetersPerSecond: location.speed,
@@ -982,10 +985,10 @@ class NavigationEngine: NSObject, ObservableObject {
         let maneuverSnapshot = NavigationManeuverSnapshot(
             iconID: detour.maneuver.deviceIconID,
             distance: Int(detour.distanceToManeuverMeters),
-            instruction: displayInstruction(detour.instruction)
+            instruction: Self.displayInstruction(detour, in: .device)
         )
         currentSnapshot = maneuverSnapshot
-        currentInstruction = maneuverSnapshot.instruction
+        currentInstruction = Self.displayInstruction(detour, in: .app)
         distanceToManeuver = maneuverSnapshot.distance
         currentIconID = maneuverSnapshot.iconID
         // Remaining = rest of the detour + saved route beyond the rejoin point.
@@ -1026,12 +1029,33 @@ class NavigationEngine: NSObject, ObservableObject {
         lastNavigationLocation = nil
     }
 
-    private func displayInstruction(_ instruction: String) -> String {
-        let cleaned = instruction
-            .replacingOccurrences(of: "Continue on ", with: "")
-            .replacingOccurrences(of: "Turn on ", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return "Continue" }
+    private static func displayInstruction(
+        _ snapshot: NavigationSnapshotV1,
+        in language: NavigationInstructionLanguageV1
+    ) -> String {
+        guard let turn = snapshot.turn else { return shortened(snapshot.instruction) }
+        return displayInstruction(turn, in: language)
+    }
+
+    /// The short line for the Bicino and the phone: the arrow already says
+    /// "go on", so a plain continue shows only the street it is on. Longer
+    /// sentences are cut to 30 characters.
+    static func displayInstruction(
+        _ turn: NavigationTurnV1,
+        in language: NavigationInstructionLanguageV1
+    ) -> String {
+        if turn.kind == .straight, let street = turn.street,
+           turn.walkBeforeMeters == nil, turn.walkAfterMeters == nil {
+            return shortened(street)
+        }
+        return shortened(NavigationInstructionWriterV1.sentence(for: turn, in: language))
+    }
+
+    private static func shortened(_ instruction: String) -> String {
+        let cleaned = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            return NavigationInstructionWriterV1.sentence(for: NavigationTurnV1(kind: .straight), in: .device)
+        }
         return cleaned.count > 30 ? String(cleaned.prefix(30)) + "..." : cleaned
     }
 

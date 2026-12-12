@@ -252,5 +252,96 @@ class DeviceStringTableTests(unittest.TestCase):
                         includes)
 
 
+class InstructionTemplateTests(unittest.TestCase):
+    """Turn instructions as templates, written by the app in any language."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.document = generator.load()
+        cls.section = generator.instruction_templates(cls.document)
+        cls.templates = {entry["name"]: entry for entry in cls.section["templates"]}
+
+    def test_every_language_has_every_template(self):
+        languages = self.section["languages"]
+        self.assertEqual(languages, ["en", "de", "es", "fr", "it", "zh-Hans", "zh-Hant"])
+        for name, entry in self.templates.items():
+            self.assertTrue(entry["note"].strip(), name)
+            english = sorted(generator.template_placeholders(entry["en"]))
+            for language in languages:
+                text = generator.template_text(entry, language)
+                with self.subTest(template=name, language=language):
+                    self.assertTrue(text)
+                    self.assertEqual(sorted(generator.template_placeholders(text)), english)
+        for language, words in self.section["exitOrdinals"].items():
+            self.assertEqual(len(words), 10, language)
+
+    def test_every_turn_has_a_form_with_and_without_a_street(self):
+        turns = [name for name in self.templates if name + "Onto" in self.templates]
+        self.assertGreaterEqual(len(turns), 18)
+        for name in turns:
+            self.assertEqual(generator.template_placeholders(self.templates[name + "Onto"]["en"]),
+                             generator.template_placeholders(self.templates[name]["en"]) + ["street"]
+                             if name != "RoundaboutTakeExit" else ["exit", "street"], name)
+        for name in ("Depart", "Continue", "TurnLeft", "TurnRight", "BearLeft", "SharpRight", "UTurn",
+                     "KeepLeft", "Merge", "RoundaboutEnter", "RoundaboutTakeExit", "ExitRoundabout", "Ferry"):
+            self.assertIn(name + "Onto", self.templates, name)
+
+    def test_english_keeps_the_wording_riders_know(self):
+        # The sentences the Bicino showed before the templates, where they
+        # do not change: docs/device-strings.md lists the ones that do.
+        expected = {
+            "TurnLeftOnto": "Turn left onto {street}",
+            "ContinueOnto": "Continue onto {street}",
+            "RoundaboutTakeExitOnto": "At the roundabout, take the {exit} exit onto {street}",
+            "RoundaboutEnterOnto": "At the roundabout, exit onto {street}",
+            "Arrive": "Arrive at the destination",
+            "ArriveAt": "Arrive at {place}",
+            "ContinueTo": "Continue to {place}",
+            "FollowGPXRoute": "Follow imported GPX route",
+            "FollowStravaRoute": "Follow Strava route",
+            "RejoinRoute": "Rejoin saved route",
+            "OffRoute": "Off route \u2014 return to saved route",
+            "SpeechArrived": "You have arrived.",
+        }
+        for name, text in expected.items():
+            self.assertEqual(self.templates[name]["en"], text, name)
+
+    def test_chinese_street_names_stay_as_given(self):
+        # The app sets a Latin name off with a space; the template has none.
+        self.assertEqual(self.templates["TurnRightOnto"]["translations"]["zh-Hans"], "右转进入{street}")
+
+    def test_validation_rejects_broken_templates(self):
+        def broken(change, message):
+            document = copy.deepcopy(self.document)
+            change(document["instructionTemplates"])
+            with self.assertRaisesRegex(generator.StringTableError, message):
+                generator.validate(document)
+
+        def entry(section, name):
+            return next(item for item in section["templates"] if item["name"] == name)
+
+        generator.validate(copy.deepcopy(self.document))
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("de", "Links abbiegen"),
+               "placeholders")
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("fr", "{street} {street}"),
+               "placeholders")
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("it", "Gira %s"), "printf")
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("es", "Gira {calle}"),
+               "placeholders")
+        broken(lambda s: entry(s, "TurnLeft")["translations"].__setitem__("es", "Gira {"), "brace")
+        broken(lambda s: entry(s, "TurnLeft")["translations"].pop("zh-Hant"), "translations")
+        broken(lambda s: entry(s, "TurnLeft").__setitem__("note", ""), "note")
+        broken(lambda s: s["templates"].append(copy.deepcopy(entry(s, "TurnLeft"))), "duplicate")
+        broken(lambda s: s["exitOrdinals"]["de"].pop(), "exitOrdinals")
+
+    def test_swift_table_has_every_template_and_language(self):
+        swift = generator.SWIFT_TEMPLATES_OUTPUT.read_text(encoding="utf-8")
+        for name in self.templates:
+            self.assertIn('= "%s"' % name, swift, name)
+        for language in self.section["languages"]:
+            self.assertIn('"%s"' % language, swift, language)
+        self.assertIn("nonisolated enum NavigationInstructionTemplatesV1", swift)
+
+
 if __name__ == "__main__":
     unittest.main()

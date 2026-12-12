@@ -1,61 +1,95 @@
 import Foundation
 
 /// MapKit writes route steps in the phone's system language, and
-/// `MKDirections.Request` has no way to ask for another one. The rest of the
-/// app needs English steps: `ManeuverV1.infer` reads English keywords, the
-/// Bicino's fonts are Latin-only, spoken directions use an English voice, and
-/// route text from the other providers is English (`RouteInstructionLanguage`).
+/// `MKDirections.Request` has no way to ask for another one. So the app
+/// reads each step's data out of MapKit's wording, in English, the app's
+/// other languages, Japanese and Korean, and writes the sentence itself
+/// from its templates (`NavigationInstructionWriterV1`) in whichever
+/// language the reader needs.
 ///
-/// A step that is already English is kept exactly as MapKit wrote it. Any
-/// other step gets its maneuver from MapKit's wording in the app's languages
-/// (plus Japanese and Korean), then
-/// from the route's own turn angle where that wording is unknown, and is
-/// rewritten as an English instruction that keeps the street name.
+/// The maneuver comes from the wording, then from the route's own turn
+/// angle where the wording is unknown; the street is the name the step
+/// leads onto. Apple Maps has no street or exit fields, so this reader is
+/// the only source of a MapKit step's data.
 nonisolated enum MapKitStepLanguageV1 {
     static func normalized(
         _ steps: [NavigationRouteStepV1],
         points: [RouteCoordinateV1]
     ) -> [NavigationRouteStepV1] {
-        // A lone step is built from the route's name, not from an instruction.
-        guard steps.count > 1 else { return steps }
-        let lastIndex = steps.count - 1
-        return steps.enumerated().map { index, step in
-            let street = streetName(in: step.instruction)
-            // The language check ignores everything in the street's place,
-            // even text not usable as a name, so an English word there ("the
-            // Magic Roundabout") cannot make a step look English. The
-            // maneuver ignores only a real name: a rejected place such as "el
-            // paso de peatones y realiza un cambio de sentido" carries the turn.
-            if isEnglish(removing(streetCandidate(in: step.instruction), from: step.instruction)) {
-                return step
-            }
-            let wording = removing(street, from: step.instruction)
-            let maneuver: ManeuverV1
-            if index == lastIndex {
-                // MapKit always ends a route with the arrival.
-                maneuver = .arrive
-            } else if let worded = Self.maneuver(fromWording: wording) {
-                maneuver = worded
-            } else if let degrees = Self.turnDegrees(at: step.geometryEndIndex, in: points) {
-                maneuver = Self.maneuver(forTurnDegrees: degrees)
-            } else {
-                maneuver = .straight
-            }
-            return NavigationRouteStepV1(
+        // A lone step is made from the route's name when MapKit gave no
+        // steps: the rider follows that road to the end. Wording in it is
+        // read like any step's.
+        if steps.count == 1, let step = steps.first {
+            let worded = kind(fromWording: step.instruction) != nil
+            return [NavigationRouteStepV1(
                 id: step.id,
                 geometryStartIndex: step.geometryStartIndex,
                 geometryEndIndex: step.geometryEndIndex,
-                instruction: englishInstruction(
-                    for: maneuver,
-                    street: street,
+                turn: worded
+                    ? turn(from: step.instruction, isFirstStep: false, isLastStep: false, turnDegrees: nil)
+                    : NavigationTurnV1(kind: .straight, street: step.instruction),
+                distanceMeters: step.distanceMeters
+            )]
+        }
+        let lastIndex = steps.count - 1
+        return steps.enumerated().map { index, step in
+            NavigationRouteStepV1(
+                id: step.id,
+                geometryStartIndex: step.geometryStartIndex,
+                geometryEndIndex: step.geometryEndIndex,
+                turn: turn(
+                    from: step.instruction,
                     isFirstStep: index == 0,
-                    roundaboutExit: maneuver == .roundabout ? roundaboutExit(in: wording) : nil,
-                    roundaboutDirection: maneuver == .roundabout ? turnDirection(fromWording: wording) : nil
+                    isLastStep: index == lastIndex,
+                    turnDegrees: turnDegrees(at: step.geometryEndIndex, in: points)
                 ),
-                maneuver: maneuver,
                 distanceMeters: step.distanceMeters
             )
         }
+    }
+
+    /// One MapKit step's data. A route's last step is always the arrival.
+    static func turn(
+        from instruction: String,
+        isFirstStep: Bool,
+        isLastStep: Bool,
+        turnDegrees: Double?
+    ) -> NavigationTurnV1 {
+        let street = streetName(in: instruction)
+        // The maneuver ignores only a real name: a rejected place such as
+        // "el paso de peatones y realiza un cambio de sentido" carries the
+        // turn, and an English word in a name ("the Magic Roundabout")
+        // cannot decide it.
+        let wording = removing(street, from: instruction)
+        var kind: NavigationTurnKindV1
+        if isLastStep {
+            // "The destination is on your left", "目的地は右側".
+            switch turnDirection(fromWording: wording) {
+            case .left?, .slightLeft?, .sharpLeft?: kind = .arriveLeft
+            case .right?, .slightRight?, .sharpRight?: kind = .arriveRight
+            default: kind = .arrive
+            }
+        } else if let worded = Self.kind(fromWording: wording) {
+            kind = worded
+        } else if let turnDegrees {
+            kind = NavigationTurnKindV1(maneuver: maneuver(forTurnDegrees: turnDegrees))
+        } else {
+            kind = .straight
+        }
+        var exit: Int?
+        if kind == .roundabout {
+            exit = roundaboutExit(in: wording)
+            if exit == nil {
+                switch turnDirection(fromWording: wording) {
+                case .straight?: kind = .roundaboutStraight
+                case .left?, .slightLeft?, .sharpLeft?: kind = .roundaboutLeft
+                case .right?, .slightRight?, .sharpRight?: kind = .roundaboutRight
+                default: break
+                }
+            }
+        }
+        if isFirstStep, kind == .straight { kind = .depart }
+        return NavigationTurnV1(kind: kind, street: street, exit: exit)
     }
 
     private static func removing(_ part: String?, from text: String) -> String {
@@ -65,77 +99,68 @@ nonisolated enum MapKitStepLanguageV1 {
         return result
     }
 
-    // MARK: English detection
-
-    private static let englishWords: Set<String> = [
-        "turn", "left", "right", "continue", "arrive", "onto", "keep", "make",
-        "take", "slight", "sharp", "roundabout", "start", "head", "exit",
-        "u-turn"
-    ]
-
-    /// Whole English words only, so French "Continuez" or "destination" and a
-    /// street name removed beforehand cannot make a step look English.
-    static func isEnglish(_ text: String) -> Bool {
-        words(in: text.lowercased()).contains { englishWords.contains($0) }
-    }
-
-    private static func words(in text: String) -> [String] {
-        text.split { !($0.isLetter || $0 == "-") }.map(String.init)
-    }
-
     // MARK: Maneuver from wording
 
-    /// Ordered like `ManeuverV1.infer`: the first rule that matches wins.
-    private static let wordingRules: [(ManeuverV1, [String])] = [
+    /// The first rule that matches wins, so the sharper or slighter turns
+    /// come before the plain one that their wording also contains.
+    private static let wordingRules: [(NavigationTurnKindV1, [String])] = [
         (.uTurn, [
-            "cambio de sentido", "media vuelta", "demi-tour", "wenden",
+            "u-turn", "u turn", "cambio de sentido", "media vuelta", "demi-tour", "wenden",
             "inversione a u", "掉头", "掉頭", "调头", "調頭", "迴轉", "回转", "uターン",
             "유턴"
         ]),
         (.roundabout, [
-            "rotonda", "glorieta", "rond-point", "kreisverkehr", "kreisel",
+            "roundabout", "traffic circle", "rotary", "rotonda", "glorieta", "rond-point", "kreisverkehr", "kreisel",
             "rotatoria", "环岛", "環島", "圓環", "迴旋處", "转盘", "轉盤", "環状交差点",
             "ロータリー", "회전교차로", "로터리"
         ]),
         (.arrive, [
-            "destino", "has llegado", "destination", "arrivé", "arrivée",
+            "arrive", "arrived", "destino", "has llegado", "destination", "arrivé", "arrivée",
             "arriverez", "ziel", "ankunft", "destinazione", "目的地", "到达",
             "到達", "抵达", "抵達", "到着", "도착"
         ]),
-        (.slightLeft, [
-            "curva abierta a la izquierda", "ligeramente a la izquierda",
+        (.bearLeft, [
+            "slight left", "bear left", "curva abierta a la izquierda", "ligeramente a la izquierda",
             "légèrement à gauche", "halb links", "leicht links",
             "leggermente a sinistra", "稍向左", "稍微向左", "向左前方", "微向左",
             "斜め左", "완만히 좌회전"
         ]),
         (.sharpLeft, [
-            "curva cerrada a la izquierda", "fuertemente a la izquierda",
+            "sharp left", "curva cerrada a la izquierda", "fuertemente a la izquierda",
             "fortement à gauche", "serré à gauche", "scharf links",
             "tutto a sinistra", "向左急转", "向左急轉", "急左", "急な左", "大きく左",
             "급좌회전", "급격히 좌회전"
         ]),
-        (.left, [
-            "izquierda", "gauche", "links", "sinistra", "左转", "左轉",
-            "向左", "靠左", "左方向", "左折", "좌회전", "왼쪽"
+        (.keepLeft, [
+            "keep left", "mantente a la izquierda", "restez à gauche", "links halten",
+            "mantieni la sinistra", "靠左"
         ]),
-        (.slightRight, [
-            "curva abierta a la derecha", "ligeramente a la derecha",
+        (.left, [
+            "left", "izquierda", "gauche", "links", "sinistra", "左转", "左轉",
+            "向左", "左方向", "左折", "좌회전", "왼쪽"
+        ]),
+        (.bearRight, [
+            "slight right", "bear right", "curva abierta a la derecha", "ligeramente a la derecha",
             "légèrement à droite", "halb rechts", "leicht rechts",
             "leggermente a destra", "稍向右", "稍微向右", "向右前方", "微向右",
             "斜め右", "완만히 우회전"
         ]),
         (.sharpRight, [
-            "curva cerrada a la derecha", "fuertemente a la derecha",
+            "sharp right", "curva cerrada a la derecha", "fuertemente a la derecha",
             "fortement à droite", "serré à droite", "scharf rechts",
             "tutto a destra", "向右急转", "向右急轉", "急右", "急な右", "大きく右",
             "급우회전", "급격히 우회전"
         ]),
+        (.keepRight, [
+            "keep right", "mantente a la derecha", "restez à droite", "rechts halten",
+            "mantieni la destra", "靠右"
+        ]),
         (.right, [
-            "derecha", "droite", "rechts", "destra", "右转", "右轉", "向右",
-            "靠右", "右方向", "右折", "우회전", "오른쪽"
+            "right", "derecha", "droite", "rechts", "destra", "右转", "右轉", "向右",
+            "右方向", "右折", "우회전", "오른쪽"
         ]),
         (.straight, [
-            "continúa", "sigue", "recto", "inicia", "continuez", "tout droit",
+            "continue", "start", "head", "straight", "proceed", "continúa", "sigue", "recto", "inicia", "continuez", "tout droit",
             "traversez", "départ", "weiter", "geradeaus", "starten",
             "continua", "dritto", "prosegui", "parti", "继续", "繼續", "直行",
             "出发", "出發", "前进", "前進", "このまま", "直進", "出発", "進む", "계속",
@@ -143,38 +168,45 @@ nonisolated enum MapKitStepLanguageV1 {
         ])
     ]
 
-    static func maneuver(fromWording text: String) -> ManeuverV1? {
+    static func kind(fromWording text: String) -> NavigationTurnKindV1? {
         let lowercased = text.lowercased()
-        for (maneuver, phrases) in wordingRules
+        for (kind, phrases) in wordingRules
         where phrases.contains(where: { contains(lowercased, phrase: $0) }) {
-            return maneuver
+            return kind
         }
         return nil
+    }
+
+    /// The arrow MapKit's wording names, for the reader's tests.
+    static func maneuver(fromWording text: String) -> ManeuverV1? {
+        kind(fromWording: text)?.maneuver
     }
 
     /// The direction inside a roundabout step ("En la rotonda, gira a la
     /// izquierda", "Am Kreisverkehr weiter geradeaus").
     static func turnDirection(fromWording text: String) -> ManeuverV1? {
         let lowercased = text.lowercased()
-        let directions: Set<ManeuverV1> = [
-            .slightLeft, .sharpLeft, .left, .slightRight, .sharpRight, .right, .straight
+        let directions: Set<NavigationTurnKindV1> = [
+            .bearLeft, .sharpLeft, .keepLeft, .left, .bearRight, .sharpRight, .keepRight, .right, .straight
         ]
-        for (maneuver, phrases) in wordingRules where directions.contains(maneuver) &&
+        for (kind, phrases) in wordingRules where directions.contains(kind) &&
             phrases.contains(where: { contains(lowercased, phrase: $0) }) {
-            return maneuver
+            return kind.maneuver
         }
         return nil
     }
 
     private static let ordinalWords: [Int: [String]] = [
-        1: ["primera", "première", "ersten", "prima", "첫 번째"],
-        2: ["segunda", "deuxième", "zweiten", "seconda", "두 번째"],
-        3: ["tercera", "troisième", "dritten", "terza", "세 번째"],
-        4: ["cuarta", "quatrième", "vierten", "quarta", "네 번째"],
-        5: ["quinta", "cinquième", "fünften", "다섯 번째"],
-        6: ["sexta", "sixième", "sechsten", "sesta", "여섯 번째"],
-        7: ["séptima", "septième", "siebten", "settima", "일곱 번째"],
-        8: ["octava", "huitième", "achten", "ottava", "여덟 번째"]
+        1: ["first", "1st", "primera", "première", "ersten", "prima", "첫 번째"],
+        2: ["second", "2nd", "segunda", "deuxième", "zweiten", "seconda", "두 번째"],
+        3: ["third", "3rd", "tercera", "troisième", "dritten", "terza", "세 번째"],
+        4: ["fourth", "4th", "cuarta", "quatrième", "vierten", "quarta", "네 번째"],
+        5: ["fifth", "5th", "quinta", "cinquième", "fünften", "다섯 번째"],
+        6: ["sixth", "6th", "sexta", "sixième", "sechsten", "sesta", "여섯 번째"],
+        7: ["seventh", "7th", "séptima", "septième", "siebten", "settima", "일곱 번째"],
+        8: ["eighth", "8th", "octava", "huitième", "achten", "ottava", "여덟 번째"],
+        9: ["ninth", "9th", "novena", "neuvième", "neunten", "nona", "아홉 번째"],
+        10: ["tenth", "10th", "décima", "dixième", "zehnten", "decima", "열 번째"]
     ]
 
     /// The exit a roundabout step names: "la segunda salida", "der zweiten
@@ -270,7 +302,7 @@ nonisolated enum MapKitStepLanguageV1 {
     ]
 
     /// The street a step leads onto, from MapKit's wording in the app's
-    /// languages and in Japanese and Korean: "… por X", "… sur X", "… auf X",
+    /// languages and in Japanese and Korean: "… onto X", "… por X", "… sur X", "… auf X",
     /// "… su X", "…进入X", "从X出发", "繼續往X前進", "Xを左方向", "X(으)로 좌회전"
     /// and the first step's "Inicia en X" forms.
     /// Generic ways ("la carretera", "道路") are not names and return nil.
@@ -299,11 +331,11 @@ nonisolated enum MapKitStepLanguageV1 {
             ["(으)로 ", "에서 출발", "を出発", "を左", "を右", "を斜め", "に進む", "へ"]
         ) {
             candidate = name
-        } else if let range = [" por ", " sur ", " auf ", " su "]
+        } else if let range = [" onto ", " por ", " sur ", " auf ", " su "]
             .compactMap({ text.range(of: $0, options: [.backwards, .caseInsensitive]) })
             .max(by: { $0.lowerBound < $1.lowerBound }) {
             candidate = text[range.upperBound...]
-        } else if let prefix = ["Inicia en ", "Départ ", "Starten auf ", "Parti da "]
+        } else if let prefix = ["Start on ", "Inicia en ", "Départ ", "Starten auf ", "Parti da "]
             .first(where: { text.range(of: $0, options: [.anchored, .caseInsensitive]) != nil }) {
             candidate = text.dropFirst(prefix.count)
         }
@@ -366,53 +398,5 @@ nonisolated enum MapKitStepLanguageV1 {
             }
         }
         return nil
-    }
-
-    // MARK: English instruction
-
-    static func englishInstruction(
-        for maneuver: ManeuverV1,
-        street: String?,
-        isFirstStep: Bool,
-        roundaboutExit: Int? = nil,
-        roundaboutDirection: ManeuverV1? = nil
-    ) -> String {
-        let onto = street.map { " onto \($0)" } ?? ""
-        switch maneuver {
-        case .arrive:
-            return "Arrive at the destination"
-        case .uTurn:
-            return "Make a U-turn"
-        case .roundabout:
-            if let roundaboutExit {
-                return "At the roundabout, take the \(ordinal(roundaboutExit)) exit\(onto)"
-            }
-            switch roundaboutDirection {
-            case .straight?: return "At the roundabout, continue straight\(onto)"
-            case .left?, .slightLeft?, .sharpLeft?: return "At the roundabout, turn left\(onto)"
-            case .right?, .slightRight?, .sharpRight?: return "At the roundabout, turn right\(onto)"
-            default: return street.map { "At the roundabout, exit onto \($0)" } ?? "Enter the roundabout"
-            }
-        case .straight, .unknown:
-            if isFirstStep { return street.map { "Start on \($0)" } ?? "Start" }
-            return "Continue\(onto)"
-        case .left:
-            return "Turn left\(onto)"
-        case .right:
-            return "Turn right\(onto)"
-        case .slightLeft:
-            return "Take a slight left turn\(onto)"
-        case .slightRight:
-            return "Take a slight right turn\(onto)"
-        case .sharpLeft:
-            return "Take a sharp left turn\(onto)"
-        case .sharpRight:
-            return "Take a sharp right turn\(onto)"
-        }
-    }
-
-    private static func ordinal(_ number: Int) -> String {
-        let words = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"]
-        return (1...words.count).contains(number) ? words[number - 1] : "\(number)th"
     }
 }

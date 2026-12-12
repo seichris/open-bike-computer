@@ -420,22 +420,6 @@ private extension Data {
     }
 }
 
-enum NavigationInstructionMapper {
-    static func iconID(for instruction: String) -> Int {
-        let lower = instruction.lowercased()
-
-        if lower.contains("u-turn") || lower.contains("uturn") {
-            return NavigationIconID.uTurn
-        } else if lower.contains("left") {
-            return NavigationIconID.left
-        } else if lower.contains("right") {
-            return NavigationIconID.right
-        } else {
-            return NavigationIconID.straight
-        }
-    }
-}
-
 enum RoutePolylineEndpoint {
     static func location(for polyline: MKPolyline) -> CLLocation? {
         let pointCount = polyline.pointCount

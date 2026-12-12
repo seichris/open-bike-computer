@@ -22,6 +22,8 @@ struct NavigationSnapshotV1: Equatable {
     let contentHash: String?
     let currentStepIndex: Int
     let maneuver: ManeuverV1
+    /// The step's sentence for the Bicino, written from the templates in
+    /// the device's language (`NavigationInstructionLanguageV1.device`).
     let instruction: String
     let distanceToManeuverMeters: Double
     let routeRemainingDistanceMeters: Double
@@ -32,6 +34,9 @@ struct NavigationSnapshotV1: Equatable {
     /// Monotonic progress along `route.points` (unscaled haversine metres), the
     /// axis of a route elevation profile for the same geometry.
     var distanceAlongGeometryMeters: Double? = nil
+    /// The step as data, for the iPhone and Watch to show and speak in the
+    /// app's language.
+    var turn: NavigationTurnV1? = nil
 }
 
 enum NavigationRuntimeError: Error, Equatable {
@@ -224,7 +229,8 @@ struct NavigationRuntimeV1 {
                 offRouteDistanceMeters: snapshot.offRouteDistanceMeters,
                 mode: mode,
                 routeWindow: snapshot.routeWindow,
-                distanceAlongGeometryMeters: snapshot.distanceAlongGeometryMeters
+                distanceAlongGeometryMeters: snapshot.distanceAlongGeometryMeters,
+                turn: snapshot.turn
             )
         }
     }
@@ -356,6 +362,7 @@ struct NavigationRuntimeV1 {
             )
         ) ?? Data()
 
+        let turn = step.resolvedTurn
         let next = NavigationSnapshotV1(
             navigationGeneration: generation,
             routeID: route.routeID,
@@ -363,7 +370,7 @@ struct NavigationRuntimeV1 {
             contentHash: contentHash,
             currentStepIndex: currentStepIndex,
             maneuver: step.maneuver,
-            instruction: step.instruction,
+            instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
             distanceToManeuverMeters: maneuverDistance,
             routeRemainingDistanceMeters: remainingDistance,
             expectedArrival: expectedArrival,
@@ -372,7 +379,8 @@ struct NavigationRuntimeV1 {
                 : nil,
             mode: mode,
             routeWindow: window,
-            distanceAlongGeometryMeters: distanceAlongGeometry
+            distanceAlongGeometryMeters: distanceAlongGeometry,
+            turn: turn
         )
         snapshot = next
         lastProcessedSample = sample

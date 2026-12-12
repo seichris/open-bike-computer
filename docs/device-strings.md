@@ -57,11 +57,41 @@ are not strings: they stay literals in the code.
    translated text is sized for about 1.67 times the English.
 4. Run the tests below.
 
+## Instruction templates
+
+Turn instructions are not drawn from `strings`: the app writes them and sends
+the sentence. Their wording lives in the same file, in the separate
+`instructionTemplates` section (localization plan, step 2), so one table
+serves the Bicino, the iPhone and the Watch.
+
+- `languages`: `en` first, then the app's six other languages.
+- `templates`: one entry per sentence form, with `name`, `en`, `note` and
+  `translations` like a string. Placeholders are named, not printf:
+  `{street}`, `{exit}`, `{place}`, `{distance}`, `{instruction}`, `{first}`,
+  `{second}`, `{number}`. Each appears at most once and may move within the
+  sentence. Every turn has a form without a street (`TurnLeft`) and one with
+  it (`TurnLeftOnto`). Street and place names are inserted as the route gives
+  them; in Chinese the app sets a Latin name off with a space ("右转进入
+  Zhongshan Lu").
+- `exitOrdinals`: the ten roundabout exit words per language ("second",
+  "zweite", "2").
+
+The generator also writes
+`ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift`, shared
+by the iPhone and Watch targets: `NavigationInstructionLanguageV1`,
+`NavigationInstructionTemplateV1` and `NavigationInstructionTemplatesV1.text`.
+`NavigationInstructionWriterV1` (in `NavigationInstructionWriter.swift`) turns
+a step's data (`NavigationTurnV1`: kind, street, exit, place and walk lengths,
+stored with each route step) into a sentence. The iPhone and Watch show and
+speak the app's language; the Bicino gets English from the same templates
+until the firmware reports a language of its own. These texts are not in
+`glyphs.json` yet: that comes with the device language setting.
+
 ## Tests
 
 | Test | Where | Checks |
 | --- | --- | --- |
-| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with words reaches an LVGL text setter or a screen's own text wrapper |
+| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with words reaches an LVGL text setter or a screen's own text wrapper; every instruction template exists in every language with English's named placeholders, each turn has a form with and without a street, broken templates are rejected and the Swift table is fresh |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
 

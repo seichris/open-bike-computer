@@ -143,7 +143,16 @@ private func testPlannerStopCapsWindow() {
     let points = track([(0, 0), (0, 3_000)])
     let route = savedRoute(points, steps: [(60, "Arrive at Bakery", .straight)], provider: RouteProviderPolicyV1.mapKitSavedOnPhone)
     let geometry = SavedRouteGeometryV1(route: route)
-    expect(SavedRouteGeometryV1.stopInstructionPrefix == "Arrive at ", "stop marker matches MultiStopRouteStitcher")
+    expect(SavedRouteGeometryV1.isStop(route.steps[0]), "a route saved before steps carried data has its stop read")
+    let stitched = NavigationRouteStepV1(
+        id: 1, geometryStartIndex: 0, geometryEndIndex: 1,
+        turn: NavigationTurnV1(kind: .arriveAt, place: "Bäckerei"), maneuver: .straight, distanceMeters: 10
+    )
+    expect(SavedRouteGeometryV1.isStop(stitched), "the stitcher's stop step is a stop in any app language")
+    expect(!SavedRouteGeometryV1.isStop(NavigationRouteStepV1(
+        id: 1, geometryStartIndex: 0, geometryEndIndex: 1,
+        turn: NavigationTurnV1(kind: .continueTo, place: "Bakery"), distanceMeters: 10
+    )), "a GPX cue is not a stop")
     expect(geometry.stopDistances.count == 1 && abs(geometry.stopDistances[0] - 1_500) < 0.5, "the stop is recognised")
     expect(geometry.stopLabel(at: geometry.stopDistances[0]) == "Bakery", "stop label")
     let window = SavedRouteRejoinPlannerV1.window(confirmedProgress: 1_200, geometry: geometry, policy: .production)
@@ -350,7 +359,7 @@ private func testEngineDetourAndConfirmedRejoinResumeOriginalGuidance() {
     expect(snapshot.navigationGeneration == ride.generation && snapshot.contentHash == "hash",
            "the saved route keeps its generation and content hash")
     expect(abs((snapshot.distanceAlongGeometryMeters ?? 0) - rejoin.distanceAlongMeters) < 15, "progress resumes at the rejoin")
-    expect(snapshot.instruction == "Continue on Al Wasl Road" && snapshot.offRouteDistanceMeters == nil,
+    expect(snapshot.instruction == "Continue onto Al Wasl Road" && snapshot.offRouteDistanceMeters == nil,
            "original guidance resumes on the right step")
     ride.feed(sample(point(1, north + 10), course: 0, at: now))
     expect(ride.engine.phase == .onRoute, "riding on")
@@ -861,8 +870,42 @@ private func testServiceContract() {
         fatalError("FAILED: the Dubai service answer converts")
     }
     expect(route.points.count == 137 && route.steps.count == 12, "12 steps over 137 points")
-    expect(route.steps.first?.instruction == "Bear right toward Al Safa Street/شارع الصفا." &&
+    expect(route.steps.first?.instruction == "Bear right" &&
            route.steps.first?.maneuver == .slightRight, "step 1 announces the maneuver at its end")
+    // The service's street and exit fields are step data; the sentence is the app's.
+    expect(route.steps[2].turn == NavigationTurnV1(kind: .bearRight, street: "شارع الدرار") &&
+           route.steps[2].instruction == "Bear right onto شارع الدرار", "the street field names the street")
+    expect(route.steps[3].turn == NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار"), "Valhalla type 24 keeps left")
+    expect(route.steps[7].turn?.street == "شارع السطوة/D90", "a street's names stay joined by /")
+    expect(route.steps.last?.turn == NavigationTurnV1(kind: .arriveRight), "the destination side is data")
+    // A maneuver without the fields (an older server, a route saved before
+    // them) has its street read from the English sentence instead.
+    var withoutFields = try! JSONSerialization.jsonObject(with: body) as! [String: Any]
+    var serviceRoute = withoutFields["route"] as! [String: Any]
+    serviceRoute["maneuvers"] = (serviceRoute["maneuvers"] as! [[String: Any]]).map { maneuver in
+        var maneuver = maneuver
+        maneuver.removeValue(forKey: "street")
+        maneuver.removeValue(forKey: "exit")
+        return maneuver
+    }
+    withoutFields["route"] = serviceRoute
+    let older = BicycleDetourHTTPResponseV1(statusCode: 200, cacheControl: "private, no-store",
+                                            contentType: "application/json; charset=utf-8", retryAfter: nil,
+                                            body: try! JSONSerialization.data(withJSONObject: withoutFields))
+    guard case .route(let olderRoute) = BicycleDetourServiceDecoderV1.outcome(for: older, localeIdentifier: "en_AE") else {
+        fatalError("FAILED: the Dubai answer without street fields converts")
+    }
+    expect(olderRoute.steps.map(\.turn) == route.steps.map(\.turn),
+           "without the fields, every street is read from the sentence: \(olderRoute.steps.map(\.turn))")
+    let roundabout = BicycleDetourServiceConversionV1.turn(
+        for: .init(type: 26, instruction: "Enter the roundabout and take the 2nd exit onto Drove Road.",
+                   beginShapeIndex: 1, endShapeIndex: 2, lengthMeters: 10, timeSeconds: 2,
+                   bearingBefore: nil, bearingAfter: nil),
+        after: .init(type: 8, instruction: "Continue.", beginShapeIndex: 0, endShapeIndex: 1, lengthMeters: 10,
+                     timeSeconds: 2, bearingBefore: nil, bearingAfter: nil)
+    )
+    expect(roundabout == NavigationTurnV1(kind: .roundabout, street: "Drove Road", exit: 2),
+           "a roundabout without the exit field has it read from the sentence")
     expect(route.steps.last?.maneuver == .arrive, "the raw last step is the arrival")
     let prepared = SavedRouteDetourRouteV1.prepared(route, savedRouteBearing: 300)
     expect(prepared.steps.last?.instruction == "Rejoin saved route" && prepared.steps.last?.maneuver != .arrive,

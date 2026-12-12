@@ -1,11 +1,12 @@
 import Foundation
 
-/// The language route instructions are asked in. The app's screens follow
-/// the iPhone's language, but turn-by-turn text stays English for now: the
-/// Bicino draws it, spoken directions read it with English phrasing and an
-/// English voice, and the walk notice is written only in English. The
-/// rider's region is kept, so "en_AR" is asked as before the app was
-/// localized, when `Locale.current` reported the app's only language.
+/// The language route-service instructions are asked in. The app no longer
+/// shows or speaks the service's text: each maneuver's kind, `street` and
+/// `exit` become step data, written into the app's language (and English
+/// for the Bicino) by `NavigationInstructionWriterV1`. English is still
+/// asked because a maneuver without those fields has its street read from
+/// the English sentence (`NavigationTurnReaderV1`). The rider's region is
+/// kept, so "en_AR" is asked as before the app was localized.
 nonisolated enum RouteInstructionLanguage {
     static var localeIdentifier: String { localeIdentifier(for: .current) }
 
