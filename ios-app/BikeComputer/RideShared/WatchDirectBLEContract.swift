@@ -1135,6 +1135,130 @@ struct WatchBLEOutboundQueueV1: Equatable {
     }
 }
 
+/// Cyrillic in the letters English texts use for it ("Тверская улица" as
+/// "Tverskaya ulitsa"). The system's transliteration is the scholarly one
+/// ("Tverskaâ ulica", "Puškinʺ"), which reads wrongly once its marks are gone.
+/// One table serves every language: a letter Russian does not have gets its
+/// usual value, a letter the table does not hold is left for the system, and
+/// a Ukrainian "и" or "г" comes out as the Russian letter does.
+nonisolated enum CyrillicSpelling {
+    private static let letters: [Unicode.Scalar: String] = [
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "zh", "з": "z",
+        "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
+        "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh",
+        "щ": "shch", "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+        // Ukrainian and Belarusian
+        "є": "ye", "і": "i", "ї": "yi", "ґ": "g", "ў": "u",
+        // Serbian and Macedonian
+        "ђ": "dj", "ј": "j", "љ": "lj", "њ": "nj", "ћ": "c", "џ": "dz", "ѓ": "gj", "ќ": "kj", "ѕ": "dz",
+    ]
+    private static let vowels: Set<Unicode.Scalar> = [
+        "а", "е", "ё", "и", "о", "у", "ы", "э", "ю", "я", "є", "і", "ї",
+    ]
+
+    static func spelled(_ text: String) -> String {
+        // Composed first: "й" and "ё" may arrive as a letter and a mark.
+        let scalars = Array(text.precomposedStringWithCanonicalMapping.unicodeScalars)
+        guard scalars.contains(where: { letters[lowercase($0)] != nil }) else { return text }
+
+        var result = String.UnicodeScalarView()
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            let letter = lowercase(scalar)
+            guard var latin = letters[letter] else {
+                result.append(scalar)
+                index += 1
+                continue
+            }
+            let previous = index > 0 ? lowercase(scalars[index - 1]) : nil
+            let next = index + 1 < scalars.count ? lowercase(scalars[index + 1]) : nil
+            var taken = 1
+            switch letter {
+            case "ъ":
+                // Bulgarian writes a vowel with it ("Търново"). In Russian it
+                // stands before a vowel or, in old spelling, ends the word.
+                if let next, letters[next] != nil, !vowels.contains(next) { latin = "a" }
+            case "ь":
+                if next == "о" { latin = "y" }
+            case "е":
+                if previous == "ъ" || previous == "ь" { latin = "ye" }
+            case "и", "ы":
+                // "Невский", "Красный": the ending is written with one "y".
+                let afterNext = index + 2 < scalars.count ? scalars[index + 2] : nil
+                if next == "й", !(afterNext?.properties.isAlphabetic ?? false) {
+                    latin = "y"
+                    taken = 2
+                }
+            default:
+                break
+            }
+            if scalar.properties.isUppercase, let first = latin.first {
+                let after = index + taken < scalars.count ? scalars[index + taken] : nil
+                let before = index > 0 ? scalars[index - 1] : nil
+                // "ШОССЕ" is "SHOSSE" and "Шоссе" is "Shosse": the next letter
+                // decides, and the one before when the word ends here.
+                let allCapitals: Bool
+                if let after, after.properties.isAlphabetic {
+                    allCapitals = after.properties.isUppercase
+                } else {
+                    allCapitals = before?.properties.isUppercase ?? false
+                }
+                latin = latin.count == 1 || allCapitals
+                    ? latin.uppercased()
+                    : first.uppercased() + latin.dropFirst()
+            }
+            result.append(contentsOf: latin.unicodeScalars)
+            index += taken
+        }
+        return String(result)
+    }
+
+    private static func lowercase(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+        let mapped = scalar.properties.lowercaseMapping.unicodeScalars
+        return mapped.count == 1 ? mapped[mapped.startIndex] : scalar
+    }
+}
+
+/// Text the Bicino can draw. Its fonts hold ASCII, the degree sign and the
+/// bullet, so every other character is spelled in ASCII first ("Straße" as
+/// "Strasse", "Тверская улица" as "Tverskaya ulitsa") and left out when it
+/// has no spelling. The phone's own screens keep the text as it is.
+nonisolated enum DeviceText {
+    private static let spelling = StringTransform("Any-Latin; Latin-ASCII")
+    private static let degreeSign: Unicode.Scalar = "\u{B0}"
+    private static let bullet: Unicode.Scalar = "\u{2022}"
+
+    /// Only for the legacy maneuver packet. Native app text and speech
+    /// never pass through this font conversion.
+    static func legacyInstruction(_ text: String, byteLimit: Int = 63) -> String? {
+        guard byteLimit > 0 else { return nil }
+        let limit = min(byteLimit, 63)
+        var result = ""
+        for character in drawable(text) {
+            guard result.utf8.count + character.utf8.count <= limit else { break }
+            result.append(character)
+        }
+        result = result.trimmingCharacters(in: .whitespaces)
+        return result.isEmpty ? String("Continue".prefix(limit)) : result
+    }
+
+    static func drawable(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.utf8.allSatisfy({ $0 < 0x80 }) else { return trimmed }
+        let cyrillic = CyrillicSpelling.spelled(trimmed)
+        let spelled = cyrillic.applyingTransform(spelling, reverse: false) ?? cyrillic
+        var drawn = String.UnicodeScalarView()
+        for scalar in spelled.unicodeScalars
+        where scalar.isASCII || scalar == degreeSign || scalar == bullet {
+            drawn.append(scalar)
+        }
+        // A character that was left out, or spelled with a space of its own,
+        // must not leave two spaces behind.
+        return String(drawn).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+    }
+}
+
 enum WatchRidePacketEncoderV1 {
     /// Exact maneuver packet firmware accepts as the navigation-clear member.
     static let navigationIdlePacket = "1|0|Navigation idle"
@@ -1147,12 +1271,7 @@ enum WatchRidePacketEncoderV1 {
             max(Int(snapshot.distanceToManeuverMeters.rounded()), 0),
             Int(UInt16.max)
         )
-        var instruction = snapshot.instruction
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if instruction.isEmpty { instruction = "Continue" }
-        while instruction.utf8.count > 63 {
-            instruction.removeLast()
-        }
+        let instruction = DeviceText.legacyInstruction(snapshot.instruction) ?? "Continue"
         return Data(
             "\(snapshot.maneuver.deviceIconID)|\(distance)|\(instruction)".utf8
         )

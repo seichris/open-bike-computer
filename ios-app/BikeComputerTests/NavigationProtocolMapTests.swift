@@ -9064,6 +9064,24 @@ extension NavigationProtocolTests {
     }
 
     static func testNavigationPacketBuilder() {
+        for name in ["南京路", "Тверская улица", "Straße", "🚲", "° •", String(repeating: "南京路", count: 30)] {
+            let snapshot = NavigationSnapshotV1(
+                navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil,
+                currentStepIndex: 0, maneuver: .left, instruction: name, distanceToManeuverMeters: 150,
+                routeRemainingDistanceMeters: 450, expectedArrival: nil, offRouteDistanceMeters: nil,
+                mode: .online, routeWindow: Data()
+            )
+            let watch = WatchRidePacketEncoderV1.maneuver(snapshot)
+            let phone = NavigationPacketBuilder.data(from: "2|150|\(name)", maxLength: 96)
+            assert(phone == watch && watch.count <= 69 && snapshot.instruction == name,
+                   "both controllers spell and bound the legacy cue without changing native text")
+            let text = String(decoding: watch.dropFirst(6), as: UTF8.self)
+            assert(!text.isEmpty && text.unicodeScalars.allSatisfy { $0.isASCII || $0 == "°" || $0 == "•" },
+                   "live and replay maneuver uses baseline glyphs")
+            if name == "🚲" { assertEqual(text, "Continue", "an empty spelling uses the fallback") }
+        }
+        assert(NavigationPacketBuilder.data(from: "1|0|•", maxLength: 5)?.count == 5,
+               "a multibyte character cannot force an oversized fallback")
         let shortPacket = "2|150|Turn left"
         guard let shortData = NavigationPacketBuilder.data(from: shortPacket, maxLength: NavigationPacketBuilder.protocolMaxBytes) else {
             assert(false, "short packet should encode")
