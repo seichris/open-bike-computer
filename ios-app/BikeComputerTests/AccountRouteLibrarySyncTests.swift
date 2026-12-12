@@ -231,6 +231,11 @@ enum AccountRouteLibrarySyncTests {
         let restored = make()
         await restored.sync(owner: "other")
         precondition(server.rows.isEmpty && !restored.canAttach(UUID(uuidString: id)!))
+        precondition(!restored.canEdit(UUID(uuidString: id)!))
+        restored.recordLocalDeletion(routeID: UUID(uuidString: id)!)
+        server.owner = "me"
+        precondition(restored.canEdit(UUID(uuidString: id)!), "other account cannot queue a delete")
+        server.owner = "other"
         server.rows = original
         server.rows[id]!.title = "B"
         await restored.sync(owner: "other")
@@ -241,6 +246,7 @@ enum AccountRouteLibrarySyncTests {
         server.owner = "me"
         server.rows = original
         phone.routes[id] = nil
+        server.owner = nil
         restored.recordLocalDeletion(routeID: UUID(uuidString: id)!)
         server.owner = "other"
         await make().sync(owner: "other")
@@ -252,12 +258,26 @@ enum AccountRouteLibrarySyncTests {
         server.rows = original
         await make().sync(owner: "me")
         precondition(server.rows[id] == nil && phone.routes[id] == nil)
+        // A deliberately re-created local route starts a new agreement.
+        phone.routes[id] = .init(title: "Fresh", hash: "new", revision: 2, provider: gpx)
+        let recreation = make()
+        recreation.recordNewRoute(UUID(uuidString: id)!, hash: "new")
+        await recreation.sync(owner: "me")
+        precondition(server.rows[id]?.hash == "new")
+        phone.routes[id] = nil
         // Upgrade a pre-v2 deletion older than the previous retention horizon.
         var state = AccountRouteSyncStateV1()
         state.synced[id] = .init(contentHash: "a", title: "A")
         defaults.removePersistentDomain(forName: suite)
         defaults.set(try JSONEncoder().encode(["me": state]), forKey: AccountRouteLibrarySync.stateKey)
         defaults.set(try JSONEncoder().encode([id: Date.distantPast]), forKey: AccountRouteLibrarySync.deletionLogKey)
+        server.rows = original
+        await make().sync(owner: "me")
+        precondition(server.rows[id] == nil && phone.routes[id] == nil)
+        // Some old rounds persisted a pending ID separately from the shared log.
+        defaults.removePersistentDomain(forName: suite)
+        state.pendingDeletes.insert(id)
+        defaults.set(try JSONEncoder().encode(["me": state]), forKey: AccountRouteLibrarySync.stateKey)
         server.rows = original
         await make().sync(owner: "me")
         precondition(server.rows[id] == nil && phone.routes[id] == nil)

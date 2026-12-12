@@ -596,6 +596,7 @@ struct SavedRoutesSettingsSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Rename \(displayName)")
+            .disabled(routeLibrary.canEditAccountRoute?(route.id) == false)
             .accessibilityHint("Edits this saved route name")
             .layoutPriority(1)
         }

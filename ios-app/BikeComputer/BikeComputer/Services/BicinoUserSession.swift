@@ -31,6 +31,12 @@ final class BicinoUserSession: NSObject, ObservableObject, SocialAuthenticating 
     private(set) var keychainGroup: String?
     var currentUID: String? { observedUID }
 
+    /// Firebase can change currentUser before its listener publishes the new session.
+    var verifiedAccountUID: String? {
+        guard state == .signedIn, let observedUID, auth?.currentUser?.uid == observedUID else { return nil }
+        return observedUID
+    }
+
     var loginEmails: [LoginEmail] {
         guard state == .signedIn, let user = auth?.currentUser, user.uid == observedUID else { return [] }
         let identities = user.providerData
@@ -86,18 +92,19 @@ final class BicinoUserSession: NSObject, ObservableObject, SocialAuthenticating 
 
     func token(forceRefresh: Bool = false) async throws -> String {
         guard state == .signedIn, let user = auth?.currentUser else { throw SocialFailure.signedOut }
+        guard user.uid == verifiedAccountUID else { throw SocialFailure.accountChanged }
         let expected = generation
         do {
             if forceRefresh, let refresh {
                 let value = try await refresh.value
-                guard expected == generation else { throw SocialFailure.accountChanged }
+                guard expected == generation, user.uid == verifiedAccountUID else { throw SocialFailure.accountChanged }
                 return value
             }
             let task = Task { try await user.getIDToken(forcingRefresh: forceRefresh) }
             if forceRefresh { refresh = task }
             defer { if forceRefresh { refresh = nil } }
             let token = try await task.value
-            guard expected == generation else { throw SocialFailure.accountChanged }
+            guard expected == generation, user.uid == verifiedAccountUID else { throw SocialFailure.accountChanged }
             return token
         } catch {
             guard expected == generation else { throw SocialFailure.accountChanged }

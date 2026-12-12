@@ -399,6 +399,8 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
         sheet = (views / "StravaRouteImportView.swift").read_text()
         self.assertLess(sheet.index("connectSection"), sheet.index("if coordinator.canDisconnect"))
         self.assertIn("Retry cleanup", sheet)
+        self.assertLess(sheet.index("privacySection"), sheet.index("routeCatalogSection"))
+        self.assertIn("disconnectAndDeleteData(confirmedTarget: confirmedTarget)", sheet)
         privacy = (views / "SocialPrivacySettingsSections.swift").read_text()
         self.assertIn("friendLive.pendingIDs", privacy)
         self.assertIn("friendLive.stopSharingWithAll()", privacy)

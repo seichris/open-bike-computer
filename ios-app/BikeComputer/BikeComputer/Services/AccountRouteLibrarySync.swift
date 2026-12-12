@@ -249,22 +249,23 @@ final class AccountRouteLibrarySync: ObservableObject {
             let old = try defaults.data(forKey: Self.deletionLogKey).map {
                 try JSONDecoder().decode([String: Date].self, from: $0)
             } ?? [:]
+            let deleted = Set(old.keys).union(states.values.flatMap { $0.pendingDeletes })
             let local = store.accountSyncRoutes()
             for (owner, state) in states {
                 for (id, entry) in state.synced {
                     guard states.values.filter({ $0.synced[id] != nil }).count == 1,
                           let hash = entry.contentHash else { continue }
                     if let route = local.first(where: { $0.routeID == id }) {
-                        guard route.contentHash == hash, old[id] == nil else { continue }
+                        guard route.contentHash == hash, !deleted.contains(id) else { continue }
                         bindings[id] = Binding(owner: owner, hash: hash)
-                    } else if old[id] != nil {
+                    } else if deleted.contains(id) {
                         bindings[id] = Binding(owner: owner, hash: hash, deleting: true)
                     }
                 }
             }
             // Unknown legacy deletions suppress automatic restoration without
             // authorizing deletion of any account's copy.
-            for id in old.keys where bindings[id] == nil {
+            for id in deleted where bindings[id] == nil {
                 bindings[id] = Binding(owner: "", deleting: true)
             }
             saveBindings()
@@ -279,6 +280,13 @@ final class AccountRouteLibrarySync: ObservableObject {
         defaults.set(data, forKey: Self.bindingsKey)
     }
 
+    // A rename or Strava refresh made by B must never be sent when A returns.
+    func canEdit(_ id: UUID) -> Bool {
+        guard readable else { return false }
+        guard let binding = bindings[id.uuidString] else { return true }
+        return binding.owner == currentOwner()
+    }
+
     func canAttach(_ id: UUID) -> Bool {
         readable && currentOwner() != nil && bindings[id.uuidString] == nil
     }
@@ -288,14 +296,7 @@ final class AccountRouteLibrarySync: ObservableObject {
         let key = id.uuidString
         guard readable else { return }
         if let binding = bindings[key] {
-            guard binding.owner == currentOwner() else {
-                // A reused ID cannot confer a previous account's sync authority.
-                if !binding.deleting {
-                    bindings[key] = nil
-                    saveBindings()
-                }
-                return
-            }
+            guard binding.owner == currentOwner() else { return }
             guard binding.deleting else { return }
         }
         guard let owner = currentOwner(), !owner.isEmpty else { return }
@@ -360,6 +361,18 @@ final class AccountRouteLibrarySync: ObservableObject {
                 if let binding = bindings[id] { return binding.owner == owner }
                 return !occupied.contains(id)
             }
+            // Remember the server row on a migrated agreement or after a
+            // lost upload reply. A later recreated row can have the same hash.
+            var learnedIdentity = false
+            for row in remote {
+                let id = row.routeID.uppercased()
+                guard let binding = bindings[id], binding.contentID == nil,
+                      !binding.deleting, let hash = row.contentHash,
+                      hash == binding.hash || hash == binding.uploading else { continue }
+                bindings[id]?.contentID = row.id
+                learnedIdentity = true
+            }
+            if learnedIdentity { saveBindings() }
             state.pendingDeletes = Set(bindings.compactMap { id, value in
                 value.owner == owner && value.deleting ? id : nil
             })

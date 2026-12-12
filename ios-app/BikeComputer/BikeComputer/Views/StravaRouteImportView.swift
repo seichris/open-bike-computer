@@ -5,6 +5,7 @@ struct StravaRouteImportView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var routeURLText = ""
     @State private var showDisconnectConfirmation = false
+    @State private var confirmedTarget: String?
     @State private var initialCompletionSequence: UInt?
 
     private var parsedRouteURL: StravaRouteURLV1? {
@@ -15,9 +16,9 @@ struct StravaRouteImportView: View {
         NavigationView {
             Form {
                 if coordinator.isRouteCatalogAuthorized {
+                    privacySection
                     routeCatalogSection
                     routeURLSection
-                    privacySection
 
                     if let error = coordinator.errorMessage {
                         Section {
@@ -37,8 +38,9 @@ struct StravaRouteImportView: View {
                     Section {
                         Button(role: .destructive) {
                             if coordinator.disconnectPending {
-                                coordinator.disconnectAndDeleteData()
+                                coordinator.disconnectAndDeleteData(confirmedTarget: nil)
                             } else {
+                                confirmedTarget = coordinator.disconnectTarget
                                 showDisconnectConfirmation = true
                             }
                         } label: {
@@ -87,15 +89,15 @@ struct StravaRouteImportView: View {
             dismiss()
         }
         .alert(
-            coordinator.hasDisconnectTarget ? "Disconnect Strava and Delete Data?" : "Delete cached Strava data?",
+            confirmedTarget != nil ? "Disconnect Strava and Delete Data?" : "Delete cached Strava data?",
             isPresented: $showDisconnectConfirmation
         ) {
             Button("Cancel", role: .cancel) {}
             Button("Confirm", role: .destructive) {
-                coordinator.disconnectAndDeleteData()
+                coordinator.disconnectAndDeleteData(confirmedTarget: confirmedTarget)
             }
         } message: {
-            if coordinator.hasDisconnectTarget {
+            if confirmedTarget != nil {
                 Text("Disconnect this phone, remove its cached Strava routes and reload references, and queue Watch and linked library deletions. Check your Bicino library for other copies. Other phones can stay connected. Routes on Strava are unchanged.")
             } else {
                 Text("Remove cached routes and reload references, and queue Watch and linked library deletions. This leaves any Strava connection intact.")

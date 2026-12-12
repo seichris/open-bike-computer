@@ -193,6 +193,9 @@ final class PhoneRouteLibrary: ObservableObject {
         let archive = try NavigationRouteArchiveV1.decode(
             data, purpose: .offlineNavigation, now: now()
         )
+        if canEditAccountRoute?(archive.routeID) == false {
+            throw NavigationRouteFileStoreError.revisionConflict
+        }
         let identity = WatchRouteIdentityV1(archive: archive)
         try requireUsableIdentity(identity)
         if let prior = try operations.entry(identity), prior.operation == .delete, prior.applied {
@@ -221,6 +224,9 @@ final class PhoneRouteLibrary: ObservableObject {
         let original = try NavigationRouteArchiveV1.decode(data, purpose: .offlineNavigation, now: now())
         guard RouteProviderPolicyV1.allowsSocialSharing(original.route.provider) else {
             throw NavigationRouteArchiveError.durableStorageNotAllowed(providerID: original.providerID)
+        }
+        guard duplicate || canEditAccountRoute?(original.routeID) != false else {
+            throw NavigationRouteFileStoreError.revisionConflict
         }
         let r = original.storedRoute
         let archive: NavigationRouteArchiveV1
@@ -618,7 +624,7 @@ final class PhoneRouteLibrary: ObservableObject {
         }) else {
             throw PhoneRouteLibraryError.stravaBookmarkMissing
         }
-        guard stored == bookmark else {
+        guard canEditAccountRoute?(bookmark.routeID) != false, stored == bookmark else {
             throw PhoneRouteLibraryError.stravaBookmarkConflict
         }
         guard let revision = bookmark.nextRevision else {
@@ -852,6 +858,7 @@ final class PhoneRouteLibrary: ObservableObject {
         _ summary: PlannedRouteSummaryV1,
         to proposedName: String
     ) -> String {
+        guard canEditAccountRoute?(summary.id) != false else { return displayName(for: summary) }
         var updated = displayNames
         let name = updated.rename(
             routeID: summary.id,
@@ -879,7 +886,8 @@ final class PhoneRouteLibrary: ObservableObject {
     /// Renames a Strava route whose lease ended and that remains only as a
     /// reload bookmark; the alias is reused when the route is reloaded.
     func renameStravaBookmark(routeID: UUID, to proposedName: String) {
-        guard let bookmark = stravaBookmark(routeID: routeID) else { return }
+        guard canEditAccountRoute?(routeID) != false,
+              let bookmark = stravaBookmark(routeID: routeID) else { return }
         var updated = displayNames
         let name = updated.rename(routeID: routeID, defaultName: bookmark.localAlias ?? proposedName, to: proposedName)
         do {
@@ -893,12 +901,11 @@ final class PhoneRouteLibrary: ObservableObject {
         publishRouteDisplayNames()
     }
 
-    /// Called after the rider deletes a saved route or an expired Strava reload
-    /// row, and for each route a Strava disconnect purges, so the account route
-    /// library deletes it too. Lease expiry and Watch cleanup do not call it.
+    var canEditAccountRoute: ((UUID) -> Bool)?
     var onNewAccountRoute: ((PlannedRouteSummaryV1) -> Void)?
     var canAttachAccountRoute: ((UUID) -> Bool)?
     var onAttachAccountRoute: ((UUID, String) -> Void)?
+    /// Rider deletes and disconnect purges only. Lease expiry and Watch cleanup do not call it.
     var onRouteDeletedByRider: ((UUID) -> Void)?
 
     /// The rider's rename for a route, even while its archive is not on this phone.

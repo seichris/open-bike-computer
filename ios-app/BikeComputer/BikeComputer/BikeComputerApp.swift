@@ -72,7 +72,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         let session = social.session
         return AccountRouteLibrarySync(client: social.client, store: routeLibrary,
                                        currentGeneration: { session.generation },
-                                       currentOwner: { session.state == .signedIn ? session.currentUID : nil })
+                                       currentOwner: { session.verifiedAccountUID })
     }()
     let bicinoServiceSession: BicinoServiceSession
     let stravaIntegrationCoordinator: StravaIntegrationCoordinator
@@ -207,6 +207,12 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         )
         .store(in: &cancellables)
         let routeLibrarySync = self.routeLibrarySync
+        routeLibrary.canEditAccountRoute = { [weak routeLibrarySync] id in
+            routeLibrarySync?.canEdit(id) == true
+        }
+        stravaIntegrationCoordinator.accountGeneration = { [weak self] in
+            self?.social.session.generation
+        }
         routeLibrary.onNewAccountRoute = { [weak routeLibrarySync] route in
             guard AccountRouteSyncPlannerV1.syncedProviderIDs.contains(route.providerID) else { return }
             routeLibrarySync?.recordNewRoute(route.id, hash: route.contentHash)

@@ -129,9 +129,11 @@ private final class RideFixture: SocialRideNetworking {
 private final class AuthFixture: SocialAuthenticating {
     var generation=UUID()
     var refreshes:[Bool]=[]
+    var switchDuringToken = false
     var failure: SocialFailure?
     func token(forceRefresh:Bool) async throws -> String {
         if let failure { throw failure }
+        if switchDuringToken { generation = UUID() }
         refreshes.append(forceRefresh);return forceRefresh ? "fresh" : "original"
     }
 }
@@ -476,6 +478,12 @@ struct SocialRuntimeTests {
         let client=BicinoSocialClient(session:auth,baseURL:URL(string:"https://social.example.test/v1/social"),urlSession:urlSession)
         _ = try await client.json("group-rides/preview",method:"POST",body:["code":"secret-is-in-the-body"])
         require(auth.refreshes==[false,true],"401 causes one forced token refresh")
+        auth.switchDuringToken = true
+        do {
+            _ = try await client.json("library/routes", method: "POST", body: ["title":"private"])
+            preconditionFailure("must stop before sending a stale account request")
+        } catch SocialFailure.accountChanged {}
+        auth.switchDuringToken = false
         let requests=ProtocolFixture.state.requests
         require(requests.count==2 && requests[0].value(forHTTPHeaderField:"Idempotency-Key")==requests[1].value(forHTTPHeaderField:"Idempotency-Key"),"authentication retries preserve their operation key")
         require(requests[0].url!.path=="/v1/social/group-rides/preview","capability code is absent from request URL")
