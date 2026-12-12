@@ -207,6 +207,21 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         )
         .store(in: &cancellables)
         let routeLibrarySync = self.routeLibrarySync
+        routeLibrary.onNewAccountRoute = { [weak routeLibrarySync] route in
+            guard AccountRouteSyncPlannerV1.syncedProviderIDs.contains(route.providerID) else { return }
+            routeLibrarySync?.recordNewRoute(route.id, hash: route.contentHash)
+        }
+        routeLibrary.canAttachAccountRoute = { [weak self] id in
+            guard let self, self.social.capabilities.routeLibrary else { return false }
+            return self.routeLibrarySync.canAttach(id)
+        }
+        routeLibrary.onAttachAccountRoute = { [weak self] id, hash in
+            guard let self, self.routeLibrarySync.canAttach(id),
+                  self.routeLibrary.routes.contains(where: { $0.id == id && $0.contentHash == hash }) else { return }
+            self.routeLibrarySync.recordNewRoute(id, hash: hash)
+            self.routeLibrary.objectWillChange.send()
+            self.syncAccountRouteLibrary()
+        }
         routeLibrary.onRouteDeletedByRider = { [weak routeLibrarySync] routeID in
             routeLibrarySync?.recordLocalDeletion(routeID: routeID)
         }

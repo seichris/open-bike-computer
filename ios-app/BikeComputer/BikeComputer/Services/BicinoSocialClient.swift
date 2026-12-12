@@ -107,6 +107,7 @@ final class BicinoSocialClient: SocialRideNetworking, SocialAnonymousNetworking 
             request.httpMethod = method
             request.httpBody = body
             request.setValue("Bearer \(try await session.token(forceRefresh: forceRefresh))", forHTTPHeaderField: "Authorization")
+            guard expected == session.generation else { throw SocialFailure.accountChanged }
             forceRefresh = false
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")

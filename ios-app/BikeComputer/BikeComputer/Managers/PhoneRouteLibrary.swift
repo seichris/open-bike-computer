@@ -200,7 +200,9 @@ final class PhoneRouteLibrary: ObservableObject {
             // even when its content bytes are identical to the deleted archive.
             _ = try operations.issue(.install, identity: identity)
         }
+        let isNew = !routes.contains { $0.id == archive.routeID }
         let record = try store.install(data, now: now())
+        if isNew { onNewAccountRoute?(record.summary) }
         reload()
         return record.summary
     }
@@ -893,6 +895,9 @@ final class PhoneRouteLibrary: ObservableObject {
     /// Called after the rider deletes a saved route or an expired Strava reload
     /// row, and for each route a Strava disconnect purges, so the account route
     /// library deletes it too. Lease expiry and Watch cleanup do not call it.
+    var onNewAccountRoute: ((PlannedRouteSummaryV1) -> Void)?
+    var canAttachAccountRoute: ((UUID) -> Bool)?
+    var onAttachAccountRoute: ((UUID, String) -> Void)?
     var onRouteDeletedByRider: ((UUID) -> Void)?
 
     /// The rider's rename for a route, even while its archive is not on this phone.
@@ -1218,6 +1223,7 @@ final class PhoneRouteLibrary: ObservableObject {
             displayNames = updated
             displayNames.persist(to: defaults)
         }
+        if priorBookmark == nil { onNewAccountRoute?(record.summary) }
         // Strava heights stay on this phone and expire with the route lease.
         if let elevations = imported.vertexElevations {
             saveGPXElevations(elevations, for: record.archive)

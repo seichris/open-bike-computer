@@ -54,7 +54,8 @@ private final class LibraryServer: SocialRideNetworking {
                 "title": row.title, "visibility": "private", "revision": row.revision,
                 "body": ["archive": row.archive, "sha256": sha]])
         }
-        let routeID = String(path.dropFirst("library/routes/".count))
+        let parts = path.split(separator: "/")
+        let routeID = String(parts[2])
         switch method {
         case "PUT":
             if changeAccountOnNextPut { generation = UUID(); throw SocialFailure.accountChanged }
@@ -71,6 +72,8 @@ private final class LibraryServer: SocialRideNetworking {
             rows[routeID]!.title = payload!["title"] as! String
             rows[routeID]!.revision += 1
         case "DELETE":
+            guard parts.count == 6, parts[4] == "content-\(routeID)",
+                  Int(parts[5]) == rows[routeID]?.revision else { throw SocialFailure.server("library_route_changed") }
             guard rows.removeValue(forKey: routeID) != nil else { throw SocialFailure.server("not_found") }
             return try JSONSerialization.data(withJSONObject: ["deleted": true])
         default:
@@ -86,7 +89,14 @@ private final class LibraryServer: SocialRideNetworking {
 @MainActor
 private final class PhoneLibrary: AccountRouteLibraryStoreV1 {
     struct Route { var title: String; var hash: String?; var revision: Int; var provider: String; var points = 100 }
-    var routes: [String: Route] = [:]
+    var onSave: ((UUID, String) -> Void)?
+    var routes: [String: Route] = [:] {
+        didSet {
+            for (id, route) in routes where oldValue[id] == nil {
+                if let hash = route.hash { onSave?(UUID(uuidString: id)!, hash) }
+            }
+        }
+    }
     var unreadable: Set<String> = []
     var onDelete: ((String) -> Void)?
 
@@ -133,6 +143,7 @@ private final class PhoneLibrary: AccountRouteLibraryStoreV1 {
 enum AccountRouteLibrarySyncTests {
     static func run() async throws {
         planner()
+        try await accountIsolation()
         try await roundTrip()
         try await savedBicinoRoutes()
         print("Account route library sync tests passed")
@@ -197,6 +208,61 @@ enum AccountRouteLibrarySyncTests {
                      state: synced).isEmpty, "route IDs compare without case")
     }
 
+    static func accountIsolation() async throws {
+        let suite = "bicino.routeIsolation.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = LibraryServer(), phone = PhoneLibrary()
+        let id = UUID().uuidString, legacy = UUID().uuidString
+        phone.routes[legacy] = .init(title: "Unknown", hash: "legacy", revision: 1, provider: gpx)
+        func make() -> AccountRouteLibrarySync {
+            AccountRouteLibrarySync(client: server, store: phone, defaults: defaults,
+                                    currentGeneration: { server.generation }, currentOwner: { server.owner })
+        }
+        let sync = make()
+        server.rows[id] = .init(title: "A", archive: PhoneLibrary.archive(id, hash: "a", revision: 1, provider: gpx),
+                                hash: "a", routeRevision: 1, provider: gpx, revision: 1)
+        await sync.sync(owner: "me")
+        precondition(phone.routes[id]?.title == "A" && server.rows[legacy] == nil)
+        let original = server.rows
+        server.owner = "other"
+        server.generation = UUID()
+        server.rows = [:]
+        let restored = make()
+        await restored.sync(owner: "other")
+        precondition(server.rows.isEmpty && !restored.canAttach(UUID(uuidString: id)!))
+        server.rows = original
+        server.rows[id]!.title = "B"
+        await restored.sync(owner: "other")
+        precondition(phone.routes[id]?.title == "A" && server.rows[id]?.title == "B")
+        restored.recordNewRoute(UUID(uuidString: legacy)!, hash: "legacy")
+        await restored.sync(owner: "other")
+        precondition(server.rows[legacy]?.title == "Unknown")
+        server.owner = "me"
+        server.rows = original
+        phone.routes[id] = nil
+        restored.recordLocalDeletion(routeID: UUID(uuidString: id)!)
+        server.owner = "other"
+        await make().sync(owner: "other")
+        precondition(server.rows[id] != nil)
+        server.owner = "me"
+        server.rows[id]?.hash = "replacement"
+        await make().sync(owner: "me")
+        precondition(server.rows[id]?.hash == "replacement" && phone.routes[id] == nil)
+        server.rows = original
+        await make().sync(owner: "me")
+        precondition(server.rows[id] == nil && phone.routes[id] == nil)
+        // Upgrade a pre-v2 deletion older than the previous retention horizon.
+        var state = AccountRouteSyncStateV1()
+        state.synced[id] = .init(contentHash: "a", title: "A")
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(try JSONEncoder().encode(["me": state]), forKey: AccountRouteLibrarySync.stateKey)
+        defaults.set(try JSONEncoder().encode([id: Date.distantPast]), forKey: AccountRouteLibrarySync.deletionLogKey)
+        server.rows = original
+        await make().sync(owner: "me")
+        precondition(server.rows[id] == nil && phone.routes[id] == nil)
+    }
+
     static func roundTrip() async throws {
         let suite = "bicino.accountRouteLibrarySync.tests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -205,6 +271,7 @@ enum AccountRouteLibrarySyncTests {
         let phone = PhoneLibrary()
         let sync = AccountRouteLibrarySync(client: server, store: phone, defaults: defaults,
                                            currentGeneration: { server.generation }, currentOwner: { server.owner })
+        phone.onSave = { sync.recordNewRoute($0, hash: $1) }
         phone.onDelete = { sync.recordLocalDeletion(routeID: UUID(uuidString: $0)!) }
         let a = UUID().uuidString, s = UUID().uuidString, w = UUID().uuidString
         phone.routes[a] = .init(title: "Alpe", hash: "a1", revision: 1, provider: gpx)
@@ -233,7 +300,7 @@ enum AccountRouteLibrarySyncTests {
         precondition(server.rows[a] == nil, "a phone deletion reaches the account")
         precondition(phone.routes[s] == nil, "a website deletion reaches the phone")
         precondition(sync.state(owner: "me").synced[a] == nil && sync.state(owner: "me").pendingDeletes.isEmpty)
-        precondition(sync.deletionLog()[a] != nil, "the rider's deletion stays logged for other accounts")
+        precondition(sync.canAttach(UUID(uuidString: a)!), "acknowledged deletion retires its binding")
         precondition(server.rows[w] != nil && phone.routes[w] != nil, "the deletion from bicino.com did not echo back")
 
         let b = UUID().uuidString
@@ -379,6 +446,7 @@ enum AccountRouteLibrarySyncTests {
         let phone = PhoneLibrary()
         let sync = AccountRouteLibrarySync(client: server, store: phone, defaults: defaults,
                                            currentGeneration: { server.generation }, currentOwner: { server.owner })
+        phone.onSave = { sync.recordNewRoute($0, hash: $1) }
         let localID = UUID().uuidString
         let remoteID = UUID().uuidString
         phone.routes[localID] = .init(title: "Plan on this phone", hash: "v1", revision: 1, provider: valhalla)

@@ -260,6 +260,15 @@ struct SavedRoutesSettingsSection: View {
                 )
             }
 
+            if AccountRouteSyncPlannerV1.syncedProviderIDs.contains(route.providerID),
+               routeLibrary.canAttachAccountRoute?(route.id) == true {
+                Button("Sync privately to my Bicino account") {
+                    routeLibrary.onAttachAccountRoute?(route.id, route.contentHash)
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+            }
+
             if let transientStatus = transientStatus(status) {
                 Label(transientStatus.label, systemImage: transientStatus.icon)
                     .font(.caption)
