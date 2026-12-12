@@ -74,6 +74,7 @@ private final class MapOperationRecoveryTestBLEManager: BLEManager {
     var recoveryEpoch: UInt64 = 0
     var requestedOperationIDs: [String] = []
     var mapStatusRequests = 0
+    var onMapStatusRequest: (() -> Void)?
     var onOperationStatusRequest: (() -> Void)?
 
     override var activeDeviceID: String? {
@@ -93,6 +94,10 @@ private final class MapOperationRecoveryTestBLEManager: BLEManager {
 
     override func requestMapTransferStatus() -> Bool {
         mapStatusRequests += 1
+        if let onMapStatusRequest {
+            onMapStatusRequest()
+            return true
+        }
         return super.requestMapTransferStatus()
     }
 }
@@ -1320,6 +1325,7 @@ extension NavigationProtocolTests {
         OfflineMapJobPersistence.save(
             jobId: "job-persisted",
             installOnDevice: true,
+            targetDeviceID: "bike-a",
             serverURLString: "https://persisted.example",
             defaults: persistedDefaults
         )
@@ -1602,6 +1608,7 @@ extension NavigationProtocolTests {
                     return (404, Data())
                 }
             }
+            var fetches = 0
             let manager = OfflineMapManager(
                 defaults: defaults,
                 mapPlatformSession: session,
@@ -1612,6 +1619,7 @@ extension NavigationProtocolTests {
                     let url = FileManager.default.temporaryDirectory
                         .appendingPathComponent(UUID().uuidString)
                         .appendingPathExtension("bmap")
+                    fetches += 1
                     try signedStream.write(to: url)
                     return url
                 }
@@ -1685,6 +1693,70 @@ extension NavigationProtocolTests {
                     "signed replacement removes the obsolete ZIP display-name entry"
                 )
             }
+            // Recreate the interruption after a completed phone download.
+            OfflineMapJobPersistence.save(jobId: jobID, installOnDevice: true,
+                targetDeviceID: "bike-a", serverURLString: serverURL, defaults: defaults)
+            OfflineMapJobPersistence.markPackDownloaded(jobId: jobID, mapId: "golden-map", defaults: defaults)
+            let other = MapOperationRecoveryTestBLEManager()
+            other.recoveryDeviceID = "bike-b"
+            other.setConnectedDeviceIDForTesting("bike-b")
+            other.isConnected = true
+            other.isNavigationReady = true
+            let restored = OfflineMapManager(defaults: defaults, mapPlatformSession: session,
+                cacheDirectory: cache, mapStreamTrustStore: signedTrustStore)
+            restored.resumePendingMapJobIfNeeded(bleManager: other)
+            let deadline = Date().addingTimeInterval(3)
+            while restored.downloadedPackURL == nil && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assert(restored.hasDownloadedPendingDeviceInstall, "bike B must not consume A's install")
+            assertEqual(other.mapStatusRequests, 0, "wrong destination is rejected before status or selection")
+            assert(other.requestedOperationIDs.isEmpty, "wrong destination cannot reconcile A's operation")
+            assertEqual(OfflineMapJobPersistence.targetDeviceID(jobId: jobID, defaults: defaults),
+                        "bike-a", "relaunch preserves the original bike")
+
+            if userDefinedName == nil {
+                var damaged = signedStream
+                damaged[damaged.count - 1] ^= 1
+                try! damaged.write(to: downloadedURL)
+            } else {
+                try! SavedMapArtifactMetadataStore.delete(for: downloadedURL)
+            }
+            // The refreshed credential is now the persisted one.
+            try! OfflineMapInstallationCredentialStore(defaults: defaults).save(credential, serverURLString: serverURL)
+            manager.retryPendingMapJob(bleManager: other)
+            let retryDeadline = Date().addingTimeInterval(4)
+            while (fetches < 2 || manager.isBusy) && Date() < retryDeadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assertEqual(fetches, 2, "corrupt stream or missing metadata forces exactly one new download")
+            assertEqual(try? Data(contentsOf: downloadedURL), signedStream, "fresh bytes replace corruption")
+            assert(SavedMapArtifactMetadataStore.load(for: downloadedURL) != nil, "sidecar restored")
+            assertEqual(other.mapStatusRequests, 0, "repair still waits for bike A")
+
+            // The original bike may reconnect in a later epoch. A switch
+            // during status discovery must not redirect the upload.
+            other.recoveryEpoch += 1
+            other.recoveryDeviceID = "bike-a"
+            other.setConnectedDeviceIDForTesting("bike-a")
+            other.onMapStatusRequest = { [weak other] in
+                other?.recoveryEpoch += 1
+                other?.recoveryDeviceID = "bike-b"
+                other?.setConnectedDeviceIDForTesting("bike-b")
+            }
+            manager.retryPendingMapJob(bleManager: other)
+            let probeDeadline = Date().addingTimeInterval(3)
+            while other.mapStatusRequests == 0 && Date() < probeDeadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assertEqual(other.mapStatusRequests, 1, "only the original bike receives the recovery probe")
+            while manager.isBusy && Date() < probeDeadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            assert(manager.hasDownloadedPendingDeviceInstall, "a switch during the probe preserves intent")
+            assertEqual(fetches, 2, "reconnecting keeps the valid offline copy")
+            assertEqual(other.mapStatusRequests, 1, "no subsequent probe on B")
+            manager.forgetPendingMapJob()
         }
 
         await runSignedRecovery(jobID: "job-signed-name", userDefinedName: nil)

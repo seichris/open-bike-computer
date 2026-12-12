@@ -1549,6 +1549,8 @@ enum OfflineMapJobCreator {
 
 nonisolated enum OfflineMapJobPersistence {
     private static let activeJobIdKey = "offlineMap.activeJobId"
+    private static let targetKey = "offlineMap.activeJobTarget"
+    private static let downloadGenerationKey = "offlineMap.activeJobDownloadGeneration"
     private static let installOnDeviceKey = "offlineMap.activeJobInstallOnDevice"
     private static let serverURLKey = "offlineMap.activeJobServerURL"
     private static let downloadedJobIdKey = "offlineMap.activeJobDownloadedJobId"
@@ -1575,6 +1577,15 @@ nonisolated enum OfflineMapJobPersistence {
             return nil
         }
         return value
+    }
+
+    static func targetDeviceID(jobId: String, defaults: UserDefaults) -> String? {
+        guard activeJobId(defaults: defaults) == jobId,
+              shouldInstallOnDevice(defaults: defaults),
+              let target = defaults.dictionary(forKey: targetKey),
+              target["job"] as? String == jobId,
+              let device = target["device"] as? String, !device.isEmpty else { return nil }
+        return device
     }
 
     static func shouldInstallOnDevice(defaults: UserDefaults) -> Bool {
@@ -1605,17 +1616,22 @@ nonisolated enum OfflineMapJobPersistence {
     static func save(
         jobId: String,
         installOnDevice: Bool = false,
+        targetDeviceID: String? = nil,
         serverURLString: String? = nil,
         defaults: UserDefaults
     ) {
         if activeJobId(defaults: defaults) != jobId {
             defaults.removeObject(forKey: endedJobKey)
         }
+        if installOnDevice, let targetDeviceID, !targetDeviceID.isEmpty {
+            defaults.set(["job": jobId, "device": targetDeviceID], forKey: targetKey)
+        } else {
+            defaults.removeObject(forKey: targetKey)
+        }
         defaults.set(jobId, forKey: activeJobIdKey)
         defaults.set(installOnDevice, forKey: installOnDeviceKey)
         if downloadedJobId(defaults: defaults) != jobId {
-            defaults.removeObject(forKey: downloadedJobIdKey)
-            defaults.removeObject(forKey: downloadedMapIdKey)
+            invalidateDownload(defaults: defaults)
         }
         if let serverURLString, !serverURLString.isEmpty {
             defaults.set(serverURLString, forKey: serverURLKey)
@@ -1628,16 +1644,27 @@ nonisolated enum OfflineMapJobPersistence {
         defaults: UserDefaults
     ) {
         guard activeJobId(defaults: defaults) == jobId else { return }
-        defaults.set(jobId, forKey: downloadedJobIdKey)
+        defaults.set(UUID().uuidString, forKey: downloadGenerationKey)
         defaults.set(mapId, forKey: downloadedMapIdKey)
+        defaults.set(jobId, forKey: downloadedJobIdKey)
+    }
+
+    static func downloadGeneration(defaults: UserDefaults) -> String? {
+        defaults.string(forKey: downloadGenerationKey)
+    }
+
+    static func invalidateDownload(defaults: UserDefaults) {
+        defaults.removeObject(forKey: downloadedJobIdKey)
+        defaults.removeObject(forKey: downloadedMapIdKey)
+        defaults.removeObject(forKey: downloadGenerationKey)
     }
 
     static func clear(defaults: UserDefaults) {
         defaults.removeObject(forKey: activeJobIdKey)
+        defaults.removeObject(forKey: targetKey)
         defaults.removeObject(forKey: installOnDeviceKey)
         defaults.removeObject(forKey: serverURLKey)
-        defaults.removeObject(forKey: downloadedJobIdKey)
-        defaults.removeObject(forKey: downloadedMapIdKey)
+        invalidateDownload(defaults: defaults)
         defaults.removeObject(forKey: endedJobKey)
     }
 }
@@ -2986,6 +3013,8 @@ final class OfflineMapManager: ObservableObject {
             return
         }
 
+        // Bind the request before registration, negotiation or creation suspends.
+        let target = bleManager.activeDeviceID
         startMapJobTask { manager in
             var client = try await manager.makeClient()
             client = try await manager.ensureRegisteredInstallation(client: client)
@@ -2995,6 +3024,7 @@ final class OfflineMapManager: ObservableObject {
             ) {
                 return
             }
+            guard target == bleManager.activeDeviceID else { throw CancellationError() }
             let request = try await manager.negotiatedGenerationRequest(
                 OfflineMapJobRequest
                     .customBBox(bounds)
@@ -3006,14 +3036,14 @@ final class OfflineMapManager: ObservableObject {
                     .identified(
                         clientInstallationId: client.clientInstallationId,
                         clientRequestId: UUID().uuidString.lowercased(),
-                        installOnDevice: true
+                        installOnDevice: target != nil
                     ),
                 deviceSupportsMapPois: bleManager.supportsMapPois,
                 poiRequirement: poiRequirement,
                 client: client
             )
             manager.currentJob = try await manager.createJob(request, client: client)
-            manager.persistCurrentJob(installOnDevice: true)
+            manager.persistCurrentJob(installOnDevice: target != nil, targetDeviceID: target)
             manager.downloadURL = nil
             manager.downloadedPackURL = nil
             manager.downloadProgress = 0
@@ -3023,8 +3053,8 @@ final class OfflineMapManager: ObservableObject {
 
             try await manager.waitForReadyMap(client: client)
             try await manager.downloadReadyPack(client: client)
-            try await manager.transferReadyPack(bleManager: bleManager)
-            manager.clearPersistedJob(markHandled: true)
+            guard let jobID = manager.currentJob?.jobId else { throw CancellationError() }
+            try await manager.finishDownloadedJob(jobId: jobID, bleManager: bleManager)
         }
     }
 
@@ -5580,7 +5610,8 @@ final class OfflineMapManager: ObservableObject {
             }
             adoptRecoveredJob(recovered)
             jobId = recovered.jobId
-            shouldInstallOnDevice = recovered.installOnDevice == true
+            // A server-only install flag has no authenticated local destination.
+            shouldInstallOnDevice = false
             persistCurrentJob(installOnDevice: shouldInstallOnDevice)
             isServerRecoveryCheckPending = false
         }
@@ -5747,7 +5778,7 @@ final class OfflineMapManager: ObservableObject {
             clientInstallationId: client.clientInstallationId
         ) else { return false }
         adoptRecoveredJob(recovered)
-        let installOnDevice = recovered.installOnDevice == true
+        let installOnDevice = false
         persistCurrentJob(installOnDevice: installOnDevice)
         statusMessage = String(localized: "resuming previous map")
         try await finishRecoveredJob(
@@ -6671,48 +6702,8 @@ final class OfflineMapManager: ObservableObject {
         }
 
         try await waitForReadyMap(client: client, jobId: jobId)
-        let canReuseDownloadedPack = OfflineMapJobPersistence.downloadedJobId(
-            defaults: defaults
-        ) == jobId
-        if canReuseDownloadedPack,
-           let mapId = currentJob?.mapId {
-            let cachedURL = try cachedPackURL(mapId: mapId)
-            if FileManager.default.fileExists(atPath: cachedURL.path) {
-                downloadedPackURL = cachedURL
-                downloadProgress = 1
-                statusMessage = String(localized: "pack downloaded")
-            } else {
-                try await downloadReadyPack(client: client)
-            }
-        } else {
-            try await downloadReadyPack(client: client)
-        }
-        if installOnDevice {
-            guard let bleManager,
-                  bleManager.isConnected,
-                  bleManager.isNavigationReady else {
-                statusMessage = String(localized: "map downloaded; reconnect device to install")
-                return
-            }
-            if let downloadedPackURL {
-                let deviceState = await cachedPackDeviceState(
-                    downloadedPackURL,
-                    bleManager: bleManager
-                )
-                if deviceState == .pending {
-                    statusMessage = String(localized: "map activation is still running on device")
-                    return
-                }
-                if deviceState == .installed {
-                    statusMessage = String(localized: "map installed: \(displayName(forCachedPack: downloadedPackURL))")
-                    updateLastTransferOutcome("installed")
-                    clearPersistedJob(markHandled: true)
-                    return
-                }
-            }
-            try await transferReadyPack(bleManager: bleManager)
-        }
-        clearPersistedJob(markHandled: true)
+        try await downloadReadyPack(client: client)
+        try await finishDownloadedJob(jobId: jobId, bleManager: bleManager)
     }
 
     private func finishDownloadedRecoveredJobIfAvailable(
@@ -6720,39 +6711,52 @@ final class OfflineMapManager: ObservableObject {
         installOnDevice: Bool,
         bleManager: BLEManager?
     ) async throws -> Bool {
-        if !installOnDevice, restoreDownloadedPackIfAvailable(jobId: jobId) {
+        guard try await restoreDownloadedPackIfAvailable(jobId: jobId) else { return false }
+        try await finishDownloadedJob(jobId: jobId, bleManager: installOnDevice ? bleManager : nil)
+        return true
+    }
+
+    private func matchesInstallTarget(_ jobId: String, _ bleManager: BLEManager) -> Bool {
+        guard let target = OfflineMapJobPersistence.targetDeviceID(jobId: jobId, defaults: defaults)
+        else { return false }
+        return bleManager.isConnected && bleManager.isNavigationReady &&
+            bleManager.activeDeviceID == target && bleManager.connectedDeviceID == target
+    }
+
+    private func finishDownloadedJob(jobId: String, bleManager: BLEManager?) async throws {
+        try Task.checkCancellation()
+        guard OfflineMapJobPersistence.activeJobId(defaults: defaults) == jobId,
+              let downloadedPackURL else { throw CancellationError() }
+        // Jobs from older clients or rediscovered from the service can be
+        // installed manually from Saved Maps once a destination is chosen.
+        guard OfflineMapJobPersistence.targetDeviceID(jobId: jobId, defaults: defaults) != nil else {
             clearPersistedJob(markHandled: true)
             statusMessage = String(localized: "map downloaded")
-            return true
+            return
         }
-        if installOnDevice, restoreDownloadedPackIfAvailable(jobId: jobId) {
-            guard let bleManager,
-                  bleManager.isConnected,
-                  bleManager.isNavigationReady else {
-                statusMessage = String(localized: "map downloaded; reconnect device to install")
-                return true
-            }
-            if let downloadedPackURL {
-                let deviceState = await cachedPackDeviceState(
-                    downloadedPackURL,
-                    bleManager: bleManager
-                )
-                if deviceState == .pending {
-                    statusMessage = String(localized: "map activation is still running on device")
-                    return true
-                }
-                if deviceState == .installed {
-                    statusMessage = String(localized: "map installed: \(displayName(forCachedPack: downloadedPackURL))")
-                    updateLastTransferOutcome("installed")
-                    clearPersistedJob(markHandled: true)
-                    return true
-                }
-            }
-            try await transferReadyPack(bleManager: bleManager)
+        guard let bleManager, matchesInstallTarget(jobId, bleManager) else {
+            statusMessage = String(localized: "map downloaded; reconnect device to install")
+            return
+        }
+        let epoch = bleManager.transferConnectionEpoch
+        let state = await cachedPackDeviceState(downloadedPackURL, bleManager: bleManager)
+        try Task.checkCancellation()
+        guard matchesInstallTarget(jobId, bleManager), epoch == bleManager.transferConnectionEpoch else {
+            return
+        }
+        switch state {
+        case .pending:
+            statusMessage = String(localized: "map activation is still running on device")
+            return
+        case .installed:
+            statusMessage = String(localized: "map installed: \(displayName(forCachedPack: downloadedPackURL))")
+            updateLastTransferOutcome("installed")
+        case .absent:
+            try await transferReadyPack(jobId: jobId, bleManager: bleManager)
+        }
+        if OfflineMapJobPersistence.activeJobId(defaults: defaults) == jobId {
             clearPersistedJob(markHandled: true)
-            return true
         }
-        return false
     }
 
     private func cachedPackDeviceState(
@@ -6779,13 +6783,17 @@ final class OfflineMapManager: ObservableObject {
             // A legacy journal alone is not an observation in this process.
             // Only the in-memory transfer binding may accept its terminal result.
         }
+        let target = bleManager.activeDeviceID
+        let epoch = bleManager.transferConnectionEpoch
         guard bleManager.requestMapTransferStatus() else { return .absent }
         _ = await bleManager.waitForNavigationWritesToDrain(timeoutSeconds: 2)
         let initialDeadline = Date().addingTimeInterval(2)
         var activationDeadline: Date?
         var pollCount = 0
         while true {
-            if Task.isCancelled { return .pending }
+            guard !Task.isCancelled, target == bleManager.activeDeviceID,
+                  target == bleManager.connectedDeviceID,
+                  epoch == bleManager.transferConnectionEpoch else { return .pending }
             let decision = CachedPackRecoveryDecision.evaluate(
                 expectedSessionId: expectedSessionId,
                 activeSessionId: bleManager.mapTransferActiveSessionId,
@@ -6825,11 +6833,35 @@ final class OfflineMapManager: ObservableObject {
         }
     }
 
-    private func restoreDownloadedPackIfAvailable(jobId: String) -> Bool {
+    private func restoreDownloadedPackIfAvailable(jobId: String) async throws -> Bool {
         guard OfflineMapJobPersistence.downloadedJobId(defaults: defaults) == jobId,
-              let mapId = OfflineMapJobPersistence.downloadedMapId(defaults: defaults),
-              let cachedURL = try? cachedPackURL(mapId: mapId),
-              FileManager.default.fileExists(atPath: cachedURL.path) else {
+              let mapId = OfflineMapJobPersistence.downloadedMapId(defaults: defaults)
+        else { return false }
+        let cachedURL = try cachedPackURL(mapId: mapId)
+        let generation = OfflineMapJobPersistence.downloadGeneration(defaults: defaults)
+        let trust = mapStreamTrustStore
+        let validation = Task.detached(priority: .userInitiated) {
+            try await Self.validateRecoveredPack(
+                cachedURL, mapID: mapId, jobID: jobId, trust: trust
+            )
+        }
+        let reusable = try await withTaskCancellationHandler {
+            try await validation.value
+        } onCancel: {
+            validation.cancel()
+        }
+        try Task.checkCancellation()
+        guard OfflineMapJobPersistence.activeJobId(defaults: defaults) == jobId,
+              OfflineMapJobPersistence.downloadedJobId(defaults: defaults) == jobId,
+              OfflineMapJobPersistence.downloadedMapId(defaults: defaults) == mapId,
+              OfflineMapJobPersistence.downloadGeneration(defaults: defaults) == generation
+        else { throw CancellationError() }
+        guard reusable else {
+            // Never delete bytes here. A replacement uses the normal journaled
+            // download path, preserving any newer or otherwise usable copy.
+            OfflineMapJobPersistence.invalidateDownload(defaults: defaults)
+            if downloadedPackURL == cachedURL { downloadedPackURL = nil }
+            downloadProgress = 0
             return false
         }
         downloadedPackURL = cachedURL
@@ -6839,11 +6871,91 @@ final class OfflineMapManager: ObservableObject {
         return true
     }
 
-    private func persistCurrentJob(installOnDevice: Bool) {
+    nonisolated private static func validateRecoveredPack(
+        _ url: URL, mapID: String, jobID: String, trust: BikeMapStreamTrustStore
+    ) async throws -> Bool {
+        do {
+            let sidecar = SavedMapArtifactMetadataStore.metadataURL(for: url)
+            let metadata: SavedMapArtifactMetadata?
+            if url.pathExtension == "bmap" || FileManager.default.fileExists(atPath: sidecar.path) {
+                let saved = try JSONDecoder().decode(
+                    SavedMapArtifactMetadata.self, from: Data(contentsOf: sidecar)
+                )
+                guard saved.schemaVersion == SavedMapArtifactMetadata.currentSchemaVersion,
+                      saved.localArtifactFilename == url.lastPathComponent,
+                      saved.mapID == mapID, saved.jobID == jobID else { return false }
+                metadata = saved
+            } else {
+                metadata = nil // Historical ZIPs can predate sidecars.
+            }
+            if url.pathExtension == "zip" {
+                if let artifact = metadata?.primaryArtifact {
+                    try OfflineMapArtifactFileValidator.validate(url: url, artifact: artifact)
+                }
+                try OfflineMapPackArchive(url: url).validate(expectedMapId: mapID)
+                return true
+            }
+            guard let metadata, let artifact = metadata.primaryArtifact,
+                  artifact.isBikeMapStream else { return false }
+            if let requirements = metadata.readerRequirements,
+               !OfflineMapReaderCompatibilityPolicy.supports(requirements) {
+                throw OfflineMapPlatformError.firmwareMapStreamUnsupported
+            }
+            let verified = try BikeMapStreamArtifactValidator.validate(
+                url: url, artifact: artifact, expectedMapID: mapID,
+                trustStore: trust, readerRequirements: metadata.readerRequirements
+            )
+            if let topography = verified.topography {
+                guard let receipt = metadata.topographyCompanion,
+                      receipt.mapID == mapID, receipt.intermediateSha256 == topography.intermediateSHA256,
+                      receipt.sourcePolicySha256 == topography.sourcePolicySHA256,
+                      receipt.attributionSha256 == topography.attributionSHA256,
+                      let name = SavedTopographyCompanionStorage.filename(mapEntryID: receipt.mapEntryID)
+                else { return false }
+                let companion = url.deletingLastPathComponent().appendingPathComponent(name)
+                guard SavedTopographyCompanionStorage.load(
+                    for: companion, expectedMapEntryID: receipt.mapEntryID,
+                    expectedMapContentReceipt: receipt.mapContentReceipt,
+                    expectedStreamArtifactSHA256: verified.sha256
+                )?.receipt == receipt else { return false }
+                let store = TopographyCompanionStore(url: companion, receipt: receipt)
+                do {
+                    _ = try await store.validate()
+                    await store.close()
+                } catch {
+                    await store.close()
+                    throw error
+                }
+            }
+            return true
+        } catch let error as BikeMapStreamFormatError {
+            switch error {
+            case .unknownKeyID, .unsupportedVersion, .unsupportedFlags:
+                // A damaged header can look like a reader incompatibility.
+                // Preserve intact unsupported downloads for a newer reader.
+                if let artifact = SavedMapArtifactMetadataStore.load(for: url)?.primaryArtifact {
+                    do {
+                        try OfflineMapArtifactFileValidator.validate(url: url, artifact: artifact)
+                    } catch is BikeMapStreamFormatError {
+                        return false
+                    }
+                }
+                throw error
+            default: return false
+            }
+        } catch OfflineMapPlatformError.invalidPack, is DecodingError, is TopographyCompanionError {
+            return false
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return false
+        }
+    }
+
+    private func persistCurrentJob(installOnDevice: Bool, targetDeviceID: String? = nil) {
         guard let jobId = currentJob?.jobId else { return }
         OfflineMapJobPersistence.save(
             jobId: jobId,
             installOnDevice: installOnDevice,
+            targetDeviceID: targetDeviceID,
             serverURLString: serverURLString,
             defaults: defaults
         )
@@ -6890,13 +7002,17 @@ final class OfflineMapManager: ObservableObject {
         return status == 404
     }
 
-    private func transferReadyPack(bleManager: BLEManager) async throws {
+    private func transferReadyPack(jobId: String, bleManager: BLEManager) async throws {
         guard let packURL = downloadedPackURL else {
             throw OfflineMapPlatformError.missingDownloadURL
         }
         while isDeviceTransferBusy || hasActiveBackgroundUpload {
             try Task.checkCancellation()
             try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try Task.checkCancellation()
+        guard matchesInstallTarget(jobId, bleManager), packURL == downloadedPackURL else {
+            throw CancellationError()
         }
         isDeviceTransferBusy = true
         defer { isDeviceTransferBusy = false }
@@ -7016,6 +7132,8 @@ final class OfflineMapManager: ObservableObject {
 #if os(iOS)
         let activeUploadActivity = await BackgroundMapUploadCoordinator.shared
             .activeUploadActivity()
+        guard transferDeviceID == bleManager.activeDeviceID,
+              transferEpoch == bleManager.transferConnectionEpoch else { throw CancellationError() }
         guard activeUploadActivity.descriptors.allSatisfy({
             $0.deviceID == transferDeviceID && $0.deviceID != nil &&
             $0.appNamespace == BackgroundMapUploadSessionNamespace.identifier(bundleIdentifier: Bundle.main.bundleIdentifier)
@@ -7077,6 +7195,8 @@ final class OfflineMapManager: ObservableObject {
         }
 #endif
 
+        guard transferDeviceID == bleManager.activeDeviceID,
+              transferEpoch == bleManager.transferConnectionEpoch else { throw CancellationError() }
         let requiresDurableReconciliation = bleManager.supportsMapOperationsV1 ||
             defaults.string(forKey: "offlineMap.deviceOperationID") != nil
         let disposition: ExistingMapStreamAttemptDisposition = requiresDurableReconciliation ||
