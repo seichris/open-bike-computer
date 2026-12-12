@@ -895,6 +895,38 @@ class StravaAPITests(unittest.TestCase):
         )
         self.assertEqual(unknown.status_code, 404)
 
+    def test_strava_events_answer_only_at_the_secret_address(self):
+        secret = "e" * 40
+        token = "v" * 40
+        with patch.dict(os.environ, {
+            "MAP_PLATFORM_STRAVA_WEBHOOK_PATH_SECRET": secret,
+            "MAP_PLATFORM_STRAVA_WEBHOOK_VERIFY_TOKEN": token,
+            "MAP_PLATFORM_STRAVA_WEBHOOK_SUBSCRIPTION_ID": "120475",
+        }):
+            client = TestClient(create_app(
+                strava_transport=self.transport, app_attest_verifier=self.app_attest.verifier,
+            ))
+        with client:
+            prefix = "/v1/integrations/strava/events"
+            check = client.get(f"{prefix}/{secret}", params={
+                "hub.mode": "subscribe", "hub.verify_token": token, "hub.challenge": "abc",
+            })
+            self.assertEqual((check.status_code, check.json()), (200, {"hub.challenge": "abc"}))
+            refused = client.get(f"{prefix}/{secret}", params={
+                "hub.mode": "subscribe", "hub.verify_token": "w" * 40, "hub.challenge": "abc",
+            })
+            self.assertEqual(refused.status_code, 403)
+            body = json.dumps({
+                "aspect_type": "create", "event_time": 1, "object_id": 1, "object_type": "activity",
+                "owner_id": 44, "subscription_id": 120475, "updates": {},
+            })
+            self.assertEqual(client.post(f"{prefix}/{secret}", content=body).status_code, 200)
+            self.assertEqual(client.post(f"{prefix}/{secret}", content=b"\xff").status_code, 200)
+            self.assertEqual(client.post(f"{prefix}/{'f' * 40}", content=body).status_code, 404)
+            self.assertEqual(client.get(f"{prefix}/{'f' * 40}").status_code, 404)
+        # Without the setting the address does not exist.
+        self.assertEqual(self.client.post(f"{prefix}/{secret}", content=body).status_code, 404)
+
     def test_ride_upload_permission_status_and_token(self):
         prefix = "/v1/integrations/strava"
 

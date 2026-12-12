@@ -907,6 +907,12 @@ class StravaIntegrationStore:
         connection.execute(
             "DELETE FROM strava_usage_checks WHERE authorization_id = ?", (str(authorization_id),),
         )
+        connection.execute(
+            "DELETE FROM strava_events WHERE authorization_id = ?", (str(authorization_id),),
+        )
+        connection.execute(
+            "DELETE FROM strava_event_budget WHERE authorization_id = ?", (str(authorization_id),),
+        )
 
     def _migrate_production_links(
         self, connection: sqlite3.Connection, grant_id: str, athlete_id: str,
@@ -1694,6 +1700,41 @@ class StravaIntegrationStore:
                     """
                 )
                 _create_settle_tables(connection)
+                # When the rider's open rides section last asked to look again.
+                for column in ("look_requested_at", "looked_at"):
+                    self._add_column_if_missing(connection, "strava_rides", column, "REAL")
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS strava_events (
+                        event_id INTEGER PRIMARY KEY,
+                        authorization_id TEXT NOT NULL,
+                        kind TEXT NOT NULL CHECK (kind IN ('create', 'delete', 'deauthorized')),
+                        activity_id TEXT,
+                        received_at REAL NOT NULL,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        next_attempt_at REAL NOT NULL
+                    )
+                    """
+                )
+                # The same event twice is one event.
+                connection.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS strava_events_once
+                    ON strava_events(authorization_id, kind, COALESCE(activity_id, ''))
+                    """
+                )
+                # What events may cost one rider: reads per day, and when a
+                # revoked-access event last made the server ask Strava.
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS strava_event_budget (
+                        authorization_id TEXT PRIMARY KEY,
+                        day_end REAL NOT NULL,
+                        reads INTEGER NOT NULL DEFAULT 0,
+                        deauthorization_checked_at REAL
+                    )
+                    """
+                )
                 connection.execute(
                     """
                     CREATE VIEW IF NOT EXISTS strava_installation_links AS

@@ -561,13 +561,13 @@ anyone who learns the callback address could post one.
   connected rider, uploading or not. An event that concerns no send and no
   claim of Bicino's is answered and dropped: nothing is read and nothing is
   kept. For a rider who has sent no ride, that is every activity event.
-- A create event whose `upload_id` and athlete match an open send settles
-  that ride. It is the one event taken at its word: forging it needs the
-  secret address and a live upload ID, and the worst outcome is one ride
-  wrongly shown as on Strava.
-- A create event for a rider who has a send without a known upload ID makes
-  the server read that activity once and compare its `external_id` and
-  `upload_id`.
+- Strava's events carry no upload ID (its webhook page lists `object_type`,
+  `object_id`, `aspect_type`, `updates`, `owner_id`, `subscription_id` and
+  `event_time`; read 2026-12-12). So no event is taken at its word. A create
+  event for a rider who has a ride being confirmed, or one "Couldn't confirm"
+  from a send in the last seven days, makes the server read that activity
+  once and compare its `external_id` and `upload_id` with the ride's. A
+  create event for any other rider is dropped unread.
 - Every other event only makes the server ask Strava. The two things it
   does before the answer can do no harm: a delete event hides the link of
   the claim it names, and ends a claim about another activity, which no
@@ -587,8 +587,8 @@ nothing. The file may still be in Strava's queue, the activity may not be
 visible yet, or the rider may already have deleted it. Waiting longer does
 not turn an empty search into proof.
 
-- A create event as above: on Strava, with that activity. For most rides
-  this is the only evidence needed and costs no read.
+- A create event as above: on Strava, with that activity, after one read of
+  it. For most rides this is the only evidence needed.
 - `GET /uploads/{id}`, if the send has an upload ID and no event arrived: 1,
   5, 15 and 30 minutes after the send, then hourly for three days. The table
   above says what each answer means.
@@ -1228,7 +1228,7 @@ and the changed T6 are added with the server step.
 | T12 `lost-receipt-deleted` | Ride G, upload ID hidden. Chris deletes the activity, then the case is run again and searches | The search finds nothing, the hidden upload status says deleted, and nothing is sent again | The live form of the server test for finding R2 |
 | T13 `verify` | Nothing | Reading the test activities: ride A is Only You and carries the `external_id` that was sent; ride E has heart rate and no map; the device name is Bicino One. INFO: whether ride E is marked as a trainer ride | As T1 and T4 |
 | T6 `after-delete`, changed | Nothing. Chris deletes ride A's activity and starts the case at once. It reads ride A's upload status at most seven times: at the start, then half a minute, 1, 2, 4, 8 and 16 minutes after it, and stops at the first read that says deleted | INFO: how long after the start the status said deleted, or that it did not within 16 minutes; `status` picks that up later | How soon **Send again** works on "Deleted on Strava" (section 5) |
-| T14 | Nothing. Events are read from the server's log | A create event carries `upload_id`. A delete event arrives after Chris deletes. INFO: how fast | Settling leans on status and list reads |
+| T14 | Nothing. Events are read from the server's log | A delete event arrives after Chris deletes. INFO: how fast. (Strava's webhook page says a create event carries no `upload_id`, so the server reads the activity; the case no longer asks for one.) | Settling leans on status and list reads |
 | T15 `list-window` | Nothing | Which time `before` and `after` filter on, and that a ride with a hidden start time is still found | The window rule in section 5 changes |
 | T16 | Nothing. Chris unticks "private" on Strava's consent page | INFO: what is granted, and whether events still arrive | Section 1's words for a missing permission |
 | T17 | Nothing | Reading the activity that T5's duplicate answer named | The duplicate rule |

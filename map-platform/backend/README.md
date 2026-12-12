@@ -347,6 +347,39 @@ seven days after Strava gave them; the number of another activity a claim
 names goes when its 24 hours run out; a ride's row goes 180 days after it was
 created, settled or last sent, whichever is latest.
 
+### Strava webhook events
+
+Strava's events are prompts, not proof: Strava does not sign them and sends
+no upload ID with them. The callback is
+`/v1/integrations/strava/events/<MAP_PLATFORM_STRAVA_WEBHOOK_PATH_SECRET>`
+(32 to 128 URL-safe characters); every other address answers 404, and the
+access log shows the path as `/v1/integrations/strava/events/<redacted>`.
+Strava's subscription check (`GET`, `hub.mode=subscribe`) is answered only
+with `MAP_PLATFORM_STRAVA_WEBHOOK_VERIFY_TOKEN`. An event counts only with
+`MAP_PLATFORM_STRAVA_WEBHOOK_SUBSCRIPTION_ID` and a connected athlete; it is
+answered 200 at once and handled in the settle pass.
+
+- Create: for a rider with a ride being confirmed, or "Couldn't confirm" from a
+  send in the last seven days, one read of the activity; a match settles the
+  ride. Any other create event is dropped unread.
+- Delete: hides the link of the claim it names at once. A claim about another
+  activity ends there; a ride "On Strava" is decided by its upload status (or,
+  without an upload ID, by an activity read for a rider with
+  `activity:read_all`).
+- Revoked access (`authorized: "false"`): counts once Strava refuses the
+  refresh token, which deletes everything held for the rider.
+- An event whose read fails is tried three times, five minutes apart, then
+  dropped: the scheduled reads settle whatever an event would.
+
+`POST /v1/integrations/strava/rides/states` with `"look": true` (the rider's
+rides section is on screen) marks the newest ten claims older than an hour,
+each at most once an hour, and "Couldn't confirm" rides from the last seven
+days, for one more read after the settle job's own: "ready" renews a claim's
+24 hours, "deleted" makes the ride "Deleted on Strava".
+
+Only production subscribes; development forwards its riders' requests there.
+Creating the subscription is a production change.
+
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,
 revokes idle connections, and retries transiently failed disconnect

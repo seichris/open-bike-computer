@@ -56,6 +56,7 @@ from .source_cache import SourceCache, default_backend_data_root
 from .sources import SourceIndex
 from .strava_integrations import StravaIntegrationService
 from .strava_rides import StravaRideService, StravaSendBudget
+from .strava_events import StravaEventService, StravaWebhookConfig
 from .strava_settling import StravaRideSettler
 from .topography_sources import load_topography_source_policy, require_production_topography_approval
 from .worker import (
@@ -240,7 +241,9 @@ def _pipeline_producer_identity(
 STRAVA_SETTLE_INTERVAL_SECONDS = 30.0
 
 
-def _settle_until(settler: StravaRideSettler, deadline: float) -> None:
+def _settle_until(
+    settler: StravaRideSettler, deadline: float, events: StravaEventService | None = None,
+) -> None:
     """Sleep until the next maintenance pass, settling Strava rides every half
     minute meanwhile: their reads are due minutes after a send, not hours."""
     while True:
@@ -249,7 +252,10 @@ def _settle_until(settler: StravaRideSettler, deadline: float) -> None:
             return
         time.sleep(min(STRAVA_SETTLE_INTERVAL_SECONDS, remaining))
         try:
-            result = settler.settle()
+            result = settler.settle(
+                before=() if events is None else (events.handle_events,),
+                after=() if events is None else (events.do_looks,),
+            )
         except Exception as exc:  # noqa: BLE001 - the loop must outlive one pass
             print(json.dumps({
                 "event": "strava_settle_failed", "error": type(exc).__name__,
@@ -1100,6 +1106,7 @@ def main() -> int:
         strava_settler = StravaRideSettler(StravaRideService(
             integration=strava_integration, budget=StravaSendBudget.from_environment(),
         ))
+        strava_events = StravaEventService(strava_settler, StravaWebhookConfig.from_environment())
         heartbeat_path = Path(args.heartbeat_path)
         heartbeat_path.parent.mkdir(parents=True, exist_ok=True)
         while True:
@@ -1140,6 +1147,7 @@ def main() -> int:
             _settle_until(
                 strava_settler,
                 time.monotonic() + max(args.maintenance_interval_seconds, 1.0),
+                strava_events,
             )
     if args.command == "refresh-source":
         matches = [region for region in source_index.all_regions(include_dynamic=True) if region.id == args.region_id]
