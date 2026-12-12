@@ -3070,6 +3070,24 @@ class NoExceptionLibraryObjectTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, r"still use the stack protector: src/main\.cpp\.o"):
                 _require_stack_protector_scope(project, environment)
 
+    def test_receiver_board_build_requires_the_guarded_gnss_parser(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory).resolve()
+            environment = "WAVESHARE_AMOLED_175_GNSS_PRODUCTION"
+            build_dir = project / ".pio/build" / environment
+            for library in STACK_PROTECTED_LIBRARIES:
+                write_elf_object(build_dir / f"lib0a1/{library}/{library}.cpp.o", (".text",), ("__stack_chk_fail",))
+            with self.assertRaisesRegex(BuildError, "protected libraries without any built object: NeoGPS, position_source"):
+                _require_stack_protector_scope(project, environment)
+            write_elf_object(build_dir / "lib689/NeoGPS/NMEAGPS.cpp.o", (".text",), ("__stack_chk_fail",))
+            write_elf_object(build_dir / "libcf6/position_source/gnss_receiver.cpp.o", (".text",), ("__stack_chk_guard",))
+            output = StringIO()
+            with redirect_stdout(output):
+                _require_stack_protector_scope(project, environment)
+            self.assertIn(f"protectedLibraries={len(STACK_PROTECTED_LIBRARIES) + 2} ", output.getvalue())
+            self.assertIn("guardedByLibrary=NeoGPS:1/1,", output.getvalue())
+            self.assertIn(",position_source:1/1", output.getvalue())
+
 
 class SharedCoreTransportRecordTests(unittest.TestCase):
     def test_build_manifest_records_the_shared_core_transport_status(self):

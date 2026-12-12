@@ -27,6 +27,7 @@ from typing import Callable, Iterator, Sequence
 
 from firmware_compile_cache import (
     verify_no_exception_objects,
+    stack_protected_libraries,
     verify_stack_protector_scope,
 )
 from generated_sdkconfig import (
@@ -310,7 +311,7 @@ def _require_stack_protector_scope(project_dir: Path, environment: str) -> None:
     """
     build_dir = project_dir / ".pio" / "build" / environment
     try:
-        counts = verify_stack_protector_scope(build_dir)
+        counts = verify_stack_protector_scope(build_dir, stack_protected_libraries(environment))
     except (RuntimeError, ValueError, OSError) as error:
         raise BuildError(f"stack protector scope verification failed: {error}") from error
     print(
