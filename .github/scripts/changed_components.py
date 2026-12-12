@@ -160,7 +160,7 @@ SHARED_ROUTE_ELEVATION_FIXTURE_PATHS = (
     "tools/generate_route_elevation_fixtures.py",
 )
 # Built by the backend's detour service and decoded by the Swift detour tests.
-SHARED_BICYCLE_DETOUR_FIXTURE_PATHS = ("protocol/fixtures/bicycle-detour-v1/",)
+SHARED_ROUTE_FIXTURE_PREFIXES = ("protocol/fixtures/bicycle-detour-v1/", "protocol/fixtures/route-archive-v1/")
 # The map server and the app read Strava's upload answers by the same table.
 SHARED_STRAVA_UPLOAD_OUTCOME_FIXTURE_PATHS = ("protocol/fixtures/strava-upload-outcomes-v1.json",)
 # RTK1 goldens: the Swift encoder and the firmware decoder assert the same bytes.
@@ -374,7 +374,7 @@ def _classify_known_paths(paths: Iterable[str], *, run_all=False, registry_compo
             selected["ios"] = True
             selected["map_backend"] = True
 
-        if path.startswith(SHARED_BICYCLE_DETOUR_FIXTURE_PATHS):
+        if path.startswith(SHARED_ROUTE_FIXTURE_PREFIXES):
             selected["ios"] = True
             selected["map_backend"] = True
 

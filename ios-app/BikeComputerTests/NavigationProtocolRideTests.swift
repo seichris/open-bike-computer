@@ -3899,7 +3899,10 @@ extension NavigationProtocolTests {
         assertEqual(sentPackets.count, 0, "not-ready BLEManager should not write through endpoint")
 
         manager.isNavigationReady = true
-        assert(manager.sendNavigationData("2|120|Turn left"), "BLEManager should write after navigation characteristic readiness")
+        assert(!manager.sendNavigationData("2|120|Turn left"), "no turns before the capability exchange")
+        // Isolate the queue from settings traffic sent on a full negotiation.
+        manager.configureDeviceLanguageForTesting()
+        assert(manager.sendNavigationData("2|120|Turn left"), "BLEManager writes after readiness and negotiation")
         assertEqual(sentPackets, ["2|120|Turn left"], "BLEManager writes encoded navigation packet")
 
         let stalledManager = BLEManager()
@@ -3919,6 +3922,7 @@ extension NavigationProtocolTests {
         ))
         stalledManager.isConnected = true
         stalledManager.isNavigationReady = true
+        stalledManager.configureDeviceLanguageForTesting()
         assert(stalledManager.sendNavigationData("2|120|Turn left"),
                "first stalled maneuver snapshot is queued")
         assert(stalledManager.sendNavigationData("3|80|Turn right"),
@@ -8287,6 +8291,129 @@ extension NavigationProtocolTests {
         assert(!manager.supportsClockScreen, "renegotiation without the Clock stops local time updates")
     }
 
+    static func testBLEManagerNegotiatesDeviceLanguage() {
+        // The app's languages as device languages.
+        assertEqual(RideBLEDeviceLanguageV1(localization: "en-GB"), .en, "regional English is English")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "de"), .de, "German")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "es-419"), .es, "Latin American Spanish is Spanish")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "fr-CA"), .fr, "Canadian French is French")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "it"), .it, "Italian")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh-Hans"), .zhHans, "Simplified Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh-Hant"), .zhHant, "Traditional Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh_TW"), .zhHant, "Taiwan writes Traditional Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh-HK"), .zhHant, "Hong Kong writes Traditional Chinese")
+        assertEqual(RideBLEDeviceLanguageV1(localization: "zh"), .zhHans, "plain Chinese is Simplified")
+        assert(RideBLEDeviceLanguageV1(localization: "pt-BR") == nil, "a language the device does not know is nil")
+        assertEqual(RideBLEDeviceLanguageV1.app(preferredLocalizations: ["pt", "fr"]), .fr,
+                    "the first known app localization wins")
+        assertEqual(RideBLEDeviceLanguageV1.app(preferredLocalizations: ["ja"]), .en,
+                    "an app language the device does not know is English")
+        assertEqual(RideBLEDeviceLanguageV1.allCases.map(\.code), ["en", "de", "es", "fr", "it", "zh-Hans", "zh-Hant"],
+                    "language numbers follow the contract")
+
+        // CAP2 record 7: version, available languages (u16le), active language, letter set.
+        let record = DeviceLanguageRecordV1(payload: Data([1, 0x09, 0x00, 3, 2]))
+        assertEqual(record?.availableLanguages, 0x09, "English and French are in the image")
+        assertEqual(record?.activeLanguage, .fr, "French is active")
+        assertEqual(record?.letterSet, .centralEuropean, "the fonts hold the Central European letters")
+        assertEqual(record?.applying(.de).activeLanguage, .en, "a language the image lacks is drawn in English")
+        assertEqual(record?.applying(.fr).activeLanguage, .fr, "an available language is drawn")
+        assertEqual(DeviceLanguageRecordV1(payload: Data([1, 0x41, 0x00, 6, 9]))?.letterSet, .centralEuropean,
+                    "a newer letter set holds at least the largest known one")
+        assertEqual(DeviceLanguageRecordV1(payload: Data([1, 0x01, 0x80, 15, 0]))?.activeLanguage, nil,
+                    "an unknown active language is kept as unknown")
+        assert(DeviceLanguageRecordV1(payload: Data([2, 0x01, 0x00, 0, 0])) == nil, "another record version is rejected")
+        assert(DeviceLanguageRecordV1(payload: Data([1, 0x01, 0x00, 0])) == nil, "a short record is rejected")
+        assert(DeviceLanguageRecordV1(payload: Data([1, 0x02, 0x00, 1, 0])) == nil, "English is always available")
+        assert(DeviceLanguageRecordV1(payload: Data([1, 0x01, 0x00, 3, 0])) == nil,
+               "the active language is one of the available ones")
+
+        assert(!DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: false,
+                                                                     supportsDeviceLanguage: false),
+               "nothing is decided before the capabilities arrive")
+        assert(DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: true,
+                                                                    supportsDeviceLanguage: false),
+               "firmware without the device language needs an update before it navigates")
+        assert(!DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: true,
+                                                                     supportsDeviceLanguage: true),
+               "firmware with the device language navigates")
+
+        let manager = BLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        manager.supportsDeviceSettings = true
+        var appLanguage = RideBLEDeviceLanguageV1.de
+        manager.appLanguageProvider = { appLanguage }
+        var sentPackets: [Data] = []
+        manager.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+            maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+            canSend: { true },
+            write: { sentPackets.append($0) }
+        ))
+        func languagePackets() -> [Data] {
+            sentPackets.filter {
+                $0.count == 9 &&
+                String(data: $0.prefix(4), encoding: .utf8) == DeviceBLEProtocol.settingsFallbackPrefix &&
+                $0[4] == RideBLEGeneratedProtocolV1.deviceLanguageSettingID
+            }
+        }
+        func navigationPackets() -> [String] {
+            sentPackets.compactMap { String(data: $0, encoding: .utf8) }.filter { $0.hasPrefix("2|") }
+        }
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([RideBLEGeneratedProtocolV1.extendedFeatureTLVType, 4, 0x00, 0x10, 0x00, 0x00])
+        // English, German and Italian in the image, English active, Western European letters.
+        let languageRecord = Data([RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 5, 1, 0x13, 0x00, 0, 1])
+
+        assert(manager.handleDeviceCapabilitiesNotification(header), "capabilities without the language are accepted")
+        assert(!manager.supportsDeviceLanguage, "the language needs extended bit 12")
+        assert(manager.navigationRequiresFirmwareUpdate, "older firmware is asked to update before it navigates")
+        assert(!manager.sendNavigationData("2|120|Turn left onto Main Street"),
+               "no turn reaches firmware without the device language")
+        assert(manager.sendNavigationData(WatchRidePacketEncoderV1.navigationIdlePacket),
+               "the navigation clear still reaches it")
+        assert(navigationPackets().isEmpty && languagePackets().isEmpty,
+               "older firmware receives neither turns nor the language setting")
+
+        assert(manager.handleDeviceCapabilitiesNotification(header + extendedWord + languageRecord),
+               "capabilities with the language record are accepted")
+        assert(manager.supportsDeviceLanguage && !manager.navigationRequiresFirmwareUpdate,
+               "firmware with the device language navigates")
+        assertEqual(manager.deviceLetterSet, .westernEuropean, "the letter set comes from record 7")
+        assertEqual(languagePackets().count, 1, "capability negotiation sends the language once")
+        assertEqual(readInt32LE(languagePackets()[0], offset: 5), 1, "the app's German is language 1")
+        assertEqual(manager.deviceLanguageRecord?.activeLanguage, .de, "German is in the image, so the device draws it")
+        assert(manager.handleDeviceCapabilitiesNotification(header + extendedWord + languageRecord),
+               "duplicate capability responses are consumed")
+        assertEqual(languagePackets().count, 1, "an unchanged language is not resent")
+
+        appLanguage = .fr
+        NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        assertEqual(languagePackets().count, 2, "an app language change reaches the connected device")
+        assertEqual(readInt32LE(languagePackets()[1], offset: 5), 0, "unavailable French falls back to English")
+        assertEqual(manager.deviceLanguageRecord?.activeLanguage, .en, "the image has no French, so English is drawn")
+        manager.deviceLanguageOverride = .it
+        assertEqual(languagePackets().count, 3, "the rider's own choice reaches the device")
+        assertEqual(readInt32LE(languagePackets()[2], offset: 5), 4, "Italian is language 4")
+        manager.deviceLanguageOverride = nil
+        assertEqual(readInt32LE(languagePackets().last!, offset: 5), 0, "without a choice the app's language returns")
+
+        assert(manager.sendNavigationData("2|120|Turn left onto Kurfürstendamm"), "turns reach current firmware")
+        assertEqual(navigationPackets().last, "2|120|Turn left\u{1F}Kurfürstendamm",
+                    "the action and the street are two parts in the device's letters")
+
+        let inconsistent = BLEManager()
+        inconsistent.isConnected = true
+        assert(inconsistent.handleDeviceCapabilitiesNotification(header + extendedWord),
+               "a language bit without its record is consumed")
+        assert(!inconsistent.hasReceivedDeviceCapabilities, "and rejected")
+        let recordOnly = BLEManager()
+        recordOnly.isConnected = true
+        assert(recordOnly.handleDeviceCapabilitiesNotification(header + languageRecord),
+               "a language record without its bit is consumed")
+        assert(!recordOnly.hasReceivedDeviceCapabilities, "and rejected")
+    }
+
     static func testBLEManagerSendsAutomaticDisplayOffAfterCapabilityNegotiation() {
         let defaults = UserDefaults.standard
         let key = "deviceSettings.automaticDisplayOffEnabled"
@@ -10299,10 +10426,12 @@ extension NavigationProtocolTests {
             currentLocation: latest
         )
 
-        assertEqual(engine.currentInstruction, "Continue", "replacement skips an already-passed first maneuver")
+        // MapKit's last step is the arrival, whatever its wording.
+        assertEqual(engine.currentInstruction, "Arrive at the destination",
+                    "replacement skips an already-passed first maneuver")
         assertEqual(
             manager.sentPackets.last,
-            "\(NavigationIconID.straight)|\(engine.distanceToManeuver)|Continue",
+            "\(ManeuverV1.arrive.deviceIconID)|\(engine.distanceToManeuver)|Arrive at the destination",
             "replacement maneuver is sent to the BLE device"
         )
         assert(

@@ -347,6 +347,17 @@ class ChangedComponentsTests(unittest.TestCase):
         self.assertTrue(selected["map_backend"])
         self.assertFalse(selected["firmware_build"])
 
+    def test_route_archive_fixtures_select_the_app_and_the_map_server(self) -> None:
+        for path in (
+            "protocol/fixtures/route-archive-v1/main-saved-route.json",
+            "protocol/fixtures/route-archive-v1/SOURCE",
+        ):
+            with self.subTest(path=path):
+                selected = changed_components.classify_paths([path])
+                self.assertTrue(selected["ios"])
+                self.assertTrue(selected["map_backend"])
+                self.assertFalse(selected["firmware_build"])
+
     def test_route_elevation_fixtures_select_every_consumer(self) -> None:
         for path in (
             "protocol/fixtures/route-elevation-v1/transfer-v1.txt",

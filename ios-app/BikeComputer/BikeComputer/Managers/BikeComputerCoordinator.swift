@@ -361,6 +361,27 @@ class BikeComputerCoordinator: ObservableObject {
         bleManager.$signalStrength
             .assign(to: &$signalStrength)
 
+        // Negotiation may complete after a ride has already started.
+        // Offer the update once when both conditions become true.
+        Publishers.CombineLatest4(
+            navEngine.$isNavigating, bleManager.$isNavigationReady,
+            bleManager.$hasReceivedDeviceCapabilities, bleManager.$supportsDeviceLanguage
+        )
+        .map { navigating, ready, received, supported in
+            navigating && ready && DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(
+                hasReceivedCapabilities: received, supportsDeviceLanguage: supported)
+        }
+        .removeDuplicates()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] needsUpdate in
+            guard let self, needsUpdate, self.bleManager.navigationRequiresFirmwareUpdate,
+                  self.navEngine.isNavigating, self.bleManager.isNavigationReady else { return }
+            self.alert.message = String(localized: "Update your Bicino's firmware to see turn directions on it.")
+            self.alert.isShowing = true
+            self.runAutomaticFirmwareUpdateCheck(attempt: 0)
+        }
+        .store(in: &cancellables)
+
         // Bind navigation engine state
         navEngine.$isNavigating
             .sink { [weak self] navigating in
@@ -1322,7 +1343,8 @@ class BikeComputerCoordinator: ObservableObject {
         let nextGeneration = nextDestinationCatalogGeneration
         let build = DeviceDestinationCatalogBuilder.build(
             favorites: destinationStore.favoriteDestinations,
-            generation: nextGeneration
+            generation: nextGeneration,
+            letterSet: bleManager.deviceLetterSet
         )
         guard DeviceDestinationCatalogSyncPolicy.shouldPublish(
             force: force,
@@ -1517,7 +1539,8 @@ class BikeComputerCoordinator: ObservableObject {
         }
         let currentBuild = DeviceDestinationCatalogBuilder.build(
             favorites: destinationStore.favoriteDestinations,
-            generation: generation
+            generation: generation,
+            letterSet: bleManager.deviceLetterSet
         )
         guard currentBuild.sourceFingerprint == fingerprint else { return nil }
         return destination

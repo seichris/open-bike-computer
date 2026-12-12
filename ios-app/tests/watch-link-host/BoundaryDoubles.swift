@@ -80,8 +80,14 @@ enum WorkoutDeviceFrameBuilder {
         Data(repeating: 0, count: 16)
     }
 }
+enum DeviceInstructionPacketV1 {
+    static let maximumPacketBytes = 253
+}
 enum WatchRidePacketEncoderV1 {
-    static func maneuver(_ snapshot: NavigationSnapshotV1?) -> Data { Data((snapshot?.instruction ?? "idle").utf8) }
+    static func maneuver(_ snapshot: NavigationSnapshotV1?, capabilities: WatchDeviceCapabilitiesV1? = nil,
+                         maximumBytes: Int = DeviceInstructionPacketV1.maximumPacketBytes) -> Data {
+        Data((snapshot?.instruction ?? "idle").utf8)
+    }
     static func gps(_ location: NavigationLocationSampleV1, snapshot: NavigationSnapshotV1?, distanceTraveledMeters: Double? = nil, elapsedSeconds: TimeInterval? = nil, includeRideDetectionQuality: Bool = false) -> Data { Data("gps-\(location.coordinate.latitude)".utf8) }
     static func refreshingQualityAge(in payload: Data, sampleTimestamp: Date) -> Data { payload }
 }

@@ -15,4 +15,9 @@ python3 "${DEV_SWIFT_COMPILER}" saved-route-detour-1 -- \
 python3 "${DEV_SWIFT_COMPILER}" saved-route-detour-acceptance -- \
   -swift-version 6 -default-isolation MainActor -warnings-as-errors \
   -o "${OUT_DIR}/acceptance"
+# The route archive version check builds this driver against main's and this
+# tree's sources (check-route-archive-compatibility.py); it must keep building.
+python3 "${DEV_SWIFT_COMPILER}" route-archive-compatibility -- \
+  -swift-version 6 -default-isolation MainActor -warnings-as-errors \
+  -o "${OUT_DIR}/route-archive-compatibility"
 "${OUT_DIR}/tests"

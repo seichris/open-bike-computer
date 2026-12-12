@@ -68,7 +68,7 @@ enum MapKitNavigationRouteAdapterV1 {
                 geometryStartIndex: start,
                 geometryEndIndex: end,
                 instruction: instruction,
-                maneuver: ManeuverV1.infer(from: instruction),
+                maneuver: .unknown,
                 distanceMeters: mapStep.distance.isFinite &&
                     mapStep.distance > 0
                     ? mapStep.distance
@@ -82,11 +82,13 @@ enum MapKitNavigationRouteAdapterV1 {
                 geometryStartIndex: 0,
                 geometryEndIndex: points.count - 1,
                 instruction: instruction,
-                maneuver: ManeuverV1.infer(from: instruction),
+                maneuver: .unknown,
                 distanceMeters: routeDistance
             )]
         }
 
+        // MapKit's text in the phone's language becomes data: the turn, the
+        // street and the exit, with the arrow and the English sentence.
         steps = MapKitStepLanguageV1.normalized(steps, points: points)
 
         let route = NavigationRouteV1(
