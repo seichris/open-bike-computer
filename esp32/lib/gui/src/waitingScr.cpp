@@ -4,6 +4,7 @@
  */
 
 #include "waitingScr.hpp"
+#include "../../tft/tft.hpp"
 
 #include "../../bicino_style/bicino_visual_style.hpp"
 #include "../../board/board.hpp"

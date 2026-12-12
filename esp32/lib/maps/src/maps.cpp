@@ -31,6 +31,8 @@
 #include "map_projection.hpp"
 #include "../../ble_navigation/ble_navigation.hpp"
 #include "../../device_debug/panel_video.hpp"
+#include "../../gps/gps.hpp"
+#include "../../tft/tft.hpp"
 #include "../../gui/src/guiLayout.hpp"
 #include "../../gui/src/navigationContentMode.hpp"
 #include "../../power_management/power_management.hpp"
@@ -47,9 +49,10 @@
 #define FIRMWARE_DIAGNOSTICS 1
 #endif
 
-// #include "../../compass/compass.hpp"
 extern Gps gps;
 extern Storage storage;
+// The configured screen replaces this first value before its first render.
+uint8_t zoom = 2;
 const char *TAG PROGMEM = "Maps";
 
 #if defined(WAVESHARE_MAPIO_TIMING_LOG) ||                                  \
@@ -1077,111 +1080,6 @@ Maps::Maps() {}
 // Map canvas background: white on a monochrome panel, black elsewhere.
 static constexpr uint16_t kMapBackgroundColor =
     board::display::monochrome ? 0xFFFF : 0x0000;
-
-// Stubbed out render map functions for now to focus on vector maps
-uint16_t Maps::lon2posx(float f_lon, uint8_t zoom, uint16_t tileSize) {
-  return 0;
-}
-uint16_t Maps::lat2posy(float f_lat, uint8_t zoom, uint16_t tileSize) {
-  return 0;
-}
-
-/**
- * @brief Get TileX for OpenStreetMap files
- *
- * @param f_lon -> longitude
- * @param zoom -> zoom
- * @return X value (folder)
- */
-uint32_t Maps::lon2tilex(double f_lon, uint8_t zoom) {
-  double rawTile = (f_lon + 180.0) / 360.0 * pow(2.0, zoom);
-  rawTile += 1e-6;
-  return (uint32_t)(floor(rawTile));
-}
-
-/**
- * @brief Get TileY for OpenStreetMap files
- *
- * @param f_lat -> latitude
- * @param zoom  -> zoom
- * @return Y value (file)
- */
-uint32_t Maps::lat2tiley(double f_lat, uint8_t zoom) {
-  double rawTile =
-      (1.0 - log(tan(f_lat * M_PI / 180.0) + 1.0 / cos(f_lat * M_PI / 180.0)) /
-                 M_PI) /
-      2.0 * pow(2.0, zoom);
-  rawTile += 1e-6;
-  return (uint32_t)(floor(rawTile));
-}
-
-/**
- * @brief Get Longitude from OpenStreetMap files
- *
- * @param tileX -> tile X
- * @param zoom  -> zoom
- * @return longitude
- */
-double Maps::tilex2lon(uint32_t tileX, uint8_t zoom) {
-  return tileX / pow(2.0, zoom) * 360.0 - 180.0;
-}
-
-/**
- * @brief Get Latitude from OpenStreetMap files
- *
- * @param tileX -> tile Y
- * @param zoom  -> zoom
- * @return latitude
- */
-double Maps::tiley2lat(uint32_t tileY, uint8_t zoom) {
-  double n = M_PI - 2.0 * M_PI * tileY / pow(2.0, zoom);
-  return 180.0 / M_PI * atan(sinh(n));
-}
-
-/**
- * @brief Get the map tile structure from GPS Coordinates
- *
- * @param lon -> Longitude
- * @param lat -> Latitude
- * @param zoomLevel -> zoom level
- * @param offsetX -> Tile Offset X
- * @param offsetY -> Tile Offset Y
- * @return MapTile -> Map Tile structure
- */
-// Maps::MapTile Maps::getMapTile(double lon, double lat, uint8_t zoomLevel,
-//                                int8_t offsetX, int8_t offsetY) {
-//   char tileFile[255];
-//   uint32_t x = Maps::lon2tilex(lon, zoomLevel) + offsetX;
-//   uint32_t y = Maps::lat2tiley(lat, zoomLevel) + offsetY;
-//
-//   sprintf(tileFile, mapRenderFolder, zoomLevel, x, y);
-//   MapTile data;
-//   strcpy(data.file, tileFile);
-//   data.tilex = x;
-//   data.tiley = y;
-//   data.zoom = zoomLevel;
-//   data.lat = lat;
-//   data.lon = lon;
-//   return data;
-// }
-
-Maps::MapTile Maps::getMapTile(double lon, double lat, uint8_t zoomLevel,
-                               int8_t offsetX, int8_t offsetY) {
-  // Stub or implementation for vector maps if needed?
-  // Vector maps use memory blocks, not "tiles" in the same way
-  // (renderMapTileSize). But generateVectorMap calls getMapBlocks which
-  // computes map blocks. The original getMapTile was for RENDER maps (images).
-  // We can return an empty tile or stub it properly.
-  // Since we stubbed it at the top, we should keep ONE definition.
-  // I will just use the implementation here (stubbed) and remove the top one or
-  // vice versa. In the first chunk I am REMOVING the stub from the top (lines
-  // 51-81 in previous edit). Wait, I see I replaced lines 54-64 in the previous
-  // chunk. I REMOVED the getMapTile stub from the top block in the first chunk
-  // above. So I should keep this one but stub it out or make it useful?
-  // Actually, I should probably just comment it out effectively or return valid
-  // dummy.
-  return {};
-}
 
 // Vector Map Private section
 
@@ -5273,8 +5171,7 @@ void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {
   const int16_t w = draw_buf ? draw_buf->header.w : Maps::mapScrWidth;
   const int16_t h =
       draw_buf ? draw_buf->header.h
-               : (mapSet.mapFullScreen ? Maps::mapScrFull
-                                        : Maps::mapScrHeight);
+               : Maps::mapScrFull;
 
   lv_layer_t layer;
   lv_canvas_init_layer(canvas, &layer);
@@ -5482,8 +5379,7 @@ void Maps::invalidateRenderSemanticsForScreen(uint32_t nowMs,
     poseInputTracker.invalidateHeading();
   }
 
-  const uint16_t viewportHeight =
-      mapSet.mapFullScreen ? mapScrFull : mapScrHeight;
+  const uint16_t viewportHeight = mapScrFull;
   const bool birdsEye = mapUsesBirdsEye(guidanceScreenActive, style.visibilityMask);
   const uint64_t currentProjection = projectionSignature(
       requestedZoom, mapScrWidth, viewportHeight, birdsEye,
@@ -5707,8 +5603,7 @@ bool Maps::buildRenderRequestForScreen(uint8_t requestedZoom, uint32_t nowMs,
                                      guidanceScreenActive);
   updatePresentedPoseForScreen(nowMs, mapVisible);
 
-  const uint16_t viewportHeight =
-      mapSet.mapFullScreen ? mapScrFull : mapScrHeight;
+  const uint16_t viewportHeight = mapScrFull;
   if (mapScrWidth == 0 || viewportHeight == 0)
     return false;
 
@@ -7651,7 +7546,7 @@ void Maps::renderLiveForeground() {
   const uint16_t width = viewOwnsPlacement ? mapScrWidth
                                            : visibleRenderResult.viewportWidth;
   const uint16_t height = viewOwnsPlacement
-      ? (mapSet.mapFullScreen ? mapScrFull : mapScrHeight)
+      ? mapScrFull
       : visibleRenderResult.viewportHeight;
   const size_t required = rgb565A8BufferSize(width, height);
   if (width == 0 || height == 0 || required > bufMapForegroundSize) {
@@ -7816,8 +7711,8 @@ bool Maps::viewPresenterEligible() const {
   // Scale and translation can re-place only a flat frame. The presenter holds
   // the raster on screen, so a frame published for another screen or in
   // perspective leaves it empty and the older gesture path takes over.
-  return map_profile_protocol::STABLE_CAMERA_ENABLED && mapSet.vectorMap &&
-         isMainScreen && isMapScreenActive() && mapTile != nullptr &&
+  return map_profile_protocol::STABLE_CAMERA_ENABLED && isMainScreen &&
+         isMapScreenActive() && mapTile != nullptr &&
          canvasMap != nullptr && publishedMapFrame && hasVisibleProjection &&
          !visibleProjection.isBirdsEye() && viewPresenter.hasRaster() &&
          viewPresenter.raster().sequence ==
@@ -8199,24 +8094,6 @@ void Maps::getPosition(double lat, double lon) {
 // Common Private section
 
 /**
- * @brief Get min and max longitude and latitude from tile
- *
- * @param tileX -> tile X
- * @param tileY -> tile Y
- * @param zoom  -> zoom
- * @return tileBounds -> min and max longitude and latitude
- */
-Maps::tileBounds Maps::getTileBounds(uint32_t tileX, uint32_t tileY,
-                                     uint8_t zoom) {
-  tileBounds bounds;
-  bounds.lon_min = Maps::tilex2lon(tileX, zoom);
-  bounds.lat_min = Maps::tiley2lat(tileY + 1, zoom);
-  bounds.lon_max = Maps::tilex2lon(tileX + 1, zoom);
-  bounds.lat_max = Maps::tiley2lat(tileY, zoom);
-  return bounds;
-}
-
-/**
  * @brief Check if coordinates are in map bounds
  *
  * @param lat -> latitude
@@ -8228,23 +8105,6 @@ bool Maps::isCoordInBounds(double lat, double lon, tileBounds bound) {
   return (lat >= Maps::totalBounds.lat_min &&
           lat <= Maps::totalBounds.lat_max &&
           lon >= Maps::totalBounds.lon_min && lon <= Maps::totalBounds.lon_max);
-}
-
-/**
- * @brief Convert GPS Coordinates to screen position (with offsets)
- *
- * @param lon -> Longitude
- * @param lat -> Latitude
- * @param zoomLevel -> Zoom level
- * @param tileSize -> tile size
- * @return ScreenCoord -> Screen position
- */
-Maps::ScreenCoord Maps::coord2ScreenPos(double lon, double lat,
-                                        uint8_t zoomLevel, uint16_t tileSize) {
-  ScreenCoord data;
-  data.posX = Maps::lon2posx(lon, zoomLevel, tileSize);
-  data.posY = Maps::lat2posy(lat, zoomLevel, tileSize);
-  return data;
 }
 
 /**
@@ -8263,22 +8123,6 @@ void Maps::coords2map(double lat, double lon, tileBounds bound,
 
   *pixelX = (int)(lon_ratio * Maps::tileWidth);
   *pixelY = (int)(lat_ratio * Maps::tileHeight);
-}
-
-/**
- * @brief Load No Map Image
- *
- */
-// Removed duplicate showNoMap
-// void Maps::showNoMap(lv_obj_t *canvas) { ... }
-
-/**
- * @brief Draw map widgets
- *
- */
-void Maps::drawMapWidgets(const MapSettings &mapSettings) {
-  // ... reimplement widgets as LVGL objects calling createMapWidgets() or
-  // similar
 }
 
 /**
@@ -8331,23 +8175,12 @@ void Maps::ViewPort::setCenterForCanvas(double centerX, double centerY,
 /**
  * @brief Init map size
  *
- * @param mapHeight  -> Screen map size height
- * @param mapWidth   -> Screen map size width
- * @param mapFull    -> Full Screen map size
+ * @param mapWidth   -> Screen map width
+ * @param mapHeight  -> Screen map height (the map is always full screen)
  */
-void Maps::initMap(uint16_t mapHeight, uint16_t mapWidth, uint16_t mapFull) {
-  Maps::mapScrHeight = mapHeight;
+void Maps::initMap(uint16_t mapWidth, uint16_t mapHeight) {
   Maps::mapScrWidth = mapWidth;
-  Maps::mapScrFull = mapFull;
-
-  // Reserve PSRAM for buffer map
-  // Maps::mapTempSprite.deleteSprite();
-  // Maps::mapTempSprite.createSprite(tileHeight, tileWidth);
-
-  Maps::oldMapTile = {};           // Old Map tile coordinates and zoom
-  Maps::currentMapTile = {};       // Current Map tile coordinates and zoom
-  Maps::roundMapTile = {};         // Boundaries Map tiles
-  Maps::navArrowPosition = {0, 0}; // Map Arrow position
+  Maps::mapScrFull = mapHeight;
 
   Maps::totalBounds = {90.0, -90.0, 180.0, -180.0};
   buildingFailureRetryCooldown.clear();
@@ -8527,8 +8360,6 @@ void Maps::finalizeVectorMapFolderSwitchOnUi() {
   mapAvailabilityTransitionPending = false;
   isPosMoved = true;
   redrawMap = true;
-  oldMapTile = {};
-  currentMapTile = {};
 }
 
 bool Maps::takeStreetLabelRuntimeFailure(std::string &code) {
@@ -9124,8 +8955,7 @@ void Maps::createMapScrSprites() {
   ESP_LOGI(TAG, "createMapScrSprites start");
 
   const uint16_t viewportWidth = Maps::mapScrWidth;
-  const uint16_t viewportHeight =
-      mapSet.mapFullScreen ? Maps::mapScrFull : Maps::mapScrHeight;
+  const uint16_t viewportHeight = Maps::mapScrFull;
   const uint16_t maximumRenderWidth = static_cast<uint16_t>(
       Maps::mapScrWidth + MAP_RENDER_OVERSCAN_PIXELS * 2U);
   const uint16_t maximumRenderHeight = static_cast<uint16_t>(
@@ -10049,7 +9879,7 @@ void Maps::rebaseRollingDragAtVisibleEndpoint() {
 }
 
 bool Maps::beginDragPreview(uint8_t baseZoom) {
-  if (!mapSet.vectorMap || Maps::canvasMap == nullptr ||
+  if (Maps::canvasMap == nullptr ||
       pinchPresentation.active || pinchPresentation.settlementPending ||
       dragPreviewController.active()) {
     return false;
@@ -10158,8 +9988,7 @@ bool Maps::beginDragPreview(uint8_t baseZoom) {
   hideRollingForeground();
   lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
   if (dragPresentation.hasBackdrop && Maps::canvasMapTemp != nullptr) {
-    const uint16_t height =
-        mapSet.mapFullScreen ? Maps::mapScrFull : Maps::mapScrHeight;
+    const uint16_t height = Maps::mapScrFull;
     const double backdropRatio = map_transform::backdropPresentationRatio(
         1.0, dragPresentation.baseZoom, dragPresentation.backdropZoom);
     const uint32_t backdropLvScale = static_cast<uint32_t>(
@@ -10391,8 +10220,7 @@ bool Maps::beginPinchPreview(int16_t midpointX, int16_t midpointY,
   lv_obj_update_layout(Maps::canvasMap);
   lv_area_t canvasArea;
   lv_obj_get_coords(Maps::canvasMap, &canvasArea);
-  const uint16_t viewportHeight =
-      mapSet.mapFullScreen ? Maps::mapScrFull : Maps::mapScrHeight;
+  const uint16_t viewportHeight = Maps::mapScrFull;
   const auto currentExtent =
       canvasExtent(Maps::canvasMap, Maps::mapScrWidth, viewportHeight);
   const bool usesRollingRaster =
@@ -10672,8 +10500,7 @@ void Maps::finishPinchSettlement() {
   lv_obj_update_layout(Maps::canvasMap);
   lv_area_t canvasArea;
   lv_obj_get_coords(Maps::canvasMap, &canvasArea);
-  const uint16_t viewportHeight =
-      mapSet.mapFullScreen ? Maps::mapScrFull : Maps::mapScrHeight;
+  const uint16_t viewportHeight = Maps::mapScrFull;
   const auto currentExtent =
       canvasExtent(Maps::canvasMap, Maps::mapScrWidth, viewportHeight);
   const int32_t pivotScreenX = pinchPresentation.capturedFollowGps
@@ -10743,15 +10570,6 @@ void Maps::updateArrowColor() {
     return;
 
   updateCurrentPositionMarker(Maps::canvasArrow, 0.0, true);
-}
-
-/**
- * @brief Generate render map
- *
- * @param zoom -> Zoom Level
- */
-void Maps::generateRenderMap(uint8_t zoom) {
-  // Render Map not supported in Arduino_GFX mode
 }
 
 /**
@@ -10943,7 +10761,7 @@ void Maps::updatePositionOverlay() {
       return;
     }
 
-    uint16_t h = mapSet.mapFullScreen ? Maps::mapScrFull : Maps::mapScrHeight;
+    uint16_t h = Maps::mapScrFull;
     const uint16_t containerWidth = lv_obj_get_width(mapTile);
     const uint16_t containerHeight = lv_obj_get_height(mapTile);
     const int16_t mapOriginX =
@@ -11076,7 +10894,6 @@ bool Maps::generateVectorMap(uint8_t requestedZoom) {
     return false;
   }
 
-  mapTileSize = vectorMapTileSize;
   zoomLevel = map_transform::clampRuntimeZoom(requestedZoom);
   RenderRequest request;
   if (!buildRenderRequest(zoomLevel, millis(), request)) {
@@ -11104,7 +10921,6 @@ bool Maps::prepareVectorMapForScreen(uint8_t requestedZoom,
     return false;
   }
 
-  mapTileSize = vectorMapTileSize;
   zoomLevel = map_transform::clampRuntimeZoom(requestedZoom);
   RenderRequest request;
   if (!buildRenderRequestForScreen(zoomLevel, millis(), true,
@@ -11130,23 +10946,7 @@ void Maps::setWaypoint(double wptLat, double wptLon) {
  *
  */
 void Maps::updateMap() {
-  Maps::oldMapTile = {};
   Maps::isPosMoved = true;
-}
-
-/**
- * @brief Pan current map
- *
- * @param dx
- * @param dy
- */
-void Maps::panMap(int8_t dx, int8_t dy) {
-  Maps::currentMapTile.tilex += dx;
-  Maps::currentMapTile.tiley += dy;
-  Maps::currentMapTile.lon =
-      Maps::tilex2lon(Maps::currentMapTile.tilex, Maps::currentMapTile.zoom);
-  Maps::currentMapTile.lat =
-      Maps::tiley2lat(Maps::currentMapTile.tiley, Maps::currentMapTile.zoom);
 }
 
 /**
@@ -11157,12 +10957,6 @@ void Maps::panMap(int8_t dx, int8_t dy) {
  */
 void Maps::centerOnGps(double lat, double lon) {
   Maps::followGps = true;
-  Maps::currentMapTile.tilex = Maps::lon2tilex(lon, Maps::currentMapTile.zoom);
-  Maps::currentMapTile.tiley = Maps::lat2tiley(lat, Maps::currentMapTile.zoom);
-  Maps::currentMapTile.lat = lat;
-  Maps::currentMapTile.lon = lon;
-
-  // CRITICAL: Also set Maps::point which is used by generateVectorMap
   Maps::point.x = Maps::lon2x(lon);
   Maps::point.y = Maps::lat2y(lat);
   Maps::isPosMoved = true;
@@ -11188,69 +10982,15 @@ void Maps::centerOnCoordinate(double lat, double lon) {
  * @param dy
  */
 void Maps::scrollMap(int16_t dx, int16_t dy) {
-  // SIMPLIFIED: Direct displacement without inertia
-  // The inertia logic was causing oscillation because residual momentum
-  // from previous drags wasn't being reset between touch sessions.
-
-  if (mapSet.vectorMap) {
-    const auto worldDelta = map_transform::screenToWorld(
-        {static_cast<double>(dx), static_cast<double>(dy)}, zoom,
-        visibleMapRotation());
-    Maps::point.x += static_cast<int32_t>(std::round(worldDelta.x));
-    Maps::point.y += static_cast<int32_t>(std::round(worldDelta.y));
-    ESP_LOGI(TAG, "scrollMap (Vector): dx=%d dy=%d zoom=%d -> point(%d, %d)",
-             dx, dy, zoom, Maps::point.x, Maps::point.y);
-    Maps::isPosMoved = true;
-    Maps::followGps = false;
-    return;
-  }
-
-  // For non-vector (render) maps, update tile offsets directly
-  Maps::offsetX += (int16_t)dx;
-  Maps::offsetY += (int16_t)dy;
-
-  Maps::scrollUpdated = false;
+  // Direct displacement without inertia: residual momentum from an earlier
+  // drag made the map oscillate.
+  const auto worldDelta = map_transform::screenToWorld(
+      {static_cast<double>(dx), static_cast<double>(dy)}, zoom,
+      visibleMapRotation());
+  Maps::point.x += static_cast<int32_t>(std::round(worldDelta.x));
+  Maps::point.y += static_cast<int32_t>(std::round(worldDelta.y));
+  ESP_LOGI(TAG, "scrollMap: dx=%d dy=%d zoom=%d -> point(%d, %d)", dx, dy,
+           zoom, Maps::point.x, Maps::point.y);
+  Maps::isPosMoved = true;
   Maps::followGps = false;
-
-  if (Maps::offsetX <= -Maps::scrollThreshold) {
-    Maps::tileX--;
-    Maps::offsetX += Maps::renderMapTileSize;
-    Maps::scrollUpdated = true;
-  } else if (offsetX >= Maps::scrollThreshold) {
-    Maps::tileX++;
-    Maps::offsetX -= Maps::renderMapTileSize;
-    Maps::scrollUpdated = true;
-  }
-
-  if (Maps::offsetY <= -Maps::scrollThreshold) {
-    Maps::tileY--;
-    Maps::offsetY += Maps::renderMapTileSize;
-    Maps::scrollUpdated = true;
-  } else if (Maps::offsetY >= Maps::scrollThreshold) {
-    Maps::tileY++;
-    Maps::offsetY -= Maps::renderMapTileSize;
-    Maps::scrollUpdated = true;
-  }
-
-  if (Maps::scrollUpdated) {
-    int8_t deltaTileX = Maps::tileX - Maps::lastTileX;
-    int8_t deltaTileY = Maps::tileY - Maps::lastTileY;
-    Maps::panMap(deltaTileX, deltaTileY);
-    // Maps::preloadTiles(deltaTileX, deltaTileY); // Preloading uses
-    // TFT_eSprite, disabled for now
-    Maps::lastTileX = Maps::tileX;
-    Maps::lastTileY = Maps::tileY;
-  }
-}
-
-/**
- * @brief Preload Tiles for map scrolling
- *
- * @param dirX
- * @param dirY
- */
-void Maps::preloadTiles(int8_t dirX, int8_t dirY) {
-  // Preloading not implemented for LVGL/Arduino_GFX yet
-  (void)dirX;
-  (void)dirY;
 }

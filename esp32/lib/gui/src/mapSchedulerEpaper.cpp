@@ -244,8 +244,6 @@ void markSubmittedForRenderAhead(uint32_t nowMs, CourseFix) {
   epaperArmedRenderReasons = 0;
 }
 
-void markRendered(uint32_t, CourseFix) { epaperArmedRenderReasons = 0; }
-
 uint32_t markInterrupted() {
   epaperNavigationScheduler.markInterrupted();
   return mapReasonsForEpaperReasons(

@@ -4,6 +4,8 @@
  */
 
 #include "notifyBar.hpp"
+#include "../../tft/tft.hpp"
+#include "../../gps/gps.hpp"
 #include "uiUpdatePolicy.hpp"
 
 #include <WiFi.h>

@@ -7,6 +7,9 @@
  */
 
 #include "mainScr.hpp"
+#include "../../battery/battery.hpp"
+#include "../../gps/gps.hpp"
+#include "../../tft/tft.hpp"
 #include "mainScreenRegistry.hpp"
 #include "worldRadioScr.hpp"
 #include "elevationScr.hpp"
@@ -317,13 +320,6 @@ uint64_t settingsSignature() {
   hashScalar(hash, mapRenderSettings.defaultScreen);
   hashScalar(hash, mapRenderSettings.disconnectedSleepTimeoutSeconds);
   hashScalar(hash, mapRenderSettings.navigationOverlayVisibilityMask);
-  hashScalar(hash, mapSet.showMapCompass);
-  hashScalar(hash, mapSet.compassRotation);
-  hashScalar(hash, mapSet.mapRotationComp);
-  hashScalar(hash, mapSet.mapFullScreen);
-  hashScalar(hash, mapSet.showMapSpeed);
-  hashScalar(hash, mapSet.vectorMap);
-  hashScalar(hash, mapSet.showMapScale);
   hashScalar(hash, zoom);
   return hash;
 }
@@ -455,8 +451,7 @@ void requestMapRender(map_render_policy::Reason reason) {
 #if MAP_POIS_RUNTIME_ENABLED
           || (activeTile == NEARBY && nearby.showingMap)
 #endif
-          ) &&
-         mapSet.vectorMap;
+          );
 }
 
 [[maybe_unused]] static map_pinch_zoom::Frame
@@ -572,7 +567,7 @@ static void serviceMapPinchZoomOutBackdrop() {
   }
   static uint32_t idleSinceMs = 0;
   const bool canPrepare =
-      isMainScreen && activeTile == MAP && mapSet.vectorMap &&
+      isMainScreen && activeTile == MAP &&
       zoom < map_transform::kMaximumRuntimeZoom &&
       !mapPinchOwnsInput() && !isScrollingMap && !mapView.isPosMoved &&
       !mapView.redrawMap && currentMapTouchContactCount() == 0;
@@ -774,9 +769,7 @@ static int16_t mapInteractionAnchorX() {
 }
 
 static int16_t mapInteractionAnchorY() {
-  const uint16_t mapHeight =
-      mapSet.mapFullScreen ? mapView.mapScrFull : mapView.mapScrHeight;
-  return gui_layout::mapScreenAnchorY(TFT_HEIGHT, mapHeight);
+  return gui_layout::mapScreenAnchorY(TFT_HEIGHT, mapView.mapScrFull);
 }
 
 static bool currentCourseUpHeading(uint16_t &headingDegrees) {
@@ -946,8 +939,7 @@ static void applyMapRotationForTile(tileName tile) {
 }
 
 static void prepareNextMapScreenRenderAhead(tileName current) {
-  if (isMapBackedTile(current) || !mapSet.vectorMap ||
-      !mapView.hasMapCanvas()) {
+  if (isMapBackedTile(current) || !mapView.hasMapCanvas()) {
     mapRenderAheadPending = false;
     return;
   }
@@ -1547,23 +1539,15 @@ void updateMap(lv_event_t *event) {
   }
 
   if (mapView.isPosMoved) {
-    if (mapSet.vectorMap) {
-      const uint32_t submittedAtMs = millis();
-      if (!mapView.generateVectorMap(zoom)) {
-        // No UI work was blocked and the last complete frame remains visible.
-        // A missing course-up heading is intentionally deferred until either
-        // measured course or route geometry becomes valid.
-        return;
-      }
-      mapView.isPosMoved = false;
-      map_scheduler::markSubmitted(submittedAtMs, currentMapFix);
-    } else {
-      power_metrics::MapRenderMeasurement powerMeasurement;
-      mapView.generateRenderMap(zoom);
-      powerMeasurement.finish(true);
-      mapView.isPosMoved = false;
-      map_scheduler::markRendered(millis(), currentMapFix);
+    const uint32_t submittedAtMs = millis();
+    if (!mapView.generateVectorMap(zoom)) {
+      // No UI work was blocked and the last complete frame remains visible.
+      // A missing course-up heading is intentionally deferred until either
+      // measured course or route geometry becomes valid.
+      return;
     }
+    mapView.isPosMoved = false;
+    map_scheduler::markSubmitted(submittedAtMs, currentMapFix);
     if (mapView.takeDeferredVectorRedraw())
       requestMapRender(map_render_policy::Reason::Heading);
   }
@@ -1722,20 +1706,18 @@ void scrollMapEvent(lv_event_t *event) {
 
         dragStarted = true;
         mapTapController.cancel();
-        if (mapSet.vectorMap) {
-          pendingDx = gui_layout::mapDragDelta(p.x - pressStartX);
-          pendingDy = gui_layout::mapDragDelta(p.y - pressStartY);
-          dragPreviewStarted = mapView.beginDragPreview(zoom);
-          if (dragPreviewStarted) {
-            mapView.updateDragPreview(static_cast<int16_t>(pendingDx),
-                                      static_cast<int16_t>(pendingDy));
+        pendingDx = gui_layout::mapDragDelta(p.x - pressStartX);
+        pendingDy = gui_layout::mapDragDelta(p.y - pressStartY);
+        dragPreviewStarted = mapView.beginDragPreview(zoom);
+        if (dragPreviewStarted) {
+          mapView.updateDragPreview(static_cast<int16_t>(pendingDx),
+                                    static_cast<int16_t>(pendingDy));
 #if MAP_POIS_RUNTIME_ENABLED
-            refreshNearbyMarkers(millis());
+          refreshNearbyMarkers(millis());
 #endif
-          } else {
-            pendingDx = 0;
-            pendingDy = 0;
-          }
+        } else {
+          pendingDx = 0;
+          pendingDy = 0;
         }
         last_x = p.x;
         last_y = p.y;
@@ -1864,12 +1846,7 @@ void zoomInEvent(lv_event_t *event) {
   if (mapPinchOwnsInput() || mapMultiTouchSuppressesPrimary()) {
     return;
   }
-  if (!mapSet.vectorMap) {
-    if (zoom >= minZoom && zoom < maxZoom)
-      zoom++;
-  } else {
-    (void)requestVectorRuntimeZoom(-1);
-  }
+  (void)requestVectorRuntimeZoom(-1);
 
   lv_obj_send_event(mapTile, LV_EVENT_REFRESH, NULL);
 }
@@ -1883,12 +1860,7 @@ void zoomOutEvent(lv_event_t *event) {
   if (mapPinchOwnsInput() || mapMultiTouchSuppressesPrimary()) {
     return;
   }
-  if (!mapSet.vectorMap) {
-    if (zoom <= maxZoom && zoom > minZoom)
-      zoom--;
-  } else {
-    (void)requestVectorRuntimeZoom(1);
-  }
+  (void)requestVectorRuntimeZoom(1);
 
   lv_obj_send_event(mapTile, LV_EVENT_REFRESH, NULL);
 }

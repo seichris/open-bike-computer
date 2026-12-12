@@ -177,11 +177,11 @@ class Session:
         """The next SYS status line (one every five guest seconds)."""
         found = self.wait_serial(
             r"SYS: [^\n]*screen=(\w+) tile=(\w+)[^\n]*"
-            r"mapFlags\[pos=(\d) redraw=(\d) follow=(\d) vector=(\d) zoom=(\d+)\][^\n]*\n", seconds)
+            r"mapFlags\[pos=(\d) redraw=(\d) follow=(\d) zoom=(\d+)\][^\n]*\n", seconds)
         if not found:
             return None
         return {"screen": found[1], "tile": found[2], "pos": int(found[3]), "redraw": int(found[4]),
-                "follow": int(found[5]), "vector": int(found[6]), "zoom": int(found[7]), "line": found[0].strip()}
+                "follow": int(found[5]), "zoom": int(found[6]), "line": found[0].strip()}
 
     def settle(self, quiet=1.5, limit=40):
         """Wait until the panel has not changed for `quiet` guest seconds."""

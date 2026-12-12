@@ -16,7 +16,6 @@
 // #include "../../compass/compass.hpp" // Circular dependency if not careful,
 // but likely needed for getHeading
 #include "../../ble_navigation/ble_navigation.hpp"
-#include "../../settings/settings.hpp"
 #include "../../storage/storage.hpp"
 #include "../../renderer_diagnostics/renderer_diagnostics_policy.hpp"
 #include "../../renderer_tuning/renderer_tuning.hpp"
@@ -56,9 +55,10 @@ struct BakedRoute;
 #include "map_projection.hpp"
 #include <Arduino.h>
 
-// Forward declarations
-struct MapSettings;
 namespace map_terrain { class LineSurface; }
+
+// The map's runtime zoom level, shared by the UI, BLE settings and the map.
+extern uint8_t zoom;
 
 class Maps {
 public:
@@ -99,23 +99,6 @@ public:
   };
 
 private:
-  // Render Map
-  struct MapTile // Tile Map structure
-  {
-    char file[255];
-    uint32_t tilex;
-    uint32_t tiley;
-    uint8_t zoom;
-    double lat;
-    double lon;
-  };
-  uint16_t lon2posx(float f_lon, uint8_t zoom, uint16_t tileSize);
-  uint16_t lat2posy(float f_lat, uint8_t zoom, uint16_t tileSize);
-  uint32_t lon2tilex(double f_lon, uint8_t zoom);
-  uint32_t lat2tiley(double f_lat, uint8_t zoom);
-  double tilex2lon(uint32_t tileX, uint8_t zoom);
-  double tiley2lat(uint32_t tileY, uint8_t zoom);
-
   // Vector Map
   static const int32_t MAPBLOCK_MASK =
       (1 << MAPBLOCK_SIZE_BITS) - 1; // ...00000000111111111111
@@ -782,12 +765,6 @@ private:
   // Common
   static const uint16_t tileHeight = 466;        // Tile 9x9 Height Size
   static const uint16_t tileWidth = 466;         // Tile 9x9 Width Size
-  static const uint16_t renderMapTileSize = 256; // Render map tile size
-  static const uint16_t scrollThreshold =
-      renderMapTileSize / 2; // Smooth scroll threshold
-  static const uint16_t vectorMapTileSize =
-      tileHeight / 2;        // Vector map tile size
-  uint16_t mapTileSize;      // Actual map tile size (render or vector map)
   uint16_t wptPosX, wptPosY; // Waypoint position on screen map
   lv_obj_t *positionOverlay = nullptr; // Shared rider arrow and friend layer
   lv_obj_t *canvasArrow;     // Canvas for Navigation Arrow in map
@@ -806,20 +783,10 @@ private:
     double lon_max;
   };
   tileBounds totalBounds; // Map boundaries
-  struct ScreenCoord      // Screen postion from GPS coordinates
-  {
-    uint16_t posX;
-    uint16_t posY;
-  };
-  ScreenCoord navArrowPosition; // Navigation Arrow position on screen
-  tileBounds getTileBounds(uint32_t tileX, uint32_t tileY, uint8_t zoom);
   bool isCoordInBounds(double lat, double lon, tileBounds bound);
-  ScreenCoord coord2ScreenPos(double lon, double lat, uint8_t zoomLevel,
-                              uint16_t tileSize);
   void coords2map(double lat, double lon, tileBounds bound, uint16_t *pixelX,
                   uint16_t *pixelY);
   void showNoMap(lv_obj_t *canvas, bool sdPresent);
-  void drawMapWidgets(const MapSettings &mapSettings);
   void resetPinchPresentationVisuals();
 
   struct PinchZoomOutBackdrop {
@@ -921,28 +888,14 @@ public:
     bool loaded = false;
     map_probe_diagnostics::Result probe;
   };
-  uint16_t mapScrHeight;  // Screen map size height
   uint16_t mapScrWidth;   // Screen map size width
-  uint16_t mapScrFull;    // Screen map size in full screen
+  uint16_t mapScrFull;    // Screen map size height (always full screen)
   bool redrawMap = true;  // Flag to indicate need redraw Map
   bool isPosMoved = true; // Flag when current position changes (vector map)
   bool followGps = true;  // Flag to indicate if map follow GPS signal
-  MapTile oldMapTile;     // Old Map tile coordinates and zoom
-  MapTile currentMapTile; // Current Map tile coordinates and zoom
-  MapTile roundMapTile;   // Boundaries Map tiles
-  int8_t tileX = 0;       // Map tile x counter
-  int8_t tileY = 0;       // Map tile y counter
-  int16_t offsetX = 0;    // Accumulative X scroll map offset
-  int16_t offsetY = 0;    // Accumulative Y scroll map offset
-  bool scrollUpdated =
-      false; // Flag to indicate when map was scrolled and needs to update
-  int8_t lastTileX = 0;
-  int8_t lastTileY = 0;
 
   Maps();
-  MapTile getMapTile(double lon, double lat, uint8_t zoomLevel, int8_t offsetX,
-                     int8_t offsetY);
-  void initMap(uint16_t mapHeight, uint16_t mapWidth, uint16_t mapFull);
+  void initMap(uint16_t mapWidth, uint16_t mapHeight);
   // Called once by setup() with Storage::mapStorageRoot(), before any render.
   // Sets the legacy default folder without touching storage.
   void bindMapStorageRoot(const char *root);
@@ -992,7 +945,6 @@ public:
 #if DEVICE_REMOTE_DEBUG
   void noteColdMapPanelFlush(uint32_t nowMs);
 #endif
-  void generateRenderMap(uint8_t zoom);
   bool generateVectorMap(uint8_t zoom);
   bool prepareVectorMapForScreen(uint8_t zoom, bool guidanceScreenActive);
   bool serviceRenderPipeline(uint32_t nowMs);
@@ -1019,11 +971,9 @@ public:
   void updateSocialOverlay();
   void setWaypoint(double wptLat, double wptLon);
   void updateMap();
-  void panMap(int8_t dx, int8_t dy);
   void centerOnGps(double lat, double lon);
   void centerOnCoordinate(double lat, double lon);
   void scrollMap(int16_t dx, int16_t dy);
-  void preloadTiles(int8_t dirX, int8_t dirY);
   bool preparePinchZoomOutBackdrop(uint8_t baseZoom);
   bool hasPinchZoomOutBackdrop(uint8_t baseZoom) const;
   void invalidatePinchZoomOutBackdrop();

@@ -7,6 +7,7 @@
  */
 
 #include "maps.hpp"
+#include "../../gps/gps.hpp"
 #include "mapCamera.hpp"
 #include "mapPresentation.hpp"
 #include "../../ble_navigation/ble_navigation.hpp"

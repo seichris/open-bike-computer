@@ -250,10 +250,13 @@ NoHistory / PositionKnown / CompleteKnown / HeadingInvalidated.
 signatures; `0` is the "never observed" sentinel for FNV hashes; epochs bumped from
 four places (`:4494`, `:6500`, `:6959`, `:7090`).
 
-**MAP-8 Legacy redraw flags** — `maps.hpp:755-757` `isPosMoved`, `redrawMap`, `followGps`.
+**MAP-8 Legacy redraw flags** — `maps.hpp:893-895` `isPosMoved`, `redrawMap`, `followGps`.
 Set true in 32 places in `maps.cpp` and 18 in `gui/src`; cleared only in `mainScr.cpp`
 (`:979`, `:1297`, `:1549-1564`, `:2784`). Coexists with the epoch
 pipeline; `isPosMoved` stays pending while a course-up heading is deferred (undocumented).
+The inherited IceNav raster-tile path and the constant `mapSet` flags (always vector, always
+full screen) that branched around these flags were removed on 2026-12-12; the map is only
+the vector render worker, and its height is always the screen height (`mapScrFull`).
 
 **MAP-9 Pinch presentation** — `maps.hpp:674-699` `pinchPresentation.active/
 settlementPending/capturedFollowGps/hasZoomOutBackdrop`, `:612` backdrop `prepared`.

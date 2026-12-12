@@ -62,10 +62,6 @@ void markSubmittedForRenderAhead(uint32_t nowMs, CourseFix course) {
   mapRenderScheduler.markSubmitted(nowMs, course());
 }
 
-void markRendered(uint32_t nowMs, CourseFix course) {
-  mapRenderScheduler.markRendered(nowMs, course());
-}
-
 uint32_t markInterrupted() {
   mapRenderScheduler.markInterrupted();
   return mapRenderScheduler.pendingForcedReasons();

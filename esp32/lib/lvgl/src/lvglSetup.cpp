@@ -7,6 +7,7 @@
  */
 
 #include "lvglSetup.hpp"
+#include "../../gps/gps.hpp"
 #include "../../power/power.hpp"
 #include "../../gui/src/mainScr.hpp"
 #include "../../gui/src/mainScreenEntryPolicy.hpp"
@@ -18,14 +19,11 @@ lv_display_t *display;
 lv_style_t styleThemeBkg;  // New Main Background Style
 lv_style_t styleObjectBkg; // New Objects Background Color
 
-#include "../../settings/settings.hpp"
-
 Power power;
 
 // External UI objects needed for direct map loading
 extern Maps mapView;
 extern bool isReady;
-extern MapSettings mapSet;
 extern Gps gps;
 
 
@@ -129,7 +127,6 @@ void loadMainScreen() {
   // The configured screen owns profile, zoom, projection, and the one initial
   // render. This avoids flashing a hard-coded flat Map frame before the saved
   // Map + Navigation bird's-eye screen is applied.
-  mapSet.vectorMap = true;
   main_screen_entry_policy::enter(
       [&]() {
         mapView.centerOnGps(gps.gpsData.latitude, gps.gpsData.longitude);

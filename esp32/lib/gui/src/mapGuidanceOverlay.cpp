@@ -4,6 +4,7 @@
  */
 
 #include "mapGuidanceOverlay.hpp"
+#include "../../tft/tft.hpp"
 #include "../../board/board.hpp"
 #include "mapGuidanceLayout.hpp"
 #include "navScr.hpp"
