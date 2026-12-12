@@ -632,7 +632,8 @@ class StravaRideSettler:
             forgotten_uploads = connection.execute(
                 """
                 UPDATE strava_ride_sends SET upload_id = NULL, upload_id_given_at = NULL
-                WHERE upload_id IS NOT NULL AND COALESCE(upload_id_given_at, 0) <= ?
+                WHERE upload_id IS NOT NULL
+                  AND COALESCE(upload_id_given_at, reported_at, granted_at) <= ?
                 """,
                 (cutoff,),
             ).rowcount

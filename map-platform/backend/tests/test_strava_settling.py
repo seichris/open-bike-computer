@@ -11,6 +11,7 @@ from map_platform.strava_client import (
     StravaUploadAnswer,
     StravaUsage,
 )
+from map_platform.strava_integrations import StravaIntegrationStore
 from map_platform.strava_rides import StravaRideReport, StravaSendBudget
 from map_platform.strava_settling import (
     LIST_READ_AFTER,
@@ -389,6 +390,36 @@ class StravaSettlingTests(StravaRideTests):
         self.clock.value = start + 13.5 * DAY
         self.settler.prune()
         self.assertEqual(self.state()["state"], "couldNotConfirm")
+
+    def test_upload_ids_from_before_their_clock_keep_their_seven_days(self):
+        # A send stored before sends had their own ID clock.
+        self.sent()
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute("UPDATE strava_ride_sends SET upload_id_given_at = NULL")
+        StravaIntegrationStore(self.store.path, key_ring=self.ring, clock=self.clock)
+        self.clock.value = self.granted_at + 3600
+        self.settler.prune()
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT upload_id, upload_id_given_at FROM strava_ride_sends"
+                ).fetchone(),
+                ("9007199254740995", self.granted_at),
+            )
+            # Without the backfill, the prune still counts from the report.
+            connection.execute("UPDATE strava_ride_sends SET upload_id_given_at = NULL")
+        self.settler.prune()
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT upload_id FROM strava_ride_sends").fetchone()[0],
+                "9007199254740995",
+            )
+        self.clock.value = self.granted_at + 7 * DAY + 1
+        self.settler.prune()
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertIsNone(
+                connection.execute("SELECT upload_id FROM strava_ride_sends").fetchone()[0],
+            )
 
     def test_a_usage_check_waits_through_a_hold(self):
         authorization = self.connect(PHONE)

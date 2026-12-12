@@ -1684,6 +1684,15 @@ class StravaIntegrationStore:
                     ("upload_id_given_at", "REAL"),
                 ):
                     self._add_column_if_missing(connection, "strava_ride_sends", column, definition)
+                # Sends from before the column: Strava gave their upload ID no
+                # later than the report, so their seven days start there.
+                connection.execute(
+                    """
+                    UPDATE strava_ride_sends
+                    SET upload_id_given_at = COALESCE(reported_at, granted_at)
+                    WHERE upload_id IS NOT NULL AND upload_id_given_at IS NULL
+                    """
+                )
                 _create_settle_tables(connection)
                 connection.execute(
                     """
