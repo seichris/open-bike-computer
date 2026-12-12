@@ -347,7 +347,9 @@ class NavigationEngine: NSObject, ObservableObject {
         resetDetourState()
         if mode == .offline, !isTestMode,
            let source = RouteProviderPolicyV1.bicycleDetourRouteSource(sharedRoute.provider) {
-            var engine = SavedRouteDetourEngineV1(route: sharedRoute)
+            var engine = SavedRouteDetourEngineV1(
+                route: sharedRoute, confirmedProgress: runtime.snapshot?.distanceAlongGeometryMeters ?? 0
+            )
             _ = engine.networkChanged(available: detourNetworkAvailable, latestSample: nil, now: now())
             detourEngine = engine
             detourRouteSource = source
@@ -988,13 +990,13 @@ class NavigationEngine: NSObject, ObservableObject {
         currentInstruction = maneuverSnapshot.instruction
         distanceToManeuver = maneuverSnapshot.distance
         currentIconID = maneuverSnapshot.iconID
-        // Remaining = rest of the detour + saved route beyond the rejoin point.
-        let geometryTotal = detourEngine?.geometry.totalMeters ?? savedRoute.distanceMeters
-        let scale = geometryTotal > 0 ? savedRoute.distanceMeters / geometryTotal : 1
-        let rejoinAlong = (detourEngine?.detourTarget?.distanceAlongMeters ?? 0) * scale
-        let remaining = detour.routeRemainingDistanceMeters + max(savedRoute.distanceMeters - rejoinAlong, 0)
-        lastRouteRemainingMeters = remaining
-        updateNavigationSummary(route: savedRoute, remainingDistance: remaining)
+        if let engine = detourEngine {
+            let trip = engine.tripSnapshot(for: detour, at: currentLocation.timestamp)
+            lastRouteRemainingMeters = trip.routeRemainingDistanceMeters
+            routeRemainingDistance = trip.routeRemainingDistanceMeters
+            expectedArrivalDate = trip.expectedArrival
+            routeRemainingTime = trip.expectedArrival.map { max(0, $0.timeIntervalSince(currentLocation.timestamp)) }
+        }
         if let held = navigationRuntime.snapshot, let along = held.distanceAlongGeometryMeters {
             let progress = NavigationElevationProgressV1(
                 navigationGeneration: held.navigationGeneration,
@@ -1157,6 +1159,8 @@ class NavigationEngine: NSObject, ObservableObject {
             lastRideLocation = gpsLocation
         }
 
+        // The saved runtime is held during a detour. Its summary is stale.
+        guard detourEngine?.phase != .following else { return }
         if isNavigating, let route = currentRoute, routeLocation != nil,
            let runtimeSnapshot = navigationRuntime.snapshot {
             let remaining = runtimeSnapshot.routeRemainingDistanceMeters

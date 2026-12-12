@@ -488,9 +488,26 @@ nonisolated struct SavedRouteDetourEngineV1 {
     private var detourEndSince: Date?
     private var recoveringFromDetourEnd = false
 
-    init(route: NavigationRouteV1, policy: SavedRouteDetourPolicyV1 = .production) {
+    init(route: NavigationRouteV1, policy: SavedRouteDetourPolicyV1 = .production, confirmedProgress: Double = 0) {
         self.policy = policy
         geometry = SavedRouteGeometryV1(route: route)
+        confirmedProgressMeters = min(max(0, confirmedProgress), geometry.totalMeters)
+    }
+
+    /// Keep the active leg's maneuver and geometry, but report the entire trip.
+    func tripSnapshot(for leg: NavigationSnapshotV1, at timestamp: Date) -> NavigationSnapshotV1 {
+        guard let target = detourTarget, geometry.totalMeters > 0 else { return leg }
+        let tail = max(0, 1 - target.distanceAlongMeters / geometry.totalMeters)
+        var trip = leg
+        trip.routeRemainingDistanceMeters += tail * geometry.route.distanceMeters
+        if let duration = geometry.route.expectedTravelTimeSeconds, geometry.route.distanceMeters > 0 {
+            let legTime = leg.expectedArrival?.timeIntervalSince(timestamp) ??
+                duration * leg.routeRemainingDistanceMeters / geometry.route.distanceMeters
+            trip.expectedArrival = timestamp.addingTimeInterval(max(0, legTime) + tail * duration)
+        } else if tail > 0 {
+            trip.expectedArrival = nil
+        }
+        return trip
     }
 
     /// While true the host must not feed fixes to the saved route's runtime.

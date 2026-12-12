@@ -420,8 +420,17 @@ enum WatchOnlineNavigationTests {
             updatedAt: Date()
         ))
 
+        harness.settings.setUseWatchCellularConnection(true)
+        harness.network.send(.available)
         harness.manager.recoverIfNeeded()
         await settle()
+        harness.provider.outcomes = [.success(reroutedRoute())]
+        emitOffRoute(harness)
+        harness.manager.recalculateOnlineRoute()
+        await settle()
+        let recovered = try harness.journal.load(now: Date())
+        expect(harness.provider.requests.isEmpty && !harness.manager.canRecalculateOnline &&
+               recovered?.identity == identity, "recovery preserves installed identity and forbids replacement")
         expect(
             harness.manager.shouldPresentNavigation &&
                 harness.manager.snapshot?.routeID == savedRoute.id &&
@@ -470,6 +479,26 @@ enum WatchOnlineNavigationTests {
             try archive.encoded(purpose: .offlineNavigation),
             expectedIdentity: WatchRouteIdentityV1(archive: archive)
         )
+        let far = CLLocation(latitude: 0.004, longitude: 0)
+        offlineHarness.location.latestLocation = far
+        offlineHarness.manager.startInstalledRoute(routeID: offlineRoute.id)
+        offlineHarness.location.emit(CLLocation(latitude: 0.0041, longitude: 0))
+        offlineHarness.settings.setUseWatchCellularConnection(true)
+        offlineHarness.network.send(.unavailable)
+        offlineHarness.manager.recalculateOnlineRoute()
+        await settle()
+        guard case .awaitingStartConfirmation = offlineHarness.manager.state else {
+            fatalError("a second fix bypassed confirmation")
+        }
+        expect(offlineHarness.device.updates.isEmpty && offlineHarness.provider.requests.isEmpty,
+               "no guidance or provider request while pending")
+        offlineHarness.manager.startAnyway()
+        let journal = try offlineHarness.journal.load(now: Date())
+        expect(offlineHarness.device.updates.count == 1 && journal?.identity == WatchRouteIdentityV1(archive: archive),
+               "explicit acceptance activates and checkpoints once")
+        offlineHarness.settings.setUseWatchCellularConnection(false)
+        offlineHarness.network.send(.available)
+        offlineHarness.location.latestLocation = CLLocation(latitude: 0, longitude: 0)
         offlineHarness.manager.startOffline(routeID: offlineRoute.id)
         await settle()
         let base = Date()
@@ -493,6 +522,12 @@ enum WatchOnlineNavigationTests {
                 offlineHarness.manager.snapshot?.offRouteDistanceMeters != nil,
             "offline deviation never invokes a provider"
         )
+        offlineHarness.settings.setUseWatchCellularConnection(true)
+        offlineHarness.manager.recalculateOnlineRoute()
+        await settle()
+        let retained = try offlineHarness.journal.load(now: Date())
+        expect(offlineHarness.provider.requests.isEmpty && retained?.identity == WatchRouteIdentityV1(archive: archive),
+               "enabling routing on a saved ride keeps the original route")
     }
 
     private static func testSavedRouteDetourStopsWhenOnlineRoutingTurnsOff() async throws {
@@ -563,6 +598,20 @@ enum WatchOnlineNavigationTests {
             detours.queries.count == 2 && harness.manager.detourPhase == .requesting,
             "turning online routing back on asks again"
         )
+        let target = detours.queries.last!.rejoin
+        let origin = RouteCoordinateV1(latitude: 0.0006, longitude: 0.0044)
+        let leg = route(id: UUID(), points: [origin, target],
+                        distanceMeters: NavigationGeometryV1.distance(from: origin, to: target))
+        detours.resolve(leg)
+        await settle()
+        let before = harness.manager.snapshot
+        harness.network.send(.unavailable)
+        await settle()
+        let trip = harness.manager.snapshot
+        let tail = NavigationGeometryV1.distance(from: target, to: saved.points.last!)
+        expect(trip == before && trip?.routeID == leg.id && harness.device.updates.last?.routeID == leg.id &&
+               abs((trip?.routeRemainingDistanceMeters ?? 0) - leg.distanceMeters - tail) < 3,
+               "path changes preserve the active cue, window and full trip distance")
     }
 
     private static func testAdvisoryNetworkAndPolicyGeneration() async throws {
@@ -1155,6 +1204,11 @@ private final class TestDetourProvider: BicycleDetourProviding {
     func detour(for query: BicycleDetourQueryV1) async -> BicycleDetourOutcomeV1 {
         queries.append(query)
         return await withCheckedContinuation { pending = $0 }
+    }
+
+    func resolve(_ route: NavigationRouteV1) {
+        pending?.resume(returning: .route(route))
+        pending = nil
     }
 
     func cancel() {

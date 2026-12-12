@@ -24,8 +24,8 @@ struct NavigationSnapshotV1: Equatable {
     let maneuver: ManeuverV1
     let instruction: String
     let distanceToManeuverMeters: Double
-    let routeRemainingDistanceMeters: Double
-    let expectedArrival: Date?
+    var routeRemainingDistanceMeters: Double
+    var expectedArrival: Date?
     let offRouteDistanceMeters: Double?
     let mode: NavigationModeV1
     let routeWindow: Data

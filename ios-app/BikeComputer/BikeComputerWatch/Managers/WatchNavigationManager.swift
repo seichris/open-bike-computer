@@ -110,7 +110,7 @@ final class WatchNavigationManager: ObservableObject {
 
     var canRecalculateOnline: Bool {
         settingsStore.policy == .onlineAllowed &&
-            runtime.route != nil && activeDestination != nil &&
+            !isSavedRide && runtime.route != nil && activeDestination != nil &&
             lastLocation.map(isUsableRoutingLocation) == true &&
             requestTask == nil
     }
@@ -140,7 +140,6 @@ final class WatchNavigationManager: ObservableObject {
     private var runtime = NavigationRuntimeV1()
     private var pendingRecord: InstalledNavigationRouteV1?
     private var pendingMode: NavigationModeV1 = .offline
-    private var pendingAcceptsFarStart = false
     private var pendingFavorite: SyncedCoordinateFavoriteV1?
     private var activeRecord: InstalledNavigationRouteV1?
     private var activeDestination: RouteEndpointV1?
@@ -226,6 +225,7 @@ final class WatchNavigationManager: ObservableObject {
             activeRecord = record
             activeDestination = record.archive.route.destination
             routeAttribution = record.archive.route.provider.attribution
+            configureDetour(mode: mode)
             startedAt = journal.startedAt
             if let recoveredLocation {
                 lastLocation = recoveredLocation
@@ -259,16 +259,14 @@ final class WatchNavigationManager: ObservableObject {
     func startOffline(routeID: UUID) {
         startInstalledRoute(
             routeID: routeID,
-            allowsOnlineRerouting: false,
-            acceptsFarStart: false
+            allowsOnlineRerouting: false
         )
     }
 
     func startInstalledRoute(routeID: UUID) {
         startInstalledRoute(
             routeID: routeID,
-            allowsOnlineRerouting: settingsStore.policy == .onlineAllowed,
-            acceptsFarStart: false
+            allowsOnlineRerouting: settingsStore.policy == .onlineAllowed
         )
     }
 
@@ -317,11 +315,10 @@ final class WatchNavigationManager: ObservableObject {
     func startAnyway() {
         guard case .awaitingStartConfirmation = state,
               let pendingRecord,
-              let lastLocation else { return }
+              let lastLocation, isUsableRoutingLocation(lastLocation) else { return }
         activate(
             pendingRecord,
-            initialLocation: lastLocation,
-            acceptsFarStart: true
+            initialLocation: lastLocation
         )
     }
 
@@ -347,7 +344,6 @@ final class WatchNavigationManager: ObservableObject {
         snapshot = nil
         lastLocation = nil
         pendingRecord = nil
-        pendingAcceptsFarStart = false
         pendingFavorite = nil
         activeRecord = nil
         activeDestination = nil
@@ -381,7 +377,6 @@ final class WatchNavigationManager: ObservableObject {
         snapshot = nil
         lastLocation = nil
         pendingRecord = nil
-        pendingAcceptsFarStart = false
         pendingFavorite = nil
         activeRecord = nil
         activeDestination = nil
@@ -402,15 +397,13 @@ final class WatchNavigationManager: ObservableObject {
 
     private func startInstalledRoute(
         routeID: UUID,
-        allowsOnlineRerouting: Bool,
-        acceptsFarStart: Bool
+        allowsOnlineRerouting: Bool
     ) {
         guard stopNavigation() else { return }
         do {
             let record = try routeLibrary.record(routeID: routeID)
             advanceLifecycleGeneration()
             pendingRecord = record
-            pendingAcceptsFarStart = acceptsFarStart
             pendingMode = if allowsOnlineRerouting {
                 networkMonitor.availability == .unavailable
                     ? .onlineUsingCachedRoute
@@ -421,18 +414,6 @@ final class WatchNavigationManager: ObservableObject {
             activeDestination = record.archive.route.destination
             routeAttribution = record.archive.route.provider.attribution
             resetDetour()
-            if allowsOnlineRerouting,
-               RouteProviderPolicyV1.bicycleDetourRouteSource(record.archive.route.provider) != nil {
-                // Non-destructive: the installed route, its journal and its
-                // attribution stay; a detour only leads back to it.
-                var engine = SavedRouteDetourEngineV1(route: record.archive.route)
-                detourOnlineAllowed = true
-                _ = engine.networkChanged(
-                    available: networkMonitor.availability != .unavailable, latestSample: nil, now: now()
-                )
-                detourEngine = engine
-                detourPhase = engine.phase
-            }
             onlineStatus = allowsOnlineRerouting
                 ? (networkMonitor.availability == .unavailable
                     ? .continuingCachedRoute
@@ -453,6 +434,25 @@ final class WatchNavigationManager: ObservableObject {
 
     // MARK: - Saved-route detours
 
+    private var isSavedRide: Bool {
+        guard let provider = activeRecord?.archive.route.provider else { return false }
+        return RouteProviderPolicyV1.bicycleDetourRouteSource(provider) != nil
+    }
+
+    private func configureDetour(mode: NavigationModeV1) {
+        guard isSavedRide, let route = runtime.route else { return }
+        var engine = SavedRouteDetourEngineV1(
+            route: route, confirmedProgress: runtime.snapshot?.distanceAlongGeometryMeters ?? 0
+        )
+        detourOnlineAllowed = mode != .offline
+        _ = engine.networkChanged(
+            available: detourOnlineAllowed && networkMonitor.availability != .unavailable,
+            latestSample: nil, now: now()
+        )
+        detourEngine = engine
+        detourPhase = engine.phase
+    }
+
     private func receiveDetourFix(_ sample: NavigationLocationSampleV1) {
         guard var engine = detourEngine else { return }
         let saved = engine.isHoldingSavedRoute ? nil : try? runtime.process(sample)
@@ -464,7 +464,8 @@ final class WatchNavigationManager: ObservableObject {
     }
 
     private func publishDetourGuidance(sample: NavigationLocationSampleV1, savedSnapshot: NavigationSnapshotV1?) {
-        if detourEngine?.phase == .following, let detour = detourRuntime.snapshot {
+        if let engine = detourEngine, engine.phase == .following, let leg = detourRuntime.snapshot {
+            let detour = engine.tripSnapshot(for: leg, at: sample.timestamp)
             // Detour guidance goes to the screen and the bike computer; the
             // journal keeps describing the installed route.
             snapshot = detour
@@ -588,6 +589,8 @@ final class WatchNavigationManager: ObservableObject {
         invalidateRequestAfterMaterialMotion(to: sample.coordinate)
 
         switch state {
+        case .awaitingStartConfirmation:
+            return
         case .waitingForLocation:
             guard let pendingRecord,
                   location.horizontalAccuracy <= 100 else { return }
@@ -633,9 +636,6 @@ final class WatchNavigationManager: ObservableObject {
                 initialLocation: initialLocation
             )
             if assessment.requiresConfirmation {
-                runtime = candidate
-            }
-            if assessment.requiresConfirmation && !pendingAcceptsFarStart {
                 state = .awaitingStartConfirmation(
                     routeID: record.archive.routeID,
                     distanceMeters: assessment.distanceToRouteStartMeters
@@ -644,40 +644,33 @@ final class WatchNavigationManager: ObservableObject {
             }
             activate(
                 record,
-                initialLocation: initialLocation,
-                acceptsFarStart: assessment.requiresConfirmation
+                initialLocation: initialLocation
             )
         } catch {
-            pendingAcceptsFarStart = false
             state = .unavailable(String(localized: "Route not installed on this Watch"))
         }
     }
 
     private func activate(
         _ record: InstalledNavigationRouteV1,
-        initialLocation: NavigationLocationSampleV1,
-        acceptsFarStart: Bool
+        initialLocation: NavigationLocationSampleV1
     ) {
         let identity = WatchRouteIdentityV1(archive: record.archive)
         var didActivate = false
         do {
             _ = try routeLibrary.activate(identity)
             didActivate = true
-            if !acceptsFarStart {
-                _ = try runtime.start(
-                    route: record.archive.route,
-                    contentHash: record.archive.contentHash,
-                    mode: pendingMode,
-                    initialLocation: initialLocation
-                )
-            } else {
-                _ = try runtime.process(initialLocation)
-            }
+            _ = try runtime.start(
+                route: record.archive.route,
+                contentHash: record.archive.contentHash,
+                mode: pendingMode,
+                initialLocation: initialLocation
+            )
             activeRecord = record
             activeDestination = record.archive.route.destination
             routeAttribution = record.archive.route.provider.attribution
             pendingRecord = nil
-            pendingAcceptsFarStart = false
+            configureDetour(mode: pendingMode)
             startedAt = now()
             guard let snapshot = runtime.snapshot else {
                 throw NavigationRuntimeError.noActiveRoute
@@ -689,11 +682,9 @@ final class WatchNavigationManager: ObservableObject {
             )
         } catch WatchRouteLibraryError.nearExpiry {
             if didActivate { routeLibrary.deactivate(identity) }
-            pendingAcceptsFarStart = false
             state = .unavailable(String(localized: "Route expires soon — reload on iPhone"))
         } catch {
             if didActivate { routeLibrary.deactivate(identity) }
-            pendingAcceptsFarStart = false
             state = .unavailable(String(localized: "Navigation unavailable"))
         }
     }
@@ -779,7 +770,7 @@ final class WatchNavigationManager: ObservableObject {
 
     private func requestReroute(explicit: Bool) {
         // Saved rides with detours never replace their route.
-        guard detourEngine == nil else { return }
+        guard !isSavedRide, detourEngine == nil else { return }
         guard requestTask == nil,
               settingsStore.policy == .onlineAllowed,
               let activeDestination,
@@ -944,7 +935,12 @@ final class WatchNavigationManager: ObservableObject {
             detourPhase = engine.phase
         }
         guard runtime.route != nil else {
-            if policy == .offlineOnly, pendingFavorite != nil {
+            if pendingRecord != nil {
+                pendingMode = policy == .offlineOnly ? .offline :
+                    (networkMonitor.availability == .unavailable ? .onlineUsingCachedRoute : .online)
+                onlineStatus = policy == .offlineOnly ? .offlinePolicy :
+                    (networkMonitor.availability == .unavailable ? .continuingCachedRoute : .online)
+            } else if policy == .offlineOnly, pendingFavorite != nil {
                 state = .unavailable(String(localized: "Online routing is disabled"))
                 onlineStatus = .offlinePolicy
                 locationService.setNavigationConsumer(
@@ -989,7 +985,10 @@ final class WatchNavigationManager: ObservableObject {
         }
         guard settingsStore.policy == .onlineAllowed else { return }
         guard runtime.route != nil else {
-            if pendingFavorite != nil, availability == .available {
+            if pendingRecord != nil, pendingMode != .offline {
+                pendingMode = availability == .unavailable ? .onlineUsingCachedRoute : .online
+                onlineStatus = availability == .unavailable ? .continuingCachedRoute : .online
+            } else if pendingFavorite != nil, availability == .available {
                 state = .unavailable(String(localized: "Navigation unavailable"))
                 onlineStatus = .routeFailed
             }
@@ -1020,6 +1019,7 @@ final class WatchNavigationManager: ObservableObject {
         self.snapshot = snapshot
         updateStateFromSnapshot(routeID: snapshot.routeID)
         deviceLink.updateNavigation(location: location, snapshot: snapshot)
+        guard detourEngine?.isHoldingSavedRoute != true else { return }
         persistJournal(
             snapshot: snapshot,
             location: location,
@@ -1030,7 +1030,7 @@ final class WatchNavigationManager: ObservableObject {
     private func publishCurrentSnapshot() {
         guard let snapshot = runtime.snapshot,
               let lastLocation else { return }
-        publish(snapshot: snapshot, location: lastLocation)
+        publishDetourGuidance(sample: lastLocation, savedSnapshot: snapshot)
     }
 
     private func updateStateFromSnapshot(routeID: UUID) {
