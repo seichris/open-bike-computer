@@ -270,6 +270,55 @@ class StravaRideTests(unittest.TestCase):
         self.assertEqual(answer["answer"], "needsPermission")
         self.assertNotIn("accessToken", answer)
 
+    def test_a_phone_not_given_private_routes_gets_no_token_that_carries_them(self):
+        authorization = self.connect(PHONE, scope="read,activity:read,activity:write")
+        self.assertEqual(self.ask(PHONE, authorization)["answer"], "grant")
+        # Another phone of the rider grants private routes: the shared token
+        # now carries read_all, which this phone was never given.
+        self.connect(OTHER_PHONE)
+        answer = self.ask(PHONE, authorization, workout=OTHER_WORKOUT)
+        self.assertEqual(answer["answer"], "needsPermission")
+        self.assertNotIn("accessToken", answer)
+        self.assertEqual(
+            self.ask(OTHER_PHONE, authorization, workout=OTHER_WORKOUT, record=OTHER_RECORD)["answer"],
+            "grant",
+        )
+
+    def test_an_authorization_that_ends_during_the_request_gets_nothing(self):
+        authorization = self.connect(PHONE)
+        original = self.integration._usable_connection
+
+        def ended_meanwhile(*args, **kwargs):
+            record = original(*args, **kwargs)
+            self.integration.disconnect(PHONE)
+            return record
+
+        self.integration._usable_connection = ended_meanwhile
+        with self.assertRaises(StravaIntegrationError) as caught:
+            self.ask(PHONE, authorization)
+        self.assertEqual(caught.exception.status_code, 401)
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM strava_ride_sends").fetchone(), (0,))
+        self.assertEqual(self.ride_rows(), 0)
+
+    def test_a_token_replaced_during_the_request_is_not_handed_out(self):
+        authorization = self.connect(PHONE)
+        original = self.integration._usable_connection
+
+        def replaced_meanwhile(*args, **kwargs):
+            record = original(*args, **kwargs)
+            self.integration._usable_connection = original
+            self.clock.value += 60
+            self.connect(PHONE)
+            return record
+
+        self.integration._usable_connection = replaced_meanwhile
+        with self.assertRaises(StravaIntegrationError) as caught:
+            self.ask(PHONE, authorization)
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual(self.ride_rows(), 0)
+        self.assertEqual(self.ask(PHONE, authorization)["answer"], "grant")
+
     # Reports
 
     def test_reports_move_the_ride_and_repeats_change_nothing(self):

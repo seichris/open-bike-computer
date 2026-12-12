@@ -265,7 +265,7 @@ class StravaRideService:
         # and only while the authorization may upload.
         permitted = (
             access.sign_in_confirmed and not access.owned
-            and STRAVA_ACTIVITY_UPLOAD_SCOPE in record.bundle.granted_scopes
+            and _token_may_go_to(access, record)
         )
         token_record = None
         if permitted:
@@ -278,9 +278,22 @@ class StravaRideService:
                 raise StravaIntegrationError(
                     "strava_temporarily_unavailable", status_code=503, retry_after_seconds=1,
                 )
-            permitted = STRAVA_ACTIVITY_UPLOAD_SCOPE in token_record.bundle.granted_scopes
+            permitted = _token_may_go_to(access, token_record)
         now = self._clock()
         with self._immediate() as connection:
+            # The authorization may have ended, or its token been replaced,
+            # while this call read or refreshed it. Its rows are gone then, and
+            # nothing may be created under it again.
+            live = connection.execute(
+                "SELECT token_revision FROM connections WHERE authorization_id = ? AND state = 'active'",
+                (current,),
+            ).fetchone()
+            if live is None:
+                raise StravaIntegrationError("strava_not_connected", status_code=401)
+            if token_record is not None and int(live[0]) != token_record.token_revision:
+                raise StravaIntegrationError(
+                    "strava_temporarily_unavailable", status_code=503, retry_after_seconds=1,
+                )
             answer = self._decide(
                 connection,
                 authorization_id=current,
@@ -443,7 +456,9 @@ class StravaRideService:
             """
             UPDATE strava_rides
             SET state = 'sending', reason = NULL, not_before = NULL, last_send_at = ?,
-                permission_wait_since = NULL, updated_at = ?
+                permission_wait_since = NULL, updated_at = ?,
+                token_refusals = CASE WHEN state = 'waitingForPermission' THEN 0
+                                      ELSE token_refusals END
             WHERE ride_id = ?
             """,
             (now, now, ride["ride_id"]),
@@ -861,6 +876,17 @@ class StravaRideService:
             connection.execute("COMMIT")
         finally:
             connection.close()
+
+
+def _token_may_go_to(access, record) -> bool:
+    """Whether this phone may be handed the token in ``record``: it carries
+    every scope of the grant, so a phone that was not given private routes must
+    not gain them through it."""
+    scopes = record.bundle.granted_scopes
+    return (
+        STRAVA_ACTIVITY_UPLOAD_SCOPE in scopes
+        and ("read_all" not in scopes or access.allows_private)
+    )
 
 
 def _window_end(window: str, now: float) -> float:
