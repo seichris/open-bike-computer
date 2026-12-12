@@ -8738,9 +8738,18 @@ extension NavigationProtocolTests {
                     assert(!packets.contains("DTRNprepare|firmware"), "local refusal sends no prepare")
                     assert(defaults.data(forKey: "firmware.pendingUpdate") == nil,
                            "untransmitted preparation never blocks a second install")
+                    // Ending the reconnect window queues GET_NAME on the
+                    // physical auth characteristic. This navigation-only
+                    // fixture reconnects the same bike for the explicit retry.
+                    ble.clearConnectionStateForTesting()
+                    ready()
                     status(eligible)
                     ble.installNavigationWriteEndpoint(endpoint)
                     packets.removeAll()
+                    let beforeRetry = offers
+                    manager.checkForUpdate(bleManager: ble)
+                    await waitUntil { offers > beforeRetry && !manager.isBusy }
+                    assertEqual(manager.latestManifest?.build, 87, "retry confirms a new connection's offer")
                     manager.installLatest(bleManager: ble)
                     await waitUntil { packets.contains("DSTS") }
                     status(eligible)
