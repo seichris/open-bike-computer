@@ -25,7 +25,7 @@ from map_platform.source_cache import (
 
 class SourceCacheTests(unittest.TestCase):
     def test_default_reserve_applies_to_shadow_and_unknown_length_refresh(self):
-        from map_platform.pipeline import MapBuildPipeline
+        from map_platform.pipeline import BuildingScopeError, MapBuildPipeline
         with tempfile.TemporaryDirectory() as tmp:
             region = SourceRegion("test", "test", "Test", "https://example.invalid/a",
                                   Bounds(0, 0, 1, 1), "backend/data/source-pbf/a.pbf")
@@ -36,7 +36,7 @@ class SourceCacheTests(unittest.TestCase):
             with patch.dict(os.environ, {"MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES": "100"}), \
                     patch("map_platform.source_cache.shutil.disk_usage", return_value=SimpleNamespace(free=1)) as disk, \
                     patch("map_platform.source_cache.urllib.request.urlopen") as fetch:
-                with self.assertRaisesRegex(Exception, "storage admission"):
+                with self.assertRaisesRegex(BuildingScopeError, "storage admission"):
                     pipeline._ensure_source_cached(SimpleNamespace(source_region=region))
                 fetch.assert_not_called()
                 disk.return_value.free = 104

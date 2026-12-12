@@ -281,6 +281,29 @@ class SourceAndJobTests(unittest.TestCase):
                 self.assertEqual(ids, ["geofabrik-new"] * 8)
                 self.assertEqual(load.call_count, 2)
 
+    def test_zero_ttl_reloads_and_limits_stale_fallback(self):
+        import io
+        import os
+        from map_platform.geofabrik_sources import GeofabrikSourceProvider
+
+        def snapshot(name):
+            return json.dumps({"features": [{"properties": {"id": name, "urls": {
+                "pbf": "https://download.geofabrik.de/a-latest.osm.pbf"
+            }}, "geometry": {"type": "Polygon", "coordinates": [
+                [[0, 0], [1, 0], [1, 1], [0, 0]]
+            ]}}]}).encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "index.json"
+            provider = GeofabrikSourceProvider(cache_path=path, cache_ttl_seconds=0)
+            with patch("map_platform.geofabrik_sources.open_geofabrik_url",
+                       side_effect=[io.BytesIO(snapshot("old")), io.BytesIO(snapshot("new")), OSError()]):
+                self.assertEqual(provider.source_regions()[0].id, "geofabrik-old")
+                self.assertEqual(provider.source_regions()[0].id, "geofabrik-new")
+                os.utime(path, (1, 1))
+                with self.assertRaises(SourceResolutionError):
+                    provider.source_regions()
+
     def test_dynamic_catalog_initialization_is_singleflight(self):
         from map_platform.geofabrik_sources import GeofabrikSourceProvider
 

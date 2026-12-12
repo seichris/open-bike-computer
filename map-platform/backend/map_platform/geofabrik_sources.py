@@ -53,6 +53,7 @@ class GeofabrikSourceProvider:
         self._regions_error: SourceResolutionError | None = None
         self._regions_retry_at = 0.0
         self._regions_expire_at = 0.0
+        self._loaded_until: float | None = None
 
     @classmethod
     def from_environment(cls, data_root: str | Path) -> "GeofabrikSourceProvider | None":
@@ -141,15 +142,14 @@ class GeofabrikSourceProvider:
                 return list(self._regions)
             self._raise_cached_error_if_active()
             try:
+                self._loaded_until = None
                 self._regions = self._parse_regions(self._load_catalog())
                 self._regions_error = None
                 self._regions_retry_at = 0.0
-                # A different process may have populated the disk cache
-                # earlier. Do not grant that snapshot a second full TTL.
-                ttl = max(0, self.cache_ttl_seconds)
-                if self.cache_path.exists():
-                    ttl = max(0, ttl - max(0, time.time() - self.cache_path.stat().st_mtime))
-                self._regions_expire_at = time.monotonic() + ttl
+                self._regions_expire_at = (
+                    self._loaded_until if self._loaded_until is not None
+                    else time.monotonic() + max(0, self.cache_ttl_seconds)
+                )
                 return list(self._regions)
             except SourceResolutionError as exc:
                 self._cache_load_error(exc)
@@ -178,9 +178,14 @@ class GeofabrikSourceProvider:
         descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
-            if self._cache_is_fresh():
-                with self.cache_path.open("rb") as cached:
-                    return self._read_catalog(cached)
+            # Bind the in-memory lifetime to the exact snapshot under the
+            # process lock. Never grant a nearly expired file another full TTL.
+            if self.cache_path.exists():
+                age = time.time() - self.cache_path.stat().st_mtime
+                if 0 <= age < self.cache_ttl_seconds:
+                    self._loaded_until = time.monotonic() + self.cache_ttl_seconds - age
+                    with self.cache_path.open("rb") as cached:
+                        return self._read_catalog(cached)
             try:
                 with open_geofabrik_url(
                     self.index_url,
@@ -190,7 +195,9 @@ class GeofabrikSourceProvider:
             except Exception:
                 if self.cache_path.exists():
                     age = time.time() - self.cache_path.stat().st_mtime
-                    if 0 <= age <= max(0, self.cache_ttl_seconds) + self.failure_cooldown_seconds:
+                    deadline = max(0, self.cache_ttl_seconds) + self.failure_cooldown_seconds
+                    if 0 <= age < deadline:
+                        self._loaded_until = time.monotonic() + deadline - age
                         with self.cache_path.open("rb") as cached:
                             return self._read_catalog(cached)
                 raise
@@ -202,13 +209,6 @@ class GeofabrikSourceProvider:
         finally:
             fcntl.flock(descriptor, fcntl.LOCK_UN)
             os.close(descriptor)
-
-    def _cache_is_fresh(self) -> bool:
-        if not self.cache_path.exists():
-            return False
-        if self.cache_ttl_seconds <= 0:
-            return False
-        return 0 <= time.time() - self.cache_path.stat().st_mtime < self.cache_ttl_seconds
 
     def _read_catalog(self, response) -> dict[str, Any]:
         payload = response.read(MAX_CATALOG_BYTES + 1)

@@ -198,7 +198,7 @@ class SourceCache:
         *,
         force: bool = False,
         cancellation_check=None,
-        minimum_free_bytes: int | None = None,
+        minimum_free_bytes: int,
     ) -> CachedSource:
         if (
             isinstance(minimum_free_bytes, bool)
@@ -274,8 +274,6 @@ class SourceCache:
             # Per-source locks do not serialize different regions. Hold one
             # data-volume lock from admission through atomic publication so
             # concurrent cold downloads cannot each spend the same free bytes.
-            # Calls without a configured reserve participate as well; otherwise
-            # a legacy download could race a resource-admitted chunked build.
             storage_lock_path = self.data_root / ".source-cache-storage.lock"
             published = False
             try:
