@@ -173,7 +173,7 @@ extension WatchDeviceLink {
         pendingPreparationRequestID = UUID()
     }
     func testRequest(_ preparationID: UUID) -> WatchDirectRidePreparationRequestV1 {
-        try! .init(requestID: pendingPreparationRequestID ?? UUID(), preparationID: preparationID,
+        try! .init(requestID: pendingPreparationRequestID!, preparationID: preparationID,
                    operation: .prepare, deviceID: "00112233445566778899aabbccddeeff")
     }
     func testSubmitPreparation() { requestPhonePreparationIfNeeded(force: true) }

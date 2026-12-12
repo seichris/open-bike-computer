@@ -23,6 +23,7 @@ enum Tests {
         let peer: CBPeripheral
         let id = UUID()
         var calls: [(WatchDirectRidePreparationOperationV1, UUID)] = []
+        var submittedAttempts: [UUID] = []
         var disposition: WatchDirectRidePreparationSubmissionDispositionV1 = .submitted
         let defaults: UserDefaults
         let suite: String
@@ -36,9 +37,10 @@ enum Tests {
             link = WatchDeviceLink(credentialStore: WatchControllerCredentialStore(), defaults: defaults)
             #endif
             peer = link.testStartReady(preparationID: id, appACK: appACK)
-            link.onDirectRidePreparationChange = { [weak self] op, _, id, _ in
+            link.onDirectRidePreparationChange = { [weak self] op, _, id, requestID in
                 guard let self else { return .transportUnavailable }
                 self.calls.append((op, id))
+                if op == .prepare { self.submittedAttempts.append(requestID) }
                 return self.disposition
             }
         }
@@ -120,7 +122,8 @@ enum Tests {
             await settle(); f.clock.advance(by: .seconds(5)); await settle()
             f.clock.advance(by: .seconds(1)); await settle()
             let second = f.link.testRequest(id)
-            expect(first.requestID != second.requestID && f.prepares == [id,id], "fresh request for same preparation")
+            expect(first.requestID != second.requestID && f.prepares == [id,id] &&
+                   f.submittedAttempts == [first.requestID, second.requestID], "fresh request for same preparation")
             f.link.directRidePreparationDidRespond(request: first, response: .init(requestID: first.requestID, accepted: true))
             expect(!f.link.testPreparationAccepted, "expired acceptance ignored")
             f.link.directRidePreparationDidRespond(request: second, response: .init(requestID: second.requestID, accepted: true))
@@ -163,6 +166,20 @@ enum Tests {
                     expect(central.isScanning && central.connections.isEmpty, "fresh advertisement required")
                 }
             }
+        }
+        await run("an early restored connection waits for radio readiness before retirement") {
+            let f = Fixture(); defer { f.close() }
+            f.link.testRadio(.poweredOff)
+            let central = f.link.testCentral
+            central.state = .unknown
+            f.peer.state = .connecting
+            f.link.centralManager(central, willRestoreState: [CBCentralManagerRestoredStatePeripheralsKey: [f.peer]])
+            f.peer.state = .connected
+            f.link.centralManager(central, didConnect: f.peer)
+            expect(central.cancellations.isEmpty && f.peer.serviceDiscoveries == 0, "no premature operation")
+            f.link.testRadio(.poweredOn)
+            expect(central.cancellations == [f.peer.identifier] && f.peer.serviceDiscoveries == 0,
+                   "retire exactly once on radio readiness")
         }
         await run("cached connection failure falls back to discovery after a real boundary") {
             for timedOut in [false, true] {
@@ -939,8 +956,9 @@ enum Tests {
             let f = Fixture(); defer { f.close() }
             f.link.completeInitialDemandRestoration()
             f.link.setDemand(navigation: false, workout: true)
-            let request = f.link.testRequest(f.id)
             for code in ["phone_navigation_active", "device_transfer_active"] {
+                f.link.testSubmitPreparation()
+                let request = f.link.testRequest(f.id)
                 f.link.directRidePreparationDidRespond(request: request,
                     response: .init(requestID: request.requestID, accepted: false,
                                     errorCode: code))

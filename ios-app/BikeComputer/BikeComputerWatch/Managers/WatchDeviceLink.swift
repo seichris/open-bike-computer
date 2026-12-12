@@ -344,6 +344,9 @@ final class WatchDeviceLink: NSObject, ObservableObject {
         do {
             refreshed = try credentialStore.allActiveCredentials()
         } catch {
+            // Do not use stale eligibility for a retry during a store failure.
+            credentials = []
+            releasePhonePreparationIfNeeded()
             fail(String(localized: "Watch credential could not be read"))
             return
         }
@@ -777,7 +780,9 @@ final class WatchDeviceLink: NSObject, ObservableObject {
               }) else {
             return false
         }
-        connect(retrieved, credential: matchedCredential, cached: true)
+        // Retrieval can also return a retained session after a process wake.
+        connect(retrieved, credential: matchedCredential, cached: true,
+                restored: retrieved.state != .disconnected)
         return true
     }
 
@@ -816,11 +821,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             // leave the phone suppressing its old identity while the Watch
             // only remembers the successor. Submitted also covers the existing
             // durable local release outbox; phone reachability is not required.
-            guard releasePhonePreparationIfNeeded() else {
-                phonePreparationAttempt = min(phonePreparationAttempt + 1, 6)
-                schedulePhonePreparationRetry()
-                return
-            }
+            guard releasePhonePreparationIfNeeded() else { return }
         }
         // Selection can reach the Watch before enrollment or after revocation.
         guard credentials.contains(where: { $0.deviceID == deviceID }),
@@ -895,6 +896,7 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             UUID()
         ) ?? .transportUnavailable
         guard disposition == .submitted else {
+            phonePreparationAttempt = min(phonePreparationAttempt + 1, 6)
             schedulePhonePreparationRetry()
             return false
         }
@@ -2471,7 +2473,7 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
         let eligible = (try? credentialStore.allActiveCredentials()).map {
             eligibleCredentials(from: $0)
         } ?? []
-        let mayAdopt = hasDemand && !gracefulStopPending &&
+        let mayAdopt = hasDemand && !gracefulStopPending && !requiresFreshAdvertisement &&
             transportStateMachine.phase == .idle && !phonePreparationReleasePending &&
             phoneNavigationHandback != .deferring
         for candidate in candidates where candidate.identifier != peripheral?.identifier {
@@ -2480,6 +2482,9 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
                       saved[$0.deviceID] == candidate.identifier.uuidString
                   }) else {
                 if candidate.state != .disconnected {
+                    if saved.values.contains(candidate.identifier.uuidString) {
+                        requiresFreshAdvertisement = true
+                    }
                     central.cancelPeripheralConnection(candidate)
                 }
                 continue
@@ -2519,6 +2524,9 @@ extension WatchDeviceLink: @preconcurrency CBCentralManagerDelegate {
         _ central: CBCentralManager,
         didConnect connected: CBPeripheral
     ) {
+        // Replay the current physical state once powered on. A restored
+        // attempt can complete between willRestoreState and radio readiness.
+        guard central.state == .poweredOn else { return }
         guard peripheral?.identifier == connected.identifier else {
             central.cancelPeripheralConnection(connected)
             return
