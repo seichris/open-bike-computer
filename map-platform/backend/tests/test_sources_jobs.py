@@ -233,6 +233,54 @@ class SourceAndJobTests(unittest.TestCase):
         self.assertEqual(source, self.singapore)
         self.assertEqual(provider.calls, 0)
 
+    def test_configured_envelope_cannot_mask_prague_or_a_hole(self):
+        from map_platform.geofabrik_sources import GeofabrikSourceProvider
+
+        def feature(name, rings):
+            return {"properties": {"id": name, "urls": {
+                "pbf": f"https://download.geofabrik.de/{name}-latest.osm.pbf"
+            }}, "geometry": {"type": "Polygon", "coordinates": rings}}
+
+        request = Bounds(14.41, 50.07, 14.43, 50.09)
+        configured = Path(__file__).resolve().parents[1] / "config/source-regions.json"
+        with self.assertRaises(SourceResolutionError):
+            SourceIndex.from_json(configured).resolve_for_bounds(request)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "index.json"
+            path.write_text(json.dumps({"features": [
+                feature("europe", [[[0, 40], [30, 40], [30, 60], [0, 60], [0, 40]]]),
+                feature("czech", [[[12, 48], [19, 48], [19, 52], [12, 52], [12, 48]]]),
+                feature("child", [
+                    [[14, 50], [15, 50], [15, 51], [14, 51], [14, 50]],
+                    [[14.412, 50.072], [14.414, 50.072], [14.414, 50.074], [14.412, 50.072]]
+                ]),
+            ]}))
+            provider = GeofabrikSourceProvider(cache_path=path)
+            index = SourceIndex.from_json(configured, fallback_provider=provider)
+            self.assertEqual(index.resolve_for_bounds(request).id, "geofabrik-czech")
+            self.assertEqual(index.resolve_for_bounds(Bounds(11, 48, 13, 50)).id, "geofabrik-europe")
+
+    def test_dynamic_catalog_expires_in_a_running_provider(self):
+        from map_platform.geofabrik_sources import GeofabrikSourceProvider
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "index.json"
+            provider = GeofabrikSourceProvider(cache_path=path, cache_ttl_seconds=10)
+            def snapshot(name):
+                return {"features": [{"properties": {"id": name, "urls": {
+                    "pbf": "https://download.geofabrik.de/a-latest.osm.pbf"
+                }}, "geometry": {"type": "Polygon", "coordinates": [
+                    [[0, 0], [1, 0], [1, 1], [0, 0]]
+                ]}}]}
+            with patch.object(provider, "_load_catalog", side_effect=[snapshot("old"), snapshot("new")]) as load, \
+                    patch("map_platform.geofabrik_sources.time.monotonic", return_value=1) as clock:
+                self.assertEqual(provider.source_regions()[0].id, "geofabrik-old")
+                clock.return_value = 11
+                with ThreadPoolExecutor(max_workers=4) as executor:
+                    ids = list(executor.map(lambda _: provider.source_regions()[0].id, range(8)))
+                self.assertEqual(ids, ["geofabrik-new"] * 8)
+                self.assertEqual(load.call_count, 2)
+
     def test_dynamic_catalog_initialization_is_singleflight(self):
         from map_platform.geofabrik_sources import GeofabrikSourceProvider
 

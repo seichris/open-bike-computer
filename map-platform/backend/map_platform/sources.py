@@ -4,6 +4,9 @@ import json
 from pathlib import Path
 from typing import Protocol
 
+from shapely.errors import ShapelyError
+from shapely.geometry import box, shape
+
 from .geometry import bbox_area_km2
 from .models import Bounds, SourceRegion
 
@@ -43,13 +46,24 @@ class SourceIndex:
         return regions
 
     def resolve_for_bounds(self, bounds: Bounds) -> SourceRegion:
-        containing = [region for region in self.regions if contains_bounds(region.bounds, bounds)]
+        # Geofabrik rectangles are search envelopes only. Offline indexes
+        # must supply the polygon, otherwise consult the live catalog.
+        containing = [
+            region for region in self.regions if contains_bounds(region.bounds, bounds)
+            and (geometry_covers(region.preview_geometry, bounds)
+                 if region.preview_geometry is not None else region.provider != "geofabrik")
+        ]
         if containing:
             return sorted(containing, key=lambda region: bbox_area_km2(region.bounds))[0]
         intersecting = [region for region in self.regions if intersects_bounds(region.bounds, bounds)]
         if self.fallback_provider is not None:
             try:
-                return self.fallback_provider.resolve_for_bounds(bounds)
+                resolved = self.fallback_provider.resolve_for_bounds(bounds)
+                # Retain configured snapshot paths and pins for this exact extract.
+                return next((region for region in self.regions
+                             if region.provider == resolved.provider and region.url == resolved.url
+                             and region.preview_geometry is None
+                             and contains_bounds(region.bounds, bounds)), resolved)
             except SourceResolutionError:
                 pass
         if len(intersecting) > 1:
@@ -57,6 +71,17 @@ class SourceIndex:
                 "requested area crosses configured source regions; add a parent source or merge support"
             )
         raise SourceResolutionError("no configured source region covers the requested area")
+
+
+def geometry_covers(geometry: dict, bounds: Bounds) -> bool:
+    if not isinstance(geometry, dict) or geometry.get("type") not in ("Polygon", "MultiPolygon"):
+        return False
+    try:
+        footprint = shape(geometry)
+        return footprint.is_valid and footprint.covers(box(*bounds.to_list()))
+    except (ShapelyError, KeyError, TypeError, ValueError, IndexError):
+        return False
+
 
 def contains_bounds(container: Bounds, child: Bounds) -> bool:
     return (

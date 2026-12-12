@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .building_storage_admission import DEFAULT_BUILDING_STORAGE_RESERVE_BYTES
 from .models import SourceRegion, utc_now_iso
 from .osmfr_fallback import (
     OSMFR_BASE, fallback_url, is_upstream_unavailable, validate_pbf_header,
@@ -150,6 +151,12 @@ class SourceCache:
         path. The failed attempt has closed its response and removed its .tmp
         before failover; validators and partial bytes never cross providers.
         """
+        if minimum_free_bytes is None:
+            raw = os.environ.get("MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES", "").strip()
+            try:
+                minimum_free_bytes = int(raw) if raw else DEFAULT_BUILDING_STORAGE_RESERVE_BYTES
+            except ValueError as exc:
+                raise SourceCacheStorageError("invalid source storage reserve") from exc
         options = {
             "force": force,
             "cancellation_check": cancellation_check,
@@ -193,7 +200,7 @@ class SourceCache:
         cancellation_check=None,
         minimum_free_bytes: int | None = None,
     ) -> CachedSource:
-        if minimum_free_bytes is not None and (
+        if (
             isinstance(minimum_free_bytes, bool)
             or not isinstance(minimum_free_bytes, int)
             or minimum_free_bytes <= 0
@@ -235,12 +242,12 @@ class SourceCache:
         ):
             existing = None
             if target.exists() and not force:
-                existing = self._cached_source(
-                    region,
-                    target,
-                    cancellation_check=cancellation_check,
-                )
                 try:
+                    existing = self._cached_source(
+                        region,
+                        target,
+                        cancellation_check=cancellation_check,
+                    )
                     self._verify_expected_checksum(region, existing.sha256)
                 except SourceCacheCancelled:
                     raise
@@ -515,11 +522,9 @@ class SourceCache:
     def _require_download_capacity(
         directory: Path,
         *,
-        minimum_free_bytes: int | None,
+        minimum_free_bytes: int,
         incoming_bytes: int = 0,
     ) -> None:
-        if minimum_free_bytes is None:
-            return
         try:
             free_bytes = shutil.disk_usage(directory).free
         except OSError as exc:
@@ -612,7 +617,14 @@ class SourceCache:
             raise SourceCacheError(f"cached source is missing: {path}")
         sha256 = _hash_file(path, cancellation_check=cancellation_check)
         stored = self._metadata_for_region(region.id)
+        if not path.stat().st_size:
+            raise SourceCacheError(f"empty source for {region.id}")
         if stored.get("sha256") != sha256:
+            # A fresh response or explicit matching pin can supersede a
+            # snapshot. A recent mtime alone cannot explain a digest change.
+            if (stored.get("sha256") and provenance is None
+                    and (region.checksum or "").lower() != sha256):
+                raise SourceCacheError(f"cached source digest changed for {region.id}")
             stored = {}
         provenance = {**stored, **(provenance or {})}
         downloaded_at = _optional_text(provenance.get("downloadedAt"))

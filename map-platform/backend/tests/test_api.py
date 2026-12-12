@@ -189,11 +189,22 @@ class MapJobRunAPITests(unittest.TestCase):
                 }
             )
         )
+        # Exercise the configured Singapore extract without reaching out to Geofabrik.
+        catalog = Path(self.tmp.name) / "geofabrik-fixture.json"
+        catalog.write_text(json.dumps({"features": [{
+            "properties": {"id": "asia/malaysia-singapore-brunei", "urls": {
+                "pbf": "https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf"
+            }},
+            "geometry": {"type": "Polygon", "coordinates": [
+                [[98, -1.8], [120.2, -1.8], [120.2, 7.6], [98, 7.6], [98, -1.8]]
+            ]},
+        }]}))
         self.environment = patch.dict(
             os.environ,
             {
                 "MAP_PLATFORM_REPO_ROOT": str(self.repo_root),
                 "MAP_PLATFORM_DATA_ROOT": self.tmp.name,
+                "MAP_PLATFORM_GEOFABRIK_INDEX_CACHE": str(catalog),
                 "MAP_PLATFORM_SOURCE_INDEX": str(
                     self.repo_root
                     / "map-platform"
