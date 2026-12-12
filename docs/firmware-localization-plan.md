@@ -1,8 +1,10 @@
 # Plan: the Bicino's own text in the rider's language
 
-Status: plan only, written 2026-12-11. No firmware or app code changes with
-this document. Measured on `main` at `1665c08a` (firmware sources unchanged
-since `c4bce32e`, the last firmware merge).
+Status: plan only, written 2026-12-11 and revised 2026-12-12 with Chris's
+answers (below). No firmware or app code changes with this document. Measured
+on `main` at `1665c08a` (firmware sources unchanged since `c4bce32e`, the last
+firmware merge); string counts exclude the inherited IceNav screens, which are
+being deleted ([PR 1101](https://github.com/seichris/open-bike-computer/pull/1101)).
 
 The iPhone and Watch apps speak Spanish, French, German, Italian, Simplified
 Chinese and Traditional Chinese since app 1.19 (PR 1081). Everything drawn on
@@ -12,35 +14,33 @@ text can follow the rider's language.
 
 ## Summary
 
-- The device shows **231 translatable strings**. 137 of them are in today's
+- The device shows **204 translatable strings**. 137 of them are in today's
   production AMOLED images; the rest are in the e-paper image, in screens not
-  yet in production (Music, Nearby), in a diagnostics-only screen (World
-  Radio), or in screens inherited from IceNav that a rider can reach, if at
-  all, only through an unmarked corner of the screen.
+  yet in production (Music, Nearby) and in a diagnostics-only screen (World
+  Radio).
 - The fonts hold **ASCII, the degree sign and the bullet**, 97 text glyphs at
   ten sizes, 126,812 bytes in the image. An accented letter cannot be drawn
   today, in any language.
 - There is room. The largest production image is 2.71 MB against a 4 MiB slot
-  limit of 4,128,768 bytes: **1.41 MB free**. Boards still on the old 3 MiB
-  layout have 0.37 to 0.45 MB free.
-- **Spanish, French, German and Italian are cheap**: about 84 KB of extra
-  letters (measured) and about 20 KB of text (estimate), all inside the
+  limit of 4,128,768 bytes: **1.41 MB free**. Every board will be on this
+  layout, so the old 3 MiB slot is no constraint.
+- **Spanish, French, German and Italian are cheap**: 226 KB for the Central
+  European letters, which also cover Polish, Czech, Turkish and Romanian
+  names (measured), and about 20 KB of text (estimate), all inside the
   firmware image.
-- **Chinese is the hard case.** The device's own strings need about 345
-  characters per variant (estimate), which costs about 260 KB for both
-  variants inside the image (estimate). Street and place names are a
-  different matter: a set that covers everyday Simplified and Traditional
-  text is 6,722 characters and 6.5 MB at four sizes (measured). That cannot
-  go in the image. It can sit on the SD card.
+- **Chinese costs about 250 KB** for both variants (estimate): the device's
+  own strings need about 325 characters per variant. Street and place names
+  stay in Latin letters in Chinese ("右转进入 Zhongshan Lu"), as Chris chose, so
+  no open character set is needed.
 - My recommendation: keep **all fixed text and its glyphs inside the
   firmware**, for all six languages, so the device never depends on a
-  download to show its own screens. Let the **phone write the turn
-  instructions** in the device's language from its own templates. Treat
-  **Chinese names in Chinese characters** as a later, optional step with a
-  glyph file on the SD card. Do not render text on the phone.
-- Six steps, each shippable alone. The first two change nothing a rider
-  reads in English except that "Straße" and "Champs-Élysées" stop losing
-  their marks.
+  download to show its own screens. Let the **phone write every turn
+  instruction**, English included, in the device's language from one set of
+  templates. Do not render text on the phone.
+- Four steps. Each builds part of the final design, with no stopgap to
+  remove later, and ships on its own. The first two change nothing a rider
+  reads in English except that "Straße", "Champs-Élysées" and "Łódź" stop
+  losing their marks.
 
 ## Decisions for Chris
 
@@ -50,20 +50,23 @@ sections.
 | # | Decision | Recommendation | Alternative |
 | --- | --- | --- | --- |
 | 1 | Which languages, in what order | German, French, Spanish and Italian together first. Traditional and Simplified Chinese together afterwards. | Chinese first, or one European language as a pilot. The four European languages share one glyph set, so splitting them saves nothing. |
-| 2 | Where text and fonts live | Fixed text and its glyphs in the firmware image. No downloaded text. A glyph-only file on the SD card later, for Chinese names. | Language packs on FFat or SD for everything; or text drawn on the phone. Both rejected in section 2. |
-| 3 | How many Latin letters | Western European letters (71 glyphs, +83,632 bytes, measured). Covers the four languages and names in Portuguese, Dutch and the Nordic languages. | Add Central European letters too (211 glyphs, +225,618 bytes, measured) so "Łódź" and "Şişli" are drawn as written. Can be added later without a protocol change. |
-| 4 | Chinese and the old 3 MiB layout | Accept that the Chinese release may be the one that no longer fits a 3 MiB slot. Boards on the old layout then stop receiving updates until they are moved over USB. Decide with the real number when step 5 starts. | Draw Chinese at 2 bits per pixel instead of 4 (about 40% smaller, less smooth), which keeps the old layout fitting for a while. |
-| 5 | How the language is chosen | The device follows the app's language. The app has one extra choice, "Bicino language", defaulting to "Same as app". The device remembers it. | A setting on the device (it has no settings screen meant for riders, and the e-paper board has three keys), or no override at all. |
-| 6 | First pairing | English on the Welcome and code screens the first time. | Send the language in the first pairing message so the code screen is already in the rider's language. That changes the ownership handshake, a high-risk area; I would do it later if at all. |
-| 7 | Turn instructions and speech | The app writes instructions from its own templates in the device's language. Spoken directions follow the app's language. English keeps today's wording. | Pass through the route service's and Apple Maps' own text. Simpler for European languages, but it cannot give Chinese a closed character set. |
-| 8 | Numbers and dates | Translate weekday and month names and the date order now. Keep the decimal point ("12.5 km") in the first release. | Switch to the decimal comma for German, French, Spanish and Italian. It touches every number formatter and three digit-only fonts; a small follow-up. |
-| 9 | The inherited IceNav screens | Do not translate them. Check on each board whether the unmarked corner still opens them, move "Mark diagnostic issue" somewhere a rider can find it if it is still wanted, then delete them. | Translate 27 more strings for screens nobody should see. |
-| 10 | Experimental and unreleased screens | Translate Music and Nearby with the rest (they are headed for production). E-paper gets the European languages, no Chinese yet. World Radio stays English. | Translate only what is in production today (137 strings). |
+| 2 | Where text and fonts live | Fixed text and its glyphs in the firmware image. No downloaded text, no glyph file on the SD card. | Language packs on FFat or SD for everything; or text drawn on the phone. Both rejected in section 2. |
+| 3 | How many Latin letters | Western and Central European letters (211 glyphs, +225,618 bytes, measured), so names such as "Łódź", "Şişli" and "Dvořák" are drawn as written. | Western European only (71 glyphs, +83,632 bytes, measured): covers the four languages but spells Central European names without their marks. |
+| 4 | How the language is chosen | The device follows the app's language. The app has one extra choice, "Bicino language", defaulting to "Same as app". The device remembers it. | A setting on the device (it has no settings screen, and the e-paper board has three keys), or no override at all. |
+| 5 | First pairing | English on the Welcome and code screens the first time. | Send the language in the first pairing message so the code screen is already in the rider's language. That changes the ownership handshake, a high-risk area. |
+| 6 | Turn instructions and speech | The app writes every instruction, English included, from its own templates in the device's language. The route service adds the street and the exit number to each maneuver. Spoken directions follow the app's language. | Pass through the route service's and Apple Maps' own text. Simpler for European languages, but it cannot give Chinese a closed character set, and English would keep a second code path. |
+| 7 | Numbers and dates | Each language's own formats from the first translated release: weekday and month names, date order, and the decimal comma ("12,5 km") for German, French, Spanish and Italian. | Keep the decimal point everywhere. Saves touching every number formatter and adding a comma to the three digit fonts. |
+| 8 | Experimental and unreleased screens | Translate Music and Nearby with the rest (they are headed for production). E-paper gets the European languages, no Chinese yet. World Radio stays English. | Translate only what is in production today (137 strings). |
 
-Two things I need from Chris before step 5 and cannot find in the repo: how
-many boards are still on the old 3 MiB layout, and whether a Chinese-reading
-rider is content with "Zhongshan Lu" for a street name in the first Chinese
-release.
+**Settled by Chris on 2026-12-12:**
+
+- No backward compatibility. Every board moves to the 4 MiB layout, so the
+  old 3 MiB slot sets no limit, and the app keeps no path for older firmware.
+- The best long-term design, not a minimal first version.
+- Chinese text with street and place names in Latin letters
+  ("右转进入 Zhongshan Lu") is what is wanted.
+- The inherited IceNav screens go: deleted in [PR 1101](https://github.com/seichris/open-bike-computer/pull/1101), together with the
+  GPX library and the device's own "Mark diagnostic issue" control.
 
 ## Survey
 
@@ -89,8 +92,7 @@ and abbreviations that stay as they are (`km/h`, `bpm`, `rpm`, `W`, `kcal`,
 | Music | 13 | 206 | `musicPresenter.hpp`, `musicScr.cpp` | Developer images only (PR 1079 is on hold) |
 | Nearby | 32 | 688 | `mainScr.cpp` | POI profiles only, not production |
 | World Radio | 5 | 67 | `worldRadioScr.cpp`, `lib/world_radio/world_radio_runtime.cpp` | Diagnostics builds only |
-| Inherited IceNav screens | 27 | 415 | `settingsScr.cpp`, `mapSettingsScr.cpp`, `deviceSettingsScr.cpp`, `gpxScr.cpp`, `gpxDetailScr.cpp`, `buttonBar.cpp`, `searchSatScr.hpp` | Built into every image by `lib/lvgl/src/lvglSetup.cpp` |
-| **Total** | **231** | **4,032** | | |
+| **Total** | **204** | **3,617** | | |
 
 Notes on the survey:
 
@@ -101,19 +103,14 @@ Notes on the survey:
 - **Dead text.** Seven source labels ("PHONE GPS", "WATCH / LIVE", and so on),
   the "Course Up / North Up" toast, the satellite screen's "GLONASS" and the
   splash lines are in the sources but in no image. They are not counted.
-- **Inherited screens.** The IceNav settings, GPX and satellite-search screens
-  are created at boot. The code leaves one way in: `buttonBar.cpp` puts a
-  28-pixel touch target in the bottom-right corner of the main screen. Its
-  picture is a file LVGL cannot read here, so nothing is drawn. A tap on it
-  opens a button bar that leads to Settings, and nothing hides it (the two
-  handlers that would, `getActTile` and `fullScreenEvent`, are never
-  registered). On the round 1.75 that corner lies outside the glass; on the
-  2.06 it is in the rounded corner. `docs/diagnostics-v2.md` names "Device
-  Settings → Mark diagnostic issue" as a control on the bike. I did not try
-  any of this on a board.
-- **The app already has some of these words.** 40 of the 231 strings are also
-  keys in the app's `Localizable.xcstrings` ("Heart rate", "Distance",
-  "Calories"), so their translations exist. The other 191 need new ones.
+- **Removed screens.** The inherited IceNav settings, GPX and
+  satellite-search screens held 27 more strings (415 characters). They were
+  built into every image, reachable only through an undrawn touch target in
+  the bottom-right corner, and are deleted in [PR 1101](https://github.com/seichris/open-bike-computer/pull/1101).
+- **The app already has some of these words.** About 35 of the 204 strings
+  are also keys in the app's `Localizable.xcstrings`, ignoring case and line
+  breaks ("Heart rate", "Distance", "Calories"), so their translations exist.
+  The other 169 need new ones.
 - **English is parsed in two places.** `navScr.cpp` and
   `mapGuidanceLayout.hpp` look for the text `" onto "` in the instruction to
   split the action from the street. A translated instruction has no "onto".
@@ -165,24 +162,26 @@ compressed, 4 bits per pixel; the three digit fonts are not compressed.
 The 97 text glyphs are U+0020 to U+007E, the degree sign and the bullet
 (`esp32/tools/generate_montserrat_fonts.py`). The symbols are FontAwesome
 icons. Words are drawn at 12, 14, 16, 18, 24, 32, 38 and 48 px; 8 and 10 px
-appear only in the inherited screens and in small ride labels. Each glyph
+draw only the GPS fix label and the heart-rate zone digits. Each glyph
 costs 16 bytes of table on top of its bitmap because `LV_FONT_FMT_TXT_LARGE`
-is on. A missing glyph draws a box (`LV_USE_FONT_PLACEHOLDER 1`).
+is on. A missing glyph draws a box (`LV_USE_FONT_PLACEHOLDER 1`). [PR 1101](https://github.com/seichris/open-bike-computer/pull/1101) drops 13 of the 26 symbols, which only the
+removed screens drew, from the seven sizes that had them; in the 1.75
+developer build that is 7,284 bytes less font.
 
 ### Space
 
-| Image (CI run 48738751581) | `firmware.bin` | Free in a 4 MiB slot (limit 4,128,768) | Free in an old 3 MiB slot (limit 3,080,192) |
-| --- | --- | --- | --- |
-| `WAVESHARE_AMOLED_175_PRODUCTION` | 2,694,032 | 1,434,736 | 386,160 |
-| `WAVESHARE_AMOLED_206_PRODUCTION` | 2,671,792 | 1,456,976 | 408,400 |
-| `WAVESHARE_AMOLED_175_GNSS_PRODUCTION` | 2,714,176 | 1,414,592 | 366,016 |
-| `WAVESHARE_EPAPER_397_PRODUCTION` | 2,633,680 | 1,495,088 | 446,512 |
-| `WAVESHARE_AMOLED_175` (developer, 8 MiB slot) | 2,967,872 | not limited by this plan | |
+| Image (CI run 48738751581) | `firmware.bin` | Free in a 4 MiB slot (limit 4,128,768) |
+| --- | --- | --- |
+| `WAVESHARE_AMOLED_175_PRODUCTION` | 2,694,032 | 1,434,736 |
+| `WAVESHARE_AMOLED_206_PRODUCTION` | 2,671,792 | 1,456,976 |
+| `WAVESHARE_AMOLED_175_GNSS_PRODUCTION` | 2,714,176 | 1,414,592 |
+| `WAVESHARE_EPAPER_397_PRODUCTION` | 2,633,680 | 1,495,088 |
+| `WAVESHARE_AMOLED_175` (developer, 8 MiB slot) | 2,967,872 | not limited by this plan |
 
-Both limits include the 64 KiB reserve from `esp32/partition_layouts.json`.
-The old layout matters because a board that was never moved over USB keeps
-its 3 MiB slots, and the update channel for those boards stops at the last
-release that fits (`docs/partition-layout-migration.md`).
+The limit includes the 64 KiB reserve from `esp32/partition_layouts.json`.
+These sizes still contain the inherited screens. [PR 1101](https://github.com/seichris/open-bike-computer/pull/1101) removes them: in the
+1.75 developer build the loaded sections fall by about 71 KB (2,990,853 to
+2,919,705 bytes, measured against an earlier main build, so approximate).
 
 - **LVGL pool:** 192 KiB in PSRAM, and a failed allocation restarts the device
   (`lib/lvgl/lv_conf.h`). Fonts compiled into the image are read from flash
@@ -261,34 +260,34 @@ Chinese text cannot live in the firmware.
 
 **The device's own Chinese strings (estimate).** Nobody has translated them
 yet, so I drew random groups of strings from the app's Chinese catalog with
-the same total English length as the device's strings, 300 times. All 231
-strings need about 345 distinct characters per variant (310 to 377 across
-the draws) and about 505 for both variants together (457 to 557). The app
+the same total English length as the device's strings, 300 times. All 204
+strings need about 325 distinct characters per variant (287 to 376 across
+the draws) and about 470 for both variants together (418 to 545). The app
 itself uses 801 in Simplified and 826 in Traditional across 2,581 keys, 1,174
 together. Costs then follow from the per-glyph table:
 
 | What | Assumption | Bytes |
 | --- | --- | --- |
-| One variant, every character at 16 and 18 px, 150 of them at 24 px, 30 at 38 px | Each font holds only the characters drawn at its size | about 127 KB |
+| One variant, every character at 16 and 18 px, 150 of them at 24 px, 30 at 38 px | Each font holds only the characters drawn at its size | about 122 KB |
 | The words of turn instructions at 24, 32, 38 and 48 px | About 40 characters | about 51 KB |
-| **One Chinese variant** | | **about 180 KB** |
-| **Both variants** | 505 instead of 345 characters | **about 260 KB** |
-| Both variants at 2 bits per pixel | | about 155 KB |
-| Both variants if every character were in every size from 16 to 48 px | The lazy way | about 770 KB |
+| **One Chinese variant** | | **about 170 KB** |
+| **Both variants** | 470 instead of 325 characters | **about 250 KB** |
+| Both variants at 2 bits per pixel | | about 150 KB |
+| Both variants if every character were in every size from 16 to 48 px | The lazy way | about 720 KB |
 
 The split by size is my guess from which screens use which fonts. The real
-number comes out of the font generator in step 5.
+number comes out of the font generator in step 4.
 
 **The translated text itself (estimate):** the app's translations run 21% to
 26% longer than English at the median for the four European languages, and
-Chinese takes about as many bytes as English. The six new languages of 231
-strings add about 31 KB including a lookup table.
+Chinese takes about as many bytes as English. The six new languages of 204
+strings add about 27 KB including a lookup table.
 
 ## 1. Languages and order
 
 German, French, Spanish and Italian go first and together. They need one
-glyph set (the 71 Western European letters), no new line-breaking rules and
-no new font. Splitting them would repeat the same board checks four times.
+glyph set (the Western and Central European letters), no new line-breaking
+rules and no new font. Splitting them would repeat the same board checks four times.
 The layout work is driven by the longest of the four, which is usually French
 or German, so doing one alone would not find the limits.
 
@@ -298,50 +297,42 @@ variant's characters are also in the other (453 of about 800 in the app's
 catalog), and the app already ships both. Doing one alone saves about 80 KB.
 
 What a usable Chinese glyph set costs at each size the UI uses is in the
-tables above. In short: the device's own strings, about 180 KB for one
-variant; anything a rider or a map can name, 0.4 to 3.1 MB per size.
+tables above. In short: the device's own strings, about 170 KB for one
+variant; anything a rider or a map can name, 0.4 to 3.1 MB per size, which
+is why names stay in Latin letters.
 
 ## 2. Where translations and fonts live
 
 | | Inside the firmware image | Pack on FFat or SD, sent by the app | Text drawn on the phone |
 | --- | --- | --- | --- |
-| Size limit | 1.41 MB free in a 4 MiB slot; 0.37 MB on the old layout | FFat: a few MB at best, shared with diagnostics, fullness unknown. SD: no practical limit. | None on the device |
+| Size limit | 1.41 MB free in a 4 MiB slot | FFat: a few MB at best, shared with diagnostics, fullness unknown. SD: no practical limit. | None on the device |
 | Works before pairing and with no phone | Yes | Only after a first transfer; not after a card swap or an FFat erase | No. Nothing can be shown without the phone. |
 | Update | With the firmware. Text and code can never disagree. | Separately. A new string in firmware has no translation until the pack is updated, so every string needs an English fallback and a version check. | With the app |
 | New code on the device | A lookup table | Transfer, signature check, storage, a font that reads from a file, a cache, recovery when the file is missing or damaged | A bitmap channel and a draw path on every screen that shows phone text |
 | Ways to fail | Image grows | Missing or stale pack, card removed, damaged file, card read during drawing | Several KB over Bluetooth for each change of text; late text at a turn; the phone must know each board's layout |
 | Scripts | Whatever is compiled in | Any, if shaping is not needed | Any, including Arabic and Thai |
 
-Recommendation, in three parts:
+Recommendation:
 
 1. **All fixed text and exactly the glyphs it uses go in the image**, for all
-   six languages. It is 137 to 231 short strings. A build step collects the
+   six languages. It is 137 to 204 short strings. A build step collects the
    characters each font size needs, so Chinese costs hundreds of glyphs, not
    thousands. The device's own screens then never depend on a download, the
    pairing screen works on a board fresh from the factory, and a release is
    one file as it is today.
-2. **No downloaded text.** A text pack buys about 30 KB of image space and
+2. **No downloaded text.** A text pack buys about 27 KB of image space and
    costs a transfer flow, a version rule and a fallback path for every
    string.
-3. **A glyph-only file on the SD card for Chinese names, as its own later
-   step.** Names of streets, places and songs are open text and are the only
-   thing that needs thousands of characters. A file that holds only glyphs
-   has no version tie to the firmware: when it is missing or damaged, the
-   name is spelled in Latin letters exactly as today. Every Bicino that shows
-   a map already has a card. For 6,722 characters at 18, 24, 32 and 38 px the
-   file is about 6.5 MB.
+3. **No glyph file for names.** Street, place and song names stay in Latin
+   letters in Chinese, as Chris chose. Drawing them in characters would need
+   an open set of thousands of glyphs (6,722 characters at four sizes is about
+   6.5 MB), which only an SD-card file or glyphs sent by the phone could hold.
+   Neither is planned.
 
 Drawing on the phone is rejected. Its one real advantage, scripts that need
 shaping, is not needed for these six languages, and it would move the
 device's layout decisions (the font-size fit on the Navigation screen, the
 round panel's chord) onto the phone for three different screens.
-
-One alternative to the SD file deserves a line: the phone could send each
-missing glyph once and the device could cache it. It needs no card and no
-6.5 MB download. I do not recommend it first, because a new street name would
-cost about 1.2 KB per character across the four instruction sizes, over a
-Bluetooth link that is already the device's tightest resource, exactly when a
-turn is coming up.
 
 ## 3. How the language is chosen
 
@@ -358,12 +349,11 @@ turn is coming up.
   device cannot draw.
 - **Before the first pairing** the device shows English: "Welcome" and the
   code screen. The code itself is digits, and the app shows the same step in
-  the rider's language beside it. See decision 6 for the alternative.
+  the rider's language beside it. See decision 5 for the alternative.
 - **Removing the owner** sets the language back to English, so a second owner
   does not meet the first owner's language on the code screen.
-- **No setting on the device.** The AMOLED boards have no settings screen
-  meant for riders (the inherited one is covered in the survey), and the
-  e-paper board has three keys.
+- **No setting on the device.** The AMOLED boards have no settings screen,
+  and the e-paper board has three keys.
 
 The Watch does not choose. It reads the device's language from the same
 capability record and writes instructions accordingly when it navigates
@@ -396,24 +386,24 @@ service's own sentences:
 - The wording matches the app's catalog.
 
 What it costs: the route service gives a turn type and a sentence today, not
-the street as a field. Either the service adds `street` and `exit` to each
-maneuver (small backend change), or the app keeps cutting the street out of
-the sentence as it does for Apple Maps. English can keep the providers' own
-sentences at first, so English riders see no change.
+the street as a field. The service adds `street` and `exit` to each maneuver
+(a small backend change). Apple Maps has no such fields, so for its steps the
+app keeps reading the street out of the sentence as it does today. English
+comes from the same templates as the other languages, so there is one code
+path, and its wording is checked against today's on the same routes.
 
 **The street line and the split.** The app sends the action and the street as
 two parts with a separator, and the device stops looking for " onto ".
 
 **The 63 bytes.** A German or French sentence is about a quarter longer than
 the English one, and a Chinese character is three bytes. With the street sent
-separately the limit applies to each part, and I would raise it to 120 bytes
-for devices that negotiate the new capability.
+separately the limit applies to each part, and it rises to 120 bytes.
 
 **Names.** Favorite names, the street, song titles and friend initials are
-spelled only as far as the device needs. With the Western European letters in
-the fonts, "Straße" and "Rua António" are drawn as written, for English
-riders too. A Polish, Russian, Arabic or Chinese name is still spelled in
-Latin letters, as today, until its glyphs are on the device.
+spelled only as far as the device needs. With the Central European letters
+in the fonts, "Straße", "Rua António" and "Łódź" are drawn as written, for
+English riders too. A Russian, Greek, Arabic or Chinese name is spelled in
+Latin letters, as today.
 
 **Destination status.** The app sends a state (calculating, started, failed,
 stale) and an English sentence today. The device should show its own
@@ -430,8 +420,7 @@ one. This is app-only and does not depend on the firmware.
   "Bicino-Transfer", Bluetooth names.
 - Brand names: Bicino, iPhone, Apple Watch.
 - Units: km/h, km, m, bpm, rpm, W, kcal.
-- Whatever an old firmware shows. It gets exactly today's English text.
-- World Radio and the inherited screens (decisions 9 and 10).
+- World Radio (decision 8).
 
 ## 5. Bluetooth contract
 
@@ -442,13 +431,12 @@ first.
 
 | Change | What | Firmware | iPhone and Watch |
 | --- | --- | --- | --- |
-| Capabilities | Two, because steps 2 and 4 ship apart. Step 2: client version `41`, CAP2 extended bit `12`, `device_text_v1` (the record below exists). Step 4: client version `42`, bit `13`, `navigation_text_parts_v1`. | `ride_ble_protocol.generated.hpp`, `device_capabilities_protocol.hpp`, `ble_navigation.cpp` | `RideBLEProtocol.generated.swift`, `BLEManager.swift`; the Watch reads the same record |
-| What the device has | A new CAP2 record (type `7`): the languages in this image as a bit set, the active language, the letter set its fonts hold (`0` ASCII as today, `1` Western European, `2` Central European), and whether a Chinese glyph file is installed | `ble_navigation.cpp`, new `lib/i18n` | `NavigationProtocol.swift` (`DeviceText.drawable` takes the letter set), device settings screen |
-| Set the language | Map setting `42` on `2A73`: one number per language, `0` English. Stored in NVS. Sent after negotiation and when the app's language or the override changes, and only to a device whose record lists a language besides English. Reset to `0` when the owner is removed. | `map_setting_packet.hpp`, `lib/settings`, `device_ownership.cpp` (reset only) | `BLEManager.swift`, settings model |
-| Instructions | For devices with bit `13`: action and street as two parts, each up to 120 bytes, in the device's language | `ble_navigation.cpp`, `navScr.cpp`, `mapGuidanceLayout.hpp`, `mapGuidanceOverlay.cpp` | `NavigationProtocol.swift` (`NavigationPacketBuilder`), `RideShared/MapKitStepLanguage.swift`, `RouteInstructionLanguage.swift`, `NavigationRouteContract.swift`, `WatchNavigationManager.swift` |
+| Capability | Client version `41`, CAP2 extended bit `12`, `device_language_v1`: the record, the setting and the two-part instructions below, all in step 2. | `ride_ble_protocol.generated.hpp`, `device_capabilities_protocol.hpp`, `ble_navigation.cpp` | `RideBLEProtocol.generated.swift`, `BLEManager.swift`; the Watch reads the same record |
+| What the device has | A new CAP2 record (type `7`): the languages in this image as a bit set, the active language, the letter set its fonts hold (`0` ASCII as today, `1` Western European, `2` Central European), | `ble_navigation.cpp`, new `lib/i18n` | `NavigationProtocol.swift` (`DeviceText.drawable` takes the letter set), device settings screen |
+| Set the language | Map setting `42` on `2A73`: one number per language, `0` English. Stored in NVS. Sent after negotiation and when the app's language or the override changes. Reset to `0` when the owner is removed. | `map_setting_packet.hpp`, `lib/settings`, `device_ownership.cpp` (reset only) | `BLEManager.swift`, settings model |
+| Instructions | Action and street as two parts, each up to 120 bytes, in the device's language | `ble_navigation.cpp`, `navScr.cpp`, `mapGuidanceLayout.hpp`, `mapGuidanceOverlay.cpp` | `NavigationProtocol.swift` (`NavigationPacketBuilder`), `RideShared/MapKitStepLanguage.swift`, `RouteInstructionLanguage.swift`, `NavigationRouteContract.swift`, `WatchNavigationManager.swift` |
 | Destination status | Device text chosen by state; the message field is ignored by new firmware | `ble_navigation.cpp`, `mainScr.cpp` | none needed |
 | Favorite names | Same field; spelled to the device's letter set, not to ASCII | none | `NavigationProtocol.swift` |
-| Glyph file (step 6 only) | A new kind on the existing transfer path (protected channel `8`, HTTPS, signed manifest), and its identity in the transfer status | `lib/device_transfer`, `lib/map_transfer`, new file-backed font | `OfflineMapManager.swift` or a sibling, the map platform's catalog |
 
 Tests that move with these: the generated-contract tests on both sides, the
 capability and settings host tests under `esp32/tools/tests`, the Swift
@@ -456,16 +444,12 @@ navigation tests (`ios-app/scripts/run-navigation-tests.sh`), and the pinned
 hashes that earlier contract changes had to update (the Ride Stats preview's
 is one).
 
-**Old firmware with the new app.** A device that advertises neither bit gets
-today's packets unchanged: English sentences from today's code path, spelled
-in ASCII, cut at 63 bytes, with " onto " in them. The app keeps that path as
-long as such firmware exists in the field. Setting `42` is never sent to it.
-A device with bit `12` but not `13` (firmware from steps 2 and 3) gets the
-same one-part English sentence, with its accents kept.
-
-**New firmware with an old app** is not a supported pair, but it is harmless:
-no language arrives, so the device stays in English and reads the old packet
-form.
+**No compatibility path.** The app from step 2 on speaks only the new form
+and keeps no writer for today's one-part English packet. A Bicino whose
+firmware does not advertise bit `12` is asked to update through the app's
+existing firmware-update flow before it navigates; the firmware and the app
+of each step are released together. The minimum client version is recorded
+in `docs/ble-protocol.md` as usual.
 
 **The Ride Stats preview in the app** is rendered from the firmware's own
 screen code into an image atlas (`tools/ride_stats_preview`). Once the tile
@@ -509,7 +493,7 @@ exist and a third is the simulator.
    of lines, and for the round panel the row, from which the chord follows. A
    host test loads the real generated fonts into LVGL 9.2.2 and calls
    `lv_text_get_size` for every string in every language on every board:
-   231 strings x 7 languages x 3 panels, about 4,850 measurements, in
+   204 strings x 7 languages x 3 panels, about 4,300 measurements, in
    seconds. It fails on any text wider or taller than its box. This is the
    test that stops an over-long translation, and it runs in CI.
 2. *Render every screen.* The host render harness (built for PR 1068, kept
@@ -560,7 +544,7 @@ writes:
 **Staying in step with the app's wording.**
 
 - *Same English, same translation.* Where a device string's English equals a
-  key in the app's `Localizable.xcstrings` (40 of 231 today), the translation
+  key in the app's `Localizable.xcstrings` (about 35 of 204 today), the translation
   must be the app's, character for character, unless the entry carries an
   explicit short form with a reason ("no room on the tile").
 - *A glossary for the product's words:* ride, group ride ("uscita di gruppo",
@@ -588,22 +572,20 @@ by one read-through per language on the contact sheets.
 
 ## 8. Steps
 
-Each step ships alone. Sizes are for the 1.75 production image.
+Four steps. Each one builds part of the final design and ships on its own;
+none adds a stopgap that a later step removes. Sizes are for the 1.75
+production image.
 
 | Step | Delivers | Size | Board check | Rides on |
 | --- | --- | --- | --- | --- |
-| **1. String table, English only** | Every device string moved into the string file and looked up by name. The measuring test and the render sheets exist, for English. The inherited screens checked on a board and removed. Text-bearing parts moved out of `mainScr.cpp`. | About +5 KB (estimate); removal of the inherited screens gives some back | None beyond the release's usual start-up check: the renders before and after must be identical pixel for pixel. One look at a 1.75 to confirm the inherited screens were unreachable before they go. | Any firmware release. No app change. |
-| **2. Accented letters** | The 71 Western European letters in all fonts. The device says which letters it can draw; the app stops stripping those. Street names, favorites and song titles keep their marks. Still English. | +83,632 bytes (measured) | 1.75 and 2.06: sample names at every font size. E-paper: the same on its panel. | One firmware release and one app release. Protocol change (bit `12`, record `7`). Either order works: old firmware keeps getting ASCII. |
-| **3. German, French, Spanish, Italian** | The device's own screens in four languages. Language setting, the app's "Bicino language" choice, dates, layout fixes, the Ride Stats preview per language. | About +20 KB (estimate) | 1.75 and 2.06: one pass through every screen in the longest language, plus the screens the measuring test flagged, in each language. GNSS: the same image family as the 1.75; start-up and one screen. E-paper: its own strings. | One firmware release and one app release. The app must ship first or together, or the device has nobody to tell it the language. |
-| **4. Instructions and speech in the rider's language** | Template writer in seven languages, action and street sent separately, 120 bytes, device status texts by state, speech in the app's language. | About +2 KB firmware (estimate) | 1.75 and 2.06: a simulated route per language on the Navigation and Map + Navigation screens. A spoken ride on a phone per language. | App release; firmware release for the new packet form (bit `13`). Speech needs no firmware. Can ship with step 3. |
-| **5. Chinese, both variants** | The device's screens and instruction wording in Chinese from fonts in the image. Street and place names still in Latin letters. | About +260 KB at 4 bits per pixel, +155 KB at 2 (estimates). Decision 4. | 1.75 and 2.06: every screen, with attention to 16 px text and line breaks. A ride with moving numbers for frame time. Not e-paper. | One firmware release and one app release. May be the release that leaves the old 3 MiB layout behind. |
-| **6. Chinese names in characters (optional)** | A glyph file on the SD card, installed from the app, used for streets, favorites and song titles when present. | A few KB of code (estimate); the file is about 6.5 MB on the card | 1.75 and 2.06: install, a ride with instructions changing, the card pulled out mid-ride, a damaged file. | Firmware, app and a map-platform artifact. Only if riders ask after step 5. |
+| **1. String table, English only** | Every device string moved into the string file and looked up by name. The generator, the tests of section 7, the measuring test and the render sheets exist, for English. Text-bearing parts moved out of `mainScr.cpp`. | About +5 KB (estimate) | None beyond the release's usual start-up check: the renders before and after must be identical pixel for pixel. | Any firmware release. No app change. |
+| **2. Letters, language plumbing and instructions** | The 211 Western and Central European letters in all fonts. Capability bit `12`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75 and 2.06: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens. E-paper: names on its panel. A spoken ride on a phone per language. | One firmware release, one app release and a route-service deploy, together. The app asks older firmware to update. |
+| **3. German, French, Spanish, Italian** | The device's own screens in four languages. The app's "Bicino language" choice, each language's dates and decimal comma, layout fixes, the Ride Stats preview per language. | About +20 KB (estimate) | 1.75 and 2.06: one pass through every screen in the longest language, plus the screens the measuring test flagged, in each language. GNSS: start-up and one screen. E-paper: its own strings. | One firmware release and one app release. |
+| **4. Chinese, both variants** | The device's screens and instruction wording in Traditional and Simplified Chinese from fonts in the image, with 16 px as the smallest Chinese size. Street and place names in Latin letters. | About +250 KB (estimate) | 1.75 and 2.06: every screen, with attention to 16 px text and line breaks. A ride with moving numbers for frame time. Not e-paper. | One firmware release and one app release. |
 
-After steps 1 to 4 the 1.75 production image is about 2.80 MB and still fits
-the old 3 MiB layout with about 0.27 MB to spare. After step 5 at 4 bits per
-pixel it is about 3.07 MB against the old limit of 3.08 MB: nothing is left
-for the next feature, and the GNSS variant, 20 KB larger to begin with, is
-over it by the same estimates. That is why decision 4 exists.
+After all four steps the 1.75 production image is about 3.20 MB (estimate,
+before the roughly 71 KB that [PR 1101](https://github.com/seichris/open-bike-computer/pull/1101) gives back), leaving about 0.9 MB of the
+4 MiB slot.
 
 Physical checks follow the project's rule: a change on the display path keeps
 a visible gate per board in its pull request, the 1.75 and the 2.06 are
@@ -614,15 +596,11 @@ gate.
 
 **Risks**
 
-- **The old 3 MiB layout.** Covered above. The number of affected boards is
-  unknown to me.
 - **Layout on small labels.** Some French and German labels will not fit even
   shortened, and the answer will be an abbreviation a rider has to learn. The
   measuring test finds them; it does not make them pretty.
 - **Chinese at small sizes.** The UI's 12 and 14 px labels have to become
   16 px for Chinese, which changes those layouts for Chinese only.
-- **Mixed Chinese.** In step 5 a rider reads "右转进入 Zhongshan Lu". Whether
-  that is acceptable for a first release is Chris's call.
 - **One font, two weights.** The Chinese measurements used Noto Sans SC
   Regular; next to Montserrat Medium it will look light, and Medium was not
   measured. Sizes should be close. Noto Sans SC is under the Open Font
@@ -632,12 +610,16 @@ gate.
   with their titles. A language change has to rebuild them or wait for a
   restart. I did not check whether the rebuild that a screen-layout change
   already triggers can be reused.
-- **Protocol numbers.** Client versions `41` and `42`, bits `12` and `13`,
-  record `7` and setting `42` are free on `main` today. The Music and two-link branches are open and
+- **Protocol numbers.** Client version `41`, bit `12`, record `7` and setting
+  `42` are free on `main` today. The Music and two-link branches are open and
   may take some first.
-- **Two code paths in the app** for as long as old firmware exists: today's
-  English packets and the new ones.
-- **Pinned text.** Tests pin exact UI copy and preview hashes; moving 231
+- **A Bicino that misses the update.** With no compatibility path, a board
+  whose firmware predates step 2 gets no turn instructions until it is
+  updated. The app's update flow has to make that one tap.
+- **English wording moves to templates.** Today's English comes from the
+  route service and Apple Maps. Step 2 replaces it with the app's own
+  sentences; a comparison over saved routes has to show nothing got worse.
+- **Pinned text.** Tests pin exact UI copy and preview hashes; moving 204
   strings will trip several. That is expected work in step 1, not a defect.
 
 **Not verified**
@@ -645,12 +627,10 @@ gate.
 - Nothing was flashed and nothing was rendered for this plan. The layout
   table comes from string lengths and from reading the layout code, not from
   frames.
-- Whether a rider can open the inherited IceNav screens. Read from the code
-  only.
 - The Chinese character counts. They are a sampling estimate; no device
   string has been translated.
-- The split of Chinese characters across font sizes, and so the 180 and
-  260 KB figures.
+- The split of Chinese characters across font sizes, and so the 170 and
+  250 KB figures.
 - How LVGL 9.2.2 breaks Chinese lines in our layouts. Its line breaker treats
   each Chinese character as a word (`lv_text_is_a_word`), so lines should
   wrap between characters, but I did not render it, and it knows no rule
@@ -658,11 +638,10 @@ gate.
 - Drawing time for compressed Chinese glyphs. The only ride check of
   compressed fonts was digits on a 1.75; the 2.06 has never been checked with
   compressed fonts at all.
-- Reading glyphs from the SD card while the map renderer uses the same card
-  (step 6).
 - Which languages the deployed route service can write. An earlier check
   found `zh-CN` answered in English. The template approach does not depend on
-  it.
+  it. Neither did I check how much work `street` and `exit` fields are in the
+  route service.
 - Whether a 120-byte instruction part fits one write at the negotiated MTU on
   every link, the Watch's included.
 - How full FFat is on real devices, and how full the LVGL pool runs. Neither
