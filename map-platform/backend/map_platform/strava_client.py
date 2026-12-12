@@ -28,6 +28,10 @@ MAXIMUM_SIGNED_64_BIT_ID = 9_223_372_036_854_775_807
 STRAVA_ROUTES_PER_PAGE = 200
 MAXIMUM_STRAVA_ROUTE_PAGE = 100
 STRAVA_ROUTE_ID_PATTERN = re.compile(r"[1-9][0-9]{0,18}")
+STRAVA_ACTIVITY_NUMBER_PATTERN = re.compile(r"[1-9][0-9]{0,19}")
+MAXIMUM_STRAVA_UPLOAD_ANSWER_BYTES = 64 * 1_024
+STRAVA_ACTIVITIES_PER_PAGE = 200
+MAXIMUM_STRAVA_ACTIVITY_PAGE = 10
 
 
 class StravaClientError(RuntimeError):
@@ -120,6 +124,57 @@ class UrllibStravaTransport:
                 "strava_temporarily_unavailable",
                 status_code=503,
             ) from exc
+
+
+@dataclass(frozen=True)
+class StravaUsage:
+    """Strava's limit and usage for one kind of request, in both windows."""
+
+    quarter_hour_limit: int
+    day_limit: int
+    quarter_hour_usage: int
+    day_usage: int
+
+
+@dataclass(frozen=True)
+class StravaLimitHeaders:
+    overall: StravaUsage | None = None
+    read: StravaUsage | None = None
+
+
+@dataclass(frozen=True)
+class StravaUploadAnswer:
+    """An upload status read: the HTTP status and the bounded body for the
+    outcome table, which is all that is looked at."""
+
+    status_code: int
+    body: bytes
+    limits: StravaLimitHeaders
+
+
+@dataclass(frozen=True)
+class StravaActivityIdentity:
+    """The two fields of an activity that can tie it to a ride. Nothing else
+    of the activity is read."""
+
+    activity_id: str | None
+    external_id: str | None
+    upload_id: str | None
+
+
+@dataclass(frozen=True)
+class StravaActivityAnswer:
+    status_code: int
+    activity: StravaActivityIdentity | None
+    limits: StravaLimitHeaders
+
+
+@dataclass(frozen=True)
+class StravaActivityPage:
+    status_code: int
+    activities: tuple[StravaActivityIdentity, ...]
+    has_more: bool
+    limits: StravaLimitHeaders
 
 
 @dataclass(frozen=True)
@@ -350,6 +405,97 @@ class StravaClient:
             page=page,
             next_page=page + 1 if has_next_page else None,
             routes=tuple(routes),
+        )
+
+    def upload_status(self, upload_id: str, access_token: str) -> StravaUploadAnswer:
+        """``GET /uploads/{id}``. Every HTTP status is an answer here; only a
+        failed connection raises."""
+        upload_id = _validated_activity_number(upload_id)
+        self._validate_token_text(access_token)
+        response = self._request(
+            method="GET",
+            url=f"{STRAVA_API_BASE}/uploads/{upload_id}",
+            headers={"Authorization": f"Bearer {access_token}"},
+            body=None,
+            maximum_body_bytes=MAXIMUM_STRAVA_UPLOAD_ANSWER_BYTES,
+        )
+        return StravaUploadAnswer(
+            status_code=response.status_code,
+            body=response.body,
+            limits=limit_headers(response.headers),
+        )
+
+    def activity_identity(self, activity_id: str, access_token: str) -> StravaActivityAnswer:
+        """``GET /activities/{id}``, reduced to its ``external_id`` and
+        ``upload_id``. A non-2xx status is an answer, with no activity."""
+        activity_id = _validated_activity_number(activity_id)
+        self._validate_token_text(access_token)
+        response = self._request(
+            method="GET",
+            url=f"{STRAVA_API_BASE}/activities/{activity_id}?include_all_efforts=false",
+            headers={"Authorization": f"Bearer {access_token}"},
+            body=None,
+            maximum_body_bytes=MAXIMUM_STRAVA_ROUTE_LIST_JSON_BYTES,
+        )
+        limits = limit_headers(response.headers)
+        if not 200 <= response.status_code < 300:
+            return StravaActivityAnswer(response.status_code, None, limits)
+        self._require_content_type(response, {"application/json"})
+        document = self._json_document(response.body, "Strava activity response")
+        identity = _activity_identity(document)
+        if identity is None or identity.activity_id != activity_id:
+            raise StravaClientError("strava_invalid_response", status_code=502)
+        return StravaActivityAnswer(response.status_code, identity, limits)
+
+    def athlete_limits(self, access_token: str) -> tuple[StravaLimitHeaders, int]:
+        """``GET /athlete`` for nothing but the limit headers on its answer.
+        The body is not read."""
+        self._validate_token_text(access_token)
+        response = self._request(
+            method="GET",
+            url=f"{STRAVA_API_BASE}/athlete",
+            headers={"Authorization": f"Bearer {access_token}"},
+            body=None,
+            maximum_body_bytes=MAXIMUM_STRAVA_JSON_BYTES,
+        )
+        return limit_headers(response.headers), response.status_code
+
+    def athlete_activities(
+        self, access_token: str, *, after: int, before: int, page: int,
+    ) -> StravaActivityPage:
+        """One page of ``GET /athlete/activities`` between two times."""
+        self._validate_token_text(access_token)
+        if (
+            not 1 <= page <= MAXIMUM_STRAVA_ACTIVITY_PAGE
+            or not 0 <= after < before <= 2**40
+        ):
+            raise StravaClientError("strava_invalid_response", status_code=502)
+        query = urlencode({
+            "after": after, "before": before, "page": page,
+            "per_page": STRAVA_ACTIVITIES_PER_PAGE,
+        })
+        response = self._request(
+            method="GET",
+            url=f"{STRAVA_API_BASE}/athlete/activities?{query}",
+            headers={"Authorization": f"Bearer {access_token}"},
+            body=None,
+            maximum_body_bytes=MAXIMUM_STRAVA_ROUTE_LIST_JSON_BYTES,
+        )
+        limits = limit_headers(response.headers)
+        if not 200 <= response.status_code < 300:
+            return StravaActivityPage(response.status_code, (), False, limits)
+        self._require_content_type(response, {"application/json"})
+        document = self._json_document(response.body, "Strava activity list response")
+        if not isinstance(document, list) or len(document) > STRAVA_ACTIVITIES_PER_PAGE:
+            raise StravaClientError("strava_invalid_response", status_code=502)
+        activities = tuple(_activity_identity(item) for item in document)
+        if any(activity is None for activity in activities):
+            raise StravaClientError("strava_invalid_response", status_code=502)
+        return StravaActivityPage(
+            response.status_code,
+            activities,  # type: ignore[arg-type]
+            len(activities) == STRAVA_ACTIVITIES_PER_PAGE,
+            limits,
         )
 
     def export_gpx(self, route_id: str, access_token: str) -> bytes:
@@ -595,6 +741,57 @@ def _strict_nonnegative_number(
     if not math.isfinite(number) or not 0 <= number <= maximum:
         return None
     return number
+
+
+def limit_headers(headers: Mapping[str, str]) -> StravaLimitHeaders:
+    """Strava's ``X-RateLimit-*`` and ``X-ReadRateLimit-*`` headers."""
+    return StravaLimitHeaders(
+        overall=_usage(headers, "x-ratelimit-limit", "x-ratelimit-usage"),
+        read=_usage(headers, "x-readratelimit-limit", "x-readratelimit-usage"),
+    )
+
+
+def _usage(headers: Mapping[str, str], limit_name: str, usage_name: str) -> StravaUsage | None:
+    limits = _number_pair(headers.get(limit_name))
+    usage = _number_pair(headers.get(usage_name))
+    if limits is None or usage is None or 0 in limits:
+        return None
+    return StravaUsage(limits[0], limits[1], usage[0], usage[1])
+
+
+def _number_pair(value: str | None) -> tuple[int, int] | None:
+    if value is None:
+        return None
+    match = re.fullmatch(r"\s*([0-9]{1,9})\s*,\s*([0-9]{1,9})\s*", value)
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def _validated_activity_number(value: str) -> str:
+    if not isinstance(value, str) or STRAVA_ACTIVITY_NUMBER_PATTERN.fullmatch(value) is None:
+        raise StravaClientError("strava_invalid_response", status_code=502)
+    return value
+
+
+def _activity_identity(value: object) -> StravaActivityIdentity | None:
+    if not isinstance(value, dict):
+        return None
+    activity_id = _activity_number(value.get("id_str"), value.get("id"))
+    external_id = value.get("external_id")
+    return StravaActivityIdentity(
+        activity_id=activity_id,
+        external_id=external_id if isinstance(external_id, str) and len(external_id) <= 512 else None,
+        upload_id=_activity_number(value.get("upload_id_str"), value.get("upload_id")),
+    )
+
+
+def _activity_number(text: object, number: object) -> str | None:
+    if isinstance(text, str) and STRAVA_ACTIVITY_NUMBER_PATTERN.fullmatch(text):
+        return text
+    if isinstance(number, int) and not isinstance(number, bool) and 0 < number < 10**20:
+        return str(number)
+    return None
 
 
 def _bounded_retry_after(value: str | None) -> int | None:

@@ -314,6 +314,39 @@ cannot hold up everyone else. A ride waiting for a sign-in keeps the state it
 had before Strava refused the token, so a later send that takes nothing returns
 it there. Rides go with their authorization when it ends.
 
+The maintenance loop settles rides between its hourly passes, every 30
+seconds. Only Strava naming the ride's own upload or activity settles a ride;
+an empty search settles nothing, and nothing is sent again because of one.
+
+- The upload status of the last send is read 1, 5, 15 and 30 minutes after it,
+  then hourly for three days; missed reads cost one read. The answer goes
+  through the shared outcome table (`map_platform/strava_outcomes.py`).
+- A send without an upload ID, or whose status answers 404, is looked for in
+  the athlete's activities from 48 hours before the ride to 24 hours after it,
+  at 3 minutes, 30 minutes, 2 hours and 6 hours, every page. An activity is the
+  ride when its `upload_id` is one of the ride's or its `external_id` contains
+  the ride's UUID. After three days of status reads without a final answer
+  there is one such look. Then the ride is "Couldn't confirm"; at once for a
+  rider who granted no activity reading.
+- A duplicate answer: the server reads the activity it names once. The ride's
+  own activity settles it as on Strava; any other, or one that is not there or
+  may not be read, makes it "Strava already has an activity at this time" with
+  that number. For a rider with `activity:read_all`, "not there" is "Not sent"
+  (`earlierActivityStillDeleting`). Without a number, one list look.
+- A 401 on a read checks the connection; a refused refresh deletes it.
+
+The settle job uses at most a fifth of Strava's read limit in each window,
+counted from its own reads (the limits come from Strava's headers, 100 and
+1000 until one is seen). A 429 or a full window in Strava's numbers stops the
+job until that window ends. A full overall window also answers every rider's
+send requests "wait until". A phone's 429 report makes the job look at
+Strava's numbers, with one `GET /athlete` (body unread) if it had no other call.
+
+Retention, in the hourly maintenance pass: Strava's upload and activity IDs go
+seven days after Strava gave them; the number of another activity a claim
+names goes when its 24 hours run out; a ride's row goes 180 days after it was
+created, settled or last sent, whichever is latest.
+
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,
 revokes idle connections, and retries transiently failed disconnect

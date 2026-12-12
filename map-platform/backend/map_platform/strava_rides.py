@@ -623,6 +623,15 @@ class StravaRideService:
                 now + STRAVA_QUARTER_HOUR_SECONDS * 2 ** min(waits - 1, 10),
                 _window_end("day", now),
             )
+        # The server looks at Strava's numbers on its own next call; only
+        # those can pause every rider.
+        connection.execute(
+            """
+            INSERT INTO strava_usage_checks(authorization_id, requested_at) VALUES (?, ?)
+            ON CONFLICT(authorization_id) DO UPDATE SET requested_at = excluded.requested_at
+            """,
+            (str(send["authorization_id"]), now),
+        )
         ride = self._restore_after_nothing_taken(connection, ride, send, now=now)
         if now - first >= STRAVA_LIMIT_GIVE_UP_SECONDS and ride["state"] == "pending":
             self._set(connection, ride_id, now, state="notSent", reason="limitWaitedTooLong",
