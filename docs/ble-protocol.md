@@ -367,10 +367,20 @@ to that exact DeviceID; if the field has not arrived, only a single
 unambiguous credential may be used. Changing or clearing the iPhone selection
 disconnects any different direct session before another credential is tried.
 
-At the start of a Watch-direct ride, Watch sends a versioned preparation
-request over interactive WatchConnectivity. The request binds a random
-preparation ID, the selected DeviceID, and `prepare` or `release`. An idle
-iPhone disables reconnect and yields its BLE connection. Active iPhone
+With a matching active credential, Watch requests a direct ride over interactive
+WatchConnectivity. The request binds a random preparation ID, the selected
+DeviceID, and `prepare` or `release`. Each attempt has its own request ID. Only
+the outstanding attempt may change the handoff on reply, failure or timeout.
+Loss of eligibility releases the exact preparation even when terminal frames
+cannot drain. Live ride demand may resume when enrollment is available.
+
+Watch defers restoration until Bluetooth is powered on, adopts a matching
+pending connection and retires old connected sessions. On this single-link
+firmware a retained session must end before a fresh advertisement can start a
+new handshake. A failed cached connection also falls back to discovery.
+Only authenticated readiness updates the saved peripheral identifier.
+
+An idle iPhone disables reconnect and yields its BLE connection. Active iPhone
 navigation, map/device transfer, pairing, or ownership administration rejects
 the request. Release is also queued durably; iPhone resumes only when DeviceID
 and preparation ID both match, so a delayed release from an older ride cannot
@@ -395,8 +405,8 @@ no ride demand clears it. A preparation request that cannot be delivered, a
 failed reply or an unreachable iPhone suspends the hold so the ride is not
 stranded. A five-second response timeout only retries, a Watch session that is
 still activating waits for activation, and a reachability change asks at once.
-Before ride restoration a relaunched Watch keeps a link it already holds; iPhone
-may be answering for its own workout recovery. iPhone's next
+Before ride restoration a relaunched Watch keeps a newly authenticated link it
+already holds because iPhone may be answering for its own workout recovery. iPhone's next
 `phone_navigation_active` answer during the same handback restores the hold and
 returns a link won in the meantime. Outside a handback, a
 `phone_navigation_active` rejection never makes an established Watch link stop:
