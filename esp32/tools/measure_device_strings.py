@@ -131,7 +131,11 @@ def jobs(document: dict):
         for language in document["languages"]:
             texts = strings.measured_texts(document, entry, language)
             for board, boxes in strings.label_boxes(document, entry).items():
+                if board == "epaper480x800" and language.startswith("zh-"):
+                    continue
                 for index, box in enumerate(boxes):
+                    if language.startswith("zh-"):
+                        box = dict(box, font=max(16, box["font"]))
                     for text in texts:
                         yield entry, language, board, index, box, text
 
@@ -209,7 +213,7 @@ def check(document: dict, results: list[dict]) -> list[str]:
         if not result["problems"]:
             continue
         recorded = entries[result["name"]].get("knownOverflow", {})
-        if result["language"] == "en" and result["board"] in recorded:
+        if (result["language"] == "en" or entries[result["name"]].get("englishOnly")) and result["board"] in recorded:
             continue
         errors.append("%s (%s, %s box %d, %d px font): %r: %s" % (
             result["name"], result["language"], result["board"], result["box"],

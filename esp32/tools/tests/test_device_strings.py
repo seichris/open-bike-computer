@@ -23,6 +23,11 @@ import generate_montserrat_fonts as montserrat  # noqa: E402
 from test_lvgl_format_strings import without_comments  # noqa: E402
 
 ENGLISH_FIXTURE = ESP32_ROOT / "tools" / "tests" / "fixtures" / "device-strings-english-2fa04a5f.json"
+# Fixture entries no screen draws any more: name -> why.
+REMOVED_SINCE_FIXTURE = {
+    "NavigationInstructionOnto": "the phone sends the action and the street as two parts "
+                                 "(plan step 2); the device inserts no word between them",
+}
 
 SCANNED = ("lib", "src", "include")
 NOT_SCANNED = {"lvgl", "fonts", "i18n"}
@@ -72,12 +77,6 @@ ALLOWED_LITERALS = {
     ("lib/gui/src/mapSchedulerEpaper.cpp",
      r"foreground|base|coalesced|duplicate|invalid|stale|deadband|incompatible|none"):
         "disposition names for FIRMWARE_DIAGNOSTICS logs",
-    ("lib/gui/src/musicPresenter.hpp", r"[A-Za-z*]{30,}|AE|ae|Th|th|ss|OE|oe"):
-        "transliteration tables that fold accented letters of phone text",
-    ("lib/gui/src/navScr.cpp", r" onto "):
-        "the phone's English instruction is split on this (plan section 4)",
-    ("lib/gui/src/mapGuidanceLayout.hpp", r" onto "):
-        "the phone's English instruction is split on this (plan section 4)",
     ("lib/ble_navigation/ble_navigation.cpp", r"DLST|DNST"):
         "BLE payload tags",
 }
@@ -246,24 +245,76 @@ class DeviceStringTableTests(unittest.TestCase):
         with self.assertRaisesRegex(generator.StringTableError, "LV_USE_FLOAT"):
             generator.validate(document)
 
+    def test_catalog_and_glossary_match(self):
+        catalog = json.loads((ESP32_ROOT.parent /
+            "ios-app/BikeComputer/BikeComputer/Localizable.xcstrings").read_text())["strings"]
+        glossary = self.document["glossary"]
+        languages = self.document["languages"][1:]
+        self.assertEqual(languages, ["de", "es", "fr", "it", "zh-Hans", "zh-Hant"])
+        for term, translations in glossary.items():
+            self.assertEqual(set(translations), set(languages))
+            if term != "Saved Destination":  # The app only has Destination on its own.
+                for code in languages:
+                    self.assertEqual(translations[code],
+                        catalog[term]["localizations"][code]["stringUnit"]["value"])
+        for entry in self.document["strings"]:
+            if entry.get("englishOnly"):
+                continue
+            key = entry["en"]
+            short = entry.get("shortForms", {})
+            self.assertFalse(set(short) - set(languages))
+            for code, text in entry["translations"].items():
+                context = (entry["name"], code, text)
+                if code in short:
+                    self.assertTrue(short[code].strip(), context)
+                    continue
+                if key in catalog:
+                    unit = catalog[key]["localizations"][code]["stringUnit"]
+                    self.assertEqual(text, unit["value"], context)
+                for term, translations in glossary.items():
+                    if re.search(r"\b" + re.escape(term) + r"s?\b", key, re.I):
+                        # This prompt uses the plural in the four Latin languages.
+                        expected = translations[code]
+                        if term == "Saved Destination":
+                            expected = {"de": "Gespeicherte Ziele", "es": "Destinos guardados",
+                                        "fr": "Destinations enregistrées",
+                                        "it": "Destinazioni salvate"}.get(code, expected)
+                        self.assertIn(expected.casefold(), text.casefold(), context)
+
     def test_every_character_is_in_its_font(self):
         glyphs = generator.glyphs(self.document)
         self.assertTrue(glyphs)
+        coverage = {size: montserrat.BASE_CODE_POINTS | montserrat.chinese_points(size)
+                    for size in montserrat.SIZES}
         for size, characters in glyphs.items():
-            missing = sorted({ch for ch in characters if ord(ch) not in montserrat.BASE_CODE_POINTS})
+            missing = sorted({ch for ch in characters if ord(ch) not in coverage[size]})
             self.assertEqual(missing, [], "Montserrat %d lacks %r" % (size, missing))
-        # The measured texts include every character pattern arguments add.
         for entry in self.document["strings"]:
+            sizes = {size for boxes in generator.label_boxes(self.document, entry).values()
+                     for box in boxes for size in generator.box_fonts(box)}
             for language in self.document["languages"]:
-                for text in generator.measured_texts(self.document, entry, language):
-                    missing = sorted({ch for ch in text if ch != "\n"
-                                      and ord(ch) not in montserrat.BASE_CODE_POINTS})
-                    self.assertEqual(missing, [], "%s (%s): %r" % (entry["name"], language, missing))
+                texts = generator.measured_texts(self.document, entry, language)
+                for size in sizes:
+                    actual = max(16, size) if language.startswith("zh-") else size
+                    missing = {ch for text in texts for ch in text if ch != "\n"
+                               and ord(ch) not in coverage[actual]}
+                    self.assertFalse(missing, (entry["name"], language, actual, missing))
 
     def test_english_is_the_text_drawn_before_the_table(self):
         # Literals as they stood in the source at 2fa04a5f, before the move.
         fixture = json.loads(ENGLISH_FIXTURE.read_text(encoding="utf-8"))["strings"]
+        # These five captions clipped in the original English UI.
+        fixture.update({
+            "RideStatusGpsStale": "GPS unavailable",
+            "NavigationNoSavedDestinations": "Save destinations in the app",
+            "NearbyCategoryRestaurants": "Dining\n& Cafes",
+            "NearbyCategoryToilets": "Toilets",
+            "NearbyCategoryGasStations": "Fuel",
+        })
         for name, text in fixture.items():
+            if name in REMOVED_SINCE_FIXTURE:
+                self.assertNotIn(name, self.entries, name)
+                continue
             self.assertIn(name, self.entries, name)
             self.assertEqual(self.entries[name]["en"], text, name)
         # Entries the move added; each is pinned to the output it replaces.
@@ -276,11 +327,6 @@ class DeviceStringTableTests(unittest.TestCase):
             generator.printf(self.entries["NearbyAbsentCategories"]["en"], ["shops, toilets", 10.0]),
             "No shops, toilets within 10 km")
         # Patterns that replaced composed literals give the same output.
-        instruction = "Turn left onto Main Street"
-        self.assertEqual(
-            generator.printf(self.entries["NavigationInstructionOnto"]["en"],
-                             [instruction.index(" onto "), instruction, "Main Street"]),
-            "Turn left\nonto\nMain Street")
         self.assertEqual(generator.printf(self.entries["ClockDate"]["en"], ["WED", 7, "MAY"]),
                          "WED 7 MAY")
         self.assertEqual(generator.printf(self.entries["RideTileTitleWithUnit"]["en"],
@@ -368,8 +414,104 @@ class DeviceStringTableTests(unittest.TestCase):
         self.assertEqual(sorted(includes), ["cstddef", "cstdint"])
         handwritten = (generator.HEADER_OUTPUT.parent / "i18n.hpp").read_text(encoding="utf-8")
         includes = re.findall(r'#include\s+[<"]([^>"]+)[>"]', handwritten)
-        self.assertTrue(set(includes) <= {"device_strings.generated.hpp", "cstddef", "cstdint"},
+        self.assertTrue(set(includes) <= {"device_strings.generated.hpp", "font_letter_set.generated.hpp",
+                                             "../board/board_languages.hpp", "atomic", "cstddef", "cstdint"},
                         includes)
+
+
+class InstructionTemplateTests(unittest.TestCase):
+    """Turn instructions as templates, written by the app in any language."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.document = generator.load()
+        cls.section = generator.instruction_templates(cls.document)
+        cls.templates = {entry["name"]: entry for entry in cls.section["templates"]}
+
+    def test_every_language_has_every_template(self):
+        languages = self.section["languages"]
+        self.assertEqual(languages, ["en", "de", "es", "fr", "it", "zh-Hans", "zh-Hant"])
+        for name, entry in self.templates.items():
+            self.assertTrue(entry["note"].strip(), name)
+            english = sorted(generator.template_placeholders(entry["en"]))
+            for language in languages:
+                text = generator.template_text(entry, language)
+                with self.subTest(template=name, language=language):
+                    self.assertTrue(text)
+                    self.assertEqual(sorted(generator.template_placeholders(text)), english)
+        for language, words in self.section["exitOrdinals"].items():
+            self.assertEqual(len(words), 10, language)
+        for language, words in self.section["compassHeadings"].items():
+            self.assertEqual(len(set(words)), 8, language)
+
+    def test_every_turn_has_a_form_with_and_without_a_street(self):
+        turns = [name for name in self.templates if name + "Onto" in self.templates]
+        self.assertGreaterEqual(len(turns), 18)
+        for name in turns:
+            self.assertEqual(generator.template_placeholders(self.templates[name + "Onto"]["en"]),
+                             generator.template_placeholders(self.templates[name]["en"]) + ["street"]
+                             if name != "RoundaboutTakeExit" else ["exit", "street"], name)
+        for name in ("Depart", "Continue", "TurnLeft", "TurnRight", "BearLeft", "SharpRight", "UTurn",
+                     "KeepLeft", "Merge", "RoundaboutEnter", "RoundaboutTakeExit", "ExitRoundabout", "Ferry"):
+            self.assertIn(name + "Onto", self.templates, name)
+
+    def test_english_keeps_the_wording_riders_know(self):
+        # The sentences the Bicino showed before the templates, where they
+        # do not change: docs/device-strings.md lists the ones that do.
+        expected = {
+            "TurnLeftOnto": "Turn left onto {street}",
+            "ContinueOnto": "Continue onto {street}",
+            "RoundaboutTakeExitOnto": "At the roundabout, take the {exit} exit onto {street}",
+            "RoundaboutEnterOnto": "At the roundabout, exit onto {street}",
+            "Arrive": "Arrive at the destination",
+            "ArriveAt": "Arrive at {place}",
+            "ContinueTo": "Continue to {place}",
+            "FollowGPXRoute": "Follow imported GPX route",
+            "FollowStravaRoute": "Follow Strava route",
+            "RejoinRoute": "Rejoin saved route",
+            "OffRoute": "Off route \u2014 return to saved route",
+            "SpeechArrived": "You have arrived.",
+        }
+        for name, text in expected.items():
+            self.assertEqual(self.templates[name]["en"], text, name)
+
+    def test_chinese_street_names_stay_as_given(self):
+        # The app sets a Latin name off with a space; the template has none.
+        self.assertEqual(self.templates["TurnRightOnto"]["translations"]["zh-Hans"], "右转进入{street}")
+
+    def test_validation_rejects_broken_templates(self):
+        def broken(change, message):
+            document = copy.deepcopy(self.document)
+            change(document["instructionTemplates"])
+            with self.assertRaisesRegex(generator.StringTableError, message):
+                generator.validate(document)
+
+        def entry(section, name):
+            return next(item for item in section["templates"] if item["name"] == name)
+
+        generator.validate(copy.deepcopy(self.document))
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("de", "Links abbiegen"),
+               "placeholders")
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("fr", "{street} {street}"),
+               "placeholders")
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("it", "Gira %s"), "printf")
+        broken(lambda s: entry(s, "TurnLeftOnto")["translations"].__setitem__("es", "Gira {calle}"),
+               "placeholders")
+        broken(lambda s: entry(s, "TurnLeft")["translations"].__setitem__("es", "Gira {"), "brace")
+        broken(lambda s: entry(s, "TurnLeft")["translations"].pop("zh-Hant"), "translations")
+        broken(lambda s: entry(s, "TurnLeft").__setitem__("note", ""), "note")
+        broken(lambda s: s["templates"].append(copy.deepcopy(entry(s, "TurnLeft"))), "duplicate")
+        broken(lambda s: s["exitOrdinals"]["de"].pop(), "exitOrdinals")
+        broken(lambda s: s["compassHeadings"]["fr"].pop(), "compassHeadings")
+        broken(lambda s: s["compassHeadings"]["it"].__setitem__(1, "nord"), "compassHeadings")
+
+    def test_swift_table_has_every_template_and_language(self):
+        swift = generator.SWIFT_TEMPLATES_OUTPUT.read_text(encoding="utf-8")
+        for name in self.templates:
+            self.assertIn('= "%s"' % name, swift, name)
+        for language in self.section["languages"]:
+            self.assertIn('"%s"' % language, swift, language)
+        self.assertIn("nonisolated enum NavigationInstructionTemplatesV1", swift)
 
 
 if __name__ == "__main__":

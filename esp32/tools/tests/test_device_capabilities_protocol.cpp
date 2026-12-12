@@ -130,12 +130,13 @@ int main() {
       ride_ble_protocol_generated::TERRAIN_EXPERIMENTS_FEATURE,
       extendedPower, true, output, sizeof(output), screens, sizeof(screens),
       ride_ble_protocol_generated::EXTENDED_GROUP_RIDERS_V1_FEATURE);
-  // The optional display, position-source, and battery-setting records
-  // follow the extended word.
+  // The optional display, position-source, battery-setting and language
+  // records follow the extended word.
   assert(extendedSize == 36 &&
          extendedSize + device_capabilities_protocol::BOARD_DISPLAY_TLV_BYTES +
                  device_capabilities_protocol::POSITION_SOURCE_TLV_BYTES +
-                 device_capabilities_protocol::NAVIGATION_BATTERY_SAVING_TLV_BYTES ==
+                 device_capabilities_protocol::NAVIGATION_BATTERY_SAVING_TLV_BYTES +
+                 device_capabilities_protocol::DEVICE_LANGUAGE_TLV_BYTES ==
              sizeof(output));
   assert(output[8] == 0x80); // Terrain keeps its shipped first-word allocation.
   assert(output[9] == 1 && output[14] == 2); // Power and screen TLVs survive.
@@ -148,7 +149,7 @@ int main() {
   static_assert(ride_ble_protocol_generated::EXTENDED_FRIEND_MARKER_SCALE_V1_MINIMUM_CLIENT_VERSION == 31);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE == 4);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_MINIMUM_CLIENT_VERSION == 32);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 40);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 41);
   // The Map + Navigation street-name setting is extended bit 10 and rides on
   // screen configuration; both boards draw the street line.
   static_assert(ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE == 1024);
@@ -430,6 +431,82 @@ int main() {
              nullptr, 0,
              ride_ble_protocol_generated::EXTENDED_POSITION_SOURCE_METADATA_FEATURE,
              nullptr, phoneOnly) == 0);
+  // Device language (CAP2 record 7, extended bit 12, client version 41):
+  // version, u16le available languages, active LanguageId, letter set. It
+  // follows every other record, and every CAP2 client receives it.
+  static_assert(ride_ble_protocol_generated::DEVICE_LANGUAGE_TLV_TYPE == 7);
+  static_assert(ride_ble_protocol_generated::DEVICE_LANGUAGE_SETTING_ID == 42);
+  static_assert(ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE ==
+                (1UL << 12));
+  static_assert(ride_ble_protocol_generated::
+                    EXTENDED_DEVICE_LANGUAGE_V1_MINIMUM_CLIENT_VERSION == 41);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 41);
+  static_assert(device_capabilities_protocol::DEVICE_LANGUAGE_TLV_BYTES == 7);
+  static_assert(device_capabilities_protocol::CAP2_MAX_BYTES == 59);
+  assert(!device_capabilities_protocol::supportsDeviceLanguage(9));
+  assert(device_capabilities_protocol::supportsDeviceLanguage(10));
+  assert(device_capabilities_protocol::supportsDeviceLanguage(27));
+  assert(device_capabilities_protocol::supportsDeviceLanguage(41));
+  uint8_t language[5]{};
+  // English and French in the image, French active, Central European letters.
+  assert(device_capabilities_protocol::encodeDeviceLanguageRecord(
+      (1u << 0) | (1u << 3), 3, 2, language, sizeof(language)));
+  assert(language[0] == 1 && language[1] == 0x09 && language[2] == 0 &&
+         language[3] == 3 && language[4] == 2);
+  // Chinese bits reach the high byte.
+  assert(device_capabilities_protocol::encodeDeviceLanguageRecord(
+      0x0061, 6, 2, language, sizeof(language)));
+  assert(language[1] == 0x61 && language[2] == 0x00 && language[3] == 6);
+  assert(device_capabilities_protocol::encodeDeviceLanguageRecord(
+      0x7F, 0, 0, language, sizeof(language)));
+  assert(language[1] == 0x7F && language[2] == 0x00);
+  // English is always there, the active language must be in the set, and the
+  // payload needs its five bytes.
+  assert(!device_capabilities_protocol::encodeDeviceLanguageRecord(
+      0x08, 3, 0, language, sizeof(language)));
+  assert(!device_capabilities_protocol::encodeDeviceLanguageRecord(
+      0x01, 3, 0, language, sizeof(language)));
+  assert(!device_capabilities_protocol::encodeDeviceLanguageRecord(
+      0x01, 0, 0, language, 4));
+  assert(!device_capabilities_protocol::encodeDeviceLanguageRecord(
+      0x01, 0, 0, nullptr, 5));
+  {
+    const uint8_t englishOnly[] = {1, 0x01, 0x00, 0, 0};
+    const bool saving = true;
+    uint8_t response[device_capabilities_protocol::
+                         CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING]{};
+    const size_t withoutLanguage = device_capabilities_protocol::encodeCap2(
+        0, nullptr, false, response, sizeof(response), nullptr, 0,
+        ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
+        nullptr, nullptr, &saving);
+    assert(withoutLanguage == 9 + 6 + 3);
+    const size_t withLanguage = device_capabilities_protocol::encodeCap2(
+        0, nullptr, false, response, sizeof(response), nullptr, 0,
+        ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
+        nullptr, nullptr, &saving, englishOnly);
+    assert(withLanguage == withoutLanguage + 7);
+    // Extended word, then Battery Saving, then the language record last.
+    assert(response[9] == 3 && response[12] == 0x10);
+    assert(response[15] == 6 && response[17] == 1);
+    assert(response[18] == 7 && response[19] == 5 && response[20] == 1 &&
+           response[21] == 1 && response[22] == 0 && response[23] == 0 &&
+           response[24] == 0);
+    // Without Battery Saving the record follows the extended word.
+    assert(device_capabilities_protocol::encodeCap2(
+               0, nullptr, false, response, sizeof(response), nullptr, 0,
+               ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
+               nullptr, nullptr, nullptr, englishOnly) == 9 + 6 + 7);
+    assert(response[15] == 7 && response[16] == 5);
+    // One byte short of the record fails closed.
+    assert(device_capabilities_protocol::encodeCap2(
+               0, nullptr, false, response, 9 + 6 + 6, nullptr, 0,
+               ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE,
+               nullptr, nullptr, nullptr, englishOnly) == 0);
+  }
+  // E-paper draws the European languages.
+  static_assert((device_capabilities_protocol::epaper_policy::
+                     SUPPORTED_EXTENDED_FEATURES &
+                 ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE) != 0);
   std::cout << "device capabilities protocol tests passed\n";
   return 0;
 }

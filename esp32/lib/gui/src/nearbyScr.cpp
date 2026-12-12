@@ -11,7 +11,7 @@
 #include "../../ble_navigation/ble_navigation.hpp"
 #include "../../ble_navigation/gps_input_freshness.hpp"
 #include "../../gps/gps.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 #include "../../maps/src/mapNearbyIcons.hpp"
 #include "../../tft/tft.hpp"
 #include "../../utils/src/startup_constructed.hpp"
@@ -41,6 +41,11 @@ struct NearbyMarkerView {
 };
 struct NearbyView {
   lv_obj_t *picker = nullptr;
+  i18n::Language language = i18n::Language::English;
+  lv_obj_t *title = nullptr;
+  lv_obj_t *categoryNames[5]{};
+  lv_obj_t *showLabel = nullptr;
+  lv_obj_t *furtherLabel = nullptr;
   lv_obj_t *categoryButtons[5]{};
   lv_obj_t *showButton = nullptr;
   lv_obj_t *pickerStatus = nullptr;
@@ -224,6 +229,7 @@ static void nearbyMarkerTap(lv_event_t *event) {
   }
   lv_obj_clean(nearby.chooser);
   lv_obj_t *heading = lv_label_create(nearby.chooser);
+  if (i18n::chinese()) lv_obj_set_style_text_font(heading, &lv_font_montserrat_16, 0);
   lv_label_set_text(heading, tr(Text::NearbyChooserTitle));
   lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, 8);
   lv_obj_set_style_text_color(heading, lv_color_white(), 0);
@@ -246,6 +252,7 @@ static void nearbyMarkerTap(lv_event_t *event) {
     lv_obj_add_event_cb(button, nearbyChooserResultTap, LV_EVENT_CLICKED,
                         reinterpret_cast<void *>(uintptr_t(member + 1U)));
     lv_obj_t *label = lv_label_create(button);
+    if (i18n::chinese()) lv_obj_set_style_text_font(label, &lv_font_montserrat_16, 0);
     char distance[24];
     const double directDistance = fresh
         ? map_nearby_query::distanceMeters(
@@ -265,6 +272,7 @@ static void nearbyMarkerTap(lv_event_t *event) {
   lv_obj_align(close, LV_ALIGN_BOTTOM_MID, 0, -7);
   lv_obj_add_event_cb(close, nearbyCloseChooser, LV_EVENT_CLICKED, nullptr);
   lv_obj_t *closeLabel = lv_label_create(close);
+  if (i18n::chinese()) lv_obj_set_style_text_font(closeLabel, &lv_font_montserrat_16, 0);
   lv_label_set_text(closeLabel, tr(Text::NearbyChooserClose));
   lv_obj_center(closeLabel);
   lv_obj_clear_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
@@ -292,8 +300,14 @@ static lv_obj_t *nearbyIcon(lv_obj_t *parent, uint8_t category) {
   return icon;
 }
 
+static constexpr Text categoryTitles[] = {
+    Text::NearbyCategoryShops, Text::NearbyCategoryRestaurants,
+    Text::NearbyCategoryToilets, Text::NearbyCategoryGasStations,
+    Text::NearbyCategoryBicycleShops};
+
 void createNearbyScreen() {
   nearby = {};
+  nearby.language = i18n::activeLanguage();
   for (uint8_t category = 1; category <= 5; ++category) {
     auto *pixels = nearbyIconPixels[category - 1U].data();
     constexpr int size = map_nearby_icons::kSize;
@@ -316,15 +330,11 @@ void createNearbyScreen() {
   lv_obj_set_style_bg_color(nearby.picker, lv_color_black(), 0);
   lv_obj_set_style_bg_opa(nearby.picker, LV_OPA_COVER, 0);
   lv_obj_clear_flag(nearby.picker, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_t *title = lv_label_create(nearby.picker);
+  lv_obj_t *title = nearby.title = lv_label_create(nearby.picker);
   lv_label_set_text(title, tr(Text::NearbyTitle));
   lv_obj_set_style_text_font(title, &lv_font_montserrat_24, 0);
   lv_obj_set_style_text_color(title, lv_color_white(), 0);
   lv_obj_align(title, LV_ALIGN_TOP_MID, 0, round ? 43 : 55);
-  const char *names[5] = {
-      tr(Text::NearbyCategoryShops), tr(Text::NearbyCategoryRestaurants),
-      tr(Text::NearbyCategoryToilets), tr(Text::NearbyCategoryGasStations),
-      tr(Text::NearbyCategoryBicycleShops)};
   for (uint8_t index = 0; index < 5; ++index) {
     const int16_t x = index == 4 ? centerX - 126 :
         (index % 2 == 0 ? leftX : rightX);
@@ -344,7 +354,8 @@ void createNearbyScreen() {
     lv_obj_t *icon = nearbyIcon(button, index + 1U);
     lv_obj_set_pos(icon, 12, 16);
     lv_obj_t *label = lv_label_create(button);
-    lv_label_set_text(label, names[index]);
+    nearby.categoryNames[index] = label;
+    lv_label_set_text(label, tr(categoryTitles[index]));
     lv_obj_set_style_text_font(label, &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_set_width(label, (index == 4 ? 252 : tileWidth) - 58);
@@ -356,11 +367,12 @@ void createNearbyScreen() {
                round ? 345 : 390);
   lv_obj_add_event_cb(nearby.showButton, nearbyShowMapTap, LV_EVENT_CLICKED,
                       nullptr);
-  lv_obj_t *showLabel = lv_label_create(nearby.showButton);
+  lv_obj_t *showLabel = nearby.showLabel = lv_label_create(nearby.showButton);
+  if (i18n::chinese()) lv_obj_set_style_text_font(showLabel, &lv_font_montserrat_16, 0);
   lv_label_set_text(showLabel, tr(Text::NearbyShowButton));
   lv_obj_center(showLabel);
   nearby.pickerStatus = lv_label_create(nearby.picker);
-  lv_obj_set_style_text_font(nearby.pickerStatus, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(nearby.pickerStatus, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
   lv_obj_set_style_text_color(nearby.pickerStatus, lv_color_hex(0xB7C7D2), 0);
   lv_obj_align(nearby.pickerStatus, LV_ALIGN_TOP_MID, 0,
                round ? 411 : 458);
@@ -377,7 +389,7 @@ void createNearbyScreen() {
   lv_obj_set_width(nearby.status, round ? 260 : TFT_WIDTH - 30);
   lv_label_set_long_mode(nearby.status, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(nearby.status, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(nearby.status, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(nearby.status, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
   lv_obj_set_style_text_color(nearby.status, lv_color_white(), 0);
   lv_obj_align(nearby.status, LV_ALIGN_TOP_MID, 0, round ? 42 : 22);
   nearby.furtherButton = lv_btn_create(nearby.overlay);
@@ -386,9 +398,9 @@ void createNearbyScreen() {
                round ? -52 : -30);
   lv_obj_add_event_cb(nearby.furtherButton, nearbySearchFurther,
                       LV_EVENT_CLICKED, nullptr);
-  lv_obj_t *furtherLabel = lv_label_create(nearby.furtherButton);
+  lv_obj_t *furtherLabel = nearby.furtherLabel = lv_label_create(nearby.furtherButton);
   lv_label_set_text(furtherLabel, tr(Text::NearbySearchFurther));
-  lv_obj_set_style_text_font(furtherLabel, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(furtherLabel, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
   lv_obj_center(furtherLabel);
   lv_obj_add_flag(nearby.furtherButton, LV_OBJ_FLAG_HIDDEN);
   for (uint8_t index = 0; index < map_nearby_layout::kMaximumMarkers; ++index) {
@@ -405,11 +417,11 @@ void createNearbyScreen() {
     marker.icon = nearbyIcon(marker.button, 1);
     lv_obj_set_pos(marker.icon, 4, 4);
     marker.distance = lv_label_create(marker.button);
-    lv_obj_set_style_text_font(marker.distance, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(marker.distance, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
     lv_obj_set_style_text_color(marker.distance, lv_color_white(), 0);
     lv_obj_align(marker.distance, LV_ALIGN_BOTTOM_MID, 0, -3);
     marker.count = lv_label_create(marker.button);
-    lv_obj_set_style_text_font(marker.count, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(marker.count, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
     lv_obj_set_style_text_color(marker.count, lv_color_white(), 0);
     lv_obj_set_style_bg_color(marker.count, lv_color_white(), 0);
     lv_obj_set_style_radius(marker.count, LV_RADIUS_CIRCLE, 0);
@@ -596,6 +608,22 @@ static unsigned nearbyRadiusKm() {
 }
 
 void serviceNearbyScreen(uint32_t nowMs) {
+  const auto language = i18n::activeLanguage();
+  if (nearby.picker && language != nearby.language) {
+    nearby.language = language;
+    const auto *caption = i18n::chinese(language) ? &lv_font_montserrat_16 : &lv_font_montserrat_14;
+    for (auto *label : {nearby.showLabel, nearby.pickerStatus, nearby.status, nearby.furtherLabel})
+      lv_obj_set_style_text_font(label, caption, 0);
+    lv_label_set_text(nearby.title, tr(Text::NearbyTitle));
+    for (unsigned i = 0; i < 5; ++i)
+      lv_label_set_text(nearby.categoryNames[i], tr(categoryTitles[i]));
+    lv_label_set_text(nearby.showLabel, tr(Text::NearbyShowButton));
+    lv_label_set_text(nearby.furtherLabel, tr(Text::NearbySearchFurther));
+    nearbyPickerStatus();
+    lv_obj_add_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
+    if (activeTile == NEARBY && nearby.showingMap && !nearby.querying)
+      nearbyStartSearch(nowMs);
+  }
   if (activeTile != NEARBY || !nearby.showingMap) return;
   const uint32_t currentEpoch = mapView.currentMapEpoch();
   if (nearby.mapEpoch != currentEpoch) {

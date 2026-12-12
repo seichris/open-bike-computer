@@ -11874,8 +11874,14 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
-        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 40,
-                    "capability version negotiates the Map + Navigation turn panel size after the street-name setting")
+        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 41,
+                    "capability version negotiates the device language after the Map + Navigation turn panel size")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature, 1 << 12,
+                    "extended bit 12 advertises the device language")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1MinimumClientVersion, 41,
+                    "the device language requires the version 41 client")
+        assertEqual(RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 7, "the language record is CAP2 type 7")
+        assertEqual(RideBLEGeneratedProtocolV1.deviceLanguageSettingID, 42, "the language is map setting 42")
         assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature, 1 << 10,
                     "extended bit 10 advertises the Map + Navigation street-name setting")
         assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameMinimumClientVersion, 39,

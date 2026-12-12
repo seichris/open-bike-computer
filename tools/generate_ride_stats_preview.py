@@ -46,6 +46,10 @@ INPUTS = (
     'esp32/lib/gui/src/rideValueFont64.c',
     'esp32/lib/gui/src/rideSpeedFont84.c',
     'esp32/lib/i18n/i18n.hpp',
+    'esp32/lib/i18n/format.hpp',
+    'esp32/lib/board/board_languages.hpp',
+    'esp32/lib/i18n/font_letter_set.generated.hpp',
+    *(str(p.relative_to(ROOT)) for p in sorted((GUI / 'fonts').glob('lv_font_montserrat_*.c'))),
     'esp32/lib/i18n/device_strings.generated.hpp',
     'tools/ride_stats_preview/emit_preview.cpp',
     'tools/ride_stats_preview/lv_conf.h',
@@ -84,7 +88,7 @@ def lvgl_source_digest(lvgl: Path) -> str:
     return digest.hexdigest()
 
 
-def emit(lvgl: Path, build: Path, output: Path, epaper_only: bool = False) -> None:
+def emit(lvgl: Path, build: Path, epaper_only: bool = False) -> None:
     build.mkdir(parents=True, exist_ok=True)
     (build / 'renderer_helpers.inc').write_text(renderer_helpers())
     cmake = f'''cmake_minimum_required(VERSION 3.16)
@@ -95,6 +99,8 @@ set(LV_CONF_BUILD_DISABLE_EXAMPLES ON CACHE BOOL "" FORCE)
 set(LV_CONF_BUILD_DISABLE_DEMOS ON CACHE BOOL "" FORCE)
 set(LV_CONF_BUILD_DISABLE_THORVG_INTERNAL ON CACHE BOOL "" FORCE)
 add_subdirectory("{lvgl}" lvgl)
+file(GLOB device_fonts "{GUI}/fonts/lv_font_montserrat_*.c")
+target_sources(lvgl PRIVATE ${{device_fonts}})
 add_executable(emit_preview "{ROOT}/tools/ride_stats_preview/emit_preview.cpp"
  "{GUI}/rideValueFont56.c" "{GUI}/rideValueFont64.c" "{GUI}/rideSpeedFont84.c")
 target_compile_definitions(emit_preview PRIVATE WAVESHARE_AMOLED_175=1)
@@ -136,7 +142,7 @@ endforeach()
         subprocess.run([str(build / 'out/test_ride_gauges_WAVESHARE_AMOLED_175')], check=True)
         subprocess.run([str(build / 'out/test_clock_face_WAVESHARE_AMOLED_175')], check=True)
         subprocess.run([str(build / 'out/test_music_screen_WAVESHARE_AMOLED_175')], check=True)
-        subprocess.run([str(build / 'out/emit_preview'), str(output)], check=True)
+
 
 
 def pack(output: Path) -> tuple[bytes, bytes]:
@@ -201,33 +207,36 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix='ride-preview-') as temporary:
         output = Path(temporary) / 'rendered'
         build = args.build_dir.resolve() if args.build_dir else Path(temporary) / 'build'
-        emit(lvgl, build, output, args.test_epaper)
+        emit(lvgl, build, args.test_epaper)
         if args.test_epaper:
             return
-        spec, png = pack(output)
-        products = {
-            ASSETS/'RideStatsPreview.dataset/preview.json': spec,
-            ASSETS/'RideStatsPreview.dataset/Contents.json': b'{"data":[{"filename":"preview.json","idiom":"universal"}],"info":{"author":"xcode","version":1}}\n',
-            ASSETS/'RideStatsPreviewAtlas.imageset/atlas.png': png,
-            ASSETS/'RideStatsPreviewAtlas.imageset/Contents.json': b'{"images":[{"filename":"atlas.png","idiom":"universal","scale":"1x"}],"info":{"author":"xcode","version":1}}\n',
-        }
-        for path, data in products.items():
-            if args.check:
-                if path.suffix == '.png' and path.is_file():
-                    import io
-                    from PIL import Image
-                    actual = Image.open(path).convert('RGBA')
-                    expected = Image.open(io.BytesIO(data)).convert('RGBA')
-                    same = actual.size == expected.size and actual.tobytes() == expected.tobytes()
+        for language in json.loads((ROOT / 'esp32/i18n/device-strings.json').read_text())['languages']:
+            suffix = '' if language == 'en' else '-' + language
+            subprocess.run([str(build / 'out/emit_preview'), str(output), language], check=True)
+            spec, png = pack(output)
+            products = {
+                ASSETS/f'RideStatsPreview{suffix}.dataset/preview.json': spec,
+                ASSETS/f'RideStatsPreview{suffix}.dataset/Contents.json': b'{"data":[{"filename":"preview.json","idiom":"universal"}],"info":{"author":"xcode","version":1}}\n',
+                ASSETS/f'RideStatsPreviewAtlas{suffix}.imageset/atlas.png': png,
+                ASSETS/f'RideStatsPreviewAtlas{suffix}.imageset/Contents.json': b'{"images":[{"filename":"atlas.png","idiom":"universal","scale":"1x"}],"info":{"author":"xcode","version":1}}\n',
+            }
+            for path, data in products.items():
+                if args.check:
+                    if path.suffix == '.png' and path.is_file():
+                        import io
+                        from PIL import Image
+                        actual = Image.open(path).convert('RGBA')
+                        expected = Image.open(io.BytesIO(data)).convert('RGBA')
+                        same = actual.size == expected.size and actual.tobytes() == expected.tobytes()
+                    else:
+                        same = path.is_file() and path.read_bytes() == data
+                    if not same:
+                        raise SystemExit(f'Preview needs regeneration: {path.relative_to(ROOT)}')
                 else:
-                    same = path.is_file() and path.read_bytes() == data
-                if not same:
-                    raise SystemExit(f'Preview needs regeneration: {path.relative_to(ROOT)}')
-            else:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-        print(f'Ride Stats preview: {len(spec)} JSON bytes, {len(png)} PNG bytes; '
-              + ('up to date' if args.check else 'generated'))
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data)
+            print(f'Ride Stats preview {language}: {len(spec)} JSON bytes, {len(png)} PNG bytes; '
+                  + ('up to date' if args.check else 'generated'))
 
 if __name__ == '__main__':
     main()

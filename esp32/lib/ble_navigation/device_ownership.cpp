@@ -1,4 +1,5 @@
 #include "device_ownership.hpp"
+#include "device_language_setting.hpp"
 
 #include <Preferences.h>
 #include <esp_mac.h>
@@ -450,6 +451,11 @@ bool DeviceOwnership::begin() {
     claimed_ = true;
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;
+  }
+  // If power was lost between deleting the owner and clearing the
+  // preference, a first pairing must still start in English.
+  if (!claimed_) {
+    (void)device_language_setting::resetToEnglish();
   }
   if (!loadWatchController()) {
     // Owner authentication remains available for recovery, but the scoped
@@ -1546,6 +1552,10 @@ bool DeviceOwnership::clearOwnerStorage(bool preserveSession,
   legacyAuthenticationAllowed_ = false;
   deviceName_ = defaultDeviceName();
   clearPairing();
+  // The next owner meets the Welcome and code screens in English, not in the
+  // previous owner's language (map setting 42). The owner is already gone, so
+  // a failure to clear the stored language does not undo that.
+  (void)device_language_setting::resetToEnglish();
   return true;
 }
 

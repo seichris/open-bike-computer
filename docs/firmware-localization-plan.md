@@ -1,18 +1,35 @@
 # Plan: the Bicino's own text in the rider's language
 
-Status: plan only, written 2026-12-11 and revised 2026-12-12 with Chris's
-answers (below). No firmware or app code changes with this document. Measured
-on `main` at `1665c08a` (firmware sources unchanged since `c4bce32e`, the last
-firmware merge); string counts exclude the inherited IceNav screens, which are
-being deleted ([PR 1101](https://github.com/seichris/open-bike-computer/pull/1101)).
+## Implementation status, 2026-12-12
 
-The iPhone and Watch apps speak Spanish, French, German, Italian, Simplified
-Chinese and Traditional Chinese since app 1.19 (PR 1081). Everything drawn on
-the Bicino is still English, and the phone rewrites turn instructions to
-English before it sends them (PR 1082). This plan says how the device's own
-text can follow the rider's language.
+The firmware and companion changes are separate. The string table and the
+route service's street and exit fields are already on main. This firmware
+change includes the generated contract, templates and preview assets for the
+phone. The phone and Watch still use their existing navigation path here.
+Hold the companion change until all supported boards have received the new
+firmware release. The behavior after both changes is described below.
 
-## Summary
+- AMOLED offers English, German, Spanish, French, Italian and both forms
+  of Chinese. E-paper advertises only the five Latin languages.
+- The iPhone stores “Same as app” or an override per paired device. The
+  Watch uses the device record. Both send localized turns with a separate
+  street. Route V1 archives retain the English sentence and original schema.
+  See [device strings](device-strings.md) and the
+  [BLE contract](ble-protocol.md#device-language).
+- The active host baseline covers 2,208 frames. The original 348 English
+  frames remain available for comparison.
+
+**Open before release** — build each target and record slot headroom,
+run seven fresh pairing and ride scenarios in the esp32sim fork, and
+complete the physical display, frame-time and speech checks in section 8.
+The simulator's `tools/bicino_scenario.py --language CODE` sends setting 42
+and a two-part turn after pairing.
+
+## Original estimates and decisions
+
+The following plan describes the starting point on main at `1665c08a`.
+Its sizes, glyph estimates and descriptions of the old protocol are historical.
+Use the files linked above for current behavior.
 
 - The device shows **204 translatable strings**. 137 of them are in today's
   production AMOLED images; the rest are in the e-paper image, in screens not
@@ -440,8 +457,11 @@ one. This is app-only and does not depend on the firmware.
 
 `docs/ble-protocol.md` is the source of truth, and
 `protocol/ride-ble-contract-v1.json` generates the constants for both sides.
-The numbers below are the next free ones today; open branches may take them
-first.
+Step 2's Bluetooth part took the numbers below: client version `41`, extended
+bit `12`, CAP2 record `7`, map setting `42`, separator byte `0x1F`. Firmware
+stores the language in the existing `mapSettings` NVS namespace (there is no
+`lib/settings`); the language API is in `lib/i18n/i18n.hpp` (see
+`docs/device-strings.md`, "The active language").
 
 | Change | What | Firmware | iPhone and Watch |
 | --- | --- | --- | --- |
@@ -690,8 +710,11 @@ gate.
   found `zh-CN` answered in English. The template approach does not depend on
   it. Neither did I check how much work `street` and `exit` fields are in the
   route service.
-- Whether a 120-byte instruction part fits one write at the negotiated MTU on
-  every link, the Watch's included.
+- Answered in step 2: a whole packet is at most 256 bytes. The iPhone and the
+  Watch write it with response, which CoreBluetooth carries as a long write
+  (512 bytes less the 22-byte protected frame), and both budget the two parts
+  against their write length, so a smaller link shortens the parts instead of
+  failing. Not yet measured on hardware.
 - How full FFat is on real devices, and how full the LVGL pool runs. Neither
   is measured anywhere.
 - How the "preferred" language of a map's street labels is chosen. It should

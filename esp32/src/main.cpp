@@ -59,6 +59,7 @@
 
 // BLE Navigation for iOS route overlay
 #include "ble_navigation.hpp"
+#include "device_language_setting.hpp"
 #include "boot_diagnostics.hpp"
 #include "display_inactivity_policy.hpp"
 #include "display_power.hpp"
@@ -887,6 +888,14 @@ static disconnected_shutdown_policy::MotionHold currentGnssMotionHold() {
   return hold;
 }
 
+// A maneuver's two instruction parts as one comparable value; empty when the
+// maneuver has no text.
+static std::string maneuverText(const NavigationData &maneuver) {
+  if (maneuver.action[0] == '\0' && maneuver.street[0] == '\0')
+    return {};
+  return std::string(maneuver.action) + '\x1F' + maneuver.street;
+}
+
 static display_inactivity::Update updateDisplayInactivityPolicy(
     uint32_t nowMs, bool touchWake, bool &observedTouchActivity) {
   if (shutdownDeferredNoticeShown) {
@@ -942,7 +951,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
     const NavigationData maneuver = getCurrentNavigationData();
     signals.maneuverIcon = maneuver.iconID;
     signals.maneuverDistance = maneuver.distance;
-    signals.maneuverInstruction = maneuver.instruction;
+    signals.maneuverInstruction = maneuverText(maneuver);
     signals.pairing = bleNavServer.hasOwnershipPairingCode();
     signals.lastPairingPollMs = nowMs;
     const device_transfer::HttpTransferStatus transferStatus =
@@ -988,7 +997,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
     if (bleStats.navPacketCount != signals.navPacketCount) {
       signals.navPacketCount = bleStats.navPacketCount;
       const NavigationData maneuver = getCurrentNavigationData();
-      const std::string instruction = maneuver.instruction;
+      const std::string instruction = maneuverText(maneuver);
       meaningfulActivity =
           meaningfulActivity || maneuver.iconID != signals.maneuverIcon ||
           instruction != signals.maneuverInstruction ||
@@ -1446,6 +1455,8 @@ static void processDisconnectedShutdown() {
 // Builds the LVGL interface: the map viewport is sized but no map storage is
 // read, so this may precede map recovery.
 static void startUserInterface() {
+  // The stored language (map setting 42), before any screen looks up text.
+  device_language_setting::loadAndApply();
   mapView.initMap(TFT_WIDTH, TFT_HEIGHT);
   position_source::begin();
   initLVGL();

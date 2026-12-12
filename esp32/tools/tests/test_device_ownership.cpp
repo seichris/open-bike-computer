@@ -1,4 +1,5 @@
 #include "../../lib/ble_navigation/device_ownership.hpp"
+#include "../../lib/ble_navigation/device_language_setting.hpp"
 #include "../../lib/ble_navigation/authenticated_workout_telemetry.hpp"
 #include "../../lib/ble_navigation/ble_connection_policy.hpp"
 #include "../../lib/ble_navigation/disconnected_shutdown_policy.hpp"
@@ -688,7 +689,14 @@ int main() {
       AuthenticatedChannel::Auth,
       writeFrame(rebootWriteKey, AuthenticatedChannel::Auth, 8, "UNPAIR"),
       command));
+  assert(device_language_setting::applyAndStore(1));
+  i18n::setActiveLanguage(i18n::LanguageId::English);
+  device_language_setting::loadAndApply();
+  assert(i18n::activeLanguageId() == i18n::LanguageId::German);
   const auto unpaired = rebooted.handle(command, 75);
+  assert(i18n::activeLanguageId() == i18n::LanguageId::English);
+  device_language_setting::loadAndApply();
+  assert(i18n::activeLanguageId() == i18n::LanguageId::English);
   assert(unpaired.event == Event::Unpaired);
   assert(unpaired.response.size() <= 182);
   assert(!rebooted.isClaimed());

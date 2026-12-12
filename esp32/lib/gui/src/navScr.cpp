@@ -11,7 +11,7 @@
 #include "../../board/board.hpp"
 #include "lvgl_private.h"
 #include "navigationInstructionLayout.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../ble_navigation/navigation_instruction_packet.hpp"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -30,25 +30,9 @@ void applyNavigationArrowStyle(lv_obj_t *arrow) {
   lv_obj_set_style_image_recolor_opa(arrow, LV_OPA_COVER, 0);
 }
 
-void formatNavigationInstruction(const char *instruction, char *buffer,
-                                 size_t bufferSize) {
-  if (bufferSize == 0) {
-    return;
-  }
-  buffer[0] = '\0';
-  if (!instruction) {
-    return;
-  }
-
-  const char *onto = strstr(instruction, " onto ");
-  if (onto) {
-    const size_t actionLen = onto - instruction;
-    snprintf(buffer, bufferSize, i18n::tr(i18n::Text::NavigationInstructionOnto),
-             static_cast<int>(actionLen), instruction, onto + 6);
-    return;
-  }
-
-  snprintf(buffer, bufferSize, "%s", instruction);
+void formatNavigationInstruction(const char *action, const char *street,
+                                 char *buffer, size_t bufferSize) {
+  navigation_instruction_packet::lines(action, street, buffer, bufferSize);
 }
 
 // Largest first. Other screens already use all four, so none is new to the

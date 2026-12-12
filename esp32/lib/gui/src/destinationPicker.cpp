@@ -24,6 +24,7 @@ struct DestinationRowContext {
 };
 struct DestinationPickerView {
   lv_obj_t *container = nullptr;
+  i18n::Language language = i18n::Language::English;
   uint32_t catalogRevision = UINT32_MAX;
   uint32_t statusRevision = UINT32_MAX;
   bool showsHeading = false;
@@ -59,11 +60,13 @@ static void renderDestinationPicker(DestinationPickerView &picker) {
   const DestinationCatalogSnapshot catalog = getDestinationCatalogSnapshot();
   const DestinationPickerStatusSnapshot status =
       getDestinationPickerStatusSnapshot();
-  if (catalog.revision == picker.catalogRevision &&
+  const auto language = i18n::activeLanguage();
+  if (language == picker.language && catalog.revision == picker.catalogRevision &&
       status.revision == picker.statusRevision) {
     return;
   }
 
+  picker.language = language;
   picker.catalogRevision = catalog.revision;
   picker.statusRevision = status.revision;
   lv_obj_clean(picker.container);
@@ -109,9 +112,7 @@ static void renderDestinationPicker(DestinationPickerView &picker) {
     lv_obj_set_style_text_font(label, &lv_font_montserrat_18, 0);
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(label, status.message[0] == '\0'
-                                 ? tr(Text::NavigationStarting)
-                                 : status.message);
+    lv_label_set_text_static(label, tr(status.message));
     return;
   }
 

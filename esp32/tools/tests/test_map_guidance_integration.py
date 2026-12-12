@@ -164,8 +164,8 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
             update,
         )
         self.assertIn(
-            "setMapGuidanceStreet(mapGuidanceParts(), navData.instruction, "
-            "arrowAngle);",
+            "setMapGuidanceStreet(mapGuidanceParts(), navData.action, "
+            "navData.street,\n                       arrowAngle);",
             update,
         )
         self.assertIn("setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);",

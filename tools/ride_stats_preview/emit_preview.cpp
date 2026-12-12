@@ -37,11 +37,11 @@ void hideLegacyWorkoutMetrics() {} // Preview owns no legacy page.
 #endif
 
 static int nominalSize(const lv_font_t *font) {
-  for (auto candidate : std::array<std::pair<const lv_font_t *, int>, 9>{{
+  for (auto candidate : std::array<std::pair<const lv_font_t *, int>, 10>{{
       {&ride_speed_font_84,84},{&ride_value_font_64,64},{&ride_value_font_56,56},
       {&lv_font_montserrat_48,48},{&lv_font_montserrat_38,38},
       {&lv_font_montserrat_24,24},{&lv_font_montserrat_18,18},
-      {&lv_font_montserrat_14,14},{&lv_font_montserrat_12,12}}}) {
+      {&lv_font_montserrat_16,16},{&lv_font_montserrat_14,14},{&lv_font_montserrat_12,12}}}) {
     if (font->dsc == candidate.first->dsc) return candidate.second;
   }
   return 10;
@@ -173,7 +173,10 @@ static void verifyLivePairing() {
 
 #ifndef RIDE_STATS_PREVIEW_NO_MAIN
 int main(int argc,char **argv) {
-  if(argc!=2) return 2;
+  if(argc!=3) return 2;
+  i18n::LanguageId language{};
+  if (!i18n::languageIdFromCode(argv[2], &language) || !i18n::setActiveLanguage(language))
+    return 2;
   const std::filesystem::path output=argv[1];
   std::filesystem::create_directories(output);
   lv_init();

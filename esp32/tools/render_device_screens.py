@@ -27,7 +27,7 @@ flagged on every run, so the checks cannot silently stop seeing them.
 Violations in today's English are recorded with a reason in
 esp32/i18n/renders/known-violations.json; any other violation fails, and so
 does a recorded one that no longer happens. The SHA-256 of every frame's
-pixels is compared with esp32/i18n/renders/baseline-en.json, so a font or
+pixels is compared with esp32/i18n/renders/baseline.json, so a font or
 layout change shows exactly which frames change. ``--update`` rewrites the
 baseline after an intended change; ``--sheets DIR`` writes each frame as a
 PNG and one contact sheet per panel (needs Pillow).
@@ -57,7 +57,12 @@ sys.path.insert(0, str(ROOT / "tools"))
 import generate_montserrat_fonts as montserrat  # noqa: E402
 from generate_ride_stats_preview import LVGL_COMMIT, lvgl_source_digest  # noqa: E402
 
-LANGUAGES = ("en",)
+LANGUAGES = json.loads((ESP32_ROOT / "i18n/device-strings.json").read_text())["languages"]
+
+
+def languages(panel: str) -> list[str]:
+    return [lang for lang in LANGUAGES if panel != "epaper480x800" or not lang.startswith("zh-")]
+
 
 # Panel name -> board macro, size, round glass.
 PANELS = {
@@ -231,6 +236,22 @@ def font_sources() -> list[str]:
     return [str(path.relative_to(ESP32_ROOT)) for path in fonts] + extra
 
 
+def navigation_samples() -> str:
+    """Give the host the phone's actual maneuver templates and Latin street data."""
+    templates = json.loads((ESP32_ROOT / "i18n/device-strings.json").read_text())["instructionTemplates"]
+    by_name = {item["name"]: item for item in templates["templates"]}
+    rows = []
+    for language in LANGUAGES:
+        cells = []
+        for name in ("Continue", "TurnRight", "TurnLeft", "RoundaboutTakeExit", "UTurn", "Arrive"):
+            entry = by_name[name]
+            text = entry["en"] if language == "en" else entry["translations"][language]
+            text = text.replace("{exit}", templates["exitOrdinals"][language][1])
+            cells.append(json.dumps(text, ensure_ascii=False))
+        rows.append("{" + ", ".join(cells) + "}")
+    return "constexpr const char *actions[][6] = {\n" + ",\n".join(rows) + "\n};\n"
+
+
 def build(lvgl: Path, directory: Path) -> dict[str, Path]:
     tree = directory / "esp32"
     if tree.exists():
@@ -240,6 +261,7 @@ def build(lvgl: Path, directory: Path) -> dict[str, Path]:
     (directory / "config").mkdir(exist_ok=True)
     (directory / "config/lv_conf.h").write_text(config)
     (directory / "config/esp_heap_caps.h").write_text(HEAP_CAPS_STUB)
+    (directory / "config/actions.inc").write_text(navigation_samples())
     fonts = font_sources()
     lines = [
         "cmake_minimum_required(VERSION 3.16)",
@@ -281,18 +303,18 @@ def render(programs: dict[str, Path], output: Path) -> dict[str, dict]:
     """Run every panel's renderer; return frame id -> frame."""
     frames = {}
     for panel, program in programs.items():
-        folder = output / panel
-        folder.mkdir(parents=True, exist_ok=True)
-        subprocess.run([str(program), str(folder)], check=True, timeout=600,
-                       stdout=subprocess.DEVNULL)
-        _, width, height, _ = PANELS[panel]
-        for pixels in sorted(folder.glob("*.rgb")):
-            screen, state = pixels.stem.split(".", 1)
-            data = pixels.read_bytes()
-            if len(data) != width * height * 3:
-                raise SystemExit(f"{pixels}: unexpected frame size")
-            labels = json.loads(pixels.with_suffix(".json").read_text(encoding="utf-8"))
-            for language in LANGUAGES:
+        for language in languages(panel):
+            folder = output / panel / language
+            folder.mkdir(parents=True, exist_ok=True)
+            subprocess.run([str(program), str(folder), language], check=True, timeout=600,
+                           stdout=subprocess.DEVNULL)
+            _, width, height, _ = PANELS[panel]
+            for pixels in sorted(folder.glob("*.rgb")):
+                screen, state = pixels.stem.split(".", 1)
+                data = pixels.read_bytes()
+                if len(data) != width * height * 3:
+                    raise SystemExit(f"{pixels}: unexpected frame size")
+                labels = json.loads(pixels.with_suffix(".json").read_text(encoding="utf-8"))
                 identifier = f"{screen}/{state}@{panel}/{language}"
                 frames[identifier] = {
                     "screen": screen, "state": state, "panel": panel,
@@ -385,7 +407,7 @@ def check_frame(frame: dict, circle: dict[str, list[int]]) -> list[str]:
             violations.append(f"{kind}: {label['text']!r}")
     shown = [label for label in frame["labels"]
              if not label["occluded"] and not label["hidden"]]
-    paper = background(data)
+    paper = None
     for index, first in enumerate(shown):
         first_box = intersect(first["textBox"], first["clip"])
         for second in shown[index + 1:]:
@@ -393,6 +415,8 @@ def check_frame(frame: dict, circle: dict[str, list[int]]) -> list[str]:
             if first_box is None or second_box is None:
                 continue
             overlap = intersect(first_box, second_box)
+            if overlap and paper is None:
+                paper = background(data)
             if overlap and has_ink(data, width, overlap, paper):
                 violations.append(f"overlap: {first['text']!r} / {second['text']!r}")
     return violations
@@ -414,8 +438,10 @@ def self_check(frames: dict[str, dict]) -> list[str]:
     errors = []
     checked = [identifier for identifier in frames
                if frames[identifier]["screen"] == SELF_CHECK]
-    if len(checked) != len(PANELS) * len(LANGUAGES):
-        errors.append(f"self-check: expected one {SELF_CHECK} frame per panel")
+    expected = {(panel, lang) for panel in PANELS for lang in languages(panel)}
+    observed = {(frames[key]["panel"], frames[key]["language"]) for key in checked}
+    if len(checked) != len(expected) or observed != expected:
+        errors.append(f"self-check: expected one {SELF_CHECK} frame per supported panel and language")
     for identifier in sorted(checked):
         frame = frames.pop(identifier)
         found = check_frame(frame, circle)
@@ -455,7 +481,7 @@ def manifest(frames: dict[str, dict], found: dict[str, list[str]], lvgl_digest: 
         "note": "Generated by esp32/tools/render_device_screens.py --update; do not edit.",
         "lvglCommit": LVGL_COMMIT,
         "lvglSourceTreeSha256": lvgl_digest,
-        "language": "en",
+        "languages": LANGUAGES,
         "panels": {panel: {"board": board, "width": width, "height": height, "round": round_glass}
                    for panel, (board, width, height, round_glass) in PANELS.items()},
         "frameCount": len(frames),
@@ -499,36 +525,37 @@ def write_sheets(frames: dict[str, dict], folder: Path) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     written = []
     for panel, (_, width, height, _) in PANELS.items():
-        selected = [frame for _, frame in sorted(frames.items()) if frame["panel"] == panel]
-        if not selected:
-            continue
-        (folder / panel).mkdir(exist_ok=True)
-        for frame in selected:
-            name = f"{frame['screen']}.{frame['state']}.{frame['language']}.png"
-            (folder / panel / name).write_bytes(png(width, height, frame["pixels"]))
-        scale = 2
-        cell_w, cell_h = width // scale, height // scale + 28
-        columns = 8
-        rows = math.ceil(len(selected) / columns)
-        sheet = Image.new("RGB", (columns * (cell_w + 8) + 8, rows * (cell_h + 8) + 8), (60, 60, 60))
-        draw = ImageDraw.Draw(sheet)
-        for index, frame in enumerate(selected):
-            x = 8 + (index % columns) * (cell_w + 8)
-            y = 8 + (index // columns) * (cell_h + 8)
-            image = Image.frombytes("RGB", (width, height), frame["pixels"])
-            sheet.paste(image.resize((cell_w, height // scale), Image.LANCZOS), (x, y))
-            draw.text((x, y + height // scale + 2), frame["screen"], fill=(255, 255, 255))
-            draw.text((x, y + height // scale + 14), frame["state"], fill=(200, 200, 200))
-        path = folder / f"sheet-{panel}-en.png"
-        sheet.save(path)
-        written.append(path)
+        for language in languages(panel):
+            selected = [frame for _, frame in sorted(frames.items()) if frame["panel"] == panel and frame["language"] == language]
+            if not selected:
+                continue
+            (folder / panel).mkdir(exist_ok=True)
+            for frame in selected:
+                name = f"{frame['screen']}.{frame['state']}.{frame['language']}.png"
+                (folder / panel / name).write_bytes(png(width, height, frame["pixels"]))
+            scale = 2
+            cell_w, cell_h = width // scale, height // scale + 28
+            columns = 8
+            rows = math.ceil(len(selected) / columns)
+            sheet = Image.new("RGB", (columns * (cell_w + 8) + 8, rows * (cell_h + 8) + 8), (60, 60, 60))
+            draw = ImageDraw.Draw(sheet)
+            for index, frame in enumerate(selected):
+                x = 8 + (index % columns) * (cell_w + 8)
+                y = 8 + (index // columns) * (cell_h + 8)
+                image = Image.frombytes("RGB", (width, height), frame["pixels"])
+                sheet.paste(image.resize((cell_w, height // scale), Image.LANCZOS), (x, y))
+                draw.text((x, y + height // scale + 2), frame["screen"], fill=(255, 255, 255))
+                draw.text((x, y + height // scale + 14), frame["state"], fill=(200, 200, 200))
+            path = folder / f"sheet-{panel}-{language}.png"
+            sheet.save(path)
+            written.append(path)
     return written
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--lvgl-source", required=True, type=Path)
-    parser.add_argument("--baseline", type=Path, default=RENDERS / "baseline-en.json")
+    parser.add_argument("--baseline", type=Path, default=RENDERS / "baseline.json")
     parser.add_argument("--update", action="store_true",
                         help="rewrite the baseline from this render")
     parser.add_argument("--sheets", type=Path, help="write frames and contact sheets here")
@@ -545,6 +572,9 @@ def main() -> int:
         build_dir.mkdir(parents=True, exist_ok=True)
         programs = build(lvgl, build_dir)
         frames = render(programs, Path(temporary) / "frames")
+    known = {key.replace("/en:", f"/{language}:"): reason
+             for key, reason in known.items()
+             for language in languages(key.split("@")[1].split("/")[0])}
     checks_work = self_check(frames)
     errors, found = check(frames, known)
     errors = checks_work + errors

@@ -19,7 +19,7 @@
 #include "mainScr.hpp"
 #include "../../ride_automation/ride_automation_runtime.hpp"
 #include "../../utils/src/startup_constructed.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include <algorithm>
 #include <array>
@@ -74,6 +74,9 @@ lv_obj_t *rideAutomationTitle = nullptr;
 lv_obj_t *rideAutomationDetail = nullptr;
 lv_obj_t *rideAutomationProgress = nullptr;
 lv_obj_t *rideAutomationActions = nullptr;
+lv_obj_t *dismissLabel = nullptr;
+lv_obj_t *startRideLabel = nullptr;
+auto rideLanguage = i18n::Language::English;
 ride_telemetry_layout::Layout rideLayout{};
 ride_telemetry_layout::MetricPlacement rideMetricPlacement{};
 int8_t displayedMetricLayout = -1;
@@ -119,7 +122,7 @@ void setMetricTitleIfChanged(lv_obj_t *label, const char *text,
   lv_obj_set_size(label, rect.width,
                   ride_telemetry_layout::kMetricTitleLineHeight);
   const std::array<const lv_font_t *, 3> fonts = {
-      &lv_font_montserrat_18, &lv_font_montserrat_14, &lv_font_montserrat_12};
+      &lv_font_montserrat_18, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_12)};
   const lv_font_t *selected = fonts.back();
   for (const auto *font : fonts) {
     if (lv_text_get_width(text, std::strlen(text), font, 0) <= rect.width - 4) {
@@ -214,7 +217,7 @@ lv_obj_t *createHeader(lv_obj_t *page) {
   lv_obj_set_style_text_font(status,
       ride_telemetry_layout::usesRoundScreenSafeArea(
           rideLayout.screenWidth, rideLayout.screenHeight)
-          ? &lv_font_montserrat_14 : &lv_font_montserrat_18, 0);
+          ? (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14) : &lv_font_montserrat_18, 0);
   lv_obj_set_style_text_color(status, lv_color_hex(0x66DD88), 0);
   lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_add_flag(status, LV_OBJ_FLAG_HIDDEN);
@@ -322,7 +325,7 @@ void createZoneMetric(lv_obj_t *page,
   rideZoneHeart = createHeartIcon(page);
 
   rideZoneLabel = lv_label_create(page);
-  lv_obj_set_style_text_font(rideZoneLabel, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(rideZoneLabel, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
   lv_obj_set_style_text_align(rideZoneLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_long_mode(rideZoneLabel, LV_LABEL_LONG_CLIP);
   lv_obj_add_flag(rideZoneLabel, LV_OBJ_FLAG_HIDDEN);
@@ -484,7 +487,7 @@ void createConfigurableSlot(std::size_t index) {
   }
   slot.zoneHeart = createHeartIcon(ridePage);
   slot.zoneLabel = lv_label_create(ridePage);
-  lv_obj_set_style_text_font(slot.zoneLabel, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_font(slot.zoneLabel, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
   lv_obj_set_style_text_align(slot.zoneLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_long_mode(slot.zoneLabel, LV_LABEL_LONG_CLIP);
   setConfigurableSlotHidden(slot, true);
@@ -669,7 +672,7 @@ lv_obj_t *createAutomationAction(lv_obj_t *parent, const char *title,
   lv_obj_set_style_text_color(label, lv_color_black(), 0);
   lv_label_set_text(label, title);
   lv_obj_center(label);
-  return button;
+  return label;
 }
 
 void createAutomationPanel(lv_obj_t *page) {
@@ -677,7 +680,9 @@ void createAutomationPanel(lv_obj_t *page) {
   lv_obj_set_width(rideAutomationPanel, rideLayout.page.width - 28);
   lv_obj_set_height(rideAutomationPanel, 190);
   lv_obj_align(rideAutomationPanel, LV_ALIGN_CENTER, 0, 0);
-  lv_obj_set_style_radius(rideAutomationPanel, 18, 0);
+  // Keep the border inside the glass at the corners of the round screen.
+  lv_obj_set_style_radius(rideAutomationPanel,
+                          rideLayout.screenWidth == rideLayout.screenHeight ? 48 : 18, 0);
   lv_obj_set_style_bg_color(rideAutomationPanel, lv_color_hex(0x111815), 0);
   lv_obj_set_style_bg_opa(rideAutomationPanel, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(rideAutomationPanel, 2, 0);
@@ -698,7 +703,7 @@ void createAutomationPanel(lv_obj_t *page) {
   lv_obj_set_width(rideAutomationDetail, rideLayout.page.width - 60);
   lv_obj_align(rideAutomationDetail, LV_ALIGN_TOP_MID, 0, 42);
   lv_obj_set_style_text_font(rideAutomationDetail,
-                             &lv_font_montserrat_14, 0);
+                             (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), 0);
   lv_obj_set_style_text_color(rideAutomationDetail,
                               lv_color_hex(0xBBBBBB), 0);
   lv_obj_set_style_text_align(rideAutomationDetail, LV_TEXT_ALIGN_CENTER, 0);
@@ -720,9 +725,9 @@ void createAutomationPanel(lv_obj_t *page) {
   lv_obj_set_flex_align(rideAutomationActions, LV_FLEX_ALIGN_SPACE_BETWEEN,
                         LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_clear_flag(rideAutomationActions, LV_OBJ_FLAG_SCROLLABLE);
-  createAutomationAction(rideAutomationActions, i18n::tr(i18n::Text::RideDetectionNotNow), 0x777777,
+  dismissLabel = createAutomationAction(rideAutomationActions, i18n::tr(i18n::Text::RideDetectionNotNow), 0x777777,
                          rideDetectedDismissEvent);
-  createAutomationAction(rideAutomationActions,
+  startRideLabel = createAutomationAction(rideAutomationActions,
                          i18n::tr(i18n::Text::RideDetectionStartRide), 0x66DD88,
                          rideDetectedStartEvent);
 
@@ -879,6 +884,8 @@ void updateMetricLayout(const ride_telemetry_presenter::ViewModel &model) {
   positionMetric(rideHeartRate, rideMetricPlacement.heartRate);
   positionMetric({rideZoneTitle, rideZoneLabel},
                  rideMetricPlacement.heartRateZone);
+  setMetricTitleIfChanged(rideDistance.title, i18n::tr(i18n::Text::RideDistance),
+                          rideMetricPlacement.distance);
   positionMetric(rideDistance, rideMetricPlacement.distance);
   positionMetric(rideMoving, rideMetricPlacement.elapsed);
   positionMetric(rideBottomLeft, rideMetricPlacement.bottomLeft);
@@ -998,6 +1005,7 @@ void rideTelemetryScr(_lv_obj_t *screen) {
   rideStartWorkoutRequestPending = false;
   rideStartWorkoutRequestStartedAtMs = 0;
 
+  rideLanguage = i18n::activeLanguage();
   ridePage = createPage(screen);
   rideStatus = createHeader(ridePage);
 
@@ -1094,6 +1102,20 @@ void rideTelemetryScr(_lv_obj_t *screen) {
 }
 
 void updateRideTelemetryEvent(lv_event_t *) {
+  if (const auto language = i18n::activeLanguage(); language != rideLanguage) {
+    rideLanguage = language;
+    displayedMetricLayout = -1;
+    displayedZoneIndex = -2;
+    for (auto &slot : configurableSlots) slot.displayedZone = -2;
+    setLabelIfChanged(dismissLabel, i18n::tr(i18n::Text::RideDetectionNotNow));
+    setLabelIfChanged(startRideLabel, i18n::tr(i18n::Text::RideDetectionStartRide));
+    const auto *caption = i18n::chinese(language) ? &lv_font_montserrat_16
+                                                 : &lv_font_montserrat_14;
+    lv_obj_set_style_text_font(rideAutomationDetail, caption, 0);
+    if (ride_telemetry_layout::usesRoundScreenSafeArea(
+            rideLayout.screenWidth, rideLayout.screenHeight))
+      lv_obj_set_style_text_font(rideStatus, caption, 0);
+  }
   const ride_telemetry_presenter::ViewModel model = currentRideViewModel();
   updateMetricLayout(model);
   const WorkoutStartRequestPresentation startWorkoutPresentation =

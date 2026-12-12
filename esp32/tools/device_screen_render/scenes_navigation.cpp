@@ -1,3 +1,4 @@
+#include "../../lib/i18n/format.hpp"
 // The Navigation screen (navScr.cpp and its destination list,
 // destinationPicker.cpp) and the Map + Navigation overlay
 // (mapGuidanceOverlay.cpp). mainScr.cpp's glue cannot be built on the host;
@@ -36,7 +37,7 @@ void setDistance(lv_obj_t *label, uint16_t meters) {
   char text[24];
   if (meters >= 1000) {
     const uint16_t deciKilometers = (meters + 50U) / 100U;
-    std::snprintf(text, sizeof(text), "%u.%u km", deciKilometers / 10U,
+    std::snprintf(text, sizeof(text), "%u%c%u km", deciKilometers / 10U, i18n::decimalPoint(),
                   deciKilometers % 10U);
   } else {
     std::snprintf(text, sizeof(text), "%u m", meters);
@@ -44,23 +45,26 @@ void setDistance(lv_obj_t *label, uint16_t meters) {
   lv_label_set_text(label, text);
 }
 
+#include "actions.inc"
+
 struct Instruction {
   const char *state;
   uint8_t icon;
   uint16_t meters;
-  const char *text; // as the iPhone sends it (English, " onto " split)
+  unsigned index;
+  const char *street = "";
+  const char *action() const {
+    return actions[static_cast<unsigned>(i18n::activeLanguage())][index];
+  }
 };
 
-// Phone-written English instructions, short to long.
 constexpr Instruction kInstructions[] = {
-    {"continue", 1, 1200, "Continue straight"},
-    {"turn-right-onto", 3, 250, "Turn right onto Sheikh Zayed Road"},
-    {"turn-left-long-street", 2, 80,
-     "Turn left onto Al Mustaqbal Street Service Road"},
-    {"roundabout-exit", 3, 450,
-     "Take the 2nd exit at the roundabout onto Jumeirah Beach Road"},
-    {"u-turn", 4, 15, "Make a U-turn"},
-    {"arrive", 1, 0, "Arrive at your destination"},
+    {"continue", 1, 1200, 0},
+    {"turn-right-onto", 3, 250, 1, "Rua António"},
+    {"turn-left-long-street", 2, 80, 2, "Al Mustaqbal Street Service Road"},
+    {"roundabout-exit", 3, 450, 3, "Jumeirah Beach Road"},
+    {"u-turn", 4, 15, 4},
+    {"arrive", 1, 0, 5},
 };
 
 lv_obj_t *navTile = nullptr;
@@ -96,8 +100,8 @@ void showGuidance(const Instruction *instruction) {
     destination_picker::renderNavigationPicker();
     return;
   }
-  char formatted[160];
-  formatNavigationInstruction(instruction->text, formatted, sizeof(formatted));
+  char formatted[242];
+  formatNavigationInstruction(instruction->action(), instruction->street, formatted, sizeof(formatted));
   setNavigationInstruction(formatted);
   setDistance(distNav, instruction->meters);
   lv_image_set_rotation(arrowNav, arrowAngle(instruction->icon));
@@ -122,8 +126,8 @@ void pickerStatus(DestinationPickerStatusCode code, Text message) {
   auto &status = render_state::destinationStatus;
   status.revision += 1;
   status.code = code;
-  std::snprintf(status.message, sizeof(status.message), "%s",
-                code == DestinationPickerStatusCode::Idle ? "" : tr(message));
+  status.message = message;
+
 }
 
 RENDER_SCENE("navigation") {
@@ -176,7 +180,7 @@ RENDER_SCENE("map-navigation") {
   const MapGuidanceOverlayParts parts =
       createMapGuidanceOverlayParts(lv_screen_active());
   const auto show = [&parts](const Instruction &instruction) {
-    setMapGuidanceStreet(parts, instruction.text, arrowAngle(instruction.icon));
+    setMapGuidanceStreet(parts, instruction.action(), instruction.street, arrowAngle(instruction.icon));
     lv_image_set_rotation(parts.arrow, arrowAngle(instruction.icon));
     setDistance(parts.distance, instruction.meters);
     lv_obj_clear_flag(parts.overlay, LV_OBJ_FLAG_HIDDEN);
