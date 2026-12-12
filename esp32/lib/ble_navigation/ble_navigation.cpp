@@ -2107,7 +2107,7 @@ static void parseNavigationData(const std::string &data) {
           sizeof(next.instruction) - 1);
   next.instruction[sizeof(next.instruction) - 1] = '\0';
   currentNavData.publish(next);
-  bleDebugStats.updateWith([&](BLEDebugStats &stats) {
+  bleDebugStats.update([&](BLEDebugStats &stats) {
     stats.currentManeuver = next.distance > 0 || next.instruction[0] != '\0';
   });
 
@@ -6583,7 +6583,7 @@ handleWorkoutTelemetryPayload(const uint8_t *data, size_t len,
   case workout_telemetry::ApplyResult::Applied:
   case workout_telemetry::ApplyResult::Cleared: {
     const bool active = workout_telemetry_runtime::isCurrentWorkoutActive();
-    bleDebugStats.updateWith([active](BLEDebugStats &stats) {
+    bleDebugStats.update([active](BLEDebugStats &stats) {
       stats.currentWorkout = active;
     });
     // Health metrics remain RAM-only and are intentionally absent from logs.
