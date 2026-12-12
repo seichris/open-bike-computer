@@ -267,6 +267,53 @@ accepts 1 to 180 days (default 30). Images from before this change accept at
 most 30 and refuse to start with more, so see the deployment guide before
 raising it.
 
+### Strava ride sends
+
+The app sends a ride's TCX file to Strava itself. Before each send it asks the
+server, which keeps one row per ride for the authorization, shared by every
+phone of the rider, and gives at most one open grant per ride. Each decision
+runs in one SQLite write transaction (`BEGIN IMMEDIATE`) and a unique index
+refuses a second open grant. Only the Health workout UUID, its start and end
+reach the server, never the ride. A ride is the same ride under another UUID
+when its start and end both lie within one second; it is sent under
+`external_id = bicino-<the first UUID>` for good. All three routes need the
+installation token, answer `private, no-store`, and share
+`MAP_PLATFORM_STRAVA_RIDE_REQUEST_LIMIT_PER_HOUR` (default 240) per IP and per
+installation. Bodies are JSON, read strictly (unknown keys give 422).
+
+- `POST /v1/integrations/strava/rides/send-requests` with `workoutId`,
+  `startedAt`, `endedAt`, `authorizationId`, `recordId` (the phone's record
+  file) and the flags `earlierSendStarted`, `riderAsked` and
+  `riderChoseAccount`. A `grant` carries `sendId`, `attempt`, `externalId`, the
+  rider's access token and its expiry; it stays open six hours. Other answers:
+  `beingSent`, `beingConfirmed`, `alreadyOnStrava`, `otherActivityOnStrava`,
+  `deletedOnStrava`, `couldNotConfirm`, `notSent` (with `reason`),
+  `needsPermission`, `needsRiderOK` (the ride is bound to an authorization the
+  phone no longer stands under), `tooOldToSendUnasked` (ended more than 90 days
+  ago) and `waitUntil` (with `until`). Only a phone whose own sign-in was
+  confirmed, under an authorization with `activity:write`, gets a grant.
+- `POST /v1/integrations/strava/rides/reports` with `sendId`, `recordId`,
+  `outcome` (the shared outcome codes of
+  `protocol/fixtures/strava-upload-outcomes-v1.json`, plus `neverStarted`),
+  and `uploadId`, `activityId` or `limitWindow` where they apply. Only the
+  record the grant was given to may report on it; a repeat changes nothing.
+  Strava taking nothing returns the ride to where it was. A refused token gets
+  one more grant, then waits for a new sign-in. A 429 holds that rider's sends
+  until its window ends, or doubles from a quarter hour; after seven days of
+  waits the ride is not sent by itself.
+- `POST /v1/integrations/strava/rides/states` with `authorizationId` and up to
+  200 rides answers what the server knows of each (`unknown` if nothing).
+
+Answers about Strava carry a `claim` (activity ID and its age) for a day after
+Strava last confirmed it. The server stops giving grants before Strava would
+refuse them: `MAP_PLATFORM_STRAVA_SEND_LIMIT_PER_QUARTER_HOUR` (default 100)
+and `MAP_PLATFORM_STRAVA_SEND_LIMIT_PER_DAY` (default 1000), counted in
+Strava's own windows (quarter hours and UTC days). One authorization gets at
+most a fifth of each window's budget, so one rider or one phone's retry loop
+cannot hold up everyone else. A ride waiting for a sign-in keeps the state it
+had before Strava refused the token, so a later send that takes nothing returns
+it there. Rides go with their authorization when it ends.
+
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,
 revokes idle connections, and retries transiently failed disconnect

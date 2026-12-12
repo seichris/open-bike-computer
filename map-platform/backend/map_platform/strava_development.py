@@ -29,6 +29,7 @@ ROUTE_PREFIX = "/v1/integrations/strava"
 _FORWARDED_PATH = re.compile(
     ROUTE_PREFIX
     + r"/(?:oauth/start|oauth/confirm|connection|authorization|activity-upload-token"
+    + r"|rides/(?:send-requests|reports|states)"
     + r"|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
 )
 
@@ -91,6 +92,7 @@ class StravaDevelopmentBridge:
         session_id: str | None = None,
         confirmation: str | None = None,
         authorization_id: str | None = None,
+        body: bytes | None = None,
     ) -> StravaHTTPResponse:
         if (
             self.channel != "development"
@@ -123,13 +125,18 @@ class StravaDevelopmentBridge:
         headers = {DEVELOPMENT_HEADER: self.secret}
         if confirmation is not None:
             headers[STRAVA_SIGN_IN_CONFIRMATION_HEADER] = confirmation
+        if body is not None:
+            # Already read and checked by the caller; forwarded as it came.
+            if method != "POST" or len(body) > 64 * 1024:
+                raise StravaIntegrationError("strava_route_unavailable", status_code=404)
+            headers["Content-Type"] = "application/json"
         url = f"{PRODUCTION_ORIGIN}{path}?{urlencode(query)}"
         try:
             response = UrllibStravaTransport().request(
                 method=method,
                 url=url,
                 headers=headers,
-                body=None,
+                body=body,
                 timeout_seconds=30,
                 maximum_body_bytes=MAXIMUM_STRAVA_GPX_BYTES,
             )
