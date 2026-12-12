@@ -400,9 +400,14 @@ enum NavigationInstructionWriterTests {
                                              maneuver: item.maneuver, distanceMeters: 40)
             let turn = step.resolvedTurn
             assertEqual(turn, item.turn, "saved \(item.saved)")
+            let guidance = step.guidanceManeuver(for: turn)
+            if turn.kind == .left || turn.kind == .right {
+                assertEqual(guidance, turn.kind.maneuver, "the decoded turn replaces an old straight arrow")
+            }
+            assertEqual(step.maneuver, item.maneuver, "guidance does not rewrite the original step")
             let snapshot = NavigationSnapshotV1(
                 navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil, currentStepIndex: 1,
-                maneuver: step.maneuver, instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
+                maneuver: guidance, instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
                 distanceToManeuverMeters: 120, routeRemainingDistanceMeters: 500, expectedArrival: nil,
                 offRouteDistanceMeters: nil, mode: .offline, routeWindow: Data(), turn: turn
             )
@@ -412,13 +417,13 @@ enum NavigationInstructionWriterTests {
             let watchPacket = String(decoding: WatchRidePacketEncoderV1.maneuver(
                 snapshot, capabilities: capabilities, maximumBytes: 96), as: UTF8.self)
             let phoneSnapshot = NavigationManeuverSnapshot(
-                iconID: step.maneuver.deviceIconID, distance: 120,
+                iconID: guidance.deviceIconID, distance: 120,
                 instruction: NavigationEngine.displayInstruction(turn, in: .device), turn: turn
             )
             let phonePacket = String(decoding: NavigationPacketBuilder.data(
                 from: phoneSnapshot.packet, maxLength: 96, turn: turn, letterSet: .centralEuropean)!, as: UTF8.self)
             assertEqual(phonePacket, watchPacket, "both writers send the same saved instruction")
-            let prefix = "\(step.maneuver.deviceIconID)|120|"
+            let prefix = "\(guidance.deviceIconID)|120|"
             if let verbatim = item.turn.verbatim {
                 for language in NavigationInstructionLanguageV1.allCases {
                     assertEqual(NavigationEngine.displayInstruction(turn, in: language), verbatim,
@@ -448,6 +453,12 @@ enum NavigationInstructionWriterTests {
             let street = turn.street.map { "\u{1F}" + DeviceText.drawable($0, letterSet: .centralEuropean) } ?? ""
             assertEqual(watchPacket, prefix + english + street, "the action and street are distinct fields")
         }
+        let stop = NavigationRouteStepV1(id: 1, geometryStartIndex: 0, geometryEndIndex: 1,
+            turn: NavigationTurnV1(kind: .arriveAt, place: "Library"), maneuver: .straight, distanceMeters: 60)
+        assertEqual(stop.guidanceManeuver(for: stop.resolvedTurn), .straight, "a waypoint stays pass-through")
+        let rejoin = stop.with(maneuver: .sharpRight)
+        assertEqual(rejoin.guidanceManeuver(for: .init(kind: .rejoinRoute)), .sharpRight,
+                    "explicit detour guidance survives")
         let raw = NavigationTurnV1(kind: .straight, verbatim: "Café\u{1f}Go\nПарк")
         let safe = NavigationPacketBuilder.data(from: "1|20|ignored", maxLength: 32, turn: raw, letterSet: .centralEuropean)!
         assertEqual(String(decoding: safe, as: UTF8.self), "1|20|Café Go Park",

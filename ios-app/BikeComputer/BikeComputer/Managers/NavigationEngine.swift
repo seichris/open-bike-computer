@@ -338,8 +338,9 @@ class NavigationEngine: NSObject, ObservableObject {
         )
         cacheRouteCoordinates(from: sharedRoute)
         currentStepIndex = 0
-        currentInstruction = Self.displayInstruction(sharedRoute.steps[0].resolvedTurn, in: .app)
-        currentIconID = sharedRoute.steps[0].maneuver.deviceIconID
+        let firstTurn = sharedRoute.steps[0].resolvedTurn
+        currentInstruction = Self.displayInstruction(firstTurn, in: .app)
+        currentIconID = sharedRoute.steps[0].guidanceManeuver(for: firstTurn).deviceIconID
         distanceToManeuver = Int(min(sharedRoute.steps[0].distanceMeters.rounded(), Double(Int32.max)))
         isSimulationMode = isTestMode
         isNavigating = true

@@ -339,6 +339,19 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
         )
     }
 
+    /// Older Apple Maps steps could store a straight placeholder beside
+    /// a recognized local turn. Correct only that placeholder for guidance.
+    /// Keep deliberate arrows at stops and rejoins, and keep the V1 hash.
+    func guidanceManeuver(for turn: NavigationTurnV1) -> ManeuverV1 {
+        guard maneuver == .straight || maneuver == .unknown else { return maneuver }
+        switch turn.kind.maneuver {
+        case .slightLeft, .left, .sharpLeft, .slightRight, .right, .sharpRight, .uTurn:
+            return turn.kind.maneuver
+        default:
+            return maneuver
+        }
+    }
+
     /// The step as data, read from its sentence (`NavigationTurnReaderV1
     /// .turn(fromStored:maneuver:isFirstStep:)`).
     var resolvedTurn: NavigationTurnV1 {
