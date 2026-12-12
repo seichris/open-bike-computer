@@ -930,9 +930,9 @@ private struct BicinoHardwareSettingsSections: View {
                         comment: "Header of the Bicino's sleep settings: the device's power supply, not cycling power."
                     )
                 ),
-                footer: Text("This puts the entire device into deep sleep after its phone connection is lost. It is separate from the connected display timeout above.")
+                footer: Text("An idle Bicino can sleep even while connected. Rides and navigation keep it awake. Older firmware starts the timer only after disconnecting.")
             ) {
-                Picker("Disconnected Sleep After", selection: $bleManager.disconnectedSleepTimeout) {
+                Picker("Automatic Sleep After", selection: $bleManager.disconnectedSleepTimeout) {
                     ForEach(DisconnectedSleepTimeout.allCases) { timeout in
                         Text(timeout.title).tag(timeout)
                     }

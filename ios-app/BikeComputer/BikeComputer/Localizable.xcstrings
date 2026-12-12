@@ -6148,6 +6148,46 @@
         }
       }
     },
+    "An idle Bicino can sleep even while connected. Rides and navigation keep it awake. Older firmware starts the timer only after disconnecting." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bei Inaktivität kann Bicino auch bei bestehender Verbindung in den Ruhezustand wechseln. Bei Fahrten und während der Navigation bleibt es wach. Bei älterer Firmware beginnt die Zeit erst nach dem Trennen der Verbindung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino puede entrar en reposo si está inactivo, incluso si sigue conectado. Permanece activo durante las salidas y la navegación. Con firmware anterior, el tiempo empieza a contar al desconectarse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino peut se mettre en veille en cas d’inactivité, même s’il reste connecté. Il reste actif pendant les sorties et la navigation. Avec les anciens firmwares, le délai commence à la déconnexion."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se inattivo, Bicino può andare in stop anche quando è connesso. Rimane attivo durante le uscite e la navigazione. Con i firmware precedenti, il conto alla rovescia inizia solo alla disconnessione."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 闲置时即使保持连接也会进入休眠。骑行或导航期间不会休眠。旧版固件仅在断开连接后开始计时。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 閒置時即使保持連線也會進入休眠。騎乘或導航期間不會休眠。舊版韌體僅在中斷連線後開始計時。"
+          }
+        }
+      }
+    },
     "An interrupted iPhone workout needs attention. Choose End and Save or Discard; Bicino will not start a second session." : {
       "localizations" : {
         "de" : {
@@ -8396,6 +8436,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動關閉畫面"
+          }
+        }
+      }
+    },
+    "Automatic Sleep After" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatischer Ruhezustand nach"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reposo automático tras"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mise en veille après"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop automatico dopo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动休眠时间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動休眠時間"
           }
         }
       }
@@ -24706,46 +24786,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已中斷連接"
-          }
-        }
-      }
-    },
-    "Disconnected Sleep After" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ruhezustand ohne Verbindung nach"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reposo sin conexión tras"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Veille si déconnecté après"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop se disconnesso dopo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "断开后休眠时间"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中斷連接後休眠時間"
           }
         }
       }
@@ -73650,46 +73690,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此私人名稱在 Bicino 和 Bicino Dev 之間共享。"
-          }
-        }
-      }
-    },
-    "This puts the entire device into deep sleep after its phone connection is lost. It is separate from the connected display timeout above." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Versetzt das gesamte Gerät in den Tiefschlaf, wenn die Verbindung zum Telefon verloren geht. Dies ist unabhängig von der Display-Zeitüberschreitung bei bestehender Verbindung oben."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pone todo el dispositivo en suspensión profunda cuando se pierde la conexión con el teléfono. Es independiente del tiempo de apagado de la pantalla con conexión indicado arriba."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Met l’ensemble de l’appareil en veille profonde lorsque la connexion au téléphone est perdue. Ce réglage est distinct du délai d’extinction de l’écran en mode connecté ci-dessus."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mette l’intero dispositivo in sospensione profonda dopo la perdita della connessione con il telefono. È separato dal timeout del display con connessione attiva indicato sopra."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与手机的连接断开后，整个设备将进入深度睡眠。此设置独立于上方的已连接时显示屏超时设置。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "與手機的連線中斷後，整個裝置將進入深度睡眠。此設定獨立於上方的已連接時顯示器逾時設定。"
           }
         }
       }

@@ -42,6 +42,14 @@ bool isWorkoutActive() {
   return active;
 }
 
+bool isCurrentWorkoutActive() {
+  portENTER_CRITICAL(&workoutTelemetryMux);
+  const bool active = !workoutTelemetryReducer.resynchronizationPending() &&
+      workout_telemetry::isActiveWorkout(workoutTelemetryReducer.state());
+  portEXIT_CRITICAL(&workoutTelemetryMux);
+  return active;
+}
+
 void beginAuthenticatedResynchronization() {
   portENTER_CRITICAL(&workoutTelemetryMux);
   workoutTelemetryReducer.beginResynchronization();

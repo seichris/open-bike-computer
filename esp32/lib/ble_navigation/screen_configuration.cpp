@@ -38,6 +38,7 @@ struct SlotRecord {
   uint32_t revision = 0;
   uint32_t legacyDigest = 0;
   uint32_t blobCRC = 0;
+  uint32_t documentCRC = 0;
   std::size_t documentLength = 0;
   Document document{};
 };
@@ -52,6 +53,7 @@ struct ReplayRecord {
 Preferences preferences;
 StartupConstructed<Snapshot> activeStorage;
 Snapshot &active = activeStorage.value;
+uint32_t contentChanges = 0;
 bool ready = false;
 char activeSlot = 'A';
 uint32_t activeLegacyDigest = 0;
@@ -330,6 +332,8 @@ bool decodeSlot(const char *key, char slot, SlotRecord &record) {
   record.legacyDigest =
       screen_configuration_protocol::readUInt32LE(slotBuffer.data() + 8);
   record.blobCRC = storedCRC;
+  record.documentCRC = screen_configuration_protocol::documentCRC(
+      slotBuffer.data() + kSlotHeaderBytes, documentLength);
   record.documentLength = documentLength;
   return record.revision != 0;
 }
@@ -675,6 +679,8 @@ bool isReady() { return ready; }
 
 const Snapshot &activeSnapshot() { return active; }
 
+uint32_t contentChangeCount() { return contentChanges; }
+
 CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
                      const uint8_t *document, std::size_t length) {
   CommitOutcome outcome{};
@@ -755,6 +761,11 @@ CommitOutcome commit(uint32_t requestID, uint32_t baseRevision,
     return outcome;
   }
 
+  // A legacy settings replay can commit a new revision with identical bytes.
+  // Only a successful change to the document represents rider activity.
+  if (!previousSlot.valid || previousSlot.documentLength != length ||
+      previousSlot.documentCRC != candidateCRC)
+    ++contentChanges;
   active = {candidateRevision, candidate};
   activeSlot = nextSlot;
   activeLegacyDigest = projectionDigest;

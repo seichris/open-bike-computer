@@ -176,7 +176,7 @@ struct MapRenderSettings {
   uint8_t defaultScreen =
       DEVICE_SCREEN_MAP_PLUS_NAVIGATION; // DeviceScreenSetting value
   uint32_t disconnectedSleepTimeoutSeconds =
-      120; // 0=never auto-sleep while disconnected
+      120; // 0=never auto-sleep when idle
   uint32_t navigationOverlayVisibilityMask =
       MAP_VISIBILITY_OVERLAY_MASK;
 };
@@ -246,6 +246,15 @@ struct BLEDebugStats {
   uint32_t routePacketCount = 0;
   uint32_t gpsPacketCount = 0;
   gps_input_freshness::SourceSample gpsSource{};
+  // Display state can outlive a session. Only accepted current-generation
+  // values can hold off whole-device sleep.
+  bool currentRoute = false;
+  bool currentManeuver = false;
+  bool currentWorkout = false;
+  void clearRideActivity() {
+    gpsSource = {};
+    currentRoute = currentManeuver = currentWorkout = false;
+  }
   uint32_t settingsPacketCount = 0;
   uint32_t rejectedUnauthenticatedCount = 0;
   uint32_t lastConnectMs = 0;
@@ -335,6 +344,8 @@ public:
   bool armOwnershipPairingConfirmation(uint32_t pairingGeneration);
   bool isOwnershipClaimed();
   bool hasOwnershipPairingCode();
+  // Power policy only. A busy lock defers idle shutdown. Never authorizes commands.
+  bool rideLeaseMayHoldSleep() const;
   bool confirmOwnershipPairing();
 
   /** Notify the authenticated iPhone app that the device requested a workout. */

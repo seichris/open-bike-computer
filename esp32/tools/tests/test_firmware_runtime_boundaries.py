@@ -96,9 +96,13 @@ void noteBlePacket(BlePacketClass) {}
 namespace map_render_policy { enum class Reason { Route }; }
 void requestMapRender(map_render_policy::Reason) {}
 void clearCurrentNavigationData() {}
-struct BLEDebugStats { uint32_t routePacketCount=0, lastRoutePacketMs=0; };
+struct BLEDebugStats {
+  uint32_t routePacketCount=0, lastRoutePacketMs=0;
+  bool currentRoute = false;
+};
 struct Stats {
-  template<class F> void updateWith(F f) { BLEDebugStats state; f(state); }
+  BLEDebugStats state;
+  template<class F> void updateWith(F f) { f(state); }
 } bleDebugStats;
 uint32_t millis() { return 1000; }
 uint32_t lastRouteHash = 0;
@@ -135,13 +139,17 @@ int main() {
   handleRouteGeometryPayload(bytes, sizeof(points), "native");
   assert(gps.gpsData.latitude == 10 && gps.gpsData.longitude == 20);
   assert(mapEntryCalls == 0 && lastRouteLen == 0);
+  assert(!bleDebugStats.state.currentRoute);
   routeOverlay.accept = true;
   handleRouteGeometryPayload(bytes, sizeof(points), "fallback");
   assert(gps.gpsData.latitude == 30 && gps.gpsData.longitude == 40);
   assert(mapEntryCalls == 1 && lastRouteLen == sizeof(points));
+  assert(bleDebugStats.state.currentRoute);
+  bleDebugStats.state.currentRoute = false; // New controller session.
   // Re-pairing may require map entry even when route content is unchanged.
   handleRouteGeometryPayload(bytes, sizeof(points), "fallback");
   assert(mapEntryCalls == 2 && routeOverlay.parseCalls == 2);
+  assert(bleDebugStats.state.currentRoute);
   // These distinct WGS-84 routes have equal length and the same base-31 hash.
   uint8_t colliding[12] = {0, 31};
   handleRouteGeometryPayload(colliding, sizeof(colliding), "native");
@@ -156,6 +164,7 @@ int main() {
   assert(routeReferenceTrack.clearCalls == 0);
   handleRouteGeometryPayload(nullptr, 0, "native");
   assert(routeReferenceTrack.clearCalls == 1);
+  assert(!bleDebugStats.state.currentRoute);
 }
 ''')
 

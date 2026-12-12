@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../gps/gps_sample_timing.hpp"
 #include <cstdint>
 
 namespace disconnected_shutdown_policy {
@@ -63,13 +64,57 @@ inline uint32_t effectiveTimeoutSeconds(uint32_t configuredTimeoutSeconds,
   return registrationGraceSeconds;
 }
 
+// Protocol traffic alone (including repeated settings, status, lease renewals
+// and stationary positions) is deliberately absent from the activity inputs.
+struct Settings {
+  uint32_t screenChanges = 0;
+  uint16_t dimSeconds = 0;
+  uint16_t offSeconds = 0;
+  uint16_t friendMarkerScale = 0;
+  uint8_t brightness = 0;
+  bool autoDisplayOff = false;
+  bool tapToSwitch = false;
+  bool navigationBatterySaving = false;
+
+  bool differsFrom(const Settings &other) const {
+    return screenChanges != other.screenChanges ||
+           dimSeconds != other.dimSeconds || offSeconds != other.offSeconds ||
+           friendMarkerScale != other.friendMarkerScale ||
+           brightness != other.brightness ||
+           autoDisplayOff != other.autoDisplayOff ||
+           tapToSwitch != other.tapToSwitch ||
+           navigationBatterySaving != other.navigationBatterySaving;
+  }
+};
+
+struct Activity {
+  bool riderInput = false;
+  bool pairing = false;
+  bool transfer = false;
+  bool authenticated = false;
+  bool liveRideLease = false;
+  bool navigating = false;
+  bool workout = false;
+  GpsSampleTiming position{};
+
+  bool inUse(uint32_t nowMs) const {
+    if (riderInput || pairing || transfer)
+      return true;
+    if (!authenticated)
+      return false;
+    // Ignore GPS drift below the standalone receiver's stop threshold.
+    return (liveRideLease && (navigating || workout)) ||
+           (position.source == RidePositionSource::AuthenticatedBle &&
+            position.speedAvailable && position.fresh(nowMs) &&
+            position.speedTenthsKmh >= 40);
+  }
+};
+
 class Tracker {
 public:
-  // "Never" (a zero timeout) and a connection always win. Otherwise a
-  // shutdown is due once the board has been disconnected for the timeout
-  // and, if it moved, at least max(timeout, motionHoldSeconds) has passed
-  // since its last movement. An announced shutdown is never withdrawn.
-  UpdateResult update(uint32_t nowMs, bool connected,
+  // A hold or a rider action grants a full new idle period. A connection
+  // transition alone never starts or restarts the timer.
+  UpdateResult update(uint32_t nowMs, bool inUse,
                       uint32_t configuredTimeoutSeconds,
                       bool ownershipClaimed,
                       const MotionHold &motion = {}) {
@@ -77,7 +122,7 @@ public:
         configuredTimeoutSeconds, ownershipClaimed);
     const bool waitingForRegistration = !ownershipClaimed;
 
-    if (connected || timeoutSeconds == 0) {
+    if (inUse || timeoutSeconds == 0) {
       reset();
       return {Action::None, timeoutSeconds, waitingForRegistration};
     }
