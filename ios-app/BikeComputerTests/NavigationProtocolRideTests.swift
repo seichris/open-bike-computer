@@ -64,10 +64,31 @@ extension NavigationProtocolTests {
 
         manager.isConnected = true
         manager.isNavigationReady = true
+        manager.useDeviceCapabilitiesFallback()
+        assert(manager.hasReceivedDeviceCapabilities && !manager.supportsWorkoutTelemetry,
+               "baseline settings can proceed without permitting workout data")
+        let request = Data(DeviceBLEProtocol.deviceCapabilitiesPrefix.utf8)
+            + Data([DeviceBLEProtocol.deviceCapabilitiesVersion])
+        for delay in [2.0, 4, 8, 16, 30, 30] {
+            let count = writes.filter { $0 == request }.count
+            guard let timer = manager.capabilityRecoveryTimerForTesting else {
+                fatalError("missing capability recovery timer")
+            }
+            assert(timer.fireDate.timeIntervalSinceNow <= delay + 0.1 &&
+                   timer.fireDate.timeIntervalSinceNow > delay - 1,
+                   "lost capability replies use capped backoff")
+            timer.fire()
+            assertEqual(writes.filter { $0 == request }.count, count + 1,
+                        "each timeout requests capabilities again")
+            assert(workoutWrites().isEmpty, "retries do not authorize workout writes")
+        }
+        let retiredTimer = manager.capabilityRecoveryTimerForTesting
         let capability = Data(DeviceBLEProtocol.deviceCapabilitiesPrefix.utf8) +
             Data([DeviceBLEProtocol.workoutTelemetryCapabilityMask])
         assert(manager.handleDeviceCapabilitiesNotification(capability),
                "publisher integration accepts workout capability")
+        assert(manager.capabilityRecoveryTimerForTesting == nil && retiredTimer?.isValid == false,
+               "a real reply ends fallback recovery on the same connection")
         assert(waitForMainLoop(timeout: 1) { workoutWrites().count == 2 },
                "legacy workout capability resynchronizes only supported frames")
         assertEqual(workoutWrites().map { $0[4] }, [1, 2],
@@ -1519,6 +1540,7 @@ extension NavigationProtocolTests {
 
         let (fallbackManager, fallbackPackets) = configuredManager()
         fallbackManager.useDeviceCapabilitiesFallback()
+        let oldTimer = fallbackManager.capabilityRecoveryTimerForTesting
         let fallbackSettings = screenSettings(in: fallbackPackets())
         assertEqual(fallbackSettings[DeviceBLEProtocol.enabledScreensSettingID],
                     Int32(DeviceScreen.legacyScreensMask),
@@ -1526,6 +1548,15 @@ extension NavigationProtocolTests {
         assertEqual(fallbackSettings[DeviceBLEProtocol.defaultScreenSettingID],
                     Int32(DeviceScreen.mapPlusNavigation.rawValue),
                     "a missing capability response never selects Battery Status")
+        fallbackManager.clearConnectionStateForTesting()
+        assert(oldTimer?.isValid == false && fallbackManager.capabilityRecoveryTimerForTesting == nil,
+               "disconnection cancels discovery for the old session")
+        let (legacy, _) = configuredManager()
+        legacy.useDeviceCapabilitiesFallback()
+        legacy.handleDeviceCapabilitiesNotification(
+            Data(DeviceBLEProtocol.deviceCapabilitiesPrefix.utf8) + Data([0]))
+        assert(!legacy.supportsWorkoutTelemetry && legacy.capabilityRecoveryTimerForTesting == nil,
+               "an explicit legacy response stops discovery without enabling workouts")
     }
 
     static func testMapProfileCapabilityNegotiation() {

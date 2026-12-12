@@ -1523,6 +1523,7 @@ class BLEManager: NSObject, ObservableObject {
     private var queuedAuthMessages: [Data] = []
     private var authInfoFallbackTimer: Timer?
     private var authInfoAttempts = 0
+    private var capabilityRecoveryTimer: Timer?
     private let deviceRegistry = BikeComputerDeviceRegistry()
     private var pendingPairingSession: DevicePairingSession?
     private var pendingPairingMaterial: DevicePairingMaterial?
@@ -1939,6 +1940,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     deinit {
+        capabilityRecoveryTimer?.invalidate()
         rideRecoveryCancellationTimer?.invalidate()
 #if DEBUG
         navigationQueueMetricsTimer?.invalidate()
@@ -6103,6 +6105,9 @@ class BLEManager: NSObject, ObservableObject {
             schemaVersion: 1
         ))
         retryPendingNavigationClear()
+        // Baseline settings can run now, but silence is not a capability
+        // response. Keep the workout relay gated until a valid reply arrives.
+        scheduleCapabilityRecovery(after: 2)
         log("Device capabilities unavailable; using baseline feature visibility")
         sendScreenSettingsAfterCapabilityNegotiation()
         sendMapProfilesAfterCapabilityNegotiation()
@@ -7085,16 +7090,57 @@ class BLEManager: NSObject, ObservableObject {
         )
     }
 
+    private func cancelCapabilityRecovery() {
+        capabilityRecoveryTimer?.invalidate()
+        capabilityRecoveryTimer = nil
+    }
+
+    private func scheduleCapabilityRecovery(after delay: TimeInterval) {
+        cancelCapabilityRecovery()
+        capabilityRecoveryTimer = Timer.scheduledOnMainActor(
+            withTimeInterval: delay, repeats: false
+        ) { [weak self] timer in
+            guard let self, self.capabilityRecoveryTimer === timer else { return }
+            guard self.isConnected, self.isNavigationReady else {
+                self.cancelCapabilityRecovery()
+                return
+            }
+            // Stay quiet during an update, but resume on this link if it survives.
+            self.scheduleCapabilityRecovery(after: min(30, delay * 2))
+            if !self.firmwareMaintenanceActive && !self.firmwareMaintenanceReconnectExpected {
+                self.requestDeviceCapabilities(recovering: true)
+            }
+        }
+    }
+
+#if HOST_TESTING
+    var capabilityRecoveryTimerForTesting: Timer? { capabilityRecoveryTimer }
+#endif
+
     @discardableResult
-    func requestDeviceCapabilities() -> Bool {
+    func requestDeviceCapabilities(recovering: Bool = false) -> Bool {
         var packet = Data(DeviceBLEProtocol.deviceCapabilitiesPrefix.utf8)
         packet.append(DeviceBLEProtocol.deviceCapabilitiesVersion)
+        let epoch = transferConnectionEpoch
+        let key = recovering ? "device-capability-recovery" : nil
+        let stillNeeded: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.transferConnectionEpoch == epoch && self.isNavigationReady
+                && self.capabilityRecoveryTimer != nil
+                && !self.firmwareMaintenanceActive && !self.firmwareMaintenanceReconnectExpected
+        }
         return DevicePacketRouting.sendPreferredThenFallback(
             preferred: {
-                sendNativeMapTransferPacket(packet, label: "device capabilities")
+                sendNativeMapTransferPacket(
+                    packet, label: "device capabilities",
+                    coalescingKey: key, isStillValid: recovering ? stillNeeded : nil
+                )
             },
             fallback: {
-                sendFallbackMapPacket(packet, label: "device capabilities")
+                sendFallbackMapPacket(
+                    packet, label: "device capabilities",
+                    coalescingKey: key, isStillValid: recovering ? stillNeeded : nil
+                )
             }
         )
     }
@@ -7720,6 +7766,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func clearTransferState() {
+        cancelCapabilityRecovery()
         deviceMapLibrary = nil
         deviceMapLibraryPages = DeviceMapLibraryPages()
         mapSelectionHealth = nil
@@ -8648,6 +8695,10 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleDeviceInformation(_ message: String, peripheral: CBPeripheral) {
+        // INFO retries can each produce a DEVICE reply. Only the first may
+        // start an exchange. A second would replace the pending owner nonce.
+        guard case .waitingForInfo = authFlowState else { return }
+        queuedAuthMessages.removeAll { $0 == Data("INFO".utf8) }
         authInfoFallbackTimer?.invalidate()
         authInfoFallbackTimer = nil
         let parts = message.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
@@ -12051,6 +12102,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         if !hasPowerButtonHonkAcknowledgement {
             clearPendingPowerButtonHonkConfiguration()
         }
+        cancelCapabilityRecovery()
         hasReceivedDeviceCapabilities = true
         _ = reduceRideTransport(.capabilitiesAccepted(
             generation: rideTransportStateMachine.generation,

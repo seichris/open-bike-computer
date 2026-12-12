@@ -217,6 +217,10 @@ Restored pending connections remain owned by CoreBluetooth until they connect.
 4. ESP32 verifies the owner and both nonces, then notifies
    `OK2|<DeviceID>|<ClientNonce>|<ServerNonce>` and opens the authenticated session.
 
+iOS accepts a `DEVICE` identity reply only while waiting for `INFO`. It drops
+unsent retries and ignores duplicate replies once the exchange advances.
+A delayed reply must not replace a pending owner nonce or restart pairing.
+
 ### Protected session frames
 
 After `OK2`, all app-to-device writes on the auth, navigation, route, GPS,
@@ -1662,6 +1666,12 @@ route so it fits every supported BLE MTU:
 iOS -> ESP32: "CAPS" | Version: UInt8
 ESP32 -> iOS: "CAPS" | Flags: UInt8
 ```
+
+If initial discovery times out, iOS uses baseline settings and keeps workout
+telemetry disabled. It retries discovery on that connection after 2, 4, 8,
+16 and then every 30 seconds, skipping firmware maintenance. A valid reply
+ends recovery, even when it reports no workout support. If support is
+confirmed, the relay resends the current workout without requiring a reconnect.
 
 Version `1` asks ACK-capable firmware to append its persisted PWR-button
 configuration:
