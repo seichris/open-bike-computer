@@ -1678,6 +1678,10 @@ class StravaIntegrationStore:
                     ("list_reads", "INTEGER NOT NULL DEFAULT 0"),
                     ("status_gone", "INTEGER NOT NULL DEFAULT 0 CHECK (status_gone IN (0, 1))"),
                     ("next_read_at", "REAL"),
+                    ("retries", "INTEGER NOT NULL DEFAULT 0"),
+                    # Strava's upload IDs go seven days after Strava gave them,
+                    # each by its own clock (a resend gets its own seven days).
+                    ("upload_id_given_at", "REAL"),
                 ):
                     self._add_column_if_missing(connection, "strava_ride_sends", column, definition)
                 _create_settle_tables(connection)

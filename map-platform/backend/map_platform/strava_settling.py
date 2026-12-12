@@ -45,6 +45,9 @@ LIST_READ_AFTER = (180, 1800, 7200, 21600)
 LIST_BEFORE_START_SECONDS = 48 * 60 * 60
 LIST_AFTER_END_SECONDS = 24 * 60 * 60
 RETRY_SECONDS = 5 * 60
+# A read that keeps failing is tried this often, doubling from five minutes
+# (about five hours in all), then the ride is "Couldn't confirm".
+MAXIMUM_RETRIES = 6
 # Strava's default read limits, until an answer names the app's own.
 DEFAULT_READ_LIMITS = (100, 1_000)
 SETTLE_SHARE = 5
@@ -72,6 +75,7 @@ class _Work:
     status_reads: int
     list_reads: int
     status_gone: bool
+    retries: int
     duplicate_of: str | None
     activity_id: str | None
     prior_state: str
@@ -129,6 +133,7 @@ class StravaRideSettler:
             """
             SELECT strava_rides.*, sends.send_id, sends.granted_at, sends.upload_id,
                    sends.status_reads, sends.list_reads, sends.status_gone, sends.next_read_at,
+                   sends.retries,
                    sends.prior_state, sends.prior_reason
             FROM strava_rides
             JOIN strava_ride_sends AS sends ON sends.ride_id = strava_rides.ride_id
@@ -153,7 +158,8 @@ class StravaRideSettler:
                 started_at=float(row["started_at"]), ended_at=float(row["ended_at"]),
                 granted_at=float(row["granted_at"]), upload_id=row["upload_id"],
                 status_reads=int(row["status_reads"]), list_reads=int(row["list_reads"]),
-                status_gone=bool(row["status_gone"]), duplicate_of=row["duplicate_of"],
+                status_gone=bool(row["status_gone"]), retries=int(row["retries"]),
+                duplicate_of=row["duplicate_of"],
                 activity_id=row["activity_id"], prior_state=row["prior_state"],
                 prior_reason=row["prior_reason"], upload_ids=upload_ids,
             )
@@ -249,7 +255,7 @@ class StravaRideSettler:
     ) -> bool:
         found = self._search(client, record, item, counts)
         if found is _PASSING:
-            return self._count_slot(item, "list")
+            return self._retry(item) if final else self._count_slot(item, "list")
         if isinstance(found, StravaActivityIdentity) and found.activity_id is not None:
             return self._apply(
                 item, lambda c, now: self._on_strava(c, item, found.activity_id, now),
@@ -314,6 +320,9 @@ class StravaRideSettler:
         assert number is not None
         if number == item.activity_id:
             return self._apply(item, lambda c, now: self._on_strava(c, item, number, now))
+        if not scopes & _ACTIVITY_READ_SCOPES:
+            # The rider allows no activity reading: N may not be read.
+            return self._apply(item, lambda c, now: self._other_activity(c, item, number, now))
         self._take_read(counts)
         try:
             answer = client.activity_identity(number, record.bundle.access_token)
@@ -348,7 +357,7 @@ class StravaRideSettler:
             row = connection.execute(
                 """
                 SELECT strava_rides.state, strava_rides.duplicate_of, sends.status_reads,
-                       sends.list_reads, sends.status_gone, sends.open,
+                       sends.list_reads, sends.status_gone, sends.open, sends.upload_id,
                        (SELECT MAX(attempt) FROM strava_ride_sends
                         WHERE ride_id = strava_rides.ride_id) = sends.attempt AS latest
                 FROM strava_rides JOIN strava_ride_sends AS sends USING (ride_id)
@@ -362,6 +371,7 @@ class StravaRideSettler:
                 or row["status_reads"] != item.status_reads
                 or row["list_reads"] != item.list_reads
                 or bool(row["status_gone"]) != item.status_gone
+                or row["upload_id"] != item.upload_id
             ):
                 return False
             change(connection, now)
@@ -386,9 +396,16 @@ class StravaRideSettler:
         return self._apply(item, change)
 
     def _retry(self, item: _Work) -> bool:
+        """A read that did not answer: try again later, a bounded number of
+        times, then the ride is "Couldn't confirm"."""
+        if item.retries + 1 >= MAXIMUM_RETRIES:
+            return self._apply(item, lambda c, now: self._could_not_confirm(c, item, now))
         return self._apply(
             item,
-            lambda c, now: self._set_send(c, item, now, next_read_at=now + RETRY_SECONDS),
+            lambda c, now: self._set_send(
+                c, item, now, retries=item.retries + 1,
+                next_read_at=now + RETRY_SECONDS * 2 ** item.retries,
+            ),
         )
 
     def _set_send(self, connection: sqlite3.Connection, item: _Work, now: float, **values) -> None:
@@ -404,7 +421,8 @@ class StravaRideSettler:
         StravaRideService._set(
             connection, item.ride_id, now, state="onStrava", reason=None,
             activity_id=activity_id, activity_confirmed_at=now, duplicate_of=None,
-            settled_at=now, strava_ids_given_at=self._ids_given_at(connection, item, now),
+            settled_at=now,
+            strava_ids_given_at=self._ids_given_at(connection, item, now, activity_id),
         )
 
     def _deleted(self, connection: sqlite3.Connection, item: _Work, now: float) -> None:
@@ -421,7 +439,7 @@ class StravaRideSettler:
             return
         StravaRideService._set(
             connection, item.ride_id, now, duplicate_of=number or "unknown",
-            strava_ids_given_at=self._ids_given_at(connection, item, now),
+            strava_ids_given_at=self._ids_given_at(connection, item, now, number),
         )
         self._set_send(connection, item, now, next_read_at=None)
 
@@ -434,7 +452,7 @@ class StravaRideSettler:
             connection, item.ride_id, now, state="otherActivity", reason=None,
             activity_id=number, activity_confirmed_at=now if number else None,
             duplicate_of=None, settled_at=now,
-            strava_ids_given_at=self._ids_given_at(connection, item, now) if number else None,
+            strava_ids_given_at=self._ids_given_at(connection, item, now, number) if number else None,
         )
 
     def _not_sent(
@@ -460,11 +478,22 @@ class StravaRideSettler:
         )
 
     @staticmethod
-    def _ids_given_at(connection: sqlite3.Connection, item: _Work, now: float) -> float:
+    def _ids_given_at(
+        connection: sqlite3.Connection, item: _Work, now: float, number: str | None,
+    ) -> float | None:
+        """When Strava gave the number the ride holds: now for a new number,
+        unchanged for the one it holds already."""
         row = connection.execute(
-            "SELECT strava_ids_given_at FROM strava_rides WHERE ride_id = ?", (item.ride_id,),
+            "SELECT activity_id, duplicate_of, strava_ids_given_at FROM strava_rides WHERE ride_id = ?",
+            (item.ride_id,),
         ).fetchone()
-        return float(row[0]) if row is not None and row[0] is not None else now
+        if number is None:
+            return None if row is None else row["strava_ids_given_at"]
+        if row is not None and row["strava_ids_given_at"] is not None and number in (
+            row["activity_id"], row["duplicate_of"],
+        ):
+            return float(row["strava_ids_given_at"])
+        return now
 
     # Tokens
 
@@ -567,22 +596,28 @@ class StravaRideSettler:
         next call, with one extra read at most when the pass made none."""
         with self.rides._immediate() as connection:
             rows = connection.execute(
-                "SELECT authorization_id FROM strava_usage_checks ORDER BY requested_at",
+                "SELECT authorization_id, requested_at FROM strava_usage_checks ORDER BY requested_at",
             ).fetchall()
-            connection.execute("DELETE FROM strava_usage_checks")
-        if not rows or counts["reads"] > 0:
+        if not rows:
             return
-        for row in rows:
-            record = self._connection(str(row[0]))
-            if record is None:
-                continue
-            self._take_read(counts)
-            try:
-                limits, status_code = client.athlete_limits(record.bundle.access_token)
-            except StravaClientError:
-                return
-            self._observe(limits, status_code)
-            return
+        if counts["reads"] == 0:
+            for row in rows:
+                record = self._connection(str(row[0]))
+                if record is None:
+                    continue
+                self._take_read(counts)
+                try:
+                    limits, status_code = client.athlete_limits(record.bundle.access_token)
+                except StravaClientError:
+                    return
+                self._observe(limits, status_code)
+                break
+        # The numbers were looked at: the checks asked before are done.
+        with self.rides._immediate() as connection:
+            connection.execute(
+                "DELETE FROM strava_usage_checks WHERE requested_at <= ?",
+                (max(float(row[1]) for row in rows),),
+            )
 
     # Retention
 
@@ -593,16 +628,39 @@ class StravaRideSettler:
         now = self._clock()
         with self.rides._immediate() as connection:
             self.rides._close_expired_sends(connection, now=now)
+            cutoff = now - STRAVA_ID_RETENTION_SECONDS
+            forgotten_uploads = connection.execute(
+                """
+                UPDATE strava_ride_sends SET upload_id = NULL, upload_id_given_at = NULL
+                WHERE upload_id IS NOT NULL AND COALESCE(upload_id_given_at, 0) <= ?
+                """,
+                (cutoff,),
+            ).rowcount
             expired = connection.execute(
-                "SELECT ride_id, state FROM strava_rides WHERE strava_ids_given_at <= ?",
-                (now - STRAVA_ID_RETENTION_SECONDS,),
+                "SELECT ride_id FROM strava_rides WHERE strava_ids_given_at <= ?", (cutoff,),
             ).fetchall()
-            for ride in expired:
-                StravaRideService._forget_strava_ids(connection, ride["ride_id"])
-                if ride["state"] == "confirming":
-                    StravaRideService._set(
-                        connection, ride["ride_id"], now, state="couldNotConfirm", reason=None,
-                    )
+            connection.execute(
+                """
+                UPDATE strava_rides
+                SET activity_id = NULL, activity_confirmed_at = NULL, duplicate_of = NULL,
+                    strava_ids_given_at = NULL, updated_at = ?
+                WHERE strava_ids_given_at <= ?
+                """,
+                (now, cutoff),
+            )
+            # Settling is long over a week after the last send.
+            connection.execute(
+                """
+                UPDATE strava_rides SET state = 'couldNotConfirm', reason = NULL,
+                    duplicate_of = NULL, updated_at = ?
+                WHERE state = 'confirming' AND COALESCE(last_send_at, created_at) <= ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM strava_ride_sends
+                      WHERE ride_id = strava_rides.ride_id AND open = 1
+                  )
+                """,
+                (now, cutoff),
+            )
             dropped_claims = connection.execute(
                 """
                 UPDATE strava_rides
@@ -626,7 +684,7 @@ class StravaRideSettler:
             connection.execute("DELETE FROM strava_read_counts WHERE window_end <= ?", (now,))
             connection.execute("DELETE FROM strava_limit_holds WHERE until <= ?", (now,))
         return {
-            "forgottenStravaIds": len(expired),
+            "forgottenStravaIds": len(expired) + forgotten_uploads,
             "droppedOtherActivityClaims": dropped_claims,
             "removedRides": removed,
         }

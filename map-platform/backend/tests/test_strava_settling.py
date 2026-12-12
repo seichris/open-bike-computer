@@ -11,7 +11,7 @@ from map_platform.strava_client import (
     StravaUploadAnswer,
     StravaUsage,
 )
-from map_platform.strava_rides import StravaRideReport
+from map_platform.strava_rides import StravaRideReport, StravaSendBudget
 from map_platform.strava_settling import (
     LIST_READ_AFTER,
     STATUS_READ_AFTER,
@@ -313,6 +313,97 @@ class StravaSettlingTests(StravaRideTests):
         self.at(301)
         self.assertEqual(self.state()["state"], "onStrava")
 
+    def test_a_resent_ride_is_never_settled_by_the_other_activity(self):
+        # S1: the other activity's number is dropped when the rider sends again.
+        for answer in (duplicate(4242), b'{"id": 777, "activity_id": null, "error": "activity.tcx duplicate of an existing activity"}'):
+            with self.subTest(answer=answer[:40]):
+                with sqlite3.connect(self.store.path) as connection:
+                    connection.execute("PRAGMA foreign_keys=ON")
+                    connection.execute("DELETE FROM strava_rides")
+                self.reads.calls.clear()
+                authorization, _ = self.sent("duplicate", activity_id="4242")
+                self.reads.activities["4242"] = (200, StravaActivityIdentity("4242", "garmin_1", "8"))
+                self.at(1)
+                self.assertEqual(self.state()["state"], "otherActivity")
+                self.clock.value += DAY + 60
+                grant = self.ask(PHONE, authorization, rider_asked=True)
+                self.assertIsNone(self.state()["activity_id"])
+                self.report(PHONE, grant, "beingConfirmed", upload_id="777")
+                self.granted_at = self.clock()
+                self.reads.statuses.append((200, answer, NO_LIMITS))
+                self.at(60)
+                self.at(61)
+                ride = self.state()
+                self.assertEqual(ride["state"], "otherActivity")
+                self.assertNotEqual(ride["state"], "onStrava")
+
+    def test_a_duplicate_read_that_keeps_failing_is_bounded(self):
+        # S2: a rider who allows no activity reading gets the claim at once;
+        # a read that keeps failing backs off and ends in "Couldn't confirm".
+        authorization = self.connect(PHONE, scope="read,activity:write")
+        grant = self.ask(PHONE, authorization)
+        self.report(PHONE, grant, "duplicate", activity_id="4242")
+        self.clock.value += 1
+        self.settler.settle()
+        ride = self.state()
+        self.assertEqual((ride["state"], ride["activity_id"]), ("otherActivity", "4242"))
+        self.assertEqual(self.reads.calls, [])
+
+        authorization = self.connect(PHONE)
+        grant = self.ask(PHONE, authorization, workout=OTHER_WORKOUT, ended_ago=2 * DAY)
+        self.report(PHONE, grant, "duplicate", activity_id="4343")
+        self.reads.activities["4343"] = (401, None)
+        start = self.clock()
+        for step in range(1, 2 * 24 * 120):  # two days, every 30 s
+            self.clock.value = start + 30 * step
+            self.settler.settle()
+        reads = sum(1 for call in self.reads.calls if call[0] == "activity")
+        self.assertLessEqual(reads, 6)
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT state FROM strava_rides WHERE external_id = ?", ("bicino-" + OTHER_WORKOUT,),
+                ).fetchone(),
+                ("couldNotConfirm",),
+            )
+
+    def test_a_resend_keeps_its_upload_id_for_its_own_seven_days(self):
+        # S3: each upload ID goes by its own clock.
+        authorization, _ = self.sent()
+        start = self.granted_at
+        for after in STATUS_READ_AFTER:
+            self.at(after)
+        self.at(STATUS_READ_AFTER[-1] + 30)
+        self.assertEqual(self.state()["state"], "couldNotConfirm")
+        self.clock.value = start + 6.5 * DAY
+        grant = self.ask(PHONE, authorization, rider_asked=True)
+        self.report(PHONE, grant, "beingConfirmed", upload_id="555")
+        self.clock.value = start + 7 * DAY
+        self.settler.prune()
+        self.assertEqual(self.state()["state"], "confirming")
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT attempt, upload_id FROM strava_ride_sends ORDER BY attempt").fetchall(),
+                [(1, None), (2, "555")],
+            )
+        self.clock.value = start + 13.5 * DAY
+        self.settler.prune()
+        self.assertEqual(self.state()["state"], "couldNotConfirm")
+
+    def test_a_usage_check_waits_through_a_hold(self):
+        authorization = self.connect(PHONE)
+        grant = self.ask(PHONE, authorization)
+        self.report(PHONE, grant, "rateLimited")
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute(
+                "INSERT INTO strava_limit_holds(scope, until) VALUES ('read', ?)", (self.clock() + 600,),
+            )
+        self.settler.settle()
+        self.assertEqual(self.reads.calls, [])
+        self.clock.value += 600
+        self.settler.settle()
+        self.assertEqual(self.kinds(), ["limits"])
+
     # Results that come too late
 
     def test_a_report_during_a_read_wins(self):
@@ -334,6 +425,8 @@ class StravaSettlingTests(StravaRideTests):
     def test_the_settle_job_keeps_to_a_fifth_of_the_read_window(self):
         authorization = self.connect(PHONE)
         quarter_start = (int(self.clock()) // 900 + 1) * 900
+        # Room for 25 sends from one rider in one quarter hour.
+        self.rides.budget = StravaSendBudget(quarter_hour=500, day=5_000)
         self.clock.value = quarter_start - 3 * 3600
         for index in range(25):
             workout = WORKOUT[:-2] + f"{index:02d}"
