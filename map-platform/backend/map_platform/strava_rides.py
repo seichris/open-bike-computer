@@ -87,6 +87,10 @@ _STATE_ANSWERS = {
 }
 
 
+# One rider's grants may take at most this fraction of each window's budget.
+STRAVA_SEND_SHARES = 5
+
+
 @dataclass(frozen=True)
 class StravaSendBudget:
     """How many grants the server gives in each of Strava's two windows."""
@@ -416,7 +420,7 @@ class StravaRideService:
         waits = [self._hold(connection, "app", now), self._hold(connection, "auth:" + authorization_id, now)]
         if ride is not None and ride["not_before"] is not None and ride["not_before"] > now:
             waits.append(float(ride["not_before"]))
-        waits.append(self._budget_wait(connection, now))
+        waits.append(self._budget_wait(connection, now, authorization_id=authorization_id))
         until = max((wait for wait in waits if wait is not None), default=None)
         if until is not None:
             return base | {"answer": "waitUntil", "until": _iso_timestamp(math.ceil(until))}
@@ -437,7 +441,12 @@ class StravaRideService:
             "SELECT COUNT(*) FROM strava_ride_sends WHERE ride_id = ?", (ride["ride_id"],),
         ).fetchone()[0]) + 1
         send_id = "send_" + secrets.token_urlsafe(24)
-        prior_state = "pending" if ride["state"] == "waitingForPermission" else ride["state"]
+        prior_state, prior_reason = ride["state"], ride["reason"]
+        if prior_state == "waitingForPermission":
+            # The state before Strava refused the token decides what a send
+            # that takes nothing returns the ride to.
+            prior_state = ride["waiting_prior_state"] or "pending"
+            prior_reason = ride["waiting_prior_reason"]
         connection.execute(
             """
             INSERT INTO strava_ride_sends(
@@ -448,7 +457,7 @@ class StravaRideService:
             """,
             (
                 send_id, ride["ride_id"], attempt, channel, installation_id, request.record_id,
-                request.rider_asked, token_revision, prior_state, ride["reason"],
+                request.rider_asked, token_revision, prior_state, prior_reason,
                 now, now + STRAVA_GRANT_OPEN_SECONDS,
             ),
         )
@@ -456,7 +465,8 @@ class StravaRideService:
             """
             UPDATE strava_rides
             SET state = 'sending', reason = NULL, not_before = NULL, last_send_at = ?,
-                permission_wait_since = NULL, updated_at = ?,
+                permission_wait_since = NULL, waiting_prior_state = NULL,
+                waiting_prior_reason = NULL, updated_at = ?,
                 token_refusals = CASE WHEN state = 'waitingForPermission' THEN 0
                                       ELSE token_refusals END
             WHERE ride_id = ?
@@ -540,7 +550,9 @@ class StravaRideService:
             if int(ride["token_refusals"]) >= 1:
                 # A second refusal in a row: the ride waits for a sign-in.
                 self._set(connection, ride_id, now, state="waitingForPermission", reason=None,
-                          token_refusals=2, permission_wait_since=now)
+                          token_refusals=2, permission_wait_since=now,
+                          waiting_prior_state=send["prior_state"],
+                          waiting_prior_reason=send["prior_reason"])
                 return self._ride(connection, ride_id)
             ride = self._restore_after_nothing_taken(connection, ride, send, now=now)
             self._set(connection, ride_id, now, token_refusals=1)
@@ -824,8 +836,12 @@ class StravaRideService:
             return None
         return float(row[0])
 
-    def _budget_wait(self, connection: sqlite3.Connection, now: float) -> float | None:
-        """The end of a window whose grants already reach the send budget."""
+    def _budget_wait(
+        self, connection: sqlite3.Connection, now: float, *, authorization_id: str,
+    ) -> float | None:
+        """The end of a window whose grants already reach the send budget, or
+        this rider's share of it: one rider (or a phone's retry loop) can
+        never take every other rider's sends."""
         for window, budget in (("day", self.budget.day), ("quarterHour", self.budget.quarter_hour)):
             end = _window_end(window, now)
             length = STRAVA_DAY_SECONDS if window == "day" else STRAVA_QUARTER_HOUR_SECONDS
@@ -833,6 +849,16 @@ class StravaRideService:
                 "SELECT COUNT(*) FROM strava_ride_sends WHERE granted_at >= ?", (end - length,),
             ).fetchone()[0]
             if given >= budget:
+                return end
+            rider = connection.execute(
+                """
+                SELECT COUNT(*) FROM strava_ride_sends
+                JOIN strava_rides ON strava_rides.ride_id = strava_ride_sends.ride_id
+                WHERE strava_rides.authorization_id = ? AND strava_ride_sends.granted_at >= ?
+                """,
+                (authorization_id, end - length),
+            ).fetchone()[0]
+            if rider >= max(1, budget // STRAVA_SEND_SHARES):
                 return end
         return None
 

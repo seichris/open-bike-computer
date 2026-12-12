@@ -2899,6 +2899,10 @@ def _create_ride_tables(connection: sqlite3.Connection) -> None:
             first_limited_at REAL,
             token_refusals INTEGER NOT NULL DEFAULT 0,
             permission_wait_since REAL,
+            -- While a ride waits for a sign-in: the state it had before the
+            -- send whose token Strava refused, so the next send keeps it.
+            waiting_prior_state TEXT,
+            waiting_prior_reason TEXT,
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL,
             last_send_at REAL,

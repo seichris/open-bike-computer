@@ -405,6 +405,27 @@ class StravaRideTests(unittest.TestCase):
         third = self.ask(PHONE, authorization)
         self.assertEqual((third["answer"], third["attempt"]), ("grant", 3))
 
+    def test_a_ride_waiting_for_a_sign_in_keeps_the_state_it_had(self):
+        authorization = self.connect(PHONE)
+        grant = self.ask(PHONE, authorization)
+        self.assertEqual(self.report(PHONE, grant, "unclear")["answer"], "beingConfirmed")
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute("UPDATE strava_rides SET state = 'couldNotConfirm'")
+        # The rider sends it again; Strava refuses the token twice.
+        second = self.ask(PHONE, authorization, rider_asked=True)
+        self.assertEqual(self.report(PHONE, second, "tokenRefused")["answer"], "couldNotConfirm")
+        third = self.ask(PHONE, authorization, rider_asked=True)
+        self.assertEqual(self.report(PHONE, third, "tokenRefused")["answer"], "needsPermission")
+        # After a new sign-in the next send still knows the earlier one is
+        # unclear: a refused file does not turn the ride into "not sent".
+        self.clock.value += 60
+        self.assertEqual(self.connect(PHONE), authorization)
+        fourth = self.ask(PHONE, authorization, rider_asked=True)
+        self.assertEqual(fourth["answer"], "grant")
+        self.assertEqual(self.report(PHONE, fourth, "fileNotAccepted")["answer"], "couldNotConfirm")
+        fifth = self.ask(PHONE, authorization, rider_asked=True)
+        self.assertEqual(self.report(PHONE, fifth, "neverStarted")["answer"], "couldNotConfirm")
+
     def test_a_refused_token_strava_confirms_ends_the_connection(self):
         authorization = self.connect(PHONE)
         grant = self.ask(PHONE, authorization)
@@ -466,15 +487,39 @@ class StravaRideTests(unittest.TestCase):
         self.rides = StravaRideService(
             integration=self.integration, budget=StravaSendBudget(quarter_hour=2, day=10),
         )
-        authorization = self.connect(PHONE)
         self.clock.value = (int(self.clock()) // 900) * 900 + 1
+        riders = [("inst_v2_" + letter * 32, str(50 + index)) for index, letter in enumerate("cde")]
+        authorizations = [self.connect(phone, athlete=athlete) for phone, athlete in riders]
+        for (phone, _), authorization in zip(riders[:2], authorizations):
+            self.assertEqual(self.ask(phone, authorization)["answer"], "grant")
+        third = self.ask(riders[2][0], authorizations[2])
+        self.assertEqual(third["answer"], "waitUntil")
+        self.clock.value += 900
+        self.assertEqual(self.ask(riders[2][0], authorizations[2])["answer"], "grant")
+
+    def test_one_rider_takes_at_most_a_fifth_of_the_send_budget(self):
+        self.rides = StravaRideService(
+            integration=self.integration, budget=StravaSendBudget(quarter_hour=10, day=1000),
+        )
+        self.clock.value = (int(self.clock()) // 900) * 900 + 1
+        authorization = self.connect(PHONE)
         for index in range(2):
             workout = WORKOUT[:-1] + str(index)
             self.assertEqual(self.ask(PHONE, authorization, workout=workout)["answer"], "grant")
-        third = self.ask(PHONE, authorization, workout=WORKOUT[:-1] + "9")
-        self.assertEqual(third["answer"], "waitUntil")
+        # A phone asking again and again for rides that never start gets no
+        # more of the budget than its share.
+        self.assertEqual(
+            self.ask(PHONE, authorization, workout=WORKOUT[:-1] + "9")["answer"], "waitUntil",
+        )
+        repeat = self.ask(PHONE, authorization, workout=WORKOUT[:-1] + "0", record=OTHER_RECORD)
+        self.assertNotEqual(repeat["answer"], "grant")
+        # Another rider is not held up by it.
+        other = self.connect(OTHER_PHONE, athlete="45")
+        self.assertEqual(self.ask(OTHER_PHONE, other)["answer"], "grant")
         self.clock.value += 900
-        self.assertEqual(self.ask(PHONE, authorization, workout=WORKOUT[:-1] + "9")["answer"], "grant")
+        self.assertEqual(
+            self.ask(PHONE, authorization, workout=WORKOUT[:-1] + "9")["answer"], "grant",
+        )
 
     # Ending
 

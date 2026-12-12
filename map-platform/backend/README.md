@@ -308,8 +308,11 @@ Answers about Strava carry a `claim` (activity ID and its age) for a day after
 Strava last confirmed it. The server stops giving grants before Strava would
 refuse them: `MAP_PLATFORM_STRAVA_SEND_LIMIT_PER_QUARTER_HOUR` (default 100)
 and `MAP_PLATFORM_STRAVA_SEND_LIMIT_PER_DAY` (default 1000), counted in
-Strava's own windows (quarter hours and UTC days). Rides go with their
-authorization when it ends.
+Strava's own windows (quarter hours and UTC days). One authorization gets at
+most a fifth of each window's budget, so one rider or one phone's retry loop
+cannot hold up everyone else. A ride waiting for a sign-in keeps the state it
+had before Strava refused the token, so a later send that takes nothing returns
+it there. Rides go with their authorization when it ends.
 
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,
