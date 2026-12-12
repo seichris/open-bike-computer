@@ -229,6 +229,40 @@ callback as before and their return carries no `confirmation`, which released
 apps reject. The switch, not anything the caller sends, closes the hole for
 production; set it to `on` once the App Store app confirms sign-ins.
 
+### Strava authorizations
+
+Apps with the one Strava sign-in start it with `purpose=connect`. It asks for
+`read,read_all,activity:read,activity:read_all,activity:write`, is always held
+for the app's confirmation, records no upload consent of its own, and always
+joins the athlete's shared authorization, so every phone of a rider stands
+under the same one. A link written through a confirmed sign-in is marked as
+the phone's own; a link from a sign-in applied at the callback is not.
+
+Each authorization has an ID of Bicino's own (`auth_` and 32 random URL-safe
+characters), unrelated to anything of Strava's. It stays while the server holds
+the authorization for the same athlete and is new after it ended.
+
+- `GET /v1/integrations/strava/connection` adds `authorization` while connected:
+  `id`, `grantedScopes` (every scope, unlike the top-level list that released
+  apps read), `signInConfirmed` and `otherPhones`. With
+  `authorizationId=<the ID the phone last knew>` it also answers `ended` once
+  that authorization is no longer the phone's: `reason` (`disconnected`,
+  `disconnectedEverywhere`, `idle` or `revoked`), `endedAt` and `deletedAt`,
+  which is set once the server has deleted what it held. A phone dropped from an
+  authorization that lives on for other phones is told `idle`.
+- `DELETE /v1/integrations/strava/connection` adds `authorizationId`,
+  `otherPhones` and `serverDeleted`. The last phone's disconnect asks Strava
+  to revoke the authorization and deletes it at once; only while Strava is
+  unreachable does it stay queued (`revocationPending`) for maintenance.
+- `DELETE /v1/integrations/strava/authorization` (Disconnect everywhere) ends
+  the authorization for every phone and deletes it the same way. Only a phone
+  whose own sign-in was confirmed may call it (403
+  `strava_sign_in_unconfirmed` otherwise); it shares the disconnect limit.
+
+After an authorization ends, only its ID, the reason and the two times are kept,
+for 90 days after its deletion. `MAP_PLATFORM_STRAVA_CONNECTION_IDLE_TTL_DAYS`
+accepts 1 to 180 days (default 30).
+
 Only the API and maintenance services receive Strava credentials. The map
 worker deliberately receives none. Maintenance removes expired OAuth sessions,
 revokes idle connections, and retries transiently failed disconnect

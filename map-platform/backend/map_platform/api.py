@@ -134,6 +134,7 @@ from .topography_sources import (
 from .strava_client import StravaTransport
 from .strava_development import DEVELOPMENT_HEADER, StravaDevelopmentBridge
 from .strava_integrations import (
+    STRAVA_AUTHORIZATION_ID_PATTERN,
     STRAVA_SIGN_IN_CONFIRMATION_HEADER,
     StravaIntegrationError,
     StravaIntegrationService,
@@ -1448,11 +1449,13 @@ def create_app(
         purpose: str | None = None,
         session_id: str | None = None,
         confirmation: str | None = None,
+        authorization_id: str | None = None,
     ) -> Response:
         assert strava_bridge is not None and strava_forwarding
         reply = strava_bridge.forward(
             request.method, request.url.path, installation_id=installation_id, page=page,
             purpose=purpose, session_id=session_id, confirmation=confirmation,
+            authorization_id=authorization_id,
         )
         headers = {"Cache-Control": "private, no-store"}
         for name in (
@@ -1473,8 +1476,9 @@ def create_app(
         response: Response,
         clientInstallationId: str,
         # Absent from apps released before ride upload, which accept only the
-        # two route scopes in the authorization URL.
-        purpose: Literal["routeImport", "rideUpload"] | None = None,
+        # two route scopes in the authorization URL. ``connect`` is the one
+        # sign-in of the apps that ask for route import and upload together.
+        purpose: Literal["routeImport", "rideUpload", "connect"] | None = None,
         x_installation_token: str | None = Header(
             default=None,
             alias="X-Installation-Token",
@@ -1584,6 +1588,10 @@ def create_app(
         request: Request,
         response: Response,
         clientInstallationId: str,
+        # The authorization the phone last knew, to learn what became of it.
+        authorizationId: str | None = Query(
+            default=None, pattern=STRAVA_AUTHORIZATION_ID_PATTERN.pattern,
+        ),
         x_installation_token: str | None = Header(
             default=None,
             alias="X-Installation-Token",
@@ -1594,8 +1602,12 @@ def create_app(
         )
         response.headers["Cache-Control"] = "private, no-store"
         if strava_forwarding:
-            return forward_strava_request(request, installation_id)
-        return strava_integration.connection_status(installation_id, development=development)
+            return forward_strava_request(
+                request, installation_id, authorization_id=authorizationId,
+            )
+        return strava_integration.connection_status(
+            installation_id, development=development, authorization_id=authorizationId,
+        )
 
     @app.post("/v1/integrations/strava/oauth/confirm", response_model=None)
     def confirm_strava_sign_in(
@@ -1686,6 +1698,30 @@ def create_app(
         if strava_forwarding:
             return forward_strava_request(request, installation_id)
         return strava_integration.disconnect(installation_id, development=development)
+
+    @app.delete("/v1/integrations/strava/authorization", response_model=None)
+    def disconnect_strava_everywhere(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, object]:
+        # Ends the rider's Strava connection on every phone and deletes it.
+        installation_id, development = verify_strava_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        enforce_rate_limits(
+            (strava_disconnect_ip_policy, client_ip(request)),
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        if strava_forwarding:
+            return forward_strava_request(request, installation_id)
+        return strava_integration.disconnect_everywhere(
+            installation_id, development=development,
+        )
 
     @app.get("/v1/integrations/strava/routes", response_model=None)
     def list_strava_athlete_routes(

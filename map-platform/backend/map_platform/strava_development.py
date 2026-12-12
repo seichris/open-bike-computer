@@ -15,6 +15,7 @@ from .strava_client import (
     UrllibStravaTransport,
 )
 from .strava_integrations import (
+    STRAVA_AUTHORIZATION_ID_PATTERN,
     STRAVA_INSTALLATION_ID_PATTERN,
     STRAVA_SESSION_ID_PATTERN,
     STRAVA_SIGN_IN_CONFIRMATION_HEADER,
@@ -27,7 +28,7 @@ PRODUCTION_ORIGIN = "https://maps.8o.vc"
 ROUTE_PREFIX = "/v1/integrations/strava"
 _FORWARDED_PATH = re.compile(
     ROUTE_PREFIX
-    + r"/(?:oauth/start|oauth/confirm|connection|activity-upload-token"
+    + r"/(?:oauth/start|oauth/confirm|connection|authorization|activity-upload-token"
     + r"|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
 )
 
@@ -89,6 +90,7 @@ class StravaDevelopmentBridge:
         purpose: str | None = None,
         session_id: str | None = None,
         confirmation: str | None = None,
+        authorization_id: str | None = None,
     ) -> StravaHTTPResponse:
         if (
             self.channel != "development"
@@ -104,6 +106,11 @@ class StravaDevelopmentBridge:
             )
         ):
             raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
+        if (
+            authorization_id is not None
+            and STRAVA_AUTHORIZATION_ID_PATTERN.fullmatch(authorization_id) is None
+        ):
+            raise StravaIntegrationError("strava_route_unavailable", status_code=404)
         query: dict[str, str | int] = {"clientInstallationId": installation_id}
         if page is not None:
             query["page"] = page
@@ -111,6 +118,8 @@ class StravaDevelopmentBridge:
             query["purpose"] = purpose
         if session_id is not None:
             query["sessionId"] = session_id
+        if authorization_id is not None:
+            query["authorizationId"] = authorization_id
         headers = {DEVELOPMENT_HEADER: self.secret}
         if confirmation is not None:
             headers[STRAVA_SIGN_IN_CONFIRMATION_HEADER] = confirmation

@@ -343,25 +343,65 @@ class StravaAPITests(unittest.TestCase):
                 self.assertEqual(listed.headers["cache-control"], "private, no-store")
                 self.assertEqual(self.transport.requests[-1]["headers"]["Authorization"],
                                  "Bearer latest-login")
+                dev_status = development.get(
+                    f"{prefix}/connection", params=self.params, headers=self.headers
+                ).json()
+                known = dev_status["authorization"]["id"]
+                # Bicino Dev confirmed its own sign-in; the released app's
+                # callback sign-in on production was not held.
+                self.assertTrue(dev_status["authorization"]["signInConfirmed"])
+                self.assertEqual(dev_status["authorization"]["otherPhones"], 1)
                 before = len(self.transport.requests)
                 disconnected = development.delete(
                     f"{prefix}/connection", params=self.params, headers=self.headers
+                ).json()
+                self.assertEqual(
+                    {key: disconnected[key] for key in (
+                        "disconnected", "revocationPending", "otherPhones", "serverDeleted",
+                        "authorizationId",
+                    )},
+                    {"disconnected": True, "revocationPending": False, "otherPhones": 1,
+                     "serverDeleted": False, "authorizationId": known},
                 )
-                self.assertEqual(disconnected.json(), {"disconnected": True, "revocationPending": False})
                 self.assertEqual(len(self.transport.requests), before)
                 self.assertTrue(production.get(
                     f"{prefix}/connection", params=prod_params, headers=prod_headers
                 ).json()["connected"])
+                # The production phone's sign-in was not confirmed by its app.
+                refused = production.delete(
+                    f"{prefix}/authorization", params=prod_params, headers=prod_headers
+                )
+                self.assertEqual(refused.status_code, 403)
+                self.assertEqual(refused.json()["code"], "strava_sign_in_unconfirmed")
+                # The last phone's disconnect withdraws access at Strava at once.
+                self.transport.queue_json({}, status=200)
                 last_link = production.delete(
                     f"{prefix}/connection", params=prod_params, headers=prod_headers
+                ).json()
+                self.assertEqual(
+                    (last_link["revocationPending"], last_link["serverDeleted"]), (False, True),
                 )
-                self.assertEqual(last_link.json(), {"disconnected": True, "revocationPending": True})
-                self.assertEqual(len(self.transport.requests), before)
-                self.transport.queue_json({}, status=200)
-                maint = production_app.state.strava_integration.maintenance()
-                self.assertEqual(maint["completedRevocations"], 1)
                 self.assertEqual(len(self.transport.requests), before + 1)
                 self.assertTrue(self.transport.requests[-1]["url"].endswith("/oauth/revoke"))
+                maint = production_app.state.strava_integration.maintenance()
+                self.assertEqual(maint["completedRevocations"], 0)
+                # The question about the authorization the phone knew is forwarded.
+                ended = development.get(
+                    f"{prefix}/connection", params=self.params | {"authorizationId": known},
+                    headers=self.headers,
+                ).json()["ended"]
+                self.assertEqual((ended["authorizationId"], ended["reason"]), (known, "disconnected"))
+                self.assertIsNotNone(ended["deletedAt"])
+                gone = development.delete(
+                    f"{prefix}/authorization", params=self.params, headers=self.headers
+                )
+                self.assertEqual(gone.status_code, 401)
+                self.assertEqual(gone.json()["code"], "strava_not_connected")
+                malformed = development.get(
+                    f"{prefix}/connection", params=self.params | {"authorizationId": "auth_x"},
+                    headers=self.headers,
+                )
+                self.assertEqual(malformed.status_code, 422)
 
     def test_open_development_uses_each_authenticated_installations_athlete(self):
         prefix = "/v1/integrations/strava"
@@ -727,6 +767,46 @@ class StravaAPITests(unittest.TestCase):
         )
         self.assertFalse(status.json()["connected"])
 
+    def test_one_sign_in_reports_its_authorization_and_disconnects_everywhere(self):
+        prefix = "/v1/integrations/strava"
+        start = self.connect(
+            scope="read,read_all,activity:read,activity:read_all,activity:write",
+            purpose="connect",
+        )
+        self.assertEqual(
+            parse_qs(urlparse(start["webAuthorizationUrl"]).query)["scope"],
+            ["read,read_all,activity:read,activity:read_all,activity:write"],
+        )
+        status = self.client.get(f"{prefix}/connection", params=self.params, headers=self.headers)
+        body = status.json()
+        self.assertEqual(body["grantedScopes"], ["read", "read_all"])
+        self.assertEqual(
+            set(body["authorization"]),
+            {"id", "grantedScopes", "signInConfirmed", "otherPhones"},
+        )
+        self.assertTrue(body["authorization"]["signInConfirmed"])
+        self.assertNotIn("athlete", status.text.lower())
+        self.assertNotIn("token", status.text.lower())
+        known = body["authorization"]["id"]
+
+        self.transport.responses.append((200, "application/json", b"{}"))
+        ended = self.client.delete(f"{prefix}/authorization", params=self.params, headers=self.headers)
+        self.assertEqual(ended.status_code, 200)
+        self.assertEqual(ended.headers["Cache-Control"], "private, no-store")
+        self.assertEqual(
+            ended.json(),
+            {"disconnected": True, "revocationPending": False, "authorizationId": known,
+             "otherPhones": 0, "serverDeleted": True},
+        )
+        self.assertTrue(self.transport.requests[-1]["url"].endswith("/oauth/revoke"))
+        after = self.client.get(
+            f"{prefix}/connection", params=self.params | {"authorizationId": known},
+            headers=self.headers,
+        ).json()
+        self.assertFalse(after["connected"])
+        self.assertEqual(after["ended"]["reason"], "disconnectedEverywhere")
+        self.assertEqual(set(after["ended"]), {"authorizationId", "reason", "endedAt", "deletedAt"})
+
     def test_ride_upload_permission_status_and_token(self):
         prefix = "/v1/integrations/strava"
 
@@ -898,6 +978,7 @@ class StravaAPITests(unittest.TestCase):
             ("post", "/v1/integrations/strava/oauth/start"),
             ("get", "/v1/integrations/strava/connection"),
             ("delete", "/v1/integrations/strava/connection"),
+            ("delete", "/v1/integrations/strava/authorization"),
             ("post", "/v1/integrations/strava/oauth/confirm"),
             ("post", "/v1/integrations/strava/activity-upload-token"),
             ("get", "/v1/integrations/strava/routes"),

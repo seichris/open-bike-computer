@@ -20,6 +20,7 @@ STRAVA_OAUTH_TOKEN_URL = f"{STRAVA_HTTPS_ORIGIN}/oauth/token"
 STRAVA_OAUTH_REVOKE_URL = f"{STRAVA_HTTPS_ORIGIN}/oauth/revoke"
 STRAVA_WEB_AUTHORIZE_URL = f"{STRAVA_HTTPS_ORIGIN}/oauth/mobile/authorize"
 STRAVA_NATIVE_AUTHORIZE_URL = "strava://oauth/mobile/authorize"
+STRAVA_FULL_ACCESS_SCOPE = "read,read_all,activity:read,activity:read_all,activity:write"
 MAXIMUM_STRAVA_JSON_BYTES = 512 * 1_024
 MAXIMUM_STRAVA_GPX_BYTES = 4 * 1_024 * 1_024
 MAXIMUM_STRAVA_ROUTE_LIST_JSON_BYTES = 4 * 1_024 * 1_024
@@ -191,13 +192,17 @@ class StravaClient:
         self._timeout_seconds = timeout_seconds
 
     def authorization_urls(
-        self, state: str, *, activity_upload: bool = False,
+        self, state: str, *, activity_upload: bool = False, full_access: bool = False,
     ) -> StravaAuthorizationURLs:
         if re.fullmatch(r"[A-Za-z0-9_-]{32,256}", state) is None:
             raise ValueError("Strava OAuth state is invalid")
-        # Route import needs only the read scopes. Uploading a ride needs
-        # activity:write, which is requested only when the rider asked for it.
-        scope = "read,read_all,activity:write" if activity_upload else "read,read_all"
+        if full_access:
+            # The one sign-in of apps that name it: route import, ride upload
+            # and the activity reads that confirm an upload arrived once.
+            scope = STRAVA_FULL_ACCESS_SCOPE
+        else:
+            # Apps from before the one sign-in accept only these two lists.
+            scope = "read,read_all,activity:write" if activity_upload else "read,read_all"
         query = urlencode(
             {
                 "client_id": self.client_id,
