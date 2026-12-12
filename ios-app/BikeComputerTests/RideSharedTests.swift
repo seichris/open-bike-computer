@@ -360,41 +360,42 @@ enum RideSharedTests {
             )
         }
 
-        // A sign-in that asked for ride upload returns with a one-time value.
-        // Upload stays off until the app sends it back to the server.
-        let uploadConfirmation = String(repeating: "aZ0_-", count: 8) + "abc"
-        let uploadReturn = "bikecomputer-dev://strava/oauth-complete?" +
+        // A sign-in the server holds returns with a one-time value. It changes
+        // nothing until the app sends the value back to the server.
+        let confirmation = String(repeating: "aZ0_-", count: 8) + "abc"
+        let heldReturn = "bikecomputer-dev://strava/oauth-complete?" +
             "result=connected&sessionId=\(oauthSessionID)"
         expect(
             StravaOAuthCallbackV1.parse(
-                URL(string: uploadReturn + "&uploadConfirmation=\(uploadConfirmation)")!,
+                URL(string: heldReturn + "&confirmation=\(confirmation)")!,
                 expectedScheme: "bikecomputer-dev",
                 expectedSessionID: oauthSessionID
             ) == StravaOAuthCallbackV1(
                 result: .connected,
                 sessionID: oauthSessionID,
-                uploadConfirmation: uploadConfirmation
+                confirmation: confirmation
             ),
-            "a ride-upload sign-in returns its confirmation"
+            "a held sign-in returns its confirmation"
         )
         expect(
             StravaOAuthCallbackV1.parse(
                 callback,
                 expectedScheme: "bikecomputer-dev",
                 expectedSessionID: oauthSessionID
-            )?.uploadConfirmation == nil,
-            "a route sign-in returns none"
+            )?.confirmation == nil,
+            "a sign-in the server applied at once returns none"
         )
         for badConfirmation in [
-            uploadReturn + "&uploadConfirmation=short",
-            uploadReturn + "&uploadConfirmation=\(uploadConfirmation)x",
-            uploadReturn + "&uploadConfirmation=\(uploadConfirmation.dropLast())%2F",
-            uploadReturn + "&uploadConfirmation=\(uploadConfirmation)" +
-                "&uploadConfirmation=\(uploadConfirmation)",
+            heldReturn + "&confirmation=short",
+            heldReturn + "&confirmation=\(confirmation)x",
+            heldReturn + "&confirmation=\(confirmation.dropLast())%2F",
+            heldReturn + "&confirmation=\(confirmation)" +
+                "&confirmation=\(confirmation)",
+            heldReturn + "&uploadConfirmation=\(confirmation)",
             "bikecomputer-dev://strava/oauth-complete?result=denied&sessionId=" +
-                "\(oauthSessionID)&uploadConfirmation=\(uploadConfirmation)",
+                "\(oauthSessionID)&confirmation=\(confirmation)",
             "bikecomputer-dev://strava/oauth-complete?result=invalid" +
-                "&uploadConfirmation=\(uploadConfirmation)",
+                "&confirmation=\(confirmation)",
         ] {
             expect(
                 StravaOAuthCallbackV1.parse(
@@ -402,7 +403,7 @@ enum RideSharedTests {
                     expectedScheme: "bikecomputer-dev",
                     expectedSessionID: oauthSessionID
                 ) == nil,
-                "a malformed or misplaced upload confirmation fails closed"
+                "a malformed or misplaced sign-in confirmation fails closed"
             )
         }
         expect(
@@ -434,6 +435,24 @@ enum RideSharedTests {
                 !StravaOAuthPurposeV1.rideUpload.isFinished(connected: false, canUploadActivities: true) &&
                 StravaOAuthPurposeV1.rideUpload.isFinished(connected: true, canUploadActivities: true),
             "being connected does not finish a sign-in that was started to allow ride upload"
+        )
+        expect(
+            StravaOAuthPurposeV1.routeImport.statusCompletesSignIn(
+                finishedAtStart: false, connected: true, canUploadActivities: false
+            ) &&
+                !StravaOAuthPurposeV1.routeImport.statusCompletesSignIn(
+                    finishedAtStart: true, connected: true, canUploadActivities: false
+                ) &&
+                !StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
+                    finishedAtStart: true, connected: true, canUploadActivities: true
+                ) &&
+                StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
+                    finishedAtStart: false, connected: true, canUploadActivities: true
+                ) &&
+                !StravaOAuthPurposeV1.rideUpload.statusCompletesSignIn(
+                    finishedAtStart: false, connected: true, canUploadActivities: false
+                ),
+            "a rider who signs in again while already connected keeps the sign-in open for its return"
         )
 
         let fetchedAt = Date(timeIntervalSince1970: 1_700_000_000)

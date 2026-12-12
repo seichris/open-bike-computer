@@ -43,11 +43,14 @@ STRAVA_UPLOAD_TOKEN_MINIMUM_SECONDS = 15 * 60
 STRAVA_ACTIVITY_UPLOAD_SCOPE = "activity:write"
 STRAVA_ACTIVITY_UPLOAD_MODES = ("off", "development", "on")
 STRAVA_OAUTH_PURPOSES = ("routeImport", "rideUpload")
+# Who must confirm every sign-in: Bicino Dev installations only (the default),
+# or everyone.
+STRAVA_SIGN_IN_CONFIRMATION_MODES = ("development", "on")
 # How long the app has, after Strava's redirect, to confirm that the sign-in
 # it started is the one that just finished.
-STRAVA_UPLOAD_CONFIRMATION_SECONDS = 5 * 60
-STRAVA_UPLOAD_CONFIRMATION_HEADER = "X-Bicino-Strava-Upload-Confirmation"
-STRAVA_UPLOAD_CONFIRMATION_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
+STRAVA_SIGN_IN_CONFIRMATION_SECONDS = 5 * 60
+STRAVA_SIGN_IN_CONFIRMATION_HEADER = "X-Bicino-Strava-Sign-In-Confirmation"
+STRAVA_SIGN_IN_CONFIRMATION_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 STRAVA_CONNECTION_IDLE_DAYS = 30
 STRAVA_PENDING_REVOCATION_SECONDS = 30 * 24 * 60 * 60
 STRAVA_STORAGE_SCHEMA_VERSION = 2
@@ -78,6 +81,7 @@ class StravaIntegrationError(RuntimeError):
         "strava_route_not_importable": "This route is not available for Bicino cycling navigation.",
         "strava_route_unavailable": "This Strava route is unavailable.",
         "strava_oauth_session_invalid": "The Strava authorization session expired. Try again.",
+        "strava_app_update_required": "Update Bicino to connect Strava.",
         "strava_route_too_large": "This Strava route is too large to import.",
         "strava_rate_limited": "Strava is rate limiting requests. Try again later.",
         "strava_invalid_response": "Strava returned an invalid response.",
@@ -132,6 +136,8 @@ class StravaOAuthSession:
     expires_at: float
     # True when this installation asked to upload rides, or already could.
     activity_upload: bool = False
+    # The sign-in takes effect only once the app that started it confirms it.
+    confirmation_required: bool = False
 
 
 @dataclass(frozen=True)
@@ -165,8 +171,17 @@ class StravaOAuthCallbackResult:
     result: str
     return_scheme: str | None = None
     # Handed only to the browser that finished the sign-in, for its return to
-    # the app. Uploads stay off until the app presents it.
-    upload_confirmation: str | None = field(default=None, repr=False)
+    # the app. Nothing of the sign-in takes effect until the app presents it.
+    confirmation: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class StravaHeldSignIn:
+    """A sign-in Strava's page approved, waiting for its app's confirmation."""
+
+    session: StravaOAuthSession
+    code: str = field(repr=False)
+    scopes: str
 
 
 @dataclass(frozen=True)
@@ -255,6 +270,40 @@ class StravaTokenKeyRing:
                 status_code=401,
             ) from exc
 
+    def seal_held_sign_in(
+        self, session_id: str, code: str, scopes: str,
+    ) -> tuple[str, bytes, bytes]:
+        """Encrypt the authorization code of a sign-in that waits for its app."""
+        key_id = self.current_key_id
+        nonce = os.urandom(12)
+        plaintext = json.dumps(
+            {"code": code, "scopes": scopes}, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        return key_id, nonce, AESGCM(self.keys[key_id]).encrypt(
+            nonce, plaintext, _held_sign_in_aad(session_id, key_id),
+        )
+
+    def open_held_sign_in(
+        self, session_id: str, key_id: str, nonce: bytes, ciphertext: bytes,
+    ) -> tuple[str, str]:
+        try:
+            plaintext = AESGCM(self.keys[key_id]).decrypt(
+                nonce, ciphertext, _held_sign_in_aad(session_id, key_id),
+            )
+            document = loads_strict_json(plaintext, description="held Strava sign-in")
+        except (InvalidTag, KeyError, ValueError, TypeError) as exc:
+            raise StravaIntegrationError(
+                "strava_oauth_session_invalid", status_code=409,
+            ) from exc
+        if (
+            not isinstance(document, dict)
+            or set(document) != {"code", "scopes"}
+            or not isinstance(document["code"], str)
+            or not isinstance(document["scopes"], str)
+        ):
+            raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
+        return document["code"], document["scopes"]
+
 
 @dataclass(frozen=True)
 class StravaIntegrationConfig:
@@ -267,6 +316,7 @@ class StravaIntegrationConfig:
     key_ring: StravaTokenKeyRing | None
     connection_idle_days: int
     activity_upload_mode: str = "off"
+    sign_in_confirmation_mode: str = "development"
 
     @classmethod
     def from_environment(
@@ -277,6 +327,7 @@ class StravaIntegrationConfig:
             raise ValueError("Strava deployment channel is invalid")
         enabled = _environment_flag("MAP_PLATFORM_STRAVA_ENABLED", default=False)
         activity_upload_mode = strava_activity_upload_mode_from_environment()
+        sign_in_confirmation_mode = strava_sign_in_confirmation_mode_from_environment()
         sensitive_names = (
             "MAP_PLATFORM_STRAVA_CLIENT_ID",
             "MAP_PLATFORM_STRAVA_CLIENT_SECRET",
@@ -306,6 +357,7 @@ class StravaIntegrationConfig:
                 key_ring=None,
                 connection_idle_days=idle_days,
                 activity_upload_mode=activity_upload_mode,
+                sign_in_confirmation_mode=sign_in_confirmation_mode,
             )
         client_id = os.environ.get("MAP_PLATFORM_STRAVA_CLIENT_ID", "").strip()
         client_secret = os.environ.get("MAP_PLATFORM_STRAVA_CLIENT_SECRET", "")
@@ -340,6 +392,7 @@ class StravaIntegrationConfig:
             key_ring=StravaTokenKeyRing.from_environment(),
             connection_idle_days=idle_days,
             activity_upload_mode=activity_upload_mode,
+            sign_in_confirmation_mode=sign_in_confirmation_mode,
         )
 
     @property
@@ -380,6 +433,7 @@ class StravaIntegrationStore:
         created_at: float,
         expires_at: float,
         activity_upload: bool = False,
+        confirmation_required: bool = False,
     ) -> None:
         _validate_session_values(session_id, state, installation_id)
         with self._transaction() as connection:
@@ -388,8 +442,9 @@ class StravaIntegrationStore:
                 INSERT INTO oauth_sessions(
                     session_id, state_hash, installation_id,
                     deployment_channel, created_at, expires_at,
-                    consumed_at, terminal_result, activity_upload
-                ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+                    consumed_at, terminal_result, activity_upload,
+                    confirmation_required
+                ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
                 """,
                 (
                     session_id,
@@ -399,6 +454,7 @@ class StravaIntegrationStore:
                     created_at,
                     expires_at,
                     bool(activity_upload),
+                    bool(confirmation_required),
                 ),
             )
 
@@ -415,7 +471,8 @@ class StravaIntegrationStore:
             row = connection.execute(
                 """
                 SELECT session_id, installation_id, deployment_channel,
-                       created_at, expires_at, consumed_at, activity_upload
+                       created_at, expires_at, consumed_at, activity_upload,
+                       confirmation_required
                 FROM oauth_sessions
                 WHERE state_hash = ?
                 """,
@@ -449,9 +506,127 @@ class StravaIntegrationStore:
                 created_at=float(row[3]),
                 expires_at=float(row[4]),
                 activity_upload=bool(row[6]),
+                confirmation_required=bool(row[7]),
             )
         finally:
             connection.close()
+
+    def hold_sign_in(
+        self,
+        session: StravaOAuthSession,
+        *,
+        code: str,
+        scopes: str,
+        confirmation: str,
+    ) -> None:
+        """Keep an approved sign-in, unused, until its app confirms it.
+
+        Nothing about the athlete is known or stored: the authorization code
+        is kept encrypted and exchanged only after the confirmation.
+        """
+        if self._key_ring is None:
+            raise StravaIntegrationError("strava_temporarily_unavailable", status_code=503)
+        key_id, nonce, ciphertext = self._key_ring.seal_held_sign_in(
+            session.session_id, code, scopes,
+        )
+        now = self._clock()
+        with self._transaction() as connection:
+            updated = connection.execute(
+                """
+                UPDATE oauth_sessions
+                SET terminal_result = 'approved', confirmation_hash = ?,
+                    held_key_id = ?, held_nonce = ?, held_ciphertext = ?,
+                    expires_at = MAX(expires_at, ?)
+                WHERE session_id = ? AND installation_id = ? AND deployment_channel = ?
+                  AND consumed_at IS NOT NULL AND terminal_result IS NULL
+                """,
+                (
+                    _state_hash(confirmation), key_id, nonce, ciphertext,
+                    now + STRAVA_SIGN_IN_CONFIRMATION_SECONDS,
+                    session.session_id, session.installation_id, session.deployment_channel,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
+
+    def redeem_held_sign_in(
+        self,
+        *,
+        session_id: str,
+        installation_id: str,
+        deployment_channel: str,
+        confirmation: str,
+    ) -> StravaHeldSignIn | None:
+        """Use up a held sign-in of this installation and return its code.
+
+        A sign-in gets one attempt: a wrong or late value ends it as well.
+        Another installation's attempt finds nothing and leaves it intact.
+        """
+        if (
+            self._key_ring is None
+            or STRAVA_SESSION_ID_PATTERN.fullmatch(session_id) is None
+            or STRAVA_SIGN_IN_CONFIRMATION_PATTERN.fullmatch(confirmation) is None
+        ):
+            return None
+        now = self._clock()
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT created_at, expires_at, consumed_at, activity_upload,
+                       confirmation_hash, held_key_id, held_nonce, held_ciphertext
+                FROM oauth_sessions
+                WHERE session_id = ? AND installation_id = ? AND deployment_channel = ?
+                  AND terminal_result = 'approved'
+                  AND confirmation_hash IS NOT NULL
+                """,
+                (session_id, installation_id, deployment_channel),
+            ).fetchone()
+            if row is None:
+                connection.rollback()
+                return None
+            connection.execute(
+                """
+                UPDATE oauth_sessions
+                SET terminal_result = 'confirming', confirmation_hash = NULL,
+                    held_key_id = NULL, held_nonce = NULL, held_ciphertext = NULL
+                WHERE session_id = ?
+                """,
+                (session_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        created_at, expires_at, consumed_at, activity_upload, expected, key_id, nonce, sealed = row
+        if (
+            consumed_at is None
+            or float(consumed_at) + STRAVA_SIGN_IN_CONFIRMATION_SECONDS <= now
+            or not hmac.compare_digest(str(expected), _state_hash(confirmation))
+            or key_id is None or nonce is None or sealed is None
+        ):
+            self.mark_oauth_result(session_id, "invalid")
+            return None
+        try:
+            code, scopes = self._key_ring.open_held_sign_in(
+                session_id, str(key_id), bytes(nonce), bytes(sealed),
+            )
+        except StravaIntegrationError:
+            self.mark_oauth_result(session_id, "invalid")
+            return None
+        return StravaHeldSignIn(
+            session=StravaOAuthSession(
+                session_id=session_id,
+                installation_id=installation_id,
+                deployment_channel=deployment_channel,
+                created_at=float(created_at),
+                expires_at=float(expires_at),
+                activity_upload=bool(activity_upload),
+                confirmation_required=True,
+            ),
+            code=code,
+            scopes=scopes,
+        )
 
     def mark_oauth_result(self, session_id: str, result: str) -> None:
         bounded_result = result if re.fullmatch(r"[a-z_]{1,64}", result) else "failed"
@@ -484,28 +659,16 @@ class StravaIntegrationStore:
         previous_link: tuple[str, str] | None = None,
         migrate_production_links: bool = False,
         end_upload_consents: bool = False,
-        signed_in: tuple[str, str] | None = None,
     ) -> None:
         """Store a sign-in's tokens.
 
         A sign-in never turns uploads on by itself: every link or connection it
         writes starts without the upload consent, which only
-        ``allow_activity_upload`` records. ``signed_in`` is the channel and
-        installation that began the sign-in; a confirmation it still holds from
-        an earlier sign-in ends in the same step that stores the new tokens.
+        ``allow_activity_upload`` records.
         """
         key_id, nonce, ciphertext = self._encrypt(installation_id, bundle)
         grants_activity_upload = STRAVA_ACTIVITY_UPLOAD_SCOPE in bundle.granted_scopes
         with self._transaction() as connection:
-            if signed_in is not None:
-                connection.execute(
-                    """
-                    UPDATE oauth_sessions
-                    SET upload_confirmation_hash = NULL, upload_confirmation_grant = NULL
-                    WHERE deployment_channel = ? AND installation_id = ?
-                    """,
-                    signed_in,
-                )
             updated = connection.execute(
                 """
                 INSERT INTO connections(
@@ -670,102 +833,6 @@ class StravaIntegrationStore:
                 if row is not None:
                     return str(row[0]), bool(row[1]), bool(row[2])
         return None
-
-    def replace_upload_confirmation(
-        self,
-        *,
-        session_id: str,
-        installation_id: str,
-        deployment_channel: str,
-        grant_id: str | None,
-        confirmation: str | None,
-    ) -> None:
-        """End this installation's pending confirmations and arm at most one.
-
-        Called after every completed sign-in, so only the newest sign-in of an
-        installation can turn uploads on, and only for the grant it linked.
-        """
-        now = self._clock()
-        with self._transaction() as connection:
-            connection.execute(
-                """
-                UPDATE oauth_sessions
-                SET upload_confirmation_hash = NULL, upload_confirmation_grant = NULL
-                WHERE installation_id = ? AND deployment_channel = ?
-                  AND upload_confirmation_hash IS NOT NULL
-                """,
-                (installation_id, deployment_channel),
-            )
-            if grant_id is None or confirmation is None:
-                return
-            connection.execute(
-                """
-                UPDATE oauth_sessions
-                SET upload_confirmation_hash = ?, upload_confirmation_grant = ?,
-                    expires_at = MAX(expires_at, ?)
-                WHERE session_id = ? AND installation_id = ? AND deployment_channel = ?
-                  AND consumed_at IS NOT NULL
-                """,
-                (
-                    _state_hash(confirmation), grant_id,
-                    now + STRAVA_UPLOAD_CONFIRMATION_SECONDS,
-                    session_id, installation_id, deployment_channel,
-                ),
-            )
-
-    def redeem_upload_confirmation(
-        self,
-        *,
-        session_id: str,
-        installation_id: str,
-        deployment_channel: str,
-        confirmation: str,
-    ) -> str | None:
-        """Use up a pending confirmation and return the grant it was issued for.
-
-        A sign-in gets one attempt: a wrong value ends it as well.
-        """
-        if (
-            STRAVA_SESSION_ID_PATTERN.fullmatch(session_id) is None
-            or STRAVA_UPLOAD_CONFIRMATION_PATTERN.fullmatch(confirmation) is None
-        ):
-            return None
-        now = self._clock()
-        connection = self._connect()
-        try:
-            connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute(
-                """
-                SELECT upload_confirmation_hash, upload_confirmation_grant, consumed_at
-                FROM oauth_sessions
-                WHERE session_id = ? AND installation_id = ? AND deployment_channel = ?
-                  AND terminal_result = 'connected'
-                  AND upload_confirmation_hash IS NOT NULL
-                  AND upload_confirmation_grant IS NOT NULL
-                """,
-                (session_id, installation_id, deployment_channel),
-            ).fetchone()
-            if row is None:
-                connection.rollback()
-                return None
-            connection.execute(
-                """
-                UPDATE oauth_sessions
-                SET upload_confirmation_hash = NULL, upload_confirmation_grant = NULL
-                WHERE session_id = ?
-                """,
-                (session_id,),
-            )
-            connection.commit()
-        finally:
-            connection.close()
-        if (
-            row[2] is None
-            or float(row[2]) + STRAVA_UPLOAD_CONFIRMATION_SECONDS <= now
-            or not hmac.compare_digest(str(row[0]), _state_hash(confirmation))
-        ):
-            return None
-        return str(row[1])
 
     def allow_activity_upload(self, channel: str, installation_id: str, grant_id: str) -> bool:
         """Record one installation's upload consent, if it still uses that grant."""
@@ -1155,8 +1222,17 @@ class StravaIntegrationStore:
                     connection, "oauth_sessions", "activity_upload",
                     "INTEGER NOT NULL DEFAULT 0 CHECK(activity_upload IN (0, 1))",
                 )
-                for column in ("upload_confirmation_hash", "upload_confirmation_grant"):
-                    self._add_column_if_missing(connection, "oauth_sessions", column, "TEXT")
+                # A sign-in that waits for its app's confirmation: the hash of
+                # the confirmation and the encrypted authorization code.
+                self._add_column_if_missing(
+                    connection, "oauth_sessions", "confirmation_required",
+                    "INTEGER NOT NULL DEFAULT 0 CHECK(confirmation_required IN (0, 1))",
+                )
+                for column, definition in (
+                    ("confirmation_hash", "TEXT"), ("held_key_id", "TEXT"),
+                    ("held_nonce", "BLOB"), ("held_ciphertext", "BLOB"),
+                ):
+                    self._add_column_if_missing(connection, "oauth_sessions", column, definition)
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS connections(
@@ -1413,6 +1489,21 @@ class StravaIntegrationService:
             and (development or self.config.deployment_channel == "development")
         )
 
+    def _sign_in_confirmation_required(self, development: bool) -> bool:
+        """Whether every sign-in of this caller waits for its app to confirm it.
+
+        Strava's redirect ends in whichever browser opened the sign-in link.
+        Until the app that started a sign-in confirms it, a link opened by
+        another rider must give that app nothing and change nothing for them.
+        Released apps cannot confirm, so production keeps applying their
+        sign-ins at the callback until the switch is ``on``.
+        """
+        mode = self.config.sign_in_confirmation_mode
+        return mode == "on" or (
+            mode == "development"
+            and (development or self.config.deployment_channel == "development")
+        )
+
     def start_oauth(
         self,
         installation_id: str,
@@ -1424,13 +1515,18 @@ class StravaIntegrationService:
 
         ``purpose`` is None for apps released before ride upload. Those apps
         accept an authorization URL only with exactly the two route scopes, so
-        nothing more is ever requested for them.
+        nothing more is ever requested for them. They cannot confirm a sign-in
+        either, so a caller whose sign-ins must be confirmed has to name one.
         """
         client = self._require_enabled()
         _validate_installation_id(installation_id)
         if purpose is not None and purpose not in STRAVA_OAUTH_PURPOSES:
             raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
         channel = self._caller_channel(installation_id, development)
+        must_confirm = self._sign_in_confirmation_required(development)
+        if must_confirm and purpose is None:
+            # Refused before anyone is sent to Strava's page for nothing.
+            raise StravaIntegrationError("strava_app_update_required", status_code=403)
         upload_permitted = self._activity_upload_permitted(development)
         if purpose == "rideUpload" and not upload_permitted:
             raise StravaIntegrationError("strava_activity_upload_unavailable", status_code=404)
@@ -1459,6 +1555,8 @@ class StravaIntegrationService:
             created_at=now,
             expires_at=expires_at,
             activity_upload=activity_upload,
+            # A consent to upload is only ever recorded through a confirmation.
+            confirmation_required=must_confirm or activity_upload,
         )
         urls = client.authorization_urls(state, activity_upload=request_upload_scope)
         return StravaOAuthStart(
@@ -1493,37 +1591,56 @@ class StravaIntegrationService:
             self.store.mark_oauth_result(session.session_id, "invalid")
             return StravaOAuthCallbackResult(session.session_id, "invalid")
         return_scheme = "bikecomputer-dev" if development else self.config.return_scheme
-        result = "denied" if denied else "failed"
-        confirmation = None
-        if not denied:
-            try:
-                if code is None or scope is None:
-                    raise StravaIntegrationError(
-                        "strava_oauth_session_invalid", status_code=409
-                    )
-                scopes = _normalize_scopes(scope)
-                with self.store.serialize_provider_mutations():
-                    upload_grant = self._exchange_oauth(session, code, scopes, development)
-                    # Strava's redirect ends in whichever browser opened the
-                    # sign-in link, which need not be on the phone that started
-                    # it. Uploads therefore stay off until the app presents this
-                    # value, which only that browser's return to the app carries.
-                    if upload_grant is not None:
-                        confirmation = secrets.token_urlsafe(32)
-                    self.store.replace_upload_confirmation(
-                        session_id=session.session_id,
-                        installation_id=session.installation_id,
-                        deployment_channel=session.deployment_channel,
-                        grant_id=upload_grant,
-                        confirmation=confirmation,
-                    )
-                result = "connected"
-            except Exception:
-                result = "failed"
-                confirmation = None
+        if denied:
+            self.store.mark_oauth_result(session.session_id, "denied")
+            return StravaOAuthCallbackResult(session.session_id, "denied", return_scheme)
+        if session.confirmation_required or self._sign_in_confirmation_required(development):
+            return self._hold_sign_in(session, code, scope, return_scheme)
+        # An app that cannot confirm, where the switch still allows it: the
+        # sign-in is applied here, and it never turns uploads on.
+        result = "failed"
+        try:
+            if code is None or scope is None:
+                raise StravaIntegrationError(
+                    "strava_oauth_session_invalid", status_code=409
+                )
+            scopes = _normalize_scopes(scope)
+            with self.store.serialize_provider_mutations():
+                self._exchange_oauth(session, code, scopes, development)
+            result = "connected"
+        except Exception:
+            result = "failed"
         self.store.mark_oauth_result(session.session_id, result)
+        return StravaOAuthCallbackResult(session.session_id, result, return_scheme)
+
+    def _hold_sign_in(
+        self,
+        session: StravaOAuthSession,
+        code: str | None,
+        scope: str | None,
+        return_scheme: str,
+    ) -> StravaOAuthCallbackResult:
+        """Keep an approved sign-in until the app that started it confirms it.
+
+        Strava's redirect ends in whichever browser opened the sign-in link,
+        which need not be on the phone that started it. So the code is not
+        exchanged here: no athlete is linked, no grant or consent changes and
+        Strava is not asked for tokens. Only this browser's return to the app
+        carries the confirmation that finishes the sign-in.
+        """
+        try:
+            if code is None or scope is None or not 1 <= len(code) <= 512:
+                raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
+            scopes = ",".join(_normalize_scopes(scope))
+            confirmation = secrets.token_urlsafe(32)
+            self.store.hold_sign_in(
+                session, code=code, scopes=scopes, confirmation=confirmation,
+            )
+        except Exception:
+            self.store.mark_oauth_result(session.session_id, "failed")
+            return StravaOAuthCallbackResult(session.session_id, "failed", return_scheme)
         return StravaOAuthCallbackResult(
-            session.session_id, result, return_scheme, confirmation,
+            session.session_id, "connected", return_scheme, confirmation,
         )
 
     def _exchange_oauth(
@@ -1533,7 +1650,7 @@ class StravaIntegrationService:
         scopes: tuple[str, ...],
         development: bool,
     ) -> str | None:
-        """Store the sign-in. Returns the grant to confirm uploads for, if any."""
+        """Store the sign-in. Returns the grant to record the upload consent for, if any."""
         client = self._require_enabled()
         owner_athlete = self._development_owner[1] if self._development_owner else None
         development_grant = (
@@ -1588,7 +1705,6 @@ class StravaIntegrationService:
                 connected_at=self._clock(),
                 link=(session.deployment_channel, session.installation_id),
                 migrate_production_links=self._development_open,
-                signed_in=(session.deployment_channel, session.installation_id),
                 # A consent is only good while the grant keeps the scope. The
                 # controller before ride upload drops the scope without ending
                 # the consents, so a grant that regains it starts with none.
@@ -1604,7 +1720,6 @@ class StravaIntegrationService:
                 bundle,
                 connected_at=self._clock(),
                 previous_link=(session.deployment_channel, session.installation_id),
-                signed_in=(session.deployment_channel, session.installation_id),
             )
         if upload_consent and STRAVA_ACTIVITY_UPLOAD_SCOPE in scopes:
             return grant_id
@@ -1718,7 +1833,7 @@ class StravaIntegrationService:
             "connectedAt": _iso_timestamp(record.connected_at),
         }
 
-    def confirm_activity_upload(
+    def confirm_sign_in(
         self,
         installation_id: str,
         *,
@@ -1726,31 +1841,45 @@ class StravaIntegrationService:
         confirmation: str,
         development: bool = False,
     ) -> dict[str, object]:
-        """Turn uploads on for the installation whose own sign-in just finished.
+        """Finish a held sign-in for the installation that started it.
 
-        The confirmation proves that the browser which completed the Strava
-        sign-in returned to this installation's app. Without it, a sign-in link
-        opened by someone else would give this installation their uploads.
+        The confirmation proves that the browser which approved the sign-in on
+        Strava's page returned to this installation's app. Only now is the
+        code exchanged and the sign-in applied, with the upload consent it
+        asked for, if Strava granted it and uploads are offered to this caller.
         """
         self._require_enabled()
         _validate_installation_id(installation_id)
-        if not self._activity_upload_permitted(development):
-            raise StravaIntegrationError("strava_activity_upload_unavailable", status_code=404)
         channel = self._caller_channel(installation_id, development)
         with self.store.serialize_provider_mutations():
-            grant_id = self.store.redeem_upload_confirmation(
+            held = self.store.redeem_held_sign_in(
                 session_id=session_id,
                 installation_id=installation_id,
                 deployment_channel=channel,
                 confirmation=confirmation,
             )
-            if grant_id is None:
+            if held is None:
                 raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
-            record = self.store.connection(grant_id)
-            if record is None or STRAVA_ACTIVITY_UPLOAD_SCOPE not in record.bundle.granted_scopes:
-                raise StravaIntegrationError("strava_activity_scope_required", status_code=403)
-            if not self.store.allow_activity_upload(channel, installation_id, grant_id):
-                raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
+            try:
+                upload_grant = self._exchange_oauth(
+                    held.session, held.code, _normalize_scopes(held.scopes), development,
+                )
+                if upload_grant is not None:
+                    self.store.allow_activity_upload(channel, installation_id, upload_grant)
+            except StravaClientError as exc:
+                self.store.mark_oauth_result(session_id, "failed")
+                if exc.code in {"strava_rate_limited", "strava_temporarily_unavailable"}:
+                    raise StravaIntegrationError(
+                        exc.code, status_code=exc.status_code,
+                        retry_after_seconds=exc.retry_after_seconds,
+                    ) from exc
+                raise StravaIntegrationError(
+                    "strava_oauth_session_invalid", status_code=409,
+                ) from exc
+            except Exception:
+                self.store.mark_oauth_result(session_id, "failed")
+                raise
+            self.store.mark_oauth_result(session_id, "connected")
         return self.connection_status(installation_id, development=development)
 
     def activity_upload_token(
@@ -2190,6 +2319,10 @@ def _token_aad(installation_id: str, key_id: str) -> bytes:
     return f"bicino-strava-token-v1\0{installation_id}\0{key_id}".encode("utf-8")
 
 
+def _held_sign_in_aad(session_id: str, key_id: str) -> bytes:
+    return f"bicino-strava-held-sign-in-v1\0{session_id}\0{key_id}".encode("utf-8")
+
+
 def _state_hash(state: str) -> str:
     return hashlib.sha256(state.encode("ascii")).hexdigest()
 
@@ -2240,6 +2373,16 @@ def strava_activity_upload_mode_from_environment() -> str:
         return "development"
     if value not in STRAVA_ACTIVITY_UPLOAD_MODES:
         raise ValueError("MAP_PLATFORM_STRAVA_ACTIVITY_UPLOAD must be off, development or on")
+    return value
+
+
+def strava_sign_in_confirmation_mode_from_environment() -> str:
+    """Whose sign-ins wait for their app: development (Bicino Dev, the default) or on."""
+    value = os.environ.get("MAP_PLATFORM_STRAVA_SIGN_IN_CONFIRMATION", "").strip().lower()
+    if not value:
+        return "development"
+    if value not in STRAVA_SIGN_IN_CONFIRMATION_MODES:
+        raise ValueError("MAP_PLATFORM_STRAVA_SIGN_IN_CONFIRMATION must be development or on")
     return value
 
 

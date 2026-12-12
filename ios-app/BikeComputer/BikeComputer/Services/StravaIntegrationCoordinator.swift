@@ -148,6 +148,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
     /// What the sign-in in progress was started for.
     private var authorizationPurpose = StravaOAuthPurposeV1.routeImport
     private var didAuthorizePendingOperation = false
+    /// Whether the status already looked finished for the sign-in's purpose
+    /// when it began; such a status cannot end it (see
+    /// `StravaOAuthPurposeV1.statusCompletesSignIn`).
+    private var authorizationFinishedAtStart = false
 
     init(
         client: StravaIntegrationClient,
@@ -244,7 +248,8 @@ final class StravaIntegrationCoordinator: ObservableObject {
                 }
                 self.applyAuthoritativeState(state)
                 if shouldResumeAuthorization,
-                   self.authorizationPurpose.isFinished(
+                   self.authorizationPurpose.statusCompletesSignIn(
+                       finishedAtStart: self.authorizationFinishedAtStart,
                        connected: self.connectionStatus.connected,
                        canUploadActivities: self.connectionStatus.canUploadActivities
                    ) {
@@ -446,6 +451,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
         errorMessage = nil
         let authorizationGeneration = beginAuthorizationSession()
         authorizationPurpose = purpose
+        authorizationFinishedAtStart = purpose.isFinished(
+            connected: connectionStatus.connected,
+            canUploadActivities: connectionStatus.canUploadActivities
+        )
         let generation = nextTaskGeneration()
         task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -488,12 +497,11 @@ final class StravaIntegrationCoordinator: ObservableObject {
                 guard let self else { return }
                 do {
                     if let sessionID = callback.sessionID,
-                       let confirmation = callback.uploadConfirmation {
-                        // The server keeps ride upload off until the app that
-                        // began this sign-in confirms it. If this fails, the
-                        // status read next says upload is off, and signing in
-                        // again repairs it.
-                        _ = try? await self.client.confirmActivityUpload(
+                       let confirmation = callback.confirmation {
+                        // The server holds the sign-in until the app that
+                        // began it confirms it. If this fails, the sign-in
+                        // changed nothing, and the rider signs in again.
+                        _ = try await self.client.confirmSignIn(
                             sessionID: sessionID,
                             confirmation: confirmation
                         )

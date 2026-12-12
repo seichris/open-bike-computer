@@ -215,6 +215,19 @@ nonisolated enum StravaOAuthPurposeV1: String, Equatable, Sendable {
         case .rideUpload: connected && canUploadActivities
         }
     }
+
+    /// Whether the status may end a sign-in whose return the app has not
+    /// seen. Only a change does: a status that already looked finished when
+    /// the sign-in began belongs to a rider who signs in again (a narrowed or
+    /// revoked permission), and a sign-in the server holds changes nothing
+    /// until this app confirms it, so ending it early would drop it.
+    func statusCompletesSignIn(
+        finishedAtStart: Bool,
+        connected: Bool,
+        canUploadActivities: Bool
+    ) -> Bool {
+        !finishedAtStart && isFinished(connected: connected, canUploadActivities: canUploadActivities)
+    }
 }
 
 nonisolated enum StravaOAuthCallbackResultV1: String, Equatable, Sendable {
@@ -227,9 +240,10 @@ nonisolated enum StravaOAuthCallbackResultV1: String, Equatable, Sendable {
 nonisolated struct StravaOAuthCallbackV1: Equatable, Sendable {
     let result: StravaOAuthCallbackResultV1
     let sessionID: String?
-    /// Present after a sign-in that asked for ride upload. Only this return
-    /// carries it, and upload stays off until the app sends it to the server.
-    var uploadConfirmation: String? = nil
+    /// Present when the server holds the sign-in until the app that began it
+    /// confirms it. Only this return carries it, and the sign-in changes
+    /// nothing until the app sends it back to the server.
+    var confirmation: String? = nil
 
     static func parse(
         _ url: URL,
@@ -248,7 +262,7 @@ nonisolated struct StravaOAuthCallbackV1: Equatable, Sendable {
               let items = components.queryItems,
               items.count == Set(items.map(\.name)).count,
               Set(items.map(\.name)).isSubset(
-                of: ["result", "sessionId", "uploadConfirmation"]
+                of: ["result", "sessionId", "confirmation"]
               ),
               let resultValue = items.first(where: {
                   $0.name == "result"
@@ -269,12 +283,12 @@ nonisolated struct StravaOAuthCallbackV1: Equatable, Sendable {
         } else if result != .invalid {
             return nil
         }
-        let uploadConfirmation = items.first(where: {
-            $0.name == "uploadConfirmation"
+        let confirmation = items.first(where: {
+            $0.name == "confirmation"
         })?.value
-        if let uploadConfirmation {
+        if let confirmation {
             guard result == .connected, sessionID != nil,
-                  uploadConfirmation.range(
+                  confirmation.range(
                     of: "^[A-Za-z0-9_-]{43}$",
                     options: .regularExpression
                   ) != nil else {
@@ -284,7 +298,7 @@ nonisolated struct StravaOAuthCallbackV1: Equatable, Sendable {
         return StravaOAuthCallbackV1(
             result: result,
             sessionID: sessionID,
-            uploadConfirmation: uploadConfirmation
+            confirmation: confirmation
         )
     }
 

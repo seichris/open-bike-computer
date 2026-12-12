@@ -17,8 +17,8 @@ from .strava_client import (
 from .strava_integrations import (
     STRAVA_INSTALLATION_ID_PATTERN,
     STRAVA_SESSION_ID_PATTERN,
-    STRAVA_UPLOAD_CONFIRMATION_HEADER,
-    STRAVA_UPLOAD_CONFIRMATION_PATTERN,
+    STRAVA_SIGN_IN_CONFIRMATION_HEADER,
+    STRAVA_SIGN_IN_CONFIRMATION_PATTERN,
     StravaIntegrationError,
 )
 
@@ -27,7 +27,7 @@ PRODUCTION_ORIGIN = "https://maps.8o.vc"
 ROUTE_PREFIX = "/v1/integrations/strava"
 _FORWARDED_PATH = re.compile(
     ROUTE_PREFIX
-    + r"/(?:oauth/start|oauth/confirm-upload|connection|activity-upload-token"
+    + r"/(?:oauth/start|oauth/confirm|connection|activity-upload-token"
     + r"|routes(?:/[1-9][0-9]{0,18}/(?:gpx|validate))?)"
 )
 
@@ -88,7 +88,7 @@ class StravaDevelopmentBridge:
         page: int | None = None,
         purpose: str | None = None,
         session_id: str | None = None,
-        upload_confirmation: str | None = None,
+        confirmation: str | None = None,
     ) -> StravaHTTPResponse:
         if (
             self.channel != "development"
@@ -99,8 +99,8 @@ class StravaDevelopmentBridge:
         if (
             (session_id is not None and STRAVA_SESSION_ID_PATTERN.fullmatch(session_id) is None)
             or (
-                upload_confirmation is not None
-                and STRAVA_UPLOAD_CONFIRMATION_PATTERN.fullmatch(upload_confirmation) is None
+                confirmation is not None
+                and STRAVA_SIGN_IN_CONFIRMATION_PATTERN.fullmatch(confirmation) is None
             )
         ):
             raise StravaIntegrationError("strava_oauth_session_invalid", status_code=409)
@@ -112,8 +112,8 @@ class StravaDevelopmentBridge:
         if session_id is not None:
             query["sessionId"] = session_id
         headers = {DEVELOPMENT_HEADER: self.secret}
-        if upload_confirmation is not None:
-            headers[STRAVA_UPLOAD_CONFIRMATION_HEADER] = upload_confirmation
+        if confirmation is not None:
+            headers[STRAVA_SIGN_IN_CONFIRMATION_HEADER] = confirmation
         url = f"{PRODUCTION_ORIGIN}{path}?{urlencode(query)}"
         try:
             response = UrllibStravaTransport().request(
