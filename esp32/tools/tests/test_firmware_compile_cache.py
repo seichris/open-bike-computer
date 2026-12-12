@@ -186,19 +186,19 @@ class FirmwareCompileCacheTests(unittest.TestCase):
                 "guardedObjects": len(STACK_PROTECTED_LIBRARIES) + 1,
                 "unprotectedObjects": 4,
             })
-            self.assertEqual(sorted(elf_undefined_symbols(build_dir / "lib0a1/gpx/gpx.cpp.o")), ["__stack_chk_fail", "__stack_chk_guard"])
+            self.assertEqual(sorted(elf_undefined_symbols(build_dir / "lib0a1/maps/maps.cpp.o")), ["__stack_chk_fail", "__stack_chk_guard"])
             # An unprotected object that still imports the canary fails the build.
             write_elf_object(build_dir / "lib1c8/gui/mainScr.cpp.o", (".text",), ("__stack_chk_fail",))
             with self.assertRaisesRegex(RuntimeError, r"outside the protected libraries still use the stack protector: lib1c8/gui/mainScr\.cpp\.o"):
                 verify_stack_protector_scope(build_dir)
             (build_dir / "lib1c8/gui/mainScr.cpp.o").unlink()
             # A protected library whose objects lost the canary fails the build.
-            write_elf_object(build_dir / "lib0a1/gpx/gpx.cpp.o", (".text",))
-            with self.assertRaisesRegex(RuntimeError, "no longer import the stack canary: gpx"):
+            write_elf_object(build_dir / "lib0a1/maps/maps.cpp.o", (".text",))
+            with self.assertRaisesRegex(RuntimeError, "no longer import the stack canary: maps"):
                 verify_stack_protector_scope(build_dir)
             # A protected library with no object at all fails the build.
-            shutil.rmtree(build_dir / "lib0a1/gpx")
-            with self.assertRaisesRegex(RuntimeError, "without any built object: gpx"):
+            shutil.rmtree(build_dir / "lib0a1/maps")
+            with self.assertRaisesRegex(RuntimeError, "without any built object: maps"):
                 verify_stack_protector_scope(build_dir)
 
     def test_no_exception_objects_are_verified_from_their_section_tables(self):

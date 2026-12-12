@@ -14,32 +14,11 @@
 #include <Streamers.h>
 #include <hal.hpp>
 
-#define DEG2RAD(a) ((a) / (180 / M_PI)) // Convert degrees to radians
-#define RAD2DEG(a) ((a) * (180 / M_PI)) // Convert radians to degrees
-
-#define MAX_SATELLITES 120
-#define MAX_SATELLLITES_IN_VIEW 32
-
 #define DEBUG_PORT Serial
 extern gps_fix fix;
 extern NMEAGPS GPS;
 
-extern bool setTime;
-void calculateSun();
-const char *getPosixTZ(const char *name);
-
 extern bool isGpsFixed;
-extern bool isTimeFixed;
-
-/**
- * @brief Satellite Constellation Canvas Definition
- *
- */
-static const uint8_t canvasOffset = 15;
-static const uint8_t canvasSize = 180;
-static const uint8_t canvasCenter_X = canvasSize / 2;
-static const uint8_t canvasCenter_Y = canvasSize / 2;
-static const uint8_t canvasRadius = canvasCenter_X - canvasOffset;
 
 /**
  * @brief The parser's satellite table as of one completed interval
@@ -59,15 +38,9 @@ public:
   Gps();
   double getLat();
   double getLon();
-  // Applies the parser's `fix` global and an interval's satellite table to
-  // gpsData. Call it only from the task that owns gpsData and the LVGL
-  // objects (the main loop): it also sets the clock and sends an LVGL event.
+  // Applies the parser's `fix` global and an interval's satellite count to
+  // gpsData. Call it only from the task that owns gpsData (the main loop).
   void getGPSData(const GpsSatelliteSnapshot &satellites);
-  bool isSpeedChanged();
-  bool isAltitudeChanged();
-  bool hasLocationChange();
-  bool isDOPChanged();
-  void setLocalTime(NeoGPS::time_t gpsTime, const char *tz);
 
   struct GPSDATA {
     uint8_t satellites;
@@ -86,29 +59,6 @@ public:
     float pdop;
     float vdop;
     uint8_t satInView;
-    char sunriseHour[6];
-    char sunsetHour[6];
-    int UTC;
   } gpsData{};
   GpsSampleTiming presentationSample{};
-
-  struct SV {
-    bool active;
-    uint8_t satNum;
-    uint8_t elev;
-    uint16_t azim;
-    uint8_t snr;
-    uint16_t posX;
-    uint16_t posY;
-    char talker_id[3];
-  } satTracker[MAX_SATELLITES];
-
-private:
-  uint16_t previousSpeed;
-  int16_t previousAltitude;
-  double previousLatitude;
-  double previousLongitude;
-  float previousHdop;
-  float previousPdop;
-  float previousVdop;
 };

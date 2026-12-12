@@ -30,7 +30,6 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <stdint.h>
-#include <SolarCalculator.h>
 
 // Hardware includes
 #include "gps.hpp"
@@ -43,7 +42,6 @@
 
 #include "battery.hpp"
 #include "device_ownership.hpp"
-#include "gpxParser.hpp"
 #include "power.hpp"
 #include "pwr_key_wake.hpp"
 
@@ -352,13 +350,7 @@ static void armOwnershipPairingAfterRenderedComparison() {
 }
 extern Gps gps;
 
-std::vector<wayPoint> trackData;
 
-/**
- * @brief Sunrise and Sunset
- *
- */
-static double transit, sunrise, sunset;
 static uint32_t loopCount = 0;
 static uint32_t lastLoopMs = 0;
 static uint32_t maxLoopGapMs = 0;
@@ -775,39 +767,15 @@ void appScreenActivationActivity() {
 #include "lvglSetup.hpp"
 #include "settings.hpp"
 #include "tasks.hpp"
-#include "timezone.c"
-
-/**
- * @brief Calculate Sunrise and Sunset
- *        Must be a global function
- *
- */
-void calculateSun() {
-  calcSunriseSunset(2000 + fix.dateTime.year, fix.dateTime.month,
-                    fix.dateTime.date, gps.gpsData.latitude,
-                    gps.gpsData.longitude, transit, sunrise, sunset);
-  int hours = (int)sunrise + gps.gpsData.UTC;
-  int minutes = (int)round(((sunrise + gps.gpsData.UTC) - hours) * 60);
-  snprintf(gps.gpsData.sunriseHour, 6, "%02d:%02d", hours, minutes);
-  hours = (int)sunset + gps.gpsData.UTC;
-  minutes = (int)round(((sunset + gps.gpsData.UTC) - hours) * 60);
-  snprintf(gps.gpsData.sunsetHour, 6, "%02d:%02d", hours, minutes);
-  log_i("Sunrise: %s", gps.gpsData.sunriseHour);
-  log_i("Sunset: %s", gps.gpsData.sunsetHour);
-}
 
 static const char *debugTileName(uint8_t tile) {
   switch (tile) {
-  case COMPASS:
-    return "COMPASS";
   case MAP:
     return "MAP";
   case MAP_GUIDANCE:
     return "MAP_GUIDANCE";
   case NAV:
     return "NAV";
-  case SATTRACK:
-    return "SATTRACK";
   case RIDESTATS:
     return "RIDESTATS";
   case BATTERY_STATUS:
@@ -2000,8 +1968,6 @@ void setup() {
   deviceDebugHttp.configure(&deviceTransferHttp);
   rideDiagnosticsHttp.configure(&deviceTransferHttp);
   deviceTransferHttp.registerHandler("/device-diagnostics/", &rideDiagnosticsHttp);
-
-  createGpxFolders();
 
 
   // Get init Latitude and Longitude

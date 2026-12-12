@@ -50,7 +50,6 @@
 // #include "../../compass/compass.hpp"
 extern Gps gps;
 extern Storage storage;
-extern std::vector<wayPoint> trackData;
 const char *TAG PROGMEM = "Maps";
 
 #if defined(WAVESHARE_MAPIO_TIMING_LOG) ||                                  \

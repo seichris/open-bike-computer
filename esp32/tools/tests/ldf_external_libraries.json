@@ -841,13 +841,6 @@
    "kind": "framework",
    "paths": []
   },
-  "SolarCalculator": {
-   "headers": [
-    "SolarCalculator.h"
-   ],
-   "kind": "lib_deps",
-   "paths": []
-  },
   "TFLiteMicro": {
    "headers": [
     "TFLIteMicro.h",

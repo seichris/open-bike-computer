@@ -203,10 +203,9 @@ boot without a retained controlled-shutdown marker reports
 tail count is unknown rather than zero. Mark an issue using the predefined phone categories. Device marker
 queueing is not claimed as durable device acknowledgement. The phone assigns a
 shared incident UUID to matching-registry v2 device markers. Older firmware uses
-the v1 marker without claiming that shared UUID. On the bike, **Device Settings →
-Mark diagnostic issue** queues an independent incident ID without consuming the
-phone's anti-replay counter or starting any network connection. Use the control
-only when safe. Neither marker currently pins evidence against ordinary retention.
+the v1 marker without claiming that shared UUID. Markers come only from the
+phone; the device has no marker control of its own. A marker does not pin
+evidence against ordinary retention.
 
 ```sh
 tools/bicino diag collect --device DEVICE_DIGEST --json

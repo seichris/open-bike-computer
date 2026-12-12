@@ -5,10 +5,8 @@
  * separate from the stable DeviceScreenSetting wire IDs.
  */
 enum tileName {
-  COMPASS = 0,
   MAP = 1,
   NAV = 2,
-  SATTRACK = 3,
   RIDESTATS = 4,
   MAP_GUIDANCE = 5,
   BATTERY_STATUS = 6,

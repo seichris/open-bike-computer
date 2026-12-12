@@ -8,15 +8,10 @@
 
 #pragma once
 
-#include "globalGpxDef.h"
 #include "lvgl_private.h"
 #include "tasks.hpp"
-#include "deviceSettingsScr.hpp"
-#include "mapSettingsScr.hpp"
 #include "maps.hpp"
 #include "notifyBar.hpp"
-#include "settingsScr.hpp"
-#include "splashScr.hpp"
 #include "waitingScr.hpp"
 
 /**

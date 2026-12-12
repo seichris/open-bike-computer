@@ -12,7 +12,7 @@ original order because their splash screen preloads the recovered map.
 | `storage` | SD mount, backend pin, recorder start | Diagnostics events only queue here. |
 | `user_interface` | Map viewport, preferences, LVGL screens, waiting screen, one refresh | `lv_refr_now(display)` renders without running LVGL timers or input. Records `boot.waiting_screen`. |
 | `map_recovery` | Journal recovery, active selection, map activation, rollback | Sole SD owner. Its time grows with the installed map. |
-| `application_services` | Transfer servers, GPX folders, event loop, 1.75-inch Wi-Fi preparation | Wi-Fi resources are still allocated before BLE. The legacy splash, which draws outside LVGL, is not called. |
+| `application_services` | Transfer servers, event loop, 1.75-inch Wi-Fi preparation | Wi-Fi resources are still allocated before BLE. The legacy splash, which draws outside LVGL, is not called. |
 | `speaker`, `ble`, `finalization` | Audio, NimBLE, pending activations, OTA confirmation | `markRunningAppValid()` and `markReady()` remain last. |
 
 The waiting screen stays static while recovery runs. BLE starts after recovery,
@@ -122,8 +122,7 @@ change. Consider it only if the physical comparison above shows production
 BLE readiness with the owner's map still too slow after the activation
 improvements. It must then provide:
 
-- SD ownership: the transfer server, diagnostics writer, GPX folder creation
-  and storage recovery stay gated until activation completes.
+- SD ownership: the transfer server, diagnostics writer and storage recovery stay gated until activation completes.
 - BLE status: map switch, transfer and diagnostics-export commands return a
   typed busy result. The BLE contract and `docs/ble-protocol.md` change with
   the iOS handling.

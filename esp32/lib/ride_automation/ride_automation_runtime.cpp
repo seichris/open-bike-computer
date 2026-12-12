@@ -1197,33 +1197,6 @@ bool needsAttention(uint32_t nowMs) {
          phase == UiPhase::Error;
 }
 
-ConfigurationSnapshot configurationSnapshot() {
-  return {configuredSettings.startMode,
-          configuredSettings.autoPauseEnabled,
-          configuredAlertMode,
-          configGeneration};
-}
-
-bool setLocalConfiguration(ride_automation::StartMode startMode,
-                           bool autoPauseEnabled, uint8_t alertMode) {
-  if (static_cast<uint8_t>(startMode) >
-          static_cast<uint8_t>(ride_automation::StartMode::Automatic) ||
-      alertMode > 2) {
-    return false;
-  }
-  const uint32_t generation = configGeneration == UINT32_MAX
-                                  ? 1
-                                  : configGeneration + 1;
-  const ride_automation::Settings candidate{
-      normalizedStartMode(startMode), autoPauseEnabled};
-  if (!persistConfiguration(candidate, alertMode, generation))
-    return false;
-  configuredSettings = candidate;
-  configuredAlertMode = alertMode;
-  configGeneration = generation;
-  return true;
-}
-
 } // namespace ride_automation_runtime
 
 #else
@@ -1240,10 +1213,6 @@ bool ingestTransportFrame(const uint8_t *, std::size_t, uint32_t,
 UiSnapshot uiSnapshot(uint32_t) { return {}; }
 bool respondToStartPrompt(bool, uint32_t) { return false; }
 bool needsAttention(uint32_t) { return false; }
-ConfigurationSnapshot configurationSnapshot() { return {}; }
-bool setLocalConfiguration(ride_automation::StartMode, bool, uint8_t) {
-  return false;
-}
 
 } // namespace ride_automation_runtime
 

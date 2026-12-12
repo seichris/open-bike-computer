@@ -229,17 +229,22 @@ class SymbolInventoryTests(unittest.TestCase):
             self.assertLessEqual(excluded, glyph_symbols(source),
                                  f"{name} no longer uses all excluded symbols")
 
-    def test_widgets_that_draw_symbols_stay_on_small_fonts(self):
-        # Keyboards, dropdowns, checkboxes and message boxes draw
-        # WIDGET_SYMBOLS with their own text font; the large fonts omit them.
+    def test_no_widget_draws_symbols_the_fonts_omit(self):
+        # Keyboards, dropdowns, checkboxes and message boxes draw their own
+        # LV_SYMBOL_* glyphs. The fonts carry none of them (WIDGET_SYMBOLS is
+        # empty), so creating one would draw placeholder boxes.
         for path, source in SOURCES.items():
-            if not any(creator in source for creator in fonts.WIDGET_CREATORS):
+            used = [creator for creator in fonts.WIDGET_CREATORS
+                    if creator in source]
+            if not used:
                 continue
+            self.assertTrue(fonts.WIDGET_SYMBOLS, (
+                f"{path.name} calls {used}; add the widget's symbols to "
+                "WIDGET_SYMBOLS and rerun tools/generate_montserrat_fonts.py"))
             large = font_sizes_used(source) & set(LARGE_SIZES)
             self.assertFalse(large, (
                 f"{path.name} creates a symbol-drawing widget and uses "
                 f"Montserrat {sorted(large)}; those fonts omit WIDGET_SYMBOLS"))
-
 
 if __name__ == "__main__":
     unittest.main()

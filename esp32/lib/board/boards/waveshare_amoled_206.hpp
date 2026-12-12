@@ -146,26 +146,11 @@ constexpr uint32_t psramBytes = 8u * 1024u * 1024u;
 }  // namespace memory
 
 namespace layout {
-// Default positions of the stock main-screen widgets on this panel, read by
-// the settings defaults. Presentation data; M4 may move it with the screens.
-constexpr uint16_t compassY = 112;
-constexpr uint16_t coordY = 42;
-constexpr uint16_t altitudeX = 12;
-constexpr uint16_t altitudeBottomInset = 148;
-constexpr uint16_t speedX = 12;
-constexpr uint16_t speedBottomInset = 104;
-constexpr uint16_t sunX = 410 - 92;
-constexpr uint16_t sunBottomInset = 154;
 // Map screen geometry read by gui_layout: the UI space reserved below a
-// non-fullscreen map, the anchor of the rider inside the map viewport, and
-// the toolbar button offsets.
+// non-fullscreen map and the anchor of the rider inside the map viewport.
 constexpr uint16_t mapNonFullscreenReservedHeight = 72;
 constexpr uint8_t mapAnchorXPercent = 50;
 constexpr uint8_t mapAnchorYPercent = 50;
-constexpr uint8_t mapToolbarOffset = 92;
-constexpr uint8_t mapToolbarSpace = 54;
-constexpr uint8_t mapToolbarInset = 12;
-constexpr uint8_t mapToolbarFullscreenBottomMargin = 30;
 }  // namespace layout
 
 }  // namespace board

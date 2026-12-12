@@ -1933,31 +1933,6 @@ bool markIssue(const char *code, uint32_t markerSequence, const char *incidentId
   return true;
 }
 
-bool markLocalIssue(const char *code) {
-#if PERSISTENT_RIDE_DIAGNOSTICS
-  if (!validIssueCode(code)) return false;
-  uint8_t id[16];
-  esp_fill_random(id, sizeof(id));
-  id[6] = (id[6] & 0x0f) | 0x40;
-  id[8] = (id[8] & 0x3f) | 0x80;
-  char incident[37] = {};
-  snprintf(incident, sizeof(incident),
-      "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-      id[0], id[1], id[2], id[3], id[4], id[5], id[6], id[7],
-      id[8], id[9], id[10], id[11], id[12], id[13], id[14], id[15]);
-  char fields[144] = {};
-  snprintf(fields, sizeof(fields), "{\"code\":\"%s\",\"incidentId\":\"%s\",\"origin\":\"device\"}", code, incident);
-  // Local markers have their own UUID; do not consume the phone's monotonic
-  // anti-replay sequence and thereby reject a later legitimate phone marker.
-  if (!record(Level::Warning, "user", "issue_marker", fields)) return false;
-  checkpointRequested.store(true);
-  return true;
-#else
-  (void)code;
-  return false;
-#endif
-}
-
 bool bindCapture(const char *captureID, bool detailed) {
   if (!validCaptureID(captureID))
     return false;

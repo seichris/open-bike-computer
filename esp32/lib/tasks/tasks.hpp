@@ -11,7 +11,5 @@
 #include "battery.hpp"
 #include "lvgl.h"
 // #include "mainScr.hpp"
-#include "globalGpxDef.h"
-#include "lvglFuncs.hpp"
 
 

@@ -264,9 +264,8 @@ uint32_t consume(const uint8_t *data, size_t len) {
 
 // A valid fix the reader parsed, with the parser's satellite table of that
 // interval, waiting for the main loop. The loop owns the shared position
-// record (gps.gpsData), the parser's `fix` global that getGPSData() reads,
-// and the LVGL objects and clock that getGPSData() sets; the reader never
-// writes any of them. A fix without a valid position is never handed over,
+// record (gps.gpsData) and the parser's `fix` global that getGPSData()
+// reads; the reader writes neither. A fix without a valid position is never handed over,
 // so the phone keeps the record while the receiver has none.
 portMUX_TYPE handoffMux = portMUX_INITIALIZER_UNLOCKED;
 gps_fix pendingFix;

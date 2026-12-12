@@ -155,26 +155,11 @@ constexpr uint32_t psramBytes = 8u * 1024u * 1024u;
 }  // namespace memory
 
 namespace layout {
-// The settings defaults the e-paper used before this file existed (the
-// 1.75-inch values). Presentation data; M4 may move it with the screens.
-constexpr uint16_t compassY = 80;
-constexpr uint16_t coordY = 30;
-constexpr uint16_t altitudeX = 8;
-constexpr uint16_t altitudeBottomInset = 170;
-constexpr uint16_t speedX = 1;
-constexpr uint16_t speedBottomInset = 130;
-constexpr uint16_t sunX = 170;
-constexpr uint16_t sunBottomInset = 170;
 // Map screen geometry read by gui_layout: the UI space reserved below a
-// non-fullscreen map, the anchor of the rider inside the map viewport, and
-// the toolbar button offsets.
+// non-fullscreen map and the anchor of the rider inside the map viewport.
 constexpr uint16_t mapNonFullscreenReservedHeight = 100;
 constexpr uint8_t mapAnchorXPercent = 50;
 constexpr uint8_t mapAnchorYPercent = 50;
-constexpr uint8_t mapToolbarOffset = 80;
-constexpr uint8_t mapToolbarSpace = 50;
-constexpr uint8_t mapToolbarInset = 10;
-constexpr uint8_t mapToolbarFullscreenBottomMargin = 24;
 }  // namespace layout
 
 }  // namespace board
