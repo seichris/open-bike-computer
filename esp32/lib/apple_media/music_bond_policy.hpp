@@ -270,12 +270,15 @@ public:
     ourPeer_ = 0;
     peerPeer_ = 0;
     writeError_ = false;
-    const bool current = candidate.link.valid() && link.owns(candidate);
+    const bool sameLink =
+        candidate.link.valid() && link.connected && link == candidate.link;
+    const bool sameSession = sameLink && link.owns(candidate);
     bool ok = false;
-    // A failed key write still leaves an encrypted transport. Publish that
-    // fact so the rejection path closes it instead of treating it as idle.
-    if (current && state.connFound) link.encrypted = state.connEncrypted;
-    if (keysPersisted && current && state.connFound && link.encrypted &&
+    // A failed key write or same-link session change still leaves an encrypted
+    // transport. Publish that fact so the rejection path closes it instead of
+    // treating it as idle.
+    if (sameLink && state.connFound) link.encrypted = state.connEncrypted;
+    if (keysPersisted && sameSession && state.connFound && link.encrypted &&
         state.connBonded && state.identity &&
         persistedOur == state.identity && persistedPeer == state.identity) {
       link.peerKey = state.identity;
@@ -283,7 +286,7 @@ public:
     }
     cancel();
     if (!ok) store.keepOnly(lifecycle_.peer());
-    return {current, ok};
+    return {sameLink, ok};
   }
 
   template <typename Store>

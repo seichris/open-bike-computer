@@ -382,6 +382,49 @@ static void bondAdmission() {
       store, forgottenLink, {true, true, true, kIdentityPeer}, owner, 602);
   assert(forgotten.current && !forgotten.accepted);
   assert(store.keys == 0 && admission.state() == State::None);
+
+  // Same-link session takeover between ENC_CHANGE and finish() fails closed:
+  // keys are wiped, bond stays inactive, and current=true + encrypted=true
+  // lets commitProof disconnect the unapproved encrypted transport.
+  assert(admission.begin(phone, false, 700));
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 701) == Proof::AwaitKeys);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    store.keys = kIdentityPeer;
+    return 0;
+  }) == 0);
+  assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [] { return 0; }) == 0);
+  auto takeoverLink = phone;
+  takeoverLink.session += 1;
+  takeoverLink.encrypted = false;
+  const auto takeover = admission.finish(
+      store, takeoverLink, {true, true, true, kIdentityPeer}, owner, 702);
+  assert(takeover.current && !takeover.accepted);
+  assert(takeoverLink.encrypted);
+  assert(store.keys == 0 && admission.state() == State::None);
+  assert(!admission.pending() && !admission.pairing());
+
+  // A new physical generation on the same handle must never be marked current
+  // or mutated, so a stale finishEvent never disconnects a newer link.
+  assert(admission.begin(phone, false, 800));
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 801) == Proof::AwaitKeys);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    store.keys = kIdentityPeer;
+    return 0;
+  }) == 0);
+  assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [] { return 0; }) == 0);
+  auto newGenLink = phone;
+  newGenLink.generation += 1;
+  newGenLink.encrypted = false;
+  const auto staleGen = admission.finish(
+      store, newGenLink, {true, true, true, kIdentityPeer}, owner, 802);
+  assert(!staleGen.current && !staleGen.accepted);
+  assert(!newGenLink.encrypted);
+  assert(store.keys == 0 && admission.state() == State::None);
+  assert(!admission.pending() && !admission.pairing());
 }
 
 int main() {

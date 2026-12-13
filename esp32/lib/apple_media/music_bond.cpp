@@ -126,7 +126,7 @@ void finish(ble_npl_event *) {
                   : Link{};
   FinishState state{};
   ble_gap_conn_desc desc{};
-  if (candidate.link.valid() && link.owns(candidate) &&
+  if (candidate.link.valid() && link.connected && link == candidate.link &&
       ble_gap_conn_find(link.handle, &desc) == 0) {
     state.connFound = true;
     state.connEncrypted = desc.sec_state.encrypted != 0;
