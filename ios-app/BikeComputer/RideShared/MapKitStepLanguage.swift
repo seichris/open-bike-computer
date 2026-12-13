@@ -15,25 +15,21 @@ nonisolated enum MapKitStepLanguageV1 {
     static func normalized(
         _ steps: [NavigationRouteStepV1],
         points: [RouteCoordinateV1],
-        singleStepIsRouteName: Bool = true
+        fallback: (name: String, distanceMeters: Double)? = nil
     ) -> [NavigationRouteStepV1] {
-        if steps.count == 1, let step = steps.first {
-            // The adapters know whether MapKit supplied an instruction or
-            // they substituted its route name. A name can be “Rotary Way”.
-            let single: NavigationTurnV1
-            if singleStepIsRouteName {
-                single = .init(kind: .straight, street: step.instruction == "Continue" ? nil : step.instruction)
-            } else {
-                single = turn(from: step.instruction, isFirstStep: false, isLastStep: false, turnDegrees: nil)
-            }
+        // A route name can itself be "Turn left". Only an empty set of
+        // provider steps needs a synthetic instruction from that name.
+        if steps.isEmpty, let fallback, points.count > 1 {
             return [NavigationRouteStepV1(
-                id: step.id,
-                geometryStartIndex: step.geometryStartIndex,
-                geometryEndIndex: step.geometryEndIndex,
-                turn: single,
-                distanceMeters: step.distanceMeters
+                id: 1,
+                geometryStartIndex: 0,
+                geometryEndIndex: points.count - 1,
+                turn: NavigationTurnV1(kind: .straight, street: fallback.name),
+                distanceMeters: fallback.distanceMeters
             )]
         }
+        // A single real instruction has neither a preceding leg nor a
+        // following leg. Keep the explicit arrival for a missing end line.
         let lastIndex = steps.count - 1
         return steps.enumerated().map { index, step in
             NavigationRouteStepV1(
@@ -42,16 +38,16 @@ nonisolated enum MapKitStepLanguageV1 {
                 geometryEndIndex: step.geometryEndIndex,
                 turn: turn(
                     from: step.instruction,
-                    isFirstStep: index == 0,
-                    isLastStep: index == lastIndex,
-                    turnDegrees: turnDegrees(at: step.geometryEndIndex, in: points)
+                    isFirstStep: lastIndex > 0 && index == 0,
+                    isLastStep: index == lastIndex && (lastIndex > 0 || step.maneuver == .arrive),
+                    turnDegrees: lastIndex > 0 ? turnDegrees(at: step.geometryEndIndex, in: points) : nil
                 ),
                 distanceMeters: step.distanceMeters
             )
         }
     }
 
-    /// One MapKit step's data. A route's last step is always the arrival.
+    /// One MapKit step's data. A multi-step route ends at the arrival.
     static func turn(
         from instruction: String,
         isFirstStep: Bool,
@@ -64,7 +60,7 @@ nonisolated enum MapKitStepLanguageV1 {
         // turn, and an English word in a name ("the Magic Roundabout")
         // cannot decide it.
         let english = NavigationTurnReaderV1.isEnglish(instruction)
-        let wording = english ? NavigationTurnReaderV1.actionWording(inEnglish: instruction)
+        let wording = english ? NavigationTurnReaderV1.wording(inEnglish: instruction)
                               : removing(street, from: instruction)
         var kind: NavigationTurnKindV1
         if isLastStep {

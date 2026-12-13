@@ -9,6 +9,8 @@ enum NavigationInstructionWriterTests {
         testChineseStreetSpacing()
         testWalkNotices()
         testShortWalkNotices()
+        testShortWalks()
+        testEnglishNamesWithManeuverWords()
         testEnglishReader()
         testStayingOnTheSameRoad()
         testStoredStepsKeepTheirHash()
@@ -142,6 +144,94 @@ enum NavigationInstructionWriterTests {
             let walk = NavigationInstructionWriterV1.walkLength(4, in: language, usesMetricSystem: false)
             assertEqual(walk, "13 ft", "short walks are still useful in feet")
         }
+    }
+
+    static func testShortWalks() {
+        func read(_ text: String, _ maneuver: ManeuverV1 = .left) -> NavigationTurnV1 {
+            NavigationTurnReaderV1.turn(fromStored: text, maneuver: maneuver)
+        }
+        for (meters, metricText, feetText) in [(0.0, "1 m", "1 ft"), (1.0, "1 m", "3 ft"), (4.0, "4 m", "13 ft")] {
+            for street in [nil, "Main"] as [String?] {
+                for (before, after) in [(meters, nil), (nil, meters), (meters, meters)] as [(Double?, Double?)] {
+                    let turn = NavigationTurnV1(kind: .left, street: street,
+                                                walkBeforeMeters: before, walkAfterMeters: after)
+                    let context = "\(meters) m walk \(before == nil ? "after" : "before"), street \(street ?? "none")"
+                    for (metric, length) in [(true, metricText), (false, feetText)] {
+                        let sentence = NavigationInstructionWriterV1.sentence(
+                            for: turn, in: .english, usesMetricSystem: metric)
+                        assert(sentence.contains("Walk your bike \(length)") && !sentence.contains(" 0 "),
+                               "\(context): \(sentence) names the rounded walk")
+                        let shown = read(sentence)
+                        assertEqual(shown.street, street, "\(context): \(sentence) keeps the street apart")
+                        assertEqual(shown.walkBeforeMeters != nil, before != nil, "\(context): \(sentence) walk before")
+                        assertEqual(shown.walkAfterMeters != nil, after != nil, "\(context): \(sentence) walk after")
+                    }
+                    let stored = NavigationInstructionWriterV1.storedSentence(for: turn)
+                    let back = read(stored)
+                    var canonical = turn
+                    canonical.walkBeforeMeters = before.map { max(1, $0) }
+                    canonical.walkAfterMeters = after.map { max(1, $0) }
+                    assertEqual(back, canonical, "\(context): \(stored) retains the walk")
+                    assertEqual(NavigationInstructionWriterV1.storedSentence(for: back), stored,
+                                "\(context): \(stored) is written again unchanged")
+                }
+            }
+        }
+        // "0 m", as an earlier version wrote a few metres, is a walk, not
+        // part of the street.
+        assertEqual(read("Continue on Main. Walk your bike 0 m", .straight),
+                    NavigationTurnV1(kind: .straight, street: "Main", walkAfterMeters: 1), "an earlier 0 m walk after")
+        assertEqual(read("Walk your bike 0 m. Turn left onto Main Street."),
+                    NavigationTurnV1(kind: .left, street: "Main Street", walkBeforeMeters: 1), "an earlier 0 m walk before")
+        assertEqual(read("Turn left onto Main Street. Walk your bike 0 ft."),
+                    NavigationTurnV1(kind: .left, street: "Main Street", walkAfterMeters: 1 / 3.280_839_895), "0 ft")
+        assert(read("Walk your bike 0 m. Turn left").isValid, "a read walk is a valid walk")
+        // A notice with a length no reader knows is kept as saved, not
+        // taken into the street.
+        for text in [
+            "Continue on Main. Walk your bike far", "Turn left toward Lisbon. Walk your bike a bit.",
+            "Turn left onto Main. Walk your bike nan m", "Turn left onto Main. Walk your bike inf km",
+            "Turn left onto Main. Walk your bike 1e308 mi", "Turn left onto Main. Walk your bike 1001 km",
+            "Walk your bike -4 m. Turn left onto Main", "Walk your bike 1e308 mi. Turn left onto Main"
+        ] {
+            let kept = read(text)
+            assertEqual(kept.verbatim, text, "\(text) is kept as saved")
+            assert(kept.street?.contains("Walk") != true && kept.toward?.contains("Walk") != true,
+                   "\(text) puts no notice in a name")
+        }
+        for name in ["Walk your bike Ave", "Main. Walk your bike far", "Main. Walk your bike 0 m",
+                     "Main. Walk your bike 4 m"] {
+            let turn = NavigationTurnV1(kind: .left, street: name)
+            assertEqual(read(NavigationInstructionWriterV1.storedSentence(for: turn)), turn,
+                        "a literal name containing a notice survives storage")
+        }
+    }
+
+    static func testEnglishNamesWithManeuverWords() {
+        func read(_ text: String, _ maneuver: ManeuverV1) -> NavigationTurnV1 {
+            NavigationTurnReaderV1.turn(fromStored: text, maneuver: maneuver)
+        }
+        assertEqual(read("Continue on Left Bank Road.", .straight),
+                    NavigationTurnV1(kind: .straight, street: "Left Bank Road"), "Left in a name")
+        assertEqual(read("Keep right to stay on Rotary Drive.", .slightRight),
+                    NavigationTurnV1(kind: .keepRight, street: "Rotary Drive", staysOnStreet: true), "Rotary in a name")
+        assertEqual(read("Continue on Destination Drive.", .straight),
+                    NavigationTurnV1(kind: .straight, street: "Destination Drive"), "Destination in a name")
+        assertEqual(read("Take the exit onto Ferry Road.", .straight),
+                    NavigationTurnV1(kind: .straight, street: "Ferry Road"), "Ferry in a name")
+        assertEqual(read("Make a U-turn at Roundabout Way.", .uTurn),
+                    NavigationTurnV1(kind: .uTurn, place: "Roundabout Way"), "a U-turn at a name")
+        assertEqual(read("Turn left onto Main St.", .left), NavigationTurnV1(kind: .left, street: "Main St"),
+                    "a real left")
+        assertEqual(read("Arrive at destination.", .arrive), NavigationTurnV1(kind: .arrive), "a real arrival")
+        assertEqual(read("Your destination is on the left.", .arrive), NavigationTurnV1(kind: .arriveLeft),
+                    "the side of an arrival")
+        assertEqual(NavigationTurnReaderV1.wording(inEnglish: "Keep right to stay on Rotary Drive"), "Keep right",
+                    "the name is cut at to stay on")
+        assertEqual(NavigationTurnReaderV1.wording(inEnglish: "Turn right toward Left Bank"), "Turn right",
+                    "and at toward")
+        assertEqual(NavigationTurnReaderV1.wording(inEnglish: "Your destination is on the right"),
+                    "Your destination is on the right", "but not before a lowercase word")
     }
 
     static func testStayingOnTheSameRoad() {

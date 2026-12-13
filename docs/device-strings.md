@@ -177,6 +177,18 @@ the connected image lacks that language.
 
 ### How a route stores its steps
 
+When MapKit supplies no steps, both adapters pass the route name as a
+fallback. Even a name like "Turn left" is a road in that case. A single
+provider step keeps its maneuver in the language MapKit used. In "At Left
+Bank Road, turn right onto Main Street", the junction names the location
+and the command supplies the direction.
+
+Walk notices below 10 m use the nearest whole metre or foot, with a minimum
+of one displayed unit. A 4 m walk is saved as 4 m and shown as 13 ft in US
+units. Older "0 m" and "0 ft" notices lost their precise length and read as
+one of the original units. An invalid distance leaves the saved sentence
+intact. These rules leave the original archive bytes unchanged.
+
 A route step stores no data beside its English sentence: the step format, the
 route archive and its content hash are unchanged, so every app version, the
 Watch, the route library and the server's archive check read routes the new

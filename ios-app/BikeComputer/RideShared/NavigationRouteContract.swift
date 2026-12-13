@@ -272,13 +272,17 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
         return trimmed
     }
 
+    static func validWalkMeters(_ value: Double) -> Bool {
+        value.isFinite && value > 0 && value <= 1_000_000
+    }
+
     var isValid: Bool {
         (street.map { Self.name($0) == $0 } ?? true) &&
             (place.map { Self.name($0) == $0 } ?? true) &&
             (toward.map { Self.name($0) == $0 } ?? true) &&
             (exit.map { Self.exitRange.contains($0) } ?? true) &&
             [walkBeforeMeters, walkAfterMeters].allSatisfy { meters in
-                meters.map { $0.isFinite && $0 > 0 && $0 <= 1_000_000 } ?? true
+                meters.map(Self.validWalkMeters) ?? true
             }
     }
 }

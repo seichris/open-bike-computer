@@ -226,7 +226,7 @@ nonisolated enum NavigationInstructionWriterV1 {
         // Coarse distance rounding must never turn a positive walk into
         // “0 m” or “0 ft”. The reader needs a positive distance to separate
         // a walk notice from the street that precedes it.
-        if meters > 0, meters < 10 {
+        if meters < 10 {
             let distance = usesMetricSystem ? meters : meters * 3.280_839_895
             let number = max(1, distance.rounded()).formatted(.number.locale(language.numberLocale))
             return number + (usesMetricSystem ? " m" : " ft")
@@ -526,7 +526,9 @@ nonisolated enum NavigationTurnReaderV1 {
         let range = NSRange(text.startIndex..., in: text)
         // A plain sentence that ends in a period is the route service's or
         // an earlier app version's: the writer quotes a name ending in one.
-        let plainAllowed = !sentence.hasSuffix(".")
+        // A remaining notice has an unreadable distance. The writer
+        // quotes any literal name that contains this sentence boundary.
+        let plainAllowed = !sentence.hasSuffix(".") && !text.contains(joiner + notice)
         for pattern in patterns where (pattern.quoted || plainAllowed) && text.hasPrefix(pattern.prefix) {
             guard let match = pattern.expression.firstMatch(in: text, range: range) else { continue }
             func group(_ index: Int) -> String? {
@@ -581,6 +583,11 @@ nonisolated enum NavigationTurnReaderV1 {
             walkAfter = meters
             text = rest
         }
+        // An unreadable notice stays with the saved instruction. Do this
+        // before taking a street or a destination out of the sentence.
+        if text.contains(". " + walkPrefix) || (text.hasPrefix(walkPrefix) && text.contains(". ")) {
+            return NavigationTurnV1(kind: NavigationTurnKindV1(maneuver: maneuver), verbatim: instruction)
+        }
         var bare = text.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         var crosswalk = false
         // Apple Maps: "Use the crosswalk and take a sharp left turn onto X".
@@ -609,7 +616,7 @@ nonisolated enum NavigationTurnReaderV1 {
                                     usesCrosswalk: crosswalk, walkBeforeMeters: walkBefore, walkAfterMeters: walkAfter)
         }
         let lower = bare.lowercased()
-        let wording = actionWording(inEnglish: bare).lowercased()
+        let wording = Self.wording(inEnglish: bare).lowercased()
         switch bare {
         case NavigationInstructionTemplatesV1.text(.rejoinRoute, in: .english): return make(.rejoinRoute)
         case NavigationInstructionTemplatesV1.text(.followGPXRoute, in: .english): return make(.followGPXRoute)
@@ -696,19 +703,29 @@ nonisolated enum NavigationTurnReaderV1 {
     /// Maneuver words without the named road, crossing or sign. Keep
     /// generic directions such as “at the roundabout” and “on your left”.
     /// Both the MapKit arrow and the provider reader use this same text.
-    static func actionWording(inEnglish instruction: String) -> String {
+    static func wording(inEnglish instruction: String) -> String {
         var text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        // "At Left Bank Road, turn right" opens with a landmark.
+        // "At the roundabout, take ..." opens with the maneuver.
         if text.hasPrefix("At "), let comma = text.firstIndex(of: ","),
            text.dropFirst(3).first?.isUppercase == true {
             let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
             if isEnglish(rest) { text = rest }
         }
-        for marker in [" onto ", " on ", " at ", " toward "] {
-            guard let range = text.range(of: marker, options: .caseInsensitive),
-                  let first = text[range.upperBound...].first, !first.isLowercase else { continue }
-            text = String(text[..<range.lowerBound])
+        let markers = [" onto ", " to stay on ", " on ", " at ", " toward ", " to "]
+        var cut = text.endIndex
+        for marker in markers {
+            var start = text.startIndex
+            while let range = text.range(of: marker, options: .caseInsensitive, range: start..<text.endIndex) {
+                if range.lowerBound < cut, let first = text[range.upperBound...].first, !first.isLowercase,
+                   !first.isWhitespace {
+                    cut = range.lowerBound
+                    break
+                }
+                start = text.index(after: range.lowerBound)
+            }
         }
-        return text
+        return String(text[..<cut])
     }
 
     /// The street after "onto" ("Turn left onto Main Street.") or "on"
@@ -767,19 +784,21 @@ nonisolated enum NavigationTurnReaderV1 {
         return (meters, String(text[..<start.lowerBound]))
     }
 
-    /// "140 m", "1.4 km", "450 ft", "1,1 mi" in metres.
+    /// Older writers rounded a few metres to "0 m" or "0 ft". Keep
+    /// that notice at one displayed unit. The original length was lost.
     private static func meters(in length: String) -> Double? {
         let parts = length.split(separator: " ")
         guard parts.count == 2,
-              let value = Double(parts[0].replacingOccurrences(of: ",", with: ".")), value > 0 else {
-            return nil
-        }
+              let value = Double(parts[0].replacingOccurrences(of: ",", with: ".")),
+              value.isFinite, value >= 0 else { return nil }
+        let meters: Double
         switch parts[1] {
-        case "m": return value
-        case "km": return value * 1_000
-        case "ft": return value / 3.280_839_895
-        case "mi": return value * 1_609.344
+        case "m": meters = value == 0 ? 1 : value
+        case "km": meters = value * 1_000
+        case "ft": meters = (value == 0 ? 1 : value) / 3.280_839_895
+        case "mi": meters = value * 1_609.344
         default: return nil
         }
+        return NavigationTurnV1.validWalkMeters(meters) ? meters : nil
     }
 }
