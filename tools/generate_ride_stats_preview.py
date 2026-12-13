@@ -106,6 +106,11 @@ add_executable(emit_preview "{ROOT}/tools/ride_stats_preview/emit_preview.cpp"
 target_compile_definitions(emit_preview PRIVATE WAVESHARE_AMOLED_175=1)
 target_include_directories(emit_preview PRIVATE "{GUI}" "{build}")
 target_link_libraries(emit_preview PRIVATE lvgl m)
+add_executable(test_ride_zones "{ROOT}/tools/tests/test_ride_zone_rendering.cpp"
+ "{GUI}/rideValueFont56.c" "{GUI}/rideValueFont64.c" "{GUI}/rideSpeedFont84.c")
+target_compile_definitions(test_ride_zones PRIVATE WAVESHARE_AMOLED_175=1)
+target_include_directories(test_ride_zones PRIVATE "{GUI}" "{build}")
+target_link_libraries(test_ride_zones PRIVATE lvgl m)
 add_executable(test_epaper_workout "{ROOT}/tools/tests/test_epaper_workout_rendering.cpp"
  "{GUI}/rideValueFont56.c" "{GUI}/rideValueFont64.c" "{GUI}/rideSpeedFont84.c")
 target_compile_definitions(test_epaper_workout PRIVATE WAVESHARE_EPAPER_397=1)
@@ -135,6 +140,7 @@ endforeach()
     subprocess.run(['cmake', '-S', str(build), '-B', str(build / 'out'),
                     '-DCMAKE_BUILD_TYPE=Debug'], check=True)
     subprocess.run(['cmake', '--build', str(build / 'out'), '-j', '4'], check=True)
+    subprocess.run([str(build / 'out/test_ride_zones')], check=True)
     subprocess.run([str(build / 'out/test_epaper_workout')], check=True)
     subprocess.run([str(build / 'out/test_ride_gauges_WAVESHARE_EPAPER_397')], check=True)
     subprocess.run([str(build / 'out/test_clock_face_WAVESHARE_EPAPER_397')], check=True)
@@ -190,7 +196,7 @@ def main() -> None:
     parser.add_argument('--build-dir', type=Path)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--test-epaper', action='store_true',
-                        help='Run the actual 480x800 e-paper renderer replay without changing assets')
+                        help='Check the e-paper renderer and AMOLED zone labels without changing assets')
     args = parser.parse_args()
     lvgl = args.lvgl_source.resolve()
     if not (lvgl / 'src/font/lv_font_montserrat_38.c').is_file():

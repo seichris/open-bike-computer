@@ -2032,15 +2032,15 @@
       "round466": {
         "font": 10,
         "preferredFont": 14,
-        "x": 94,
+        "x": 93,
         "y": 349,
-        "width": 42,
+        "width": 44,
         "lines": 1,
         "align": "center",
         "centerX": 115,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 5 (157 px cell, row 2), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 5 (157 px cell, row 2), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+2 left and 4 right; x for active zone 1 (moves with the zone index)"
       },
       "rect410x502": {
         "font": 10,
@@ -2053,7 +2053,7 @@
         "centerX": 63,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (181 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (181 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
       },
       "epaper480x800": {
         "font": 10,
@@ -2066,7 +2066,7 @@
         "centerX": 73.5,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (222 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (222 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
       }
     },
     "RideZoneStripLabelShort": {
@@ -2081,7 +2081,7 @@
         "centerX": 104.5,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 5 (157 px cell, row 2), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 5 (157 px cell, row 2), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side; x for active zone 1"
       },
       "rect410x502": {
         "font": 10,
@@ -2094,7 +2094,7 @@
         "centerX": 50.5,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (181 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (181 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side; x for active zone 1"
       },
       "epaper480x800": {
         "font": 10,
@@ -2107,7 +2107,7 @@
         "centerX": 63,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (222 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (222 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side; x for active zone 1"
       }
     },
     "WorldRadioConnectIphone": {

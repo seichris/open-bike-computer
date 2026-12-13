@@ -186,13 +186,16 @@ no new field for an older reader or the server to accept.
 | `NavigationInstructionWriterTests.swift` | Swift navigation tests (`navigation-5`) | every kind in every language; stored sentences read back to exactly the same data, also for names holding the templates' words and punctuation; earlier Apple Maps steps in every language become data or stay as saved, on the phone, the Watch and the Bicino; walks stored in metres and shown in the rider's units; Apple Maps and route-service English keep their meaning; placeholder stops are localized; the phone shows whole sentences; the Bicino's and the Watch's packets keep the maneuver, exit and walk within the write length; archives of `main` and this code read with each other's rules |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
+| `test_ride_zone_rendering.cpp` | full level, `epaper-workout-lvgl` | on both AMOLED layouts, the visible zone text matches the active number in every slot, language and heart rate or power configuration with three to nine zones. The real tabular font must fit the label with its insets. |
 | `render_device_screens.py` | full level, `device-screens-render` | every screen in the list below rendered on all three panels from the firmware's own screen files, fonts and production `lv_conf.h`; each frame's pixel hash must equal `esp32/i18n/renders/baseline.json`, and every frame is checked for lit pixels outside the 1.75 circle, overflowing text, overlapping text and labels clipped entirely out of view |
 
-The measuring check needs the pinned LVGL checkout, as the e-paper replay
-does:
+The measuring check and workout tests use the pinned LVGL checkout.
+The Chinese zone label needs an 18 px line for its 16 px font. The tabular
+digit brings the longest label to 43 px. A missing label can still match a
+pixel baseline, so the workout test also reads back the text after layout.
 
 ```sh
-EPAPER_LVGL_SOURCE=/path/to/lvgl-7f07a129 tools/dev-env tools/dev-check --check device-strings-measure
+EPAPER_LVGL_SOURCE=/path/to/lvgl-7f07a129 tools/dev-env tools/dev-check --check device-strings-measure --check epaper-workout-lvgl
 python3 esp32/tools/measure_device_strings.py --lvgl-source /path/to/lvgl --report /tmp/widths.json
 ```
 
