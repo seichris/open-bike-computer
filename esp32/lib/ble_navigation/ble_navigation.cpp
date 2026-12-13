@@ -9236,16 +9236,24 @@ static bool pollShutdownBleReplyQuiescence(bool writesQuiescent) {
   }
   const bool peerConnected =
       bleNavServer.isConnected();
+  if (!peerConnected) {
+    clearPendingRideAcknowledgement();
+    screenActivationResultPending = false;
+    screenConfigurationAckPending = false;
+    // Wait for any in-flight host drain to finish without scheduling another,
+    // then retire queued frames for the disconnected link.
+    if (deferredNotificationEventScheduled.load(std::memory_order_acquire)) {
+      return false;
+    }
+    clearDeferredNotificationQueue();
+    return true;
+  }
   const bool peerAuthenticated =
-      peerConnected && bleSessionAuthenticated.load(std::memory_order_acquire);
+      bleSessionAuthenticated.load(std::memory_order_acquire);
   if (!peerAuthenticated) {
     clearPendingRideAcknowledgement();
     screenActivationResultPending = false;
     screenConfigurationAckPending = false;
-    if (!peerConnected &&
-        !deferredNotificationEventScheduled.load(std::memory_order_acquire)) {
-      clearDeferredNotificationQueue();
-    }
   } else {
     if (screenConfigurationResetRequested.exchange(
             false, std::memory_order_acq_rel)) {
@@ -9292,16 +9300,17 @@ bool BLENavigationServer::pollShutdownQuiescence() {
 }
 
 void BLENavigationServer::process() {
+// BEGIN ble process shutdown guard
   processCompletedDiagnosticsSessionStart();
   drainProbeRecords();
-  scheduleDeferredNotificationEvent();
   if (shutdownWritesClosed.load(std::memory_order_acquire)) {
-    resendPendingRideAcknowledgement();
     return;
   }
+  scheduleDeferredNotificationEvent();
   // Maintenance boots need a reachable owner too, so this precedes them.
   superviseAdvertising(connected);
   resendPendingRideAcknowledgement();
+// END ble process shutdown guard
   // The unauthenticated deadline uses the pairing state read under the
   // ownership lock, never the snapshot another task may have just cleared: a
   // registration clears the pairing and restarts the window together. A busy
