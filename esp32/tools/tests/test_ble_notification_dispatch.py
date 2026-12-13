@@ -1,5 +1,7 @@
 from pathlib import Path
 import unittest
+import subprocess
+import tempfile
 
 
 BLE_SOURCE = (
@@ -352,6 +354,123 @@ class BLENotificationDispatchTests(unittest.TestCase):
 
         process = function_body(BLE_SOURCE, "void BLENavigationServer::process()")
         self.assertIn("pumpPendingMapTransferStatusChunks()", process)
+
+
+class DeferredEpochTests(unittest.TestCase):
+    def test_reused_handle_and_retired_head(self):
+        library = Path(__file__).resolve().parents[2] / "lib/ble_navigation"
+        source = (library / "ble_navigation.cpp").read_text()
+
+        def extract(start, end):
+            offset = source.index(start)
+            return source[offset:source.index(end, offset)]
+
+        unit = r"""
+#include <atomic>
+#include <cassert>
+#include <cstring>
+#include <cstdint>
+#include "ble_link_outbox.hpp"
+#include "deferred_notification_dispatch_policy.hpp"
+#define portENTER_CRITICAL(x) ((void)0)
+#define portEXIT_CRITICAL(x) ((void)0)
+#define portMUX_TYPE int
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 2
+template<class T> struct StartupConstructed { T value{}; };
+struct { void printf(const char *, ...) {} } Serial;
+namespace ui_scheduler { enum class WakeReason { Ble }; void notify(WakeReason) {} }
+struct NimBLECharacteristic {};
+using Link = ble_link_snapshot::Link;
+using LinkKey = ble_link_snapshot::Key;
+using Recipient = ble_link_snapshot::Recipient;
+constexpr uint16_t kAuthSubscription = 1;
+constexpr uint16_t kNavigationSubscription = 2;
+constexpr uint16_t kScreenSubscription = 4;
+constexpr uint16_t kAutomationSubscription = 8;
+NimBLECharacteristic authCh, *authCharacteristic = &authCh;
+NimBLECharacteristic *mapTransferStatusCharacteristic = nullptr;
+NimBLECharacteristic *screenConfigurationCharacteristic = nullptr;
+ble_link_snapshot::Registry registry;
+Link ownerLink() { return registry.byRole(ble_link_snapshot::Role::Owner); }
+std::atomic<bool> deferredNotificationEventReady{true}, deferredNotificationEventPending{false};
+std::atomic<uint32_t> deferredNotificationDrops{0};
+""" + extract("// BEGIN deferred notification queue", "static struct ble_npl_event deferredNotificationEvent;") + extract(
+            "// BEGIN deferred notification enqueue", "// END deferred notification enqueue"
+        ) + r"""
+using ble_notification_dispatch_policy::TransportResult;
+uint8_t fresh = 42;
+int calls = 0;
+Link activeLink{};
+TransportResult sendWireNotification(NimBLECharacteristic *, Recipient recipient,
+                  uint16_t, const uint8_t *data, size_t, const char *) {
+  assert(recipient.link.handle == 7 && registry.owns(recipient));
+  if (++calls == 1) return TransportResult::Retry;
+  assert(*data == fresh);
+  if (calls == 2) {
+    // Even a disconnect/retire and handle reuse between dispatch and complete
+    // must preserve the replacement link's new head.
+    registry.remove(activeLink);
+    retireLinkNotifications(activeLink);
+    activeLink = registry.admit(7, 3, 100, true);
+    assert(registry.setSession(activeLink, ble_link_snapshot::Role::Owner, 30, 3));
+    activeLink = registry.find(activeLink);
+    assert(enqueueDeferredNotification(&authCh, activeLink, &fresh, 1));
+  }
+  return TransportResult::Sent;
+}
+""" + extract("static void processDeferredNotifications() {", "static void deferredNotificationEventHandler(") + r"""
+int main() {
+  uint8_t old = 1;
+  activeLink = registry.admit(7, 1, 100, true);
+  assert(registry.setSession(activeLink, ble_link_snapshot::Role::Owner, 10, 1));
+  activeLink = registry.find(activeLink);
+  for (int i = 0; i < ble_link_outbox::capacity; ++i) {
+    assert(enqueueDeferredNotification(&authCh, activeLink, &old, 1));
+  }
+  processDeferredNotifications();
+  assert(deferredNotificationDepth() == ble_link_outbox::capacity);
+  const Link retired = activeLink;
+  registry.remove(retired);
+  retireLinkNotifications(retired);
+  assert(deferredNotificationDepth() == 0);
+  processDeferredNotifications();
+  assert(calls == 1);
+  activeLink = registry.admit(7, 2, 100, true);
+  assert(retired != activeLink && !activeLink.owns(retired.recipient()));
+  assert(registry.setSession(activeLink, ble_link_snapshot::Role::Owner, 20, 2));
+  activeLink = registry.find(activeLink);
+  assert(enqueueDeferredNotification(&authCh, activeLink, &fresh, 1));
+  processDeferredNotifications();
+  assert(deferredNotificationDepth() == 1);
+  processDeferredNotifications();
+  assert(calls == 3 && deferredNotificationDepth() == 0);
+}
+"""
+        disconnect = function_body(
+            source,
+            "void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {",
+        )
+        self.assertLess(
+            disconnect.index("deviceOwnership.closeLink(link, now);"),
+            disconnect.index("retireLinkNotifications(link);"),
+        )
+        self.assertLess(
+            disconnect.index("retireLinkNotifications(link);"),
+            disconnect.index("xSemaphoreGive(deviceOwnershipMutex);"),
+        )
+        confirm = function_body(
+            source, "bool BLENavigationServer::confirmOwnershipPairing() {"
+        )
+        self.assertLess(
+            confirm.index("notifyAuthResponse("),
+            confirm.index("xSemaphoreGive(deviceOwnershipMutex);"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "epoch"
+            subprocess.run(["c++", "-std=c++17", "-I", str(library), "-x", "c++",
+                            "-", "-o", str(binary)], input=unit, text=True, check=True)
+            subprocess.run([binary], check=True)
 
 
 if __name__ == "__main__":

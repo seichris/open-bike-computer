@@ -59,18 +59,77 @@ final class WorkoutRecordingStore: WorkoutRecordingPersisting {
 protocol WorkoutHandoffLedgerPersisting: AnyObject {
     func load() throws -> WorkoutHandoffLedger
     func save(_ ledger: WorkoutHandoffLedger) throws
+    func recoverCorruptLedger(replacingWith ledger: WorkoutHandoffLedger) throws
+}
+
+@MainActor
+extension WorkoutHandoffLedgerPersisting {
+    func recoverCorruptLedger(replacingWith ledger: WorkoutHandoffLedger) throws {
+        throw WorkoutHandoffLedgerStore.StoreError.corruptLedger
+    }
 }
 
 /// Remembers Watch sessions continued on iPhone after their ride is dismissed.
 /// Stored beside the owner record with the same protection; identities only.
 @MainActor
 final class WorkoutHandoffLedgerStore: WorkoutHandoffLedgerPersisting {
-    let url: URL
+    nonisolated enum StoreError: Error, Equatable, Sendable {
+        case corruptLedger
+        case unsupportedSchema
+        case stateChanged
+    }
 
-    init(url: URL? = nil) {
+    private nonisolated struct SchemaProbe: Decodable {
+        let schemaVersion: Int
+    }
+
+    let url: URL
+    private let writeData: (Data, URL, Data.WritingOptions) throws -> Void
+
+    init(
+        url: URL? = nil,
+        writeData: @escaping (Data, URL, Data.WritingOptions) throws -> Void = {
+            try $0.write(to: $1, options: $2)
+        }
+    ) {
         self.url = url ?? FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask
         )[0].appendingPathComponent("WorkoutRecording/handed-off-watch-v1.json")
+        self.writeData = writeData
+    }
+
+    private static var writeOptions: Data.WritingOptions {
+#if os(iOS)
+        [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+#else
+        .atomic
+#endif
+    }
+
+    private static func decodeLedger(from data: Data) throws -> WorkoutHandoffLedger {
+        // Preserve valid JSON carrying a future schema untouched, even if its
+        // body fields differ from schema version 1.
+        if let probe = try? JSONDecoder().decode(SchemaProbe.self, from: data),
+           probe.schemaVersion > 1 {
+            throw StoreError.unsupportedSchema
+        }
+        let ledger: WorkoutHandoffLedger
+        do {
+            ledger = try JSONDecoder().decode(WorkoutHandoffLedger.self, from: data)
+        } catch is DecodingError {
+            throw StoreError.corruptLedger
+        }
+        guard ledger.schemaVersion == 1 else { throw StoreError.unsupportedSchema }
+        return ledger
+    }
+
+    private func prepareDirectory() throws {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutableDirectory = directory
+        try mutableDirectory.setResourceValues(values)
     }
 
     func load() throws -> WorkoutHandoffLedger {
@@ -81,23 +140,52 @@ final class WorkoutHandoffLedgerStore: WorkoutHandoffLedgerPersisting {
             && error.code == NSFileReadNoSuchFileError {
             return WorkoutHandoffLedger()
         }
-        let ledger = try JSONDecoder().decode(WorkoutHandoffLedger.self, from: data)
-        guard ledger.schemaVersion == 1 else { throw WorkoutRecordingStore.StoreError.invalidRecord }
-        return ledger
+        return try Self.decodeLedger(from: data)
     }
 
     func save(_ ledger: WorkoutHandoffLedger) throws {
-        let directory = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var mutableDirectory = directory
-        try mutableDirectory.setResourceValues(values)
+        try prepareDirectory()
         let data = try JSONEncoder().encode(ledger)
-#if os(iOS)
-        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-#else
-        try data.write(to: url, options: .atomic)
-#endif
+        try writeData(data, url, Self.writeOptions)
+    }
+
+    func recoverCorruptLedger(replacingWith ledger: WorkoutHandoffLedger) throws {
+        let originalData: Data
+        do {
+            originalData = try Data(contentsOf: url)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && error.code == NSFileReadNoSuchFileError {
+            try save(ledger)
+            return
+        }
+        do {
+            _ = try Self.decodeLedger(from: originalData)
+            throw StoreError.stateChanged
+        } catch StoreError.corruptLedger {
+            // Re-confirmed provably corrupt immediately before quarantine.
+        }
+        let replacementData = try JSONEncoder().encode(ledger)
+        try prepareDirectory()
+        let quarantineURL = Self.uniqueQuarantineURL(for: url)
+        try writeData(originalData, quarantineURL, Self.writeOptions)
+        do {
+            try writeData(replacementData, url, Self.writeOptions)
+        } catch {
+            // If the original corrupt file is still intact, remove the unused
+            // quarantine copy so repeated failed retries do not accumulate.
+            if (try? Data(contentsOf: url)) == originalData {
+                try? FileManager.default.removeItem(at: quarantineURL)
+            }
+            throw error
+        }
+    }
+
+    private static func uniqueQuarantineURL(for url: URL) -> URL {
+        let directory = url.deletingLastPathComponent()
+        let baseName = url.deletingPathExtension().lastPathComponent
+        let extensionSuffix = url.pathExtension.isEmpty ? "" : ".\(url.pathExtension)"
+        return directory.appendingPathComponent(
+            "\(baseName)-corrupt-\(UUID().uuidString)\(extensionSuffix)"
+        )
     }
 }

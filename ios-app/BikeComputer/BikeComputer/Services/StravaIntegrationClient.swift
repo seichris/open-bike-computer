@@ -14,26 +14,6 @@ nonisolated struct StravaRouteImportCapabilityV1: Equatable, Sendable {
     }
 }
 
-nonisolated struct StravaConnectionStatusV1: Equatable, Sendable {
-    let enabled: Bool
-    let connected: Bool
-    let grantedScopes: [String]
-    let canReadPrivateRoutes: Bool
-    let connectedAt: Date?
-    /// The server offers ride upload to this installation.
-    var activityUploadAvailable = false
-    /// The rider allowed this installation to upload rides.
-    var canUploadActivities = false
-
-    static let unavailable = StravaConnectionStatusV1(
-        enabled: false,
-        connected: false,
-        grantedScopes: [],
-        canReadPrivateRoutes: false,
-        connectedAt: nil
-    )
-}
-
 nonisolated struct StravaOAuthStartV1: Equatable, Sendable {
     let sessionID: String
     let appAuthorizationURL: URL
@@ -130,6 +110,7 @@ private nonisolated struct StravaConnectionEnvelopeV1: Decodable {
     let connectedAt: String?
     let activityUploadAvailable: Bool?
     let canUploadActivities: Bool?
+    let authorization: StravaAuthorizationV1?
 }
 
 private nonisolated struct StravaOAuthStartEnvelopeV1: Decodable {
@@ -143,11 +124,6 @@ private nonisolated struct StravaOAuthStartEnvelopeV1: Decodable {
 private nonisolated struct StravaRouteValidationEnvelopeV1: Decodable {
     let available: Bool
     let checkedAt: String
-}
-
-private nonisolated struct StravaDisconnectEnvelopeV1: Decodable {
-    let disconnected: Bool
-    let revocationPending: Bool
 }
 
 private nonisolated struct StravaBackendErrorEnvelopeV1: Decodable {
@@ -231,9 +207,10 @@ final class StravaIntegrationClient {
     /// the same authentication, retry and origin checks as the calls above.
     func decodedAnswer<Value: Decodable>(
         path: String,
-        method: String
+        method: String,
+        body: Data? = nil
     ) async throws -> (value: Value, receivedAt: Date) {
-        let response = try await perform(path: path, method: method)
+        let response = try await perform(path: path, method: method, body: body)
         return (try decodeJSON(response), now())
     }
 
@@ -264,7 +241,8 @@ final class StravaIntegrationClient {
             canReadPrivateRoutes: envelope.canReadPrivateRoutes,
             connectedAt: connectedAt,
             activityUploadAvailable: envelope.activityUploadAvailable ?? false,
-            canUploadActivities: envelope.canUploadActivities ?? false
+            canUploadActivities: envelope.canUploadActivities ?? false,
+            authorization: envelope.authorization
         )
     }
 
@@ -403,16 +381,14 @@ final class StravaIntegrationClient {
         return StravaRouteValidationV1(checkedAt: checkedAt)
     }
 
-    func disconnect() async throws {
+    func disconnect(authorizationID: String) async throws -> StravaDisconnectReceipt {
+        // A separate endpoint ensures older servers cannot ignore the condition.
         let response = try await perform(
-            path: "/v1/integrations/strava/connection",
-            method: "DELETE"
+            path: "/v1/integrations/strava/connection/bound",
+            method: "DELETE",
+            additionalQueryItems: [URLQueryItem(name: "authorizationId", value: authorizationID)]
         )
-        let envelope: StravaDisconnectEnvelopeV1 = try decodeJSON(response)
-        guard envelope.disconnected else {
-            throw StravaIntegrationClientError.invalidResponse
-        }
-        _ = envelope.revocationPending
+        return try decodeJSON(response)
     }
 
     private struct Response {
@@ -424,16 +400,24 @@ final class StravaIntegrationClient {
         path: String,
         method: String,
         additionalQueryItems: [URLQueryItem] = [],
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        body: Data? = nil
     ) async throws -> Response {
+        func prepare(_ request: inout URLRequest) {
+            for (name, value) in headers {
+                request.setValue(value, forHTTPHeaderField: name)
+            }
+            if let body {
+                request.httpBody = body
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+        }
         var request = try await serviceSession.authenticatedRequest(
             path: path,
             method: method,
             additionalQueryItems: additionalQueryItems
         )
-        for (name, value) in headers {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
+        prepare(&request)
         var response = try await send(request)
         if response.http.statusCode == 401,
            Self.backendCode(response.data) != "strava_not_connected" {
@@ -443,9 +427,7 @@ final class StravaIntegrationClient {
                 additionalQueryItems: additionalQueryItems,
                 refreshCredential: true
             )
-            for (name, value) in headers {
-                request.setValue(value, forHTTPHeaderField: name)
-            }
+            prepare(&request)
             response = try await send(request)
         }
         guard 200..<300 ~= response.http.statusCode else {

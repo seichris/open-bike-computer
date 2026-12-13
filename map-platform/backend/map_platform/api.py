@@ -1857,6 +1857,32 @@ def create_app(
             return forward_strava_request(request, installation_id)
         return strava_integration.disconnect(installation_id, development=development)
 
+    @app.delete("/v1/integrations/strava/connection/bound", response_model=None)
+    def disconnect_bound_strava(
+        request: Request,
+        response: Response,
+        clientInstallationId: str,
+        authorizationId: str = Query(pattern=STRAVA_AUTHORIZATION_ID_PATTERN.pattern),
+        x_installation_token: str | None = Header(
+            default=None,
+            alias="X-Installation-Token",
+        ),
+    ) -> Response | dict[str, object]:
+        installation_id, development = verify_strava_caller(
+            request, clientInstallationId, x_installation_token
+        )
+        enforce_rate_limits(
+            (strava_disconnect_ip_policy, client_ip(request)),
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        if strava_forwarding:
+            return forward_strava_request(
+                request, installation_id, authorization_id=authorizationId,
+            )
+        return strava_integration.disconnect_bound(
+            installation_id, authorizationId, development=development,
+        )
+
     @app.delete("/v1/integrations/strava/authorization", response_model=None)
     def disconnect_strava_everywhere(
         request: Request,

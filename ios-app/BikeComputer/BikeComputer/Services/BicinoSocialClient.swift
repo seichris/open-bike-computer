@@ -50,9 +50,15 @@ protocol SocialSocket: AnyObject {
 }
 extension URLSessionWebSocketTask: SocialSocket {}
 
+nonisolated struct SocialTimedResponse: Sendable {
+    let data: Data
+    let startedAt: ContinuousClock.Instant
+}
+
 @MainActor
 protocol SocialRideNetworking {
     func request(_ path: String, method: String, body: Data?, contentType: String, query: [URLQueryItem]) async throws -> Data
+    func timedRequest(_ path: String, method: String, body: Data?, contentType: String, query: [URLQueryItem]) async throws -> SocialTimedResponse
     func socket(rideID: String) async throws -> any SocialSocket
 }
 
@@ -65,11 +71,21 @@ protocol SocialAnonymousNetworking: AnyObject {
 }
 
 extension SocialRideNetworking {
+    func timedRequest(_ path: String, method: String, body: Data?, contentType: String, query: [URLQueryItem]) async throws -> SocialTimedResponse {
+        let startedAt = ContinuousClock.now
+        let data = try await request(path, method: method, body: body, contentType: contentType, query: query)
+        return SocialTimedResponse(data: data, startedAt: startedAt)
+    }
+
     func json(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> [String: Any] {
+        try await timedJSON(path, method: method, body: body).value
+    }
+
+    func timedJSON(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> (value: [String: Any], startedAt: ContinuousClock.Instant) {
         let encoded = try body.map { try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]) }
-        let data = try await request(path, method: method, body: encoded, contentType: "application/json", query: [])
-        guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SocialFailure.invalidResponse }
-        return value
+        let response = try await timedRequest(path, method: method, body: encoded, contentType: "application/json", query: [])
+        guard let value = try JSONSerialization.jsonObject(with: response.data) as? [String: Any] else { throw SocialFailure.invalidResponse }
+        return (value, response.startedAt)
     }
 }
 
@@ -92,6 +108,11 @@ final class BicinoSocialClient: SocialRideNetworking, SocialAnonymousNetworking 
 
     func request(_ path: String, method: String = "GET", body: Data? = nil,
                  contentType: String = "application/json", query: [URLQueryItem] = []) async throws -> Data {
+        try await timedRequest(path, method: method, body: body, contentType: contentType, query: query).data
+    }
+
+    func timedRequest(_ path: String, method: String = "GET", body: Data? = nil,
+                      contentType: String = "application/json", query: [URLQueryItem] = []) async throws -> SocialTimedResponse {
         guard let baseURL, baseURL.scheme == "https", !path.contains(".."), !path.contains(":") else {
             throw SocialFailure.unavailable
         }
@@ -101,15 +122,24 @@ final class BicinoSocialClient: SocialRideNetworking, SocialAnonymousNetworking 
         guard let url = components.url else { throw SocialFailure.invalidResponse }
         let key = UUID().uuidString
         var refreshed = false, forceRefresh = false, transportRetried = false
+        var requestStartedAt: ContinuousClock.Instant?
         while true {
             guard expected == session.generation else { throw SocialFailure.accountChanged }
             var request = URLRequest(url: url)
             request.httpMethod = method
             request.httpBody = body
             request.setValue("Bearer \(try await session.token(forceRefresh: forceRefresh))", forHTTPHeaderField: "Authorization")
+            guard expected == session.generation else { throw SocialFailure.accountChanged }
             forceRefresh = false
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
             request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+            let attemptStartedAt = ContinuousClock.now
+            // Every GET executes fresh on the server; a transport retry of a
+            // mutation may replay an earlier idempotent response, so keep its
+            // first accepted-attempt clock.
+            if method == "GET" || requestStartedAt == nil {
+                requestStartedAt = attemptStartedAt
+            }
             let data: Data
             let response: URLResponse
             do { (data, response) = try await urlSession.data(for: request) }
@@ -125,9 +155,14 @@ final class BicinoSocialClient: SocialRideNetworking, SocialAnonymousNetworking 
             }
             guard expected == session.generation else { throw SocialFailure.accountChanged }
             if (response as? HTTPURLResponse)?.statusCode == 401 && !refreshed {
-                refreshed = true; forceRefresh = true; continue
+                refreshed = true; forceRefresh = true
+                if !transportRetried { requestStartedAt = nil }
+                continue
             }
-            return try Self.payload(data, response)
+            return SocialTimedResponse(
+                data: try Self.payload(data, response),
+                startedAt: requestStartedAt ?? attemptStartedAt
+            )
         }
     }
 

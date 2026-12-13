@@ -106,6 +106,34 @@ struct SocialInvite: Decodable, Identifiable {
     let startsAt: Double?
 }
 
+/// The HTTP request began before the server sampled its clock. Use that
+/// instant as the earliest possible time of the sample. Later socket frames
+/// use the same anchor, so waiting in the socket queue cannot renew a fix.
+/// Neither phone wall time nor a per-message receive timestamp is trusted.
+struct SocialSnapshotClock {
+    let requestedAt: ContinuousClock.Instant
+    let serverTime: TimeInterval
+
+    func upperBound(at now: ContinuousClock.Instant = .now) -> TimeInterval {
+        let elapsed = requestedAt.duration(to: now).components
+        let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        return serverTime + max(0, seconds)
+    }
+
+    /// Keeps the tighter upper bound on server time, unless a newer HTTP
+    /// response proves the previous bound fell behind the server.
+    func refreshed(with newer: SocialSnapshotClock, at now: ContinuousClock.Instant = .now) -> SocialSnapshotClock {
+        let currentBound = upperBound(at: now)
+        if currentBound < newer.serverTime { return newer }
+        return newer.upperBound(at: now) < currentBound ? newer : self
+    }
+
+    func fresh(_ riders: [SocialRider], at now: ContinuousClock.Instant = .now) -> [SocialRider] {
+        let bound = upperBound(at: now)
+        return riders.compactMap { $0.fresh(serverNow: bound, at: now) }
+    }
+}
+
 struct SocialRider: Decodable, Identifiable {
     var id: String { profile.id }
     let profile: SocialProfile
@@ -122,14 +150,34 @@ struct SocialRider: Decodable, Identifiable {
     let sequence: Int
     let routeProgressMeters: Double?
     let routeHash: String?
-    let ageSeconds: Double
-    private let observedAt = ProcessInfo.processInfo.systemUptime
+    private(set) var ageSeconds: Double
+    private var observedAt = ContinuousClock.now
     enum CodingKeys: String, CodingKey {
         case profile, latitude, longitude, capturedAt, receivedAt, horizontalAccuracy, course, speed, distanceMeters, movingSeconds, elapsedSeconds, sequence, routeProgressMeters, routeHash
         case ageSeconds = "age"
     }
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
-    func age(at now: Date) -> TimeInterval { max(0, ageSeconds + ProcessInfo.processInfo.systemUptime-observedAt) }
+
+    private static func seconds(from start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> TimeInterval {
+        let elapsed = start.duration(to: end).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
+    func age(at _: Date) -> TimeInterval {
+        age(atInstant: .now)
+    }
+
+    func age(atInstant now: ContinuousClock.Instant) -> TimeInterval {
+        max(0, ageSeconds + max(0, Self.seconds(from: observedAt, to: now)))
+    }
+
+    fileprivate func fresh(serverNow: Double, at now: ContinuousClock.Instant) -> Self? {
+        var value = self
+        let currentAge = age(atInstant: now)
+        value.ageSeconds = max(currentAge, serverNow - capturedAt, serverNow - receivedAt)
+        value.observedAt = now
+        return value.ageSeconds < 60 ? value : nil
+    }
 
     /// Age advances locally; an unchanged publication needs no new map render.
     func displaysSameState(as other: SocialRider) -> Bool {
@@ -150,7 +198,7 @@ struct SocialGroupRide: Decodable, Identifiable {
     let expiresAt: Double
     let route: SocialContentBody
     let members: [SocialProfile]
-    let riders: [SocialRider]
+    var riders: [SocialRider]
     let sharing: Bool
     let stats: Bool
     let epoch: String
