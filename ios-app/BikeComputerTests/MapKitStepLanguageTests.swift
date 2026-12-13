@@ -12,6 +12,7 @@ enum MapKitStepLanguageTests {
         testRoundaboutExitsAndDirections()
         testStreetNames()
         testEnglishNamesCannotSupplyDirections()
+        testLeadingLocationsKeepTheCommand()
         testTurnAngleFallbackForUnknownWording()
         testLastStepArrivesAndLoneStepIsKept()
         testEnglishWordsInNamesDecideNothing()
@@ -376,6 +377,40 @@ enum MapKitStepLanguageTests {
         }
         let at = normalize(["Start", "Turn right at Left Bank Road", "Arrive"])[1]
         assertEqual(at.maneuver, .right, "a landmark at the junction does not set the arrow")
+    }
+
+    static func testLeadingLocationsKeepTheCommand() {
+        // A leading location must not change either a new step or an older
+        // saved instruction. Include names that could contaminate the street,
+        // destination, heading or type of maneuver as well as its direction.
+        let commands = [
+            "Turn right onto Main Street", "Turn right", "Keep right toward Lisbon", "Continue on Main Street",
+            "Take the ferry to Central Pier", "Merge onto Main Street", "Head north on Main Street",
+            "Continue to Lisbon", "Make a U-turn at Main Street", "Turn right to stay on Main Street"
+        ]
+        for command in commands {
+            let expected = normalize(["Start", command, "Arrive"])[1].resolvedTurn
+            for name in ["1 Left Bank Road", "the junction with Left Bank Road", "Avenue, Left Bank",
+                         "Centro toward Left Wharf", "Café on Left Bank", "一号 Left Bank Road", "Rotary Drive"] {
+                let text = "At \(name), " + command.prefix(1).lowercased() + command.dropFirst()
+                let step = normalize(["Start", text, "Arrive"])[1]
+                assertEqual(step.resolvedTurn, expected, "a location changes no command in \(text)")
+                let saved = NavigationTurnReaderV1.turn(fromStored: text, maneuver: expected.kind.maneuver)
+                assertEqual(saved, expected, "a saved location changes no command in \(text)")
+            }
+        }
+        for context in ["the roundabout", "The Roundabout", "the fourth roundabout", "the rotary",
+                        "the traffic circle", "the mini-roundabout"] {
+            let text = "At \(context), take the third exit onto Main Street"
+            assertEqual(normalize(["Start", text, "Arrive"])[1].resolvedTurn,
+                        NavigationTurnV1(kind: .roundabout, street: "Main Street", exit: 3),
+                        "a roundabout keeps its exit in \(text)")
+        }
+        for text in ["Turn right onto the Left Bank Road", "Keep right to stay on the Rotary Drive",
+                     "Turn right toward the Left Bank"] {
+            let expected: ManeuverV1 = text.hasPrefix("Keep") ? .slightRight : .right
+            assertEqual(normalize(["Start", text, "Arrive"])[1].maneuver, expected, "a lowercase name in \(text)")
+        }
     }
 
     static func testLastStepArrivesAndLoneStepIsKept() {

@@ -588,7 +588,7 @@ nonisolated enum NavigationTurnReaderV1 {
         if text.contains(". " + walkPrefix) || (text.hasPrefix(walkPrefix) && text.contains(". ")) {
             return NavigationTurnV1(kind: NavigationTurnKindV1(maneuver: maneuver), verbatim: instruction)
         }
-        var bare = text.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        var bare = command(inEnglish: text.trimmingCharacters(in: CharacterSet(charactersIn: ". ")))
         var crosswalk = false
         // Apple Maps: "Use the crosswalk and take a sharp left turn onto X".
         if let range = bare.range(of: "use the crosswalk and ", options: [.anchored, .caseInsensitive]) {
@@ -689,36 +689,54 @@ nonisolated enum NavigationTurnReaderV1 {
         }
     }
 
-    /// The first word of the English the route service and Apple Maps write,
-    /// so Apple Maps' English steps are read here.
+    private static let englishActions: Set<String> = [
+        "turn", "take", "continue", "keep", "merge", "make", "head", "bike", "walk", "start", "bear",
+        "use", "proceed", "exit", "enter", "arrive", "go", "ride", "drive", "slight", "sharp", "stay"
+    ]
+
+    private static func firstWord(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespaces).prefix { $0.isLetter }.lowercased()
+    }
+
     static func isEnglish(_ instruction: String) -> Bool {
-        let first = instruction.trimmingCharacters(in: .whitespaces).prefix { $0.isLetter }.lowercased()
-        return [
-            "turn", "take", "continue", "keep", "merge", "make", "head", "bike", "walk", "start", "bear",
-            "use", "proceed", "exit", "enter", "at", "arrive", "go", "ride", "drive", "the", "your", "you",
-            "slight", "sharp", "stay"
-        ].contains(first)
+        let first = firstWord(instruction)
+        return englishActions.contains(first) || ["at", "the", "your", "you"].contains(first)
+    }
+
+    /// A location can come before the action and contain commas, numbers,
+    /// or words such as “Left”, “Ferry”, “on” and “toward”. Strip that
+    /// clause before reading *either* the action or its names. A generic
+    /// roundabout is part of the action and carries the exit number.
+    private static func command(inEnglish text: String) -> String {
+        guard let at = text.range(of: "At ", options: [.anchored, .caseInsensitive]) else { return text }
+        for comma in text.indices where text[comma] == "," {
+            let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
+            guard englishActions.contains(firstWord(rest)) else { continue }
+            let junction = text[at.upperBound..<comma].lowercased().split(separator: " ")
+                .drop(while: { ["a", "the", "next", "this"].contains($0) || englishOrdinals.contains(String($0)) })
+                .joined(separator: " ")
+            if ["roundabout", "mini-roundabout", "mini roundabout", "traffic circle", "rotary"].contains(junction) {
+                return text
+            }
+            return rest.prefix(1).uppercased() + rest.dropFirst()
+        }
+        return text
     }
 
     /// Maneuver words without the named road, crossing or sign. Keep
     /// generic directions such as “at the roundabout” and “on your left”.
-    /// Both the MapKit arrow and the provider reader use this same text.
     static func wording(inEnglish instruction: String) -> String {
-        var text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        // "At Left Bank Road, turn right" opens with a landmark.
-        // "At the roundabout, take ..." opens with the maneuver.
-        if text.hasPrefix("At "), let comma = text.firstIndex(of: ","),
-           text.dropFirst(3).first?.isUppercase == true {
-            let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
-            if isEnglish(rest) { text = rest }
-        }
+        let text = command(inEnglish: instruction.trimmingCharacters(in: .whitespacesAndNewlines))
         let markers = [" onto ", " to stay on ", " on ", " at ", " toward ", " to "]
         var cut = text.endIndex
         for marker in markers {
             var start = text.startIndex
             while let range = text.range(of: marker, options: .caseInsensitive, range: start..<text.endIndex) {
-                if range.lowerBound < cut, let first = text[range.upperBound...].first, !first.isLowercase,
-                   !first.isWhitespace {
+                // These connectors introduce a road or a sign even when
+                // its name begins with “the” or a lowercase particle.
+                let namesWay = [" onto ", " to stay on ", " toward "].contains(marker)
+                if range.lowerBound < cut, let first = text[range.upperBound...].first,
+                   !first.isWhitespace, namesWay || !first.isLowercase {
                     cut = range.lowerBound
                     break
                 }
