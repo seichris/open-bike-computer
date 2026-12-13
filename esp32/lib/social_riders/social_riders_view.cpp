@@ -1,6 +1,6 @@
 #include "social_riders_view.hpp"
 #include "../utils/src/startup_constructed.hpp"
-#include "../i18n/i18n.hpp"
+#include "../i18n/format.hpp"
 #include <esp_heap_caps.h>
 #include <cstdio>
 namespace social_riders {
@@ -84,6 +84,7 @@ static void applyScale(Badge &b,uint16_t scale) {
 static lv_obj_t *orientation=nullptr;
 static bool orientationSeen=false;
 static bool orientationCourseUp=false;
+static auto orientationLanguage=i18n::Language::English;
 void beginFrame() { orientationSeen=false;for(auto &b:badges) {b.seen=false;b.nextCount=0;} }
 void endFrame() {
   if(orientation && !orientationSeen)lv_obj_add_flag(orientation,LV_OBJ_FLAG_HIDDEN);
@@ -102,14 +103,16 @@ void showFallbackOrientation(lv_obj_t *parent,bool courseUp) {
   if(!orientation) {
     orientation=lv_label_create(parent);
     lv_obj_add_event_cb(orientation,[](lv_event_t *){orientation=nullptr;},LV_EVENT_DELETE,nullptr);
-    lv_obj_set_style_text_font(orientation,&lv_font_montserrat_12,0);
     lv_obj_set_style_text_color(orientation,lv_color_white(),0);
     lv_obj_set_style_bg_color(orientation,lv_color_hex(0x101820),0);
     lv_obj_set_style_bg_opa(orientation,LV_OPA_COVER,0);
   }
-  if(created || orientationCourseUp!=courseUp) {
+  const auto language=i18n::activeLanguage();
+  if(created || orientationCourseUp!=courseUp || orientationLanguage!=language) {
     orientationCourseUp=courseUp;
-    lv_label_set_text(orientation,i18n::tr(courseUp?i18n::Text::FriendsCourseUp:i18n::Text::FriendsNorthUp));
+    orientationLanguage=language;
+    lv_obj_set_style_text_font(orientation,i18n::chinese(language) ? &lv_font_montserrat_16 : &lv_font_montserrat_12,0);
+    lv_label_set_text_static(orientation,i18n::tr(courseUp?i18n::Text::FriendsCourseUp:i18n::Text::FriendsNorthUp,language));
     lv_obj_align(orientation,LV_ALIGN_CENTER,0,80);
   }
   const bool wasHidden=lv_obj_has_flag(orientation,LV_OBJ_FLAG_HIDDEN);
@@ -133,6 +136,7 @@ void draw(size_t slot,lv_obj_t *parent,double x,double y,const Rider &r,bool isE
     else if(meters<10000)snprintf(next.label.data(),next.label.size(),"%s%.1f km",next.stale?"~":"",meters/1000);
     else snprintf(next.label.data(),next.label.size(),"%s%.0f km",next.stale?"~":"",meters/1000);
   } else if(next.stale)snprintf(next.label.data(),next.label.size(),"%lus",(unsigned long)(r.ageMs(now)/1000));
+  if(isEdge) i18n::localizeNumber(next.label.data());
   if(!b.cache.apply(next) && b.root)return;
   const bool created=b.root==nullptr;
   const bool wasHidden=b.root && lv_obj_has_flag(b.root,LV_OBJ_FLAG_HIDDEN);

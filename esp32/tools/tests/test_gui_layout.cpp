@@ -498,7 +498,7 @@ int main() {
     // Up to three lines stay in the largest font, as they always were.
     assert(nav::candidateIndex(candidates(1, 1, 1, 1), available) == 0);
     assert(nav::candidateIndex(candidates(3, 3, 3, 2), available) == 0);
-    // "Turn right / onto / Rua Antonio / Maria Cardoso." is four lines in
+    // "Turn right / Rua Antonio / Maria Cardoso." was four lines with "onto" in
     // the largest font. From y 72 they ended at y 272, inside the distance
     // (y 246 to 296 on the 1.75).
     assert(nav::kInstructionTop + 4 * lineHeight[0] >
@@ -634,32 +634,39 @@ int main() {
     // Map + Navigation's street line, above the arrow and the distance.
     namespace guide = map_guidance_layout;
     namespace nav = navigation_instruction_layout;
-    const auto streetIs = [](const char *instruction, const char *expected,
-                             std::size_t size = 72) {
-      char buffer[72];
-      guide::streetText(instruction, buffer, size);
+    // The phone sends the action and the street as two parts
+    // (navigation_instruction_packet.hpp); the line is the street, or the
+    // whole action when the turn names none.
+    const auto streetIs = [](const char *action, const char *street,
+                             const char *expected, std::size_t size = 128) {
+      char buffer[128];
+      guide::streetText(action, street, buffer, size);
       return std::strcmp(buffer, expected) == 0;
     };
-    assert(streetIs("Turn left onto Kurfuerstendamm", "Kurfuerstendamm"));
-    assert(streetIs("Turn left onto Strasse des 17. Juni.",
+    assert(streetIs("Turn left", "Kurfuerstendamm", "Kurfuerstendamm"));
+    assert(streetIs("Turn left", "Strasse des 17. Juni.",
                     "Strasse des 17. Juni"));
-    assert(streetIs("At the roundabout, take the 2nd exit onto Sheikh Zayed "
-                    "Road",
+    assert(streetIs("At the roundabout, take the 2nd exit", "Sheikh Zayed Road",
                     "Sheikh Zayed Road"));
-    assert(streetIs("Keep right onto the ramp onto A 100",
+    assert(streetIs("Keep right", "the ramp onto A 100",
                     "the ramp onto A 100"));
-    assert(streetIs("Continue on Unter den Linden.",
+    assert(streetIs("Continue on Unter den Linden.", "",
                     "Continue on Unter den Linden"));
-    assert(streetIs("Links abbiegen auf Kurfuerstendamm",
+    assert(streetIs("Links abbiegen", "Kurfürstendamm", "Kurfürstendamm"));
+    assert(streetIs("Links abbiegen auf Kurfuerstendamm", nullptr,
                     "Links abbiegen auf Kurfuerstendamm"));
-    assert(streetIs("  Make a U-turn. ", "Make a U-turn"));
-    assert(streetIs("Turn left onto .", "Turn left onto"));
-    assert(streetIs("Turn right", "Turn right"));
-    assert(streetIs("", ""));
-    assert(streetIs(nullptr, ""));
-    assert(streetIs("Turn left onto Kurfuerstendamm", "Kurf", 5));
+    assert(streetIs("  Make a U-turn. ", "", "Make a U-turn"));
+    // A street of only a full stop names nothing: the action is shown.
+    assert(streetIs("Turn left", " . ", "Turn left"));
+    assert(streetIs("Turn right", "", "Turn right"));
+    assert(streetIs("", "", ""));
+    assert(streetIs(nullptr, nullptr, ""));
+    assert(streetIs("Turn left", "Kurfuerstendamm", "Kurf", 5));
+    // A cut never splits a letter: "Kurfü" would need six bytes.
+    assert(streetIs("Turn left", "Kurfürstendamm", "Kurf", 6));
+    assert(streetIs("Turn left", "Kurfürstendamm", "Kurfü", 7));
     char untouched[2] = "x";
-    guide::streetText("Turn right", untouched, 0);
+    guide::streetText("Turn right", "", untouched, 0);
     assert(untouched[0] == 'x');
 
     // A Montserrat 32 line (35 px) at the overlay's top edge grows it by 32

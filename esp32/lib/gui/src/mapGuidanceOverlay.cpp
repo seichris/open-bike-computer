@@ -18,8 +18,8 @@ namespace {
 namespace layout = map_guidance_layout;
 
 constexpr char kEllipsis[] = "...";
-// An instruction is at most 63 bytes; room for it and the ellipsis.
-constexpr std::size_t kStreetBytes = 72;
+// A street or action part is at most 120 bytes; room for it and the ellipsis.
+constexpr std::size_t kStreetBytes = 128;
 
 // The overlay as last laid out.
 struct Layout {
@@ -35,7 +35,7 @@ Layout laidOut;
 
 // The street line as last placed.
 lv_obj_t *placedStreet = nullptr;
-char placedInstruction[kStreetBytes] = "";
+char placedLine[kStreetBytes] = "";
 int16_t placedAngle = 0;
 uint32_t placedGeneration = 0;
 
@@ -108,12 +108,11 @@ void shorten(char *text, const lv_font_t *font, int32_t width) {
   text[0] = '\0';
 }
 
-// Picks the font, cuts the text and places the line for the current layout
-// and the arrow's angle.
-void placeStreet(lv_obj_t *street, const char *key, int16_t arrowAngle) {
-  // Leaves room for shorten() to add the ellipsis.
+// Picks the font, cuts the text and places `line` for the current layout and
+// the arrow's angle.
+void placeStreet(lv_obj_t *street, const char *line, int16_t arrowAngle) {
   char text[kStreetBytes];
-  layout::streetText(key, text, sizeof(text) - (sizeof(kEllipsis) - 1));
+  std::snprintf(text, sizeof(text), "%s", line);
   const int32_t overlayTop = TFT_HEIGHT - laidOut.height;
   const int32_t arrowTop = layout::arrowTopRow(
       TFT_HEIGHT, laidOut.height, laidOut.band, laidOut.zoom, arrowAngle);
@@ -145,23 +144,26 @@ void placeStreet(lv_obj_t *street, const char *key, int16_t arrowAngle) {
 } // namespace
 
 void setMapGuidanceStreet(const MapGuidanceOverlayParts &parts,
-                          const char *instruction, int16_t arrowAngle) {
+                          const char *action, const char *streetName,
+                          int16_t arrowAngle) {
   lv_obj_t *street = parts.street;
   if (street == nullptr || parts.overlay != laidOut.overlay) {
     return;
   }
-  char key[kStreetBytes];
-  std::snprintf(key, sizeof(key), "%s", instruction ? instruction : "");
+  // Leaves room for shorten() to add the ellipsis.
+  char line[kStreetBytes];
+  layout::streetText(action, streetName, line,
+                     sizeof(line) - (sizeof(kEllipsis) - 1));
   if (street == placedStreet && arrowAngle == placedAngle &&
       placedGeneration == laidOut.generation &&
-      std::strcmp(key, placedInstruction) == 0) {
+      std::strcmp(line, placedLine) == 0) {
     return;
   }
   placedStreet = street;
   placedAngle = arrowAngle;
   placedGeneration = laidOut.generation;
-  std::memcpy(placedInstruction, key, sizeof(key));
-  placeStreet(street, key, arrowAngle);
+  std::memcpy(placedLine, line, sizeof(line));
+  placeStreet(street, line, arrowAngle);
 }
 
 void setMapGuidanceLayout(const MapGuidanceOverlayParts &parts,
@@ -208,7 +210,7 @@ void setMapGuidanceLayout(const MapGuidanceOverlayParts &parts,
                layout::distanceOffsetX(TFT_WIDTH, size), laidOut.band / 2);
   if (placedStreet == parts.street) {
     placedGeneration = laidOut.generation;
-    placeStreet(parts.street, placedInstruction, placedAngle);
+    placeStreet(parts.street, placedLine, placedAngle);
   }
 }
 
@@ -242,6 +244,6 @@ MapGuidanceOverlayParts createMapGuidanceOverlayParts(lv_obj_t *parent) {
   laidOut = Layout{};
   placedStreet = nullptr;
   setMapGuidanceLayout(parts, true, layout::kDefaultSize);
-  setMapGuidanceStreet(parts, "", 0);
+  setMapGuidanceStreet(parts, "", "", 0);
   return parts;
 }

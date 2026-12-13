@@ -3,6 +3,7 @@
 #include "render_core.hpp"
 
 #include "src/lvgl_private.h"
+#include "src/misc/lv_text_private.h"
 
 #if defined(WAVESHARE_EPAPER_397)
 #include "../../lib/gui/src/epaper_ui.hpp"
@@ -160,6 +161,7 @@ void writeLabels(FILE *out) {
   std::vector<lv_obj_t *> order;
   collect(lv_screen_active(), order);
   collect(lv_layer_top(), order);
+  collect(lv_layer_sys(), order);
   std::vector<LabelRecord> labels;
   bool first = true;
   std::fputs("[", out);
@@ -172,13 +174,23 @@ void writeLabels(FILE *out) {
       continue;
     lv_area_t coords, clip, content;
     lv_obj_get_coords(label, &coords);
-    // A label its ancestors or the panel clip away entirely is reported as
-    // hidden (no visible area), not skipped: a longer text can push a label
-    // out of view. Labels hidden on purpose carry LV_OBJ_FLAG_HIDDEN and are
-    // left out above.
+    // Explicitly hidden labels are filtered above. Report all others
+    // that parents or the panel clip completely out of view.
     bool hidden = !clipArea(label, clip);
     lv_obj_get_content_coords(label, &content);
     const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+    // Validate the selected font, including inherited and dynamically fitted
+    // labels. Measuring text alone silently accepts LVGL's placeholder box.
+    for (uint32_t offset = 0; text[offset] != '\0';) {
+      const uint32_t cp = lv_text_encoded_next(text, &offset);
+      if (cp == '\n' || cp == '\r') continue;
+      lv_font_glyph_dsc_t glyph{};
+      if (!cp || !lv_font_get_glyph_dsc(font, &glyph, cp, 0) || glyph.is_placeholder) {
+        std::fprintf(stderr, "%s missing glyph U+%04x in '%s' at line height %d\n",
+                     RENDER_PANEL, unsigned(cp), text, int(font->line_height));
+        std::exit(1);
+      }
+    }
     const int32_t letterSpace = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
     const int32_t lineSpace = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
     const lv_label_long_mode_t mode = lv_label_get_long_mode(label);
@@ -286,6 +298,7 @@ void capture(const char *screen, const char *state) {
 #endif
   lv_obj_update_layout(lv_screen_active());
   lv_obj_update_layout(lv_layer_top());
+  lv_obj_update_layout(lv_layer_sys());
   lv_obj_invalidate(lv_screen_active());
   lv_refr_now(display);
   const std::string base =
@@ -317,13 +330,18 @@ SceneRegistration::SceneRegistration(const char *name, SceneFunction function) {
 
 uint32_t millis() { return render::nowMs(); }
 
+#include "../../lib/i18n/i18n.hpp"
+
 int main(int argc, char **argv) {
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: %s OUTPUT_FOLDER [SCENE]\n", argv[0]);
+  if (argc < 3) {
+    std::fprintf(stderr, "usage: %s OUTPUT_FOLDER LANGUAGE [SCENE]\n", argv[0]);
     return 2;
   }
   render::outputFolder = argv[1];
-  render::onlyScene = argc > 2 ? argv[2] : nullptr;
+  render::onlyScene = argc > 3 ? argv[3] : nullptr;
+  i18n::LanguageId language{};
+  if (!i18n::languageIdFromCode(argv[2], &language) || !i18n::setActiveLanguage(language))
+    return 2;
   lv_init();
   lv_tick_set_cb(render::tick);
   render::display = lv_display_create(RENDER_WIDTH, RENDER_HEIGHT);

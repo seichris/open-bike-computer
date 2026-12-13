@@ -59,6 +59,7 @@
 
 // BLE Navigation for iOS route overlay
 #include "ble_navigation.hpp"
+#include "device_language_setting.hpp"
 #include "../lib/apple_media/apple_media_client.hpp"
 #include "screen_configuration.hpp"
 #include "boot_diagnostics.hpp"
@@ -70,6 +71,7 @@
 #include "ownership_button_policy.hpp"
 #include "power_metrics.hpp"
 #include "mainScr.hpp"
+#include "mapOperationViews.hpp"
 #include "i18n.hpp"
 #include "power_management.hpp"
 #include "route_overlay.hpp"
@@ -115,9 +117,7 @@ static bool diagnosticsStorageRecoveryAllowed() {
          !mapTransferHttp.activationSnapshot().running;
 }
 
-static lv_obj_t *mapActivationProgressPanel = nullptr;
-static lv_obj_t *mapActivationProgressLabel = nullptr;
-static lv_obj_t *mapActivationProgressBar = nullptr;
+static map_operation_views::ActivationProgress mapActivationProgress;
 
 static void updateMapActivationProgressOverlay() {
   static uint32_t lastUpdateMs = 0;
@@ -128,53 +128,8 @@ static void updateMapActivationProgressOverlay() {
 
   const map_transfer::MapActivationSnapshot activation =
       mapTransferHttp.activationSnapshot();
-  if (!activation.running) {
-    if (mapActivationProgressPanel != nullptr)
-      lv_obj_add_flag(mapActivationProgressPanel, LV_OBJ_FLAG_HIDDEN);
-    return;
-  }
-
-  if (mapActivationProgressPanel == nullptr) {
-    mapActivationProgressPanel = lv_obj_create(lv_layer_top());
-    lv_obj_set_size(mapActivationProgressPanel, TFT_WIDTH - 32, 120);
-    lv_obj_align(mapActivationProgressPanel, LV_ALIGN_BOTTOM_MID, 0, -24);
-    lv_obj_set_style_bg_color(mapActivationProgressPanel,
-                              lv_color_hex(0x101010), 0);
-    lv_obj_set_style_bg_opa(mapActivationProgressPanel, 235, 0);
-    lv_obj_set_style_border_color(mapActivationProgressPanel,
-                                  lv_color_hex(0x4A90E2), 0);
-    lv_obj_set_style_border_width(mapActivationProgressPanel, 2, 0);
-    lv_obj_set_style_radius(mapActivationProgressPanel, 14, 0);
-    lv_obj_set_style_pad_all(mapActivationProgressPanel, 14, 0);
-    lv_obj_clear_flag(mapActivationProgressPanel, LV_OBJ_FLAG_SCROLLABLE);
-
-    mapActivationProgressLabel = lv_label_create(mapActivationProgressPanel);
-    lv_obj_set_style_text_font(mapActivationProgressLabel,
-                               &lv_font_montserrat_24, 0);
-    lv_obj_set_style_text_color(mapActivationProgressLabel,
-                                lv_color_white(), 0);
-    lv_obj_set_width(mapActivationProgressLabel, LV_PCT(100));
-    lv_obj_set_style_text_align(mapActivationProgressLabel,
-                                LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(mapActivationProgressLabel, LV_ALIGN_TOP_MID, 0, -2);
-
-    mapActivationProgressBar = lv_bar_create(mapActivationProgressPanel);
-    lv_obj_set_size(mapActivationProgressBar, LV_PCT(100), 12);
-    lv_obj_align(mapActivationProgressBar, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_bar_set_range(mapActivationProgressBar, 0, 100);
-    lv_obj_set_style_bg_color(mapActivationProgressBar,
-                              lv_color_hex(0x303030), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(mapActivationProgressBar,
-                              lv_color_hex(0x4A90E2), LV_PART_INDICATOR);
-  }
-
-  lv_label_set_text_fmt(mapActivationProgressLabel,
-                        i18n::tr(i18n::Text::MapUploadProgress),
-                        static_cast<unsigned>(activation.step),
-                        static_cast<unsigned>(activation.progress));
-  lv_bar_set_value(mapActivationProgressBar, activation.progress, LV_ANIM_OFF);
-  lv_obj_clear_flag(mapActivationProgressPanel, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_move_foreground(mapActivationProgressPanel);
+  mapActivationProgress.update(activation.running, activation.step,
+                               activation.progress);
 }
 
 volatile bool waveshareBootScreenCyclePending = false;
@@ -549,32 +504,13 @@ static uint32_t lastPowerButtonHousekeepingMs = 0;
 
 // Allocate the fallback view during normal startup, never while storage may
 // be unmounting or a worker may be stuck. The built-in LVGL font needs no SD.
-static lv_obj_t *shutdownDeferredNotice = nullptr;
+static map_operation_views::DeferredShutdown shutdownDeferredNotice;
 static bool shutdownDeferredNoticeShown = false;
-
-static void prepareShutdownDeferredNotice() {
-  shutdownDeferredNotice = lv_obj_create(lv_layer_sys());
-  lv_obj_set_size(shutdownDeferredNotice, LV_PCT(100), LV_PCT(100));
-  lv_obj_center(shutdownDeferredNotice);
-  lv_obj_set_style_bg_color(shutdownDeferredNotice, lv_color_black(), 0);
-  lv_obj_set_style_bg_opa(shutdownDeferredNotice, LV_OPA_COVER, 0);
-  lv_obj_set_style_border_width(shutdownDeferredNotice, 0, 0);
-  lv_obj_set_style_radius(shutdownDeferredNotice, 0, 0);
-  lv_obj_clear_flag(shutdownDeferredNotice, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_t *label = lv_label_create(shutdownDeferredNotice);
-  lv_obj_set_width(label, TFT_WIDTH - 48);
-  lv_obj_set_style_text_font(label, LV_FONT_DEFAULT, 0);
-  lv_obj_set_style_text_color(label, lv_color_white(), 0);
-  lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-  lv_label_set_text_static(label,
-                           i18n::tr(i18n::Text::MapShutdownDeferred));
-  lv_obj_center(label);
-  lv_obj_add_flag(shutdownDeferredNotice, LV_OBJ_FLAG_HIDDEN);
-}
 
 static void showShutdownDeferredNotice(uint8_t failedStage) {
   (void)failedStage; // Exact sub-barrier is retained in RTC/serial diagnostics.
-  if (shutdownDeferredNotice == nullptr || shutdownDeferredNoticeShown) return;
+  if (shutdownDeferredNotice.panel == nullptr || shutdownDeferredNoticeShown)
+    return;
   shutdownDeferredNoticeShown = true;
   if (mainTimer != nullptr) lv_timer_pause(mainTimer);
   // Hide the old scene before the one-shot refresh: no map/image/font draw
@@ -583,7 +519,7 @@ static void showShutdownDeferredNotice(uint8_t failedStage) {
     lv_obj_add_flag(lv_screen_active(), LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(lv_layer_top(), LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(lv_layer_bottom(), LV_OBJ_FLAG_HIDDEN);
-  lv_obj_clear_flag(shutdownDeferredNotice, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(shutdownDeferredNotice.panel, LV_OBJ_FLAG_HIDDEN);
   displayPowerManager.requestState(display_power::State::Dimmed);
   displayPowerManager.applyPendingPanelChange();
   // Only a panel with brightness control is dimmed; the e-paper keeps its mode.
@@ -927,6 +863,14 @@ static disconnected_shutdown_policy::MotionHold currentGnssMotionHold() {
   return hold;
 }
 
+// A maneuver's two instruction parts as one comparable value; empty when the
+// maneuver has no text.
+static std::string maneuverText(const NavigationData &maneuver) {
+  if (maneuver.action[0] == '\0' && maneuver.street[0] == '\0')
+    return {};
+  return std::string(maneuver.action) + '\x1F' + maneuver.street;
+}
+
 static display_inactivity::Update updateDisplayInactivityPolicy(
     uint32_t nowMs, bool touchWake, bool &observedTouchActivity) {
   if (shutdownDeferredNoticeShown) {
@@ -983,7 +927,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
     const NavigationData maneuver = getCurrentNavigationData();
     signals.maneuverIcon = maneuver.iconID;
     signals.maneuverDistance = maneuver.distance;
-    signals.maneuverInstruction = maneuver.instruction;
+    signals.maneuverInstruction = maneuverText(maneuver);
     signals.pairing = bleNavServer.hasOwnershipPairingCode();
     signals.lastPairingPollMs = nowMs;
     const device_transfer::HttpTransferStatus transferStatus =
@@ -1029,7 +973,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
     if (bleStats.navPacketCount != signals.navPacketCount) {
       signals.navPacketCount = bleStats.navPacketCount;
       const NavigationData maneuver = getCurrentNavigationData();
-      const std::string instruction = maneuver.instruction;
+      const std::string instruction = maneuverText(maneuver);
       meaningfulActivity =
           meaningfulActivity || maneuver.iconID != signals.maneuverIcon ||
           instruction != signals.maneuverInstruction ||
@@ -1522,10 +1466,12 @@ static void processIdleShutdown() {
 // Builds the LVGL interface: the map viewport is sized but no map storage is
 // read, so this may precede map recovery.
 static void startUserInterface() {
+  // The stored language (map setting 42), before any screen looks up text.
+  device_language_setting::loadAndApply();
   mapView.initMap(TFT_WIDTH, TFT_HEIGHT);
   position_source::begin();
   initLVGL();
-  prepareShutdownDeferredNotice();
+  shutdownDeferredNotice.prepare();
   log_i("Checkpoint A: LVGL Init Done");
 }
 
@@ -1541,6 +1487,8 @@ void setup() {
   power.setShutdownDeferredCallback(showShutdownDeferredNotice);
   power.configureShutdown(
       []() {
+        // Snapshot the latest language on the UI task before teardown.
+        shutdownDeferredNotice.refreshLanguage();
         deviceTransferHttp.beginShutdown();
         mapTransferHttp.beginShutdown();
         panel_video::beginShutdown();

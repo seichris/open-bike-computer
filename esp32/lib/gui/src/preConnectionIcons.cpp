@@ -98,7 +98,7 @@ lv_obj_t *create(lv_obj_t *parent, Artwork artwork) {
     addPhone(root, 7, gray);
     lv_obj_t *wifi =
         symbol(root, LV_SYMBOL_WIFI, &lv_font_montserrat_38, blue);
-    lv_obj_set_pos(wifi, 65, 34);
+    lv_obj_set_pos(wifi, 64, 34);
     break;
   }
   case Artwork::Connecting:

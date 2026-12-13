@@ -22,6 +22,8 @@
 #include "gps_input_freshness.hpp"
 #include "destination_picker_protocol.hpp"
 #include "map_profile_protocol.hpp"
+#include "navigation_instruction_packet.hpp"
+#include "../i18n/i18n.hpp"
 #include "renderer_diagnostics_ble_protocol.hpp"
 #include "ride_ble_protocol.generated.hpp"
 #include "../world_radio/world_radio_protocol.hpp"
@@ -36,10 +38,13 @@ class NimBLECharacteristic;
  * @brief BLE Navigation Server
  */
 // Navigation data structure
+// The turn's action and the street it leads onto, as the phone wrote them
+// (navigation_instruction_packet.hpp); the street is empty when it names none.
 struct NavigationData {
   uint8_t iconID;
   uint16_t distance;
-  char instruction[64];
+  char action[navigation_instruction_packet::kPartBytes + 1];
+  char street[navigation_instruction_packet::kPartBytes + 1];
 };
 
 enum class WorkoutStartRequestPresentation : uint8_t {
@@ -223,12 +228,15 @@ enum class DestinationPickerStatusCode : uint8_t {
   Stale = 4,
 };
 
+// The status text is the device's own, chosen by state and looked up with
+// i18n::tr() when drawn, so it follows a language change; the phone's DNST
+// sentence is ignored (docs/ble-protocol.md).
 struct DestinationPickerStatusSnapshot {
   uint32_t generation = 0;
   uint32_t revision = 0;
   uint16_t token = 0;
   DestinationPickerStatusCode code = DestinationPickerStatusCode::Idle;
-  char message[destination_picker_protocol::MAX_LABEL_BYTES + 1] = "";
+  i18n::Text message = i18n::Text::NavigationStarting;
 };
 
 DestinationCatalogSnapshot getDestinationCatalogSnapshot();

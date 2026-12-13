@@ -354,6 +354,8 @@ def measured_texts(document: dict, entry: dict, language: str) -> list[str]:
         argument_sets = [list(item) for item in itertools.product(*measure["product"])]
     else:
         argument_sets = measure["args"]
+    if entry["name"] == "ClockDate" and language.startswith("zh-"):
+        argument_sets = [args[::-1] for args in argument_sets]
     return [printf(text, [substitute(document, arg, language) for arg in args])
             for args in argument_sets]
 
@@ -374,7 +376,20 @@ def glyphs(document: dict) -> dict[int, str]:
         for language in document["languages"]:
             characters = {ch for ch in literal_text(entry, language) if ord(ch) >= 0x20}
             for size in sizes:
-                by_size[size] |= characters
+                target = max(16, size) if language.startswith("zh-") else size
+                by_size[target] |= characters
+    # Navigation selects its font after the packet arrives. Include the closed
+    # vocabulary at every candidate size. Names use the Latin repertoire.
+    templates = document.get("instructionTemplates", {})
+    for item in templates.get("templates", []):
+        if item["name"].startswith(("Speech", "Distance")):
+            continue
+        for code in ("zh-Hans", "zh-Hant"):
+            for size in (16, 18, 24, 32, 38, 48):
+                by_size[size].update(ch for ch in item["translations"][code] if ord(ch) >= 0x3000)
+    for headings in [*templates["compassHeadings"].values(), *templates["exitOrdinals"].values()]:
+        for size in (16, 18, 24, 32, 38, 48):
+            by_size[size].update(ch for ch in "".join(headings) if ord(ch) >= 0x3000)
     return {size: "".join(sorted(chars)) for size, chars in by_size.items() if chars}
 
 

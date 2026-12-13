@@ -1,18 +1,38 @@
 # Plan: the Bicino's own text in the rider's language
 
-Status: plan only, written 2026-12-11 and revised 2026-12-12 with Chris's
-answers (below). No firmware or app code changes with this document. Measured
-on `main` at `1665c08a` (firmware sources unchanged since `c4bce32e`, the last
-firmware merge); string counts exclude the inherited IceNav screens, which are
-being deleted ([PR 1101](https://github.com/seichris/open-bike-computer/pull/1101)).
+## Implementation status, 2026-12-12
 
-The iPhone and Watch apps speak Spanish, French, German, Italian, Simplified
-Chinese and Traditional Chinese since app 1.19 (PR 1081). Everything drawn on
-the Bicino is still English, and the phone rewrites turn instructions to
-English before it sends them (PR 1082). This plan says how the device's own
-text can follow the rider's language.
+The firmware and companion changes are separate. The string table and the
+route service's street and exit fields are already on main. This firmware
+change includes the generated contract, templates and preview assets for the
+phone. The phone and Watch still use their existing navigation path here.
+Hold the companion change until all supported boards have received the new
+firmware release. The behavior after both changes is described below.
 
-## Summary
+- AMOLED offers English, German, Spanish, French, Italian and both forms
+  of Chinese. E-paper advertises only the five Latin languages.
+- The iPhone stores “Same as app” or an override per paired device. The
+  Watch uses the device record. Both send localized turns with a separate
+  street. Route V1 archives retain the English sentence and original schema.
+  See [device strings](device-strings.md) and the
+  [BLE contract](ble-protocol.md#device-language).
+- The active host baseline covers 2,467 frames. The original 348 English
+  frames remain available for comparison.
+
+**Release evidence** — for each candidate, record each target’s binary size
+and slot headroom, seven fresh pairing and ride scenarios in the esp32sim
+fork, and the physical display, frame-time and speech checks in section 8.
+The simulator’s `tools/bicino_scenario.py --language CODE` sends setting 42,
+checks CAP2 again after reconnect and exercises short, legacy and long
+turns at MTU 185. The long turn uses both 120-byte fields and a protected
+269-byte write with response. The simulator checks both decoded fields
+against the original input. Its results cover the simulated link only.
+
+## Original estimates and decisions
+
+The following plan describes the starting point on main at `1665c08a`.
+Its sizes, glyph estimates and descriptions of the old protocol are historical.
+Use the files linked above for current behavior.
 
 - The device shows **204 translatable strings**. 137 of them are in today's
   production AMOLED images; the rest are in the e-paper image, in screens not
@@ -440,12 +460,15 @@ one. This is app-only and does not depend on the firmware.
 
 `docs/ble-protocol.md` is the source of truth, and
 `protocol/ride-ble-contract-v1.json` generates the constants for both sides.
-The numbers below are the next free ones today; open branches may take them
-first.
+Step 2's Bluetooth part took the numbers below: client version `43`, extended
+bit `14`, CAP2 record `7`, map setting `42`, separator byte `0x1F`. Firmware
+stores the language in the existing `mapSettings` NVS namespace (there is no
+`lib/settings`); the language API is in `lib/i18n/i18n.hpp` (see
+`docs/device-strings.md`, "The active language").
 
 | Change | What | Firmware | iPhone and Watch |
 | --- | --- | --- | --- |
-| Capability | Client version `41`, CAP2 extended bit `12`, `device_language_v1`: the record, the setting and the two-part instructions below, all in step 2. | `ride_ble_protocol.generated.hpp`, `device_capabilities_protocol.hpp`, `ble_navigation.cpp` | `RideBLEProtocol.generated.swift`, `BLEManager.swift`; the Watch reads the same record |
+| Capability | Client version `43`, CAP2 extended bit `14`, `device_language_v1`: the record, the setting and the two-part instructions below, all in step 2. | `ride_ble_protocol.generated.hpp`, `device_capabilities_protocol.hpp`, `ble_navigation.cpp` | `RideBLEProtocol.generated.swift`, `BLEManager.swift`; the Watch reads the same record |
 | What the device has | A new CAP2 record (type `7`): the languages in this image as a bit set, the active language, the letter set its fonts hold (`0` ASCII as today, `1` Western European, `2` Central European), | `ble_navigation.cpp`, new `lib/i18n` | `NavigationProtocol.swift` (`DeviceText.drawable` takes the letter set), device settings screen |
 | Set the language | Map setting `42` on `2A73`: one number per language, `0` English. Stored in NVS. Sent after negotiation and when the app's language or the override changes. Reset to `0` when the owner is removed. | `map_setting_packet.hpp`, `lib/settings`, `device_ownership.cpp` (reset only) | `BLEManager.swift`, settings model |
 | Instructions | Action and street as two parts, each up to 120 bytes, in the device's language | `ble_navigation.cpp`, `navScr.cpp`, `mapGuidanceLayout.hpp`, `mapGuidanceOverlay.cpp` | `NavigationProtocol.swift` (`NavigationPacketBuilder`), `RideShared/MapKitStepLanguage.swift`, `RouteInstructionLanguage.swift`, `NavigationRouteContract.swift`, `WatchNavigationManager.swift` |
@@ -460,7 +483,7 @@ is one).
 
 **No compatibility path.** The app from step 2 on speaks only the new form
 and keeps no writer for today's one-part English packet. A Bicino whose
-firmware does not advertise bit `12` is asked to update through the app's
+firmware does not advertise bit `14` is asked to update through the app's
 existing firmware-update flow before it navigates; the firmware and the app
 of each step are released together. The minimum client version is recorded
 in `docs/ble-protocol.md` as usual.
@@ -531,16 +554,14 @@ exist and a third is the simulator.
    circle, no label whose content is larger than its object, no two labels
    whose lit areas overlap. The frames are also laid out as one contact
    sheet per language and board, attached to the pull request, for a reader
-   of that language to look through. About 40 states x 7 languages x 3
-   panels is roughly 840 frames.
-   Built for English (step 1): `esp32/tools/render_device_screens.py`, the
-   full-level `device-screens-render` check, renders 348 frames (12 screens
-   and their states on the three panels) and compares each frame's pixel hash
-   with `esp32/i18n/renders/baseline-en.json`. The baseline was captured from
-   today's English and today's fonts, before any step-2 font or layout
-   change, so step 2 onwards can be compared with it pixel for pixel. The
+   of that language to look through.
+   Step 1 captured 348 English frames in
+   `esp32/i18n/renders/baseline-en.json`. The full-level
+   `device-screens-render` check now compares each supported combination
+   with `esp32/i18n/renders/baseline.json`. There are 931 frames for each
+   AMOLED (including 63 with Nearby) and 605 for e-paper. The
    screens covered, the ones the host cannot draw yet (the map itself, the
-   main screen's composition and notification bar, Nearby, World Radio, the
+   main screen's composition and notification bar, World Radio, the
    boot and update panels) with how each is covered instead, and the English
    violations recorded today are listed in
    [device strings](device-strings.md#screen-renders). Contact sheets are
@@ -554,8 +575,8 @@ One gap: `mainScr.cpp` is too tangled to compile on the host. Step 1 moves
 the text-bearing parts that are still in it (destination list, Nearby, the
 map messages) into files of their own, as PR 1070 did for the Map +
 Navigation overlay. Done: the destination list is in `destinationPicker.cpp`
-and Nearby in `nearbyScr.cpp`; the map messages were already drawn by
-`Maps::showNoMap` in `maps.cpp`.
+and Nearby in `nearbyScr.cpp`. Missing-map and missing-card messages now live in
+`mapAvailabilityMessage.hpp` so the host can also draw them above a route.
 
 A host render is not light from the panel. Each step still gets one look at
 each real board, for what a render cannot show: whether accents at 12 and
@@ -619,7 +640,7 @@ production image.
 | Step | Delivers | Size | Board check | Rides on |
 | --- | --- | --- | --- | --- |
 | **1. String table, English only** | Every device string moved into the string file and looked up by name. The generator, the tests of section 7, the measuring test and the render check with its English baseline (`esp32/i18n/renders/baseline-en.json`, 348 frames) exist, for English. Text-bearing parts moved out of `mainScr.cpp`. | About +5 KB (estimate) | None beyond the release's usual start-up check. The render baseline was captured after the string table, so it shows the table's English, not a before-and-after comparison of the move. | Any firmware release. No app change. |
-| **2. Letters, language plumbing and instructions** | Starts from the English render baseline: the new letters must leave every English frame identical unless a change is intended and the baseline is updated in the same pull request. The 211 Western and Central European letters in all fonts. Capability bit `12`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75, 2.06 and the 1.75 GNSS variant, each its own gate: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens; a one-part packet still drawn whole. E-paper: names on its panel. A spoken ride on a phone per language. | A route-service deploy, then firmware for every shipped target after its gate, then the app (section 5, "Release order and recovery"). The app asks older firmware to update. |
+| **2. Letters, language plumbing and instructions** | Starts from the English render baseline: the new letters must leave every English frame identical unless a change is intended and the baseline is updated in the same pull request. The 211 Western and Central European letters in all fonts. Capability bit `14`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75, 2.06 and the 1.75 GNSS variant, each its own gate: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens; a one-part packet still drawn whole. E-paper: names on its panel. A spoken ride on a phone per language. | A route-service deploy, then firmware for every shipped target after its gate, then the app (section 5, "Release order and recovery"). The app asks older firmware to update. |
 | **3. German, French, Spanish, Italian** | The device's own screens in four languages. The app's "Bicino language" choice, each language's dates and decimal comma, layout fixes, the Ride Stats preview per language. | About +20 KB (estimate) | 1.75 and 2.06: one pass through every screen in the longest language, plus the screens the measuring test flagged, in each language. GNSS: start-up and one screen. E-paper: its own strings. | One firmware release and one app release. |
 | **4. Chinese, both variants** | The device's screens and instruction wording in Traditional and Simplified Chinese from fonts in the image, with 16 px as the smallest Chinese size. Street and place names in Latin letters. | About +250 KB (estimate) | 1.75 and 2.06: every screen, with attention to 16 px text and line breaks. A ride with moving numbers for frame time. Not e-paper. | One firmware release and one app release. |
 
@@ -632,7 +653,7 @@ a visible gate per board in its pull request, the 1.75 and the 2.06 are
 checked separately, and a developer-image look does not close a production
 gate.
 
-## 9. Risks and what I could not verify
+## 9. Risks and unknowns recorded during planning
 
 **Risks**
 
@@ -650,9 +671,9 @@ gate.
   with their titles. A language change has to rebuild them or wait for a
   restart. I did not check whether the rebuild that a screen-layout change
   already triggers can be reused.
-- **Protocol numbers.** Client version `41`, bit `12`, record `7` and setting
-  `42` are free on `main` today. The Music and two-link branches are open and
-  may take some first.
+- **Protocol numbers.** Explicit leases took client version `41`/bit `12` and
+  the Music pairing lifecycle took client version `42`/bit `13`; device
+  language uses client version `43`, bit `14`, record `7` and setting `42`.
 - **A Bicino that misses the update.** With no compatibility path, a board
   whose firmware predates step 2 gets no turn instructions until it is
   updated. The app's update flow has to make that one tap. Recovery is a
@@ -670,7 +691,7 @@ gate.
 - **Pinned text.** Tests pin exact UI copy and preview hashes; moving 204
   strings will trip several. That is expected work in step 1, not a defect.
 
-**Not verified**
+**At the time of the original survey**
 
 - Nothing was flashed for this plan. The layout table comes from string
   lengths and from reading the layout code, not from frames; the English
@@ -690,8 +711,11 @@ gate.
   found `zh-CN` answered in English. The template approach does not depend on
   it. Neither did I check how much work `street` and `exit` fields are in the
   route service.
-- Whether a 120-byte instruction part fits one write at the negotiated MTU on
-  every link, the Watch's included.
+- Answered in step 2: a whole packet is at most 256 bytes. The iPhone and the
+  Watch write it with response, which CoreBluetooth carries as a long write
+  (512 bytes less the 22-byte protected frame), and both budget the two parts
+  against their write length, so a smaller link shortens the parts instead of
+  failing. Not yet measured on hardware.
 - How full FFat is on real devices, and how full the LVGL pool runs. Neither
   is measured anywhere.
 - How the "preferred" language of a map's street labels is chosen. It should
