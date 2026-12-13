@@ -760,21 +760,6 @@ extension View {
     }
 }
 
-extension NavigationFirmwarePrompt {
-    @MainActor
-    func reviewUpdate(on device: BLEManager, using manager: FirmwareUpdateManager) -> Bool {
-        guard device.navigationRequiresFirmwareUpdate,
-              isConnected(to: device.connectedDeviceID, ready: device.isNavigationReady)
-        else { return false }
-        if !manager.isBusy, manager.storageMigrationNotice == nil,
-           manager.layoutMigrationNotice == nil,
-           manager.latestManifest.map({ manager.isNewerUpdateAvailable($0, bleManager: device) }) != true {
-            manager.checkForUpdate(bleManager: device)
-        }
-        return true
-    }
-}
-
 /// The same release and migration controls as Settings, without the
 /// developer channel or downgrade switches.
 struct NavigationFirmwareUpdateView: View {
@@ -784,10 +769,13 @@ struct NavigationFirmwareUpdateView: View {
     @ObservedObject var manager: FirmwareUpdateManager
 
     var body: some View {
+        let presentation = manager.sectionPresentation(
+            for: bleManager,
+            prompt: prompt
+        )
         NavigationStack {
             Form {
-                if prompt.isConnected(to: bleManager.connectedDeviceID,
-                                      ready: bleManager.isNavigationReady) {
+                if presentation.showsPromptContent {
                     MainFirmwareUpdateSection(manager: manager, prompt: prompt)
                 } else {
                     Label("Reconnect Bicino", systemImage: "antenna.radiowaves.left.and.right")
@@ -810,7 +798,12 @@ private struct MainFirmwareUpdateSection: View {
     var prompt: NavigationFirmwarePrompt? = nil
 
     var body: some View {
-        if manager.storageMigrationNotice != nil {
+        let presentation = manager.sectionPresentation(
+            for: bleManager,
+            prompt: prompt
+        )
+
+        if presentation.storageMigrationNotice != nil {
             Section(header: Text("SD Card Upgrade")) {
                 Label(
                     FirmwareStorageMigrationNotice.statusMessage,
@@ -824,16 +817,17 @@ private struct MainFirmwareUpdateSection: View {
 
                 Button {
                     manager.refreshDeviceFirmwareStatus(
-                        bleManager: bleManager
+                        bleManager: bleManager,
+                        prompt: prompt
                     )
                 } label: {
                     Label("Check Device Again", systemImage: "arrow.clockwise")
                 }
-                .disabled(!bleManager.isNavigationReady)
+                .disabled(!presentation.canPerformDeviceAction)
             }
         }
 
-        if let notice = manager.layoutMigrationNotice {
+        if let notice = presentation.layoutMigrationNotice {
             Section(header: Text(FirmwareLayoutMigrationNotice.title)) {
                 Label(notice.message, systemImage: "info.circle")
                     .font(.callout)
@@ -843,7 +837,10 @@ private struct MainFirmwareUpdateSection: View {
             }
         }
 
-        if let transaction = manager.transactionDisplay(for: bleManager) {
+        switch presentation.primaryContent {
+        case .none:
+            EmptyView()
+        case .transaction(let transaction):
             // Active/pending transaction display stays decoupled from offer
             // authorization so maintenance disconnects and unresolved outcomes
             // remain visible without re-enabling Install.
@@ -871,7 +868,7 @@ private struct MainFirmwareUpdateSection: View {
                     }
                 }
 
-                if let error = manager.errorMessage(for: bleManager) {
+                if let error = presentation.errorMessage {
                     Text(error)
                         .font(.caption)
                         .foregroundColor(.red)
@@ -881,63 +878,69 @@ private struct MainFirmwareUpdateSection: View {
                     Button {
                         manager.refreshDeviceFirmwareStatus(
                             bleManager: bleManager,
-                            refreshOfferIfResolved: true
+                            refreshOfferIfResolved: true,
+                            prompt: prompt
                         )
                     } label: {
                         Label("Check Device Status", systemImage: "arrow.clockwise")
                     }
-                    .disabled(manager.isBusy || !bleManager.isNavigationReady)
+                    .disabled(manager.isBusy || !presentation.canPerformDeviceAction)
 
-                    ForgetUnfinishedFirmwareUpdateButton(manager: manager)
+                    ForgetUnfinishedFirmwareUpdateButton(
+                        manager: manager,
+                        prompt: prompt
+                    )
                 }
             }
-        } else if let manifest = manager.offeredManifest(for: bleManager),
-                  manager.isNewerUpdateAvailable(manifest, bleManager: bleManager) {
+        case .offer(let manifest):
             Section(header: Text("Firmware Update")) {
                 SettingsValueRow(
                     title: String(localized: "Available"),
                     value: "\(manifest.version) (\(manifest.build))"
                 )
 
-                if let error = manager.errorMessage(for: bleManager) {
+                if let error = presentation.errorMessage {
                     Text(error)
                         .font(.caption)
                         .foregroundColor(.red)
                 }
 
                 Button {
-                    if let prompt, !prompt.isConnected(to: bleManager.connectedDeviceID,
-                                                        ready: bleManager.isNavigationReady) { return }
-                    manager.installLatest(bleManager: bleManager)
+                    guard manager.canPerformDeviceAction(
+                        for: bleManager,
+                        prompt: prompt
+                    ) else { return }
+                    manager.installLatest(bleManager: bleManager, prompt: prompt)
                 } label: {
                     Label("Install Update", systemImage: "arrow.up.forward.app")
                 }
-                .disabled(manager.isBusy || !bleManager.isNavigationReady)
+                .disabled(manager.isBusy || !presentation.canPerformDeviceAction)
 
-                ForgetUnfinishedFirmwareUpdateButton(manager: manager)
+                ForgetUnfinishedFirmwareUpdateButton(
+                    manager: manager,
+                    prompt: prompt
+                )
             }
-        } else if manager.storageMigrationNotice == nil,
-                  manager.layoutMigrationNotice == nil,
-                  bleManager.isNavigationReady,
-                  prompt != nil || manager.errorMessage(for: bleManager) != nil {
+        case .checkFallback(let statusMessage, let isBusy):
             // Offer refresh failures invalidate Install. A navigation prompt
             // also needs a way to check before any offer is available.
             Section(header: Text("Firmware Update")) {
-                if let error = manager.errorMessage(for: bleManager) {
+                if let error = presentation.errorMessage {
                     Text(error).font(.caption).foregroundColor(.red)
-                } else if !manager.statusMessage.isEmpty {
-                    StatusValueRow(status: manager.statusMessage, isBusy: manager.isBusy)
+                } else if let statusMessage {
+                    StatusValueRow(status: statusMessage, isBusy: isBusy)
                 }
                 Button {
-                    if let prompt, !prompt.isConnected(to: bleManager.connectedDeviceID,
-                                                        ready: bleManager.isNavigationReady) { return }
-                    manager.checkForUpdate(bleManager: bleManager)
+                    manager.checkForUpdate(bleManager: bleManager, prompt: prompt)
                 } label: {
                     Label("Check for Firmware Update", systemImage: "arrow.clockwise")
                 }
-                .disabled(manager.isBusy)
+                .disabled(manager.isBusy || !presentation.canPerformDeviceAction)
 
-                ForgetUnfinishedFirmwareUpdateButton(manager: manager)
+                ForgetUnfinishedFirmwareUpdateButton(
+                    manager: manager,
+                    prompt: prompt
+                )
             }
         }
     }
@@ -948,10 +951,11 @@ private struct MainFirmwareUpdateSection: View {
 private struct ForgetUnfinishedFirmwareUpdateButton: View {
     @EnvironmentObject private var bleManager: BLEManager
     @ObservedObject var manager: FirmwareUpdateManager
+    var prompt: NavigationFirmwarePrompt? = nil
     @State private var isConfirming = false
 
     var body: some View {
-        if manager.canForgetPendingUpdate(bleManager: bleManager) {
+        if manager.canForgetPendingUpdate(bleManager: bleManager, prompt: prompt) {
             Button(role: .destructive) {
                 isConfirming = true
             } label: {
@@ -959,7 +963,7 @@ private struct ForgetUnfinishedFirmwareUpdateButton: View {
             }
             .alert("Forget Unfinished Update?", isPresented: $isConfirming) {
                 Button("Forget Update", role: .destructive) {
-                    manager.forgetPendingUpdate(bleManager: bleManager)
+                    manager.forgetPendingUpdate(bleManager: bleManager, prompt: prompt)
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
