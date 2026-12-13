@@ -745,6 +745,241 @@ extension NavigationProtocolTests {
             assertEqual(trusted.serviceDiscoveries, 0, "no plaintext handshake on a retained session")
             manager.clearConnectionStateForTesting()
         }
+        // Restored .connecting peripheral while board is asleep: foreground
+        // timeout cancels it, CoreBluetooth transitions state to .disconnected
+        // without delivering didFailToConnect/didDisconnectPeripheral, trusted
+        // scan resumes, periodic held-link checks retry while asleep, and a
+        // later wake held by iOS is adopted and enters authentication cleanly.
+        do {
+            let (manager, driver, central, trusted, extra) = fixture(.connecting)
+            manager.setConnectionTimeoutForTesting(0.02)
+            manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
+            manager.setSystemHeldLinkCheckIntervalForTesting(0.02)
+            restore(manager, central, [trusted])
+            powerOn(manager, driver, central)
+            manager.setApplicationActive(true)
+            assert(waitForMainLoop(timeout: 1) {
+                central.cancellations == [trusted.identifier]
+            }, "foreground timeout cancels a stalled restored connecting attempt")
+            assertEqual(manager.rideTransportPhase, .recovering,
+                        "cancelled pending attempt enters bounded recovery")
+            trusted.state = .disconnected
+            assert(waitForMainLoop(timeout: 1) {
+                manager.rideTransportPhase == .idle && central.isScanning
+            }, "CoreBluetooth disconnected state without delegate callback settles never-connected recovery")
+            assert(manager.rideRecoveryMessage == nil && !manager.hasActiveTransportSession,
+                   "confirmed silent pending-connect cancel does not wedge recovery")
+            assertEqual(manager.currentScanPurpose, .trustedReconnect(trusted.identifier),
+                        "settled pending-connect cancel resumes trusted reconnect scan")
+            assert(central.connections.isEmpty && central.scans == 1,
+                   "resumed trusted scan does not spin scans or connect while board is asleep")
+
+            central.systemConnectedPeripherals = [extra]
+            assert(waitForMainLoop(timeout: 1) {
+                central.systemConnectedQueries >= 3
+            }, "system held-link check retries on a bounded cadence while scanning")
+            assert(central.connections.isEmpty,
+                   "untrusted system-held peripherals are never adopted")
+            assertEqual(central.scans, 1,
+                        "repeated held-link checks do not restart the BLE scan")
+
+            central.systemConnectedPeripherals = [extra, trusted]
+            assert(waitForMainLoop(timeout: 1) {
+                central.connections == [trusted.identifier]
+            }, "waking bonded Bicino held by iOS is adopted by the periodic check")
+            assert(!central.isScanning,
+                   "adopting the system-held link stops scanning")
+            assert(trusted.serviceDiscoveries == 0 && trusted.writes.isEmpty,
+                   "no discovery or writes occur before didConnect and authentication")
+            trusted.state = .connected
+            manager.centralManager(central, didConnect: trusted)
+            assertEqual(trusted.serviceDiscoveries, 1,
+                        "connected system-held link begins service discovery")
+            assertEqual(manager.rideTransportPhase, .authenticating,
+                        "connected system-held link enters authentication")
+            assert(trusted.writes.isEmpty,
+                   "no writes are issued before authentication characteristics are ready")
+            manager.clearConnectionStateForTesting()
+        }
+        // Fail-closed: mere timer expiry is never cancellation evidence while
+        // CoreBluetooth still reports .connecting. Once CoreBluetooth later
+        // reports .disconnected, a real foreground boundary unblocks recovery.
+        do {
+            let (manager, driver, central, trusted, _) = fixture(.connecting)
+            manager.setConnectionTimeoutForTesting(0.02)
+            manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
+            restore(manager, central, [trusted])
+            powerOn(manager, driver, central)
+            manager.setApplicationActive(true)
+            assert(waitForMainLoop(timeout: 1) {
+                central.cancellations == [trusted.identifier]
+            }, "timeout issues one cancellation")
+            assert(waitForMainLoop(timeout: 1) {
+                manager.rideRecoveryMessage != nil
+            }, "still-connecting peripheral remains blocked after cancellation deadline")
+            assertEqual(manager.rideTransportPhase, .recovering,
+                        "mere timer expiry never advances recovery out of .recovering")
+            assert(!central.isScanning && central.connections.isEmpty,
+                   "blocked recovery does not scan or reconnect")
+
+            trusted.state = .disconnected
+            manager.setApplicationActive(false)
+            manager.setApplicationActive(true)
+            assert(manager.rideRecoveryMessage == nil && manager.rideTransportPhase == .idle,
+                   "foregrounding after CoreBluetooth confirms .disconnected unblocks recovery")
+            assert(central.isScanning && manager.currentScanPurpose == .trustedReconnect(trusted.identifier),
+                   "unblocked recovery resumes trusted reconnect scanning")
+            manager.clearConnectionStateForTesting()
+        }
+        // Fail-closed: an active connected link (isLinkConnected == true) must
+        // never bypass didDisconnectPeripheral even if peripheral.state flips
+        // to .disconnected, preserving the stale-ATT-callback fence.
+        do {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
+            let auth = manager.installAdapterLinkForTesting(trusted, ready: true)
+            manager.requestNameForTesting()
+            manager.peripheral(trusted, didWriteValueFor: auth, error: NSError(domain: "ATT", code: 1))
+            assertEqual(manager.rideTransportPhase, .recovering,
+                        "ATT write error retires the active generation")
+            trusted.state = .disconnected
+            assert(waitForMainLoop(timeout: 1) {
+                manager.rideRecoveryMessage != nil
+            }, "active connected link still requires a real disconnect callback or radio boundary")
+            assertEqual(manager.rideTransportPhase, .recovering,
+                        "connected link never settles from peripheral.state alone")
+            manager.setApplicationActive(true)
+            manager.reconnectToLastDevice()
+            assertEqual(manager.rideTransportPhase, .recovering,
+                        "foreground and reconnect calls preserve the stale-ATT fence")
+            assert(central.connections.isEmpty && !central.isScanning,
+                   "fenced active link cannot start a competing connection")
+            manager.clearConnectionStateForTesting()
+        }
+        // Fail-closed: a racing didConnect arriving during .recovering is
+        // cancelled and never discovers services or opens auth.
+        do {
+            let (manager, driver, central, trusted, _) = fixture(.connecting)
+            manager.setConnectionTimeoutForTesting(0.02)
+            manager.installRideRecoveryDeadlineForTesting(timeout: 5.0)
+            restore(manager, central, [trusted])
+            powerOn(manager, driver, central)
+            manager.setApplicationActive(true)
+            assert(waitForMainLoop(timeout: 1) {
+                central.cancellations == [trusted.identifier]
+            }, "timeout enters recovering and cancels")
+            trusted.state = .connected
+            manager.centralManager(central, didConnect: trusted)
+            assertEqual(trusted.serviceDiscoveries, 0,
+                        "racing didConnect on a recovering generation never discovers services")
+            assertEqual(manager.rideTransportPhase, .recovering,
+                        "racing didConnect cannot promote a recovering generation")
+            assertEqual(central.cancellations, [trusted.identifier, trusted.identifier],
+                        "racing didConnect on a recovering generation is cancelled")
+            manager.clearConnectionStateForTesting()
+        }
+        // Fail-closed: explicit disconnect while .connecting without callback
+        // settles cleanly without auto-reconnecting or adopting a held link.
+        do {
+            let (manager, driver, central, trusted, _) = fixture(.connecting)
+            manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
+            manager.setSystemHeldLinkCheckIntervalForTesting(0.02)
+            restore(manager, central, [trusted])
+            powerOn(manager, driver, central)
+            manager.disconnect()
+            trusted.state = .disconnected
+            central.systemConnectedPeripherals = [trusted]
+            assert(waitForMainLoop(timeout: 1) {
+                manager.rideTransportPhase == .idle
+            }, "explicit disconnect of pending attempt settles once CoreBluetooth reports disconnected")
+            assert(!manager.hasActiveTransportSession && manager.rideRecoveryMessage == nil,
+                   "explicit disconnect leaves no active session or blocked warning")
+            _ = waitForMainLoop(timeout: 0.08) { !central.connections.isEmpty || central.isScanning }
+            assert(central.connections.isEmpty && !central.isScanning,
+                   "explicit disconnect prevents trusted scanning and held-link adoption")
+            manager.clearConnectionStateForTesting()
+        }
+        // Fail-closed: deliberate Watch handoff while .connecting without
+        // callback suppresses phone reconnect/held-link checks until Watch release.
+        do {
+            let (manager, driver, central, trusted, _) = fixture(.connecting)
+            let known = KnownBikeComputerDevice(
+                deviceID: "00112233445566778899aabbfa85159a",
+                peripheralIdentifier: trusted.identifier,
+                name: "Watch Handoff Bicino",
+                lastConnectedAt: Date(),
+                isLegacy: false
+            )
+            assert(manager.installOwnedDeviceForTesting(
+                known, ownerKey: Data(repeating: 0x42, count: 32)
+            ) != nil, "install owned device for Watch handoff test")
+            defer {
+                manager.forgetLocally(device: known)
+                manager.clearConnectionStateForTesting()
+            }
+            manager.clearConnectionStateForTesting()
+            manager.installScanDriverForTesting(
+                driver, knownDevices: [known],
+                trustedPeripheralIdentifier: trusted.identifier,
+                shouldAutoReconnect: true
+            )
+            manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
+            manager.setSystemHeldLinkCheckIntervalForTesting(0.02)
+            restore(manager, central, [trusted])
+            powerOn(manager, driver, central)
+            let prepID = UUID()
+            let prepare = try! WatchDirectRidePreparationRequestV1(
+                preparationID: prepID,
+                operation: .prepare,
+                deviceID: known.deviceID
+            )
+            assert(manager.handleWatchDirectRidePreparationRequest(
+                prepare, flow: .disconnect, phoneNavigationActive: false
+            ).accepted, "Watch handoff preparation is accepted")
+            trusted.state = .disconnected
+            central.systemConnectedPeripherals = [trusted]
+            assert(waitForMainLoop(timeout: 1) {
+                manager.rideTransportPhase == .idle
+            }, "cancelled pending phone connect settles during Watch handoff")
+            _ = waitForMainLoop(timeout: 0.08) { !central.connections.isEmpty || central.isScanning }
+            assert(central.connections.isEmpty && !central.isScanning,
+                   "deliberate Watch handoff suppresses phone reconnect and held-link adoption")
+            let release = try! WatchDirectRidePreparationRequestV1(
+                preparationID: prepID,
+                operation: .release,
+                deviceID: known.deviceID
+            )
+            assert(manager.handleWatchDirectRidePreparationRequest(
+                release, flow: .disconnect, phoneNavigationActive: false
+            ).accepted, "Watch handoff release is accepted")
+            assert(waitForMainLoop(timeout: 1) {
+                central.connections == [trusted.identifier]
+            }, "releasing Watch handoff resumes trusted reconnect and adopts system-held link")
+        }
+        // Foregrounding after background suspension while scanning .trustedReconnect
+        // past the grace period adopts a newly system-held Bicino without relaunch.
+        do {
+            let (manager, driver, central, trusted, _) = fixture(.disconnected)
+            manager.setSystemHeldLinkCheckIntervalForTesting(0.02)
+            restore(manager, central, [trusted])
+            powerOn(manager, driver, central)
+            manager.setApplicationActive(true)
+            assert(waitForMainLoop(timeout: 1) {
+                central.systemConnectedQueries >= 1
+            }, "initial held-link check runs while board is asleep")
+            assert(central.connections.isEmpty && central.scans == 1,
+                   "asleep board leaves trusted scan steady without connecting")
+            manager.setApplicationActive(false)
+            central.systemConnectedPeripherals = [trusted]
+            Thread.sleep(forTimeInterval: 0.03)
+            manager.setApplicationActive(true)
+            assertEqual(central.connections, [trusted.identifier],
+                        "foregrounding after suspension adopts a newly system-held trusted Bicino")
+            assertEqual(central.scans, 1,
+                        "foregrounding into an active trusted scan does not spin scans")
+            manager.clearConnectionStateForTesting()
+        }
     }
 
     // A Bicino ends the link itself once it has deregistered, and its receipt

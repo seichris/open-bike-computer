@@ -2404,6 +2404,108 @@ extension NavigationProtocolTests {
         assert(!BLEConnectionPersistence.shouldCancelTimedOutConnection(
             isPairing: false, isForegroundTrustedReconnect: false
         ), "trusted reconnects remain pending for CoreBluetooth background wake")
+        assert(BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false
+        ), "never-connected cancelled attempt confirmed disconnected by CoreBluetooth can settle")
+        assert(BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: nil,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false
+        ), "missing retrieved handle still accepts live disconnected state on never-connected attempt")
+        for nonDisconnected in [CBPeripheralState.connecting, .connected, .disconnecting] {
+            assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+                isRecovering: true,
+                hasCancellationStarted: true,
+                isLinkConnected: false,
+                isBluetoothPoweredOn: true,
+                peripheralState: nonDisconnected,
+                retrievedPeripheralState: .disconnected,
+                hasPendingATTWrite: false,
+                hasAuthenticatedSession: false
+            ), "mere timer expiry without disconnected peripheral state is never cancellation evidence")
+            assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+                isRecovering: true,
+                hasCancellationStarted: true,
+                isLinkConnected: false,
+                isBluetoothPoweredOn: true,
+                peripheralState: .disconnected,
+                retrievedPeripheralState: nonDisconnected,
+                hasPendingATTWrite: false,
+                hasAuthenticatedSession: false
+            ), "conflicting retrieved peripheral state fails closed")
+        }
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: true,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false
+        ), "an active connected link never bypasses real disconnect callbacks")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: true,
+            hasAuthenticatedSession: false
+        ), "pending ATT writes keep cancellation recovery fail-closed")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: true
+        ), "an authenticated session keeps cancellation recovery fail-closed")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: false,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false
+        ), "non-recovering generations cannot settle through cancellation recovery")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: false,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: true,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false
+        ), "recovery requires an initiated cancellation")
+        assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: true,
+            hasCancellationStarted: true,
+            isLinkConnected: false,
+            isBluetoothPoweredOn: false,
+            peripheralState: .disconnected,
+            retrievedPeripheralState: .disconnected,
+            hasPendingATTWrite: false,
+            hasAuthenticatedSession: false
+        ), "radio-off state is handled by the radio boundary")
         var pendingHandoff: UUID? = peripheralID
         assertEqual(
             BLEPendingHandoffPolicy.consume(&pendingHandoff),
@@ -2499,6 +2601,26 @@ extension NavigationProtocolTests {
             hasActiveSession: false,
             reconnectsAutomatically: true
         ), "nothing to adopt without a saved Bicino")
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 0),
+            BLESystemHeldLinkPolicy.advertisementGrace,
+            "held-link checks preserve the initial advertisement grace window"
+        )
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 2),
+            BLESystemHeldLinkPolicy.advertisementGrace,
+            "idle held-link checks stay responsive while waiting for a sleeping Bicino"
+        )
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 3),
+            8,
+            "repeated failed reconnects back off held-link retries instead of spinning"
+        )
+        assertEqual(
+            BLESystemHeldLinkPolicy.checkDelay(reconnectAttempts: 10),
+            60,
+            "held-link retry backoff is bounded at the reconnect cap"
+        )
         assert(BLELinkEndPolicy.command == "SESSION_END",
                "the firmware's ownership command name")
         assert(BLELinkEndPolicy.cancelDelay > 0 && BLELinkEndPolicy.cancelDelay <= 2,

@@ -84,6 +84,8 @@ public final class CBCentralManager: NSObject {
         commands.append(command); return true
     }
     public var knownPeripherals: [CBPeripheral] = []
+    public var systemConnectedPeripherals: [CBPeripheral] = []
+    public private(set) var systemConnectedQueries = 0
     public private(set) var connections: [UUID] = []
     public private(set) var cancellations: [UUID] = []
     public private(set) var scans = 0
@@ -94,6 +96,11 @@ public final class CBCentralManager: NSObject {
     }
     public func stopScan() { if record("stopScan") { isScanning = false } }
     public func retrievePeripherals(withIdentifiers ids: [UUID]) -> [CBPeripheral] { knownPeripherals.filter { ids.contains($0.identifier) } }
+    public func retrieveConnectedPeripherals(withServices serviceUUIDs: [CBUUID]) -> [CBPeripheral] {
+        guard record("retrieveConnectedPeripherals") else { return [] }
+        systemConnectedQueries += 1
+        return systemConnectedPeripherals
+    }
     public func connect(_ peripheral: CBPeripheral, options: [String: Any]? = nil) {
         if record("connect") { connections.append(peripheral.identifier) }
     }
