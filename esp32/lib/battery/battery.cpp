@@ -37,6 +37,7 @@ void Battery::initADC()
 }
 
 bool Battery::readBatteryStatus(uint8_t &percentage, bool &charging) {
+  charging = false;
   const uint32_t now = millis();
   if (lastBatteryReadMs != 0 &&
       now - lastBatteryReadMs < BATTERY_READ_INTERVAL_MS) {

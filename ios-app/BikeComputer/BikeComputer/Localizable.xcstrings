@@ -1,6 +1,166 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Finish the Watch ride before changing this setting." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beende die Fahrt auf der Watch, bevor du diese Einstellung änderst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina la salida en el Watch antes de cambiar este ajuste."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminez la sortie sur la Watch avant de modifier ce réglage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termina l’uscita sul Watch prima di modificare questa impostazione."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先结束手表上的骑行，再更改此设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先結束手錶上的騎乘，再變更此設定。"
+          }
+        }
+      }
+    },
+    "Check the Music pairing in Bluetooth settings and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prüfe die Kopplung für Musik in den Bluetooth-Einstellungen und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comprueba el enlace para Música en los ajustes de Bluetooth e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vérifiez le jumelage pour Musique dans les réglages Bluetooth et réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controlla l’abbinamento per Musica nelle impostazioni Bluetooth e riprova."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在蓝牙设置中检查音乐配对并重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在藍牙設定中檢查音樂配對並再試一次。"
+          }
+        }
+      }
+    },
+    "In Settings > Bluetooth, forget only this Bicino. If unsure which device it is, cancel." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignoriere unter „Einstellungen > Bluetooth“ nur dieses Bicino. Brich ab, wenn du das Gerät nicht sicher erkennst."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Ajustes > Bluetooth, omite solo este Bicino. Si no sabes qué dispositivo es, cancela."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans Réglages > Bluetooth, oubliez uniquement ce Bicino. En cas de doute sur l’appareil, annulez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Impostazioni > Bluetooth, dissocia solo questo Bicino. Se non sai quale dispositivo sia, annulla."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“设置 > 蓝牙”中仅忽略这台 Bicino。如果无法确定是哪台设备，请取消。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在「設定 > 藍牙」中僅忘記這台 Bicino。如果無法確定是哪台裝置，請取消。"
+          }
+        }
+      }
+    },
+    "Finish removing Music" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entfernen von Musik abschließen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminar de eliminar Música"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminer la suppression de Musique"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Completa la rimozione di Musica"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成移除音乐"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成移除音樂"
+          }
+        }
+      }
+    },
     "" : {},
     "%@" : {
       "localizations" : {
@@ -6148,6 +6308,46 @@
         }
       }
     },
+    "An idle Bicino can sleep even while connected. Rides and navigation keep it awake. Older firmware starts the timer only after disconnecting." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bei Inaktivität kann Bicino auch bei bestehender Verbindung in den Ruhezustand wechseln. Bei Fahrten und während der Navigation bleibt es wach. Bei älterer Firmware beginnt die Zeit erst nach dem Trennen der Verbindung."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino puede entrar en reposo si está inactivo, incluso si sigue conectado. Permanece activo durante las salidas y la navegación. Con firmware anterior, el tiempo empieza a contar al desconectarse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino peut se mettre en veille en cas d’inactivité, même s’il reste connecté. Il reste actif pendant les sorties et la navigation. Avec les anciens firmwares, le délai commence à la déconnexion."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se inattivo, Bicino può andare in stop anche quando è connesso. Rimane attivo durante le uscite e la navigazione. Con i firmware precedenti, il conto alla rovescia inizia solo alla disconnessione."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 闲置时即使保持连接也会进入休眠。骑行或导航期间不会休眠。旧版固件仅在断开连接后开始计时。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 閒置時即使保持連線也會進入休眠。騎乘或導航期間不會休眠。舊版韌體僅在中斷連線後開始計時。"
+          }
+        }
+      }
+    },
     "An interrupted iPhone workout needs attention. Choose End and Save or Discard; Bicino will not start a second session." : {
       "localizations" : {
         "de" : {
@@ -8396,6 +8596,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動關閉畫面"
+          }
+        }
+      }
+    },
+    "Automatic Sleep After" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatischer Ruhezustand nach"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reposo automático tras"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mise en veille après"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop automatico dopo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动休眠时间"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動休眠時間"
           }
         }
       }
@@ -11156,6 +11396,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bicino 尚未就緒。請打開 Bicino 並再試一次。"
+          }
+        }
+      }
+    },
+    "Bicino language" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino-Sprache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma de Bicino"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langue de Bicino"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lingua di Bicino"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 语言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 語言"
           }
         }
       }
@@ -24710,46 +24990,6 @@
         }
       }
     },
-    "Disconnected Sleep After" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ruhezustand ohne Verbindung nach"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reposo sin conexión tras"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Veille si déconnecté après"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop se disconnesso dopo"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "断开后休眠时间"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "中斷連接後休眠時間"
-          }
-        }
-      }
-    },
     "Disconnecting before searching nearby…" : {
       "localizations" : {
         "de" : {
@@ -30897,42 +31137,42 @@
         }
       }
     },
-    "Follow Roads and Keep Upright are rendered on the device and apply immediately. Changing the iPhone language list may require updating map languages." : {
+    "Follow Roads and Keep Upright apply immediately. Changing the language on your Bicino or iPhone may require a map update." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„Straßen folgen“ und „Aufrecht halten“ werden auf dem Gerät dargestellt und gelten sofort. Wenn du die Sprachliste des iPhone änderst, müssen eventuell die Kartensprachen aktualisiert werden."
+            "value" : "„Straßen folgen“ und „Aufrecht halten“ gelten sofort. Wenn du die Sprache auf deinem Bicino oder iPhone änderst, musst du eventuell die Karte aktualisieren."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seguir las calles y Mantener vertical se representan en el dispositivo y se aplican de inmediato. Cambiar la lista de idiomas del iPhone puede requerir actualizar los idiomas del mapa."
+            "value" : "Seguir las calles y Mantener vertical se aplican de inmediato. Si cambias el idioma de tu Bicino o iPhone, es posible que debas actualizar el mapa."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Suivre les routes et Garder droit sont rendus sur l’appareil et s’appliquent immédiatement. Modifier la liste des langues de l’iPhone peut nécessiter la mise à jour des langues de la carte."
+            "value" : "Suivre les routes et Garder droit s’appliquent immédiatement. Si vous changez la langue de votre Bicino ou de votre iPhone, vous devrez peut-être mettre à jour la carte."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Segui le strade e Mantieni dritte vengono visualizzate sul dispositivo e si applicano subito. Modificare l’elenco delle lingue di iPhone può richiedere l’aggiornamento delle lingue della mappa."
+            "value" : "Segui le strade e Mantieni dritte si applicano subito. Se cambi la lingua di Bicino o di iPhone, potresti dover aggiornare la mappa."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“沿道路方向”和“保持正向”在设备上渲染并立即生效。更改 iPhone 语言列表后可能需要更新地图语言。"
+            "value" : "“沿道路方向”和“保持正向”立即生效。更改 Bicino 或 iPhone 的语言后，可能需要更新地图。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「沿道路方向」和「保持正向」在裝置上繪製並立即生效。更改 iPhone 語言列表後可能需要更新地圖語言。"
+            "value" : "「沿道路方向」和「保持正向」立即生效。更改 Bicino 或 iPhone 的語言後，可能需要更新地圖。"
           }
         }
       }
@@ -44763,6 +45003,46 @@
         }
       }
     },
+    "Not registered" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht registriert"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin registrar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non enregistré"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non registrato"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未注册"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未註冊"
+          }
+        }
+      }
+    },
     "Not reporting" : {
       "localizations" : {
         "de" : {
@@ -52405,6 +52685,46 @@
         }
       }
     },
+    "Registration unknown" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registrierungsstatus unbekannt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estado de registro desconocido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "État de l’enregistrement inconnu"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stato di registrazione sconosciuto"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "注册状态未知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "註冊狀態未知"
+          }
+        }
+      }
+    },
     "Regroup" : {
       "localizations" : {
         "de" : {
@@ -57367,6 +57687,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SSID 不得超過 32 位元組；開放網路的密碼須留空，否則須為 8–63 位元組。"
+          }
+        }
+      }
+    },
+    "Same as app" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie in der App"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Igual que la app"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comme l’app"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come l’app"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与 App 相同"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與 App 相同"
           }
         }
       }
@@ -73574,46 +73934,6 @@
         }
       }
     },
-    "This puts the entire device into deep sleep after its phone connection is lost. It is separate from the connected display timeout above." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Versetzt das gesamte Gerät in den Tiefschlaf, wenn die Verbindung zum Telefon verloren geht. Dies ist unabhängig von der Display-Zeitüberschreitung bei bestehender Verbindung oben."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pone todo el dispositivo en suspensión profunda cuando se pierde la conexión con el teléfono. Es independiente del tiempo de apagado de la pantalla con conexión indicado arriba."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Met l’ensemble de l’appareil en veille profonde lorsque la connexion au téléphone est perdue. Ce réglage est distinct du délai d’extinction de l’écran en mode connecté ci-dessus."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mette l’intero dispositivo in sospensione profonda dopo la perdita della connessione con il telefono. È separato dal timeout del display con connessione attiva indicato sopra."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "与手机的连接断开后，整个设备将进入深度睡眠。此设置独立于上方的已连接时显示屏超时设置。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "與手機的連線中斷後，整個裝置將進入深度睡眠。此設定獨立於上方的已連接時顯示器逾時設定。"
-          }
-        }
-      }
-    },
     "This recording has not started collecting. Wait for startup, or explicitly discard the interrupted setup." : {
       "localizations" : {
         "de" : {
@@ -76814,6 +77134,46 @@
         }
       }
     },
+    "Update this map to use your current language preferences for street names." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere diese Karte, um Straßennamen in deinen bevorzugten Sprachen anzuzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza este mapa para mostrar los nombres de las calles en tus idiomas preferidos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettez à jour cette carte pour afficher les noms de rue dans vos langues préférées."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna questa mappa per visualizzare i nomi delle strade nelle tue lingue preferite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新此地图，即可按当前语言偏好显示街道名称。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新此地圖，即可依照目前的語言偏好顯示街道名稱。"
+          }
+        }
+      }
+    },
     "Update your Bicino's firmware before creating a topographic map." : {
       "localizations" : {
         "de" : {
@@ -77010,6 +77370,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請更新你的 Bicino 的韌體以顯示等高線。"
+          }
+        }
+      }
+    },
+    "Update your Bicino's firmware to see turn directions on it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere die Firmware deines Bicino, damit er die Abbiegehinweise anzeigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza el firmware de tu Bicino para ver en él las indicaciones de giro."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettez à jour le firmware de votre Bicino pour y voir les indications de direction."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna il firmware del tuo Bicino per vedere le indicazioni di svolta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新你的 Bicino 的固件，以在其上查看转弯提示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請更新你的 Bicino 的韌體，以在其上查看轉彎提示。"
           }
         }
       }
@@ -81586,6 +81986,46 @@
         }
       }
     },
+    "Your Bicino no longer has this iPhone's Bluetooth pairing. In the iPhone's Settings, open Bluetooth, tap the info button next to your Bicino, then Forget This Device, and connect again here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Bicino hat die Bluetooth-Kopplung mit diesem iPhone nicht mehr. Öffne in den Einstellungen des iPhone „Bluetooth“, tippe neben deinem Bicino auf die Infotaste, dann auf „Dieses Gerät ignorieren“, und verbinde es hier erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu Bicino ya no tiene la vinculación Bluetooth con este iPhone. En Ajustes del iPhone, abre Bluetooth, toca el botón de información junto a tu Bicino, luego Omitir este dispositivo, y vuelve a conectarlo aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre Bicino n’a plus le jumelage Bluetooth de cet iPhone. Dans les Réglages de l’iPhone, ouvrez Bluetooth, touchez le bouton d’informations à côté de votre Bicino, puis Oublier cet appareil, et reconnectez-le ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tuo Bicino non ha più l’abbinamento Bluetooth con questo iPhone. Nelle Impostazioni dell’iPhone apri Bluetooth, tocca il pulsante Info accanto al tuo Bicino, poi Dissocia questo dispositivo, e ricollegalo qui."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Bicino 已不再保存与此 iPhone 的蓝牙配对。请在 iPhone 的“设置”中打开“蓝牙”，轻点 Bicino 旁边的信息按钮，再轻点“忽略此设备”，然后在这里重新连接。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的 Bicino 已不再保有與此 iPhone 的藍牙配對。請在 iPhone 的「設定」中打開「藍牙」，點一下 Bicino 旁邊的資訊按鈕，再點一下「忘記此裝置」，然後在這裡重新連線。"
+          }
+        }
+      }
+    },
     "Your Bicino rejected the Apple Watch change: %@." : {
       "localizations" : {
         "de" : {
@@ -82222,46 +82662,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的團體騎行已準備就緒。由於無法產生路線預覽，邀請將使用標準連結。"
-          }
-        }
-      }
-    },
-    "Your iPhone language preferences changed after this map was built. Update the map to use the current language list." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Spracheinstellungen deines iPhone haben sich nach dem Erstellen dieser Karte geändert. Aktualisiere die Karte, um die aktuelle Sprachliste zu verwenden."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Las preferencias de idioma de tu iPhone cambiaron después de crear este mapa. Actualiza el mapa para usar la lista de idiomas actual."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les préférences de langue de votre iPhone ont changé après la création de cette carte. Mettez à jour la carte pour utiliser la liste de langues actuelle."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le preferenze di lingua del tuo iPhone sono cambiate dopo la creazione di questa mappa. Aggiorna la mappa per usare l’elenco di lingue attuale."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此地图生成后，你的 iPhone 语言偏好设置已更改。请更新地图以使用当前的语言列表。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此地圖產生後，你的 iPhone 語言偏好設定已變更。請更新地圖以使用目前的語言列表。"
           }
         }
       }

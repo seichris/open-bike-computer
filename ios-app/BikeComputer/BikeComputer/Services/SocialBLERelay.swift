@@ -70,7 +70,8 @@ final class SocialBLERelay: SocialRelayLink {
             let sampledAt = ContinuousClock.now
             return SocialRelayRider(id: rider.id, latitude: rider.latitude, longitude: rider.longitude,
                              ageSeconds: rider.age(at: Date()), accuracy: rider.horizontalAccuracy,
-                             course: rider.course, initials: rider.profile.initials,
+                             course: rider.course, initials: DeviceText.drawable(
+                                rider.profile.initials, letterSet: ble?.deviceLetterSet ?? .ascii),
                              pixels: portrait(for: rider.profile), sampledAt: sampledAt)
         }
         let own = social.live.latestLocation.map { (latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude) }

@@ -196,8 +196,12 @@ final class AccountRouteLibrarySync: ObservableObject {
     private var requestedOwner: String?
     private var rerunRequested = false
     private var applyingSyncDeletion = false
+    private var ownerEpochs: [String: UInt64] = [:]
+    private var retiredGenerationByOwner: [String: UUID] = [:]
+    var onBindingsChanged: (@MainActor () -> Void)?
     static let stateKey = "accountRouteLibrarySync.v1"
     static let deletionLogKey = "accountRouteLibrarySync.deletions.v1"
+    private static let deletedAccountCodes: Set<String> = ["account_deleting", "account_deleted"]
     // A local ID has one sync authority. A listing can never claim an existing file.
     private struct Binding: Codable {
         let owner: String
@@ -237,10 +241,52 @@ final class AccountRouteLibrarySync: ObservableObject {
         if let data = try? JSONEncoder().encode(states) { defaults.set(data, forKey: Self.stateKey) }
     }
 
+    private func removeState(owner: String) {
+        var states = allStates()
+        guard states.removeValue(forKey: owner) != nil else { return }
+        if let data = try? JSONEncoder().encode(states) { defaults.set(data, forKey: Self.stateKey) }
+    }
+
+    /// Retires only the deleted account's sync state and local route bindings,
+    /// leaving local route files unbound and fencing any in-flight sync.
+    func retireDeletedAccount(owner: String) {
+        guard !owner.isEmpty else { return }
+        ownerEpochs[owner, default: 0] &+= 1
+        if currentOwner() == owner {
+            retiredGenerationByOwner[owner] = currentGeneration()
+        }
+        if requestedOwner == owner {
+            requestedOwner = nil
+            rerunRequested = false
+        }
+        removeState(owner: owner)
+        guard readable else { return }
+        let priorCount = bindings.count
+        bindings = bindings.filter { $0.value.owner != owner }
+        let changed = bindings.count != priorCount
+        if changed {
+            saveBindings()
+        }
+        if changed || currentOwner() == owner {
+            onBindingsChanged?()
+        }
+    }
+
     private func loadBindings(_ store: any AccountRouteLibraryStoreV1) {
         do {
             if let data = defaults.data(forKey: Self.bindingsKey) {
                 bindings = try JSONDecoder().decode([String: Binding].self, from: data)
+                if bindings.values.contains(where: { $0.owner.isEmpty && $0.deleting }) {
+                    let occupied = Set(store.accountSyncRoutes().map { $0.routeID.uppercased() })
+                    var repaired = false
+                    for id in Array(bindings.keys)
+                    where bindings[id]?.owner.isEmpty == true && bindings[id]?.deleting == true &&
+                          occupied.contains(id.uppercased()) {
+                        bindings[id] = nil
+                        repaired = true
+                    }
+                    if repaired { saveBindings() }
+                }
                 return
             }
             // Upgrade only unambiguous agreements. An old, global delete must
@@ -249,13 +295,20 @@ final class AccountRouteLibrarySync: ObservableObject {
             let old = try defaults.data(forKey: Self.deletionLogKey).map {
                 try JSONDecoder().decode([String: Date].self, from: $0)
             } ?? [:]
-            let deleted = Set(old.keys).union(states.values.flatMap { $0.pendingDeletes })
+            let deleted = Set(old.keys.map { $0.uppercased() })
+                .union(states.values.flatMap { $0.pendingDeletes.map { $0.uppercased() } })
             let local = store.accountSyncRoutes()
-            for (owner, state) in states {
-                for (id, entry) in state.synced {
-                    guard states.values.filter({ $0.synced[id] != nil }).count == 1,
-                          let hash = entry.contentHash else { continue }
-                    if let route = local.first(where: { $0.routeID == id }) {
+            let localByID = Dictionary(local.map { ($0.routeID.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
+            let ownerCountByID = states.values.reduce(into: [String: Int]()) { counts, state in
+                for id in Set(state.synced.keys.map { $0.uppercased() }) {
+                    counts[id, default: 0] += 1
+                }
+            }
+            for (owner, state) in states where !owner.isEmpty {
+                for (rawID, entry) in state.synced {
+                    let id = rawID.uppercased()
+                    guard ownerCountByID[id] == 1, let hash = entry.contentHash else { continue }
+                    if let route = localByID[id] {
                         guard route.contentHash == hash, !deleted.contains(id) else { continue }
                         bindings[id] = Binding(owner: owner, hash: hash)
                     } else if deleted.contains(id) {
@@ -263,9 +316,10 @@ final class AccountRouteLibrarySync: ObservableObject {
                     }
                 }
             }
-            // Unknown legacy deletions suppress automatic restoration without
-            // authorizing deletion of any account's copy.
-            for id in deleted where bindings[id] == nil {
+            // Unknown legacy deletions suppress automatic restoration of absent
+            // routes without authorizing deletion of any account's copy or
+            // locking a route that still exists locally.
+            for id in deleted where bindings[id] == nil && localByID[id] == nil {
                 bindings[id] = Binding(owner: "", deleting: true)
             }
             saveBindings()
@@ -280,15 +334,22 @@ final class AccountRouteLibrarySync: ObservableObject {
         defaults.set(data, forKey: Self.bindingsKey)
     }
 
+    private func activeOwner() -> String? {
+        guard let owner = currentOwner(), !owner.isEmpty,
+              retiredGenerationByOwner[owner] != currentGeneration() else { return nil }
+        return owner
+    }
+
     // A rename or Strava refresh made by B must never be sent when A returns.
     func canEdit(_ id: UUID) -> Bool {
         guard readable else { return false }
         guard let binding = bindings[id.uuidString] else { return true }
-        return binding.owner == currentOwner()
+        if binding.owner.isEmpty && binding.deleting { return true }
+        return binding.owner == activeOwner()
     }
 
     func canAttach(_ id: UUID) -> Bool {
-        readable && currentOwner() != nil && bindings[id.uuidString] == nil
+        readable && activeOwner() != nil && bindings[id.uuidString] == nil
     }
 
     // Called at the save boundary, never as a result of observing an account change.
@@ -296,10 +357,15 @@ final class AccountRouteLibrarySync: ObservableObject {
         let key = id.uuidString
         guard readable else { return }
         if let binding = bindings[key] {
-            guard binding.owner == currentOwner() else { return }
-            guard binding.deleting else { return }
+            if binding.owner.isEmpty && binding.deleting {
+                bindings[key] = nil
+                saveBindings()
+            } else {
+                guard binding.owner == activeOwner() else { return }
+                guard binding.deleting else { return }
+            }
         }
-        guard let owner = currentOwner(), !owner.isEmpty else { return }
+        guard let owner = activeOwner() else { return }
         bindings[key] = Binding(owner: owner, hash: hash)
         saveBindings()
         var state = state(owner: owner)
@@ -312,7 +378,8 @@ final class AccountRouteLibrarySync: ObservableObject {
     func recordLocalDeletion(routeID: UUID) {
         guard !applyingSyncDeletion, readable else { return }
         let id = routeID.uuidString
-        guard let binding = bindings[id], currentOwner() == nil || binding.owner == currentOwner() else { return }
+        guard let binding = bindings[id], !binding.owner.isEmpty,
+              currentOwner() == nil || binding.owner == activeOwner() else { return }
         bindings[id]?.deleting = true
         saveBindings()
         if isSyncing { rerunRequested = true }
@@ -327,6 +394,7 @@ final class AccountRouteLibrarySync: ObservableObject {
     /// One round for `owner`. Requests during a round coalesce into one more
     /// round for the latest requested account.
     func sync(owner: String) async {
+        guard activeOwner() == owner else { return }
         requestedOwner = owner
         guard !isSyncing else { rerunRequested = true; return }
         isSyncing = true
@@ -337,25 +405,29 @@ final class AccountRouteLibrarySync: ObservableObject {
         } while rerunRequested
     }
 
-    /// The round's account is still the signed-in one.
-    private func bound(_ owner: String, _ generation: UUID) -> Bool {
-        generation == currentGeneration() && currentOwner() == owner
+    /// The round's account is still the signed-in, non-retired one.
+    private func bound(_ owner: String, _ generation: UUID, _ epoch: UInt64) -> Bool {
+        !owner.isEmpty &&
+        epoch == ownerEpochs[owner, default: 0] &&
+        generation == currentGeneration() &&
+        activeOwner() == owner
     }
 
     private func round(owner: String) async {
         guard let store else { return }
         let generation = currentGeneration()
-        guard bound(owner, generation) else { return }
+        let epoch = ownerEpochs[owner, default: 0]
+        guard bound(owner, generation, epoch) else { return }
         var state = state(owner: owner)
         do {
             let page = try JSONDecoder().decode(LibraryPage.self, from: await client.request(
                 "library/routes", method: "GET", body: nil, contentType: "application/json", query: []))
-            guard bound(owner, generation) else { return }
+            guard bound(owner, generation, epoch) else { return }
             guard readable else { throw SocialFailure.invalidResponse }
             let local = store.accountSyncRoutes()
             // A GPX left by another account must also block an incoming
             // download with the same ID, including an automatic rename.
-            let occupied = Set(local.map(\.routeID))
+            let occupied = Set(local.map { $0.routeID.uppercased() })
             let remote = page.items.filter { row in
                 let id = row.routeID.uppercased()
                 if let binding = bindings[id] { return binding.owner == owner }
@@ -377,16 +449,21 @@ final class AccountRouteLibrarySync: ObservableObject {
                 value.owner == owner && value.deleting ? id : nil
             })
             let actions = AccountRouteSyncPlannerV1.plan(
-                local: local.filter { owns($0.routeID, owner) }, remote: remote, state: state,
+                local: local.filter { owns($0.routeID.uppercased(), owner) }, remote: remote, state: state,
                 supportedProviders: page.supportedProviders ?? AccountRouteSyncPlannerV1.legacyProviderIDs
             )
             var stopUploads = false
             var failure: String?
             for action in actions {
-                guard bound(owner, generation) else { return }
+                guard bound(owner, generation, epoch) else { return }
                 do {
                     try await apply(action, remote: remote, to: &state, store: store, stopUploads: &stopUploads,
-                                    owner: owner, generation: generation)
+                                    owner: owner, generation: generation, epoch: epoch)
+                } catch SocialFailure.server(let code) where Self.deletedAccountCodes.contains(code) {
+                    if bound(owner, generation, epoch) {
+                        retireDeletedAccount(owner: owner)
+                    }
+                    return
                 } catch let error as SocialFailure where error == .accountChanged || error.endsAccountSession {
                     return
                 } catch SocialFailure.server(let code) where Self.permanentRefusals.contains(code) {
@@ -401,15 +478,21 @@ final class AccountRouteLibrarySync: ObservableObject {
                     // request) must not hold up the others; it is retried next round.
                     failure = (error as? SocialFailure).map { "\($0)" } ?? error.localizedDescription
                 }
-                guard bound(owner, generation) else { return }
+                guard bound(owner, generation, epoch) else { return }
                 save(state, owner: owner)
             }
+            guard bound(owner, generation, epoch) else { return }
             // Deletions live in the bindings, not in round state.
             state.pendingDeletes = []
             save(state, owner: owner)
             lastSyncedAt = Date()
             lastError = failure
+        } catch SocialFailure.server(let code) where Self.deletedAccountCodes.contains(code) {
+            if bound(owner, generation, epoch) {
+                retireDeletedAccount(owner: owner)
+            }
         } catch {
+            guard bound(owner, generation, epoch) else { return }
             lastError = (error as? SocialFailure).map { "\($0)" } ?? error.localizedDescription
         }
     }
@@ -418,7 +501,7 @@ final class AccountRouteLibrarySync: ObservableObject {
 
     private func apply(_ action: AccountRouteSyncActionV1, remote: [AccountLibraryRouteV1], to state: inout AccountRouteSyncStateV1,
                        store: any AccountRouteLibraryStoreV1, stopUploads: inout Bool,
-                       owner: String, generation: UUID) async throws {
+                       owner: String, generation: UUID, epoch: UInt64) async throws {
         switch action {
         case .upload(let routeID, let remoteTitle):
             guard !stopUploads, owns(routeID, owner) else { return }
@@ -437,7 +520,7 @@ final class AccountRouteLibrarySync: ObservableObject {
             bindings[routeID]?.uploading = upload.contentHash
             saveBindings()
             let row = try await libraryRequest("library/routes/\(routeID)", method: "PUT", body: body)
-            guard bound(owner, generation) else { throw SocialFailure.accountChanged }
+            guard bound(owner, generation, epoch) else { throw SocialFailure.accountChanged }
             guard bindings[routeID]?.owner == owner else { return }
             bindings[routeID]?.contentID = row.id
             bindings[routeID]?.hash = row.contentHash
@@ -445,7 +528,7 @@ final class AccountRouteLibrarySync: ObservableObject {
             saveBindings()
             // Keep a rider rename or deletion made while the upload was in flight.
             if row.title != upload.title, owns(routeID, owner),
-               store.accountSyncRoutes().first(where: { $0.routeID == routeID })?.title == upload.title {
+               store.accountSyncRoutes().first(where: { $0.routeID.uppercased() == routeID })?.title == upload.title {
                 store.accountSyncRename(routeID: routeID, title: row.title)
             }
             state.synced[routeID] = .init(contentHash: row.contentHash, title: row.title)
@@ -453,6 +536,8 @@ final class AccountRouteLibrarySync: ObservableObject {
         case .renameRemote(let routeID, let title):
             guard owns(routeID, owner) else { return }
             let row = try await libraryRequest("library/routes/\(routeID)", method: "PATCH", body: ["title": title])
+            guard bound(owner, generation, epoch) else { throw SocialFailure.accountChanged }
+            guard bindings[routeID]?.owner == owner else { return }
             state.synced[routeID] = .init(contentHash: row.contentHash, title: row.title)
         case .deleteRemote(let routeID):
             guard let binding = bindings[routeID], binding.deleting, binding.owner == owner,
@@ -467,7 +552,8 @@ final class AccountRouteLibrarySync: ObservableObject {
             // confirms absence instead of interpreting an ambiguous 404.
             _ = try await client.request("library/routes/\(routeID)/versions/\(row.id)/\(row.revision)",
                                          method: "DELETE", body: nil, contentType: "application/json", query: [])
-            guard bound(owner, generation), bindings[routeID]?.deleting == true else { return }
+            guard bound(owner, generation, epoch) else { throw SocialFailure.accountChanged }
+            guard bindings[routeID]?.owner == owner, bindings[routeID]?.deleting == true else { return }
             bindings[routeID] = nil
             saveBindings()
             state.synced[routeID] = nil
@@ -476,9 +562,9 @@ final class AccountRouteLibrarySync: ObservableObject {
             let expectedRow = remote.first { $0.id == contentID }
             let item = try JSONDecoder().decode(SocialContent.self, from: await client.request(
                 "routes/\(contentID)", method: "GET", body: nil, contentType: "application/json", query: []))
-            guard bound(owner, generation) else { throw SocialFailure.accountChanged }
+            guard bound(owner, generation, epoch) else { throw SocialFailure.accountChanged }
             guard bindings[routeID] == nil || owns(routeID, owner),
-                  !store.accountSyncRoutes().contains(where: { $0.routeID == routeID }) else { return }
+                  !store.accountSyncRoutes().contains(where: { $0.routeID.uppercased() == routeID }) else { return }
             guard let raw = item.body.archive, let expected = item.body.sha256,
                   SHA256.hash(data: Data(raw.utf8)).map({ String(format: "%02x", $0) }).joined() == expected else {
                 throw SocialFailure.invalidResponse

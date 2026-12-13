@@ -23,22 +23,26 @@ private final class RecordingSpeaker: SpokenDirectionsSpeaking {
 }
 
 private struct Leg {
-    let instruction: String
-    let maneuver: ManeuverV1
+    let turn: NavigationTurnV1
     let meters: Double
+    var maneuver: ManeuverV1 { turn.kind.maneuver }
 }
 
+private let mainStreet = NavigationTurnV1(kind: .left, street: "Main Street")
+private let oakAvenue = NavigationTurnV1(kind: .right, street: "Oak Avenue")
+private let pineRoad = NavigationTurnV1(kind: .right, street: "Pine Road")
+
 private let cityLegs = [
-    Leg(instruction: "Turn left onto Main Street", maneuver: .left, meters: 600),
-    Leg(instruction: "Turn right onto Oak Avenue", maneuver: .right, meters: 400),
-    Leg(instruction: "Arrive at the destination", maneuver: .arrive, meters: 300),
+    Leg(turn: mainStreet, meters: 600),
+    Leg(turn: oakAvenue, meters: 400),
+    Leg(turn: NavigationTurnV1(kind: .arrive), meters: 300),
 ]
 
 private func progress(
     routeID: UUID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)),
     generation: UInt32 = 1,
     step: Int = 0,
-    instruction: String = "Turn left onto Main Street",
+    turn: NavigationTurnV1 = mainStreet,
     maneuver: ManeuverV1 = .left,
     distance: Double,
     speed: Double = 5,
@@ -49,7 +53,7 @@ private func progress(
         routeID: routeID,
         navigationGeneration: generation,
         stepIndex: step,
-        instruction: instruction,
+        turn: turn,
         maneuver: maneuver,
         distanceToManeuverMeters: distance,
         speedMetersPerSecond: speed,
@@ -86,13 +90,13 @@ private func ride(
         while step < legs.count - 1, along >= ends[step] - 20 { step += 1 }
         let distance = max(ends[step] - along, 0)
         if step == legs.count - 1, distance < 20 {
-            record(planner.handle(.arrived(instruction: legs[step].instruction)))
+            record(planner.handle(.arrived(turn: legs[step].turn)))
             record(planner.handle(.stopped))
             return said
         }
         let reported = jitter && tick % 2 == 1 ? distance + 12 : distance
         record(planner.handle(progress(
-            routeID: routeID, step: step, instruction: legs[step].instruction,
+            routeID: routeID, step: step, turn: legs[step].turn,
             maneuver: legs[step].maneuver, distance: reported, speed: speed
         )))
         tick += 1
@@ -116,6 +120,8 @@ struct SpokenDirectionsTests {
         testControllerFollowsTheSetting()
         testQueuePolicy()
         testPhrasing()
+        testEveryLanguage()
+        testEarlierSavedSteps()
         guard failures == 0 else {
             fputs("\(failures) spoken directions check(s) failed\n", stderr)
             exit(1)
@@ -149,6 +155,7 @@ struct SpokenDirectionsTests {
         let controller = SpokenDirectionsController(
             speaker: speaker,
             usesMetricSystem: true,
+            language: .english,
             isEnabled: { SpokenDirectionsPreference.isEnabled(in: defaults) },
             observesPreferenceChanges: false
         )
@@ -158,7 +165,7 @@ struct SpokenDirectionsTests {
         }
         controller.handle(.rerouted)
         controller.handle(progress(routeID: UUID(), distance: 100))
-        controller.handle(.arrived(instruction: "Arrive at the destination"))
+        controller.handle(.arrived(turn: NavigationTurnV1(kind: .arrive)))
         controller.handle(.stopped)
         expect(speaker.spoken.isEmpty, "nothing is spoken while off: \(speaker.spoken.map(\.text))")
         expectEqual(speaker.stopCount, 0, "and the audio session is never touched")
@@ -237,7 +244,7 @@ struct SpokenDirectionsTests {
     }
 
     static func testRideAnnouncesEachStepOnce() {
-        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         let said = ride(cityLegs, speed: 5, planner: &planner)
         expectEqual(said.map(\.text), [
             "In 600 meters, turn left onto Main Street.",
@@ -254,7 +261,7 @@ struct SpokenDirectionsTests {
             "announcement kinds"
         )
 
-        var faster = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var faster = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         let fast = ride(cityLegs, speed: 10, planner: &faster)
         expectEqual(fast.map(\.kind), [.preview, .early, .now, .early, .now, .early, .arrival],
                     "at 36 km/h the same announcements come earlier")
@@ -262,12 +269,12 @@ struct SpokenDirectionsTests {
     }
 
     static func testJitterAndRepeatedFixesNeverRepeat() {
-        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         let said = ride(cityLegs, speed: 5, jitter: true, planner: &planner)
         expectEqual(said.map(\.kind), [.preview, .early, .now, .early, .now, .early, .arrival],
                     "GPS jitter across a threshold never repeats an announcement")
 
-        var single = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var single = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         _ = single.handle(.started)
         var spoken: [String] = []
         for distance in [400.0, 400, 200, 150, 150, 160, 149, 151, 100, 30, 45, 29, 29, 25, 140, 300, 21] {
@@ -282,36 +289,34 @@ struct SpokenDirectionsTests {
     }
 
     static func testFastRideSkipsTheEarlyAlertWhenTooClose() {
-        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         _ = planner.handle(.started)
         // A navigation that starts 40 m before a turn says only the turn.
         let first = planner.handle(progress(distance: 25))
         expectEqual(spokenText(first), "Turn left onto Main Street.", "close start goes straight to now")
         expect(planner.handle(progress(distance: 140)) == nil, "no early alert after the now prompt")
         // A short next step: its now prompt follows without an early alert.
-        let next = planner.handle(progress(step: 1, instruction: "Turn right onto Oak Avenue",
-                                           maneuver: .right, distance: 28))
+        let next = planner.handle(progress(step: 1, turn: oakAvenue, maneuver: .right, distance: 28))
         expectEqual(spokenText(next), "Turn right onto Oak Avenue.", "short step")
     }
 
     static func testRerouteAndRejoin() {
         let saved = UUID()
-        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         _ = planner.handle(.started)
         expectEqual(spokenText(planner.handle(progress(routeID: saved, distance: 500))),
                     "In 500 meters, turn left onto Main Street.", "start preview")
 
         expect(planner.handle(.rerouted) == nil, "a reroute waits for the new route's first fix")
         let detour = UUID()
-        let rerouted = planner.handle(progress(routeID: detour, instruction: "Turn right onto Pine Road",
-                                               maneuver: .right, distance: 800))
+        let rerouted = planner.handle(progress(routeID: detour, turn: pineRoad, maneuver: .right, distance: 800))
         expectEqual(spokenText(rerouted), "Rerouting. In 800 meters, turn right onto Pine Road.",
                     "the reroute names the new route's next maneuver")
         if case .speak(let announcement) = rerouted {
             expectEqual(announcement.kind, .reroute, "reroute kind")
             expect(announcement.isUrgent, "a reroute interrupts an older prompt")
         }
-        expectEqual(spokenText(planner.handle(progress(routeID: detour, instruction: "Turn right onto Pine Road",
+        expectEqual(spokenText(planner.handle(progress(routeID: detour, turn: pineRoad,
                                                        maneuver: .right, distance: 140))),
                     "In 150 meters, turn right onto Pine Road.", "the new route continues normally (rounded to 50 m)")
 
@@ -332,7 +337,7 @@ struct SpokenDirectionsTests {
     }
 
     static func testOffRoute() {
-        var online = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var online = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         _ = online.handle(.started)
         _ = online.handle(progress(distance: 500))
         for distance in [120.0, 110, 25] {
@@ -340,7 +345,7 @@ struct SpokenDirectionsTests {
                    "online routes stay quiet off route; the reroute speaks")
         }
 
-        var saved = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var saved = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         _ = saved.handle(.started)
         _ = saved.handle(progress(distance: 500, savedRoute: true))
         expectEqual(spokenText(saved.handle(progress(distance: 400, offRoute: true, savedRoute: true))),
@@ -356,23 +361,26 @@ struct SpokenDirectionsTests {
     }
 
     static func testStopSilencesUnlessArrived() {
-        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true)
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
         _ = planner.handle(.started)
         _ = planner.handle(progress(distance: 500))
         expectEqual(planner.handle(.stopped), .silence, "ending navigation early stops speech")
 
         _ = planner.handle(.started)
-        expectEqual(spokenText(planner.handle(.arrived(instruction: "The destination is on your left"))),
-                    "You have arrived. The destination is on your left.", "arrival keeps the side")
-        expect(planner.handle(.arrived(instruction: nil)) == nil, "arrival is said once")
+        expectEqual(spokenText(planner.handle(.arrived(turn: NavigationTurnV1(kind: .arriveLeft)))),
+                    "You have arrived. Your destination is on the left.", "arrival keeps the side")
+        expect(planner.handle(.arrived(turn: nil)) == nil, "arrival is said once")
         expect(planner.handle(progress(distance: 10)) == nil, "nothing after arrival")
         expect(planner.handle(.stopped) == nil, "the arrival message is allowed to finish")
 
-        expectEqual(SpokenDirectionsPlannerV1.arrivalText(instruction: "You have arrived at your destination."),
-                    "You have arrived.", "Valhalla's arrival text is not doubled")
-        expectEqual(SpokenDirectionsPlannerV1.arrivalText(instruction: "Your destination is on the right."),
-                    "You have arrived. Your destination is on the right.", "Valhalla side")
-        expectEqual(SpokenDirectionsPlannerV1.arrivalText(instruction: nil), "You have arrived.", "no text")
+        let english = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
+        expectEqual(english.arrivalText(turn: NavigationTurnV1(kind: .arrive)),
+                    "You have arrived.", "a plain arrival is not doubled")
+        expectEqual(english.arrivalText(turn: NavigationTurnV1(kind: .arriveRight)),
+                    "You have arrived. Your destination is on the right.", "the route's side")
+        expectEqual(english.arrivalText(turn: NavigationTurnV1(kind: .arriveAt, place: "Café Nero")),
+                    "You have arrived.", "a named stop's arrival")
+        expectEqual(english.arrivalText(turn: nil), "You have arrived.", "no step")
     }
 
     @MainActor
@@ -380,7 +388,7 @@ struct SpokenDirectionsTests {
         var enabled = false
         let speaker = RecordingSpeaker()
         let controller = SpokenDirectionsController(
-            speaker: speaker, usesMetricSystem: true,
+            speaker: speaker, usesMetricSystem: true, language: .english,
             isEnabled: { enabled }, observesPreferenceChanges: false
         )
         controller.handle(.started)
@@ -423,30 +431,140 @@ struct SpokenDirectionsTests {
     }
 
     static func testPhrasing() {
-        typealias Phrase = SpokenDirectionsDistancePhrase
-        expectEqual(Phrase.text(meters: 4, usesMetricSystem: true), "10 meters", "minimum")
-        expectEqual(Phrase.text(meters: 44, usesMetricSystem: true), "40 meters", "tens below 100 m")
-        expectEqual(Phrase.text(meters: 174, usesMetricSystem: true), "150 meters", "fifties below 1 km")
-        expectEqual(Phrase.text(meters: 980, usesMetricSystem: true), "1 kilometer", "rounds up to 1 km")
-        expectEqual(Phrase.text(meters: 1_234, usesMetricSystem: true), "1.2 kilometers", "one decimal")
-        expectEqual(Phrase.text(meters: 12_600, usesMetricSystem: true), "13 kilometers", "whole above 10")
-        expectEqual(Phrase.text(meters: 30, usesMetricSystem: false), "100 feet", "feet")
-        expectEqual(Phrase.text(meters: 150, usesMetricSystem: false), "500 feet", "feet in fifties")
-        expectEqual(Phrase.text(meters: 400, usesMetricSystem: false), "0.2 miles", "miles from 1,000 ft")
-        expectEqual(Phrase.text(meters: 1_609.344, usesMetricSystem: false), "1 mile", "singular")
+        func phrase(_ meters: Double, metric: Bool) -> String {
+            SpokenDirectionsDistancePhrase.text(meters: meters, usesMetricSystem: metric, language: .english)
+        }
+        expectEqual(phrase(4, metric: true), "10 meters", "minimum")
+        expectEqual(phrase(44, metric: true), "40 meters", "tens below 100 m")
+        expectEqual(phrase(174, metric: true), "150 meters", "fifties below 1 km")
+        expectEqual(phrase(980, metric: true), "1 kilometer", "rounds up to 1 km")
+        expectEqual(phrase(1_234, metric: true), "1.2 kilometers", "one decimal")
+        expectEqual(phrase(12_600, metric: true), "13 kilometers", "whole above 10")
+        expectEqual(phrase(30, metric: false), "100 feet", "feet")
+        expectEqual(phrase(150, metric: false), "500 feet", "feet in fifties")
+        expectEqual(phrase(400, metric: false), "0.2 miles", "miles from 1,000 ft")
+        expectEqual(phrase(1_609.344, metric: false), "1 mile", "singular")
 
-        var imperial = SpokenDirectionsPlannerV1(usesMetricSystem: false)
+        var imperial = SpokenDirectionsPlannerV1(usesMetricSystem: false, language: .english)
         _ = imperial.handle(.started)
         expectEqual(spokenText(imperial.handle(progress(distance: 140))),
                     "In 450 feet, turn left onto Main Street.", "imperial early alert")
 
         typealias Planner = SpokenDirectionsPlannerV1
-        expectEqual(Planner.continuation("Turn left onto Main Street."), "turn left onto Main Street.",
+        expectEqual(Planner.continuation("Turn left onto Main Street", in: .english), "turn left onto Main Street",
                     "follows the distance")
-        expectEqual(Planner.continuation("Bike east on Foo Street."), "bike east on Foo Street.", "Valhalla")
-        expectEqual(Planner.continuation("US-101 North."), "US-101 North.", "road numbers keep their case")
-        expectEqual(Planner.sentence("  Keep right  "), "Keep right.", "trimmed with a full stop")
-        expectEqual(Planner.sentence(""), "Continue.", "empty provider text")
-        expectEqual(Planner.sentence("Turn left!"), "Turn left!", "existing punctuation kept")
+        expectEqual(Planner.continuation("US-101 North", in: .english), "US-101 North", "road numbers keep their case")
+        expectEqual(Planner.continuation("Links abbiegen", in: .german), "Links abbiegen",
+                    "German keeps its capitals")
+        expectEqual(Planner.sentence("  Keep right  ", in: .english), "Keep right.", "trimmed with a full stop")
+        expectEqual(Planner.sentence("", in: .english), "Continue.", "empty text")
+        expectEqual(Planner.sentence("Turn left!", in: .english), "Turn left!", "existing punctuation kept")
+        expectEqual(Planner.sentence("左转", in: .chineseSimplified), "左转。", "a Chinese full stop")
+    }
+
+    /// The planner speaks the app's language, from the same templates as
+    /// the screens. Each language hears the whole city ride.
+    /// Apple Maps steps an earlier app version saved in the phone's
+    /// language: spoken from their data in the app's language where the
+    /// wording is known, and as saved where it is not; never as a plain
+    /// "Continue".
+    static func testEarlierSavedSteps() {
+        func turn(_ saved: String, _ maneuver: ManeuverV1) -> NavigationTurnV1 {
+            NavigationRouteStepV1(id: 2, geometryStartIndex: 3, geometryEndIndex: 8, instruction: saved,
+                                  maneuver: maneuver, distanceMeters: 300).resolvedTurn
+        }
+        let legs = [
+            Leg(turn: turn("Links abbiegen auf Hauptstraße", .straight), meters: 600),
+            Leg(turn: turn("Im Kreisverkehr die zweite Ausfahrt nehmen auf Drove Road", .straight), meters: 400),
+            Leg(turn: turn("Gire a la izquierda en Calle Mayor", .straight), meters: 400),
+            Leg(turn: turn("Поверните налево на Тверскую улицу", .straight), meters: 400),
+            Leg(turn: NavigationTurnV1(kind: .arrive), meters: 300),
+        ]
+        let now: [NavigationInstructionLanguageV1: [String]] = [
+            .english: ["Turn left onto Hauptstraße.", "At the roundabout, take the second exit onto Drove Road."],
+            .german: ["Links abbiegen auf Hauptstraße.", "Im Kreisverkehr die zweite Ausfahrt auf Drove Road nehmen."],
+            .spanish: ["Gira a la izquierda por Hauptstraße.", "En la rotonda, toma la segunda salida por Drove Road."],
+            .french: ["Tournez à gauche sur Hauptstraße.", "Au rond-point, prenez la deuxième sortie sur Drove Road."],
+            .italian: ["Gira a sinistra su Hauptstraße.", "Alla rotonda, prendi la seconda uscita su Drove Road."],
+            .chineseSimplified: ["左转进入 Hauptstraße。", "在环岛处，从第2个出口驶出，进入 Drove Road。"],
+            .chineseTraditional: ["左轉進入 Hauptstraße。", "在圓環，從第2個出口駛出，進入 Drove Road。"],
+        ]
+        for language in NavigationInstructionLanguageV1.allCases {
+            var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: language)
+            let said = ride(legs, speed: 5, planner: &planner).map(\.text)
+            let stop = language.isChinese ? "。" : "."
+            for sentence in (now[language] ?? []) + [
+                "Gire a la izquierda en Calle Mayor" + stop, "Поверните налево на Тверскую улицу" + stop,
+            ] {
+                expect(said.contains(sentence), "\(language.rawValue) says \(sentence): \(said)")
+            }
+            let continueWord = NavigationInstructionWriterV1.sentence(for: NavigationTurnV1(kind: .straight), in: language)
+            expect(!said.contains(continueWord + stop), "\(language.rawValue) never says a bare continue: \(said)")
+        }
+    }
+
+    static func testEveryLanguage() {
+        let expected: [NavigationInstructionLanguageV1: [String]] = [
+            .english: [
+                "In 600 meters, turn left onto Main Street.", "In 150 meters, turn left onto Main Street.",
+                "Turn left onto Main Street.", "In 150 meters, turn right onto Oak Avenue.",
+                "Turn right onto Oak Avenue.", "Your destination is in 150 meters.", "You have arrived.",
+            ],
+            .german: [
+                "In 600 Metern Links abbiegen auf Main Street.", "In 150 Metern Links abbiegen auf Main Street.",
+                "Links abbiegen auf Main Street.", "In 150 Metern Rechts abbiegen auf Oak Avenue.",
+                "Rechts abbiegen auf Oak Avenue.", "In 150 Metern erreichst du dein Ziel.", "Du bist angekommen.",
+            ],
+            .spanish: [
+                "En 600 metros, gira a la izquierda por Main Street.",
+                "En 150 metros, gira a la izquierda por Main Street.",
+                "Gira a la izquierda por Main Street.", "En 150 metros, gira a la derecha por Oak Avenue.",
+                "Gira a la derecha por Oak Avenue.", "Tu destino está a 150 metros.", "Has llegado.",
+            ],
+            .french: [
+                "Dans 600 mètres, tournez à gauche sur Main Street.",
+                "Dans 150 mètres, tournez à gauche sur Main Street.",
+                "Tournez à gauche sur Main Street.", "Dans 150 mètres, tournez à droite sur Oak Avenue.",
+                "Tournez à droite sur Oak Avenue.", "Vous arriverez à destination dans 150 mètres.",
+                "Vous êtes arrivé.",
+            ],
+            .italian: [
+                "Tra 600 metri, gira a sinistra su Main Street.", "Tra 150 metri, gira a sinistra su Main Street.",
+                "Gira a sinistra su Main Street.", "Tra 150 metri, gira a destra su Oak Avenue.",
+                "Gira a destra su Oak Avenue.", "La destinazione è tra 150 metri.", "Sei arrivato.",
+            ],
+            .chineseSimplified: [
+                "600米后，左转进入 Main Street。", "150米后，左转进入 Main Street。", "左转进入 Main Street。",
+                "150米后，右转进入 Oak Avenue。", "右转进入 Oak Avenue。", "150米后到达目的地。", "已到达目的地。",
+            ],
+            .chineseTraditional: [
+                "600公尺後，左轉進入 Main Street。", "150公尺後，左轉進入 Main Street。", "左轉進入 Main Street。",
+                "150公尺後，右轉進入 Oak Avenue。", "右轉進入 Oak Avenue。", "150公尺後抵達目的地。", "已抵達目的地。",
+            ],
+        ]
+        for language in NavigationInstructionLanguageV1.allCases {
+            var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: language)
+            let said = ride(cityLegs, speed: 5, planner: &planner).map(\.text)
+            expectEqual(said, expected[language] ?? [], "\(language.rawValue) ride")
+        }
+        expectEqual(
+            SpokenDirectionsDistancePhrase.text(meters: 1_234, usesMetricSystem: true, language: .german),
+            "1,2 Kilometern", "German decimal comma, dative"
+        )
+        expectEqual(
+            SpokenDirectionsDistancePhrase.text(meters: 1_000, usesMetricSystem: true, language: .german),
+            "einem Kilometer", "German one kilometre"
+        )
+        var rerouted = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .chineseSimplified)
+        _ = rerouted.handle(.started)
+        _ = rerouted.handle(.rerouted)
+        expectEqual(spokenText(rerouted.handle(progress(distance: 500))),
+                    "正在重新规划路线。500米后，左转进入 Main Street。", "Chinese sentences join without a space")
+        var german = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .german)
+        _ = german.handle(.started)
+        expectEqual(spokenText(german.handle(progress(distance: 400, offRoute: true, savedRoute: true))),
+                    "Abseits der Route. Kehre zur gespeicherten Route zurück.", "German off route")
+        expectEqual(german.arrivalText(turn: NavigationTurnV1(kind: .arriveLeft)),
+                    "Du bist angekommen. Dein Ziel befindet sich links.", "German arrival side")
     }
 }

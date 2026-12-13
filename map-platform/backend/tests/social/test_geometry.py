@@ -1,4 +1,7 @@
+import json
 import unittest
+from pathlib import Path
+
 from map_platform.social.geometry import distance, route_progress, sanitize_track
 from map_platform.social.route_archive import validate_archive
 
@@ -40,5 +43,18 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(route_fingerprint([point(-33.8688, 151.2093), point(-33.86885, 151.20935)]),
                          '643bc165b37ae90cd785b174bcb26db6016f7c90cca19c8a5b41516bfc7ff8bf')
         self.assertNotEqual(route_fingerprint(points[:2]), expected)
+
+    def test_localized_steps_keep_the_strict_v1_format(self):
+        fixtures = Path(__file__).resolve().parents[4] / 'protocol/fixtures/route-archive-v1'
+        for writer in ('main', 'new'):
+            for route in ('imported-gpx', 'saved-route'):
+                with self.subTest(writer=writer, route=route):
+                    archive = json.loads((fixtures / f'{writer}-{route}.json').read_text())
+                    if route == 'imported-gpx':
+                        validate_archive(archive, library=False)
+                    validate_archive(archive, library=True)
+                    archive['route']['steps'][0]['turn'] = {'kind': 'left'}
+                    with self.assertRaisesRegex(ValueError, 'route_step_fields'):
+                        validate_archive(archive, library=True)
 
 if __name__ == '__main__': unittest.main()

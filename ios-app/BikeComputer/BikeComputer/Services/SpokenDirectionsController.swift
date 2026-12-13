@@ -22,12 +22,13 @@ final class SpokenDirectionsController {
     init(
         speaker: (any SpokenDirectionsSpeaking)? = nil,
         usesMetricSystem: Bool = Locale.current.measurementSystem == .metric,
+        language: NavigationInstructionLanguageV1 = .app,
         isEnabled: @escaping () -> Bool = { SpokenDirectionsPreference.isEnabled() },
         observesPreferenceChanges: Bool = true
     ) {
-        self.speaker = speaker ?? Self.systemSpeaker()
+        self.speaker = speaker ?? Self.systemSpeaker(in: language)
         self.isEnabled = isEnabled
-        planner = SpokenDirectionsPlannerV1(usesMetricSystem: usesMetricSystem)
+        planner = SpokenDirectionsPlannerV1(usesMetricSystem: usesMetricSystem, language: language)
         guard observesPreferenceChanges else { return }
         preferenceObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
@@ -73,9 +74,9 @@ final class SpokenDirectionsController {
         speaker.stopSpeaking()
     }
 
-    private static func systemSpeaker() -> any SpokenDirectionsSpeaking {
+    private static func systemSpeaker(in language: NavigationInstructionLanguageV1) -> any SpokenDirectionsSpeaking {
 #if canImport(AVFoundation) && os(iOS) && !HOST_TESTING
-        SystemSpokenDirectionsSpeaker()
+        SystemSpokenDirectionsSpeaker(language: language)
 #else
         SilentSpokenDirectionsSpeaker()
 #endif
@@ -105,6 +106,7 @@ final class SystemSpokenDirectionsSpeaker: NSObject, SpokenDirectionsSpeaking, A
         let kind: SpokenDirectionsAnnouncementV1.Kind
     }
 
+    private let language: NavigationInstructionLanguageV1
     private var synthesizer: AVSpeechSynthesizer?
     /// Holds each queued utterance, so its identifier stays unique until
     /// the synthesizer reports it finished or cancelled.
@@ -114,7 +116,8 @@ final class SystemSpokenDirectionsSpeaker: NSObject, SpokenDirectionsSpeaking, A
     private var releaseRetries = 0
     private var interruptionObserver: NSObjectProtocol?
 
-    override init() {
+    init(language: NavigationInstructionLanguageV1) {
+        self.language = language
         super.init()
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -153,8 +156,7 @@ final class SystemSpokenDirectionsSpeaker: NSObject, SpokenDirectionsSpeaking, A
             synthesizer.stopSpeaking(at: .immediate)
         }
         guard activateSession() else { return }
-        let utterance = AVSpeechUtterance(string: announcement.text)
-        utterance.voice = Self.voice
+        let utterance = Self.utterance(for: announcement, in: language)
         queued[ObjectIdentifier(utterance)] = Queued(utterance: utterance, kind: announcement.kind)
         synthesizer.speak(utterance)
     }
@@ -168,14 +170,16 @@ final class SystemSpokenDirectionsSpeaker: NSObject, SpokenDirectionsSpeaking, A
         releaseSessionIfIdle()
     }
 
-    /// Spoken directions are English in every app language (see
-    /// `RouteInstructionLanguage`): an English voice in the rider's regional
-    /// variant when there is one, matching the phrasing and the route text.
-    private static var voice: AVSpeechSynthesisVoice? {
-        let appLanguage = "en"
-        let current = AVSpeechSynthesisVoice.currentLanguageCode()
-        let code = current.hasPrefix(appLanguage) ? current : appLanguage
-        return AVSpeechSynthesisVoice(language: code) ?? AVSpeechSynthesisVoice(language: "en-US")
+    /// Use the planner's language, retaining a matching regional voice.
+    static func utterance(
+        for announcement: SpokenDirectionsAnnouncementV1,
+        in language: NavigationInstructionLanguageV1
+    ) -> AVSpeechUtterance {
+        let utterance = AVSpeechUtterance(string: announcement.text)
+        let code = language.speechVoiceLanguage(systemVoiceLanguage: AVSpeechSynthesisVoice.currentLanguageCode())
+        utterance.voice = AVSpeechSynthesisVoice(language: code) ??
+            AVSpeechSynthesisVoice(language: language.speechVoiceLanguage(systemVoiceLanguage: ""))
+        return utterance
     }
 
     private func activeSynthesizer() -> AVSpeechSynthesizer {

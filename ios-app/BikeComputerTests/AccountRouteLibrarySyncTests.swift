@@ -24,7 +24,10 @@ private final class LibraryServer: SocialRideNetworking {
     var owner: String? = "me"
     var changeAccountOnNextPut = false
     var refuseUploads: String?
+    var listFailure: Error?
     var onPut: (() -> Void)?
+    var onPatch: (() -> Void)?
+    var onDelete: (() -> Void)?
     var onList: (() -> Void)?
     var onDownload: (() -> Void)?
     var supportedProviders: [String]?
@@ -41,6 +44,7 @@ private final class LibraryServer: SocialRideNetworking {
         let payload = try body.map { try JSONSerialization.jsonObject(with: $0) as! [String: Any] }
         if path == "library/routes", method == "GET" {
             onList?()
+            if let listFailure { throw listFailure }
             var response: [String: Any] = ["items": rows.keys.sorted().map(item)]
             if let supportedProviders { response["supportedProviders"] = supportedProviders }
             return try JSONSerialization.data(withJSONObject: response)
@@ -68,10 +72,12 @@ private final class LibraryServer: SocialRideNetworking {
             rows[routeID] = Row(title: payload!["title"] as! String, archive: archive, hash: decoded["contentHash"] as! String,
                                 routeRevision: route["revision"] as! Int, provider: route["provider"] as! String, revision: revision)
         case "PATCH":
+            onPatch?()
             guard rows[routeID] != nil else { throw SocialFailure.server("not_found") }
             rows[routeID]!.title = payload!["title"] as! String
             rows[routeID]!.revision += 1
         case "DELETE":
+            onDelete?()
             guard parts.count == 6, parts[4] == "content-\(routeID)",
                   Int(parts[5]) == rows[routeID]?.revision else { throw SocialFailure.server("library_route_changed") }
             guard rows.removeValue(forKey: routeID) != nil else { throw SocialFailure.server("not_found") }
@@ -144,6 +150,8 @@ enum AccountRouteLibrarySyncTests {
     static func run() async throws {
         planner()
         try await accountIsolation()
+        try await migrationPreservesPresentRoutes()
+        try await accountDeletionRetirementAndFencing()
         try await roundTrip()
         try await savedBicinoRoutes()
         print("Account route library sync tests passed")
@@ -281,6 +289,296 @@ enum AccountRouteLibrarySyncTests {
         server.rows = original
         await make().sync(owner: "me")
         precondition(server.rows[id] == nil && phone.routes[id] == nil)
+    }
+
+    /// PRIV-013: pre-v2 migration must leave present routes in the deleted set
+    /// unbound instead of tombstoning them with an unowned `""` binding, and
+    /// absent unknown tombstones must not block deliberate re-import.
+    static func migrationPreservesPresentRoutes() async throws {
+        let suite = "bicino.routeMigration.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = LibraryServer(), phone = PhoneLibrary()
+        let reimported = UUID(), pendingPresent = UUID(), expiredStrava = UUID(), absentUnknown = UUID()
+        phone.routes[reimported.uuidString] = .init(title: "Re-imported GPX", hash: "a", revision: 1, provider: gpx)
+        phone.routes[pendingPresent.uuidString] = .init(title: "Local copy", hash: "p2", revision: 2, provider: gpx)
+        phone.routes[expiredStrava.uuidString] = .init(title: "Strava lease", hash: nil, revision: 1, provider: strava)
+
+        var state = AccountRouteSyncStateV1()
+        state.synced[reimported.uuidString] = .init(contentHash: "a", title: "Old GPX")
+        state.synced[pendingPresent.uuidString] = .init(contentHash: "p1", title: "Old local")
+        state.pendingDeletes.insert(pendingPresent.uuidString)
+        defaults.set(try JSONEncoder().encode(["me": state]), forKey: AccountRouteLibrarySync.stateKey)
+        defaults.set(try JSONEncoder().encode([
+            reimported.uuidString: Date.distantPast,
+            expiredStrava.uuidString: Date.distantPast,
+            absentUnknown.uuidString: Date.distantPast,
+        ]), forKey: AccountRouteLibrarySync.deletionLogKey)
+
+        server.rows[reimported.uuidString] = .init(
+            title: "Server copy", archive: PhoneLibrary.archive(reimported.uuidString, hash: "a", revision: 1, provider: gpx),
+            hash: "a", routeRevision: 1, provider: gpx, revision: 1)
+        server.rows[absentUnknown.uuidString] = .init(
+            title: "Deleted on phone", archive: PhoneLibrary.archive(absentUnknown.uuidString, hash: "u1", revision: 1, provider: gpx),
+            hash: "u1", routeRevision: 1, provider: gpx, revision: 1)
+
+        func make() -> AccountRouteLibrarySync {
+            AccountRouteLibrarySync(client: server, store: phone, defaults: defaults,
+                                    currentGeneration: { server.generation }, currentOwner: { server.owner })
+        }
+
+        let migrated = make()
+        // Present routes in the deleted set stay unbound: editable, reloadable,
+        // attachable, and never silently migrated or overwritten.
+        for present in [reimported, pendingPresent, expiredStrava] {
+            precondition(migrated.canEdit(present), "migrated present route must stay editable")
+            precondition(migrated.canAttach(present), "migrated present route must stay attachable")
+        }
+        server.owner = nil
+        for present in [reimported, pendingPresent, expiredStrava] {
+            precondition(migrated.canEdit(present), "unbound migrated present route stays editable while signed out")
+            precondition(!migrated.canAttach(present), "signed-out rider cannot attach")
+        }
+        server.owner = "me"
+        await migrated.sync(owner: "me")
+        precondition(phone.routes[reimported.uuidString]?.title == "Re-imported GPX",
+                     "unbound present route is not overwritten or renamed by server listing")
+        precondition(server.rows[reimported.uuidString]?.title == "Server copy",
+                     "unbound present route does not delete or mutate server copy without explicit attach")
+        precondition(server.rows[pendingPresent.uuidString] == nil,
+                     "unbound present route is not auto-uploaded without explicit attach")
+        precondition(phone.routes[absentUnknown.uuidString] == nil && server.rows[absentUnknown.uuidString] != nil,
+                     "absent unknown legacy deletion suppresses auto-download without deleting server copy")
+
+        // Explicit attach binds the present route and syncs it.
+        migrated.recordNewRoute(pendingPresent, hash: "p2")
+        await migrated.sync(owner: "me")
+        precondition(server.rows[pendingPresent.uuidString]?.hash == "p2",
+                     "explicitly attached present route syncs normally")
+
+        // Deliberate re-import of an absent unknown tombstone is allowed, both
+        // while signed out (leaving it unbound) and while signed in.
+        server.owner = nil
+        precondition(migrated.canEdit(absentUnknown), "absent unknown tombstone must not block deliberate re-import")
+        phone.routes[absentUnknown.uuidString] = .init(title: "Re-imported offline", hash: "u2", revision: 2, provider: gpx)
+        migrated.recordNewRoute(absentUnknown, hash: "u2")
+        precondition(migrated.canEdit(absentUnknown), "re-imported route while signed out stays unbound and editable")
+        server.owner = "me"
+        precondition(migrated.canAttach(absentUnknown), "cleared tombstone can be explicitly attached once signed in")
+
+        // Self-heal an already-persisted v2 bindings store that erroneously
+        // tombstoned a present route with owner "".
+        let healedID = UUID()
+        phone.routes[healedID.uuidString] = .init(title: "Locked by earlier v2", hash: "h1", revision: 1, provider: gpx)
+        let brokenJSON = #"{"\#(healedID.uuidString)":{"owner":"","deleting":true}}"#
+        defaults.set(Data(brokenJSON.utf8), forKey: "accountRouteLibrarySync.bindings.v2")
+        let healed = make()
+        precondition(healed.canEdit(healedID) && healed.canAttach(healedID),
+                     "already-persisted empty-owner tombstone on a present route is repaired on load")
+    }
+
+    /// PRIV-014: bindings and sync state survive sign-out and account switch,
+    /// retire ONLY for a proven deleted UID leaving files unbound, and fence
+    /// in-flight or stale sync rounds from recreating revoked ownership.
+    static func accountDeletionRetirementAndFencing() async throws {
+        let suite = "bicino.routeRetirement.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let server = LibraryServer(), phone = PhoneLibrary()
+        func make() -> AccountRouteLibrarySync {
+            AccountRouteLibrarySync(client: server, store: phone, defaults: defaults,
+                                    currentGeneration: { server.generation }, currentOwner: { server.owner })
+        }
+
+        let aliceRoute = UUID(), alicePendingDelete = UUID(), bobRoute = UUID()
+        let sync = make()
+        var bindingChanges = 0
+        sync.onBindingsChanged = { bindingChanges += 1 }
+        phone.onSave = { sync.recordNewRoute($0, hash: $1) }
+        phone.onDelete = { sync.recordLocalDeletion(routeID: UUID(uuidString: $0)!) }
+
+        // Alice syncs two routes, then queues a local delete on one.
+        server.owner = "uid-alice"
+        phone.routes[aliceRoute.uuidString] = .init(title: "Alice route", hash: "a1", revision: 1, provider: gpx)
+        phone.routes[alicePendingDelete.uuidString] = .init(title: "Alice deleted", hash: "a2", revision: 1, provider: gpx)
+        await sync.sync(owner: "uid-alice")
+        precondition(Set(server.rows.keys) == [aliceRoute.uuidString, alicePendingDelete.uuidString])
+        phone.riderDeletes(alicePendingDelete.uuidString)
+
+        // Bob signs in and syncs his own route. Switching accounts does NOT retire Alice.
+        server.owner = "uid-bob"
+        server.generation = UUID()
+        server.rows = [:]
+        phone.routes[bobRoute.uuidString] = .init(title: "Bob route", hash: "b1", revision: 1, provider: gpx)
+        await sync.sync(owner: "uid-bob")
+        precondition(server.rows[bobRoute.uuidString] != nil && server.rows[aliceRoute.uuidString] == nil)
+        precondition(!sync.canEdit(aliceRoute) && !sync.canAttach(aliceRoute),
+                     "account switch keeps Alice's route protected")
+        precondition(!sync.state(owner: "uid-alice").synced.isEmpty,
+                     "account switch keeps Alice's sync state")
+
+        // Mere sign-out does NOT retire either account's bindings or sync state.
+        server.owner = nil
+        server.generation = UUID()
+        precondition(!sync.canEdit(aliceRoute) && !sync.canEdit(bobRoute),
+                     "sign-out keeps both accounts' synced routes protected")
+        precondition(!sync.state(owner: "uid-alice").synced.isEmpty && !sync.state(owner: "uid-bob").synced.isEmpty)
+
+        // Proven deletion of Alice retires ONLY Alice's sync state and bindings
+        // (including pending deletes) while leaving Alice's local file unbound
+        // and Bob's state/bindings intact.
+        let changesBefore = bindingChanges
+        sync.retireDeletedAccount(owner: "uid-alice")
+        precondition(bindingChanges > changesBefore, "retiring bindings notifies observers")
+        precondition(phone.routes[aliceRoute.uuidString]?.title == "Alice route",
+                     "retiring deleted account keeps local route file on phone")
+        precondition(sync.canEdit(aliceRoute) && sync.canEdit(alicePendingDelete),
+                     "retired account's routes become unbound and editable while signed out")
+        precondition(!sync.canEdit(bobRoute), "Bob's route stays protected while signed out")
+        precondition(sync.state(owner: "uid-alice").synced.isEmpty && sync.state(owner: "uid-alice").refused.isEmpty,
+                     "Alice's sync state is cleared")
+        precondition(!sync.state(owner: "uid-bob").synced.isEmpty, "Bob's sync state is preserved")
+
+        // Persistence across restart: reload a fresh instance from UserDefaults.
+        server.owner = "uid-bob"
+        server.generation = UUID()
+        let restarted = make()
+        precondition(restarted.state(owner: "uid-alice").synced.isEmpty && !restarted.state(owner: "uid-bob").synced.isEmpty)
+        precondition(restarted.canEdit(aliceRoute) && restarted.canAttach(aliceRoute),
+                     "retired routes are editable and attachable by a new account after restart")
+        precondition(restarted.canEdit(bobRoute) && !restarted.canAttach(bobRoute),
+                     "Bob's route stays bound to Bob after restart")
+
+        // Bob syncing does NOT auto-upload Alice's unbound route or overwrite it.
+        await restarted.sync(owner: "uid-bob")
+        precondition(server.rows[aliceRoute.uuidString] == nil,
+                     "unbound retired route is never auto-uploaded to another account without explicit action")
+        server.rows[aliceRoute.uuidString] = .init(
+            title: "Bob collision", archive: PhoneLibrary.archive(aliceRoute.uuidString, hash: "other", revision: 1, provider: gpx),
+            hash: "other", routeRevision: 1, provider: gpx, revision: 1)
+        await restarted.sync(owner: "uid-bob")
+        precondition(phone.routes[aliceRoute.uuidString]?.title == "Alice route",
+                     "unbound retired route is never silently overwritten by another account")
+        precondition(server.rows[aliceRoute.uuidString]?.title == "Bob collision",
+                     "unbound retired route does not mutate a colliding remote copy without explicit action")
+
+        // Explicit attach lets Bob opt in and upload to his library.
+        server.rows[aliceRoute.uuidString] = nil
+        restarted.recordNewRoute(aliceRoute, hash: "a1")
+        await restarted.sync(owner: "uid-bob")
+        precondition(server.rows[aliceRoute.uuidString]?.hash == "a1" &&
+                     server.rows[aliceRoute.uuidString]?.title == "Alice route",
+                     "explicit attach uploads the retired route to the new account")
+
+        // In-flight stale sync fencing: retiring an account during GET list,
+        // PUT upload, GET download, PATCH rename, or DELETE must NEVER recreate
+        // its bindings or sync state, even before session generation changes.
+        let fenceSuite = "bicino.routeFence.\(UUID())"
+        let fenceServer = LibraryServer(), fencePhone = PhoneLibrary()
+        let fenceDefaults = UserDefaults(suiteName: fenceSuite)!
+        defer { fenceDefaults.removePersistentDomain(forName: fenceSuite) }
+        let fenceSync = AccountRouteLibrarySync(client: fenceServer, store: fencePhone, defaults: fenceDefaults,
+                                                currentGeneration: { fenceServer.generation }, currentOwner: { fenceServer.owner })
+        fencePhone.onSave = { fenceSync.recordNewRoute($0, hash: $1) }
+        fencePhone.onDelete = { fenceSync.recordLocalDeletion(routeID: UUID(uuidString: $0)!) }
+
+        // 1. Retire during PUT upload (same generation & owner still reported).
+        fenceServer.owner = "uid-put"
+        fenceServer.generation = UUID()
+        let putID = UUID()
+        fencePhone.routes[putID.uuidString] = .init(title: "In-flight upload", hash: "u1", revision: 1, provider: gpx)
+        fenceServer.onPut = { fenceSync.retireDeletedAccount(owner: "uid-put") }
+        await fenceSync.sync(owner: "uid-put")
+        fenceServer.onPut = nil
+        precondition(fenceSync.state(owner: "uid-put").synced.isEmpty, "in-flight PUT cannot recreate sync state after retirement")
+        fenceServer.owner = nil
+        precondition(fenceSync.canEdit(putID), "in-flight PUT cannot recreate binding after retirement")
+
+        // 2. Stale queued sync under the SAME retired generation does nothing.
+        fenceServer.owner = "uid-put"
+        let callsBeforeStale = fenceServer.calls.count
+        await fenceSync.sync(owner: "uid-put")
+        precondition(fenceServer.calls.count == callsBeforeStale, "stale sync under retired generation sends no requests")
+        precondition(!fenceSync.canAttach(putID), "retired generation cannot re-attach to deleted account")
+
+        // 3. Retire during GET download (would otherwise create Binding & import).
+        fenceServer.owner = "uid-dl"
+        fenceServer.generation = UUID()
+        let dlID = UUID()
+        fenceServer.rows = [dlID.uuidString: .init(
+            title: "Remote route", archive: PhoneLibrary.archive(dlID.uuidString, hash: "d1", revision: 1, provider: gpx),
+            hash: "d1", routeRevision: 1, provider: gpx, revision: 1)]
+        fenceServer.onDownload = { fenceSync.retireDeletedAccount(owner: "uid-dl") }
+        await fenceSync.sync(owner: "uid-dl")
+        fenceServer.onDownload = nil
+        precondition(fencePhone.routes[dlID.uuidString] == nil, "in-flight download after retirement does not import route")
+        precondition(fenceSync.state(owner: "uid-dl").synced.isEmpty, "in-flight download after retirement does not recreate state")
+        fenceServer.owner = nil
+        precondition(fenceSync.canEdit(dlID), "in-flight download after retirement does not recreate binding")
+
+        // 4. Retire during PATCH renameRemote.
+        fenceServer.owner = "uid-patch"
+        fenceServer.generation = UUID()
+        fenceServer.rows = [:]
+        let patchID = UUID()
+        fencePhone.routes[patchID.uuidString] = .init(title: "Before", hash: "p1", revision: 1, provider: gpx)
+        await fenceSync.sync(owner: "uid-patch")
+        fencePhone.routes[patchID.uuidString]!.title = "After"
+        fenceServer.onPatch = { fenceSync.retireDeletedAccount(owner: "uid-patch") }
+        await fenceSync.sync(owner: "uid-patch")
+        fenceServer.onPatch = nil
+        precondition(fenceSync.state(owner: "uid-patch").synced.isEmpty, "in-flight PATCH cannot recreate sync state after retirement")
+        fenceServer.owner = nil
+        precondition(fenceSync.canEdit(patchID), "in-flight PATCH cannot keep binding after retirement")
+
+        // 5. Retire during DELETE deleteRemote.
+        fenceServer.owner = "uid-del"
+        fenceServer.generation = UUID()
+        fenceServer.rows = [:]
+        let delID = UUID()
+        fencePhone.routes[delID.uuidString] = .init(title: "To delete", hash: "x1", revision: 1, provider: gpx)
+        await fenceSync.sync(owner: "uid-del")
+        fencePhone.riderDeletes(delID.uuidString)
+        fenceServer.onDelete = { fenceSync.retireDeletedAccount(owner: "uid-del") }
+        await fenceSync.sync(owner: "uid-del")
+        fenceServer.onDelete = nil
+        precondition(fenceSync.state(owner: "uid-del").synced.isEmpty, "in-flight DELETE cannot recreate sync state after retirement")
+
+        // 6. Retire during GET library/routes.
+        fenceServer.owner = "uid-list"
+        fenceServer.generation = UUID()
+        let listID = UUID()
+        fenceServer.rows = [listID.uuidString: .init(
+            title: "Listed", archive: PhoneLibrary.archive(listID.uuidString, hash: "l1", revision: 1, provider: gpx),
+            hash: "l1", routeRevision: 1, provider: gpx, revision: 1)]
+        fenceServer.onList = { fenceSync.retireDeletedAccount(owner: "uid-list") }
+        await fenceSync.sync(owner: "uid-list")
+        fenceServer.onList = nil
+        precondition(fencePhone.routes[listID.uuidString] == nil && fenceSync.state(owner: "uid-list").synced.isEmpty,
+                     "in-flight listing after retirement writes neither routes nor state")
+
+        // 7. Authenticated account_deleting / account_deleted retires only that UID,
+        // while identityMissing / authentication_required / account_unavailable do not.
+        fenceServer.owner = "uid-web"
+        fenceServer.generation = UUID()
+        fenceServer.rows = [:]
+        let webID = UUID()
+        fencePhone.routes[webID.uuidString] = .init(title: "Web deleted", hash: "w1", revision: 1, provider: gpx)
+        await fenceSync.sync(owner: "uid-web")
+        for nonDeletion in [SocialFailure.identityMissing, .server("authentication_required"),
+                            .server("account_unavailable"), .unavailable] {
+            fenceServer.listFailure = nonDeletion
+            await fenceSync.sync(owner: "uid-web")
+            fenceServer.owner = nil
+            precondition(!fenceSync.canEdit(webID), "non-deletion failure \(nonDeletion) must not retire bindings")
+            fenceServer.owner = "uid-web"
+        }
+        fenceServer.listFailure = SocialFailure.server("account_deleted")
+        await fenceSync.sync(owner: "uid-web")
+        fenceServer.listFailure = nil
+        fenceServer.owner = nil
+        precondition(fenceSync.canEdit(webID) && fenceSync.state(owner: "uid-web").synced.isEmpty,
+                     "authenticated account_deleted retires the deleted account's bindings and state")
     }
 
     static func roundTrip() async throws {

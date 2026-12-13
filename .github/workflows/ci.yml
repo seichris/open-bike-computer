@@ -574,7 +574,7 @@ jobs:
         env:
           EPAPER_LVGL_SOURCE: ${{ runner.temp }}/epaper-lvgl
         run: python3 "${{ github.workspace }}/tools/dev_check.py" --check device-strings-measure --report "$RUNNER_TEMP/dev-checks/device-strings-measure/results.json"
-      - name: Device screens match the English render baseline
+      - name: Device screens match the multilingual render baseline
         if: contains(fromJSON(needs.changes.outputs.firmware_host_checks), 'device-screens-render')
         env:
           EPAPER_LVGL_SOURCE: ${{ runner.temp }}/epaper-lvgl

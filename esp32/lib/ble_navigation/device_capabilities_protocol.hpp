@@ -6,6 +6,11 @@
 #include <stdint.h>
 
 namespace device_capabilities_protocol {
+constexpr uint8_t EXPLICIT_LEASE_CLIENT_VERSION =
+    ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_MINIMUM_CLIENT_VERSION;
+constexpr uint8_t TWO_LINK_CLIENT_VERSION =
+    ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_MINIMUM_CLIENT_VERSION;
+
 
 constexpr uint8_t CAP2_CLIENT_VERSION =
     ride_ble_protocol_generated::STREET_LABELS_MINIMUM_CLIENT_VERSION;
@@ -159,6 +164,32 @@ inline bool supportsMapNavigationGuidanceSize(uint8_t clientVersion,
          clientVersion >= ride_ble_protocol_generated::
                               EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_MINIMUM_CLIENT_VERSION;
 }
+// The device's languages (CAP2 record 7, map setting 42, two-part turn
+// instructions). Every CAP2 client gets the record: earlier clients skip an
+// unknown record and bit, and a Watch at its own client version still needs
+// the letter set to spell names. An app from client version 43 on does not
+// navigate a Bicino that lacks the bit.
+inline bool supportsDeviceLanguage(uint8_t clientVersion) {
+  return clientVersion >= CAP2_CLIENT_VERSION;
+}
+// version, available languages (u16le, bit 1 << LanguageId), active
+// LanguageId, letter set.
+inline bool encodeDeviceLanguageRecord(uint16_t availableLanguages,
+                                       uint8_t activeLanguage,
+                                       uint8_t letterSet, uint8_t *output,
+                                       size_t capacity) {
+  if (output == nullptr ||
+      capacity < ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES ||
+      activeLanguage >= 16 || (availableLanguages & 1u) == 0 ||
+      (availableLanguages & (1u << activeLanguage)) == 0)
+    return false;
+  output[0] = ride_ble_protocol_generated::DEVICE_LANGUAGE_VERSION;
+  output[1] = static_cast<uint8_t>(availableLanguages);
+  output[2] = static_cast<uint8_t>(availableLanguages >> 8);
+  output[3] = activeLanguage;
+  output[4] = letterSet;
+  return true;
+}
 inline bool supportsMapNavigationOrientation(uint8_t clientVersion,
                                               bool implementationEnabled) {
   return implementationEnabled &&
@@ -200,10 +231,12 @@ constexpr uint32_t SUPPORTED_FEATURES =
     generated::SCREEN_CONFIGURATION_V1_FEATURE | generated::WORLD_RADIO_FEATURE |
     generated::WORKOUT_ZONES_V1_FEATURE | generated::TOPOGRAPHIC_CONTOURS_FEATURE;
 constexpr uint32_t UNSUPPORTED_EXTENDED_FEATURES =
+    generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE |
     generated::EXTENDED_MAP_POIS_FEATURE |
     generated::EXTENDED_FINE_HILLSHADE_FEATURE |
     generated::EXTENDED_NAVIGATION_TERRAIN_3D_FEATURE;
 constexpr uint32_t SUPPORTED_EXTENDED_FEATURES =
+    generated::EXTENDED_EXPLICIT_LEASE_FEATURE |
     generated::EXTENDED_GROUP_RIDERS_V1_FEATURE |
     generated::EXTENDED_FRIEND_MARKER_SCALE_V1_FEATURE |
     generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE |
@@ -214,7 +247,9 @@ constexpr uint32_t SUPPORTED_EXTENDED_FEATURES =
     generated::EXTENDED_ROUTE_REFERENCE_TRACK_V1_FEATURE |
     // The board draws the same Map + Navigation overlay.
     generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE |
-    generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_FEATURE;
+    generated::EXTENDED_MAP_NAVIGATION_GUIDANCE_SIZE_FEATURE |
+    // E-paper draws the European languages (plan decision 8).
+    generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE;
 static_assert((UNSUPPORTED_FEATURES & SUPPORTED_FEATURES) == 0 &&
                   (UNSUPPORTED_FEATURES | SUPPORTED_FEATURES) ==
                       generated::ALL_FEATURES,
@@ -236,15 +271,19 @@ constexpr size_t BOARD_DISPLAY_TLV_BYTES =
     2 + ride_ble_protocol_generated::BOARD_DISPLAY_PAYLOAD_BYTES;
 constexpr size_t POSITION_SOURCE_TLV_BYTES =
     2 + ride_ble_protocol_generated::POSITION_SOURCE_PAYLOAD_BYTES;
+constexpr size_t DEVICE_LANGUAGE_TLV_BYTES =
+    2 + ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES;
 constexpr size_t CAP2_MAX_BYTES =
     CAP2_BASE_BYTES + 2 + POWER_BUTTON_CONFIG_BYTES +
     SCREEN_CONFIGURATION_TLV_BYTES + EXTENDED_FEATURE_TLV_BYTES +
-    BOARD_DISPLAY_TLV_BYTES + POSITION_SOURCE_TLV_BYTES;
+    BOARD_DISPLAY_TLV_BYTES + POSITION_SOURCE_TLV_BYTES +
+    DEVICE_LANGUAGE_TLV_BYTES;
 constexpr size_t CAP2_MAX_BYTES_WITH_NAVIGATION_BATTERY_SAVING =
     CAP2_MAX_BYTES + NAVIGATION_BATTERY_SAVING_TLV_BYTES;
 
-// Append display, position source, and Battery Saving in that order. Older
-// responses retain their byte layout when optional records are absent.
+// Append display, position source, Battery Saving and the device language
+// in that order. Older responses retain their byte layout when optional
+// records are absent.
 inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
                          bool includePowerConfig, uint8_t *output,
                          size_t capacity, const uint8_t *additionalTLV = nullptr,
@@ -252,7 +291,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
                          uint32_t extendedFeatureFlags = 0,
                          const uint8_t *displayMetadata = nullptr,
                          const uint8_t *positionSource = nullptr,
-                         const bool *navigationBatterySaving = nullptr) {
+                         const bool *navigationBatterySaving = nullptr,
+                         const uint8_t *deviceLanguage = nullptr) {
   if (additionalTLVLength > SCREEN_CONFIGURATION_TLV_BYTES)
     return 0;
   const size_t displayBytes =
@@ -261,12 +301,15 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
       positionSource != nullptr ? POSITION_SOURCE_TLV_BYTES : 0;
   const size_t navigationBytes = navigationBatterySaving != nullptr
       ? NAVIGATION_BATTERY_SAVING_TLV_BYTES : 0;
+  const size_t languageBytes =
+      deviceLanguage != nullptr ? DEVICE_LANGUAGE_TLV_BYTES : 0;
   const size_t required = CAP2_BASE_BYTES +
                           (includePowerConfig ? 2 + POWER_BUTTON_CONFIG_BYTES
                                               : 0) +
                           additionalTLVLength +
                           (extendedFeatureFlags != 0 ? EXTENDED_FEATURE_TLV_BYTES : 0) +
-                          displayBytes + positionBytes + navigationBytes;
+                          displayBytes + positionBytes + navigationBytes +
+                          languageBytes;
   if (output == nullptr || capacity < required ||
       (includePowerConfig && powerConfig == nullptr) ||
       (additionalTLVLength != 0 && additionalTLV == nullptr))
@@ -294,8 +337,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
   }
   if (extendedFeatureFlags != 0) {
     const size_t offset =
-        required - navigationBytes - positionBytes - displayBytes -
-        EXTENDED_FEATURE_TLV_BYTES;
+        required - languageBytes - navigationBytes - positionBytes -
+        displayBytes - EXTENDED_FEATURE_TLV_BYTES;
     output[offset] = ride_ble_protocol_generated::EXTENDED_FEATURE_TLV_TYPE;
     output[offset + 1] = 4;
     for (uint8_t index = 0; index < 4; ++index)
@@ -304,7 +347,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
   }
   if (displayMetadata != nullptr) {
     const size_t offset =
-        required - navigationBytes - positionBytes - BOARD_DISPLAY_TLV_BYTES;
+        required - languageBytes - navigationBytes - positionBytes -
+        BOARD_DISPLAY_TLV_BYTES;
     output[offset] = ride_ble_protocol_generated::BOARD_DISPLAY_TLV_TYPE;
     output[offset + 1] = ride_ble_protocol_generated::BOARD_DISPLAY_PAYLOAD_BYTES;
     for (size_t index = 0;
@@ -312,7 +356,8 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
       output[offset + 2 + index] = displayMetadata[index];
   }
   if (positionSource != nullptr) {
-    const size_t offset = required - navigationBytes - POSITION_SOURCE_TLV_BYTES;
+    const size_t offset =
+        required - languageBytes - navigationBytes - POSITION_SOURCE_TLV_BYTES;
     output[offset] = ride_ble_protocol_generated::POSITION_SOURCE_TLV_TYPE;
     output[offset + 1] =
         ride_ble_protocol_generated::POSITION_SOURCE_PAYLOAD_BYTES;
@@ -322,10 +367,19 @@ inline size_t encodeCap2(uint32_t featureFlags, const uint8_t *powerConfig,
       output[offset + 2 + index] = positionSource[index];
   }
   if (navigationBatterySaving != nullptr) {
-    const size_t offset = required - navigationBytes;
+    const size_t offset = required - languageBytes - navigationBytes;
     output[offset] = ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_TLV_TYPE;
     output[offset + 1] = ride_ble_protocol_generated::NAVIGATION_BATTERY_SAVING_PAYLOAD_BYTES;
     output[offset + 2] = *navigationBatterySaving ? 1 : 0;
+  }
+  if (deviceLanguage != nullptr) {
+    const size_t offset = required - languageBytes;
+    output[offset] = ride_ble_protocol_generated::DEVICE_LANGUAGE_TLV_TYPE;
+    output[offset + 1] = ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES;
+    for (size_t index = 0;
+         index < ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES;
+         ++index)
+      output[offset + 2 + index] = deviceLanguage[index];
   }
   return required;
 }

@@ -405,6 +405,21 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
         self.assertIn("friendLive.pendingIDs", privacy)
         self.assertIn("friendLive.stopSharingWithAll()", privacy)
         self.assertNotIn("until you choose to share it in a group ride", privacy)
+        app_delegate = (IOS_PROJECT / "BikeComputer" / "BikeComputerApp.swift").read_text()
+        self.assertIn("social.onAccountDeleted =", app_delegate)
+        self.assertIn("routeLibrarySync?.retireDeletedAccount(owner: accountUID)", app_delegate)
+        self.assertIn("routeLibrarySync.onBindingsChanged =", app_delegate)
+        social_coordinator = (IOS_PROJECT / "BikeComputer" / "Managers" / "SocialCoordinator.swift").read_text()
+        self.assertIn("deletion.onConfirmed =", social_coordinator)
+        recovery = social_coordinator.split("func recoverDeletion() async {", 1)[1].split("private func retireDeletedAccount", 1)[0]
+        self.assertLess(recovery.index("guard session.state != .restoring"), recovery.index("await deletion.recoverPending()"))
+        changes = social_coordinator.split("private func sessionChanged(", 1)[1]
+        for state in ("signedIn", "signedOut"):
+            self.assertIn("await recoverDeletion()", changes.split(f"case .{state}:", 1)[1].split("case .", 1)[0])
+        finish = social_coordinator.split("private func finishDeletion(", 1)[1].split("func handleLink(", 1)[0]
+        self.assertLess(finish.index("retireDeletedAccount("), finish.index("SocialAccountDeletion.shouldSignOut("))
+        sign_out = social_coordinator.split("func signOut() async throws {", 1)[1].split("func deleteAccount()", 1)[0]
+        self.assertNotIn("retireDeletedAccount", sign_out)
 
     def test_watch_settings_exposes_version_and_privacy_policy(self):
         watch_root = (

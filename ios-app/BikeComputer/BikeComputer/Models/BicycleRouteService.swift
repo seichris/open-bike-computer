@@ -173,17 +173,6 @@ nonisolated extension SavedRouteStretchV1 {
 }
 
 nonisolated extension RouteStretchFormat {
-    /// Writes the notice for a leg asked in `localeIdentifier`, or nil when
-    /// that language is not English. Valhalla writes its instructions in the
-    /// request's language, and an English sentence inside a German one would
-    /// reach spoken directions, the Watch and the bike computer. The map and
-    /// the summary line mark the walk in every language.
-    static func walkNoticeWriter(localeIdentifier: String) -> ((Double) -> String)? {
-        let language = BicycleDetourServiceRequestV1.languageTag(localeIdentifier)
-            .split(separator: "-").first?.lowercased()
-        return language == "en" ? { walkNotice(meters: $0) } : nil
-    }
-
     /// The summary line of a plan's stretches.
     static func summary(
         of stretches: [RouteStretchV1],
@@ -480,7 +469,7 @@ nonisolated enum BicycleRouteServiceDecoderV1 {
                   sourceLabel: query.originLabel,
                   destinationLabel: query.destinationLabel,
                   localeIdentifier: query.localeIdentifier,
-                  walkNotice: RouteStretchFormat.walkNoticeWriter(localeIdentifier: query.localeIdentifier)
+                  walkNotices: true
               ) else {
             return nil
         }

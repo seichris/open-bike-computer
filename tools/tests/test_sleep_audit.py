@@ -355,7 +355,7 @@ int main() {
   requested(context);
   assert(policy::valid(retained) && retained.acceptedRequestRecords == 15);
   const auto recordsBefore=ride_diagnostics::records.size();
-  recorderSealed(true); panelRequested(false); peripheralsReturned();
+  recorderSealed(true); panelRequested(false); imuStandby(2); peripheralsReturned();
   entering(0, 0, policy::kNotAttempted, 0, 1, 1);
   assert(policy::valid(retained));
   assert(ride_diagnostics::records.size() == recordsBefore);
@@ -381,6 +381,8 @@ int main() {
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(contents)
+            policy = "waveshare_board/axp2101_register_policy.hpp"
+            shutil.copyfile(POWER.parent / policy, root / "lib" / policy)
             (root / "lib/power").mkdir()
             for name in ("sleep_audit.cpp", "sleep_audit.hpp", "sleep_audit_policy.hpp"):
                 shutil.copyfile(POWER / name, root / "lib/power" / name)
@@ -391,6 +393,7 @@ int main() {
                     output = self.compile_run(harness_path, root,
                         (board, "CONFIG_NEWLIB_TIME_SYSCALL_USE_RTC_HRT=1"))
                     records = [json.loads(line) for line in output.splitlines()]
+                    self.assertTrue(any("imu_standby=2" in x["state"] for x in records))
                     self.assertTrue(any("confirmed_deep_sleep" in x["state"] for x in records))
                     self.assertTrue(any("interval_ms=172800000" in x["state"] for x in records))
                     self.assertTrue(any("interval_ms=unknown" in x["state"] for x in records))

@@ -14,13 +14,16 @@ int main() {
   PendingRequest pending;
   assert(pending.take().empty());
 
+  assert(pending.empty() && !pending.transitionPending());
   pending.merge(Action::EnableMap, NotifyMap);
+  assert(!pending.empty() && pending.transitionPending());
   pending.merge(Action::None, NotifyGeneric);
   auto request = pending.take();
   assert(request.action == Action::EnableMap);
   assert(request.notifications == (NotifyMap | NotifyGeneric));
 
   pending.merge(Action::None, NotifyRendererDiagnostics);
+  assert(!pending.empty() && !pending.transitionPending());
   pending.merge(Action::None, NotifyMap);
   request = pending.take();
   assert(request.action == Action::None);

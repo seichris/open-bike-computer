@@ -380,12 +380,14 @@ struct WatchDirectRidePreparationRequestV1: Codable, Equatable, Sendable {
     let preparationID: UUID
     let operation: WatchDirectRidePreparationOperationV1
     let deviceID: String
+    let supportsConnectedYield: Bool?
 
     init(
         requestID: UUID = UUID(),
         preparationID: UUID,
         operation: WatchDirectRidePreparationOperationV1,
-        deviceID: String
+        deviceID: String,
+        supportsConnectedYield: Bool? = true
     ) throws {
         let deviceID = deviceID.lowercased()
         guard deviceID.count == 32,
@@ -399,6 +401,7 @@ struct WatchDirectRidePreparationRequestV1: Codable, Equatable, Sendable {
         self.preparationID = preparationID
         self.operation = operation
         self.deviceID = deviceID
+        self.supportsConnectedYield = supportsConnectedYield
     }
 
     func validated() throws -> Self {
@@ -409,7 +412,8 @@ struct WatchDirectRidePreparationRequestV1: Codable, Equatable, Sendable {
             requestID: requestID,
             preparationID: preparationID,
             operation: operation,
-            deviceID: deviceID
+            deviceID: deviceID,
+            supportsConnectedYield: supportsConnectedYield
         )
     }
 
@@ -562,22 +566,25 @@ struct WatchDirectRidePreparationResponseV1: Codable, Equatable, Sendable {
     let errorCode: String?
     /// Absent from earlier iPhone builds and ignored by earlier Watch builds.
     let phoneActivity: WatchDirectRidePhoneActivityV1?
+    let connectedYield: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case schema, requestID, accepted, errorCode, phoneActivity
+        case schema, requestID, accepted, errorCode, phoneActivity, connectedYield
     }
 
     init(
         requestID: UUID,
         accepted: Bool,
         errorCode: String? = nil,
-        phoneActivity: WatchDirectRidePhoneActivityV1? = nil
+        phoneActivity: WatchDirectRidePhoneActivityV1? = nil,
+        connectedYield: Bool? = nil
     ) {
         schema = Self.schemaVersion
         self.requestID = requestID
         self.accepted = accepted
         self.errorCode = errorCode.map { String($0.prefix(64)) }
         self.phoneActivity = phoneActivity
+        self.connectedYield = connectedYield
     }
 
     init(from decoder: Decoder) throws {
@@ -585,6 +592,7 @@ struct WatchDirectRidePreparationResponseV1: Codable, Equatable, Sendable {
         schema = try values.decode(Int.self, forKey: .schema)
         requestID = try values.decode(UUID.self, forKey: .requestID)
         accepted = try values.decode(Bool.self, forKey: .accepted)
+        connectedYield = try values.decodeIfPresent(Bool.self, forKey: .connectedYield)
         errorCode = try values.decodeIfPresent(String.self, forKey: .errorCode)
         // A later iPhone may name an activity this build does not know. The
         // rejection still applies, so the activity reads as unspecified.
@@ -604,6 +612,7 @@ struct WatchDirectRidePreparationResponseV1: Codable, Equatable, Sendable {
         try values.encode(accepted, forKey: .accepted)
         try values.encodeIfPresent(errorCode, forKey: .errorCode)
         try values.encodeIfPresent(phoneActivity, forKey: .phoneActivity)
+        try values.encodeIfPresent(connectedYield, forKey: .connectedYield)
     }
 
     func validated() throws -> Self {

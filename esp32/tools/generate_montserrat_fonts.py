@@ -25,6 +25,7 @@ The shipped fonts are LVGL-compressed (``LV_USE_FONT_COMPRESSED 1``);
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -41,10 +42,20 @@ FONTAWESOME_WOFF = "FontAwesome5-Solid+Brands+Regular.woff"
 
 SIZES = (8, 10, 12, 14, 16, 18, 24, 32, 38, 48)
 BPP = 4
-# LVGL's built-in range: printable ASCII, the degree sign and the bullet.
+# Printable ASCII, Western and Central European names, Romanian, and punctuation.
 # Montserrat has no glyph for U+007F, so the fonts end at U+007E.
-BASE_RANGE = "0x20-0x7F,0xB0,0x2022"
-BASE_CODE_POINTS = frozenset(range(0x20, 0x7F)) | {0xB0, 0x2022}
+BASE_RANGE = ("0x20-0x7E,0xA1,0xAB,0xB0,0xBB,0xBF,0xC0-0x17F,0x218-0x21B,"
+              "0x2010,0x2012,0x2013,0x2014,0x2018,0x2019,0x201A,0x201C,0x201D,0x201E,0x2022,0x2026")
+BASE_CODE_POINTS = frozenset(cp for token in BASE_RANGE.split(",")
+                             for bounds in [token.split("-")]
+                             for cp in range(int(bounds[0], 16), int(bounds[-1], 16) + 1))
+NOTO_TTF = "NotoSansSC-Regular.ttf"
+
+
+def chinese_points(size: int) -> frozenset[int]:
+    glyphs = json.loads((ESP32_ROOT / "i18n/generated/glyphs.json").read_text())["montserrat"]
+    return frozenset(ord(c) for c in glyphs.get(str(size), "") if ord(c) >= 0x3000)
+
 
 # Code points of the LV_SYMBOL_* macros in LVGL 9.2 lv_symbol_def.h, decoded
 # from the UTF-8 strings (the header's hex comments are not all accurate;
@@ -110,7 +121,7 @@ def symbols_for(size: int) -> tuple[str, ...]:
 
 
 def code_points_for(size: int) -> frozenset[int]:
-    return frozenset(LV_SYMBOLS[name] for name in symbols_for(size))
+    return frozenset(LV_SYMBOLS[name] for name in symbols_for(size)) | chinese_points(size)
 
 
 def font_name(size: int) -> str:
@@ -128,7 +139,7 @@ def output_path(out_dir: Path, size: int) -> Path:
 
 
 def symbol_range_argument(size: int) -> str:
-    return ",".join(str(cp) for cp in sorted(code_points_for(size)))
+    return ",".join(str(cp) for cp in sorted(LV_SYMBOLS[name] for name in symbols_for(size)))
 
 
 def find_lvgl_dir() -> Path:
@@ -196,6 +207,10 @@ def conversion_arguments(size: int, compressed: bool) -> list[str]:
     arguments += [
         "--font", MONTSERRAT_TTF, "-r", BASE_RANGE,
         "--font", FONTAWESOME_WOFF, "-r", symbol_range_argument(size),
+    ]
+    if points := chinese_points(size):
+        arguments += ["--font", NOTO_TTF, "-r", ",".join(map(str, sorted(points)))]
+    arguments += [
         "--format", "lvgl", "-o", f"{font_name(size)}.c",
         "--force-fast-kern-format",
         "--lv-include", "lvgl.h", "--lv-font-name", font_name(size),
@@ -213,6 +228,28 @@ def provenance_comment(size: int, converter_version: str) -> str:
     )
 
 
+# Keep the baseline and line boxes used by the original layouts. lv_font_conv
+# otherwise changes all labels when a single new accent/descender is added.
+LINE_METRICS = {8: (10, 2), 10: (11, 2), 12: (15, 3), 14: (16, 3), 16: (18, 3),
+                18: (21, 4), 24: (27, 5), 32: (35, 6), 38: (39, 7), 48: (50, 9),
+                56: (53, 6), 64: (60, 6), 84: (61, 1)}
+
+
+def fit_line_box(source: str, size: int) -> str:
+    height, baseline = LINE_METRICS[size]
+    source = re.sub(r"\.line_height = \d+", f".line_height = {height}", source)
+    source = re.sub(r"\.base_line = \d+", f".base_line = {baseline}", source)
+
+    def fit(match):
+        # Shift only glyphs that would extend outside the line (e.g. comma).
+        h, offset = int(match[2]), int(match[3])
+        if h > height:
+            raise ValueError(f"{size}px glyph is taller than its label ({h} > {height})")
+        return match[1] + str(max(-baseline, min(offset, height - baseline - h)))
+
+    return re.sub(r"(\.box_h = (\d+), .+?\.ofs_y = )(-?\d+)", fit, source)
+
+
 def rewrite_generated_font(source: str, size: int, converter_version: str) -> str:
     """Swap lv_font_conv's guard for the project guard and add provenance."""
     original_guard = font_name(size).upper()
@@ -220,7 +257,7 @@ def rewrite_generated_font(source: str, size: int, converter_version: str) -> st
     if len(guard_pattern.findall(source)) < 3:
         raise SystemExit(f"unexpected lv_font_conv output for {font_name(size)}: "
                          f"guard {original_guard} not found")
-    rewritten = guard_pattern.sub(guard_macro(size), source)
+    rewritten = fit_line_box(guard_pattern.sub(guard_macro(size), source), size)
     header_end = rewritten.index("*/\n") + len("*/\n")
     return (rewritten[:header_end] + provenance_comment(size, converter_version)
             + rewritten[header_end:])
@@ -234,6 +271,9 @@ def generate(size: int, *, converter: list[str], converter_version: str,
         # names plain file names instead of machine-specific paths.
         for name in (MONTSERRAT_TTF, FONTAWESOME_WOFF):
             shutil.copyfile(font_sources / name, scratch_dir / name)
+        if chinese_points(size):
+            noto = font_sources.parents[1] / "tests/src/test_files/fonts/noto" / NOTO_TTF
+            shutil.copyfile(noto, scratch_dir / NOTO_TTF)
         subprocess.run(converter + conversion_arguments(size, compressed),
                        cwd=scratch_dir, check=True)
         generated = (scratch_dir / f"{font_name(size)}.c").read_text()
@@ -242,6 +282,22 @@ def generate(size: int, *, converter: list[str], converter_version: str,
     destination.write_text(rewrite_generated_font(generated, size,
                                                   converter_version))
     return destination
+
+
+def generate_digits(font_sources: Path, converter: list[str], out_dir: Path) -> None:
+    for size, ranges in ((56, "0x20,0x2C-0x3A,0x6B,0x6D"),
+                         (64, "0x20,0x2C-0x3A,0x5A,0x6B,0x6D"),
+                         (84, "0x2C-0x2E,0x30-0x39")):
+        stem = "rideSpeedFont" if size == 84 else "rideValueFont"
+        symbol = "ride_speed_font_" if size == 84 else "ride_value_font_"
+        file = f"{stem}{size}.c"
+        with tempfile.TemporaryDirectory(prefix="ride-digits-") as scratch:
+            shutil.copyfile(font_sources / MONTSERRAT_TTF, Path(scratch) / MONTSERRAT_TTF)
+            subprocess.run(converter + ["--size", str(size), "--bpp", "4", "--format", "lvgl",
+                           "--font", MONTSERRAT_TTF, "-r", ranges, "--no-compress",
+                           "--no-prefilter", "--no-kerning", "--lv-include", "lvgl.h",
+                           "--lv-font-name", f"{symbol}{size}", "-o", file], cwd=scratch, check=True)
+            (out_dir / file).write_text(fit_line_box((Path(scratch) / file).read_text(), size).rstrip() + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -268,6 +324,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"warning: lv_font_conv {converter_version} differs from "
               f"{LV_FONT_CONV_VERSION}; output may not match the shipped fonts",
               file=sys.stderr)
+    if not args.size and args.out_dir == DEFAULT_OUT_DIR and not args.uncompressed:
+        generate_digits(font_sources, converter, DEFAULT_OUT_DIR.parent)
+        (ESP32_ROOT / "lib/i18n/font_letter_set.generated.hpp").write_text(
+            "// Generated by esp32/tools/generate_montserrat_fonts.py.\n"
+            "#pragma once\n#include <cstdint>\n"
+            "namespace i18n { inline constexpr uint8_t kFontLetterSet = 2; }\n")
     for size in args.size or SIZES:
         destination = generate(size, converter=converter,
                                converter_version=converter_version,

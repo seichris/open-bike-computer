@@ -641,16 +641,19 @@ unconnected host that is not advertising:
 These records show whether the board was reachable after a reset. They do not
 explain what made the controller and host disagree.
 
-`ble ride_command_ack_resend` covers a ride-delivery acknowledgement whose
-notification could not be queued: `queue_failed`, with `commandClass` and
-`leaseGeneration`. Inside a NimBLE callback the ownership lock is tried without
-waiting. The loop task resends the acknowledgement up to three times. Each
-resend is checked, under the ownership lock that admits the notification,
-against the session and ride lease the acknowledgement was made for. The loop
-task then records `resent`, `dropped` (still not sendable after three
-attempts) or `fenced` (the session or lease was replaced, so the
-acknowledgement is retired unsent), with `attempt`. The phone ignores a
-duplicate acknowledgement by command ID.
+`ble ride_command_ack_resend` records `queue_failed` when the initial
+ride acknowledgement cannot be queued. The NimBLE callback tries the
+ownership lock without waiting. The loop task waits for queue space for up
+to one second and makes at most three resend attempts. A poll that sees a
+full queue costs no attempt. Every resend checks the original session and
+ride lease under the ownership lock that admits the notification.
+
+The final phase is `resent` (queued), `fenced` (session or lease replaced),
+`dropped` (three failed attempts) or `expired` (the deadline passed before
+another attempt). Records include `commandClass`, `leaseGeneration`,
+`attempt` and `queueDepth`. Depth is sampled when recording the event and
+may change between admission and logging. A failed enqueue can be followed
+by a successful resend. The phone ignores duplicate replies by command ID.
 
 `power gnss_motion` records standalone movement confirmed by a GNSS board's own
 receiver: `phase` `moving` when movement starts, and `stationary` when it ends

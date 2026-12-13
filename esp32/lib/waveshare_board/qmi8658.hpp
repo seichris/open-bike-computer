@@ -11,6 +11,9 @@
 namespace waveshare_board::imu {
 
 bool disable();
+// Values are retained in the sleep audit. Zero is a legacy or skipped check.
+enum class Standby : uint8_t { Skipped = 0, Missing = 1, Verified = 2, Failed = 3 };
+Standby prepareForSleep();
 
 enum class Orientation : uint8_t {
   Unknown,

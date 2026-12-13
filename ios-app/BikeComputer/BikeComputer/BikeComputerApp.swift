@@ -207,6 +207,12 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         )
         .store(in: &cancellables)
         let routeLibrarySync = self.routeLibrarySync
+        routeLibrarySync.onBindingsChanged = { [weak routeLibrary] in
+            routeLibrary?.objectWillChange.send()
+        }
+        social.onAccountDeleted = { [weak routeLibrarySync] accountUID in
+            routeLibrarySync?.retireDeletedAccount(owner: accountUID)
+        }
         routeLibrary.canEditAccountRoute = { [weak routeLibrarySync] id in
             routeLibrarySync?.canEdit(id) == true
         }
@@ -380,6 +386,20 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         bleManager.bindWatchConnectivityCoordinator(
             watchConnectivityCoordinator
         )
+        workoutSessionCoordinator.onPhoneContinuation = { [weak bleManager] in
+            bleManager?.continueOnPhone()
+        }
+        // A mirrored workout can use the phone as its BLE relay. The stored
+        // direct-ride yield still takes precedence over any local demand.
+        workoutSessionCoordinator.$record
+            .combineLatest(workoutSessionCoordinator.store.$presentation)
+            .map { record, presentation in
+                presentation.isWorkoutActive ||
+                    (record?.owner == .iphone && record?.phase != .finished)
+            }
+            .removeDuplicates()
+            .sink { [weak bleManager] active in bleManager?.setPhoneRecording(active) }
+            .store(in: &cancellables)
         watchConnectivityCoordinator.onDirectRidePreparationRequest = {
             [weak self, weak bleManager] request in
             guard let self, let bleManager else {
@@ -389,8 +409,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
                     errorCode: "handler_unavailable"
                 )
             }
+            let flow = await bleManager.freshWatchHandoffFlow(request)
             return bleManager.handleWatchDirectRidePreparationRequest(
                 request,
+                flow: flow,
                 phoneNavigationActive: self.coordinator.isNavigating,
                 phoneRecordingBlocksHandoff:
                     self.workoutSessionCoordinator.blocksBikeComputerHandoff
@@ -521,7 +543,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     /// One account route library round when the signed-in server supports it.
     func syncAccountRouteLibrary() {
         guard social.capabilities.routeLibrary, social.session.state == .signedIn,
-              let owner = social.session.currentUID else { return }
+              let owner = social.session.verifiedAccountUID else { return }
         Task { [routeLibrarySync] in await routeLibrarySync.sync(owner: owner) }
     }
 
@@ -550,6 +572,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         DiagnosticsBrokerClient.shared.setActive(isActive)
         coordinator.setApplicationActive(isActive)
         if isActive {
+            if social.deletion.pending != nil {
+                Task { [social] in await social.recoverDeletion() }
+            }
             // SwiftUI can publish its phase before UIKit commits applicationState.
             DispatchQueue.main.async {
                 DiagnosticsCollectionCoordinator.shared.resumeIfPossible()

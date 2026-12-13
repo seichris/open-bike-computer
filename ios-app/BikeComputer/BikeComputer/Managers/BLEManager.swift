@@ -1133,6 +1133,22 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var supportsRouteReferenceTrack = false
     /// Showing a configured screen on request (SCSW), for Siri and Shortcuts.
     @Published private(set) var supportsScreenActivation = false
+    /// The device's languages (extended bit 14): CAP2 record 7, map setting
+    /// 42 and two-part turn instructions. This app does not navigate a Bicino
+    /// without it (`navigationRequiresFirmwareUpdate`).
+    @Published private(set) var supportsDeviceLanguage = false
+    /// The connected device's languages and letters (CAP2 record 7).
+    @Published private(set) var deviceLanguageRecord: DeviceLanguageRecordV1?
+    /// The rider's "Bicino language" choice. Nil follows the app's language.
+    @Published var deviceLanguageOverride: RideBLEDeviceLanguageV1? {
+        didSet {
+            guard deviceLanguageOverride != oldValue, !loadingLanguagePreference else { return }
+            if let deviceID = connectedDeviceID {
+                languagePreferences[deviceID] = deviceLanguageOverride
+            }
+            sendDeviceLanguageSettingIfNeeded()
+        }
+    }
     var onRouteElevationAcknowledgement: ((Data) -> Void)?
     /// Shared by the iPhone map and every bike-computer map screen.
     @Published private(set) var friendMarkerScale: FriendMarkerScale = .normal
@@ -1197,7 +1213,20 @@ class BLEManager: NSObject, ObservableObject {
     private var isOpportunisticDiscoveryEnabled = true
     @Published private(set) var observedIdentityMismatchDeviceIDs: Set<String> = []
     @Published private(set) var activeDeviceID: String?
-    @Published private(set) var connectedDeviceID: String?
+    private let languagePreferences = DeviceLanguagePreferences()
+    private var loadingLanguagePreference = false
+    @Published private(set) var connectedDeviceID: String? {
+        didSet {
+            guard connectedDeviceID != oldValue else { return }
+            lastSentDeviceLanguage = nil
+            loadingLanguagePreference = true
+            deviceLanguageOverride = connectedDeviceID.flatMap { languagePreferences[$0] }
+            loadingLanguagePreference = false
+        }
+    }
+    /// The Bicino iOS last refused to connect to because that Bicino lost its
+    /// Bluetooth bond with this iPhone (`BLEBondLossPolicy`).
+    @Published private(set) var bluetoothPairingLostDeviceID: String?
     @Published private(set) var pairingPrompt: BikeComputerPairingPrompt?
     @Published private(set) var isPairingConfirmationSubmitting = false
     @Published private(set) var completedPairingGeneration: UInt64 = 0
@@ -1562,8 +1591,6 @@ class BLEManager: NSObject, ObservableObject {
     private var pendingConnectionAfterDisconnect: UUID?
     private var pendingScannedConnectionIdentifier: UUID?
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
-    private var explicitDiscoveryOrderStabilizer =
-        BLEExplicitDiscoveryOrderStabilizer()
     private var discoveryFreshnessTimer: Timer?
     private var pendingScanStartWorkItem: DispatchWorkItem?
     private var lastPhysicalScanStoppedAt: Date?
@@ -1588,6 +1615,309 @@ class BLEManager: NSObject, ObservableObject {
     private var locallyForgottenPeripheralIdentifiers: Set<UUID> = []
     
     private var autoReconnect: Bool = true
+    // An authenticated owner may operate settings without owning the ride.
+    private var phoneLease = PhoneRideLeaseV1()
+    private var leaseTimer: Timer?
+    private var phoneRecording = false
+    private var connectedWatchYield = false
+    private var exclusiveWatchHandoff: Bool {
+        watchDirectRidePreparedDeviceID != nil && !connectedWatchYield
+    }
+    private func hasActiveConnectedWatchPreparation(for deviceID: String?) -> Bool {
+        guard let deviceID else { return false }
+        return connectedWatchYield && watchDirectRidePreparedDeviceID == deviceID
+    }
+    @Published private(set) var watchLeadsRide = false
+    @Published private(set) var linkStatus: BicinoLinkStatusV1?
+    @Published private(set) var linkOperationError: String?
+    private struct PendingStatusReply {
+        let sequence: UInt64
+        let reply: (BicinoLinkStatusV1?) -> Void
+    }
+    private var statusReplies: [String: PendingStatusReply] = [:]
+    private var statusQuerySequence: UInt64 = 0
+    private var latestAppliedStatusSequence: UInt64 = 0
+    private var musicLifecycle = false
+    // A scoped-Watch-capable legacy build accepts ordinary LEASE_CLAIM on
+    // explicit rider handback. Pre-Watch firmware has no LEASE_* commands.
+    // The full demand/heartbeat/release lifecycle requires explicit leases.
+    private var acceptsLeaseClaimCommand: Bool {
+        phoneLease.explicitLease || (phoneLease.negotiated && supportsScopedWatchController)
+    }
+    private var mayWriteRide: Bool {
+        !watchLeadsRide && (phoneLease.maySendRide || phoneLease.phase == .disconnected ||
+            (phoneLease.negotiated && !phoneLease.explicitLease))
+    }
+
+    private static func legacyWatchLeadDefaultsKey(for deviceID: String) -> String {
+        "ble.watchLead.v1." + deviceID
+    }
+
+    private func clearLegacyWatchLeadPersistence(for deviceID: String?) {
+        guard let deviceID else { return }
+        UserDefaults.standard.removeObject(
+            forKey: Self.legacyWatchLeadDefaultsKey(for: deviceID)
+        )
+    }
+
+    private func restoreWatchLeadForConnectedDevice() -> Bool {
+        guard let deviceID = connectedDeviceID else { return false }
+        clearLegacyWatchLeadPersistence(for: deviceID)
+        return hasActiveConnectedWatchPreparation(for: deviceID)
+    }
+
+    private func invalidateLease() {
+        leaseTimer?.invalidate()
+        leaseTimer = nil
+        phoneLease.disconnected()
+        linkStatus = nil
+        watchLeadsRide = false
+        musicLifecycle = false
+        linkOperationError = nil
+        statusQuerySequence = 0
+        latestAppliedStatusSequence = 0
+        let replies = Array(statusReplies.values)
+        statusReplies.removeAll()
+        for entry in replies { entry.reply(nil) }
+    }
+
+    private func setWatchLead(_ active: Bool, observedAt sequence: UInt64? = nil) {
+        // An unsolicited handoff or refusal supersedes all outstanding polls.
+        // A poll reply supersedes only earlier polls. A second poll may already
+        // have been sent while the first was in flight.
+        latestAppliedStatusSequence = max(latestAppliedStatusSequence, sequence ?? statusQuerySequence)
+        watchLeadsRide = active
+        if active {
+            phoneLease.yield()
+            discardRideWrites()
+        } else {
+            clearLegacyWatchLeadPersistence(for: connectedDeviceID)
+        }
+    }
+
+    private func releaseObservedWatchLead(refreshStatus: Bool = false, observedAt sequence: UInt64? = nil) {
+        phoneLease.clearYield()
+        setWatchLead(false, observedAt: sequence)
+        if refreshStatus, isConnected, phoneLease.explicitLease {
+            refreshLinkStatus()
+        }
+        if phoneLease.explicitLease {
+            driveLease()
+        } else if isConnected, phoneLease.negotiated {
+            _ = reduceRideTransport(.leaseAccepted(
+                generation: rideTransportStateMachine.generation,
+                leaseGeneration: 1
+            ))
+            if let endpoint = navigationWriteEndpoint {
+                flushPendingNavigationWrites(endpoint: endpoint)
+            }
+        }
+    }
+
+    private func discardRideWrites() {
+        cancelPendingRideApplicationDeliveries(notifyFailure: false)
+        navigationWriteQueue.removeRideWrites()
+    }
+
+    func setPhoneRecording(_ value: Bool) {
+        phoneRecording = value
+        driveLease()
+    }
+
+    func continueOnPhone() {
+        guard watchLeadsRide, phoneLease.negotiated else { return }
+        if !acceptsLeaseClaimCommand {
+            if connectedWatchYield,
+               let deviceID = watchDirectRidePreparedDeviceID,
+               let preparationID = watchDirectRidePreparationID {
+                endWatchDirectRidePreparation(
+                    deviceID: deviceID,
+                    preparationID: preparationID,
+                    exactRelease: true
+                )
+            } else {
+                releaseObservedWatchLead()
+            }
+            return
+        }
+        phoneLease.continueOnPhone()
+        driveLease()
+    }
+
+    private func beginOwnerNegotiation() {
+        phoneLease.authenticated(yielded: watchLeadsRide)
+        isNavigationReady = true
+        if !firmwareMaintenanceReconnectExpected {
+            requestDeviceCapabilities()
+        }
+    }
+
+    private func receivedOwnerCapabilities(_ flags: UInt32) {
+        guard phoneLease.phase == .negotiating else { return }
+        let explicit = flags & RideBLEGeneratedProtocolV1.extendedExplicitLeaseFeature != 0
+        musicLifecycle = explicit && flags & RideBLEGeneratedProtocolV1.extendedMusicLifecycleFeature != 0
+        phoneLease.capabilities(explicit: explicit)
+        if !explicit && !watchLeadsRide {
+            // Pre-Watch and shipping non-explicit firmware grant the owner its
+            // lease at sign-in and auto-reclaim on owner writes.
+            _ = reduceRideTransport(.leaseAccepted(
+                generation: rideTransportStateMachine.generation, leaseGeneration: 1
+            ))
+        }
+        if explicit {
+            refreshLinkStatus()
+            driveLease()
+        }
+        if let endpoint = navigationWriteEndpoint { flushPendingNavigationWrites(endpoint: endpoint) }
+    }
+
+    private func driveLease() {
+        let canDrive = phoneLease.explicitLease ||
+            (acceptsLeaseClaimCommand && (phoneLease.waitingForReply || phoneLease.hasPendingHandback))
+        guard isNavigationReady, canDrive,
+              !firmwareMaintenanceActive, !firmwareMaintenanceReconnectExpected else {
+            leaseTimer?.invalidate()
+            leaseTimer = nil
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if phoneLease.timedOut(now: now) {
+            leaseTimer?.invalidate()
+            recoverFromRideApplicationFailure("Ride lease response timed out", failureReason: .leaseLost)
+            return
+        }
+        phoneLease.setDemand(isPhoneNavigationActive || phoneRecording)
+        let pending = navigationWriteQueue.containsRide || !pendingRideApplicationDeliveries.isEmpty ||
+            (phoneLease.maySendRide && writeWithResponseInFlight)
+        if let command = phoneLease.next(now: now, pendingRide: pending) {
+            enqueueAuthMessage(command.rawValue)
+        }
+        if phoneLease.waitingForReply || (phoneLease.explicitLease && phoneLease.maySendRide) {
+            if leaseTimer?.isValid != true {
+                leaseTimer = Timer.scheduledOnMainActor(
+                    withTimeInterval: 1, repeats: true
+                ) { [weak self] _ in self?.driveLease() }
+            }
+        } else {
+            leaseTimer?.invalidate()
+            leaseTimer = nil
+        }
+    }
+
+    private func handleLeaseReply(_ message: String) -> Bool {
+        if let status = BicinoLinkStatusV1(message) {
+            let entry = statusReplies.removeValue(forKey: status.nonce)
+            guard entry != nil || status.nonce == "bond" else { return true }
+            entry?.reply(status)
+            if let entry {
+                guard entry.sequence > latestAppliedStatusSequence else { return true }
+                latestAppliedStatusSequence = entry.sequence
+            }
+            linkStatus = status
+            if !phoneLease.waitingForReply {
+                if status.watchLeads && !phoneLease.maySendRide {
+                    setWatchLead(true, observedAt: entry?.sequence)
+                } else if entry != nil,
+                          !status.watchLeads,
+                          watchLeadsRide,
+                          !hasActiveConnectedWatchPreparation(for: connectedDeviceID) {
+                    releaseObservedWatchLead(observedAt: entry?.sequence)
+                }
+            }
+            return true
+        }
+        if ["ERROR|bond_encrypted", "ERROR|bond_change_failed", "ERROR|ride_active"].contains(message) {
+            linkOperationError = message == "ERROR|ride_active"
+                ? String(localized: "Finish the Watch ride before changing this setting.")
+                : String(localized: "Check the Music pairing in Bluetooth settings and try again.")
+            refreshLinkStatus()
+            return true
+        }
+        let command = phoneLease.awaiting
+        let result = phoneLease.receive(message, now: ProcessInfo.processInfo.systemUptime)
+        switch result {
+        case .ignored:
+            return message.hasPrefix("LEASE_") || message.hasPrefix("ERROR|lease_")
+        case .lost:
+            recoverFromRideApplicationFailure("Ride lease lost", failureReason: .leaseLost)
+        case .refused:
+            setWatchLead(true)
+            if !phoneLease.explicitLease {
+                leaseTimer?.invalidate()
+                leaseTimer = nil
+            }
+            if command == .handback {
+                _ = requestWatchDirectRideReconciliation(forExplicitDiscovery: false, requestHandback: true)
+            }
+        case .accepted:
+            let generation = rideTransportStateMachine.generation
+            if phoneLease.maySendRide {
+                if watchLeadsRide {
+                    if connectedWatchYield, let deviceID = watchDirectRidePreparedDeviceID,
+                       let preparationID = watchDirectRidePreparationID {
+                        endWatchDirectRidePreparation(deviceID: deviceID, preparationID: preparationID,
+                                                      exactRelease: true)
+                    } else {
+                        setWatchLead(false)
+                    }
+                }
+                if !phoneLease.explicitLease {
+                    leaseTimer?.invalidate()
+                    leaseTimer = nil
+                }
+                _ = reduceRideTransport(.leaseAccepted(generation: generation, leaseGeneration: 1))
+                if let endpoint = navigationWriteEndpoint { flushPendingNavigationWrites(endpoint: endpoint) }
+            } else {
+                _ = reduceRideTransport(.leaseReleased(generation: generation))
+                driveLease()
+            }
+        }
+        return true
+    }
+
+    private func queryLinkStatus(prepare: Bool, reply: @escaping (BicinoLinkStatusV1?) -> Void) {
+        guard phoneLease.explicitLease, isNavigationReady else { reply(nil); return }
+        let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(15)
+        let nonce = (prepare ? "f" : "0") + suffix
+        statusQuerySequence &+= 1
+        statusReplies[nonce] = PendingStatusReply(sequence: statusQuerySequence, reply: reply)
+        enqueueAuthMessage("LINK_STATUS|" + nonce)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            self?.statusReplies.removeValue(forKey: nonce)?.reply(nil)
+        }
+    }
+
+    func refreshLinkStatus() {
+        queryLinkStatus(prepare: false) { _ in }
+    }
+
+    enum MusicAction: String {
+        case retire = "BOND_RETIRE", cancel = "BOND_CANCEL", erase = "BOND_ERASE"
+    }
+
+    func changeMusicBond(_ action: MusicAction) {
+        guard musicLifecycle, isNavigationReady, !watchLeadsRide,
+              let linkStatus, action != .erase || (linkStatus.bond == .retiring && !linkStatus.encrypted)
+        else { return }
+        linkOperationError = nil
+        enqueueAuthMessage(action.rawValue)
+    }
+
+    func freshWatchHandoffFlow(_ request: WatchDirectRidePreparationRequestV1) async -> WatchHandoffFlowV1 {
+        guard request.operation == .prepare, request.deviceID == connectedDeviceID,
+              phoneLease.explicitLease else { return .disconnect }
+        let generation = rideTransportStateMachine.generation
+        let status = await withCheckedContinuation { continuation in
+            queryLinkStatus(prepare: true) { continuation.resume(returning: $0) }
+        }
+        guard generation == rideTransportStateMachine.generation,
+              request.deviceID == connectedDeviceID else { return .disconnect }
+        return .choose(explicit: phoneLease.explicitLease,
+                       watchSupportsConnected: request.supportsConnectedYield == true,
+                       freshStatus: status)
+    }
+
     private var watchDirectRidePreparedDeviceID: String?
     private var watchDirectRidePreparationID: UUID?
     private var watchDirectRidePreviousAutoReconnect: Bool?
@@ -1710,6 +2040,8 @@ class BLEManager: NSObject, ObservableObject {
     private var rideRecoveryCancellationTimeout = RideBLERecoveryPolicyV1.cancellationTimeoutSeconds
     private var navigationWriteStallRecoveryForTesting: (() -> Void)?
     private var connectionTimeoutTimer: Timer?
+    private var systemHeldLinkTimer: Timer?
+    private var linkEndCancelToken: UUID?
     private var pendingScannedConnectionTimeoutTimer: Timer?
     private var authRetryTimer: Timer?
     private var authTimeoutTimer: Timer?
@@ -1737,6 +2069,10 @@ class BLEManager: NSObject, ObservableObject {
     private var lastSentLocalTimeSetting: Int32?
     /// Replaceable so host tests can move the phone between zones.
     var localTimeSettingProvider: () -> Int32? = { DeviceLocalTime.settingValue() }
+    /// Last device language (setting 42) delivered on this connection.
+    private var lastSentDeviceLanguage: RideBLEDeviceLanguageV1?
+    /// The app's own language; replaceable for host tests.
+    var appLanguageProvider: () -> RideBLEDeviceLanguageV1 = { RideBLEDeviceLanguageV1.app() }
     private var isSendingNegotiatedMapProfiles = false
     private var lastSentPhoneBatteryPercent: Int32?
     private var lastSentPhoneBatteryCharging: Bool?
@@ -2691,6 +3027,11 @@ class BLEManager: NSObject, ObservableObject {
                 _ = requestWatchDirectRideReconciliation(
                     forExplicitDiscovery: false
                 )
+            } else if isConnected,
+                      phoneLease.explicitLease,
+                      watchLeadsRide,
+                      !phoneLease.waitingForReply {
+                refreshLinkStatus()
             }
         } else {
             let isSuspendingExplicitDiscovery =
@@ -2835,7 +3176,7 @@ class BLEManager: NSObject, ObservableObject {
                     isOpportunisticDiscoverySuppressed ||
                     isUnknownDeviceDiscoverySuspended,
                 isExclusiveOperationActive:
-                    watchDirectRidePreparedDeviceID != nil ||
+                    exclusiveWatchHandoff ||
                     deviceOperationDeviceID != nil
             )
         )
@@ -2856,7 +3197,7 @@ class BLEManager: NSObject, ObservableObject {
         pairingStatusMessage = nil
         if !isApplicationActive || isUnknownDeviceDiscoverySuspended {
             pairingError = nil
-        } else if watchDirectRidePreparedDeviceID != nil {
+        } else if exclusiveWatchHandoff {
             pairingError = nil
             pairingStatusMessage =
                 String(localized: "Waiting for Apple Watch to release this Bicino…")
@@ -2976,6 +3317,70 @@ class BLEManager: NSObject, ObservableObject {
             allowsDuplicates: purpose.allowsDuplicateAdvertisements
         )
         log("BLE scan started for \(purpose.logDescription): \(reason)")
+        if case .trustedReconnect = purpose {
+            scheduleSystemHeldLinkCheck()
+        }
+    }
+
+    /// `BLESystemHeldLinkPolicy`: a trusted reconnect that sees no
+    /// advertisement checks whether iOS itself still holds the link.
+    private func scheduleSystemHeldLinkCheck() {
+        guard systemHeldLinkTimer == nil else { return }
+        systemHeldLinkTimer = Timer.scheduledOnMainActor(
+            withTimeInterval: BLESystemHeldLinkPolicy.advertisementGrace,
+            repeats: false
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.systemHeldLinkTimer = nil
+            self.connectToSystemHeldLinkIfNeeded()
+        }
+    }
+
+    /// `BLELinkEndPolicy`: ask the Bicino to end a signed-in link before
+    /// letting go of it, then cancel once it has had time to.
+    private func endLinkThenCancel(_ peripheral: CBPeripheral) {
+        guard phoneLease.explicitLease, peripheral.state == .connected,
+              connectedPeripheral?.identifier == peripheral.identifier,
+              authenticatedWriteSession != nil,
+              authCharacteristic != nil else {
+            centralManager.cancelPeripheralConnection(peripheral)
+            return
+        }
+        enqueueAuthMessage(BLELinkEndPolicy.command)
+        let token = UUID()
+        linkEndCancelToken = token
+        _ = Timer.scheduledOnMainActor(
+            withTimeInterval: BLELinkEndPolicy.cancelDelay,
+            repeats: false
+        ) { [weak self] _ in
+            guard let self, self.linkEndCancelToken == token else { return }
+            self.linkEndCancelToken = nil
+            if peripheral.state != .disconnected {
+                self.centralManager.cancelPeripheralConnection(peripheral)
+            }
+        }
+    }
+
+    private func connectToSystemHeldLinkIfNeeded() {
+        guard !exclusiveWatchHandoff,
+              isScanDriverPoweredOn,
+              case .trustedReconnect = currentScanPurpose else { return }
+#if !HOST_TESTING
+        let held = centralManager.retrieveConnectedPeripherals(withServices: [serviceUUID])
+        guard BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: lastConnectedPeripheralIdentifier,
+            systemConnectedIdentifiers: held.map(\.identifier),
+            hasActiveSession: hasActiveBLESession,
+            reconnectsAutomatically: autoReconnect
+        ), let peripheral = held.first(where: {
+            $0.identifier == lastConnectedPeripheralIdentifier
+        }) else { return }
+        log("iOS still holds the link to \(peripheral.name ?? "the Bicino"); connecting so it ends the old session")
+        if restoredSessionAwaitingAdvertisement == peripheral.identifier {
+            restoredSessionAwaitingAdvertisement = nil
+        }
+        connectToPeripheral(peripheral)
+#endif
     }
 
     private func stopPhysicalScan(reason: String) {
@@ -3014,7 +3419,6 @@ class BLEManager: NSObject, ObservableObject {
         opportunisticObservations.removeAll()
         discoveredDevices = []
         discoveredPeripherals = [:]
-        explicitDiscoveryOrderStabilizer.reset()
         if !keepingCandidate {
             opportunisticCandidateExpiryTimer?.invalidate()
             opportunisticCandidateExpiryTimer = nil
@@ -3032,7 +3436,7 @@ class BLEManager: NSObject, ObservableObject {
         
         autoReconnect = false
         stopMonitoringRSSI()
-        centralManager.cancelPeripheralConnection(peripheral)
+        endLinkThenCancel(peripheral)
         log("Disconnecting from peripheral")
     }
 
@@ -3042,6 +3446,7 @@ class BLEManager: NSObject, ObservableObject {
     func setPhoneNavigationActive(_ active: Bool) {
         guard isPhoneNavigationActive != active else { return }
         isPhoneNavigationActive = active
+        driveLease()
         guard active else { return }
         _ = requestWatchDirectRideReconciliation(forExplicitDiscovery: false)
     }
@@ -3051,12 +3456,14 @@ class BLEManager: NSObject, ObservableObject {
     /// code every Watch build knows; the response names which one holds it.
     func handleWatchDirectRidePreparationRequest(
         _ request: WatchDirectRidePreparationRequestV1,
+        flow: WatchHandoffFlowV1 = .disconnect,
         phoneNavigationActive: Bool,
         phoneRecordingBlocksHandoff: Bool = false
     ) -> WatchDirectRidePreparationResponseV1 {
         switch request.operation {
         case .release:
             rememberReleasedWatchDirectRidePreparation(request)
+            clearLegacyWatchLeadPersistence(for: request.deviceID)
             if WatchDirectRidePreparationPolicyV1.releaseMatches(
                 preparedDeviceID: watchDirectRidePreparedDeviceID,
                 preparedPreparationID: watchDirectRidePreparationID,
@@ -3064,7 +3471,8 @@ class BLEManager: NSObject, ObservableObject {
             ) {
                 endWatchDirectRidePreparation(
                     deviceID: request.deviceID,
-                    preparationID: request.preparationID
+                    preparationID: request.preparationID,
+                    exactRelease: true
                 )
             }
             return WatchDirectRidePreparationResponseV1(
@@ -3104,25 +3512,38 @@ class BLEManager: NSObject, ObservableObject {
                 )
             }
 
+            let connected = flow == .connected && phoneLease.explicitLease
             beginWatchDirectRidePreparation(
                 deviceID: request.deviceID,
-                preparationID: request.preparationID
+                preparationID: request.preparationID,
+                connected: connected
             )
             return WatchDirectRidePreparationResponseV1(
                 requestID: request.requestID,
-                accepted: true
+                accepted: true,
+                connectedYield: connected
             )
         }
     }
 
     private func beginWatchDirectRidePreparation(
         deviceID: String,
-        preparationID: UUID
+        preparationID: UUID,
+        connected: Bool
     ) {
         if watchDirectRidePreparedDeviceID == nil {
             watchDirectRidePreviousAutoReconnect = autoReconnect
         }
         watchDirectRidePreparedDeviceID = deviceID
+        connectedWatchYield = connected
+        UserDefaults.standard.set(connected, forKey: "ble.connectedWatchYield.v1")
+        if connected {
+            watchDirectRidePreparationID = preparationID
+            persistWatchDirectRidePreparation(deviceID: deviceID, preparationID: preparationID)
+            setWatchLead(true)
+            driveLease()
+            return
+        }
         watchDirectRidePreparationID = preparationID
         watchDirectRideReconciliationTimeoutTimer?.invalidate()
         watchDirectRideReconciliationTimeoutTimer = nil
@@ -3141,28 +3562,57 @@ class BLEManager: NSObject, ObservableObject {
         )
         if let peripheral = connectedPeripheral {
             stopMonitoringRSSI()
-            centralManager.cancelPeripheralConnection(peripheral)
+            endLinkThenCancel(peripheral)
             log("Yielding BLE connection to Apple Watch direct ride")
         }
     }
 
     private func endWatchDirectRidePreparation(
         deviceID: String,
-        preparationID: UUID
+        preparationID: UUID,
+        exactRelease: Bool = false
     ) {
         guard watchDirectRidePreparedDeviceID == deviceID,
               watchDirectRidePreparationID == preparationID else { return }
-        // Any phone link that still exists here was cancelled by preparation.
-        watchDirectHandoffDisconnectPeripheralID = connectedPeripheral?.identifier
+        let remainedConnected = connectedWatchYield
+        if !remainedConnected {
+            watchDirectHandoffDisconnectPeripheralID = connectedPeripheral?.identifier
+        }
         let shouldReconnect = watchDirectRidePreviousAutoReconnect ?? true
-        clearWatchDirectRidePreparationPersistence()
+        clearWatchDirectRidePreparationPersistence(for: deviceID)
         watchDirectRideReconciliationTimeoutTimer?.invalidate()
         watchDirectRideReconciliationTimeoutTimer = nil
         watchDirectRidePreparedDeviceID = nil
         watchDirectRidePreparationID = nil
         watchDirectRidePreviousAutoReconnect = nil
+        connectedWatchYield = false
         autoReconnect = shouldReconnect
         refreshPureExplicitDiscoveryPresentation()
+        if remainedConnected {
+            if exactRelease {
+                let alreadyLeading = phoneLease.maySendRide
+                phoneLease.exactWatchRelease()
+                setWatchLead(false)
+                if !alreadyLeading {
+                    if phoneLease.explicitLease {
+                        driveLease()
+                    } else if isConnected, phoneLease.negotiated {
+                        _ = reduceRideTransport(.leaseAccepted(
+                            generation: rideTransportStateMachine.generation,
+                            leaseGeneration: 1
+                        ))
+                        if let endpoint = navigationWriteEndpoint {
+                            flushPendingNavigationWrites(endpoint: endpoint)
+                        }
+                    }
+                }
+            } else {
+                releaseObservedWatchLead(refreshStatus: true)
+            }
+            if isConnected { return }
+        } else if watchLeadsRide && connectedDeviceID == deviceID {
+            releaseObservedWatchLead(refreshStatus: true)
+        }
         if explicitDiscoveryRequested {
             resetReconnectionState()
             reconcileScanning(reason: "Apple Watch direct ride released")
@@ -3226,7 +3676,8 @@ class BLEManager: NSObject, ObservableObject {
         watchDirectRidePreviousAutoReconnect = defaults.object(
             forKey: SettingsKeys.watchDirectRidePreviousAutoReconnect
         ) as? Bool ?? true
-        autoReconnect = false
+        connectedWatchYield = defaults.bool(forKey: "ble.connectedWatchYield.v1")
+        autoReconnect = connectedWatchYield && (watchDirectRidePreviousAutoReconnect ?? true)
         scheduleWatchDirectRidePreparationExpiry(
             deviceID: deviceID,
             preparationID: preparationID,
@@ -3252,10 +3703,17 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
-    private func clearWatchDirectRidePreparationPersistence() {
+    private func clearWatchDirectRidePreparationPersistence(
+        for deviceID: String? = nil
+    ) {
+        let defaults = UserDefaults.standard
+        let storedDeviceID = deviceID ?? defaults.string(
+            forKey: SettingsKeys.watchDirectRidePreparedDeviceID
+        )
+        clearLegacyWatchLeadPersistence(for: storedDeviceID)
+        defaults.removeObject(forKey: "ble.connectedWatchYield.v1")
         watchDirectRidePreparationExpiryTimer?.invalidate()
         watchDirectRidePreparationExpiryTimer = nil
-        let defaults = UserDefaults.standard
         defaults.removeObject(
             forKey: SettingsKeys.watchDirectRidePreparedDeviceID
         )
@@ -3272,7 +3730,7 @@ class BLEManager: NSObject, ObservableObject {
 
     @discardableResult
     private func requestWatchDirectRideReconciliation(
-        forExplicitDiscovery: Bool
+        forExplicitDiscovery: Bool, requestHandback: Bool = false
     ) -> Bool {
         guard let deviceID = watchDirectRidePreparedDeviceID,
               let preparationID = watchDirectRidePreparationID else {
@@ -3284,7 +3742,7 @@ class BLEManager: NSObject, ObservableObject {
                 WatchDirectRideReconciliationRequestV1(
                     preparationID: preparationID,
                     deviceID: deviceID,
-                    purpose: isPhoneNavigationActive
+                    purpose: (isPhoneNavigationActive || requestHandback)
                         ? .phoneNavigation : .releaseWhenIdle
                 ) else {
             pairingStatusMessage = nil
@@ -3501,12 +3959,15 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     func selectDiscoveredDeviceForPairing(
-        _ candidate: DiscoveredBikeComputerDevice
-    ) {
+        _ row: DiscoveredBikeComputerDevice
+    ) -> DiscoveredBikeComputerDevice? {
         guard explicitDiscoveryRequested,
               currentScanPurpose == .explicitDiscovery,
+              let candidate = BLEExplicitDiscoveryPolicy.selection(
+                  for: row, in: discoveredDevices
+              ),
               discoveredPeripherals[candidate.peripheralIdentifier] != nil else {
-            return
+            return nil
         }
         isExplicitDiscoveryPausedForCandidate = true
         stopPhysicalScan(reason: "explicit discovery candidate selected")
@@ -3515,6 +3976,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         discoveredDevices = [candidate]
         pairingStatusMessage = nil
+        return candidate
     }
 
     func disconnectCurrentDeviceAndStartDiscovery() {
@@ -3546,7 +4008,7 @@ class BLEManager: NSObject, ObservableObject {
         autoReconnect = false
         stopPhysicalScan(reason: "disconnect before explicit discovery")
         stopMonitoringRSSI()
-        centralManager.cancelPeripheralConnection(peripheral)
+        endLinkThenCancel(peripheral)
         log("Disconnecting current Bike Computer before explicit discovery")
     }
 
@@ -4173,6 +4635,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         queueRememberedWatchControllerDeletion(deviceID: device.deviceID)
         deviceScreenConfigurationController.clearCache(deviceID: device.deviceID)
+        languagePreferences[device.deviceID] = nil
         if deregistrationConfirmationDeviceID == device.deviceID {
             cancelDeregistrationConfirmation()
         }
@@ -4225,6 +4688,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func invalidateAuthenticationForLocalForget() {
+        invalidateLease()
         authInfoFallbackTimer?.invalidate()
         authInfoFallbackTimer = nil
         authRetryTimer?.invalidate()
@@ -4311,10 +4775,12 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
     
-    /// Send navigation data to ESP32
+    /// Send navigation data to ESP32: "IconID|Distance|Instruction", the
+    /// instruction as action and street (`DeviceInstructionPacketV1`).
     @discardableResult
-    func sendNavigationData(_ data: String) -> Bool {
-        if data != WatchRidePacketEncoderV1.navigationIdlePacket {
+    func sendNavigationData(_ data: String, turn: NavigationTurnV1? = nil) -> Bool {
+        let isIdle = data == WatchRidePacketEncoderV1.navigationIdlePacket
+        if !isIdle {
             supersedePendingNavigationClear()
         }
         guard let endpoint = navigationWriteEndpoint,
@@ -4323,9 +4789,23 @@ class BLEManager: NSObject, ObservableObject {
             log("Cannot send: not connected or navigation not ready")
             return false
         }
-        
+        // Firmware without the device language reads one-part English
+        // sentences only. The clear still goes out.
+        guard isIdle || navigationTurnsAllowed else {
+            log(navigationRequiresFirmwareUpdate
+                ? "Navigation not sent: the Bicino needs a firmware update"
+                : "Navigation not sent: waiting for the Bicino's capabilities")
+            return false
+        }
+
         let maxLength = min(endpoint.maximumWriteLength, NavigationPacketBuilder.protocolMaxBytes)
-        guard let dataToSend = NavigationPacketBuilder.data(from: data, maxLength: maxLength) else {
+        guard let dataToSend = NavigationPacketBuilder.data(
+            from: data,
+            maxLength: maxLength,
+            turn: turn,
+            letterSet: deviceLetterSet,
+            language: deviceLanguageRecord?.activeLanguage ?? .en
+        ) else {
             log("Failed to encode navigation data")
             return false
         }
@@ -4581,6 +5061,9 @@ class BLEManager: NSObject, ObservableObject {
         horizontalAccuracyMeters: Double? = nil,
         locationTimestamp: Date? = nil
     ) -> Bool {
+        guard phoneLease.phase == .disconnected ||
+                (phoneLease.negotiated && !watchLeadsRide &&
+                    (!phoneLease.explicitLease || phoneLease.maySendPosition)) else { return false }
         let sampleClock = gpsSampleClockCache.sample(locationTimestamp)
         guard isConnected,
               let endpoint = navigationWriteEndpoint,
@@ -4594,7 +5077,7 @@ class BLEManager: NSObject, ObservableObject {
             supportsExplicitInvalidHeading: supportsExplicitInvalidGPSHeading
         )
         let includeRideDetectionQuality = supportsGPSPositionQualityV1
-        let originalData = DeviceGPSPacketBuilder.data(
+        var originalData = DeviceGPSPacketBuilder.data(
                 lat: lat,
                 lon: lon,
                 heading: wireHeading,
@@ -4607,6 +5090,11 @@ class BLEManager: NSObject, ObservableObject {
                 locationTimestamp: locationTimestamp,
                 includeRideDetectionQuality: includeRideDetectionQuality
             )
+        if phoneLease.explicitLease && !phoneLease.maySendRide && originalData.count >= 26 {
+            // Keep position quality without supplying ride totals from an idle phone.
+            let end = min(originalData.count, 30)
+            originalData.replaceSubrange(18..<end, with: repeatElement(UInt8.max, count: end - 18))
+        }
         let dispatch = RideGPSDispatch(frame: originalData, sampleClock: sampleClock)
         let buildData = { dispatch.payload() }
         let data = buildData()
@@ -4702,15 +5190,22 @@ class BLEManager: NSObject, ObservableObject {
     /// explicit capability negotiation.
     @discardableResult
     func sendRideAutomationFrame(_ frame: RideAutomationFrame) -> Bool {
+        guard !watchLeadsRide else { return false }
+        // Routine resynchronization must never take the lease from an idle
+        // bike. Configuration updates and acknowledgements to board-initiated
+        // starts may acquire a transient lease when needed.
+        if frame.kind == .resynchronize {
+            guard mayWriteRide else { return false }
+        }
         guard let data = frame.encoded(),
               isConnected,
               isNavigationReady,
               hasReceivedDeviceCapabilities,
               supportsRideAutomation,
-              let peripheral = connectedPeripheral,
               let endpoint = navigationWriteEndpoint else { return false }
 
-        if let characteristic = rideAutomationCharacteristic,
+        if let peripheral = connectedPeripheral,
+           let characteristic = rideAutomationCharacteristic,
            let writeType = preferredWriteType(for: characteristic),
            data.count + AuthenticatedBLEWriteSession.frameOverhead <=
               peripheral.maximumWriteValueLength(for: writeType) {
@@ -4719,7 +5214,7 @@ class BLEManager: NSObject, ObservableObject {
                 data,
                 endpoint: endpoint,
                 label: "native ride automation",
-                writeClass: .settingsControl,
+                writeClass: .rideControl,
                 prioritized: true,
                 atomically: true,
                 transportWrite: { [weak self, weak peripheral, weak characteristic] payload in
@@ -4745,45 +5240,54 @@ class BLEManager: NSObject, ObservableObject {
             )
         }
 
-        guard let characteristic = settingsCharacteristic,
-              let writeType = preferredWriteType(for: characteristic) else {
-            return false
-        }
         var fallback = Data(DeviceBLEProtocol.rideAutomationFallbackPrefix.utf8)
         fallback.append(data)
-        guard fallback.count + AuthenticatedBLEWriteSession.frameOverhead <=
-                peripheral.maximumWriteValueLength(for: writeType) else {
+        if let peripheral = connectedPeripheral,
+           let characteristic = settingsCharacteristic,
+           let writeType = preferredWriteType(for: characteristic),
+           fallback.count + AuthenticatedBLEWriteSession.frameOverhead <=
+                peripheral.maximumWriteValueLength(for: writeType) {
+            let expectsWriteResponse = writeType == .withResponse
+            return enqueueNavigationWrite(
+                fallback,
+                endpoint: endpoint,
+                label: "fallback ride automation",
+                writeClass: .rideControl,
+                prioritized: true,
+                atomically: true,
+                transportWrite: { [weak self, weak peripheral, weak characteristic] payload in
+                    guard let self, let peripheral, let characteristic else {
+                        return
+                    }
+                    self.writeDeviceData(
+                        payload,
+                        to: characteristic,
+                        on: peripheral,
+                        type: writeType
+                    )
+                },
+                transportCanSend: { [weak self, weak peripheral] in
+                    guard let self, let peripheral else { return false }
+                    return expectsWriteResponse
+                        ? !self.writeWithResponseInFlight
+                        : peripheral.canSendWriteWithoutResponse
+                },
+                transportExpectsWriteResponse: expectsWriteResponse,
+                transportCharacteristicUUIDString:
+                    characteristic.uuid.uuidString
+            )
+        }
+
+        guard fallback.count <= endpoint.maximumWriteLength else {
             log("Ride automation fallback exceeds negotiated write length")
             return false
         }
-        let expectsWriteResponse = writeType == .withResponse
-        return enqueueNavigationWrite(
+        return sendFallbackMapPacket(
             fallback,
-            endpoint: endpoint,
-            label: "fallback ride automation",
-            writeClass: .settingsControl,
+            label: "ride automation",
+            writeClass: .rideControl,
             prioritized: true,
-            atomically: true,
-            transportWrite: { [weak self, weak peripheral, weak characteristic] payload in
-                guard let self, let peripheral, let characteristic else {
-                    return
-                }
-                self.writeDeviceData(
-                    payload,
-                    to: characteristic,
-                    on: peripheral,
-                    type: writeType
-                )
-            },
-            transportCanSend: { [weak self, weak peripheral] in
-                guard let self, let peripheral else { return false }
-                return expectsWriteResponse
-                    ? !self.writeWithResponseInFlight
-                    : peripheral.canSendWriteWithoutResponse
-            },
-            transportExpectsWriteResponse: expectsWriteResponse,
-            transportCharacteristicUUIDString:
-                characteristic.uuid.uuidString
+            atomically: true
         )
     }
 
@@ -5778,6 +6282,12 @@ class BLEManager: NSObject, ObservableObject {
                 self.lastSentLocalTimeSetting = nil
                 self.log("Local time was dropped before transmission")
             }
+        } else if id == RideBLEGeneratedProtocolV1.deviceLanguageSettingID {
+            onDrop = { [weak self] in
+                guard let self else { return }
+                self.lastSentDeviceLanguage = nil
+                self.log("Device language was dropped before transmission")
+            }
         } else {
             onDrop = nil
         }
@@ -6072,6 +6582,8 @@ class BLEManager: NSObject, ObservableObject {
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
+        supportsDeviceLanguage = false
+        deviceLanguageRecord = nil
         supportsRideAutomation = false
         supportsExplicitInvalidGPSHeading = false
         supportsScopedWatchController = false
@@ -6306,6 +6818,7 @@ class BLEManager: NSObject, ObservableObject {
         sendDisplayInactivityTimeoutsAfterCapabilityNegotiation()
         sendFriendMarkerScaleAfterCapabilityNegotiation()
         sendLocalTimeSettingIfNeeded()
+        sendDeviceLanguageSettingIfNeeded()
         guard supportsDeviceSettings,
               hasReceivedDeviceCapabilities,
               !hasSentScreenSettingsForConnection else {
@@ -6344,16 +6857,76 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    /// The language the Bicino should draw in: the rider's choice, else the
+    /// app's own language.
+    var requestedDeviceLanguage: RideBLEDeviceLanguageV1 {
+        let desired = deviceLanguageOverride ?? appLanguageProvider()
+        return deviceLanguageRecord?.holds(desired) == false ? .en : desired
+    }
+
+    /// Only a missing preference means “Same as app”. If an image lacks the
+    /// saved choice, show the English fallback and keep the choice for images
+    /// that support it again. The rider can still select “Same as app”.
+    var deviceLanguagePickerSelection: RideBLEDeviceLanguageV1? {
+        deviceLanguageOverride == nil ? nil : requestedDeviceLanguage
+    }
+
+    /// Sends map setting 42 to firmware with the device language: once per
+    /// connection after the capability exchange, and again when the app's
+    /// language or the rider's choice changes. The device draws English for
+    /// a language its image lacks.
+    func sendDeviceLanguageSettingIfNeeded() {
+        let language = requestedDeviceLanguage
+        guard supportsDeviceSettings,
+              hasReceivedDeviceCapabilities,
+              supportsDeviceLanguage,
+              language != lastSentDeviceLanguage else {
+            return
+        }
+        if sendSettingPacket(
+            id: RideBLEGeneratedProtocolV1.deviceLanguageSettingID,
+            value: Int32(language.rawValue),
+            label: "device language"
+        ) {
+            lastSentDeviceLanguage = language
+            deviceLanguageRecord = deviceLanguageRecord?.applying(language)
+        }
+    }
+
+    /// True while the connected Bicino's firmware predates the device
+    /// language (extended bit 14). It cannot read two-part instructions, so
+    /// the app does not navigate it and asks for the firmware update instead.
+    var navigationRequiresFirmwareUpdate: Bool {
+        DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(
+            hasReceivedCapabilities: hasReceivedDeviceCapabilities,
+            supportsDeviceLanguage: supportsDeviceLanguage
+        )
+    }
+
+    var navigationTurnsAllowed: Bool {
+        deviceLanguageRecord != nil && DeviceLanguageNavigationGateV1.allowsTurns(
+            hasReceivedCapabilities: hasReceivedDeviceCapabilities,
+            supportsDeviceLanguage: supportsDeviceLanguage
+        )
+    }
+
+    /// The letters the connected device's fonts hold.
+    var deviceLetterSet: RideBLEDeviceLetterSetV1 {
+        deviceLanguageRecord?.letterSet ?? .ascii
+    }
+
     /// Foundation does not promise the time-zone and locale notifications on
     /// the main thread, so anything posted elsewhere hops there first.
     @objc nonisolated private func phoneLocalTimeDidChange(_ notification: Notification) {
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 sendLocalTimeSettingIfNeeded()
+                sendDeviceLanguageSettingIfNeeded()
             }
         } else {
             Task { @MainActor [weak self] in
                 self?.sendLocalTimeSettingIfNeeded()
+                self?.sendDeviceLanguageSettingIfNeeded()
             }
         }
     }
@@ -6766,8 +7339,8 @@ class BLEManager: NSObject, ObservableObject {
         log("Firmware maintenance reconnect ended; ordinary sync resumed")
 
         guard isNavigationReady, !firmwareMaintenanceActive else { return }
-        enqueueAuthMessage("GET_NAME")
         requestDeviceCapabilities()
+        enqueueAuthMessage("GET_NAME")
         sendInitialDeviceSettingsAfterAuthentication()
         requestDeviceTransferStatus()
         requestMapTransferStatus()
@@ -7466,7 +8039,7 @@ class BLEManager: NSObject, ObservableObject {
     
     /// Attempt to reconnect to last known peripheral
     func reconnectToLastDevice() {
-        guard watchDirectRidePreparedDeviceID == nil else {
+        guard !exclusiveWatchHandoff else {
             stopPhysicalScan(reason: "Apple Watch direct ride owns BLE")
             log("Skipping reconnect while Apple Watch direct ride is active")
             return
@@ -7520,7 +8093,8 @@ class BLEManager: NSObject, ObservableObject {
     // MARK: - Private Methods
     
     private func connectToPeripheral(_ peripheral: CBPeripheral) {
-        guard watchDirectRidePreparedDeviceID == nil else {
+        linkEndCancelToken = nil
+        guard !exclusiveWatchHandoff else {
             stopPhysicalScan(reason: "Apple Watch direct ride owns BLE")
             log("Skipping connection while Apple Watch direct ride is active")
             return
@@ -7556,6 +8130,7 @@ class BLEManager: NSObject, ObservableObject {
     /// authentication reset and delegate ownership before accepting callbacks.
     private func adoptConnectionContext(_ peripheral: CBPeripheral?) -> Bool {
         guard reduceRideTransport(.beginConnection) == .applied else { return false }
+        invalidateLease()
         restoredSessionAwaitingAdvertisement = nil
         stopPhysicalScan(reason: "connection attempt starting")
         connectedPeripheral = peripheral
@@ -7634,6 +8209,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func clearConnectionState(preservingPendingRestoration: Bool = false) {
+        invalidateLease()
         if !preservingPendingRestoration {
             pendingBluetoothRestoration = nil
             pendingRestoredPeripheralIdentifiers.removeAll()
@@ -7902,6 +8478,8 @@ class BLEManager: NSObject, ObservableObject {
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
+        supportsDeviceLanguage = false
+        deviceLanguageRecord = nil
         supportsRideAutomation = false
         supportsExplicitInvalidGPSHeading = false
         supportsScopedWatchController = false
@@ -7943,6 +8521,7 @@ class BLEManager: NSObject, ObservableObject {
         hasSentDisplayInactivityTimeoutsForConnection = false
         hasSentFriendMarkerScaleForConnection = false
         lastSentLocalTimeSetting = nil
+        lastSentDeviceLanguage = nil
         isSendingNegotiatedMapProfiles = false
         clearPendingPowerButtonHonkConfiguration()
     }
@@ -8041,6 +8620,48 @@ class BLEManager: NSObject, ObservableObject {
     }
 
 #if HOST_TESTING
+    private var leaseCommandForTesting: ((String) -> Void)?
+
+    func installOwnerSessionForTesting(yielded: Bool = false, auth: @escaping (String) -> Void) {
+        invalidateLease()
+        leaseCommandForTesting = auth
+        watchLeadsRide = yielded
+        beginOwnerNegotiation()
+    }
+
+    func authenticateOwnerSessionForTesting(auth: @escaping (String) -> Void) {
+        invalidateLease()
+        if rideTransportStateMachine.phase != .idle {
+            _ = reduceRideTransport(.disconnected(generation: rideTransportStateMachine.generation))
+        }
+        _ = reduceRideTransport(.beginConnection)
+        let generation = rideTransportStateMachine.generation
+        _ = reduceRideTransport(.linkConnected(generation: generation))
+        _ = reduceRideTransport(.authenticated(generation: generation))
+        leaseCommandForTesting = auth
+        watchLeadsRide = restoreWatchLeadForConnectedDevice()
+        isConnected = true
+        beginOwnerNegotiation()
+    }
+
+    func expireWatchDirectRidePreparationForTesting() {
+        guard let deviceID = watchDirectRidePreparedDeviceID,
+              let preparationID = watchDirectRidePreparationID else { return }
+        endWatchDirectRidePreparation(
+            deviceID: deviceID,
+            preparationID: preparationID,
+            exactRelease: false
+        )
+    }
+
+    func finishOwnerNegotiationForTesting(explicit: Bool = true) {
+        receivedOwnerCapabilities(explicit ? RideBLEGeneratedProtocolV1.extendedExplicitLeaseFeature : 0)
+    }
+
+    func injectLeaseResponseForTesting(_ message: String) {
+        _ = handleLeaseReply(message)
+    }
+
     func setConnectedDeviceIDForTesting(_ deviceID: String?) {
         connectedDeviceID = deviceID
     }
@@ -8283,6 +8904,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         log("Received BLE auth response: \(message.prefix(16))... (\(data.count) bytes)")
 
+        if authenticatedWriteSession != nil, handleLeaseReply(message) { return }
         if message == "LOCKED" { return }
         if message.hasPrefix("DEVICE|") {
             handleDeviceInformation(message, peripheral: peripheral)
@@ -8890,6 +9512,7 @@ class BLEManager: NSObject, ObservableObject {
         deviceOperationDeviceID = nil
         queueRememberedWatchControllerDeletion(deviceID: deviceID)
         deviceScreenConfigurationController.clearCache(deviceID: deviceID)
+        languagePreferences[deviceID] = nil
         connectedDeviceID = nil
         explicitDiscoveryRequested = false
         isExplicitDiscoveryPausedForCandidate = false
@@ -8983,6 +9606,12 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func enqueueAuthMessage(_ message: String) {
+#if HOST_TESTING
+        if let leaseCommandForTesting {
+            leaseCommandForTesting(message)
+            return
+        }
+#endif
         guard let data = message.data(using: .utf8) else { return }
         queuedAuthMessages.append(data)
         flushAuthMessageQueue()
@@ -9162,21 +9791,11 @@ class BLEManager: NSObject, ObservableObject {
 
         pendingAuthNonce = nil
         authFlowState = .authenticated
-        // Owner authentication atomically claims or renews the firmware ride
-        // lease. The legacy auth response does not expose its numeric lease
-        // generation, so 1 is a local nonzero readiness sentinel only; wire
-        // acknowledgements still carry and validate the firmware generation.
-        _ = reduceRideTransport(.leaseAccepted(
-            generation: transportGeneration,
-            leaseGeneration: 1
-        ))
+        watchLeadsRide = restoreWatchLeadForConnectedDevice()
         queuedAuthMessages.removeAll()
         isPairingMode = false
         isConnected = true
-        isNavigationReady = true
-        if !firmwareMaintenanceReconnectExpected {
-            sendDiagnosticsCaptureBindingIfNeeded()
-        }
+        beginOwnerNegotiation()
         supportsDeviceSettings = true
         authRetryTimer?.invalidate()
         authRetryTimer = nil
@@ -9256,6 +9875,7 @@ class BLEManager: NSObject, ObservableObject {
         autoReconnect = true
         reconcileScanning(reason: "authentication completed")
         log("BLE peripheral authenticated")
+        bluetoothPairingLostDeviceID = nil
         diagnosticsRecorder?.record(
             category: .ble,
             event: "authenticated",
@@ -9266,7 +9886,7 @@ class BLEManager: NSObject, ObservableObject {
             _ = requestDeviceTransferStatus(forMaintenanceReconnect: true)
         } else {
             enqueueAuthMessage("GET_NAME")
-            requestDeviceCapabilities()
+            sendDiagnosticsCaptureBindingIfNeeded()
             sendInitialDeviceSettingsAfterAuthentication()
             requestDeviceTransferStatus()
             requestMapTransferStatus()
@@ -9707,6 +10327,18 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func flushPendingNavigationWrites(endpoint: NavigationWriteEndpoint) {
+        if watchLeadsRide && (navigationWriteQueue.containsRide || !pendingRideApplicationDeliveries.isEmpty) {
+            discardRideWrites()
+        }
+        if navigationWriteQueue.containsRide && !mayWriteRide {
+            driveLease()
+            // Negotiation is timed by the capability/lease watchdogs. It is
+            // not CoreBluetooth backpressure.
+            if !mayWriteRide && !navigationWriteQueue.containsOwnerControl {
+                navigationBackpressureStartedAt = nil
+                return
+            }
+        }
         if !queuedAuthMessages.isEmpty {
             flushAuthMessageQueue()
             if !queuedAuthMessages.isEmpty || authWriteInFlight {
@@ -9726,13 +10358,16 @@ class BLEManager: NSObject, ObservableObject {
             return
         }
         var madeProgress = false
+        let holdingRide = !mayWriteRide
         navigationWriteQueue.flush(canSend: { [weak self] write in
             guard let self else { return false }
+            if write.requiresRideLease && !self.mayWriteRide { return false }
+            if write.writeClass == .gpsPosition && self.watchLeadsRide { return false }
             if self.writeWithResponseInFlight {
                 return false
             }
             return write.transportCanSend?() ?? endpoint.canSend()
-        }, maxWrites: 1) { write in
+        }, holdingRide: holdingRide, maxWrites: 1) { write in
             madeProgress = true
             let payload: Data
             if let prepare = write.prepareData {
@@ -9774,12 +10409,14 @@ class BLEManager: NSObject, ObservableObject {
                 !hasSentDisplayInactivityTimeoutsForConnection ||
             supportsFriendMarkerScale &&
                 !hasSentFriendMarkerScaleForConnection ||
-            supportsClockScreen && lastSentLocalTimeSetting == nil) {
+            supportsClockScreen && lastSentLocalTimeSetting == nil ||
+            supportsDeviceLanguage && lastSentDeviceLanguage == nil) {
             DispatchQueue.main.async { [weak self] in
                 self?.sendAutomaticDisplayOffSettingAfterCapabilityNegotiation()
                 self?.sendDisplayInactivityTimeoutsAfterCapabilityNegotiation()
                 self?.sendFriendMarkerScaleAfterCapabilityNegotiation()
                 self?.sendLocalTimeSettingIfNeeded()
+                self?.sendDeviceLanguageSettingIfNeeded()
             }
         }
     }
@@ -10179,12 +10816,18 @@ class BLEManager: NSObject, ObservableObject {
     }
 
 #if HOST_TESTING
+    func configureDeviceLanguageForTesting() {
+        hasReceivedDeviceCapabilities = true
+        supportsDeviceLanguage = true
+        deviceLanguageRecord = .init(availableLanguages: 0x7f, activeLanguage: .en, letterSet: .centralEuropean)
+    }
     func configureNavigationClearForTesting(_ endpoint: NavigationWriteEndpoint) {
         lastConnectedPeripheralIdentifier = nil
         navigationClearEndpointForTesting = endpoint
         installNavigationWriteEndpoint(endpoint)
         hasReceivedDeviceCapabilities = true
         supportsRideDeliveryAcknowledgement = true
+        configureDeviceLanguageForTesting()
         isConnected = true
         isNavigationReady = true
     }
@@ -10477,7 +11120,7 @@ class BLEManager: NSObject, ObservableObject {
         if owner == .authentication { return .authentication }
         if applicationCommandID != nil { return .criticalApplication }
         switch writeClass {
-        case .transfer, .settingsControl: return .transferControl
+        case .transfer, .settingsControl, .rideControl: return .transferControl
         case .navigationSnapshot, .gpsPosition, .route,
              .workoutTelemetry: return .replaceableSnapshot
         case .other: return .other
@@ -10601,7 +11244,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             log("CoreBluetooth restored without a Bike Computer peripheral")
             return
         }
-        if watchDirectRidePreparedDeviceID == nil,
+        if !exclusiveWatchHandoff,
            hasActiveBLESession,
            let currentIdentifier = connectedPeripheral?.identifier {
             // A repeated restoration delivery must not replace the active
@@ -10617,7 +11260,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             from: peripherals.map(\.identifier),
             trustedIdentifier: lastConnectedPeripheralIdentifier,
             isConnectionExclusiveOperationActive:
-                watchDirectRidePreparedDeviceID != nil
+                exclusiveWatchHandoff
         ), let restored = peripherals.first(where: {
             $0.identifier == selectedIdentifier
         }) else {
@@ -10698,7 +11341,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             log("Bluetooth powered on")
             resumePendingBluetoothRestoration()
             // Attempt to reconnect to last device, or start scanning
-            if watchDirectRidePreparedDeviceID != nil {
+            if exclusiveWatchHandoff {
                 stopPhysicalScan(
                     reason: "Apple Watch direct ride remains active"
                 )
@@ -10817,11 +11460,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             connectToPeripheral(peripheral)
         case .explicitDiscovery:
             discoveredPeripherals[peripheral.identifier] = peripheral
-            explicitDiscoveryOrderStabilizer.merge(
-                candidate,
-                into: &discoveredDevices,
-                now: candidate.lastSeenAt
-            )
+            BLEExplicitDiscoveryPolicy.merge(candidate, into: &discoveredDevices)
             pairingStatusMessage = discoveredDevices.isEmpty ? String(localized: "Looking for a Bicino nearby…") : nil
         case .opportunisticDiscovery:
             guard let activeDiscoveryGeneration else {
@@ -10883,7 +11522,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             central.cancelPeripheralConnection(peripheral)
             return
         }
-        guard watchDirectRidePreparedDeviceID == nil else {
+        guard !exclusiveWatchHandoff else {
             log("Cancelling a late iPhone connection during Watch-direct handoff")
             central.cancelPeripheralConnection(peripheral)
             return
@@ -10940,8 +11579,9 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         if let error = error {
             log("Disconnect error: \(error.localizedDescription)")
         }
+        noteBondLossIfReported(error, peripheral: peripheral)
         // Consume the release-race attribution on this link's one callback.
-        let yieldedToWatch = watchDirectRidePreparedDeviceID != nil ||
+        let yieldedToWatch = exclusiveWatchHandoff ||
             watchDirectHandoffDisconnectPeripheralID == peripheral.identifier
         watchDirectHandoffDisconnectPeripheralID = nil
         diagnosticsRecorder?.record(
@@ -11073,6 +11713,23 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         reconnectAttempts = 0
     }
 
+    private func noteBondLossIfReported(_ error: Error?, peripheral: CBPeripheral) {
+        guard BLEBondLossPolicy.indicatesLostBond(error),
+              let deviceID = deviceRegistry.devices.first(where: {
+                  $0.peripheralIdentifier == peripheral.identifier
+              })?.deviceID else { return }
+        if bluetoothPairingLostDeviceID != deviceID {
+            log("Bicino lost its Bluetooth pairing with this iPhone; Forget This Device is needed")
+            diagnosticsRecorder?.record(
+                level: .warning,
+                category: .ble,
+                event: "connection_failed",
+                fields: ["reason": "bond_lost"]
+            )
+        }
+        bluetoothPairingLostDeviceID = deviceID
+    }
+
     private func stopMonitoringRSSI() {
         rssiTimer?.invalidate()
         rssiTimer = nil
@@ -11105,6 +11762,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         if let error = error {
             log("Connection error: \(error.localizedDescription)")
         }
+        noteBondLossIfReported(error, peripheral: peripheral)
 
         if let nextIdentifier = BLEPendingHandoffPolicy.consume(
             &pendingConnectionAfterDisconnect
@@ -11651,6 +12309,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
+        supportsDeviceLanguage = false
+        deviceLanguageRecord = nil
         supportsRideAutomation = false
         supportsExplicitInvalidGPSHeading = false
         supportsScopedWatchController = false
@@ -11685,6 +12345,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         hasSentDisplayInactivityTimeoutsForConnection = false
         hasSentFriendMarkerScaleForConnection = false
         lastSentLocalTimeSetting = nil
+        lastSentDeviceLanguage = nil
         hasSentMapProfileForConnection = false
         hasSentMapNavigationProfileForConnection = false
         clearPendingPowerButtonHonkConfiguration()
@@ -11710,6 +12371,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         var parsedDisplay: DeviceDisplayMetadata?
         var parsedPositionSource: DevicePositionSourceMetadata?
         var parsedNavigationBatterySaving: Bool?
+        var parsedDeviceLanguage: DeviceLanguageRecordV1?
         var screenConfigurationCapabilities:
             DeviceScreenConfigurationCapabilities? = nil
         var extendedFeatureFlags: UInt32 = 0
@@ -11788,6 +12450,13 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                         break
                     }
                     parsedNavigationBatterySaving = data[offset] == 1
+                } else if type == RideBLEGeneratedProtocolV1.deviceLanguageTLVType {
+                    guard let record = DeviceLanguageRecordV1(payload:
+                        data.subdata(in: offset..<(offset + length))) else {
+                        valid = false
+                        break
+                    }
+                    parsedDeviceLanguage = record
                 } else if type == RideBLEGeneratedProtocolV1
                     .screenConfigurationCapabilityTLVType {
                     guard let parsed = DeviceScreenConfigurationCapabilities(
@@ -11822,6 +12491,22 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             return true
         }
         positionSourceMetadata = parsedPositionSource
+        let advertisesDeviceLanguage = extendedFeatureFlags &
+            RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature != 0
+        guard advertisesDeviceLanguage == (parsedDeviceLanguage != nil) else {
+            rejectDeviceCapabilities("Received inconsistent device language capabilities")
+            return true
+        }
+        if supportsDeviceLanguage != advertisesDeviceLanguage {
+            lastSentDeviceLanguage = nil
+        }
+        supportsDeviceLanguage = advertisesDeviceLanguage
+        if let sent = lastSentDeviceLanguage, let record = parsedDeviceLanguage, record.holds(sent) {
+            // Another capability refresh can cross the pending setting write.
+            deviceLanguageRecord = record.applying(sent)
+        } else {
+            deviceLanguageRecord = parsedDeviceLanguage
+        }
         navigationBatterySaving = parsedNavigationBatterySaving
         if parsedDisplay?.isEPaper == true { hardwareLabel = "Waveshare ePaper 3.97" }
         let legacyFlags = UInt8(truncatingIfNeeded: flags)
@@ -12110,6 +12795,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                 ? data[4]
                 : 1
         ))
+        receivedOwnerCapabilities(extendedFeatureFlags)
         retryPendingNavigationClear()
         if hasScopedWatchController,
            pendingWatchControllerOperation == nil {
@@ -12199,7 +12885,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                 frames[0],
                 endpoint: endpoint,
                 label: "route elevation progress",
-                writeClass: .settingsControl,
+                writeClass: .rideControl,
                 coalescingKey: DeviceBLEProtocol.routeElevationProgressCoalescingKey
             )
         }
@@ -12207,7 +12893,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             NavigationWrite(
                 data: frame,
                 label: "route elevation \(index + 1)/\(frames.count)",
-                writeClass: .settingsControl
+                writeClass: .rideControl
             )
         }
         guard navigationWriteQueue.enqueueAtomically(writes) else {
@@ -13230,7 +13916,10 @@ extension BLEManager {
 
 extension BLEManager: RideAutomationBLETransport {
     var rideAutomationSupportPublisher: AnyPublisher<Bool, Never> {
-        $supportsRideAutomation.eraseToAnyPublisher()
+        $supportsRideAutomation.combineLatest($rideTransportPhase, $watchLeadsRide)
+            .map { supported, phase, yielded in supported && phase == .ready && !yielded }
+            .removeDuplicates()
+            .eraseToAnyPublisher()
     }
 
     var rideAutomationDevicePublisher: AnyPublisher<String?, Never> {

@@ -7,6 +7,9 @@
 
 int main() {
   using ble_notification_dispatch_policy::TransportResult;
+  using ble_notification_dispatch_policy::canQueueChunk;
+  static_assert(!canQueueChunk(0) && !canQueueChunk(1) && !canQueueChunk(2));
+  static_assert(canQueueChunk(3) && canQueueChunk(8));
 
   auto dispatch =
       ble_notification_dispatch_policy::decideAfterAttempt(

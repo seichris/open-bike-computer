@@ -102,6 +102,7 @@ struct Candidate {
   int32_t height = 0;        // of the wrapped text
   bool insideScreen = false; // every line lies inside the panel
   bool wholeWords = true;    // no line ends inside a word
+  std::size_t visibleBytes = 0; // end of the last fully visible UTF-8 line
 };
 
 // `candidates` are in order of preference, largest font first. The first

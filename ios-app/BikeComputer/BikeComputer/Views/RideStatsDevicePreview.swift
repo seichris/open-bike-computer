@@ -4,24 +4,32 @@ import UIKit
 struct RideStatsDevicePreview: View {
     let layout: RideStatsLayout
     let firmwareTarget: String
+    var language: NavigationInstructionLanguageV1 = .app
 
     private struct Assets {
         let spec: RideStatsPreviewSpec
         let atlas: CGImage
 
-        static let bundled: Assets? = {
-            guard let data = NSDataAsset(name: "RideStatsPreview")?.data,
+        // The atlas is large once decoded. Keep only the most recent language.
+        @MainActor private static var cached: (NavigationInstructionLanguageV1, Assets)?
+
+        @MainActor static func bundled(for language: NavigationInstructionLanguageV1) -> Assets? {
+            if let (key, assets) = cached, key == language { return assets }
+            let suffix = language == .english ? "" : "-" + language.rawValue
+            guard let data = NSDataAsset(name: "RideStatsPreview" + suffix)?.data,
                   let spec = try? JSONDecoder().decode(RideStatsPreviewSpec.self, from: data),
-                  let atlas = UIImage(named: "RideStatsPreviewAtlas")?.cgImage else {
+                  let atlas = UIImage(named: "RideStatsPreviewAtlas" + suffix)?.cgImage else {
                 return nil
             }
-            return Assets(spec: spec, atlas: atlas)
-        }()
+            let assets = Assets(spec: spec, atlas: atlas)
+            cached = (language, assets)
+            return assets
+        }
     }
 
     var body: some View {
         let widgets = layout.slots.map(\.rawValue)
-        if let assets = Assets.bundled,
+        if let assets = Assets.bundled(for: language),
            let board = assets.spec.board(firmwareTarget: firmwareTarget, widgets: widgets) {
             Canvas { context, size in
                 var drawing = context
