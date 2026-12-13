@@ -3638,6 +3638,40 @@ bool MapTransferInstaller::hasInterruptedActivation() const {
   return fileExists(transactionPath) || fileExists(transactionPath + ".bak");
 }
 
+bool MapTransferInstaller::hasPendingSelectionActivation(
+    const ActiveMapSelection &selection) const {
+  if (!safeId(selection.sessionId) || !safeActiveRoot(selection.root))
+    return false;
+  const auto matchesSelection = [&](const std::string &json) {
+    return jsonStringValue(json, "sessionId") == selection.sessionId &&
+           jsonStringValue(json, "root") == selection.root;
+  };
+  const std::string transactionPath =
+      joinPath(storageRoot_, kActivationTransactionFile);
+  std::string text;
+  if ((readTextFile(transactionPath, text, kActivationTransactionBytes) ||
+       readTextFile(transactionPath + ".bak", text,
+                    kActivationTransactionBytes)) &&
+      matchesSelection(text)) {
+    return true;
+  }
+  if (selection.root == std::string("/VECTMAP/.maps/") + selection.sessionId) {
+    auto markers = rootMarkers(joinPath(storageRoot_, selection.root));
+    if (markers.uploadFinished() &&
+        !markers.has(root_state::Marker::Consumed)) {
+      return true;
+    }
+  }
+  const std::string manualPath =
+      joinPath(storageRoot_, kManualSelectionIntentFile);
+  if ((readTextFile(manualPath, text, 1024) ||
+       readTextFile(manualPath + ".bak", text, 1024)) &&
+      matchesSelection(text)) {
+    return true;
+  }
+  return false;
+}
+
 InstallStatus
 MapTransferInstaller::readActiveMap(ActiveMapSelection &selection) const {
   selection = ActiveMapSelection();

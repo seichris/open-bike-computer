@@ -30,6 +30,7 @@ private:
   uint64_t (*progress_)() = nullptr;
   uint64_t lastProgress_ = 0;
   void (*deferredNotice_)(uint8_t) = nullptr;
+  static shutdown_barrier::BusRecoveryState retainedBusRecovery_;
   void powerLightSleepTimer(int millis);
   void powerLightSleep();
   void powerOffPeripherals();

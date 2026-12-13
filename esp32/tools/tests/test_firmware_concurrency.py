@@ -998,9 +998,16 @@ struct Maps {
     ~MemCache(){for(auto *b:blocks) delete b;}
   };
   struct {void invalidate(){}} preparedScene;
+  static constexpr uint8_t kPersistentBlockMemoryPressureFailures = 2;
   std::atomic<size_t> cachedBlockCount{0};
   std::atomic<bool> isMapFound{false},blockMemoryPressure_{false};
+  std::atomic<uint8_t> blockMemoryPressureFailures_{0};
   std::atomic<uint32_t> blockRetrySinceMs_{0};
+  bool persistentBlockMemoryPressure() const {
+    return blockMemoryPressure_.load(std::memory_order_acquire) &&
+           blockMemoryPressureFailures_.load(std::memory_order_acquire) >=
+               kPersistentBlockMemoryPressureFailures;
+  }
   double mercatorY2lat(double v){return v;}
   int mapBlockBasePath(Point32 p) {return p.x;}
   MapBlock *readMapBlock(int x) {
@@ -1030,14 +1037,668 @@ int main() {
       assert(m.getMapBlocks(bounds,cache)==!persistent);
       assert(attempts==2 && live==count-int(persistent));
       assert(m.blockMemoryPressure_==persistent && m.cachedBlockCount==unsigned(live));
+      assert(m.blockMemoryPressureFailures_==unsigned(persistent));
+      assert(!m.persistentBlockMemoryPressure());
       if(persistent) {
+        assert(m.isMapFound==(count==1));
+        // Second consecutive failed cycle escalates to persistent pressure
+        // while preserving all last-known-good in-view cached blocks and
+        // refusing to publish partial coverage.
+        assert(!m.getMapBlocks(bounds,cache));
+        assert(live==count-1 && m.cachedBlockCount==unsigned(live));
+        assert(m.blockMemoryPressure_ && m.blockMemoryPressureFailures_==2U);
+        assert(m.persistentBlockMemoryPressure());
         assert(m.isMapFound==(count==1));
         persist=false;
         assert(m.getMapBlocks(bounds,cache) && live==count);
+        // Publication clears pressure and failure count together.
+        m.blockMemoryPressureFailures_.store(0, std::memory_order_release);
+        m.blockMemoryPressure_.store(false, std::memory_order_release);
+        assert(!m.blockMemoryPressure_ && !m.persistentBlockMemoryPressure());
       }
       assert(m.isMapFound);
       for(auto *b:cache.blocks) assert(b->inView && b->offset.x>=0);
     }
+  }
+}
+''')
+
+    def test_persistent_block_memory_pressure_conceals_stale_map_and_recovers(self):
+        presentation = section(
+            "lib/gui/src/mainScr.cpp",
+            "static void showMapMemoryNotice(bool visible) {",
+            "  bool navigationOverlayChanged = false;",
+        )
+        self.run_cpp(r'''
+#include "gui/src/mapTileTransition.hpp"
+#include <cassert>
+#include <cstdint>
+constexpr uint32_t LV_OBJ_FLAG_HIDDEN = 1U;
+struct lv_obj_t {
+  uint32_t flags = 0;
+  unsigned foregroundMoves = 0;
+};
+bool lv_obj_has_flag(const lv_obj_t *obj, uint32_t flag) {
+  return (obj->flags & flag) != 0U;
+}
+void lv_obj_add_flag(lv_obj_t *obj, uint32_t flag) { obj->flags |= flag; }
+void lv_obj_clear_flag(lv_obj_t *obj, uint32_t flag) { obj->flags &= ~flag; }
+void lv_obj_move_foreground(lv_obj_t *obj) { ++obj->foregroundMoves; }
+void setHiddenIfChanged(lv_obj_t *obj, bool hidden) {
+  if (!obj || hidden == lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return;
+  if (hidden) lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_clear_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+enum tileName : uint8_t { MAP = 0, MAP_GUIDANCE = 1, NEARBY = 2, NAV = 3 };
+uint8_t activeTile = MAP;
+bool isMapBackedTile(uint8_t tile) {
+  return tile == MAP || tile == MAP_GUIDANCE || tile == NEARBY;
+}
+lv_obj_t mapTileObj{}, mapMemoryNoticeObj{LV_OBJ_FLAG_HIDDEN, 0},
+    mapGuidanceOverlayObj{LV_OBJ_FLAG_HIDDEN, 0};
+lv_obj_t *mapTile = &mapTileObj;
+lv_obj_t *mapMemoryNotice = &mapMemoryNoticeObj;
+lv_obj_t *mapGuidanceOverlay = &mapGuidanceOverlayObj;
+map_tile_transition::State mapTileTransition;
+bool mapTileHiddenForMemoryPressure = false;
+bool isScrollingMap = false;
+struct {
+  bool shutdown = false;
+  bool shutdownPending() const { return shutdown; }
+} power;
+bool navDataPresent = false;
+bool hasCurrentNavigationData() { return navDataPresent; }
+namespace navigation_content_mode {
+bool showsMapGuidanceOverlay(bool hasData) { return hasData; }
+}
+struct {
+  bool canvas = true, surfaceRetry = false, published = true;
+  bool pressure = false, persistent = false, pendingRender = false;
+  bool nextPublish = false, nextFailure = false;
+  bool isPosMoved = false, redrawMap = false;
+  unsigned createCalls = 0, cancelDragCalls = 0, resetPresentationCalls = 0,
+           overlayCalls = 0;
+  bool hasMapCanvas() const { return canvas; }
+  bool surfaceRetryPending() const { return surfaceRetry; }
+  void createMapScrSprites() { ++createCalls; }
+  bool blockMemoryPressure() const { return pressure; }
+  bool persistentBlockMemoryPressure() const { return pressure && persistent; }
+  bool hasPublishedMapFrame() const { return published; }
+  void cancelDragPreview() { ++cancelDragCalls; }
+  void resetViewPresentation() { ++resetPresentationCalls; }
+  bool serviceRenderPipeline(uint32_t) {
+    if (!nextPublish) return false;
+    nextPublish = false;
+    published = true;
+    pressure = false;
+    persistent = false;
+    return true;
+  }
+  void updatePositionOverlay() { ++overlayCalls; }
+  bool takeRenderFailure() {
+    if (!nextFailure) return false;
+    nextFailure = false;
+    return true;
+  }
+  bool hasPendingRenderForCurrentScreen() const { return pendingRender; }
+} mapView;
+void applyMapRotationForTile(tileName) {}
+unsigned revealCalls = 0;
+void acceptPublishedMapFrame(uint32_t) {
+  mapTileTransition.noteFramePublished();
+  if (mapTileTransition.pending) {
+    lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+    if (activeTile == MAP_GUIDANCE && navDataPresent)
+      lv_obj_clear_flag(mapGuidanceOverlay, LV_OBJ_FLAG_HIDDEN);
+    mapTileTransition.complete();
+    ++revealCalls;
+  }
+}
+namespace map_scheduler {
+unsigned interrupted = 0;
+void markInterrupted() { ++interrupted; }
+}
+namespace map_render_policy { enum class Reason { Screen }; }
+unsigned screenRenderRequests = 0;
+void requestMapRender(map_render_policy::Reason) {
+  ++screenRenderRequests;
+  mapView.isPosMoved = true;
+  mapView.redrawMap = true;
+}
+''' + presentation + r'''  return false;
+}
+int main() {
+  // 1. Active MAP with a prior published frame: a single transient failure
+  //    keeps the visible frame steady without flashing the notice.
+  activeTile = MAP;
+  mapView.published = true;
+  mapView.pressure = true;
+  mapView.persistent = false;
+  mapView.nextFailure = true;
+  prepareVisibleMapUpdate(100U);
+  assert(!lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN));
+  assert(lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(!mapTileHiddenForMemoryPressure);
+  assert(mapView.isPosMoved && mapView.redrawMap);
+
+  // 2. Once pressure persists, stale map coverage is concealed behind the
+  //    notice so an outdated map never sits under the position marker, and
+  //    active drag/presenter state is cancelled while retries stay armed.
+  isScrollingMap = true;
+  mapView.isPosMoved = false;
+  mapView.redrawMap = false;
+  mapView.persistent = true;
+  prepareVisibleMapUpdate(1200U);
+  assert(lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN));
+  assert(!lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(mapTileHiddenForMemoryPressure);
+  assert(!isScrollingMap && mapView.cancelDragCalls == 1U &&
+         mapView.resetPresentationCalls == 1U);
+  assert(mapView.isPosMoved && mapView.redrawMap);
+
+  // 3. Dynamic recovery on MAP: publishing a fresh complete frame immediately
+  //    reveals mapTile and hides the notice in the same UI tick.
+  mapView.nextPublish = true;
+  prepareVisibleMapUpdate(2300U);
+  assert(!lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN));
+  assert(lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(!mapTileHiddenForMemoryPressure);
+
+  // 4. Active MAP_GUIDANCE under persistent pressure: conceal stale mapTile
+  //    and show notice while keeping turn-by-turn guidance overlay visible.
+  activeTile = MAP_GUIDANCE;
+  navDataPresent = true;
+  lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(mapGuidanceOverlay, LV_OBJ_FLAG_HIDDEN);
+  mapView.pressure = true;
+  mapView.persistent = true;
+  prepareVisibleMapUpdate(3400U);
+  assert(lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN));
+  assert(!lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(!lv_obj_has_flag(mapGuidanceOverlay, LV_OBJ_FLAG_HIDDEN));
+  assert(mapTileHiddenForMemoryPressure);
+  // Dynamic recovery on MAP_GUIDANCE restores mapTile and keeps guidance on top.
+  const unsigned guidanceMovesBefore = mapGuidanceOverlay->foregroundMoves;
+  mapView.nextPublish = true;
+  prepareVisibleMapUpdate(4500U);
+  assert(!lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN));
+  assert(lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(!lv_obj_has_flag(mapGuidanceOverlay, LV_OBJ_FLAG_HIDDEN));
+  assert(mapGuidanceOverlay->foregroundMoves > guidanceMovesBefore);
+  assert(!mapTileHiddenForMemoryPressure);
+
+  // 5. Transition into MAP_GUIDANCE under pressure shows the notice while
+  //    keeping mapTile concealed until a destination frame publishes.
+  lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(mapGuidanceOverlay, LV_OBJ_FLAG_HIDDEN);
+  mapTileTransition.begin();
+  mapView.pressure = true;
+  mapView.persistent = false;
+  prepareVisibleMapUpdate(5600U);
+  assert(lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN));
+  assert(!lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(lv_obj_has_flag(mapGuidanceOverlay, LV_OBJ_FLAG_HIDDEN));
+  mapView.nextPublish = true;
+  prepareVisibleMapUpdate(6700U);
+  assert(revealCalls == 1U && !mapTileTransition.pending);
+  assert(!lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN));
+  assert(lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(!lv_obj_has_flag(mapGuidanceOverlay, LV_OBJ_FLAG_HIDDEN));
+
+  // 6. Leaving to a non-map screen or entering shutdown clears the notice.
+  mapView.pressure = true;
+  mapView.persistent = true;
+  prepareVisibleMapUpdate(7800U);
+  assert(!lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  activeTile = NAV;
+  prepareVisibleMapUpdate(7900U);
+  assert(lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(!mapTileHiddenForMemoryPressure);
+  activeTile = MAP;
+  prepareVisibleMapUpdate(8000U);
+  assert(!lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  power.shutdown = true;
+  prepareVisibleMapUpdate(8100U);
+  assert(lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN));
+  assert(!mapTileHiddenForMemoryPressure);
+}
+''')
+
+    def test_boot_probe_bounds_pending_activation_and_preserves_committed_map(self):
+        boot_selection = section(
+            "src/main.cpp",
+            "    map_transfer::ActiveMapSelection finalSelection = activeMap;",
+            "    rendererMapDiagnosticIdentity =",
+        )
+        self.run_cpp(r'''
+#include "maps/src/mapProbeDiagnostics.hpp"
+#include <cassert>
+#include <cstdint>
+#include <string>
+#include <vector>
+namespace ride_diagnostics { enum class Level { Info, Warning }; }
+enum class MapDiagnosticMetrics { None, Probe };
+struct RendererMapDiagnosticIdentity { std::string mapId; };
+namespace map_transfer {
+struct ActiveMapSelection { std::string mapId, sessionId, root; };
+struct InstallStatus { bool ok = true; std::string code = "ok"; std::string message; };
+}
+struct MapLoadAttempt {
+  bool loaded = false;
+  map_probe_diagnostics::Result probe{};
+};
+struct { void printf(const char *, ...) {} } Serial;
+struct Observed {
+  std::string sessionId;
+  bool loaded = false;
+  bool preserveAffected = false;
+};
+struct ProbeRecord {
+  std::string event, result, code;
+  bool rollback = false;
+};
+struct Scenario {
+  map_transfer::InstallStatus recoveryStatus{true, "ok", ""};
+  map_transfer::InstallStatus activeStatus{true, "ok", ""};
+  map_transfer::ActiveMapSelection activeMap{"new-map", "sess-new", "/VECTMAP/.maps/sess-new"};
+  map_transfer::ActiveMapSelection previousMap{"old-map", "sess-old", "/VECTMAP/.maps/sess-old"};
+  bool installerPending = false;
+  bool shutdownPending = false;
+  bool shutdownAfterFirstAttempt = false;
+  bool hasPrevious = true;
+  std::vector<map_probe_diagnostics::Code> activeCodes;
+  std::vector<map_probe_diagnostics::Code> rollbackCodes;
+  std::vector<std::string> loadSources;
+  std::vector<Observed> observed;
+  std::vector<ProbeRecord> records;
+  unsigned rollbackCalls = 0;
+  std::string rolledBackSession;
+  bool activeRolledBack = false;
+  bool finalLoaded = false;
+  bool probeDeferred = false;
+  std::string finalSession;
+  std::string finalCode;
+};
+void runScenario(Scenario &s) {
+  auto &recoveryStatus = s.recoveryStatus;
+  auto &activeStatus = s.activeStatus;
+  auto &activeMap = s.activeMap;
+  struct {
+    Scenario &s;
+    bool hasPendingSelectionActivation(const map_transfer::ActiveMapSelection &) const {
+      return s.installerPending;
+    }
+    map_transfer::InstallStatus rollbackActiveMap(const std::string &sessionId) {
+      ++s.rollbackCalls;
+      s.rolledBackSession = sessionId;
+      s.activeRolledBack = true;
+      return s.hasPrevious
+          ? map_transfer::InstallStatus{true, "active_rolled_back", ""}
+          : map_transfer::InstallStatus{true, "active_cleared", ""};
+    }
+    map_transfer::InstallStatus readActiveMap(map_transfer::ActiveMapSelection &out) const {
+      if (!s.activeRolledBack) { out = s.activeMap; return s.activeStatus; }
+      if (!s.hasPrevious) return {false, "active_missing", ""};
+      out = s.previousMap;
+      return {true, "ok", ""};
+    }
+  } mapInstaller{s};
+  struct {
+    Scenario &s;
+    bool shutdownPending() const { return s.shutdownPending; }
+  } power{s};
+  struct {
+    Scenario &s;
+    void observeBootSelection(const map_transfer::ActiveMapSelection &sel,
+                              bool loaded, bool preserveAffected = false) {
+      s.observed.push_back({sel.sessionId, loaded, preserveAffected});
+    }
+  } mapTransferHttp{s};
+  const auto identifySelection = [](const map_transfer::ActiveMapSelection &sel) {
+    return RendererMapDiagnosticIdentity{sel.mapId};
+  };
+  const auto recordMapDiagnostic =
+      [&](ride_diagnostics::Level, const char *event, const char *,
+          const char *result, const char *code,
+          const RendererMapDiagnosticIdentity * = nullptr,
+          bool rollback = false, uint32_t = 0, uint32_t = 0, uint8_t = 0,
+          MapDiagnosticMetrics = MapDiagnosticMetrics::None, uint32_t = 0) {
+        s.records.push_back({event, result, code, rollback});
+      };
+  size_t activeIdx = 0, rollbackIdx = 0;
+  const auto loadSelection = [&](const map_transfer::ActiveMapSelection &sel,
+                                 const char *timingSource) {
+    s.loadSources.push_back(timingSource);
+    MapLoadAttempt attempt;
+    const bool isRollback = sel.sessionId == s.previousMap.sessionId;
+    if (isRollback) {
+      attempt.probe.code = rollbackIdx < s.rollbackCodes.size()
+          ? s.rollbackCodes[rollbackIdx++]
+          : map_probe_diagnostics::Code::Ok;
+    } else {
+      attempt.probe.code = activeIdx < s.activeCodes.size()
+          ? s.activeCodes[activeIdx++]
+          : map_probe_diagnostics::Code::ResourceRejected;
+      if (s.shutdownAfterFirstAttempt && activeIdx == 1U)
+        s.shutdownPending = true;
+    }
+    attempt.loaded = attempt.probe.loaded();
+    return attempt;
+  };
+''' + boot_selection + r'''  s.finalLoaded = finalLoaded;
+  s.probeDeferred = probeDeferred;
+  s.finalSession = finalSelection.sessionId;
+  s.finalCode = finalCode;
+}
+int main() {
+  using map_probe_diagnostics::Code;
+
+  // 1. Pending activation with deterministic ResourceRejected (e.g. oversized
+  //    block) retries once after releasing probe resources, then rolls back to
+  //    prior map without falsely classifying the map as BlockInvalid/corrupt.
+  {
+    Scenario s;
+    s.recoveryStatus = {true, "operation_selected_pending_renderer", ""};
+    s.activeCodes = {Code::ResourceRejected, Code::ResourceRejected};
+    s.rollbackCodes = {Code::Ok};
+    runScenario(s);
+    assert(!s.probeDeferred && s.finalLoaded);
+    assert(s.loadSources.size() == 3U && s.loadSources[0] == "boot" &&
+           s.loadSources[1] == "boot_retry" && s.loadSources[2] == "boot_rollback");
+    assert(s.rollbackCalls == 1U && s.rolledBackSession == "sess-new");
+    assert(s.finalSession == "sess-old" && s.finalCode == "ok");
+    assert(s.observed.size() == 2U &&
+           s.observed[0].sessionId == "sess-new" && !s.observed[0].loaded &&
+           s.observed[1].sessionId == "sess-old" && s.observed[1].loaded &&
+           s.observed[1].preserveAffected);
+    bool sawResourceRejectedProbe = false;
+    for (const auto &r : s.records) {
+      if (r.event == "renderer_probe" && !r.rollback) {
+        assert(r.code == "resource_rejected");
+        sawResourceRejectedProbe = true;
+      }
+    }
+    assert(sawResourceRejectedProbe);
+  }
+
+  // 2. Pending activation succeeding on fresh retry loads cleanly without rollback.
+  {
+    Scenario s;
+    s.installerPending = true;
+    s.activeCodes = {Code::ResourceRejected, Code::Ok};
+    runScenario(s);
+    assert(!s.probeDeferred && s.finalLoaded);
+    assert(s.loadSources.size() == 2U && s.loadSources[0] == "boot" &&
+           s.loadSources[1] == "boot_retry");
+    assert(s.rollbackCalls == 0U && s.finalSession == "sess-new");
+    assert(s.observed.size() == 1U && s.observed[0].sessionId == "sess-new" &&
+           s.observed[0].loaded);
+  }
+
+  // 3. Pending first-map install (no previous map) clears rejected selection
+  //    and resolves boot observation instead of hanging indefinitely.
+  {
+    Scenario s;
+    s.recoveryStatus = {true, "recovered_commit", ""};
+    s.hasPrevious = false;
+    s.activeCodes = {Code::ResourceRejected, Code::ResourceRejected};
+    runScenario(s);
+    assert(!s.probeDeferred && !s.finalLoaded);
+    assert(s.rollbackCalls == 1U && s.observed.size() == 2U);
+    assert(s.loadSources.size() == 2U);
+  }
+
+  // 4. Genuine shutdown cancels pending activation cleanly: no retry, no
+  //    rollback, health stays unknown.
+  {
+    Scenario s;
+    s.recoveryStatus = {true, "operation_selected_pending_renderer", ""};
+    s.shutdownPending = true;
+    s.activeCodes = {Code::Cancelled};
+    runScenario(s);
+    assert(s.probeDeferred && !s.finalLoaded);
+    assert(s.loadSources.size() == 1U && s.rollbackCalls == 0U &&
+           s.observed.empty() && s.finalCode == "cancelled");
+  }
+
+  // 5. Genuine shutdown arriving after the first attempt stops retry and defers.
+  {
+    Scenario s;
+    s.installerPending = true;
+    s.shutdownAfterFirstAttempt = true;
+    s.activeCodes = {Code::ResourceRejected};
+    runScenario(s);
+    assert(s.probeDeferred && !s.finalLoaded);
+    assert(s.loadSources.size() == 1U && s.rollbackCalls == 0U &&
+           s.observed.empty());
+  }
+
+  // 6. Already committed map under transient pressure retries once then defers:
+  //    preserves the durable selection and keeps health unknown.
+  {
+    Scenario s;
+    s.activeCodes = {Code::ResourceRejected, Code::ResourceRejected};
+    runScenario(s);
+    assert(s.probeDeferred && !s.finalLoaded);
+    assert(s.loadSources.size() == 2U && s.rollbackCalls == 0U &&
+           s.observed.empty() && s.finalSession == "sess-new" &&
+           s.finalCode == "resource_rejected");
+  }
+
+  // 7. Already committed map with structural corruption (BlockInvalid) still
+  //    rolls back immediately without retrying.
+  {
+    Scenario s;
+    s.activeCodes = {Code::BlockInvalid};
+    s.rollbackCodes = {Code::Ok};
+    runScenario(s);
+    assert(!s.probeDeferred && s.finalLoaded);
+    assert(s.loadSources.size() == 2U && s.loadSources[0] == "boot" &&
+           s.loadSources[1] == "boot_rollback");
+    assert(s.rollbackCalls == 1U && s.finalSession == "sess-old");
+  }
+}
+''')
+
+    def test_bus_release_failure_recovers_boundedly_without_sleep_or_reboot_loop(self):
+        bus = "lib/waveshare_board/i2c_bus.cpp"
+        power_src = source("lib/power/power.cpp")
+        deep_sleep = section("lib/power/power.cpp", "void Power::powerDeepSleep() {",
+                             "/**\n * @brief Sleep Mode Timer")
+        power_off = section("lib/power/power.cpp", "void Power::powerOffPeripherals() {",
+                            "/**\n * @brief Core light suspend")
+        power_shutdown = power_src[power_src.index("void Power::deviceShutdown() {"):]
+        self.run_cpp(r'''
+#include <cassert>
+#include <cstdint>
+#include "power/power.hpp"
+struct Restarted {};
+struct Slept {};
+struct { void println(const char*) {} void printf(const char*, ...) {} } Serial;
+uint32_t nowMs = 100U, totalDelayMs = 0U;
+uint32_t millis() { return nowMs; }
+void delay(uint32_t ms) { nowMs += ms; totalDelayMs += ms; }
+constexpr unsigned BOARD_BOOT_PIN = 0U;
+constexpr int ESP_EXT1_WAKEUP_ANY_LOW = 0;
+int digitalRead(unsigned) { return 1; }
+int esp_bluedroid_disable() { return 0; }
+int esp_bt_controller_disable() { return 0; }
+void esp_deep_sleep_disable_rom_logging() {}
+int wakeEnableCalls = 0, deepSleepCalls = 0, espRestarts = 0;
+int esp_sleep_enable_ext1_wakeup(uint64_t, int) { ++wakeEnableCalls; return 0; }
+void esp_deep_sleep_start() { ++deepSleepCalls; throw Slept{}; }
+struct { void restart() { ++espRestarts; throw Restarted{}; } } ESP;
+struct { unsigned endCalls = 0; void end() { ++endCalls; } } SPI;
+namespace display_power { enum class State { Off }; }
+struct {
+  unsigned requests = 0, applies = 0;
+  void requestState(display_power::State) { ++requests; }
+  bool applyPendingPanelChange() { ++applies; return true; }
+} displayPowerManager;
+namespace pwr_key_wake {
+unsigned prepareCalls = 0, armCalls = 0;
+void prepareBeforeBusRelease() { ++prepareCalls; }
+uint64_t armAfterBusRelease() { ++armCalls; return 0; }
+}
+namespace ride_diagnostics {
+unsigned deferredNotes = 0;
+uint8_t deferredStage = 0;
+bool pollShutdownQuiescence() { return true; }
+void noteShutdownDeferred(uint8_t stage) { deferredStage = stage; ++deferredNotes; }
+}
+namespace sleep_audit {
+namespace policy { constexpr int32_t kNotAttempted = -1; }
+unsigned sealedCalls = 0, panelCalls = 0, returnedCalls = 0, enteringCalls = 0;
+void recorderSealed(bool) { ++sealedCalls; }
+void panelRequested(bool) { ++panelCalls; }
+void peripheralsReturned() { ++returnedCalls; }
+void entering(int32_t, int32_t, int32_t, int32_t, uint64_t, uint8_t) { ++enteringCalls; }
+}
+namespace power_management {
+enum class LockDomain { I2c };
+struct ScopedLock { explicit ScopedLock(LockDomain) {} };
+}
+namespace waveshare_board::i2c {
+bool busy = false, busConfigured = true, busClosed = false, wireEndSucceeds = true;
+int busyFailuresRemaining = 0, takes = 0, ends = 0;
+int *busMutex = &takes;
+constexpr int pdTRUE = 1, TRANSACTION_TIMEOUT_MS = 150;
+void ensureMutex() {}
+int pdMS_TO_TICKS(int ms) { return ms; }
+int xSemaphoreTake(int *, int) {
+  if (busy || busyFailuresRemaining > 0) {
+    if (busyFailuresRemaining > 0) --busyFailuresRemaining;
+    return 0;
+  }
+  ++takes;
+  return pdTRUE;
+}
+void xSemaphoreGive(int *) { --takes; }
+struct {
+  bool end() {
+    assert(takes == 1 && busClosed);
+    ++ends;
+    return wireEndSucceeds;
+  }
+} Wire;
+''' + section(bus, "class BusLock", "void logFailure") +
+            section(bus, "bool closeForShutdown()", "void configureBus") + r'''
+} // namespace waveshare_board::i2c
+''' + deep_sleep + power_off + power_shutdown + r'''
+bool alwaysTrue() { return true; }
+bool alwaysFalse() { return false; }
+uint64_t zeroProgress() { return 0; }
+enum class ShutdownOutcome { Returned, Slept, Restarted };
+ShutdownOutcome runShutdownToCompletion(Power &p) {
+  p.configureShutdown(alwaysTrue, alwaysTrue, alwaysTrue, alwaysFalse,
+                      alwaysTrue, zeroProgress);
+  p.deviceShutdown();
+  for (int step = 0; step < 10; ++step) {
+    try {
+      (void)p.processShutdown();
+    } catch (const Slept &) {
+      return ShutdownOutcome::Slept;
+    } catch (const Restarted &) {
+      return ShutdownOutcome::Restarted;
+    }
+    nowMs += 5U;
+  }
+  return ShutdownOutcome::Returned;
+}
+void resetBusAndCounters(bool isBusy, int transientBusy, bool wireOk) {
+  using namespace waveshare_board::i2c;
+  busy = isBusy;
+  busyFailuresRemaining = transientBusy;
+  busConfigured = true;
+  busClosed = false;
+  wireEndSucceeds = wireOk;
+  takes = ends = 0;
+  totalDelayMs = 0U;
+  wakeEnableCalls = deepSleepCalls = espRestarts = 0;
+  SPI.endCalls = 0;
+  displayPowerManager.requests = displayPowerManager.applies = 0;
+  pwr_key_wake::prepareCalls = pwr_key_wake::armCalls = 0;
+  ride_diagnostics::deferredNotes = 0;
+  ride_diagnostics::deferredStage = 0;
+  sleep_audit::sealedCalls = sleep_audit::panelCalls =
+      sleep_audit::returnedCalls = sleep_audit::enteringCalls = 0;
+}
+int main() {
+  // 1. Transient BusLock timeout recovers within bounded attempts and sleeps.
+  {
+    Power p;
+    resetBusAndCounters(false, 1, true);
+    assert(runShutdownToCompletion(p) == ShutdownOutcome::Slept);
+    assert(waveshare_board::i2c::ends == 1 && waveshare_board::i2c::busClosed);
+    assert(waveshare_board::i2c::takes == 0);
+    assert(sleep_audit::sealedCalls == 1 && sleep_audit::returnedCalls == 1 &&
+           sleep_audit::enteringCalls == 1);
+    assert(pwr_key_wake::prepareCalls == 1 && pwr_key_wake::armCalls == 1);
+    assert(wakeEnableCalls == 1 && deepSleepCalls == 1 && espRestarts == 0);
+  }
+  // 2. Persistent BusLock timeout: never calls Wire.end(), never sleeps,
+  //    never reuses I2C pins for wake, and performs bounded controlled restart
+  //    after prior barrier drain.
+  {
+    Power p;
+    resetBusAndCounters(true, 0, true);
+    assert(runShutdownToCompletion(p) == ShutdownOutcome::Restarted);
+    assert(waveshare_board::i2c::ends == 0 && !waveshare_board::i2c::busClosed);
+    assert(sleep_audit::sealedCalls == 1 && sleep_audit::returnedCalls == 0 &&
+           sleep_audit::enteringCalls == 0);
+    assert(pwr_key_wake::prepareCalls == 1 && pwr_key_wake::armCalls == 0);
+    assert(wakeEnableCalls == 0 && deepSleepCalls == 0 && espRestarts == 1);
+    assert(ride_diagnostics::deferredNotes == 1 &&
+           ride_diagnostics::deferredStage ==
+               static_cast<uint8_t>(shutdown_barrier::Stage::Bus));
+    assert(totalDelayMs >= shutdown_barrier::kBusRecoveryRestartDelayMs);
+  }
+  // 3. Wire.end() failure (consecutive boot #2): bus stays closed, Wire.end()
+  //    is called once, no sleep or pin reuse, bounded controlled restart #2.
+  {
+    Power p;
+    resetBusAndCounters(false, 0, false);
+    assert(runShutdownToCompletion(p) == ShutdownOutcome::Restarted);
+    assert(waveshare_board::i2c::ends == 1 && waveshare_board::i2c::busClosed &&
+           !waveshare_board::i2c::busConfigured &&
+           waveshare_board::i2c::takes == 0);
+    assert(sleep_audit::sealedCalls == 1 && sleep_audit::returnedCalls == 0 &&
+           sleep_audit::enteringCalls == 0);
+    assert(pwr_key_wake::prepareCalls == 1 && pwr_key_wake::armCalls == 0);
+    assert(wakeEnableCalls == 0 && deepSleepCalls == 0 && espRestarts == 1);
+    assert(ride_diagnostics::deferredNotes == 1 &&
+           ride_diagnostics::deferredStage ==
+               static_cast<uint8_t>(shutdown_barrier::Stage::Bus));
+  }
+  // 4. Consecutive failure #3 hits the restart budget: avoids a tight reboot
+  //    loop, keeps sleep & pin reuse inhibited, and stays paused on polls.
+  {
+    Power p;
+    resetBusAndCounters(false, 0, false);
+    assert(runShutdownToCompletion(p) == ShutdownOutcome::Returned);
+    assert(waveshare_board::i2c::ends == 1 && waveshare_board::i2c::busClosed);
+    assert(pwr_key_wake::armCalls == 0 && wakeEnableCalls == 0 &&
+           deepSleepCalls == 0 && espRestarts == 0);
+    assert(ride_diagnostics::deferredNotes == 1 &&
+           ride_diagnostics::deferredStage ==
+               static_cast<uint8_t>(shutdown_barrier::Stage::Bus));
+    for (int extra = 0; extra < 5; ++extra) {
+      assert(p.processShutdown());
+      assert(espRestarts == 0 && deepSleepCalls == 0 &&
+             pwr_key_wake::armCalls == 0);
+    }
+  }
+  // 5. A clean bus release resets the retained restart budget so a later
+  //    independent bus-release fault can recover cleanly again.
+  {
+    Power clean;
+    resetBusAndCounters(false, 0, true);
+    assert(runShutdownToCompletion(clean) == ShutdownOutcome::Slept);
+    Power laterFault;
+    resetBusAndCounters(true, 0, true);
+    assert(runShutdownToCompletion(laterFault) == ShutdownOutcome::Restarted);
+    assert(espRestarts == 1 && deepSleepCalls == 0 &&
+           pwr_key_wake::armCalls == 0);
   }
 }
 ''')

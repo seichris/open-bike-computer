@@ -2240,7 +2240,66 @@ static void testManualSelectionJournalRecovery() {
   }
 }
 
+static void testHasPendingSelectionActivationUsesExistingDurableState() {
+  const auto root = tempRoot();
+  const auto maps = buildLibrary(root, 2);
+  MapTransferInstaller installer(root);
+  ActiveMapSelection active;
+  assert(installer.readActiveMap(active).ok && !active.sessionId.empty());
+  // Already committed map has no pending transaction, unsettled upload, or
+  // manual selection intent.
+  assert(!installer.hasPendingSelectionActivation(active));
+
+  // Legacy inline selection with empty sessionId is never pending.
+  ActiveMapSelection legacy;
+  legacy.root = "/VECTMAP";
+  assert(!installer.hasPendingSelectionActivation(legacy));
+
+  // Matching activation transaction marks selection pending; unrelated does not.
+  const std::string txPath = root + "/VECTMAP/.activation-transaction.json";
+  writeFile(txPath,
+            "{\"protocolVersion\":2,\"sessionId\":\"other-session\",\"root\":"
+            "\"/VECTMAP/.maps/other-session\",\"phase\":\"ready\"}\n");
+  assert(!installer.hasPendingSelectionActivation(active));
+  writeFile(txPath,
+            "{\"protocolVersion\":2,\"sessionId\":\"" + active.sessionId +
+            "\",\"root\":\"" + active.root + "\",\"phase\":\"ready\"}\n");
+  assert(installer.hasPendingSelectionActivation(active));
+  assert(::unlink(txPath.c_str()) == 0);
+  assert(!installer.hasPendingSelectionActivation(active));
+
+  // Unsettled upload marker (.operation-ready without .activation-consumed)
+  // marks selection pending; once consumed it is committed again.
+  const std::string readyPath = root + active.root + "/.operation-ready";
+  const std::string consumedPath =
+      root + active.root + "/.activation-consumed";
+  writeFile(readyPath, "{}\n");
+  assert(installer.hasPendingSelectionActivation(active));
+  writeFile(consumedPath, "{}\n");
+  assert(!installer.hasPendingSelectionActivation(active));
+  assert(::unlink(readyPath.c_str()) == 0);
+  assert(::unlink(consumedPath.c_str()) == 0);
+
+  // Matching manual selection intent marks selection pending; another session
+  // does not.
+  const auto &activeLib =
+      maps[0].sessionId == active.sessionId ? maps[0] : maps[1];
+  const auto &otherLib =
+      maps[0].sessionId == active.sessionId ? maps[1] : maps[0];
+  assert(activeLib.sessionId == active.sessionId &&
+         otherLib.sessionId != active.sessionId);
+  assert(installer.writeManualSelectionIntent(
+      otherLib.sessionId, otherLib.root, otherLib.manifestReceipt));
+  assert(!installer.hasPendingSelectionActivation(active));
+  assert(installer.writeManualSelectionIntent(
+      activeLib.sessionId, activeLib.root, activeLib.manifestReceipt));
+  assert(installer.hasPendingSelectionActivation(active));
+  assert(installer.discardManualSelectionIntent());
+  assert(!installer.hasPendingSelectionActivation(active));
+}
+
 int main() {
+  testHasPendingSelectionActivationUsesExistingDurableState();
   testNearbyIndexReadsYieldBetweenBatches();
   testManualSelectionJournalRecovery();
   testPersistentMapLibrary();

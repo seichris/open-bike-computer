@@ -98,5 +98,52 @@ int main() {
          laterFail.failedStage() == Stage::Renderer && !laterFail.permit());
   assert(!laterFail.resumeDeferredDrain(12001U));
 
+  // Bus-release recovery restart is authorized only once and only after every
+  // prior barrier stage reached Ready.
+  Barrier unreadyBusFail;
+  unreadyBusFail.request(0U);
+  unreadyBusFail.failBusRelease();
+  assert(unreadyBusFail.stage() == Stage::Deferred &&
+         unreadyBusFail.failedStage() == Stage::Bus && !unreadyBusFail.permit());
+  assert(!unreadyBusFail.takeBusReleaseRecoveryRestart());
+  assert(!unreadyBusFail.resumeDeferredDrain(1U));
+
+  Barrier readyBusFail;
+  readyBusFail.request(0U);
+  for (uint32_t t = 1U; t <= 4U; ++t)
+    readyBusFail.poll(t, true, true, true, true, false);
+  assert(readyBusFail.permit());
+  readyBusFail.failBusRelease();
+  assert(!readyBusFail.permit() && readyBusFail.stage() == Stage::Deferred &&
+         readyBusFail.failedStage() == Stage::Bus);
+  assert(!readyBusFail.resumeDeferredDrain(5U));
+  assert(readyBusFail.takeBusReleaseRecoveryRestart());
+  assert(!readyBusFail.takeBusReleaseRecoveryRestart()); // single-shot
+
+  // Retained bus-recovery restart budget prevents tight reboot loops across
+  // warm restarts, rejects corrupted RTC bytes, and resets on cold/clean boots.
+  shutdown_barrier::BusRecoveryState busState{};
+  assert(!shutdown_barrier::busRecoveryValid(busState));
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(shutdown_barrier::busRecoveryValid(busState) &&
+         busState.consecutiveRestarts == 1U);
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(busState.consecutiveRestarts ==
+         shutdown_barrier::kMaxConsecutiveBusRecoveryRestarts);
+  assert(!shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(busState.consecutiveRestarts ==
+         shutdown_barrier::kMaxConsecutiveBusRecoveryRestarts);
+  // Cold boot clears the consecutive restart budget.
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, false));
+  assert(busState.consecutiveRestarts == 1U);
+  // Corrupted RTC checksum reinitializes cleanly rather than reading garbage.
+  busState.checksum ^= 0x1U;
+  assert(!shutdown_barrier::busRecoveryValid(busState));
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(busState.consecutiveRestarts == 1U);
+  shutdown_barrier::resetBusRecoveryState(busState);
+  assert(shutdown_barrier::busRecoveryValid(busState) &&
+         busState.consecutiveRestarts == 0U);
+
   std::cout << "shutdown barrier sequencing/fault tests passed\n";
 }

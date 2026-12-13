@@ -676,8 +676,10 @@ private:
   // UI owner only. Zero delay means no surface creation retry is pending.
   uint32_t surfaceAttemptMs_ = 0;
   uint32_t surfaceRetryMs_ = 0;
+  static constexpr uint8_t kPersistentBlockMemoryPressureFailures = 2;
   bool renderFailurePending = false;
   std::atomic<bool> blockMemoryPressure_{false};
+  std::atomic<uint8_t> blockMemoryPressureFailures_{0};
   std::atomic<uint32_t> blockRetrySinceMs_{0};
   VectorMapActivationRequest pendingVectorMapActivation{};
   VectorMapActivationCompletion completedVectorMapActivation{};
@@ -973,6 +975,11 @@ public:
   void setScreenEntryPending(bool pending) { screenEntryPending_ = pending; }
   bool blockMemoryPressure() const {
     return blockMemoryPressure_.load(std::memory_order_acquire);
+  }
+  bool persistentBlockMemoryPressure() const {
+    return blockMemoryPressure_.load(std::memory_order_acquire) &&
+           blockMemoryPressureFailures_.load(std::memory_order_acquire) >=
+               kPersistentBlockMemoryPressureFailures;
   }
   bool surfaceRetryPending() const { return surfaceRetryMs_ != 0; }
   bool hasMapCanvas() const { return canvasMap != nullptr; }

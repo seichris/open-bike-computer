@@ -2361,6 +2361,10 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) try {
   // Both the worker and the legacy rolling caller use false to abandon
   // the back surface. Do not publish a missing/partial viewport.
   blockRetrySinceMs_.store(millis(), std::memory_order_relaxed);
+  uint8_t failures =
+      blockMemoryPressureFailures_.load(std::memory_order_relaxed);
+  if (failures < 255U) ++failures;
+  blockMemoryPressureFailures_.store(failures, std::memory_order_release);
   blockMemoryPressure_.store(true, std::memory_order_release);
   ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: preserving prior frame");
   return false;
@@ -6498,6 +6502,12 @@ void Maps::renderWorkerLoop() {
       catch (const std::bad_alloc &) {
         preparedScene.invalidate();
         completed = false; // Existing failed-job path retains the visible front.
+        blockRetrySinceMs_.store(millis(), std::memory_order_relaxed);
+        uint8_t failures =
+            blockMemoryPressureFailures_.load(std::memory_order_relaxed);
+        if (failures < 255U) ++failures;
+        blockMemoryPressureFailures_.store(failures, std::memory_order_release);
+        blockMemoryPressure_.store(true, std::memory_order_release);
         ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: preserving prior frame");
       }
       result.durationMs = millis() - startMs;
@@ -7094,6 +7104,7 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   hasVisibleProjection = true;
   viewPort = result.viewport;
   publishedMapFound = result.mapFound;
+  blockMemoryPressureFailures_.store(0, std::memory_order_release);
   blockMemoryPressure_.store(false, std::memory_order_release);
   publishedMapFrame = true;
   framePublicationPending = true;
@@ -8351,6 +8362,8 @@ void Maps::finalizeVectorMapFolderSwitchOnUi() {
   invalidateRollingRasterWindow();
   publishedMapFound = false;
   publishedMapFrame = false;
+  blockMemoryPressureFailures_.store(0, std::memory_order_release);
+  blockMemoryPressure_.store(false, std::memory_order_release);
   visibleRenderResult.buildingCoverage.reset();
   visibleRenderResult.bakedRoute.reset();
   renderer_diagnostics::noteVisibleRouteMaskBytes(0);

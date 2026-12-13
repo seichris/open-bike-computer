@@ -84,6 +84,7 @@ static lv_obj_t *mapGuidanceDistance;
 static bool mapGuidanceStreetShown = true;
 static uint8_t mapGuidanceSize = map_guidance_layout::kDefaultSize;
 static map_tile_transition::State mapTileTransition;
+static bool mapTileHiddenForMemoryPressure = false;
 static uint32_t mapTileTransitionStartedMs = 0;
 static bool mapTileTransitionUsedRenderAhead = false;
 static bool mapRenderAheadPending = false;
@@ -931,7 +932,8 @@ static void updateMapGuidanceOverlay() {
   setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);
   setNavigationDistanceLabel(mapGuidanceDistance, navData.distance);
   if (activeTile == MAP_GUIDANCE && !mapTileTransition.pending && mapTile &&
-      !lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN)) {
+      (!lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN) ||
+       mapTileHiddenForMemoryPressure)) {
     setHiddenIfChanged(mapGuidanceOverlay, false);
     lv_obj_move_foreground(mapGuidanceOverlay);
   }
@@ -949,16 +951,56 @@ static void showMapMemoryNotice(bool visible) {
   }
 }
 
+static void applyMapMemoryPresentation(bool waiting, bool blockPressure,
+                                       bool persistentPressure) {
+  const bool mapActive =
+      isMapBackedTile(activeTile) && !power.shutdownPending();
+  const bool guidanceActive = activeTile == MAP_GUIDANCE;
+  const bool hasGuidanceOverlay =
+      guidanceActive &&
+      navigation_content_mode::showsMapGuidanceOverlay(
+          hasCurrentNavigationData());
+  const auto presentation = map_tile_transition::evaluateMemoryPressure(
+      mapActive, guidanceActive, hasGuidanceOverlay, waiting,
+      mapTileTransition.pending, mapView.hasPublishedMapFrame(),
+      blockPressure, persistentPressure);
+  if (presentation.concealStaleMapTile) {
+    if (mapTile && !lv_obj_has_flag(mapTile, LV_OBJ_FLAG_HIDDEN)) {
+      isScrollingMap = false;
+      mapView.cancelDragPreview();
+      mapView.resetViewPresentation();
+      lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+    }
+    mapTileHiddenForMemoryPressure = true;
+    if (presentation.keepGuidanceOverlay && mapGuidanceOverlay) {
+      setHiddenIfChanged(mapGuidanceOverlay, false);
+      lv_obj_move_foreground(mapGuidanceOverlay);
+    }
+  } else if (mapTileHiddenForMemoryPressure) {
+    mapTileHiddenForMemoryPressure = false;
+    if (mapActive && !mapTileTransition.pending && mapTile &&
+        mapView.hasPublishedMapFrame()) {
+      lv_obj_clear_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+      if (presentation.keepGuidanceOverlay && mapGuidanceOverlay) {
+        setHiddenIfChanged(mapGuidanceOverlay, false);
+        lv_obj_move_foreground(mapGuidanceOverlay);
+      }
+    }
+  }
+  showMapMemoryNotice(presentation.showNotice);
+}
+
 static bool prepareVisibleMapUpdate(uint32_t nowMs) {
   if (!isMapBackedTile(activeTile) || power.shutdownPending()) {
+    mapTileHiddenForMemoryPressure = false;
     showMapMemoryNotice(false);
     return false;
   }
   if (!mapView.hasMapCanvas() || mapView.surfaceRetryPending())
     mapView.createMapScrSprites();
   const bool waiting = !mapView.hasMapCanvas() || mapView.surfaceRetryPending();
-  showMapMemoryNotice(waiting || (mapView.blockMemoryPressure() &&
-      (mapTileTransition.pending || !mapView.hasPublishedMapFrame())));
+  applyMapMemoryPresentation(waiting, mapView.blockMemoryPressure(),
+                             mapView.persistentBlockMemoryPressure());
   if (waiting) return false;
 
   applyMapRotationForTile(static_cast<tileName>(activeTile));
@@ -970,9 +1012,15 @@ static bool prepareVisibleMapUpdate(uint32_t nowMs) {
   mapView.updatePositionOverlay();
   if (framePublished) {
     acceptPublishedMapFrame(nowMs);
+    applyMapMemoryPresentation(false, mapView.blockMemoryPressure(),
+                               mapView.persistentBlockMemoryPressure());
   }
   if (mapView.takeRenderFailure()) {
     map_scheduler::markInterrupted();
+    mapView.isPosMoved = true;
+    mapView.redrawMap = true;
+  } else if (mapView.blockMemoryPressure() && !mapView.isPosMoved &&
+             !mapView.hasPendingRenderForCurrentScreen()) {
     mapView.isPosMoved = true;
     mapView.redrawMap = true;
   }
@@ -1701,6 +1749,7 @@ static void showMainTile(tileName tile) {
     // a frame built for the destination profile. Otherwise the source
     // profile remains visible briefly while the replacement renders.
     lv_obj_add_flag(mapTile, LV_OBJ_FLAG_HIDDEN);
+    mapTileHiddenForMemoryPressure = false;
     mapTileTransition.begin();
     mapView.setScreenEntryPending(true);
     mapTileTransitionStartedMs = millis();
@@ -1746,6 +1795,8 @@ static void showMainTile(tileName tile) {
       requestMapRender(map_render_policy::Reason::Screen);
     }
   } else {
+    mapTileHiddenForMemoryPressure = false;
+    showMapMemoryNotice(false);
     mapTileTransition.cancel();
     mapView.setScreenEntryPending(false);
     mapTileTransitionStartedMs = 0;

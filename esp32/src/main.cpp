@@ -1818,9 +1818,19 @@ void setup() {
       recordMapDiagnostic(ride_diagnostics::Level::Info, "active_selection",
                           "selection", "available", activeStatus.code.c_str(),
                           &activeIdentity);
+      const bool pendingActivation =
+          recoveryStatus.code == "operation_selected_pending_renderer" ||
+          recoveryStatus.code == "recovered_commit" ||
+          mapInstaller.hasPendingSelectionActivation(activeMap);
       MapLoadAttempt activeAttempt = loadSelection(activeMap, "boot");
-      if (activeAttempt.probe.code == map_probe_diagnostics::Code::ResourceRejected)
+      for (unsigned retry = 0;
+           retry < map_probe_diagnostics::kBootProbeMaxRetries &&
+           map_probe_diagnostics::shouldRetryBootProbe(
+               activeAttempt.probe.code, power.shutdownPending());
+           ++retry) {
+        activeAttempt = {};
         activeAttempt = loadSelection(activeMap, "boot_retry");
+      }
       recordMapDiagnostic(
           activeAttempt.loaded ? ride_diagnostics::Level::Info
                                : ride_diagnostics::Level::Warning,
@@ -1837,10 +1847,12 @@ void setup() {
         finalLoaded = true;
         Serial.printf("MAP_TRANSFER: activeMapId=%s root=%s\n",
                       activeMap.mapId.c_str(), activeMap.root.c_str());
-      } else if (activeAttempt.probe.code == map_probe_diagnostics::Code::ResourceRejected ||
-                 activeAttempt.probe.code == map_probe_diagnostics::Code::Cancelled) {
-        // A transient probe failure provides no evidence against the durable
-        // selection. Leave health unknown and retry the same root next boot.
+      } else if (map_probe_diagnostics::shouldDeferBootProbe(
+                     activeAttempt.probe.code, pendingActivation,
+                     power.shutdownPending())) {
+        // Genuine shutdown or transient pressure on an already committed
+        // selection provides no evidence against the durable map. Leave health
+        // unknown and retry the same root next boot.
         finalCode = map_probe_diagnostics::name(activeAttempt.probe.code);
         probeDeferred = true;
       } else if (!activeMap.sessionId.empty()) {
@@ -1855,6 +1867,11 @@ void setup() {
         MapLoadAttempt restoredAttempt;
         if (rollback.ok && restoredStatus.ok) {
           restoredAttempt = loadSelection(restored, "boot_rollback");
+          if (map_probe_diagnostics::shouldRetryBootProbe(
+                  restoredAttempt.probe.code, power.shutdownPending())) {
+            restoredAttempt = {};
+            restoredAttempt = loadSelection(restored, "boot_rollback_retry");
+          }
           recordMapDiagnostic(
               restoredAttempt.loaded ? ride_diagnostics::Level::Info
                                      : ride_diagnostics::Level::Warning,
