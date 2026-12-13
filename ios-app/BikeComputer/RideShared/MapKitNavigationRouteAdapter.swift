@@ -68,26 +68,16 @@ enum MapKitNavigationRouteAdapterV1 {
                 geometryStartIndex: start,
                 geometryEndIndex: end,
                 instruction: instruction,
-                maneuver: ManeuverV1.infer(from: instruction),
+                maneuver: .unknown,
                 distanceMeters: mapStep.distance.isFinite &&
                     mapStep.distance > 0
                     ? mapStep.distance
                     : max(cumulative[end] - cumulative[start], 0)
             ))
         }
-        if steps.isEmpty {
-            let instruction = normalizedInstruction(mapKitRoute.name)
-            steps = [NavigationRouteStepV1(
-                id: 1,
-                geometryStartIndex: 0,
-                geometryEndIndex: points.count - 1,
-                instruction: instruction,
-                maneuver: ManeuverV1.infer(from: instruction),
-                distanceMeters: routeDistance
-            )]
-        }
-
-        steps = MapKitStepLanguageV1.normalized(steps, points: points)
+        steps = MapKitStepLanguageV1.normalized(
+            steps, points: points, fallback: (name: mapKitRoute.name, distanceMeters: routeDistance)
+        )
 
         let route = NavigationRouteV1(
             id: UUID(),

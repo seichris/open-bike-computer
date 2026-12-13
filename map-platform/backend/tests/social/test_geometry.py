@@ -1,4 +1,6 @@
+import json
 import unittest
+from pathlib import Path
 from map_platform.social.geometry import distance, route_progress, sanitize_track
 from map_platform.social.route_archive import validate_archive
 
@@ -40,5 +42,18 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(route_fingerprint([point(-33.8688, 151.2093), point(-33.86885, 151.20935)]),
                          '643bc165b37ae90cd785b174bcb26db6016f7c90cca19c8a5b41516bfc7ff8bf')
         self.assertNotEqual(route_fingerprint(points[:2]), expected)
+
+    def test_route_archives_of_every_app_version_validate(self):
+        # protocol/fixtures/route-archive-v1: archives written by main's app
+        # code before instruction templates and by the current app code.
+        fixtures = Path(__file__).resolve().parents[4] / 'protocol/fixtures/route-archive-v1'
+        for writer in ('main', 'new'):
+            for name, library in (('imported-gpx.json', False), ('saved-route.json', True)):
+                with self.subTest(writer=writer, archive=name):
+                    archive = json.loads((fixtures / f'{writer}-{name}').read_text())
+                    validate_archive(archive, library=library)
+                    if not library:
+                        validate_archive(archive, library=True)
+
 
 if __name__ == '__main__': unittest.main()

@@ -8069,7 +8069,7 @@ private struct WorkoutContractTestSuite {
 
         let status = sources["status"] ?? ""
         expect(
-            status.contains("let suffix = \" checkpoint\"")
+            status.contains("NavigationInstructionWriterV1.sentence(for: turn, in: .app)")
                 && status.contains(
                     "\"Off route by \\(compactDistance($0))\""
                 )
