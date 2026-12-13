@@ -176,6 +176,14 @@ class SourceAndJobTests(unittest.TestCase):
             "type": "Polygon",
             "coordinates": [[[98, -1.8], [120.2, -1.8], [120.2, 7.6], [98, 7.6], [98, -1.8]]],
         }
+        unpinned_static = SourceRegion(
+            id="geofabrik-asia-malaysia-singapore-brunei",
+            provider="geofabrik",
+            name="Malaysia, Singapore, and Brunei",
+            url="https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf",
+            bounds=Bounds(98.0, -1.8, 120.2, 7.6),
+            local_path="backend/data/source-pbf/malaysia-singapore-brunei-latest.osm.pbf",
+        )
         with tempfile.TemporaryDirectory() as tmp:
             catalog_path = Path(tmp) / "geofabrik-index-v1.json"
             catalog_path.write_text(
@@ -202,8 +210,7 @@ class SourceAndJobTests(unittest.TestCase):
                 )
             )
             provider = GeofabrikSourceProvider(cache_path=catalog_path)
-            source_index_path = Path(__file__).resolve().parents[1] / "config" / "source-regions.json"
-            index = SourceIndex.from_json(source_index_path, fallback_provider=provider)
+            index = SourceIndex([unpinned_static], fallback_provider=provider)
 
             source = index.resolve_for_bounds(Bounds(103.75, 1.24, 103.93, 1.37))
             preview_geometry = provider.preview_geometry_for_source(source)
@@ -212,6 +219,237 @@ class SourceAndJobTests(unittest.TestCase):
         self.assertEqual(source.local_path, "backend/data/source-pbf/malaysia-singapore-brunei-latest.osm.pbf")
         self.assertIsNone(source.preview_geometry)
         self.assertEqual(preview_geometry, geometry)
+
+    def test_configured_source_regions_resolve_offline_and_reject_polygon_gaps(self):
+        from map_platform.sources import contains_bounds
+
+        configured = Path(__file__).resolve().parents[1] / "config" / "source-regions.json"
+        index = SourceIndex.from_json(configured, fallback_provider=None)
+        by_id = {region.id: region for region in index.regions}
+
+        covered_cases = [
+            (
+                Bounds(103.75, 1.24, 103.93, 1.37),
+                "geofabrik-asia-malaysia-singapore-brunei",
+                "https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf",
+                "backend/data/source-pbf/malaysia-singapore-brunei-latest.osm.pbf",
+            ),
+            (
+                Bounds(13.30, 52.45, 13.50, 52.58),
+                "geofabrik-europe-germany",
+                "https://download.geofabrik.de/europe/germany-latest.osm.pbf",
+                "backend/data/source-pbf/germany-latest.osm.pbf",
+            ),
+            (
+                Bounds(121.45, 24.95, 121.65, 25.15),
+                "geofabrik-asia-taiwan",
+                "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf",
+                "backend/data/source-pbf/taiwan-latest.osm.pbf",
+            ),
+            (
+                Bounds(118.30, 24.40, 118.42, 24.48),
+                "geofabrik-asia-taiwan",
+                "https://download.geofabrik.de/asia/taiwan-latest.osm.pbf",
+                "backend/data/source-pbf/taiwan-latest.osm.pbf",
+            ),
+        ]
+        for bounds, expected_id, expected_url, expected_local_path in covered_cases:
+            resolved = index.resolve_for_bounds(bounds)
+            self.assertEqual(resolved.id, expected_id)
+            self.assertEqual(resolved.url, expected_url)
+            self.assertEqual(resolved.local_path, expected_local_path)
+            self.assertIsNotNone(resolved.preview_geometry)
+            self.assertEqual(resolved.preview_geometry["type"], "MultiPolygon")
+
+        gap_cases = [
+            ("geofabrik-asia-malaysia-singapore-brunei", Bounds(101.0, 0.9, 101.2, 1.1)),
+            ("geofabrik-europe-germany", Bounds(14.41, 50.07, 14.43, 50.09)),
+            ("geofabrik-asia-taiwan", Bounds(118.4, 25.8, 118.7, 26.1)),
+        ]
+        for region_id, gap_bounds in gap_cases:
+            self.assertTrue(contains_bounds(by_id[region_id].bounds, gap_bounds))
+            with self.assertRaisesRegex(SourceResolutionError, "no configured source region"):
+                index.resolve_for_bounds(gap_bounds)
+
+        for public_region in index.to_dict()["regions"]:
+            self.assertNotIn("previewGeometry", public_region)
+
+    def test_configured_source_regions_create_jobs_when_geofabrik_catalog_is_unreachable(self):
+        import os
+        from map_platform.geofabrik_sources import GeofabrikSourceProvider
+
+        configured = Path(__file__).resolve().parents[1] / "config" / "source-regions.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stale_cache = root / "geofabrik-index-v1.json"
+            stale_cache.write_text(json.dumps({"features": []}))
+            # Older than cache_ttl_seconds + failure_cooldown_seconds.
+            os.utime(stale_cache, (1, 1))
+            provider = GeofabrikSourceProvider(
+                cache_path=stale_cache,
+                cache_ttl_seconds=10,
+                failure_cooldown_seconds=5,
+            )
+            service = MapJobService(
+                SourceIndex.from_json(configured, fallback_provider=provider),
+                JobStore(root / "jobs"),
+            )
+            with patch("map_platform.geofabrik_sources.open_geofabrik_url", side_effect=OSError("unreachable")) as fetch:
+                sg_job = service.create_job({"mode": "custom_bbox", "bbox": [103.75, 1.24, 103.93, 1.37]})
+                de_job = service.create_job({"mode": "custom_bbox", "bbox": [13.30, 52.45, 13.50, 52.58]})
+                tw_job = service.create_job({"mode": "custom_bbox", "bbox": [121.45, 24.95, 121.65, 25.15]})
+                self.assertEqual(fetch.call_count, 0)
+
+                for gap_bbox in (
+                    [101.0, 0.9, 101.2, 1.1],
+                    [14.41, 50.07, 14.43, 50.09],
+                    [118.4, 25.8, 118.7, 26.1],
+                ):
+                    with self.assertRaisesRegex(ValueError, "no configured source region"):
+                        service.create_job({"mode": "custom_bbox", "bbox": gap_bbox})
+                # Cooldown prevents hammering an unreachable catalog on repeated gap requests.
+                self.assertEqual(fetch.call_count, 1)
+
+            self.assertEqual(sg_job.source_region.id, "geofabrik-asia-malaysia-singapore-brunei")
+            self.assertEqual(de_job.source_region.id, "geofabrik-europe-germany")
+            self.assertEqual(tw_job.source_region.id, "geofabrik-asia-taiwan")
+            self.assertIsNotNone(sg_job.source_region.preview_geometry)
+            self.assertNotIn("previewGeometry", sg_job.to_dict()["sourceRegion"])
+
+    def test_refresh_source_region_polygons_script_verifies_mapping_and_provenance(self):
+        import contextlib
+        import hashlib
+        import importlib.util
+        import io
+        import re
+
+        backend_root = Path(__file__).resolve().parents[1]
+        configured = backend_root / "config" / "source-regions.json"
+        raw_config = json.loads(configured.read_text(encoding="utf-8"))
+        provenance = raw_config.get("previewGeometryProvenance")
+        self.assertIsInstance(provenance, dict)
+        self.assertEqual(provenance["catalogUrl"], "https://download.geofabrik.de/index-v1.json")
+        self.assertRegex(provenance["catalogSha256"], re.compile(r"^[0-9a-f]{64}$"))
+        self.assertEqual(
+            {k: v["catalogFeatureId"] for k, v in provenance["regions"].items()},
+            {
+                "geofabrik-asia-malaysia-singapore-brunei": "malaysia-singapore-brunei",
+                "geofabrik-europe-germany": "germany",
+                "geofabrik-asia-taiwan": "taiwan",
+            },
+        )
+
+        script_path = backend_root / "tools" / "refresh_source_region_polygons.py"
+        spec = importlib.util.spec_from_file_location("refresh_source_region_polygons", script_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        def catalog_feature(fid, parent, pbf_url, ring):
+            return {
+                "type": "Feature",
+                "properties": {"id": fid, "parent": parent, "urls": {"pbf": pbf_url}},
+                "geometry": {"type": "MultiPolygon", "coordinates": [[ring]]},
+            }
+
+        synthetic_catalog = json.dumps(
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    catalog_feature(
+                        "malaysia-singapore-brunei",
+                        "asia",
+                        "https://download.geofabrik.de/asia/malaysia-singapore-brunei/malaysia-singapore-brunei-latest.osm.pbf",
+                        [[103.6, 1.2], [104.1, 1.2], [104.1, 1.5], [103.6, 1.5], [103.6, 1.2]],
+                    ),
+                    catalog_feature(
+                        "germany",
+                        "europe",
+                        "https://download.geofabrik.de/europe/germany/germany-latest.osm.pbf",
+                        [[13.0, 52.0], [14.0, 52.0], [14.0, 53.0], [13.0, 53.0], [13.0, 52.0]],
+                    ),
+                    catalog_feature(
+                        "taiwan",
+                        "asia",
+                        "https://download.geofabrik.de/asia/taiwan/taiwan-latest.osm.pbf",
+                        [[121.0, 24.5], [122.0, 24.5], [122.0, 25.5], [121.0, 25.5], [121.0, 24.5]],
+                    ),
+                    catalog_feature(
+                        "germany-other",
+                        "europe",
+                        "https://download.geofabrik.de/europe/germany-other-latest.osm.pbf",
+                        [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]],
+                    ),
+                ],
+            }
+        ).encode("utf-8")
+
+        base_config = {
+            "regions": [
+                {
+                    "id": r["id"],
+                    "provider": r["provider"],
+                    "name": r["name"],
+                    "url": r["url"],
+                    "bounds": [0.0, 0.0, 1.0, 1.0],
+                    "localPath": r["localPath"],
+                    "license": r["license"],
+                }
+                for r in raw_config["regions"]
+            ]
+        }
+        refreshed = module.build_refreshed_config(base_config, synthetic_catalog)
+        self.assertEqual(
+            refreshed["previewGeometryProvenance"]["catalogSha256"],
+            hashlib.sha256(synthetic_catalog).hexdigest(),
+        )
+        self.assertEqual(
+            [(r["id"], r["url"], r["localPath"]) for r in refreshed["regions"]],
+            [(r["id"], r["url"], r["localPath"]) for r in raw_config["regions"]],
+        )
+        rendered = module.format_source_regions_json(refreshed)
+        preview_lines = [line for line in rendered.splitlines() if '"previewGeometry":' in line]
+        self.assertEqual(len(preview_lines), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            cat_file = Path(tmp) / "catalog.json"
+            cfg_file = Path(tmp) / "source-regions.json"
+            cat_file.write_bytes(synthetic_catalog)
+            cfg_file.write_text(rendered, encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    module.main(["--catalog", str(cat_file), "--config", str(cfg_file), "--check"]),
+                    0,
+                )
+            cfg_file.write_text(json.dumps(base_config), encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    module.main(["--catalog", str(cat_file), "--config", str(cfg_file), "--check"]),
+                    1,
+                )
+
+        bad_url_catalog = json.loads(synthetic_catalog)
+        bad_url_catalog["features"][1]["properties"]["urls"]["pbf"] = (
+            "https://download.geofabrik.de/europe/wrong-latest.osm.pbf"
+        )
+        with self.assertRaisesRegex(ValueError, "does not map"):
+            module.build_refreshed_config(base_config, json.dumps(bad_url_catalog).encode("utf-8"))
+
+        missing_catalog = json.loads(synthetic_catalog)
+        missing_catalog["features"] = missing_catalog["features"][1:]
+        with self.assertRaisesRegex(ValueError, "missing required feature ids"):
+            module.build_refreshed_config(base_config, json.dumps(missing_catalog).encode("utf-8"))
+
+        duplicate_catalog = json.loads(synthetic_catalog)
+        duplicate_catalog["features"].append(duplicate_catalog["features"][0])
+        with self.assertRaisesRegex(ValueError, "duplicate feature id"):
+            module.build_refreshed_config(base_config, json.dumps(duplicate_catalog).encode("utf-8"))
+
+        invalid_geom_catalog = json.loads(synthetic_catalog)
+        invalid_geom_catalog["features"][2]["geometry"] = {
+            "type": "Polygon",
+            "coordinates": [[[0, 0], [2, 2], [2, 0], [0, 2], [0, 0]]],
+        }
+        with self.assertRaisesRegex(ValueError, "invalid or empty"):
+            module.build_refreshed_config(base_config, json.dumps(invalid_geom_catalog).encode("utf-8"))
 
     def test_static_source_resolution_does_not_query_preview_catalog(self):
         class UnavailableProvider:

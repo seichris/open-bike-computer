@@ -20,8 +20,11 @@ contract and operating procedure.
   assertion binds the exact request body, installation, idempotency key,
   renderer/profile identity, and app build.
 - Source-region resolution from `map-platform/backend/config/source-regions.json`,
-  requiring full polygon coverage for Geofabrik extracts. Configured envelopes
-  require a matching catalog polygon or an explicit offline `previewGeometry`.
+  requiring full polygon coverage for Geofabrik extracts. The three configured
+  Geofabrik regions pin their official offline `previewGeometry` polygons from
+  Geofabrik's `index-v1.json` so they resolve without network access even when
+  `MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY=0` or the catalog is unreachable. Any
+  unpinned Geofabrik envelope still requires a matching catalog polygon.
   Parsed catalog entries expire with the disk TTL. A failed fetch can use a
   last-good disk snapshot for at most one additional cooldown interval.
 - File-backed job storage for local/Coolify deployment.
@@ -473,7 +476,23 @@ holding a worker lease.
 The configured source PBF must exist under
 `map-platform/backend/data/source-pbf/` before a worker can run, or the worker
 will download it into the configured data root through the source cache.
-Static sources are stored in the source index; other areas are resolved from
+The backend uses the `previewGeometry` polygons in `config/source-regions.json`
+to check requests for Malaysia, Singapore and Brunei, Germany, and Taiwan.
+The polygons come from the [Geofabrik catalog](https://download.geofabrik.de/index-v1.json).
+`previewGeometryProvenance` records the catalog SHA-256 digest, feature IDs and
+source URLs. The refresh tool accepts the original download path and Geofabrik’s
+new path with a repeated region name. It preserves each configured source ID,
+URL and local path so cached snapshots and OSM.fr fallback rules still apply.
+
+After downloading the catalog, run the first command to refresh the polygons.
+The second command checks them against the local catalog without editing files.
+
+```sh
+python tools/refresh_source_region_polygons.py --catalog /path/to/index-v1.json
+python tools/refresh_source_region_polygons.py --catalog /path/to/index-v1.json --check
+```
+
+Other areas are resolved from
 the cached Geofabrik catalog at job creation time and persisted with the job
 before the worker downloads the matching PBF.
 `config/geofabrik-source-fallbacks.json` selects a larger, containing source

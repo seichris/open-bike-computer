@@ -189,22 +189,12 @@ class MapJobRunAPITests(unittest.TestCase):
                 }
             )
         )
-        # Exercise the configured Singapore extract without reaching out to Geofabrik.
-        catalog = Path(self.tmp.name) / "geofabrik-fixture.json"
-        catalog.write_text(json.dumps({"features": [{
-            "properties": {"id": "asia/malaysia-singapore-brunei", "urls": {
-                "pbf": "https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf"
-            }},
-            "geometry": {"type": "Polygon", "coordinates": [
-                [[98, -1.8], [120.2, -1.8], [120.2, 7.6], [98, 7.6], [98, -1.8]]
-            ]},
-        }]}))
         self.environment = patch.dict(
             os.environ,
             {
                 "MAP_PLATFORM_REPO_ROOT": str(self.repo_root),
                 "MAP_PLATFORM_DATA_ROOT": self.tmp.name,
-                "MAP_PLATFORM_GEOFABRIK_INDEX_CACHE": str(catalog),
+                "MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY": "0",
                 "MAP_PLATFORM_SOURCE_INDEX": str(
                     self.repo_root
                     / "map-platform"
@@ -2876,6 +2866,84 @@ class MapJobRunAPITests(unittest.TestCase):
         )
         self.assertEqual(cancelled.status_code, 200)
         self.assertEqual(cancelled.json()["status"], "cancelled")
+
+    def test_map_job_creation_uses_pinned_source_polygons_when_discovery_disabled_or_unreachable(self):
+        # MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY=0 in self.client.
+        berlin = self.post_map_job(
+            {"mode": "custom_bbox", "bbox": [13.30, 52.45, 13.50, 52.58]},
+        )
+        self.assertEqual(berlin.status_code, 200, berlin.text)
+        berlin_source = berlin.json()["sourceRegion"]
+        self.assertEqual(berlin_source["id"], "geofabrik-europe-germany")
+        self.assertEqual(
+            berlin_source["url"],
+            "https://download.geofabrik.de/europe/germany-latest.osm.pbf",
+        )
+        self.assertEqual(
+            berlin_source["localPath"],
+            "backend/data/source-pbf/germany-latest.osm.pbf",
+        )
+        self.assertNotIn("previewGeometry", berlin_source)
+
+        prague_offline = self.post_map_job(
+            {"mode": "custom_bbox", "bbox": [14.41, 50.07, 14.43, 50.09]},
+        )
+        self.assertEqual(prague_offline.status_code, 400)
+        self.assertIn("no configured source region", prague_offline.json()["detail"])
+
+        # Dynamic discovery enabled, disk snapshot expired past TTL + cooldown, and fetch failing.
+        unreachable_root = Path(self.tmp.name) / "unreachable-catalog"
+        stale_cache = unreachable_root / "source-catalogs" / "geofabrik-index-v1.json"
+        stale_cache.parent.mkdir(parents=True, exist_ok=True)
+        stale_cache.write_text(json.dumps({"features": []}))
+        os.utime(stale_cache, (1, 1))
+        with patch.dict(
+            os.environ,
+            {
+                "MAP_PLATFORM_DATA_ROOT": str(unreachable_root),
+                "MAP_PLATFORM_ARTIFACT_ROOT": str(unreachable_root / "artifacts"),
+                "MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY": "1",
+                "MAP_PLATFORM_GEOFABRIK_INDEX_CACHE": str(stale_cache),
+                "MAP_PLATFORM_GEOFABRIK_INDEX_TTL_SECONDS": "10",
+                "MAP_PLATFORM_GEOFABRIK_FAILURE_COOLDOWN_SECONDS": "5",
+            },
+            clear=False,
+        ), patch(
+            "map_platform.geofabrik_sources.open_geofabrik_url",
+            side_effect=OSError("catalog unreachable"),
+        ) as fetch:
+            client = TestClient(create_app(app_attest_verifier=self.app_attest.verifier))
+            try:
+                credential = self.issue_installation(client)
+                taipei = self.app_attest.post_map_job(
+                    client,
+                    credential=credential,
+                    payload={
+                        "mode": "custom_bbox",
+                        "bbox": [121.45, 24.95, 121.65, 25.15],
+                        "clientInstallationId": credential["clientInstallationId"],
+                        "clientRequestId": "unreachable-catalog-taipei",
+                    },
+                )
+                self.assertEqual(taipei.status_code, 200, taipei.text)
+                self.assertEqual(taipei.json()["sourceRegion"]["id"], "geofabrik-asia-taiwan")
+                self.assertEqual(fetch.call_count, 0)
+
+                prague_unreachable = self.app_attest.post_map_job(
+                    client,
+                    credential=credential,
+                    payload={
+                        "mode": "custom_bbox",
+                        "bbox": [14.41, 50.07, 14.43, 50.09],
+                        "clientInstallationId": credential["clientInstallationId"],
+                        "clientRequestId": "unreachable-catalog-prague",
+                    },
+                )
+                self.assertEqual(prague_unreachable.status_code, 400)
+                self.assertIn("no configured source region", prague_unreachable.json()["detail"])
+                self.assertEqual(fetch.call_count, 1)
+            finally:
+                client.close()
 
 
 if __name__ == "__main__":
