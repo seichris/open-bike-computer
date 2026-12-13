@@ -113,6 +113,10 @@ struct WorkoutRecordingStatusView: View {
                 }
             }
             WorkoutFitnessCheckView(coordinator: coordinator)
+            if coordinator.canResolveMissingWatchFinish, let record = coordinator.record {
+                UnconfirmedWatchWorkoutView(coordinator: coordinator, sessionID: record.sessionID)
+                    .id(record.sessionID)
+            }
             if let message = store.recordingMessage {
                 Text(message).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -178,10 +182,12 @@ private struct UnconfirmedWatchWorkoutView: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button {
-            coordinator.retryWatchStart()
-        } label: {
-            Label("Retry on Watch", systemImage: "applewatch")
+        if !coordinator.canResolveMissingWatchFinish {
+            Button {
+                coordinator.retryWatchStart()
+            } label: {
+                Label("Retry on Watch", systemImage: "applewatch")
+            }
         }
         Button {
             showsConfirmation = true

@@ -182,13 +182,14 @@ final class WatchConnectivityCoordinator: NSObject {
     func sendDirectRidePreparation(
         operation: WatchDirectRidePreparationOperationV1,
         deviceID: String,
-        preparationID: UUID
+        preparationID: UUID,
+        requestID: UUID
     ) -> WatchDirectRidePreparationSubmissionDispositionV1 {
         guard let intent = try? WatchDirectRidePreparationIntentV1(
             preparationID: preparationID,
             operation: operation,
             deviceID: deviceID
-        ), let request = try? intent.request(),
+        ), let request = try? intent.request(requestID: requestID),
               let payload = try? request.encoded() else {
             return .encodingFailed
         }

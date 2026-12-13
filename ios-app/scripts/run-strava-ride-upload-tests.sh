@@ -11,3 +11,7 @@ python3 "${DEV_SWIFT_COMPILER}" strava-ride-upload-1 -- \
   -default-isolation MainActor -D HOST_TESTING -parse-as-library \
   -o "${OUT_DIR}/tests"
 "${OUT_DIR}/tests"
+python3 "${DEV_SWIFT_COMPILER}" strava-ride-upload-client-1 -- \
+  -D HOST_TESTING -parse-as-library \
+  -o "${OUT_DIR}/client-tests"
+"${OUT_DIR}/client-tests"

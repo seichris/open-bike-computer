@@ -31,14 +31,16 @@ Select **Yes, we collect data from this app** because the optional offline-map
 service stores map request geometry, an installation identifier, map-job and
 download history, and any custom saved-map name the rider chooses to sync. If
 the rider connects Strava, the service also stores an encrypted Strava athlete
-ID and token bundle linked to that installation.
+ID and token bundle linked to authorized installations. The private library
+stores eligible signed-in route saves under the Bicino account shared with
+bicino.com, independently of public sharing and group rides.
 
 | Data type | Collected | Purpose | Linked to identity | Tracking | Reason |
 | --- | --- | --- | --- | --- | --- |
-| Precise Location | Yes | App Functionality | Yes | No | Group rides and explicit per-friend toggles share fresh location with their selected audience, and optional route sharing and invitation previews contain route geometry. An offline-map bounds, polygon, or route-corridor request contains precise coordinates and is stored with the requesting app installation ID so the service can build, recover, and deliver the map. |
+| Precise Location | Yes | App Functionality | Yes | No | The private library stores exact route geometry and derived previews. Group rides and explicit per-friend toggles share fresh location with their selected audience, and optional route sharing and invitation previews contain route geometry. An offline-map bounds, polygon, or route-corridor request contains precise coordinates and is stored with the requesting app installation ID so the service can build, recover, and deliver the map. |
 | Device ID | Yes | App Functionality | Yes | No | The app creates a random installation ID used to authenticate and scope map jobs. It is not an advertising ID or hardware identifier. |
-| User ID | Yes | App Functionality | Yes | No | Optional social features use a stable Firebase account ID, username, friendships and invitations. When the rider optionally connects Strava, Bicino stores the Strava athlete ID and OAuth token bundle encrypted at rest and bound to the random app-installation ID so it can import that rider's routes. |
-| Other User Content | Yes | App Functionality | Yes | No | A custom saved-map display name is free-form text that can be synced to the map job so the rider sees the same name when the app recovers that job. |
+| User ID | Yes | App Functionality | Yes | No | The private library and optional social features use a stable Firebase account ID, username, friendships and invitations. When the rider optionally connects Strava, Bicino stores the Strava athlete ID and OAuth token bundle encrypted at rest and bound to the random app-installation ID so it can import that rider's routes. |
+| Other User Content | Yes | App Functionality | Yes | No | Saved route archives include names, directions and source references. A custom saved-map display name is free-form text that can be synced to the map job so the rider sees the same name when the app recovers that job. |
 | Product Interaction | Yes | App Functionality | Yes | No | The service retains installation-linked map-job state, request/status timestamps, and download receipts so the app can list, recover, retry, and explain offline-map requests. Strava may also monitor API usage for a connected athlete under its API Policy. |
 | Name | Yes | App Functionality | Yes | No | The optional profile stores the chosen rider name; the sign-in provider can supply an account name. |
 | Email Address | Yes | App Functionality | Yes | No | Firebase Authentication stores the email or private relay address supplied by the selected sign-in provider. |
@@ -74,28 +76,32 @@ other identifier as linked even when the app has no account or real-world name.
   /v1/bicycle-routes`) send one request per leg carrying only that leg's two
   end points, the chosen profile and the locale, require the installation
   credential, are served by Bicino's own Valhalla server, and leave no
-  coordinates in storage or logs. A saved Bicino route stays on the iPhone,
-  like a saved Apple Maps route, and is not shared or sent to the Watch.
-- Confirm paired-device coordinate favorites and offline route archives remain
-  inside WatchConnectivity/local device storage, and that expired archives and
-  rider-requested deletions follow the documented retention behavior.
-- Confirm Strava route GPX and metadata are relayed with `Cache-Control:
-  private, no-store`, are not persisted by the backend, and are cached on
-  iPhone and Watch for no more than seven days from each successful import or
-  reload.
+  coordinates in routing storage or logs. Saved Bicino plans can sync privately,
+  while Watch transfer and social sharing remain excluded for those plans.
+- Verify paired favorites and eligible Watch transfers separately from account
+  sync. Signed-in GPX, Bicino plan and Strava saves can upload archives and
+  private card data to bicino.com. Apple Maps routes are excluded from this
+  library. Verify a signed-out save needs an explicit account choice and that
+  switching accounts cannot publish another account's copy.
+- Confirm the Strava import relay uses private, no-store responses. The phone
+  and Watch cache lasts at most seven days per import or reload. The separate
+  private library keeps Strava archives indefinitely until deletion, including
+  coordinates, directions, provider, title, preview and source URL. Check the
+  retention decision in docs/social-riding-operations.md before release.
 - Confirm the authenticated athlete route catalog returns only allow-listed
   summary fields, remains in iPhone memory only while the import page is open,
   and never exposes athlete IDs or OAuth tokens to the app.
-- Confirm expiry deletes every API-derived Strava route field and Watch copy,
+- Confirm device expiry removes cached route fields and queues Watch removal,
   leaving only the user/local reload bookmark on iPhone, and that its one-tap
   reload starts a fresh seven-day window.
 - Confirm connected iPhones revalidate eligible Strava routes after 24 hours,
   authoritative unavailability purges route data immediately, and transient
   failures preserve an otherwise unexpired offline route.
-- Confirm individual deletion removes the matching route and reload bookmark;
-  disconnect disables the backend connection immediately, purges every local
-  Strava route/bookmark, requests token revocation, and completes exact Watch
-  deletion through its durable paired-device acknowledgement path.
+- Test linked route and bookmark deletion, delayed account sync and removal
+  on bicino.com. Verify disconnect with basic read permission, independent
+  cleanup after local or network failure, exact Watch acknowledgement and
+  protection of a different authorization. A phone can disconnect while other
+  phones retain access. Last-phone removal requests provider revocation.
 - Confirm inactive Strava connections are revoked and deleted after at most 30
   days without an authenticated integration request, and pending revocations
   retain encrypted credentials only for retry and are deleted after success or
@@ -159,12 +165,14 @@ documentation for every release.
 
 ## Optional paired-Mac diagnostics handoff
 
-The diagnostics UI can import an explicitly selected pairing file for a temporary
-private-LAN Mac broker. The credential and certificate pin stay in device-only
-Keychain, are not logged, and expire within 24 hours. Removing pairing stops the
-connection without deleting local evidence. With pairing enabled, foreground
-polling accepts only bounded diagnostics commands and delivers privacy-reviewed
-local bundles to that Mac, not a vendor analytics backend. No arbitrary commands,
+The optional Mac handoff uses the local network in the foreground. Confirm
+the schema-3 one-use enrollment file expires within 24 hours. The independent
+phone credential and exact certificate pin stay in device-only Keychain.
+A confirmed pairing lasts until phone unpair or Mac revocation. Verify delivery
+the next day, rejection of unused expired enrollment, and the original expiry
+for legacy schema-2 pairings. Unpairing stops local delivery. When offline,
+revoke on the Mac separately. Verify local evidence, pending recipient outboxes
+and the Mac inbox survive unpairing. No arbitrary commands,
 remote UI actions, credentials, exact GPS, route text or raw health/sensor streams
 are exposed. Durable recipient-scoped outboxes retry after foreground/network
 restoration. Review the final App Store privacy answers and local-network usage

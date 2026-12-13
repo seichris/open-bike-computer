@@ -992,7 +992,9 @@
         "ios-app/BikeComputerTests/SocialRuntimeTests.swift",
         "ios-app/BikeComputerTests/FriendLiveServiceTests.swift",
         "ios-app/BikeComputerTests/SocialSavedRouteSharingTests.swift",
-        "ios-app/BikeComputerTests/AccountRouteLibrarySyncTests.swift"
+        "ios-app/BikeComputerTests/AccountRouteLibrarySyncTests.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaDisconnectJournal.swift",
+        "ios-app/BikeComputerTests/StravaDisconnectTests.swift"
       ]
     },
     "route-elevation-core": {
@@ -1058,6 +1060,7 @@
     },
     "strava-ride-upload-1": {
       "sources": [
+        "ios-app/BikeComputer/BikeComputer/Services/StravaConnectionStatus.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadFile.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadLedger.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadAPI.swift",
@@ -1065,6 +1068,30 @@
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadStore.swift",
         "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadTransport.swift",
         "ios-app/BikeComputerTests/StravaRideUploadTests.swift"
+      ]
+    },
+    "strava-ride-upload-client-1": {
+      "groups": [
+        "common-1"
+      ],
+      "sources": [
+        "ios-app/BikeComputer/BikeComputer/Models/DeviceMapOperation.swift",
+        "ios-app/BikeComputer/BikeComputer/Managers/DeviceOperationCoordinator.swift",
+        "ios-app/BikeComputer/BikeComputer/Managers/DeviceDiagnosticsTransferManager.swift",
+        "ios-app/BikeComputer/BikeComputer/Utilities/DiagnosticsSchema.generated.swift",
+        "ios-app/BikeComputer/BikeComputer/Utilities/DiagnosticsCapturePolicy.swift",
+        "ios-app/BikeComputer/RideShared/GPXRouteImporter.swift",
+        "ios-app/BikeComputer/RideShared/StravaRouteURL.swift",
+        "ios-app/BikeComputer/RideShared/StravaAthleteRoutes.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaDisconnectJournal.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaConnectionStatus.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadFile.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadLedger.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadAPI.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadRunner.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaIntegrationClient.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaRideUploadTokenClient.swift",
+        "ios-app/BikeComputerTests/StravaRideUploadClientTests.swift"
       ]
     }
   }

@@ -1568,12 +1568,37 @@ class BLEManager: NSObject, ObservableObject {
             challenge: Data
         )
         case committing(WatchControllerCredentialV1)
+        case promoting(UUID)
         case revoking(deviceID: String, controllerID: Data)
+
+        var awaitsFirmwareResponse: Bool {
+            switch self {
+            case .staging, .committing, .revoking:
+                return true
+            case .requestingProof, .promoting:
+                return false
+            }
+        }
+
+        var diagnosticPhase: String {
+            switch self {
+            case .staging: return "staging"
+            case .requestingProof: return "requesting_proof"
+            case .committing: return "committing"
+            case .promoting: return "promoting"
+            case .revoking: return "revoking"
+            }
+        }
     }
     private var pendingWatchControllerOperation:
-        PendingWatchControllerOperation?
+        PendingWatchControllerOperation? {
+        didSet { updateWatchControllerDeadline() }
+    }
+    private var watchControllerDeadline: Timer?
+    // Limit automatic retries across reconnects. A new Watch availability
+    // transition or a confirmed controller permits enrollment again.
+    private var enrollmentTimeouts: [String: Int] = [:]
     private var hasReceivedWatchControllerStatus = false
-    private var isWatchControllerPromotionInFlight = false
     private var pendingDeregistrationDeviceID: String?
     private var pendingRenameDeviceID: String?
     private var deviceOperationTimeoutTimer: Timer?
@@ -1827,9 +1852,14 @@ class BLEManager: NSObject, ObservableObject {
             return true
         }
         if ["ERROR|bond_encrypted", "ERROR|bond_change_failed", "ERROR|ride_active"].contains(message) {
-            linkOperationError = message == "ERROR|ride_active"
+            let reason = message == "ERROR|ride_active"
                 ? String(localized: "Finish the Watch ride before changing this setting.")
                 : String(localized: "Check the Music pairing in Bluetooth settings and try again.")
+            linkOperationError = reason
+            if message == "ERROR|ride_active",
+               pendingWatchControllerOperation?.awaitsFirmwareResponse == true {
+                failWatchControllerOperation(reason)
+            }
             refreshLinkStatus()
             return true
         }
@@ -2018,6 +2048,7 @@ class BLEManager: NSObject, ObservableObject {
         let peripheralID: UUID?
     }
     private var pendingNavigationClear: NavigationClearIntent?
+    private var capabilitiesAreProvisional = false
 #if HOST_TESTING
     private var navigationClearEndpointForTesting: NavigationWriteEndpoint?
 #endif
@@ -4366,6 +4397,7 @@ class BLEManager: NSObject, ObservableObject {
             .canPerformLiveEnrollment
         watchConnectivityState = state
         if !wasReady && state.controllerAvailability.canPerformLiveEnrollment {
+            enrollmentTimeouts.removeAll()
             if watchControllerIDHex == nil {
                 attemptAutomaticWatchControllerEnrollment()
             } else {
@@ -4384,8 +4416,48 @@ class BLEManager: NSObject, ObservableObject {
         return rememberedWatchControllerID(deviceID: device.deviceID) != nil
     }
 
+    private func updateWatchControllerDeadline() {
+        watchControllerDeadline?.invalidate()
+        watchControllerDeadline = nil
+        guard pendingWatchControllerOperation != nil,
+              let deviceID = connectedDeviceID else { return }
+        let generation = rideDeliveryConnectionGeneration
+        watchControllerDeadline = Timer.scheduledOnMainActor(
+            withTimeInterval: 15, repeats: false
+        ) { [weak self] timer in
+            guard let self, self.watchControllerDeadline === timer,
+                  self.rideDeliveryConnectionGeneration == generation,
+                  self.connectedDeviceID == deviceID,
+                  let phase = self.pendingWatchControllerOperation else { return }
+            let message = String(localized: "Keep the unlocked Apple Watch nearby, open its Bicino app, and try again.")
+            self.failWatchControllerOperation(message)
+            guard phase.awaitsFirmwareResponse else {
+                // Only a WatchConnectivity callback is missing. No uncertain
+                // firmware mutation or BLE write needs to be retried.
+                return
+            }
+            self.enrollmentTimeouts[deviceID, default: 0] += 1
+            self.hasReceivedWatchControllerStatus = false
+            // A successful ATT callback cannot tell us whether a commit
+            // persisted. The next authenticated CAP2 requests WCTRL_STATUS.
+            if let peripheral = self.connectedPeripheral {
+                self.retireLinkForRecovery(
+                    peripheral: peripheral,
+                    failureReason: .applicationTimeout,
+                    diagnosticEvent: "watch_enrollment_timeout",
+                    diagnosticFields: [
+                        "reason": "watch_enrollment_timeout",
+                        "phase": phase.diagnosticPhase,
+                    ],
+                    logMessage: "BLE Watch enrollment \(phase.diagnosticPhase) timed out; reconnecting"
+                )
+            }
+        }
+    }
+
     private func attemptAutomaticWatchControllerEnrollment() {
         guard let deviceID = connectedDeviceID,
+              enrollmentTimeouts[deviceID, default: 0] < 2,
               let device = knownDevices.first(where: {
                   $0.deviceID == deviceID
               }) else { return }
@@ -4407,9 +4479,8 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func attemptWatchControllerPromotion() {
-        guard hasReceivedWatchControllerStatus,
+        guard hasReceivedWatchControllerStatus, isNavigationReady,
               pendingWatchControllerOperation == nil,
-              !isWatchControllerPromotionInFlight,
               watchConnectivityState.controllerAvailability
                 .canPerformLiveEnrollment,
               let deviceID = connectedDeviceID,
@@ -4422,17 +4493,19 @@ class BLEManager: NSObject, ObservableObject {
             deviceID: deviceID,
             controllerID: controllerID
         )
-        isWatchControllerPromotionInFlight = true
+        pendingWatchControllerOperation = .promoting(request.requestID)
         let callbackBox = WeakBLEManagerSendableBox(self)
         watchConnectivityCoordinator.sendWatchControllerRequest(request) {
             result in
             DispatchQueue.main.async {
-                guard let manager = callbackBox.value else { return }
-                manager.isWatchControllerPromotionInFlight = false
-                guard manager.connectedDeviceID == deviceID,
+                guard let manager = callbackBox.value,
+                      case .promoting(let requestID) = manager.pendingWatchControllerOperation,
+                      requestID == request.requestID,
+                      manager.connectedDeviceID == deviceID,
                       manager.watchControllerIDHex == controllerIDHex else {
                     return
                 }
+                manager.pendingWatchControllerOperation = nil
                 switch result {
                 case .success:
                     manager.watchControllerOperationError = nil
@@ -4452,8 +4525,9 @@ class BLEManager: NSObject, ObservableObject {
                 String(localized: "Wait for the current Apple Watch change to finish.")
             return
         }
-        guard isConnected(to: device),
+        guard isConnected(to: device), isNavigationReady,
               connectedDeviceID == device.deviceID,
+              hasReceivedWatchControllerStatus, watchControllerIDHex == nil,
               authenticatedWriteSession != nil else {
             watchControllerOperationError =
                 String(localized: "Connect securely to this Bicino first.")
@@ -4688,6 +4762,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func invalidateAuthenticationForLocalForget() {
+        disconnectScreenClients()
         invalidateLease()
         authInfoFallbackTimer?.invalidate()
         authInfoFallbackTimer = nil
@@ -4838,6 +4913,12 @@ class BLEManager: NSObject, ObservableObject {
         }
 
         let maxLength = navigationWriteEndpoint?.maximumWriteLength ?? 0
+        // Silent legacy peers still get one best-effort empty route. If it
+        // waits behind another write, a new route or real CAP must retire it.
+        let provisionalID = data.isEmpty && capabilitiesAreProvisional ? pendingNavigationClear?.id : nil
+        let stillCurrent: (() -> Bool)? = provisionalID.map { id in
+            { [weak self] in self?.capabilitiesAreProvisional == true && self?.pendingNavigationClear?.id == id }
+        }
         if let characteristic = routeGeometryCharacteristic,
            let endpoint = navigationWriteEndpoint,
            let writeType = preferredWriteType(for: characteristic) {
@@ -4854,6 +4935,7 @@ class BLEManager: NSObject, ObservableObject {
                 data,
                 endpoint: endpoint,
                 label: "native route geometry",
+                isStillValid: stillCurrent,
                 writeClass: .route,
                 coalescingKey: data.isEmpty ? nil : "route-geometry-snapshot",
                 atomically: true,
@@ -4894,13 +4976,17 @@ class BLEManager: NSObject, ObservableObject {
             fallback,
             label: "route geometry",
             writeClass: .route,
+            isStillValid: stillCurrent,
             atomically: true
         )
     }
 
     /// Own the desired clear across connection attempts until application ACK.
     func clearRouteGeometry() {
-        supersedePendingNavigationClear()
+        // A repeated clear, even after intervening queued guidance, can share
+        // the existing receipt. Never remove a sibling of a started command.
+        navigationWriteQueue.removePendingWrites(ofClass: .route, preservingCommands: true)
+        navigationWriteQueue.removePendingWrites(ofClass: .navigationSnapshot, preservingCommands: true)
         pendingNavigationClear = NavigationClearIntent(
             id: UUID(), peripheralID: connectedPeripheral?.identifier
                 ?? lastConnectedPeripheralIdentifier)
@@ -4910,14 +4996,15 @@ class BLEManager: NSObject, ObservableObject {
     private func supersedePendingNavigationClear() {
         pendingNavigationClear = nil
         let obsolete = pendingRideApplicationDeliveries.values.filter {
-            $0.commandType == .navigationClear
+            $0.commandType == .navigationClear && $0.retryCount == 0 &&
+                $0.physicallyDispatchedMembers.isEmpty
         }.map(\.commandID)
         for id in obsolete { finishRideApplicationDelivery(commandID: id, outcome: .dropped) }
     }
 
     private func retryPendingNavigationClear() {
         guard let intent = pendingNavigationClear, isConnected, isNavigationReady,
-              hasReceivedDeviceCapabilities,
+              hasReceivedDeviceCapabilities, !watchLeadsRide,
               intent.peripheralID == nil || intent.peripheralID == connectedPeripheral?.identifier,
               !pendingRideApplicationDeliveries.values.contains(where: {
                   $0.commandType == .navigationClear
@@ -4927,9 +5014,8 @@ class BLEManager: NSObject, ObservableObject {
                 recoverFromRideApplicationFailure("critical navigation clear admission failed",
                                                   failureReason: .criticalAdmissionFailed)
             }
-        } else if sendRouteGeometry(Data()) {
-            // Legacy peers have no application receipt; their historical
-            // best-effort semantics are explicit and limited to those peers.
+        } else if sendRouteGeometry(Data()), !capabilitiesAreProvisional {
+            // Only a confirmed legacy response settles the logical intent.
             pendingNavigationClear = nil
         }
     }
@@ -5556,24 +5642,19 @@ class BLEManager: NSObject, ObservableObject {
     ) -> NavigationWrite?
 
     private func enqueueNavigationClearGroup(makeWrite: RideGroupWriteBuilder) -> Bool {
-        // A clear is a state boundary. Obsolete route or maneuver snapshots
-        // must not remain behind it and recreate the state after firmware has
-        // acknowledged the clear.
-        navigationWriteQueue.removePendingWrites(ofClass: .route)
-        navigationWriteQueue.removePendingWrites(ofClass: .navigationSnapshot)
         let payloads = [
             Data(), Data(WatchRidePacketEncoderV1.navigationIdlePacket.utf8)
         ]
-        let intentID = pendingNavigationClear?.id
+        // Only one live clear per connection is admitted. Its matched ACK
+        // covers any identical clear coalesced while waiting for that receipt.
         return enqueueAcknowledgedRideApplicationGroup(
             commandType: .navigationClear,
             payloads: payloads,
             completionHandlers: [{ [weak self] in
-                guard self?.pendingNavigationClear?.id == intentID else { return }
                 self?.pendingNavigationClear = nil
             }, {}],
             dropHandlers: [{ [weak self] in
-                guard self?.pendingNavigationClear?.id == intentID else { return }
+                guard self?.pendingNavigationClear != nil else { return }
                 self?.recoverFromRideApplicationFailure("navigation clear was dropped")
             }, {}],
             failureHandlers: [{}, {}],
@@ -6558,6 +6639,7 @@ class BLEManager: NSObject, ObservableObject {
 
     func useDeviceCapabilitiesFallback() {
         guard isConnected, isNavigationReady, !hasReceivedDeviceCapabilities else { return }
+        capabilitiesAreProvisional = true
         supportsAutomaticDisplayOff = false
         supportsDisplayInactivityTimeouts = false
         supportsIndependentMapProfiles = false
@@ -6589,7 +6671,6 @@ class BLEManager: NSObject, ObservableObject {
         supportsScopedWatchController = false
         watchControllerIDHex = nil
         hasReceivedWatchControllerStatus = false
-        isWatchControllerPromotionInFlight = false
         supportsRemoteDeviceDebug = false
         supportsGPSPositionQualityV1 = false
         supportsRendererDiagnostics = false
@@ -6601,7 +6682,6 @@ class BLEManager: NSObject, ObservableObject {
         supportsRideDeliveryAcknowledgement = false
         firmwareAdvertisesWorldRadio = false
         supportsScreenConfiguration = false
-        deviceScreenConfigurationController.markLegacyUnsupported()
         supportsWatchGPSMotionEvidenceV1 = false
         supportsWorkoutZonesV1 = false
         workoutZoneSequence = 0
@@ -8208,6 +8288,15 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    private func disconnectScreenClients() {
+        deviceScreenConfigurationController.disconnect(
+            deviceID: connectedDeviceID,
+            generation: rideDeliveryConnectionGeneration
+        )
+        deviceScreenActivationClient.disconnect()
+        screenConfigurationCharacteristic = nil
+    }
+
     private func clearConnectionState(preservingPendingRestoration: Bool = false) {
         invalidateLease()
         if !preservingPendingRestoration {
@@ -8216,11 +8305,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         // The cancelled link's callback can no longer be delivered to it.
         watchDirectHandoffDisconnectPeripheralID = nil
-        deviceScreenConfigurationController.disconnect(
-            deviceID: connectedDeviceID,
-            generation: rideDeliveryConnectionGeneration
-        )
-        deviceScreenActivationClient.disconnect()
+        disconnectScreenClients()
         if rideTransportStateMachine.phase != .idle {
             _ = reduceRideTransport(.disconnected(
                 generation: rideTransportStateMachine.generation
@@ -8485,7 +8570,6 @@ class BLEManager: NSObject, ObservableObject {
         supportsScopedWatchController = false
         watchControllerIDHex = nil
         hasReceivedWatchControllerStatus = false
-        isWatchControllerPromotionInFlight = false
         pendingWatchControllerOperation = nil
         watchControllerOperationStatus = nil
         supportsRemoteDeviceDebug = false
@@ -8513,6 +8597,7 @@ class BLEManager: NSObject, ObservableObject {
         destinationStatusSequence &+= 1
         displayMetadata = nil
         positionSourceMetadata = nil
+        capabilitiesAreProvisional = false
         hasReceivedDeviceCapabilities = false
         hasSentMapProfileForConnection = false
         hasSentMapNavigationProfileForConnection = false
@@ -8790,23 +8875,42 @@ class BLEManager: NSObject, ObservableObject {
 
     private func startAuthenticationTimeout(for peripheral: CBPeripheral) {
         authTimeoutTimer?.invalidate()
+        let generation = rideTransportStateMachine.generation
         authTimeoutTimer = Timer.scheduledOnMainActor(withTimeInterval: 12.0, repeats: false) { [weak self, weak peripheral] _ in
             guard let self,
+                  self.rideTransportStateMachine.generation == generation,
                   let peripheral,
                   self.connectedPeripheral?.identifier == peripheral.identifier,
                   !self.isNavigationReady else { return }
-            self.log("BLE authentication timed out")
-            if self.pendingPairingSession != nil {
-                self.pairingError = String(localized: "Pairing timed out. Bring the Bicino closer and try again.")
+            if self.pendingPairingSession?.matches(
+                peripheralIdentifier: peripheral.identifier
+            ) == true {
+                self.failAuthentication(
+                    String(localized: "Pairing timed out. Bring the Bicino closer and try again."),
+                    peripheral: peripheral
+                )
+            } else {
+                let handshakePhase = self.rideTransportStateMachine.phase.rawValue
+                self.retireLinkForRecovery(
+                    peripheral: peripheral,
+                    failureReason: .connectionFailed,
+                    diagnosticEvent: "trusted_handshake_timeout",
+                    diagnosticFields: [
+                        "reason": "trusted_handshake_timeout",
+                        "phase": handshakePhase,
+                    ],
+                    logMessage: "BLE trusted handshake timed out"
+                )
             }
-            self.centralManager.cancelPeripheralConnection(peripheral)
         }
     }
 
     private func startPairingConfirmationTimeout(for peripheral: CBPeripheral) {
         authTimeoutTimer?.invalidate()
+        let generation = rideTransportStateMachine.generation
         authTimeoutTimer = Timer.scheduledOnMainActor(withTimeInterval: 115.0, repeats: false) { [weak self, weak peripheral] _ in
             guard let self,
+                  self.rideTransportStateMachine.generation == generation,
                   let peripheral,
                   self.connectedPeripheral?.identifier == peripheral.identifier,
                   case .awaitingPairingConfirmation = self.authFlowState else { return }
@@ -8818,6 +8922,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func beginAuthenticationIfReady(for peripheral: CBPeripheral, source: String = "discovery") {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         guard navigationCharacteristic != nil else {
             log("BLE auth not ready from \(source): navigation characteristic missing")
             return
@@ -8880,6 +8985,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleAuthResponse(_ data: Data, peripheral: CBPeripheral, characteristic: CBCharacteristic) {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         let responseData: Data
         if data.count >= 2, data[0] == 0x52, data[1] == 0x32 {
             guard let authenticatedWriteSession,
@@ -9056,7 +9162,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         if message.hasPrefix("ERROR|") {
             let detail = message.split(separator: "|", maxSplits: 1).last.map(String.init) ?? String(localized: "unknown error")
-            if pendingWatchControllerOperation != nil {
+            if pendingWatchControllerOperation?.awaitsFirmwareResponse == true {
                 failWatchControllerOperation(
                     String(localized: "Your Bicino rejected the Apple Watch change: \(detail.replacingOccurrences(of: "_", with: " ")).")
                 )
@@ -9112,6 +9218,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerStaged(_ message: String) {
+        guard case .staging = pendingWatchControllerOperation else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -9199,6 +9306,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerCommitted(_ message: String) {
+        guard case .committing = pendingWatchControllerOperation else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -9212,6 +9320,7 @@ class BLEManager: NSObject, ObservableObject {
             )
             return
         }
+        enrollmentTimeouts[credential.deviceID] = nil
         watchControllerIDHex = credential.controllerIDHex
         rememberWatchControllerID(
             credential.controllerID,
@@ -9229,6 +9338,7 @@ class BLEManager: NSObject, ObservableObject {
                 String(localized: "Apple Watch access is saved on your Bicino. Open the Watch app while the iPhone is nearby to finish.")
             return
         }
+        pendingWatchControllerOperation = .promoting(request.requestID)
         watchControllerOperationStatus =
             String(localized: "Finishing Apple Watch enrollment…")
         let callbackBox = WeakBLEManagerSendableBox(self)
@@ -9236,9 +9346,8 @@ class BLEManager: NSObject, ObservableObject {
             result in
             DispatchQueue.main.async {
                 guard let self = callbackBox.value,
-                      case .committing(let pending) =
-                        self.pendingWatchControllerOperation,
-                      pending == credential else { return }
+                      case .promoting(let requestID) = self.pendingWatchControllerOperation,
+                      requestID == request.requestID else { return }
                 self.pendingWatchControllerOperation = nil
                 self.watchControllerOperationStatus = nil
                 switch result {
@@ -9253,6 +9362,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerRevoked(_ message: String) {
+        guard case .revoking = pendingWatchControllerOperation else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -9281,6 +9391,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func handleWatchControllerStatus(_ message: String) {
+        guard pendingWatchControllerOperation == nil, !hasReceivedWatchControllerStatus else { return }
         let parts = message.split(
             separator: "|",
             omittingEmptySubsequences: false
@@ -9288,10 +9399,9 @@ class BLEManager: NSObject, ObservableObject {
         guard parts.count == 2 else { return }
         if parts[1] == "none" {
             hasReceivedWatchControllerStatus = true
-            isWatchControllerPromotionInFlight = false
             watchControllerIDHex = nil
-            watchControllerOperationError = nil
             if let deviceID = connectedDeviceID {
+                if enrollmentTimeouts[deviceID, default: 0] < 2 { watchControllerOperationError = nil }
                 queueRememberedWatchControllerDeletion(deviceID: deviceID)
             }
             attemptAutomaticWatchControllerEnrollment()
@@ -9302,6 +9412,7 @@ class BLEManager: NSObject, ObservableObject {
               let deviceID = connectedDeviceID else {
             return
         }
+        enrollmentTimeouts[deviceID] = nil
         hasReceivedWatchControllerStatus = true
         watchControllerIDHex = controllerID.ownershipHex
         rememberWatchControllerID(controllerID, deviceID: deviceID)
@@ -9511,6 +9622,7 @@ class BLEManager: NSObject, ObservableObject {
         pendingDeregistrationDeviceID = nil
         deviceOperationDeviceID = nil
         queueRememberedWatchControllerDeletion(deviceID: deviceID)
+        disconnectScreenClients()
         deviceScreenConfigurationController.clearCache(deviceID: deviceID)
         languagePreferences[deviceID] = nil
         connectedDeviceID = nil
@@ -9606,6 +9718,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func enqueueAuthMessage(_ message: String) {
+        guard rideTransportStateMachine.phase != .recovering else { return }
 #if HOST_TESTING
         if let leaseCommandForTesting {
             leaseCommandForTesting(message)
@@ -9618,6 +9731,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func flushAuthMessageQueue() {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         guard !writeWithResponseInFlight,
               !queuedAuthMessages.isEmpty,
               let peripheral = connectedPeripheral,
@@ -9674,32 +9788,74 @@ class BLEManager: NSObject, ObservableObject {
         flushReadyRideWritesIfPossible()
     }
 
-    private func failAuthentication(_ message: String, peripheral: CBPeripheral) {
+    private func retireLinkForRecovery(
+        peripheral: CBPeripheral,
+        failureReason: RideBLETransportFailureReasonV1,
+        diagnosticEvent: String,
+        diagnosticFields: [String: String],
+        logMessage: String,
+        suppressReconnect: Bool = false,
+        beforeCancel: (() -> Void)? = nil
+    ) {
         if pendingConnectionAfterDisconnect != nil {
-            // This link is already being replaced; a late reply or write
-            // failure from it must not mark or suppress the next connection.
-            log("Ignoring auth failure on a link being replaced: \(message)")
+            // This link is already being replaced; a late reply, timeout, or
+            // write failure from it must not mark or suppress the next connection.
+            log("Ignoring link retirement on a link being replaced: \(logMessage)")
             return
         }
-        pairingError = message
-        pairingStatusMessage = nil
-        pairingPrompt = nil
-        isPairingConfirmationSubmitting = false
+        guard connectedPeripheral?.identifier == peripheral.identifier,
+              rideTransportStateMachine.phase != .recovering else { return }
+        beforeCancel?()
         authInfoFallbackTimer?.invalidate()
         authInfoFallbackTimer = nil
-        log("BLE auth failed: \(message)")
+        log(logMessage)
         _ = reduceRideTransport(.failed(
             generation: rideTransportStateMachine.generation,
-            reason: .authenticationFailed
+            reason: failureReason
         ))
         diagnosticsRecorder?.record(
             level: .warning,
             category: .ble,
-            event: "authentication_failed",
-            fields: ["reason": "authentication_failed"]
+            event: diagnosticEvent,
+            fields: diagnosticFields
         )
-        suppressNextReconnect = pendingPairingSession != nil
+        suppressNextReconnect = suppressReconnect
+        // AUTH is also a post-login control channel. Fence both writers before
+        // callbacks can enqueue more work on the retiring ATT transaction.
+        isNavigationReady = false
+        navigationWriteEndpoint = nil
+        leaseTimer?.invalidate()
+        leaseTimer = nil
+        authTimeoutTimer?.invalidate()
+        authTimeoutTimer = nil
+        authRetryTimer?.invalidate()
+        authRetryTimer = nil
+        queuedAuthMessages.removeAll()
+        navigationFlushRetryTimer?.invalidate()
+        navigationFlushRetryTimer = nil
+        resetNavigationWriteResponseWait()
+        cancelPendingRideApplicationDeliveries(notifyFailure: true)
+        armRideRecoveryCancellationDeadline()
         centralManager.cancelPeripheralConnection(peripheral)
+    }
+
+    private func failAuthentication(_ message: String, peripheral: CBPeripheral) {
+        retireLinkForRecovery(
+            peripheral: peripheral,
+            failureReason: .authenticationFailed,
+            diagnosticEvent: "authentication_failed",
+            diagnosticFields: ["reason": "authentication_failed"],
+            logMessage: "BLE auth failed: \(message)",
+            suppressReconnect: pendingPairingSession != nil
+        ) {
+            self.pairingError = message
+            self.pairingStatusMessage = nil
+            self.pairingPrompt = nil
+            self.isPairingConfirmationSubmitting = false
+            if self.pendingWatchControllerOperation != nil {
+                self.failWatchControllerOperation(message)
+            }
+        }
     }
 
     private func handleRenameResponse(_ message: String) {
@@ -10327,6 +10483,7 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func flushPendingNavigationWrites(endpoint: NavigationWriteEndpoint) {
+        guard rideTransportStateMachine.phase != .recovering else { return }
         if watchLeadsRide && (navigationWriteQueue.containsRide || !pendingRideApplicationDeliveries.isEmpty) {
             discardRideWrites()
         }
@@ -10816,6 +10973,47 @@ class BLEManager: NSObject, ObservableObject {
     }
 
 #if HOST_TESTING
+#if BLUETOOTH_RESTORATION_ADAPTER_TESTING
+    // Synthetic transport boundary. No keychain, proof or radio in the host double.
+    func installAdapterLinkForTesting(_ peripheral: CBPeripheral, ready: Bool = true) -> CBCharacteristic {
+        precondition(adoptConnectionContext(peripheral))
+        centralManager(centralManager, didConnect: peripheral)
+        let auth = CBCharacteristic(authCharacteristicUUID.uuidString)
+        navigationCharacteristic = CBCharacteristic(characteristicUUID.uuidString)
+        routeGeometryCharacteristic = CBCharacteristic(routeGeometryCharacteristicUUID.uuidString)
+        authCharacteristic = auth
+        if ready {
+            authTimeoutTimer?.invalidate()
+            connectedDeviceID = "00112233445566778899aabbccddeeff"
+            let generation = rideTransportStateMachine.generation
+            _ = reduceRideTransport(.authenticated(generation: generation))
+            _ = reduceRideTransport(.leaseAccepted(generation: generation, leaseGeneration: 1))
+            _ = reduceRideTransport(.capabilitiesAccepted(generation: generation, schemaVersion: 1))
+            authFlowState = .authenticated
+            isConnected = true
+            isNavigationReady = true
+            installNavigationWriteEndpoint(.init(maximumWriteLength: 185, expectsWriteResponse: true,
+                                                 canSend: { true }, write: { _ in }))
+        }
+        return auth
+    }
+
+    var watchControllerIDsKeyForTesting: String { SettingsKeys.watchControllerIDsByDevice }
+    func beginWatchMutationForTesting(commit: Bool) -> Timer {
+        let credential = try! WatchControllerCredentialV1(
+            deviceID: connectedDeviceID!, controllerID: Data(repeating: 1, count: 16),
+            key: Data(repeating: 2, count: 32))
+        pendingWatchControllerOperation = commit ? .committing(credential) : .staging(credential)
+        enqueueAuthMessage(commit ? "WCTRL_COMMIT" : "WCTRL_STAGE")
+        return watchControllerDeadline!
+    }
+    var watchMutationPendingForTesting: Bool { pendingWatchControllerOperation != nil }
+    var autoReconnectEnabledForTesting: Bool { autoReconnect }
+    func fireWatchControllerDeadlineForTesting() { watchControllerDeadline?.fire() }
+    func fireAuthenticationTimeoutForTesting() { authTimeoutTimer?.fire() }
+    func requestNameForTesting() { enqueueAuthMessage("GET_NAME") }
+    func finishAuthenticationForTesting(_ peripheral: CBPeripheral) { completeAuthentication(for: peripheral) }
+#endif
     func configureDeviceLanguageForTesting() {
         hasReceivedDeviceCapabilities = true
         supportsDeviceLanguage = true
@@ -11008,7 +11206,8 @@ class BLEManager: NSObject, ObservableObject {
         on peripheral: CBPeripheral,
         type: CBCharacteristicWriteType
     ) {
-        guard connectedPeripheral?.identifier == peripheral.identifier else {
+        guard rideTransportStateMachine.phase != .recovering,
+              connectedPeripheral?.identifier == peripheral.identifier else {
 #if DEBUG || HOST_TESTING
             noteATTWriteSubmission(
                 writeID: pendingATTWrite?.writeID, peripheralID: peripheral.identifier,
@@ -11572,6 +11771,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             return
         }
         locallyForgottenPeripheralIdentifiers.remove(peripheral.identifier)
+        disconnectScreenClients()
         cancelServiceChangeReconnect()
         log("Disconnected from: \(peripheral.name ?? "Unknown")")
         transportLinkLostUptime = ProcessInfo.processInfo.systemUptime
@@ -12157,7 +12357,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             return
         }
         
-        guard let data = characteristic.value else { return }
+        guard rideTransportStateMachine.phase != .recovering,
+              let data = characteristic.value else { return }
 
         if characteristic.uuid == authCharacteristicUUID {
             handleAuthResponse(data, peripheral: peripheral, characteristic: characteristic)
@@ -12316,7 +12517,6 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsScopedWatchController = false
         watchControllerIDHex = nil
         hasReceivedWatchControllerStatus = false
-        isWatchControllerPromotionInFlight = false
         supportsRemoteDeviceDebug = false
         supportsGPSPositionQualityV1 = false
         supportsRendererDiagnostics = false
@@ -12328,7 +12528,6 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsRideDeliveryAcknowledgement = false
         firmwareAdvertisesWorldRadio = false
         supportsScreenConfiguration = false
-        deviceScreenConfigurationController.markLegacyUnsupported()
         supportsWatchGPSMotionEvidenceV1 = false
         supportsWorkoutZonesV1 = false
         workoutZoneSequence = 0
@@ -12339,6 +12538,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         updateWorkoutTelemetryCapability(false)
         displayMetadata = nil
         positionSourceMetadata = nil
+        capabilitiesAreProvisional = false
         hasReceivedDeviceCapabilities = false
         hasSentScreenSettingsForConnection = false
         hasSentAutomaticDisplayOffForConnection = false
@@ -12788,6 +12988,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             clearPendingPowerButtonHonkConfiguration()
         }
         cancelCapabilityRecovery()
+        capabilitiesAreProvisional = false
         hasReceivedDeviceCapabilities = true
         _ = reduceRideTransport(.capabilitiesAccepted(
             generation: rideTransportStateMachine.generation,

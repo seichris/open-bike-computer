@@ -50,6 +50,14 @@ final class WatchLocationService: NSObject, ObservableObject {
         manager.requestWhenInUseAuthorization()
     }
 
+    func requestFreshLocation() {
+        guard authorizationState == .authorized else {
+            requestAuthorizationIfNeeded()
+            return
+        }
+        manager.requestLocation()
+    }
+
     func setConsumer(
         _ consumer: Consumer,
         active: Bool,

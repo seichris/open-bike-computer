@@ -26,6 +26,11 @@ final class SocialAccountDeletion {
     private let client: any SocialRideNetworking
     private let anonymous: any SocialAnonymousNetworking
     private let now: () -> Date
+    private var recoveryTask: Task<SocialPendingDeletion?, Never>?
+    private var isDeleting = false
+    /// Invoked after the server proves deletion is irreversible and before the
+    /// durable deletion receipt is cleared, so local cleanup survives crashes.
+    var onConfirmed: (@MainActor (SocialPendingDeletion) async -> Void)?
 
     init(store: any SocialSecureStore, client: any SocialRideNetworking,
          anonymous: any SocialAnonymousNetworking, now: @escaping () -> Date = Date.init) {
@@ -41,17 +46,22 @@ final class SocialAccountDeletion {
     /// no provider re-authentication. Unknown receipts and missing identities are
     /// never treated as completion.
     func recoverPending() async -> SocialPendingDeletion? {
-        guard let pending else { return nil }
-        switch await resolve(pending) {
-        case .confirmed:
-            clear()
-            return pending
-        case .unknown:
-            if now().timeIntervalSince1970-pending.createdAt > Self.unconfirmedGrace { clear() }
-            return nil
-        case .unreachable:
-            return nil
+        if let recoveryTask { return await recoveryTask.value }
+        guard !isDeleting, let pending else { return nil }
+        let task = Task { @MainActor [self] () -> SocialPendingDeletion? in
+            defer { recoveryTask = nil }
+            switch await resolve(pending) {
+            case .confirmed:
+                return await confirm(pending)
+            case .unknown:
+                if now().timeIntervalSince1970-pending.createdAt > Self.unconfirmedGrace { clear() }
+                return nil
+            case .unreachable:
+                return nil
+            }
         }
+        recoveryTask = task
+        return await task.value
     }
 
     /// Deletes `profileID`. An earlier accepted deletion of the same account is
@@ -63,6 +73,8 @@ final class SocialAccountDeletion {
         if let recovered = await recoverPending(), recovered.profileID == profileID {
             return recovered
         }
+        isDeleting = true
+        defer { isDeleting = false }
         let appleCode = try await reauthenticate()
         // Reuse an unconfirmed receipt for this account: an earlier request that may
         // still commit can then be confirmed with the same secret.
@@ -80,17 +92,15 @@ final class SocialAccountDeletion {
         if let appleCode { body["appleAuthorizationCode"] = appleCode }
         do {
             _ = try await client.json("me/deletion", method: "POST", body: body)
-            clear()
-            return record
+            return await confirm(record)
         } catch SocialFailure.server(let code) where ["account_deleting", "account_deleted"].contains(code) {
             // The account's own authenticated server response: deletion is under way.
-            clear()
-            return record
+            return await confirm(record)
         } catch let SocialFailure.server(code) where !Self.ambiguousCodes.contains(code) {
             // A definitive rejection commits nothing, unless an earlier transport
             // attempt with this receipt was accepted before the retry was refused.
             switch await resolve(record) {
-            case .confirmed: clear(); return record
+            case .confirmed: return await confirm(record)
             case .unknown: clear()
             case .unreachable: break
             }
@@ -99,11 +109,16 @@ final class SocialAccountDeletion {
             // Lost responses, identity loss and service faults are ambiguous:
             // confirm immediately if possible, otherwise keep the receipt.
             if case .confirmed = await resolve(record) {
-                clear()
-                return record
+                return await confirm(record)
             }
             throw error
         }
+    }
+
+    private func confirm(_ record: SocialPendingDeletion) async -> SocialPendingDeletion {
+        await onConfirmed?(record)
+        clear()
+        return record
     }
 
     /// Local sign-out after a completed deletion applies only to the deleted

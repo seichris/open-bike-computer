@@ -136,10 +136,19 @@ extension OfflineRouteSaveTests {
               "Drawing skips sub-pixel steps but keeps both ends")
     }
 
-    private static func spinPhotos(until condition: () -> Bool, _ message: String) {
-        let deadline = Date().addingTimeInterval(5)
-        while !condition() && Date() < deadline {
+    private static func spinPhotos(
+        until condition: () -> Bool, _ message: String, completed: () -> Int = { 0 }
+    ) {
+        let clock = ContinuousClock()
+        var previous = completed()
+        var deadline = clock.now.advanced(by: .seconds(5))
+        while !condition() && clock.now < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            let progress = completed()
+            if progress > previous {
+                previous = progress
+                deadline = clock.now.advanced(by: .seconds(5))
+            }
         }
         check(condition(), message)
     }
@@ -223,10 +232,13 @@ extension OfflineRouteSaveTests {
                 rootDirectory: directory, now: request.now
             )
         }
+        // Bound each operation, independent of the total time to write and reopen a full library.
+        var completedThumbnails = 0
         var finished = false
         let test = Task { @MainActor in
             for request in requests {
                 await original.prepareThumbnail(request, kind: .grid)
+                completedThumbnails += 1
             }
             check(requests.allSatisfy { original.phase($0.identity, .grid) == nil },
                   "Preparing a full route library retains no decoded thumbnails")
@@ -239,6 +251,7 @@ extension OfflineRouteSaveTests {
             }
             for request in requests {
                 await reopened.prepareThumbnail(request, kind: .grid)
+                completedThumbnails += 1
             }
             check(reopened.renderCount == 0 && requests.allSatisfy { reopened.phase($0.identity, .grid) == nil },
                   "Relaunch preparation schedules no render or decode jobs for existing files")
@@ -259,7 +272,8 @@ extension OfflineRouteSaveTests {
                   "Pruning removes the thumbnail file")
             finished = true
         }
-        spinPhotos(until: { finished }, "The persistent thumbnail lifecycle finishes")
+        spinPhotos(until: { finished }, "The persistent thumbnail lifecycle finishes",
+                   completed: { completedThumbnails })
         _ = test
     }
 

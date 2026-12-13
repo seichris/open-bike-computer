@@ -382,6 +382,45 @@ class WorkoutReleaseAssetsTests(unittest.TestCase):
         self.assertIn("until you request its deletion", normalized_policy)
         self.assertIn(PRIVACY_POLICY_URL, disclosures)
 
+    def test_privacy_distinguishes_server_and_device_lifetimes(self):
+        policy = " ".join((REPO_ROOT / "ios-app/PRIVACY_POLICY.md").read_text().split())
+        checks = " ".join((REPO_ROOT / "docs/app-store-privacy-disclosures.md").read_text().split())
+        for text in (policy, checks):
+            self.assertIn("indefinitely until", text)
+            self.assertIn("seven days", text)
+            self.assertIn("bicino.com", text)
+            self.assertIn("one-use enrollment file expires within 24 hours", text)
+            self.assertIn("pairing lasts until", text.lower())
+        views = REPO_ROOT / "ios-app/BikeComputer/BikeComputer/Views"
+        for name in ("StravaRouteImportView", "SavedRoutesLibraryView"):
+            screen = (views / (name + ".swift")).read_text()
+            self.assertIn("bicino.com", screen)
+            self.assertIn("until deleted", screen)
+        sheet = (views / "StravaRouteImportView.swift").read_text()
+        self.assertLess(sheet.index("connectSection"), sheet.index("if coordinator.canDisconnect"))
+        self.assertIn("Retry cleanup", sheet)
+        self.assertLess(sheet.index("privacySection"), sheet.index("routeCatalogSection"))
+        self.assertIn("disconnectAndDeleteData(confirmedTarget: confirmedTarget)", sheet)
+        privacy = (views / "SocialPrivacySettingsSections.swift").read_text()
+        self.assertIn("friendLive.pendingIDs", privacy)
+        self.assertIn("friendLive.stopSharingWithAll()", privacy)
+        self.assertNotIn("until you choose to share it in a group ride", privacy)
+        app_delegate = (IOS_PROJECT / "BikeComputer" / "BikeComputerApp.swift").read_text()
+        self.assertIn("social.onAccountDeleted =", app_delegate)
+        self.assertIn("routeLibrarySync?.retireDeletedAccount(owner: accountUID)", app_delegate)
+        self.assertIn("routeLibrarySync.onBindingsChanged =", app_delegate)
+        social_coordinator = (IOS_PROJECT / "BikeComputer" / "Managers" / "SocialCoordinator.swift").read_text()
+        self.assertIn("deletion.onConfirmed =", social_coordinator)
+        recovery = social_coordinator.split("func recoverDeletion() async {", 1)[1].split("private func retireDeletedAccount", 1)[0]
+        self.assertLess(recovery.index("guard session.state != .restoring"), recovery.index("await deletion.recoverPending()"))
+        changes = social_coordinator.split("private func sessionChanged(", 1)[1]
+        for state in ("signedIn", "signedOut"):
+            self.assertIn("await recoverDeletion()", changes.split(f"case .{state}:", 1)[1].split("case .", 1)[0])
+        finish = social_coordinator.split("private func finishDeletion(", 1)[1].split("func handleLink(", 1)[0]
+        self.assertLess(finish.index("retireDeletedAccount("), finish.index("SocialAccountDeletion.shouldSignOut("))
+        sign_out = social_coordinator.split("func signOut() async throws {", 1)[1].split("func deleteAccount()", 1)[0]
+        self.assertNotIn("retireDeletedAccount", sign_out)
+
     def test_watch_settings_exposes_version_and_privacy_policy(self):
         watch_root = (
             IOS_PROJECT

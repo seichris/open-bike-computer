@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../gps/gps_sample_timing.hpp"
 #include <cstdint>
 
 namespace map_pose_input_policy {
@@ -10,10 +11,27 @@ enum class Action : uint8_t {
   UpdateHeadingOnly,
 };
 
+// Unselected transport traffic never creates a new physical observation.
+inline uint64_t mixSource(uint64_t signature, const GpsSampleTiming &sample,
+                          uint32_t bleArrivalMs, uint32_t bleCount) {
+  auto mix = [&](uint64_t value) {
+    signature = (signature ^ value) * 1099511628211ULL;
+  };
+  mix(static_cast<uint8_t>(sample.source));
+  mix(sample.capturedAtMs);
+  mix(sample.ageKnown);
+  mix(sample.speedAvailable);
+  if (sample.source == RidePositionSource::AuthenticatedBle) {
+    mix(bleArrivalMs);
+    mix(bleCount);
+  }
+  return signature;
+}
+
 /** Classify the latest resolved pose input without conflating route heading
  * changes with physical GPS observations.
  *
- * The position signature includes accepted BLE packet identity. The complete
+ * The position signature includes the selected source identity. The complete
  * signature additionally includes the resolved display heading. Keeping both
  * histories here makes the production dispatch rule directly host-testable:
  * a fresh packet must re-observe position even when its coordinates repeat,

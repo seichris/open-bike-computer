@@ -109,6 +109,9 @@ class MapReuseTests(unittest.TestCase):
             name="Singapore",
             url="https://download.geofabrik.de/asia/malaysia-singapore-brunei-latest.osm.pbf",
             bounds=Bounds(100.0, -2.0, 106.0, 4.0),
+            preview_geometry={"type": "Polygon", "coordinates": [
+                [[100, -2], [106, -2], [106, 4], [100, 4], [100, -2]]
+            ]},
             published_at="2026-07-15T00:00:00Z",
             checksum="3" * 64,
         )
@@ -960,9 +963,8 @@ class MapReuseTests(unittest.TestCase):
     def test_exact_reuse_key_ignores_resolved_source_preview_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            source_without_preview = replace(self.source, preview_geometry=None)
             store = JobStore(root / "jobs")
-            service = MapJobService(SourceIndex([source_without_preview]), store)
+            service = MapJobService(SourceIndex([self.source]), store)
             request = {
                 "mode": "custom_bbox",
                 "bbox": [103.70, 1.20, 104.00, 1.50],
@@ -970,6 +972,8 @@ class MapReuseTests(unittest.TestCase):
             }
             parent = service.create_job(request)
             child = service.create_job(request)
+            child.source_region = replace(child.source_region, preview_geometry=None)
+            store.save(child)
             preview_a = {
                 "type": "Polygon",
                 "coordinates": [[

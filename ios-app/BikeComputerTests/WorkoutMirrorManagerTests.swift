@@ -3608,9 +3608,17 @@ final class WorkoutMirrorManagerProductionTests: XCTestCase {
                 timeIntervalSinceReferenceDate: 800_400_700
                     + TimeInterval(index * 100)
             )
+            let waiter = ControlledWorkoutTimeoutWaiter()
+            defer {
+                for index in 0..<waiter.waitCallCount {
+                    waiter.completeWait(at: index)
+                }
+            }
             let manager = WorkoutMirrorManager(
                 now: { now },
-                controlConfirmationTimeout: 0.02
+                controlConfirmationWait: { timeout in
+                    try await waiter.wait(timeout)
+                }
             )
             let transport = FakeMirroredSessionTransport()
             manager.acceptMirroredTransport(transport)
@@ -3632,7 +3640,11 @@ final class WorkoutMirrorManagerProductionTests: XCTestCase {
             let attemptA = try WorkoutContractCodec.decode(
                 XCTUnwrap(transport.sentData.first)
             )
-            try await Task.sleep(for: .milliseconds(50))
+            // Expire only attempt A. B must still be pending when A's late
+            // acknowledgement and transport failure arrive.
+            try await waitUntil { waiter.waitCallCount == 1 }
+            waiter.completeWait(at: 0)
+            try await waitUntil { waiter.hasReturned(at: 0) && manager.store.presentation.pendingControl == nil }
             XCTAssertNil(manager.store.presentation.pendingControl)
             XCTAssertEqual(
                 manager.store.presentation.errorCode,
@@ -3654,6 +3666,7 @@ final class WorkoutMirrorManagerProductionTests: XCTestCase {
                 manager.store.currentPendingControlSequence
             )
             XCTAssertGreaterThan(attemptBSequence, attemptA.sequence)
+            try await waitUntil { waiter.waitCallCount == 2 }
 
             let lateAcknowledgement = WorkoutEnvelopeV1(
                 kind: .acknowledgement,
