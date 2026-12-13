@@ -6207,15 +6207,19 @@ extension NavigationProtocolTests {
             MapArchiveUploadStrategy.requiresCompatibilityArchive(for: previewArchive),
             "preview ZIPs require a device-compatible upload archive"
         )
+        let archiveDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try! FileManager.default.createDirectory(at: archiveDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: archiveDirectory) }
         let compatibilityURL = try! OfflineMapPackCompatibilityArchive.make(
-            from: previewArchive
+            from: previewArchive, in: archiveDirectory
         )
         defer { OfflineMapPackCompatibilityArchive.remove(compatibilityURL) }
         let compatibilityArchive = try! OfflineMapPackArchive(url: compatibilityURL)
-        let orphanURL = FileManager.default.temporaryDirectory
+        let orphanURL = archiveDirectory
             .appendingPathComponent("bike-map-device-\(UUID().uuidString).zip")
         try! Data("orphan".utf8).write(to: orphanURL)
-        OfflineMapPackCompatibilityArchive.removeOrphans()
+        OfflineMapPackCompatibilityArchive.removeOrphans(in: archiveDirectory)
         assert(
             FileManager.default.fileExists(atPath: compatibilityURL.path),
             "orphan cleanup protects a compatibility archive in active preparation"
@@ -6365,9 +6369,13 @@ extension NavigationProtocolTests {
             assert(false, "compatibility cancellation archive should parse")
             return
         }
+        let archiveDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try! FileManager.default.createDirectory(at: archiveDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: archiveDirectory) }
         func temporaryCompatibilityPaths() -> Set<String> {
             let files = (try? FileManager.default.contentsOfDirectory(
-                at: FileManager.default.temporaryDirectory,
+                at: archiveDirectory,
                 includingPropertiesForKeys: nil
             )) ?? []
             return Set(files.filter {
@@ -6380,7 +6388,7 @@ extension NavigationProtocolTests {
         let gate = AsyncTestGate()
         let preparation = Task.detached {
             await gate.wait()
-            return try OfflineMapPackCompatibilityArchive.make(from: archive)
+            return try OfflineMapPackCompatibilityArchive.make(from: archive, in: archiveDirectory)
         }
         preparation.cancel()
         await gate.open()

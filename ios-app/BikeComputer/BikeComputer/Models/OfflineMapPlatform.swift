@@ -2510,7 +2510,10 @@ nonisolated enum OfflineMapPackCompatibilityArchive {
         let localHeaderOffset: UInt32
     }
 
-    static func make(from archive: OfflineMapPackArchive) throws -> URL {
+    static func make(
+        from archive: OfflineMapPackArchive,
+        in directory: URL = FileManager.default.temporaryDirectory
+    ) throws -> URL {
         let entries = archive.entries.filter { $0.path != "preview.png" }
         guard entries.contains(where: { $0.path == "manifest.json" }),
               entries.contains(where: { $0.path.hasPrefix("VECTMAP/") }),
@@ -2521,7 +2524,7 @@ nonisolated enum OfflineMapPackCompatibilityArchive {
             )
         }
 
-        let outputURL = FileManager.default.temporaryDirectory
+        let outputURL = directory
             .appendingPathComponent("\(filenamePrefix)\(UUID().uuidString).zip")
         activePathsLock.lock()
         let created = FileManager.default.createFile(
@@ -2669,9 +2672,8 @@ nonisolated enum OfflineMapPackCompatibilityArchive {
         try? FileManager.default.removeItem(at: url)
     }
 
-    static func removeOrphans() {
+    static func removeOrphans(in temporaryDirectory: URL = FileManager.default.temporaryDirectory) {
         let fileManager = FileManager.default
-        let temporaryDirectory = fileManager.temporaryDirectory
         let candidates = (try? fileManager.contentsOfDirectory(
             at: temporaryDirectory,
             includingPropertiesForKeys: nil,
