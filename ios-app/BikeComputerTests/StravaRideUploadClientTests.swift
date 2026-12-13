@@ -491,5 +491,101 @@ struct StravaRideUploadClientTests {
                 }
             }
         }
+
+        // 3. Stale-bound pending ride (with an accepted 200 pending report) and a
+        // legacy unbound .accepted ride ahead of a valid Account B ride do not block
+        // Account B from getting a grant, uploading, and reporting through the client.
+        do {
+            let legacyAccepted = UUID()
+            let stalePending = UUID()
+            let rideB = UUID()
+            let sendStale = "send_" + String(repeating: "c", count: 32)
+            let sendB = "send_" + String(repeating: "d", count: 32)
+            let expiresAt = StravaRideFileWriter.timestamp(fixedNow.addingTimeInterval(3600))
+            await withClient(execute: { request in
+                let path = request.url?.path ?? ""
+                if path == "/v1/integrations/strava/rides/reports" {
+                    return httpResponse(for: request, status: 200, body: #"{"answer":"alreadyOnStrava"}"#)
+                }
+                if path == "/v1/integrations/strava/rides/send-requests",
+                   let body = request.httpBody,
+                   let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                   let reqID = json["requestId"] as? String,
+                   let workoutIDString = json["workoutId"] as? String,
+                   workoutIDString.caseInsensitiveCompare(rideB.uuidString) == .orderedSame {
+                    let externalID = StravaRideUploadAPI.externalID(for: rideB)
+                    return httpResponse(
+                        for: request,
+                        status: 200,
+                        body: """
+                        {"answer":"grant","authorizationId":"\(authB)","requestId":"\(reqID)",\
+                        "sendId":"\(sendB)","externalId":"\(externalID)","accessToken":"\(sampleAccessToken)",\
+                        "tokenExpiresAt":"\(expiresAt)"}
+                        """
+                    )
+                }
+                return httpResponse(for: request, status: 500, body: #"{"code":"unexpected","message":"Unexpected"}"#)
+            }) { client in
+                var ledger = StravaRideUploadLedger()
+                ledger.recordID = sampleRecordID
+                var settings = StravaRideUploadSettings()
+                settings.enabledSince = rideStart.addingTimeInterval(-60)
+                settings.authorizationID = nil
+                ledger.note([
+                    .init(workoutID: legacyAccepted, startDate: rideStart, endDate: rideStart.addingTimeInterval(120),
+                          activeDuration: 90, distanceMeters: 500),
+                ], settings: settings, now: fixedNow)
+                ledger.apply(.sendStarted(creator: .bicinoOne), to: legacyAccepted, now: fixedNow)
+                ledger.apply(.accepted(uploadID: 777), to: legacyAccepted, now: fixedNow)
+                ledger.records[0].earlierSendStarted = nil
+                ledger.records[0].notBefore = fixedNow.addingTimeInterval(-10)
+
+                settings.authorizationID = authA
+                ledger.note([
+                    .init(workoutID: stalePending, startDate: rideStart.addingTimeInterval(150),
+                          endDate: rideStart.addingTimeInterval(270), activeDuration: 90, distanceMeters: 500),
+                ], settings: settings, now: fixedNow)
+                ledger.apply(.sendStarted(creator: .bicinoOne), to: stalePending, now: fixedNow)
+                ledger.apply(.notSent(until: fixedNow.addingTimeInterval(-10), detail: nil), to: stalePending, now: fixedNow)
+                ledger.records[1].requestID = UUID()
+                ledger.records[1].pendingReport = StravaSendReport(
+                    sendId: sendStale,
+                    recordId: sampleRecordID.uuidString.lowercased(),
+                    outcome: "neverStarted"
+                )
+
+                settings.authorizationID = authB
+                ledger.note([
+                    .init(workoutID: rideB, startDate: rideStart.addingTimeInterval(300),
+                          endDate: rideStart.addingTimeInterval(420), activeDuration: 90, distanceMeters: 500),
+                ], settings: settings, now: fixedNow)
+
+                let uploads = UploadCounter()
+                let env = StravaRideUploadEnvironment(
+                    now: { fixedNow },
+                    ride: { id in sampleRide(workoutID: id) },
+                    currentAuthorization: { authB },
+                    grant: { query in try await client.requestRideGrant(query) },
+                    report: { report in try await client.reportRideSend(report) },
+                    accessToken: { sampleAccessToken },
+                    send: { _, _ in
+                        uploads.increment()
+                        return StravaRideUploadResponse(status: 201, retryAfter: nil, body: Data(#"{"id":65,"activity_id":66}"#.utf8))
+                    },
+                    creator: { _, _ in .bicinoOne },
+                    save: { _, _ in true }
+                )
+                let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+                expect(blocker == nil, "stale and legacy records do not block Account B through client")
+                expectEqual(ledger[legacyAccepted]?.state, .checkStrava, "legacy accepted settled to checkStrava")
+                expectEqual(ledger[legacyAccepted]?.reconciliationOnly, true, "legacy accepted is reconciliation-only")
+                expect(!ledger.requestByRider(legacyAccepted, now: fixedNow), "legacy accepted refuses manual retry")
+                expect(ledger[stalePending]?.pendingReport == nil, "stale pending report delivered")
+                expectEqual(ledger[stalePending]?.state, .pending, "stale pending stays pending")
+                expectEqual(ledger[stalePending]?.authorizationID, authA, "stale pending keeps Account A binding")
+                expectEqual(ledger[rideB]?.state, .done, "Account B ride uploaded and completed")
+                expectEqual(uploads.count, 1, "only Account B ride hit Strava")
+            }
+        }
     }
 }

@@ -153,7 +153,7 @@ private final class FakeWatch: WorkoutWatchRecording {
 @MainActor
 private final class FakePhone: PhoneWorkoutRecording {
     let store = WorkoutMetricsStore()
-    let persistence: MemoryRecordingStore
+    let persistence: any WorkoutRecordingPersisting
     var record: WorkoutRecordingRecord?
     var message: String?
     var recoveryFails = false
@@ -170,7 +170,7 @@ private final class FakePhone: PhoneWorkoutRecording {
     var pauses = 0
     var saves = 0
     var sequence: UInt64 = 0
-    init(_ persistence: MemoryRecordingStore) { self.persistence = persistence }
+    init(_ persistence: any WorkoutRecordingPersisting) { self.persistence = persistence }
     func recover(expected: WorkoutRecordingRecord?) async throws {
         recoveries += 1
         if recoveryFails { throw WorkoutRecordingStore.StoreError.invalidRecord }
@@ -190,7 +190,13 @@ private final class FakePhone: PhoneWorkoutRecording {
         emit(expected.phase == .finished ? .ended : .running)
     }
     func start(_ record: WorkoutRecordingRecord) async {
-        precondition(persistence.record == record, "Owner must be durable before start")
+        let persisted = try? persistence.load()
+        precondition(
+            persisted?.sessionID == record.sessionID
+                && persisted?.owner == record.owner
+                && persisted?.continuation?.watch.sessionID == record.continuation?.watch.sessionID,
+            "Owner must be durable before start"
+        )
         self.record = record
         store.beginLocalWorkout()
         if let startWindow { await startWindow() }
@@ -768,6 +774,7 @@ struct WorkoutSessionCoordinatorTests {
                   "Only a confirmed segment outcome admits the next mark")
         }
         try await continueOnIPhoneScenarios(check: check)
+        try await handoffLedgerRecoveryScenarios(check: check)
         try await siriWorkoutCommandScenarios(check: check)
         print("Workout session coordinator: \(count) assertions passed")
     }
@@ -1290,6 +1297,412 @@ struct WorkoutSessionCoordinatorTests {
         check(WorkoutRideContinuationMath.combined(phoneSnapshot,
                 continuation: WorkoutRideContinuation(watch: skewed, handoffAt: date)) == phoneSnapshot,
               "Inconsistent clocks never produce a negative-length ride")
+    }
+
+    /// Production-store handoff ledger recovery: provably corrupt decoding
+    /// recovers via unique quarantine while retaining the durable handoff,
+    /// preserving future schemas and transient/protected files untouched,
+    /// preventing data loss on write failure, and unblocking Done and next ride.
+    @MainActor
+    private static func handoffLedgerRecoveryScenarios(check: (Bool, String) -> Void) async throws {
+        func makeTempDir() throws -> URL {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("bicino-handoff-ledger-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            return root
+        }
+
+        func quarantineFiles(in directory: URL) throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter {
+                    let name = $0.lastPathComponent
+                    return name.hasPrefix("handed-off-watch-v1-corrupt-") && name.hasSuffix(".json")
+                }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        }
+
+        func makeCoordinator(
+            ownerStore: WorkoutRecordingStore,
+            ledgerStore: WorkoutHandoffLedgerStore
+        ) -> (WorkoutSessionCoordinator, FakeWatch, FakePhone) {
+            let watch = FakeWatch()
+            let phone = FakePhone(ownerStore)
+            let availability = FakeAvailability()
+            availability.availability = .ready(isReachable: true)
+            phone.startGate = { [weak watch] record in
+                guard let presentation = watch?.store.presentation else { return false }
+                return WorkoutRecordingStartPolicy.phoneMayStart(
+                    record,
+                    watchSessionID: presentation.sessionID,
+                    watchWorkoutBusy: presentation.isWorkoutActive
+                        || presentation.connectionState == .awaitingFirstSnapshot
+                        || presentation.connectionState == .launchingWatch
+                )
+            }
+            let coordinator = WorkoutSessionCoordinator(
+                watch: watch,
+                watchAvailability: availability,
+                persistence: ownerStore,
+                phone: phone,
+                handoffLedger: ledgerStore
+            )
+            return (coordinator, watch, phone)
+        }
+
+        func createFinishedContinuedRide(
+            ownerStore: WorkoutRecordingStore,
+            ledgerStore: WorkoutHandoffLedgerStore
+        ) async throws -> (watchID: UUID, finishedRecord: WorkoutRecordingRecord) {
+            let (co, ww, pp) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            let watchID = UUID()
+            ww.emit(id: watchID, state: .running, moving: 25, distance: 200)
+            ww.store.disconnect(error: .watchUnavailable)
+            check(co.continueOnIPhone(), "Fixture continues Watch ride on iPhone")
+            await spin { pp.starts == 1 }
+            co.endAndSave()
+            let finished = try require(try ownerStore.load())
+            check(finished.phase == .finished && finished.continuation?.watch.sessionID == watchID,
+                  "Fixture leaves a finished continued ride durably stored")
+            return (watchID, finished)
+        }
+
+        // 1. Provably corrupt ledger (decoding): unique quarantine preserves
+        // exact bytes, retains current durable handoff, leaves owner record
+        // uncorrupted, unblocks Done and direct next ride, and survives relaunch.
+        do {
+            let root = try makeTempDir()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let ownerURL = root.appendingPathComponent("owner-v1.json")
+            let ledgerURL = root.appendingPathComponent("handed-off-watch-v1.json")
+            let ownerStore = WorkoutRecordingStore(url: ownerURL)
+            let ledgerStore = WorkoutHandoffLedgerStore(url: ledgerURL)
+            let (watchID1, finished1) = try await createFinishedContinuedRide(
+                ownerStore: ownerStore,
+                ledgerStore: ledgerStore
+            )
+            let ownerBytes1 = try Data(contentsOf: ownerURL)
+            let corruptBytes1 = Data("{\"schemaVersion\":1,\"entries\":[".utf8)
+            try corruptBytes1.write(to: ledgerURL, options: .atomic)
+            do {
+                _ = try ledgerStore.load()
+                check(false, "Truncated JSON must fail direct load as corrupt")
+            } catch WorkoutHandoffLedgerStore.StoreError.corruptLedger {
+                check(true, "Direct load classifies truncated JSON as corruptLedger")
+            }
+            check(try Data(contentsOf: ledgerURL) == corruptBytes1
+                    && (try quarantineFiles(in: root)).isEmpty,
+                  "Direct load does not mutate or quarantine the corrupt file")
+
+            let (recovered1, _, _) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            recovered1.recoverIfNeeded()
+            await spin { recovered1.recoveryComplete }
+            let quarantinesAfterFirst = try quarantineFiles(in: root)
+            check(try quarantinesAfterFirst.count == 1
+                    && (Data(contentsOf: quarantinesAfterFirst[0])) == corruptBytes1,
+                  "Corrupt recovery preserves the exact original bytes in a unique quarantine file")
+            check(try ledgerStore.load().contains(watchID1),
+                  "Corrupt recovery retains the current durable handoff in the replacement ledger")
+            check(try Data(contentsOf: ownerURL) == ownerBytes1
+                    && (try ownerStore.load()) == finished1,
+                  "Corrupt ledger recovery never corrupts or deletes the owner record")
+            check(try recovered1.resetTerminalPresentation()
+                    && recovered1.notice == nil
+                    && (ownerStore.load()) == nil,
+                  "Done succeeds after corrupt-ledger recovery and clears ownership")
+
+            // Relaunch after Done: late Watch reconnect is ignored; a new Watch
+            // ride is adopted, continued, finished, and tested via direct next ride.
+            let (relaunch1, mirror1, phone1) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            relaunch1.recoverIfNeeded()
+            await spin { relaunch1.recoveryComplete }
+            mirror1.emit(id: watchID1, state: .running, moving: 40, distance: 300)
+            check(try relaunch1.record == nil && (ownerStore.load()) == nil,
+                  "After relaunch, the recovered ledger still ignores the handed-off Watch session")
+            mirror1.emit(id: watchID1, state: .ended, outcome: .saved, moving: 41, distance: 305)
+            await spin { mirror1.store.presentation.connectionState == .idle }
+
+            let watchID2 = UUID()
+            mirror1.emit(id: watchID2, state: .running, moving: 15, distance: 120)
+            mirror1.store.disconnect(error: .watchUnavailable)
+            check(relaunch1.continueOnIPhone(), "Second Watch ride continues on iPhone")
+            await spin { phone1.starts == 1 }
+            relaunch1.endAndSave()
+            let finished2 = try require(try ownerStore.load())
+            let corruptBytes2 = Data("{\"schemaVersion\":1,\"entries\":\"not-an-array\"}".utf8)
+            try corruptBytes2.write(to: ledgerURL, options: .atomic)
+
+            let (recovered2, _, phone2) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            recovered2.recoverIfNeeded()
+            await spin { recovered2.recoveryComplete }
+            let quarantinesAfterSecond = try quarantineFiles(in: root)
+            let quarantinedPayloads = try Set(quarantinesAfterSecond.map { try Data(contentsOf: $0) })
+            check(quarantinesAfterSecond.count == 2
+                    && quarantinedPayloads == [corruptBytes1, corruptBytes2],
+                  "Repeated corruption creates distinct unique quarantine files without overwriting earlier bytes")
+            check(try ledgerStore.load().contains(watchID2),
+                  "Second corrupt recovery retains the current durable handoff")
+            check(recovered2.requestStart(explicitOwner: .iphone),
+                  "Starting the next ride directly succeeds after corrupt-ledger recovery")
+            await spin { phone2.starts == 1 }
+            check(recovered2.record?.owner == .iphone
+                    && recovered2.record?.sessionID != finished2.sessionID,
+                  "The next ride starts cleanly with a fresh iPhone session")
+        }
+
+        // 2. Truncated JSON with schemaVersion 2 is still provably corrupt.
+        do {
+            let root = try makeTempDir()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let ledgerURL = root.appendingPathComponent("handed-off-watch-v1.json")
+            try Data("{\"schemaVersion\":2,\"entries\":[".utf8).write(to: ledgerURL, options: .atomic)
+            let ledgerStore = WorkoutHandoffLedgerStore(url: ledgerURL)
+            do {
+                _ = try ledgerStore.load()
+                check(false, "Truncated future-schema JSON must fail as corrupt")
+            } catch WorkoutHandoffLedgerStore.StoreError.corruptLedger {
+                check(true, "Syntactically truncated JSON is classified as corrupt, not a valid future schema")
+            }
+        }
+
+        // 3a. Write failure on replacement write after quarantine write: zero loss
+        // of original bytes or owner record, Done/next ride blocked until writes
+        // recover, then recovery and Done/next ride succeed cleanly.
+        do {
+            let root = try makeTempDir()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let ownerURL = root.appendingPathComponent("owner-v1.json")
+            let ledgerURL = root.appendingPathComponent("handed-off-watch-v1.json")
+            let ownerStore = WorkoutRecordingStore(url: ownerURL)
+            let initialLedgerStore = WorkoutHandoffLedgerStore(url: ledgerURL)
+            let (watchID, finished) = try await createFinishedContinuedRide(
+                ownerStore: ownerStore,
+                ledgerStore: initialLedgerStore
+            )
+            let ownerBytes = try Data(contentsOf: ownerURL)
+            let corruptBytes = Data([0xFF, 0x00, 0x42, 0x7B])
+            try corruptBytes.write(to: ledgerURL, options: .atomic)
+
+            var failTargetWrite = true
+            var quarantineWrites = 0
+            var targetWrites = 0
+            let failingLedgerStore = WorkoutHandoffLedgerStore(url: ledgerURL) { data, destination, options in
+                if destination == ledgerURL {
+                    targetWrites += 1
+                    if failTargetWrite {
+                        throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
+                    }
+                } else {
+                    quarantineWrites += 1
+                }
+                try data.write(to: destination, options: options)
+            }
+            let (co, _, phone) = makeCoordinator(ownerStore: ownerStore, ledgerStore: failingLedgerStore)
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            check(!co.resetTerminalPresentation() && !co.requestStart(explicitOwner: .iphone),
+                  "Replacement write failure keeps Done and next ride blocked so the durable receipt is never lost")
+            check(quarantineWrites >= 1 && targetWrites >= 1,
+                  "Write-failure test exercised failure after quarantine write")
+            check(try Data(contentsOf: ledgerURL) == corruptBytes
+                    && (try quarantineFiles(in: root)).isEmpty,
+                  "Failed replacement write preserves the original corrupt bytes without accumulating duplicate quarantines")
+            check(try Data(contentsOf: ownerURL) == ownerBytes && (try ownerStore.load()) == finished,
+                  "Failed recovery write never corrupts or clears the owner record")
+
+            failTargetWrite = false
+            check(try co.resetTerminalPresentation() && (ownerStore.load()) == nil,
+                  "Retrying Done after writes recover quarantines, stores the handoff and clears ownership")
+            let quarantines = try quarantineFiles(in: root)
+            check(try quarantines.count == 1 && (Data(contentsOf: quarantines[0])) == corruptBytes,
+                  "Successful retry leaves one unique quarantine file with the exact original bytes")
+            check(try failingLedgerStore.load().contains(watchID),
+                  "Successful retry durably retains the handed-off Watch session")
+            check(co.requestStart(explicitOwner: .iphone), "Next ride starts after write recovery")
+            await spin { phone.starts == 1 }
+            check(phone.starts == 1, "Next iPhone workout begins normally")
+        }
+
+        // 3b. Read-only directory write failure + relaunch once writable.
+        if geteuid() != 0 {
+            let root = try makeTempDir()
+            let ownerDir = root.appendingPathComponent("owner", isDirectory: true)
+            let ledgerDir = root.appendingPathComponent("ledger", isDirectory: true)
+            try FileManager.default.createDirectory(at: ownerDir, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: ledgerDir, withIntermediateDirectories: true)
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ledgerDir.path)
+                try? FileManager.default.removeItem(at: root)
+            }
+            let ownerURL = ownerDir.appendingPathComponent("owner-v1.json")
+            let ledgerURL = ledgerDir.appendingPathComponent("handed-off-watch-v1.json")
+            let ownerStore = WorkoutRecordingStore(url: ownerURL)
+            let ledgerStore = WorkoutHandoffLedgerStore(url: ledgerURL)
+            let (watchID, finished) = try await createFinishedContinuedRide(
+                ownerStore: ownerStore,
+                ledgerStore: ledgerStore
+            )
+            let corruptBytes = Data("corrupt-in-readonly-dir".utf8)
+            try corruptBytes.write(to: ledgerURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: ledgerDir.path)
+
+            let (blocked, _, _) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            blocked.recoverIfNeeded()
+            await spin { blocked.recoveryComplete }
+            check(!blocked.resetTerminalPresentation() && !blocked.requestStart(explicitOwner: .iphone),
+                  "Unwritable ledger directory blocks Done and next ride instead of dropping ownership")
+            check(try Data(contentsOf: ledgerURL) == corruptBytes
+                    && (try quarantineFiles(in: ledgerDir)).isEmpty
+                    && (try ownerStore.load()) == finished,
+                  "Read-only write failure leaves corrupt bytes and owner record untouched")
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ledgerDir.path)
+            let (relaunched, _, _) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            relaunched.recoverIfNeeded()
+            await spin { relaunched.recoveryComplete }
+            let quarantines = try quarantineFiles(in: ledgerDir)
+            check(try quarantines.count == 1 && (Data(contentsOf: quarantines[0])) == corruptBytes
+                    && (ledgerStore.load().contains(watchID)),
+                  "Relaunch after directory becomes writable quarantines original bytes and retains handoff")
+            check(try relaunched.resetTerminalPresentation() && (ownerStore.load()) == nil,
+                  "Done succeeds on relaunch once the corrupt ledger is recovered")
+            let (afterDone, mirror, _) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            afterDone.recoverIfNeeded()
+            await spin { afterDone.recoveryComplete }
+            mirror.emit(id: watchID, state: .running, moving: 50, distance: 400)
+            check(afterDone.record == nil,
+                  "Subsequent relaunch keeps ignoring the continued Watch session")
+        }
+
+        // 4. Future schemas (same shape and redesigned body) stay completely untouched.
+        for futurePayload in [
+            Data("{\"schemaVersion\":2,\"entries\":[]}".utf8),
+            Data("{\"schemaVersion\":2,\"sessions\":[{\"id\":\"future\"}]}".utf8),
+        ] {
+            let root = try makeTempDir()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let ownerURL = root.appendingPathComponent("owner-v1.json")
+            let ledgerURL = root.appendingPathComponent("handed-off-watch-v1.json")
+            let ownerStore = WorkoutRecordingStore(url: ownerURL)
+            let ledgerStore = WorkoutHandoffLedgerStore(url: ledgerURL)
+            let (_, finished) = try await createFinishedContinuedRide(
+                ownerStore: ownerStore,
+                ledgerStore: ledgerStore
+            )
+            try futurePayload.write(to: ledgerURL, options: .atomic)
+            do {
+                _ = try ledgerStore.load()
+                check(false, "Future schema must not decode as v1")
+            } catch WorkoutHandoffLedgerStore.StoreError.unsupportedSchema {
+                check(true, "Future schema is classified as unsupportedSchema, not corrupt")
+            }
+            do {
+                try ledgerStore.recoverCorruptLedger(replacingWith: WorkoutHandoffLedger())
+                check(false, "Direct corrupt recovery must refuse to replace a future schema")
+            } catch WorkoutHandoffLedgerStore.StoreError.unsupportedSchema {
+                check(true, "Direct corrupt recovery preserves future schemas untouched")
+            }
+            let (co, _, _) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            check(!co.resetTerminalPresentation() && !co.requestStart(explicitOwner: .iphone),
+                  "Future schema is never overwritten to clear ownership")
+            check(try Data(contentsOf: ledgerURL) == futurePayload
+                    && (try quarantineFiles(in: root)).isEmpty
+                    && (try ownerStore.load()) == finished,
+                  "Future schema bytes and owner record remain completely untouched with zero quarantine files")
+        }
+
+        // 5. Transient IO / protected file (unreadable before unlock) stays untouched,
+        // then merges earlier and current handoffs once readable.
+        if geteuid() != 0 {
+            let root = try makeTempDir()
+            let ownerURL = root.appendingPathComponent("owner-v1.json")
+            let ledgerURL = root.appendingPathComponent("handed-off-watch-v1.json")
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledgerURL.path)
+                try? FileManager.default.removeItem(at: root)
+            }
+            let ownerStore = WorkoutRecordingStore(url: ownerURL)
+            let ledgerStore = WorkoutHandoffLedgerStore(url: ledgerURL)
+            let (watchID, finished) = try await createFinishedContinuedRide(
+                ownerStore: ownerStore,
+                ledgerStore: ledgerStore
+            )
+            let earlierID = UUID()
+            try ledgerStore.save(WorkoutHandoffLedger().inserting(earlierID, at: Date().addingTimeInterval(-120)))
+            let earlierBytes = try Data(contentsOf: ledgerURL)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: ledgerURL.path)
+
+            do {
+                _ = try ledgerStore.load()
+                check(false, "Protected/unreadable file must fail load")
+            } catch WorkoutHandoffLedgerStore.StoreError.corruptLedger {
+                check(false, "Unreadable file must never be misclassified as corruptLedger")
+            } catch WorkoutHandoffLedgerStore.StoreError.unsupportedSchema {
+                check(false, "Unreadable file must not be classified as unsupportedSchema")
+            } catch {
+                check(true, "Protected/unreadable file throws its IO error without quarantining")
+            }
+
+            let (co, _, phone) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            check(!co.resetTerminalPresentation() && !co.requestStart(explicitOwner: .iphone),
+                  "Protected ledger file blocks Done and next ride without overwriting")
+            check(try (quarantineFiles(in: root)).isEmpty && (ownerStore.load()) == finished,
+                  "Protected ledger creates no quarantine and keeps the owner record intact")
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ledgerURL.path)
+            check(try Data(contentsOf: ledgerURL) == earlierBytes,
+                  "Protected ledger bytes remained completely untouched while unreadable")
+            check(try co.resetTerminalPresentation() && (ownerStore.load()) == nil,
+                  "Once readable, Done merges the handoff and clears ownership")
+            let merged = try ledgerStore.load()
+            check(try merged.contains(earlierID) && merged.contains(watchID)
+                    && (quarantineFiles(in: root)).isEmpty,
+                  "Unlock recovery preserves earlier entries alongside the new handoff with no quarantine")
+            check(co.requestStart(explicitOwner: .iphone), "Next ride starts normally after unlock Done")
+            await spin { phone.starts == 1 }
+            check(phone.starts == 1, "Next iPhone workout starts after unlock Done")
+        }
+
+        // 6. Owner record temporarily unreadable at init while ledger is corrupt:
+        // do not replace corrupt ledger before reading the owner record's handoff.
+        if geteuid() != 0 {
+            let root = try makeTempDir()
+            let ownerURL = root.appendingPathComponent("owner-v1.json")
+            let ledgerURL = root.appendingPathComponent("handed-off-watch-v1.json")
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ownerURL.path)
+                try? FileManager.default.removeItem(at: root)
+            }
+            let ownerStore = WorkoutRecordingStore(url: ownerURL)
+            let ledgerStore = WorkoutHandoffLedgerStore(url: ledgerURL)
+            let (watchID, _) = try await createFinishedContinuedRide(
+                ownerStore: ownerStore,
+                ledgerStore: ledgerStore
+            )
+            let corruptBytes = Data("{truncated".utf8)
+            try corruptBytes.write(to: ledgerURL, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: ownerURL.path)
+
+            let (co, _, _) = makeCoordinator(ownerStore: ownerStore, ledgerStore: ledgerStore)
+            check(try Data(contentsOf: ledgerURL) == corruptBytes
+                    && (try quarantineFiles(in: root)).isEmpty,
+                  "Corrupt ledger recovery waits when the owner record itself is not yet readable")
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ownerURL.path)
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            let quarantines = try quarantineFiles(in: root)
+            check(try quarantines.count == 1 && (Data(contentsOf: quarantines[0])) == corruptBytes
+                    && (ledgerStore.load().contains(watchID)),
+                  "Once owner record is readable, recovery quarantines the corrupt ledger and retains the owner's handoff")
+            check(try co.resetTerminalPresentation() && (ownerStore.load()) == nil,
+                  "Done succeeds after deferred owner + corrupt-ledger recovery")
+        }
     }
 
     /// Siri's ride commands on the real coordinator: an iPhone ride from

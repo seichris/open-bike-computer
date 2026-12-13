@@ -750,6 +750,14 @@ class StravaRideParsingTests(unittest.TestCase):
         document.update(values)
         return json.dumps({key: value for key, value in document.items() if value is not None}).encode()
 
+    def test_swift_grant_uuid_fields_are_canonicalized_independently(self):
+        request = parse_send_request(
+            self.body(requestId=OTHER_WORKOUT.upper(), workoutId=WORKOUT.upper()),
+            now=self.now,
+        )
+        self.assertEqual(request.request_id, OTHER_WORKOUT)
+        self.assertEqual(request.workout_id, WORKOUT)
+
     def test_a_send_request_is_read_strictly(self):
         request = parse_send_request(self.body(riderAsked=True), now=self.now)
         self.assertEqual(request.workout_id, WORKOUT)

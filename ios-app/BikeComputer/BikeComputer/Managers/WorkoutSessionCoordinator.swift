@@ -158,21 +158,37 @@ final class WorkoutSessionCoordinator: ObservableObject {
                 message: String(localized: "Bicino cannot read the recording owner. Unlock iPhone and retry recovery before starting a workout."))
         }
         store.recordingOwner = record?.owner ?? .watch
-        // Read before observing the Watch, so a continued session is
-        // recognized from the first presentation.
-        _ = loadHandoffLedgerIfNeeded()
-        installObservers()
         if let continuation = record?.continuation {
-            rememberHandoff(of: continuation.watch.sessionID, at: continuation.handoffAt)
+            self.handoffLedger = self.handoffLedger.inserting(continuation.watch.sessionID, at: continuation.handoffAt)
         }
+        // Read before observing the Watch, so a continued session is
+        // recognized from the first presentation. Wait for recovery when the
+        // owner record itself could not be read yet.
+        if !storageFailed {
+            _ = loadHandoffLedgerIfNeeded()
+        }
+        installObservers()
     }
 
     /// Reads the ledger once it is readable, keeping any session remembered
-    /// in this process meanwhile. Returns whether the ledger may be written.
+    /// in this process meanwhile. If the stored file is provably corrupt,
+    /// quarantines its original bytes and replaces it with the current
+    /// in-memory entries. Returns whether the ledger may be written.
     @discardableResult
     private func loadHandoffLedgerIfNeeded() -> Bool {
         guard !handoffLedgerLoaded else { return true }
-        guard let persisted = try? handoffPersistence.load() else { return false }
+        let persisted: WorkoutHandoffLedger
+        do {
+            persisted = try handoffPersistence.load()
+        } catch WorkoutHandoffLedgerStore.StoreError.corruptLedger {
+            return recoverCorruptHandoffLedger()
+        } catch {
+            return false
+        }
+        return adoptLoadedHandoffLedger(persisted)
+    }
+
+    private func adoptLoadedHandoffLedger(_ persisted: WorkoutHandoffLedger) -> Bool {
         var merged = persisted
         for entry in handoffLedger.entries where !merged.contains(entry.watchSessionID) {
             merged = merged.inserting(entry.watchSessionID, at: entry.handedOffAt)
@@ -182,6 +198,24 @@ final class WorkoutSessionCoordinator: ObservableObject {
         handoffLedgerDirty = merged != persisted
         _ = flushHandoffLedger()
         return true
+    }
+
+    private func recoverCorruptHandoffLedger() -> Bool {
+        do {
+            try handoffPersistence.recoverCorruptLedger(replacingWith: handoffLedger)
+            handoffLedgerLoaded = true
+            handoffLedgerDirty = false
+            store.diagnosticsRecorder?.record(level: .warning, category: .workout,
+                event: "handoff_ledger_corrupt_recovered", fields: [:], captureId: nil)
+            return true
+        } catch WorkoutHandoffLedgerStore.StoreError.stateChanged {
+            guard let persisted = try? handoffPersistence.load() else { return false }
+            return adoptLoadedHandoffLedger(persisted)
+        } catch {
+            store.diagnosticsRecorder?.record(level: .warning, category: .workout,
+                event: "handoff_ledger_recovery_failed", fields: [:], captureId: nil)
+            return false
+        }
     }
 
     private func flushHandoffLedger() -> Bool {
@@ -334,13 +368,21 @@ final class WorkoutSessionCoordinator: ObservableObject {
     }
 
     private func rememberHandoff(of watchSessionID: UUID, at date: Date) {
-        let readable = loadHandoffLedgerIfNeeded()
+        if !handoffLedgerLoaded {
+            if !handoffLedger.contains(watchSessionID) {
+                handoffLedger = handoffLedger.inserting(watchSessionID, at: date)
+            }
+            if loadHandoffLedgerIfNeeded(), handoffLedgerDirty {
+                // The current record still identifies the continued session; the
+                // ledger only matters after this ride is dismissed.
+                store.diagnosticsRecorder?.record(level: .warning, category: .workout,
+                    event: "handoff_ledger_write_failed", fields: [:], captureId: nil)
+            }
+            return
+        }
         guard !handoffLedger.contains(watchSessionID) else { return }
         let next = handoffLedger.inserting(watchSessionID, at: date)
         handoffLedger = next
-        // Until the file is readable, the entry lives in memory and is merged
-        // and saved on the next successful read.
-        guard readable else { return }
         handoffLedgerDirty = true
         if !flushHandoffLedger() {
             // The current record still identifies the continued session; the
@@ -351,6 +393,9 @@ final class WorkoutSessionCoordinator: ObservableObject {
     }
 
     private func forgetHandoff(of watchSessionID: UUID) {
+        if !handoffLedgerLoaded {
+            handoffLedger = handoffLedger.removing(watchSessionID)
+        }
         let readable = loadHandoffLedgerIfNeeded()
         guard handoffLedger.contains(watchSessionID) else { return }
         handoffLedger = handoffLedger.removing(watchSessionID)
@@ -600,6 +645,13 @@ final class WorkoutSessionCoordinator: ObservableObject {
                 let persisted = try persistence.load()
                 if record == nil { record = persisted }
                 storageFailed = false
+                if !handoffLedgerLoaded, let continuation = record?.continuation,
+                   !handoffLedger.contains(continuation.watch.sessionID) {
+                    handoffLedger = handoffLedger.inserting(
+                        continuation.watch.sessionID,
+                        at: continuation.handoffAt
+                    )
+                }
                 loadHandoffLedgerIfNeeded()
                 if let phone {
                     if record?.owner == .watch, record?.phase != .finished,

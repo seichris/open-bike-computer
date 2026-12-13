@@ -218,6 +218,9 @@ struct StravaRideUploadTests {
         await testRunnerNeverRepeatsAnUnansweredUpload()
         await testGrantAndReportRecovery()
         await testTerminalUnknownSendUnblocksQueueWithoutRetryingUpload()
+        await testStaleAndUnboundRecordsDoNotHaltAutomaticWork()
+        await testLegacyUnboundAcceptedBecomesReconciliationOnly()
+        await testValidGlobalBlockersRemainActiveWithStaleRecords()
         await testGrantPermissionFailureSeparatesFromTransientFailure()
         await testRunnerWaitsForHealthStravaPermissionAndTheRoute()
         await testRunnerSendsNothingWhenItsRecordCannotBeStored()
@@ -521,6 +524,393 @@ struct StravaRideUploadTests {
             let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
             expectEqual(blocker, .storage, "unpersisted cleanup reports storage failure")
             expectEqual(ledger[rideA]?.pendingReport, reportA, "in-memory state reverts when save fails")
+        }
+    }
+
+    static func testStaleAndUnboundRecordsDoNotHaltAutomaticWork() async {
+        let authA = "auth_" + String(repeating: "a", count: 32)
+        let authB = "auth_" + String(repeating: "b", count: 32)
+
+        // 1. Legacy unbound .pending and .waitingForRoute records ahead of a
+        // valid bound ride are skipped without rebinding or uploading.
+        for (label, initialWaitingForRoute) in [
+            ("unbound pending", false),
+            ("unbound waitingForRoute", true),
+        ] {
+            let oldRide = UUID()
+            let validRide = UUID()
+            let world = UploadWorld()
+            var ledger = StravaRideUploadLedger()
+            var settings = StravaRideUploadSettings()
+            settings.enabledSince = at(-60)
+            settings.authorizationID = nil
+            ledger.note([
+                .init(workoutID: oldRide, startDate: at(0), endDate: at(120), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(500))
+            if initialWaitingForRoute {
+                ledger.apply(.routeMissing, to: oldRide, now: at(500))
+                ledger.records[0].notBefore = at(650)
+            }
+            settings.authorizationID = authB
+            ledger.note([
+                .init(workoutID: validRide, startDate: at(200), endDate: at(320), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(700))
+
+            var env = world.environment(for: validRide)
+            env.currentAuthorization = { authB }
+            world.answer(201, #"{"id":201,"activity_id":202}"#)
+
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expect(blocker == nil, "\(label): does not halt automatic work")
+            expectEqual(
+                ledger[oldRide]?.state,
+                initialWaitingForRoute ? .waitingForRoute : .pending,
+                "\(label): old ride state untouched"
+            )
+            expectEqual(ledger[oldRide]?.authorizationID, nil, "\(label): never automatically rebound")
+            expectEqual(ledger[validRide]?.state, .done, "\(label): valid newer ride uploads")
+            expectEqual(ledger[validRide]?.activityID, 202, "\(label): valid activity recorded")
+            expectEqual(world.uploads, 1, "\(label): only the valid ride was uploaded")
+            expectEqual(world.grants.map(\.workoutId), [validRide], "\(label): no grant requested for unbound ride")
+
+            // Direct advance on the unbound record still reports permissionNeeded without uploading.
+            let direct = await StravaRideUploadRunner.advance(oldRide, in: &ledger, environment: env)
+            expectEqual(direct, .permissionNeeded, "\(label): direct advance reports mismatch")
+            expectEqual(world.uploads, 1, "\(label): direct advance sends nothing")
+
+            // Explicit rider account choice still works for unbound pending/waitingForRoute records.
+            expect(ledger.chooseAccount(authB, for: oldRide, now: world.now), "\(label): rider can explicitly bind")
+            expectEqual(ledger[oldRide]?.authorizationID, authB, "\(label): bound only after explicit choice")
+        }
+
+        // 2. Stale-bound .pending and .accepted records from Account A ahead of
+        // a valid Account B ride are isolated: no upload, no polling, no rebinding.
+        do {
+            let stalePending = UUID()
+            let staleAccepted = UUID()
+            let validRide = UUID()
+            let world = UploadWorld()
+            var ledger = StravaRideUploadLedger()
+            var settings = StravaRideUploadSettings()
+            settings.enabledSince = at(-60)
+            settings.authorizationID = authA
+            ledger.note([
+                .init(workoutID: stalePending, startDate: at(0), endDate: at(120), activeDuration: 90, distanceMeters: 500),
+                .init(workoutID: staleAccepted, startDate: at(150), endDate: at(270), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(500))
+            ledger.apply(.sendStarted(creator: .bicinoOne), to: staleAccepted, now: at(500))
+            ledger.apply(.accepted(uploadID: 555), to: staleAccepted, now: at(501))
+            ledger.records[1].notBefore = at(650)
+
+            settings.authorizationID = authB
+            ledger.note([
+                .init(workoutID: validRide, startDate: at(300), endDate: at(420), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(700))
+
+            var env = world.environment(for: validRide)
+            env.currentAuthorization = { authB }
+            world.answer(201, #"{"id":301,"activity_id":302}"#)
+
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expect(blocker == nil, "stale Account A rides do not block Account B")
+            expectEqual(ledger[stalePending]?.state, .pending, "stale pending stays pending")
+            expectEqual(ledger[stalePending]?.authorizationID, authA, "stale pending keeps Account A binding")
+            expectEqual(ledger[staleAccepted]?.state, .accepted, "stale accepted stays accepted for Account A")
+            expectEqual(ledger[staleAccepted]?.authorizationID, authA, "stale accepted keeps Account A binding")
+            expectEqual(ledger[staleAccepted]?.uploadID, 555, "stale accepted keeps uploadID for Account A")
+            expectEqual(ledger[validRide]?.state, .done, "Account B ride uploads and completes")
+            expectEqual(world.uploads, 1, "only Account B ride uploaded")
+            expectEqual(world.requests.count, 1, "Account A accepted upload was never polled under Account B")
+            expectEqual(world.grants.map(\.workoutId), [validRide], "only Account B requested a grant")
+
+            // If Account A is connected again later, its accepted upload can still be polled under Account A.
+            var envA = world.environment(for: staleAccepted)
+            envA.currentAuthorization = { authA }
+            world.answer(200, #"{"id":555,"activity_id":556}"#)
+            let blockerA = await StravaRideUploadRunner.advance(staleAccepted, in: &ledger, environment: envA)
+            expect(blockerA == nil, "Account A can poll its own accepted upload")
+            expectEqual(ledger[staleAccepted]?.state, .done, "Account A upload finishes under Account A")
+            expectEqual(ledger[staleAccepted]?.activityID, 556, "Account A activity recorded")
+        }
+
+        // 3. Stale-bound records with pending reports flush their reports (200 OK)
+        // and then stay isolated without blocking or uploading/polling under Account B.
+        for (label, initialState, outcome) in [
+            ("stale pending report ok", StravaRideUploadState.pending, "neverStarted"),
+            ("stale accepted report ok", StravaRideUploadState.accepted, "beingConfirmed"),
+        ] {
+            let rideA = UUID()
+            let rideB = UUID()
+            let recordID = UUID()
+            let world = UploadWorld()
+            var ledger = StravaRideUploadLedger()
+            ledger.recordID = recordID
+            var settings = StravaRideUploadSettings()
+            settings.enabledSince = at(-60)
+            settings.authorizationID = authA
+            ledger.note([
+                .init(workoutID: rideA, startDate: at(0), endDate: at(120), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(500))
+            ledger.apply(.sendStarted(creator: .bicinoOne), to: rideA, now: at(500))
+            if initialState == .pending {
+                ledger.apply(.notSent(until: at(650), detail: nil), to: rideA, now: at(501))
+            } else {
+                ledger.apply(.accepted(uploadID: 888), to: rideA, now: at(501))
+                ledger.records[0].notBefore = at(650)
+            }
+            let sendA = "send_" + String(repeating: "f", count: 32)
+            ledger.records[0].requestID = UUID()
+            ledger.records[0].pendingReport = StravaSendReport(
+                sendId: sendA, recordId: recordID.uuidString.lowercased(), outcome: outcome
+            )
+            settings.authorizationID = authB
+            ledger.note([
+                .init(workoutID: rideB, startDate: at(200), endDate: at(320), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(700))
+
+            var env = world.environment(for: rideB)
+            env.currentAuthorization = { authB }
+            world.answer(201, #"{"id":401,"activity_id":402}"#)
+
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expect(blocker == nil, "\(label): unblocks Account B after flushing report")
+            expect(ledger[rideA]?.pendingReport == nil, "\(label): pendingReport delivered and cleared")
+            expectEqual(ledger[rideA]?.authorizationID, authA, "\(label): never rebound to Account B")
+            expectEqual(ledger[rideA]?.state, initialState, "\(label): stale ride stays isolated")
+            expectEqual(ledger[rideB]?.state, .done, "\(label): Account B ride succeeds")
+            expectEqual(world.uploads, 1, "\(label): only Account B ride uploaded")
+            expectEqual(world.requests.count, 1, "\(label): stale accepted upload never polled under Account B")
+            expectEqual(world.grants.map(\.workoutId), [rideB], "\(label): only Account B got a grant")
+            expect(world.reports.contains(where: { $0.sendId == sendA }), "\(label): original report was delivered")
+        }
+    }
+
+    static func testLegacyUnboundAcceptedBecomesReconciliationOnly() async {
+        let authB = "auth_" + String(repeating: "b", count: 32)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("strava-ride-upload-reconcile-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // 1. Legacy unbound .accepted ahead of a valid bound ride (both due and future notBefore)
+        // settles to explicit reconciliation-only without polling or resending, even on manual retry.
+        for (label, futureNotBefore) in [
+            ("due legacy accepted", false),
+            ("future-notBefore legacy accepted", true),
+        ] {
+            let legacyID = UUID()
+            let validID = UUID()
+            let world = UploadWorld()
+            var ledger = StravaRideUploadLedger()
+            var settings = StravaRideUploadSettings()
+            settings.enabledSince = at(-60)
+            settings.authorizationID = nil
+            ledger.note([
+                .init(workoutID: legacyID, startDate: at(0), endDate: at(120), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(500))
+            ledger.apply(.sendStarted(creator: .bicinoOne), to: legacyID, now: at(500))
+            ledger.apply(.accepted(uploadID: 777), to: legacyID, now: at(501))
+            // Simulate a pre-update legacy record that never stored earlierSendStarted or authorizationID.
+            ledger.records[0].earlierSendStarted = nil
+            ledger.records[0].authorizationID = nil
+            ledger.records[0].notBefore = futureNotBefore ? at(9_000) : at(650)
+
+            settings.authorizationID = authB
+            ledger.note([
+                .init(workoutID: validID, startDate: at(200), endDate: at(320), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(700))
+
+            var env = world.environment(for: validID)
+            env.currentAuthorization = { authB }
+            world.answer(201, #"{"id":501,"activity_id":502}"#)
+
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expect(blocker == nil, "\(label): settles legacy accepted and continues")
+            expectEqual(ledger[legacyID]?.state, .checkStrava, "\(label): moved to checkStrava")
+            expectEqual(ledger[legacyID]?.reconciliationOnly, true, "\(label): marked explicit reconciliation-only")
+            expectEqual(ledger[legacyID]?.earlierSendStarted, true, "\(label): send evidence recorded")
+            expectEqual(ledger[legacyID]?.authorizationID, nil, "\(label): never rebound")
+            expectEqual(ledger[legacyID]?.uploadID, nil, "\(label): foreign/unknown uploadID cleared")
+            expectEqual(ledger[legacyID]?.notBefore, nil, "\(label): notBefore cleared")
+            expect(ledger[legacyID]?.detail?.isEmpty == false, "\(label): explains reconciliation-only state")
+            expectEqual(ledger[validID]?.state, .done, "\(label): valid newer ride uploads")
+            expectEqual(world.uploads, 1, "\(label): only the valid ride was uploaded")
+            expectEqual(world.requests.count, 1, "\(label): legacy uploadID was never polled")
+            expectEqual(world.grants.map(\.workoutId), [validID], "\(label): no grant for legacy ride")
+
+            // Manual retry and account rebinding must both be refused so no unsafe resend can happen.
+            expect(!ledger.requestByRider(legacyID, now: world.now), "\(label): manual retry refused")
+            expect(!ledger.chooseAccount(authB, for: legacyID, now: world.now), "\(label): account rebind refused")
+            expectEqual(ledger[legacyID]?.state, .checkStrava, "\(label): remains checkStrava after manual retry")
+            expectEqual(ledger[legacyID]?.reconciliationOnly, true, "\(label): remains reconciliation-only")
+            expectEqual(ledger[legacyID]?.authorizationID, nil, "\(label): remains unbound")
+
+            // Subsequent runs and direct advance never poll or resend it.
+            let again = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            let direct = await StravaRideUploadRunner.advance(legacyID, in: &ledger, environment: env)
+            expect(again == nil && direct == nil, "\(label): stays settled without blocking")
+            expectEqual(world.requests.count, 1, "\(label): no further network traffic")
+
+            // Persisted state round-trips reconciliationOnly cleanly.
+            var stored = StravaRideUploadStoredState()
+            stored.ledger = ledger
+            let store = StravaRideUploadStore(fileURL: directory.appendingPathComponent("\(label).json"))
+            do {
+                try store.save(stored)
+                let reloaded = try store.load()
+                expectEqual(reloaded.ledger[legacyID]?.reconciliationOnly, true, "\(label): persisted reconciliationOnly")
+                expectEqual(reloaded.ledger[legacyID]?.state, .checkStrava, "\(label): persisted state")
+            } catch {
+                expect(false, "\(label): store round-trip failed: \(error)")
+            }
+        }
+
+        // 2. Unbound .accepted with a pending report settles to reconciliation-only
+        // both on 200 OK and on terminal unknownSend.
+        for (label, throwUnknownSend) in [
+            ("unbound accepted pendingReport ok", false),
+            ("unbound accepted pendingReport unknownSend", true),
+        ] {
+            let legacyID = UUID()
+            let validID = UUID()
+            let recordID = UUID()
+            let world = UploadWorld()
+            var ledger = StravaRideUploadLedger()
+            ledger.recordID = recordID
+            var settings = StravaRideUploadSettings()
+            settings.enabledSince = at(-60)
+            settings.authorizationID = nil
+            ledger.note([
+                .init(workoutID: legacyID, startDate: at(0), endDate: at(120), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(500))
+            ledger.apply(.sendStarted(creator: .bicinoOne), to: legacyID, now: at(500))
+            ledger.apply(.accepted(uploadID: 999), to: legacyID, now: at(501))
+            let sendLegacy = "send_" + String(repeating: "g", count: 32)
+            ledger.records[0].pendingReport = StravaSendReport(
+                sendId: sendLegacy, recordId: recordID.uuidString.lowercased(), outcome: "beingConfirmed", uploadId: "999"
+            )
+            settings.authorizationID = authB
+            ledger.note([
+                .init(workoutID: validID, startDate: at(200), endDate: at(320), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(700))
+
+            var env = world.environment(for: validID)
+            let baseReport = env.report
+            env.currentAuthorization = { authB }
+            env.report = { report in
+                if throwUnknownSend && report.sendId == sendLegacy { throw StravaSendReportError.unknownSend }
+                try await baseReport(report)
+            }
+            world.answer(201, #"{"id":601,"activity_id":602}"#)
+
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expect(blocker == nil, "\(label): unblocks queue")
+            expect(ledger[legacyID]?.pendingReport == nil, "\(label): clears pendingReport")
+            expectEqual(ledger[legacyID]?.state, .checkStrava, "\(label): settled to checkStrava")
+            expectEqual(ledger[legacyID]?.reconciliationOnly, true, "\(label): marked reconciliation-only")
+            expectEqual(ledger[legacyID]?.uploadID, nil, "\(label): uploadID cleared")
+            expect(!ledger.requestByRider(legacyID, now: world.now), "\(label): manual retry refused")
+            expectEqual(ledger[validID]?.state, .done, "\(label): valid ride succeeds")
+            expectEqual(world.uploads, 1, "\(label): only valid ride uploaded")
+        }
+
+        // 3. Storage failure while settling legacy unbound .accepted fails closed with .storage.
+        do {
+            let legacyID = UUID()
+            let world = UploadWorld()
+            var ledger = StravaRideUploadLedger()
+            var settings = StravaRideUploadSettings()
+            settings.enabledSince = at(-60)
+            settings.authorizationID = nil
+            ledger.note([
+                .init(workoutID: legacyID, startDate: at(0), endDate: at(120), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(500))
+            ledger.apply(.sendStarted(creator: .bicinoOne), to: legacyID, now: at(500))
+            ledger.apply(.accepted(uploadID: 777), to: legacyID, now: at(501))
+            world.storeWorks = false
+            var env = world.environment(for: legacyID)
+            env.currentAuthorization = { authB }
+
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expectEqual(blocker, .storage, "unpersisted settlement reports storage failure")
+            expectEqual(ledger[legacyID]?.state, .accepted, "in-memory state reverts when save fails")
+            expectEqual(ledger[legacyID]?.reconciliationOnly, nil, "flag reverts when save fails")
+        }
+    }
+
+    static func testValidGlobalBlockersRemainActiveWithStaleRecords() async {
+        let authA = "auth_" + String(repeating: "a", count: 32)
+        let authB = "auth_" + String(repeating: "b", count: 32)
+
+        // 1. Missing current authorization (nil) remains a global .permissionNeeded blocker.
+        do {
+            let rideA = UUID()
+            let world = UploadWorld()
+            var ledger = ledgerWithOneRide(rideA)
+            var env = world.environment(for: rideA)
+            env.currentAuthorization = { nil }
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expectEqual(blocker, .permissionNeeded, "nil currentAuthorization is a global permissionNeeded blocker")
+            expectEqual(world.uploads, 0, "nothing sent without an active authorization")
+        }
+
+        // 2. When a stale ride precedes two valid Account B rides, a global blocker
+        // on the first valid ride still halts the pass before the second valid ride.
+        for (label, expectedBlocker, configure) in [
+            (
+                "grant permissionNeeded",
+                StravaRideUploadBlocker.permissionNeeded,
+                { (_: UploadWorld, env: inout StravaRideUploadEnvironment) in
+                    env.grant = { _ in throw StravaRideUploadTokenError.permissionNeeded }
+                }
+            ),
+            (
+                "phoneLocked",
+                StravaRideUploadBlocker.phoneLocked,
+                { (world: UploadWorld, _: inout StravaRideUploadEnvironment) in
+                    world.ride = .failure(.phoneLocked)
+                }
+            ),
+            (
+                "Strava 429 waiting",
+                StravaRideUploadBlocker.waiting,
+                { (world: UploadWorld, _: inout StravaRideUploadEnvironment) in
+                    world.answer(429, "{}")
+                }
+            ),
+            (
+                "Strava 401 permissionNeeded",
+                StravaRideUploadBlocker.permissionNeeded,
+                { (world: UploadWorld, _: inout StravaRideUploadEnvironment) in
+                    world.answer(401, #"{"message":"Authorization Error"}"#)
+                }
+            ),
+        ] as [(String, StravaRideUploadBlocker, (UploadWorld, inout StravaRideUploadEnvironment) -> Void)] {
+            let staleID = UUID()
+            let valid1 = UUID()
+            let valid2 = UUID()
+            let world = UploadWorld()
+            var ledger = StravaRideUploadLedger()
+            var settings = StravaRideUploadSettings()
+            settings.enabledSince = at(-60)
+            settings.authorizationID = authA
+            ledger.note([
+                .init(workoutID: staleID, startDate: at(0), endDate: at(120), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(500))
+            settings.authorizationID = authB
+            ledger.note([
+                .init(workoutID: valid1, startDate: at(200), endDate: at(320), activeDuration: 90, distanceMeters: 500),
+                .init(workoutID: valid2, startDate: at(400), endDate: at(520), activeDuration: 90, distanceMeters: 500),
+            ], settings: settings, now: at(700))
+
+            var env = world.environment(for: valid1)
+            env.currentAuthorization = { authB }
+            configure(world, &env)
+
+            let blocker = await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: env)
+            expectEqual(blocker, expectedBlocker, "\(label): global blocker preserved")
+            expectEqual(ledger[staleID]?.authorizationID, authA, "\(label): stale record untouched")
+            expectEqual(ledger[valid2]?.state, .pending, "\(label): second valid ride waits behind global blocker")
+            expect(world.grants.allSatisfy { $0.workoutId == valid1 }, "\(label): stopped before second valid ride")
         }
     }
 

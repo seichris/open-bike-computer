@@ -48,6 +48,9 @@ nonisolated struct StravaRideUploadRecord: Codable, Equatable, Identifiable, Sen
     var riderAsked: Bool?
     var choseAccount: Bool?
     var earlierSendStarted: Bool?
+    /// Legacy accepted uploads without an authorization binding cannot be
+    /// polled or safely resent; they remain checkStrava for reconciliation only.
+    var reconciliationOnly: Bool?
     var pendingReport: StravaSendReport?
 
     var id: UUID { workoutID }
@@ -170,7 +173,8 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// first. A ride with no answer from Strava is never among them.
     func automaticWork(now: Date) -> [StravaRideUploadRecord] {
         records.filter { record in
-            guard [.pending, .waitingForRoute, .accepted].contains(record.state) else { return false }
+            guard record.reconciliationOnly != true,
+                  [.pending, .waitingForRoute, .accepted].contains(record.state) else { return false }
             if let notBefore = record.notBefore, notBefore > now { return false }
             return true
         }.sorted { $0.endDate < $1.endDate }
@@ -182,9 +186,29 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         return now.timeIntervalSince(record.endDate) >= Self.routeWaitSeconds
     }
 
+    /// Moves a legacy accepted upload with no authorization binding into
+    /// explicit reconciliation-only state so it is never polled or resent.
+    @discardableResult
+    mutating func settleUnboundAccepted(_ workoutID: UUID, now: Date) -> Bool {
+        guard let index = index(of: workoutID),
+              records[index].state == .accepted,
+              records[index].authorizationID == nil else { return false }
+        records[index].state = .checkStrava
+        records[index].reconciliationOnly = true
+        records[index].earlierSendStarted = true
+        records[index].uploadID = nil
+        records[index].requestID = nil
+        records[index].notBefore = nil
+        records[index].detail = "Strava accepted this ride before Bicino saved which account received it. Check Strava for the ride. Bicino won’t send it again."
+        records[index].updatedAt = now
+        return true
+    }
+
     /// Called only for the specific destination shown to the rider.
     mutating func chooseAccount(_ authorizationID: String, for workoutID: UUID, now: Date) -> Bool {
-        guard let index = index(of: workoutID), records[index].pendingReport == nil,
+        guard let index = index(of: workoutID),
+              records[index].pendingReport == nil,
+              records[index].reconciliationOnly != true,
               requestByRider(workoutID, now: now) else { return false }
         records[index].authorizationID = authorizationID
         records[index].requestID = nil
@@ -198,7 +222,9 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// there is nothing to do: the ride is unknown, done, or on its way.
     @discardableResult
     mutating func requestByRider(_ workoutID: UUID, now: Date) -> Bool {
-        guard let index = index(of: workoutID), records[index].pendingReport == nil else { return false }
+        guard let index = index(of: workoutID),
+              records[index].pendingReport == nil,
+              records[index].reconciliationOnly != true else { return false }
         switch records[index].state {
         case .done, .sending, .accepted:
             return false
@@ -218,6 +244,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     mutating func apply(_ event: StravaRideUploadEvent, to workoutID: UUID, now: Date) {
         guard let index = index(of: workoutID) else { return }
         var record = records[index]
+        guard record.reconciliationOnly != true else { return }
         switch (event, record.state) {
         case (.routeMissing, .pending), (.routeMissing, .waitingForRoute):
             record.state = .waitingForRoute
