@@ -4396,6 +4396,13 @@ extension NavigationProtocolTests {
                 !client.contains("refreshToken"),
             "pagination stays behind the installation-authenticated client without exposing Strava tokens"
         )
+        assert(
+            coordinator.contains("let disposition = await self.cleanup.completePendingCleanup(") &&
+                coordinator.contains("guard self.isCurrentTask(generation), !Task.isCancelled else {") &&
+                coordinator.contains("case .reloadAuthoritativeState:\n                self.refreshAndRevalidate()") &&
+                coordinator.contains("case .remainPaused:"),
+            "completed pending Strava cleanup reloads authoritative capabilities and status without stale callbacks or retry loops"
+        )
     }
 
     static func testLandingMapConnectionStatusPositioning() {

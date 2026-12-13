@@ -24,6 +24,7 @@ nonisolated struct StravaConnectionStatusV1: Equatable, Sendable {
     var activityUploadAvailable = false
     /// The rider allowed this installation to upload rides.
     var canUploadActivities = false
+    var authorizationID: String?
 
     static let unavailable = StravaConnectionStatusV1(
         enabled: false,
@@ -130,6 +131,8 @@ private nonisolated struct StravaConnectionEnvelopeV1: Decodable {
     let connectedAt: String?
     let activityUploadAvailable: Bool?
     let canUploadActivities: Bool?
+    struct Authorization: Decodable { let id: String }
+    let authorization: Authorization?
 }
 
 private nonisolated struct StravaOAuthStartEnvelopeV1: Decodable {
@@ -143,11 +146,6 @@ private nonisolated struct StravaOAuthStartEnvelopeV1: Decodable {
 private nonisolated struct StravaRouteValidationEnvelopeV1: Decodable {
     let available: Bool
     let checkedAt: String
-}
-
-private nonisolated struct StravaDisconnectEnvelopeV1: Decodable {
-    let disconnected: Bool
-    let revocationPending: Bool
 }
 
 private nonisolated struct StravaBackendErrorEnvelopeV1: Decodable {
@@ -264,7 +262,8 @@ final class StravaIntegrationClient {
             canReadPrivateRoutes: envelope.canReadPrivateRoutes,
             connectedAt: connectedAt,
             activityUploadAvailable: envelope.activityUploadAvailable ?? false,
-            canUploadActivities: envelope.canUploadActivities ?? false
+            canUploadActivities: envelope.canUploadActivities ?? false,
+            authorizationID: envelope.authorization?.id
         )
     }
 
@@ -403,16 +402,14 @@ final class StravaIntegrationClient {
         return StravaRouteValidationV1(checkedAt: checkedAt)
     }
 
-    func disconnect() async throws {
+    func disconnect(authorizationID: String) async throws -> StravaDisconnectReceipt {
+        // A separate endpoint ensures older servers cannot ignore the condition.
         let response = try await perform(
-            path: "/v1/integrations/strava/connection",
-            method: "DELETE"
+            path: "/v1/integrations/strava/connection/bound",
+            method: "DELETE",
+            additionalQueryItems: [URLQueryItem(name: "authorizationId", value: authorizationID)]
         )
-        let envelope: StravaDisconnectEnvelopeV1 = try decodeJSON(response)
-        guard envelope.disconnected else {
-            throw StravaIntegrationClientError.invalidResponse
-        }
-        _ = envelope.revocationPending
+        return try decodeJSON(response)
     }
 
     private struct Response {

@@ -104,6 +104,7 @@ private final class FirmwareLink: SocialRelayLink {
     var slots = Array(repeating: Slot(), count: 8)
     var staging: (slot: Int, hash: Data, bytes: Data)?
     var log: [(op: UInt8, slot: Int)] = []
+    var onState: (() -> Void)?
     var wireInitials: [Int: Data] = [:]
 
     func write(_ packet: Data) -> Bool {
@@ -118,6 +119,7 @@ private final class FirmwareLink: SocialRelayLink {
         } else {
             switch op {
             case 1:
+                onState?()
                 let sequence = packet.uint32(11), hash = packet.subdata(in: 33..<65)
                 if slots[slot].present && sequence < slots[slot].sequence { result = 1; break }
                 slots[slot].present = true; slots[slot].sequence = sequence; slots[slot].hash = hash
@@ -289,8 +291,106 @@ enum SocialMaintenanceTests {
         let website = DeletionServer()
         website.state = "deleting"
         let viaWebsite = SocialAccountDeletion(store: SocialTestStore(), client: website, anonymous: website)
+        var websiteConfirmed: [String] = []
+        viaWebsite.onConfirmed = { completed in
+            check(viaWebsite.pending != nil, "Receipt stays persisted until local cleanup finishes")
+            if let uid = completed.accountUID { websiteConfirmed.append(uid) }
+        }
         let viaServer = try await viaWebsite.delete(profileID: "profile-d", accountUID: "uid-d", reauthenticate: { nil })
-        check(viaServer.profileID == "profile-d" && viaWebsite.pending == nil, "The account's own server response completes deletion")
+        check(viaServer.profileID == "profile-d" && viaWebsite.pending == nil && websiteConfirmed == ["uid-d"],
+              "The account's own server response runs confirmation before clearing receipt")
+
+        // Pending/failed deletion must not retire route bindings; resumed journal
+        // confirmation retires only the deleted UID even after switching accounts.
+        let suite = "bicino.deletionJournalSync.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        final class MinimalStore: AccountRouteLibraryStoreV1 {
+            var routes: [AccountLocalRouteV1] = []
+            func accountSyncRoutes() -> [AccountLocalRouteV1] { routes }
+            func accountSyncUpload(routeID: String) throws -> AccountRouteUploadV1 { fatalError("unused") }
+            func accountSyncImport(_ archive: Data, title: String) throws { fatalError("unused") }
+            func accountSyncRename(routeID: String, title: String) {}
+            func accountSyncDelete(routeID: String) throws {}
+        }
+        let routeStore = MinimalStore()
+        var currentOwner: String? = "uid-a"
+        var generation = UUID()
+        let routeSync = AccountRouteLibrarySync(
+            client: DeletionServer(), store: routeStore, defaults: defaults,
+            currentGeneration: { generation }, currentOwner: { currentOwner }
+        )
+        let routeA = UUID(), routeB = UUID()
+        routeStore.routes = [
+            AccountLocalRouteV1(routeID: routeA.uuidString, title: "A", contentHash: "ha", revision: 1, providerID: AccountRouteSyncPlannerV1.gpxProviderID),
+            AccountLocalRouteV1(routeID: routeB.uuidString, title: "B", contentHash: "hb", revision: 1, providerID: AccountRouteSyncPlannerV1.gpxProviderID),
+        ]
+        routeSync.recordNewRoute(routeA, hash: "ha")
+        currentOwner = "uid-b"; generation = UUID()
+        routeSync.recordNewRoute(routeB, hash: "hb")
+        currentOwner = "uid-a"; generation = UUID()
+
+        let journalStore = SocialTestStore(), delServer = DeletionServer()
+        delServer.lostResponses = 1
+        delServer.resolveOffline = true
+        let initial = SocialAccountDeletion(store: journalStore, client: delServer, anonymous: delServer)
+        var confirmedUIDs: [String] = []
+        initial.onConfirmed = { completed in
+            check(initial.pending != nil, "Journal entry remains durable during onConfirmed")
+            if let uid = completed.accountUID {
+                confirmedUIDs.append(uid)
+                routeSync.retireDeletedAccount(owner: uid)
+            }
+        }
+        do {
+            _ = try await initial.delete(profileID: "profile-a", accountUID: "uid-a", reauthenticate: { nil })
+            preconditionFailure("Offline ambiguous deletion must throw")
+        } catch is URLError {}
+        // Switch to Account B while Account A's deletion is still unconfirmed.
+        currentOwner = "uid-b"; generation = UUID()
+        check(confirmedUIDs.isEmpty && !routeSync.canEdit(routeA) && !routeSync.canAttach(routeA),
+              "Pending unconfirmed deletion must not retire Account A's bindings")
+
+        // Server finishes cleanup and network returns: resumed journal retires ONLY uid-a.
+        delServer.cleanUp()
+        delServer.resolveOffline = false
+        let resumed = SocialAccountDeletion(store: journalStore, client: delServer, anonymous: delServer)
+        resumed.onConfirmed = { completed in
+            check(resumed.pending != nil, "Resumed receipt clears only after local retirement")
+            if let uid = completed.accountUID {
+                confirmedUIDs.append(uid)
+                routeSync.retireDeletedAccount(owner: uid)
+            }
+        }
+        let recoveredA = await resumed.recoverPending()
+        check(recoveredA?.accountUID == "uid-a" && resumed.pending == nil && confirmedUIDs == ["uid-a"],
+              "Resumed journal confirms and retires uid-a")
+        check(!SocialAccountDeletion.shouldSignOut(recoveredA!, currentUID: currentOwner),
+              "Switched Account B is not signed out")
+        check(routeSync.canEdit(routeA) && routeSync.canAttach(routeA),
+              "Account A's local file stays unbound, editable and attachable to Account B")
+        check(routeSync.canEdit(routeB) && !routeSync.canAttach(routeB),
+              "Account B's binding stays intact")
+        currentOwner = nil
+        check(routeSync.canEdit(routeA) && !routeSync.canEdit(routeB),
+              "Signed-out view confirms only Account A retired while Account B stays protected")
+
+        // A pending confirmed receipt for Account A is still retired even if Account B
+        // triggers its own deletion before a separate recoverPending() call runs.
+        let crossStore = SocialTestStore(), crossServerA = DeletionServer(), crossServerB = DeletionServer()
+        let pendingA = SocialPendingDeletion(profileID: "profile-a", accountUID: "uid-a",
+                                             receipt: SocialSecret.make(), createdAt: Date().timeIntervalSince1970)
+        crossStore.values[SocialAccountDeletion.storageKey] = try JSONEncoder().encode(pendingA)
+        crossServerA.receipts[SocialSecret.digest(pendingA.receipt)] = "profile-a"
+        crossServerA.state = "deleted"
+        let crossOrchestrator = SocialAccountDeletion(store: crossStore, client: crossServerB, anonymous: crossServerA)
+        var crossConfirmed: [String] = []
+        crossOrchestrator.onConfirmed = { completed in
+            if let uid = completed.accountUID { crossConfirmed.append(uid) }
+        }
+        let completedB = try await crossOrchestrator.delete(profileID: "profile-b", accountUID: "uid-b", reauthenticate: { nil })
+        check(completedB.accountUID == "uid-b" && crossConfirmed == ["uid-a", "uid-b"],
+              "Confirming an earlier account's receipt during another account's delete retires both UIDs")
     }
 
     static func stableRelaySlots() async {
@@ -304,7 +404,13 @@ enum SocialMaintenanceTests {
                              pixels: Data(repeating: UInt8(index), count: SocialRiderRelayEngine.portraitBytes))
         }
         let own = (latitude: 0.0, longitude: 0.0)
-        var started = await engine.begin(epoch: 7)
+        var started = await engine.begin(epoch: 6)
+        link.onState = { clock += 5 }
+        await engine.update(riders: [rider(1), rider(2, age: 58)], own: own)
+        check(link.operations(since: 0, 1).count == 1, "a queued fix expires while another rider is delivered")
+        link.onState = nil
+        link.log.removeAll()
+        started = await engine.begin(epoch: 7)
         check(started, "A device session starts")
         await engine.update(riders: (1...8).map { rider($0) }, own: own)
         check(link.operations(since: 0, 5).count == 8 && link.slots.allSatisfy(\.imageReady), "Eight portraits are committed once")

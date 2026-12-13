@@ -132,6 +132,67 @@ struct FriendLiveServiceTests {
             "latitude": 1.0, "longitude": 2.0, "capturedAt": 1000.0, "receivedAt": 1000.0,
             "horizontalAccuracy": 5.0, "sequence": 1, "age": 0.0]]
         await service.tick()
+        let sample = service.riders
+        check(sample.count == 1, "fresh friend position accepted")
+        let start = ContinuousClock.now
+        let clock = SocialSnapshotClock(requestedAt: start, serverTime: 1059)
+        check(clock.fresh(sample, at: start).count == 1, "59 second fix initially visible")
+        check(clock.fresh(sample, at: start + .seconds(1)).isEmpty, "exact 60 second cutoff")
+        check(clock.fresh(sample, at: start + .seconds(5)).isEmpty, "queued socket or delayed HTTP cannot renew a fix")
+
+        // PRIV-011: delay between decoding a rider and applying fresh() must not be double-counted.
+        let delayedJSON = try JSONSerialization.data(withJSONObject: [
+            "profile": ["id": "bob", "displayName": "Bob"],
+            "latitude": 1.0, "longitude": 2.0, "capturedAt": 1000.0, "receivedAt": 1000.0,
+            "horizontalAccuracy": 5.0, "sequence": 1, "age": 30.0
+        ])
+        let decodedAt = ContinuousClock.now
+        let delayedRider = try JSONDecoder().decode(SocialRider.self, from: delayedJSON)
+        let appliedAt = decodedAt.advanced(by: .seconds(16))
+        let delayedClock = SocialSnapshotClock(
+            requestedAt: decodedAt.advanced(by: .milliseconds(-500)),
+            serverTime: 1030.0
+        )
+        let applied = delayedClock.fresh([delayedRider], at: appliedAt)
+        if applied.count != 1 {
+            failures.append("PRIV-011: 16s wait before fresh() prematurely dropped a 46.5s rider")
+        } else {
+            let ageAtApply = applied[0].age(atInstant: appliedAt)
+            if abs(applied[0].ageSeconds - 46.5) > 0.25 || abs(ageAtApply - 46.5) > 0.25 {
+                failures.append("PRIV-011: delay before fresh() was double-counted (ageSeconds=\(applied[0].ageSeconds), age=\(ageAtApply))")
+            }
+            if !delayedClock.fresh(applied, at: appliedAt.advanced(by: .seconds(14))).isEmpty {
+                failures.append("PRIV-011: refreshed rider failed to expire at 60s")
+            }
+        }
+        let realStart = ContinuousClock.now
+        let realDelayed = try JSONDecoder().decode(SocialRider.self, from: delayedJSON)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let realClock = SocialSnapshotClock(requestedAt: realStart, serverTime: 1030.0)
+        let realApplied = realClock.fresh([realDelayed])
+        if realApplied.count != 1 || abs(realApplied[0].age(at: Date()) - realApplied[0].ageSeconds) > 0.1 {
+            failures.append("PRIV-011: observedAt was not reset when fresh() applied elapsed delay")
+        }
+
+        // PRIV-012: SocialSnapshotClock.refreshed keeps the tighter bound without weakening upper bounds.
+        let t0 = ContinuousClock.now
+        let slowInitial = SocialSnapshotClock(requestedAt: t0, serverTime: 1020.0)
+        let fastReconnect = SocialSnapshotClock(requestedAt: t0.advanced(by: .seconds(30)), serverTime: 1030.1)
+        let tightened = slowInitial.refreshed(with: fastReconnect, at: t0.advanced(by: .seconds(30)).advanced(by: .milliseconds(200)))
+        if tightened.upperBound(at: t0.advanced(by: .seconds(30)).advanced(by: .milliseconds(200))) > 1031.0 {
+            failures.append("PRIV-012: fast reconnect clock did not tighten slow initial clock")
+        }
+        let fastInitial = SocialSnapshotClock(requestedAt: t0, serverTime: 1000.1)
+        let slowReconnect = SocialSnapshotClock(requestedAt: t0.advanced(by: .seconds(30)), serverTime: 1045.0)
+        let preserved = fastInitial.refreshed(with: slowReconnect, at: t0.advanced(by: .seconds(45)).advanced(by: .milliseconds(100)))
+        if preserved.upperBound(at: t0.advanced(by: .seconds(45)).advanced(by: .milliseconds(100))) > 1046.0 {
+            failures.append("PRIV-012: slow reconnect clock inflated a tighter initial clock")
+        }
+        let steppedForward = SocialSnapshotClock(requestedAt: t0.advanced(by: .seconds(30)), serverTime: 1120.0)
+        let updated = fastInitial.refreshed(with: steppedForward, at: t0.advanced(by: .seconds(30)).advanced(by: .milliseconds(100)))
+        if updated.upperBound(at: t0.advanced(by: .seconds(30)).advanced(by: .milliseconds(100))) < 1120.0 {
+            failures.append("PRIV-012: clock failed to advance when server time exceeded prior upper bound")
+        }
         network.holdSnapshot = true
         let oldPoll = Task { await service.tick() }
         try await wait { network.held != nil }

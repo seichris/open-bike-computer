@@ -992,7 +992,9 @@
         "ios-app/BikeComputerTests/SocialRuntimeTests.swift",
         "ios-app/BikeComputerTests/FriendLiveServiceTests.swift",
         "ios-app/BikeComputerTests/SocialSavedRouteSharingTests.swift",
-        "ios-app/BikeComputerTests/AccountRouteLibrarySyncTests.swift"
+        "ios-app/BikeComputerTests/AccountRouteLibrarySyncTests.swift",
+        "ios-app/BikeComputer/BikeComputer/Services/StravaDisconnectJournal.swift",
+        "ios-app/BikeComputerTests/StravaDisconnectTests.swift"
       ]
     },
     "route-elevation-core": {

@@ -646,6 +646,21 @@ class StravaIntegrationServiceTests(unittest.TestCase):
         self.assertIsNotNone(ended["deletedAt"])
         self.assertIsNone(self.store.active_grant_for_authorization(known))
 
+    def test_disconnect_replay_cannot_unlink_the_next_authorization(self):
+        service = self.own_connections()
+        self.connect_phone(service, INSTALLATION_ID)
+        previous = service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        for _ in range(2):
+            result = service.disconnect_bound(INSTALLATION_ID, previous)
+            self.assertTrue(result["serverDeleted"])
+        self.connect_phone(service, INSTALLATION_ID)
+        current = service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        self.assertNotEqual(previous, current)
+        replay = service.disconnect_bound(INSTALLATION_ID, previous)
+        self.assertTrue(replay["connectionChanged"])
+        self.assertEqual(service.connection_status(INSTALLATION_ID)["authorization"]["id"], current)
+        self.assertEqual(self.client.revoke_count, 1)
+
     def test_a_phone_dropped_from_a_live_authorization_learns_it_was_idle(self):
         service = self.own_connections()
         first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
@@ -1933,6 +1948,7 @@ class StravaIntegrationServiceTests(unittest.TestCase):
 
     def test_disconnect_removes_an_undecryptable_local_connection(self):
         self.connect()
+        previous = self.service.connection_status(INSTALLATION_ID)["authorization"]["id"]
         with sqlite3.connect(self.store.path) as connection:
             connection.execute(
                 "UPDATE connections SET ciphertext = ? WHERE installation_id = ?",
@@ -1943,8 +1959,120 @@ class StravaIntegrationServiceTests(unittest.TestCase):
 
         self.assertTrue(result["disconnected"])
         self.assertFalse(result["revocationPending"])
+        self.assertTrue(result["serverDeleted"])
+        self.assertEqual(result["authorizationId"], previous)
         self.assertFalse(self.store.connection_exists(INSTALLATION_ID))
         self.assertEqual(self.client.revoke_count, 0)
+
+    def test_disconnect_bound_removes_an_undecryptable_local_connection(self):
+        self.connect()
+        previous = self.service.connection_status(INSTALLATION_ID)["authorization"]["id"]
+        other = "auth_" + "0" * 32
+        self.assertNotEqual(previous, other)
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute(
+                "UPDATE connections SET ciphertext = ? WHERE installation_id = ?",
+                (b"corrupted", INSTALLATION_ID),
+            )
+
+        mismatch = self.service.disconnect_bound(INSTALLATION_ID, other)
+        self.assertTrue(mismatch["disconnected"])
+        self.assertTrue(mismatch["connectionChanged"])
+        self.assertFalse(mismatch["serverDeleted"])
+        self.assertEqual(mismatch["authorizationId"], other)
+        self.assertTrue(self.store.connection_exists(INSTALLATION_ID))
+
+        result = self.service.disconnect_bound(INSTALLATION_ID, previous)
+        self.assertTrue(result["disconnected"])
+        self.assertFalse(result["revocationPending"])
+        self.assertTrue(result["serverDeleted"])
+        self.assertEqual(result["authorizationId"], previous)
+        self.assertEqual(result["otherPhones"], 0)
+        self.assertFalse(self.store.connection_exists(INSTALLATION_ID))
+        self.assertEqual(self.client.revoke_count, 0)
+
+        replay = self.service.disconnect_bound(INSTALLATION_ID, previous)
+        self.assertTrue(replay["disconnected"])
+        self.assertFalse(replay["revocationPending"])
+        self.assertTrue(replay["serverDeleted"])
+        self.assertFalse(replay["connectionChanged"])
+        self.assertEqual(replay["authorizationId"], previous)
+
+    def test_disconnect_bound_removes_an_undecryptable_linked_connection(self):
+        service = self.own_connections()
+        first, second = INSTALLATION_ID, "inst_v2_" + "b" * 32
+        self.connect_phone(service, first)
+        self.connect_phone(service, second)
+        previous = service.connection_status(first)["authorization"]["id"]
+        other = "auth_" + "f" * 32
+        self.assertNotEqual(previous, other)
+        grant_id = self.store.active_grant_for_authorization(previous)
+        self.assertIsNotNone(grant_id)
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute(
+                "UPDATE connections SET key_id = ? WHERE installation_id = ?",
+                ("retired-key", grant_id),
+            )
+
+        mismatch = service.disconnect_bound(first, other)
+        self.assertTrue(mismatch["disconnected"])
+        self.assertTrue(mismatch["connectionChanged"])
+        self.assertFalse(mismatch["serverDeleted"])
+        self.assertEqual(mismatch["authorizationId"], other)
+        self.assertTrue(self.store.connection_exists(grant_id))
+
+        left = service.disconnect_bound(first, previous)
+        self.assertEqual(
+            (
+                left["disconnected"],
+                left["revocationPending"],
+                left["otherPhones"],
+                left["serverDeleted"],
+                left["authorizationId"],
+            ),
+            (True, False, 1, False, previous),
+        )
+        self.assertTrue(self.store.connection_exists(grant_id))
+        self.assertEqual(self.client.revoke_count, 0)
+
+        first_replay = service.disconnect_bound(first, previous)
+        self.assertEqual(
+            (
+                first_replay["disconnected"],
+                first_replay["connectionChanged"],
+                first_replay["otherPhones"],
+                first_replay["serverDeleted"],
+                first_replay["authorizationId"],
+            ),
+            (True, False, 1, False, previous),
+        )
+
+        last = service.disconnect_bound(second, previous)
+        self.assertEqual(
+            (
+                last["disconnected"],
+                last["revocationPending"],
+                last["otherPhones"],
+                last["serverDeleted"],
+                last["authorizationId"],
+            ),
+            (True, False, 0, True, previous),
+        )
+        self.assertFalse(self.store.connection_exists(grant_id))
+        self.assertIsNone(self.store.active_grant_for_authorization(previous))
+        self.assertEqual(self.client.revoke_count, 0)
+
+        second_replay = service.disconnect_bound(second, previous)
+        self.assertEqual(
+            (
+                second_replay["disconnected"],
+                second_replay["revocationPending"],
+                second_replay["serverDeleted"],
+                second_replay["connectionChanged"],
+                second_replay["authorizationId"],
+            ),
+            (True, False, True, False, previous),
+        )
 
     def test_idle_connection_is_revoked_by_maintenance(self):
         self.connect()

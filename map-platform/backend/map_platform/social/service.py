@@ -476,9 +476,11 @@ class SocialService:
             c.execute(update(content).where(content.c.id == item["id"]).values(title=title, revision=item["revision"] + 1))
         return dict(row(c, content, content.c.id == item["id"]))
 
-    def delete_library_route(self, c, actor, route_id):
+    def delete_library_route(self, c, actor, route_id, *, expected=None):
         self.db.lock(c, actor)
         item = self.library_row(c, actor, route_id)
+        if expected is not None and expected != (item["id"], item["revision"]):
+            raise SocialError("library_route_changed", 409)
         return self.delete_content(c, actor, item["id"])
 
     def library_routes(self, c, actor):

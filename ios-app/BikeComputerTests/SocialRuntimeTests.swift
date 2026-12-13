@@ -50,6 +50,9 @@ private final class RideFixture: SocialRideNetworking {
     var held:CheckedContinuation<Void,Never>?
     var stateFailures=0,socketDrops=0
     var roomID = "ride-1"
+    var serverTime = 1000.0
+    var customRiders: [[String: Any]]?
+    var readStartOffsets: [Duration] = []
     var holdMessages = false, holdRead = false
     var heldMessages: CheckedContinuation<Void, Never>?
     var heldRead: CheckedContinuation<Void, Never>?
@@ -58,11 +61,18 @@ private final class RideFixture: SocialRideNetworking {
     private(set) var sockets:[SocketFixture]=[]
     var snapshot:URLSessionWebSocketTask.Message { .data(try! JSONSerialization.data(withJSONObject:room)) }
     var room:[String:Any] {
-        ["id":roomID,"owner":"owner","title":"Test","status":"active","expiresAt":100000.0,
-         "route":[:],"members":[],"riders":dropSocket ? [["profile":["id":"friend","displayName":"Friend"],
-            "latitude":1.0,"longitude":2.0,"capturedAt":1000.0,"receivedAt":1000.0,
-            "horizontalAccuracy":5.0,"sequence":1,"age":0.0]] : [],
-         "sharing":serverSharing,"stats":serverStats,"epoch":"consent-\(leaseEpoch)","serverTime":1000.0,"sharingExpiresAt":15400.0]
+        let ridersPayload: [[String: Any]] = customRiders ?? (dropSocket ? [["profile":["id":"friend","displayName":"Friend"],
+            "latitude":1.0,"longitude":2.0,"capturedAt":serverTime,"receivedAt":serverTime,
+            "horizontalAccuracy":5.0,"sequence":1,"age":0.0]] : [])
+        return ["id":roomID,"owner":"owner","title":"Test","status":"active","expiresAt":100000.0,
+         "route":[:],"members":[],"riders":ridersPayload,
+         "sharing":serverSharing,"stats":serverStats,"epoch":"consent-\(leaseEpoch)","serverTime":serverTime,"sharingExpiresAt":15400.0]
+    }
+    func timedRequest(_ path: String, method: String, body: Data?, contentType: String, query: [URLQueryItem]) async throws -> SocialTimedResponse {
+        let offset = (method == "GET" && !path.hasSuffix("/messages") && !readStartOffsets.isEmpty) ? readStartOffsets.removeFirst() : .zero
+        let startedAt = ContinuousClock.now.advanced(by: offset)
+        let data = try await request(path, method: method, body: body, contentType: contentType, query: query)
+        return SocialTimedResponse(data: data, startedAt: startedAt)
     }
     func selected() throws -> SocialGroupRide {
         try JSONDecoder().decode(SocialGroupRide.self,from:JSONSerialization.data(withJSONObject:room))
@@ -129,9 +139,11 @@ private final class RideFixture: SocialRideNetworking {
 private final class AuthFixture: SocialAuthenticating {
     var generation=UUID()
     var refreshes:[Bool]=[]
+    var switchDuringToken = false
     var failure: SocialFailure?
     func token(forceRefresh:Bool) async throws -> String {
         if let failure { throw failure }
+        if switchDuringToken { generation = UUID() }
         refreshes.append(forceRefresh);return forceRefresh ? "fresh" : "original"
     }
 }
@@ -141,12 +153,33 @@ private final class HTTPFixture: @unchecked Sendable {
     var requests:[URLRequest]=[]
     var failFirst=false
     var responseCode:String?
-    func reset(failing:Bool, responseCode:String? = nil) { lock.lock();defer{lock.unlock()};requests=[];failFirst=failing;self.responseCode=responseCode }
+    var firstDelay: TimeInterval = 0
+    var firstFinishedAt: ContinuousClock.Instant?
+    func firstAttemptEnded() -> ContinuousClock.Instant? {
+        lock.lock(); defer { lock.unlock() }
+        return firstFinishedAt
+    }
+    func reset(failing:Bool, responseCode:String? = nil, firstDelay: TimeInterval = 0) {
+        lock.lock();defer{lock.unlock()}
+        requests=[];failFirst=failing;self.responseCode=responseCode
+        self.firstDelay=firstDelay;firstFinishedAt=nil
+    }
     func respond(_ request:URLRequest) throws -> (Int,Data) {
-        lock.lock();defer{lock.unlock()};requests.append(request)
-        if failFirst && requests.count==1 { throw URLError(.timedOut) }
-        if let responseCode { return (403,try JSONSerialization.data(withJSONObject:["code":responseCode])) }
-        return (requests.count==1 ? 401 : 200,Data("{\"ok\":true}".utf8))
+        let count: Int, shouldFail: Bool, code: String?, delay: TimeInterval
+        lock.lock()
+        requests.append(request)
+        count = requests.count
+        shouldFail = failFirst
+        code = responseCode
+        delay = count == 1 ? firstDelay : 0
+        lock.unlock()
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+        if count == 1 {
+            lock.lock(); firstFinishedAt = ContinuousClock.now; lock.unlock()
+        }
+        if shouldFail && count==1 { throw URLError(.timedOut) }
+        if let code { return (403,try JSONSerialization.data(withJSONObject:["code":code])) }
+        return (count==1 ? 401 : 200,Data("{\"ok\":true}".utf8))
     }
 }
 private final class ProtocolFixture: URLProtocol, @unchecked Sendable {
@@ -338,6 +371,7 @@ struct SocialRuntimeTests {
         try await automaticJoinSharing()
         try await SocialSavedRouteSharingTests.run()
         try await AccountRouteLibrarySyncTests.run()
+        try await StravaDisconnectTests.run()
         try await profileMutationSerialization()
         try await photoSubscriberCancellationAndRetry()
         try await capabilitySnapshotReconciliation()
@@ -475,6 +509,12 @@ struct SocialRuntimeTests {
         let client=BicinoSocialClient(session:auth,baseURL:URL(string:"https://social.example.test/v1/social"),urlSession:urlSession)
         _ = try await client.json("group-rides/preview",method:"POST",body:["code":"secret-is-in-the-body"])
         require(auth.refreshes==[false,true],"401 causes one forced token refresh")
+        auth.switchDuringToken = true
+        do {
+            _ = try await client.json("library/routes", method: "POST", body: ["title":"private"])
+            preconditionFailure("must stop before sending a stale account request")
+        } catch SocialFailure.accountChanged {}
+        auth.switchDuringToken = false
         let requests=ProtocolFixture.state.requests
         require(requests.count==2 && requests[0].value(forHTTPHeaderField:"Idempotency-Key")==requests[1].value(forHTTPHeaderField:"Idempotency-Key"),"authentication retries preserve their operation key")
         require(requests[0].url!.path=="/v1/social/group-rides/preview","capability code is absent from request URL")
@@ -515,6 +555,23 @@ struct SocialRuntimeTests {
             _ = try await orchestrator.delete(profileID:"owner",accountUID:"uid-owner",reauthenticate:{ nil })
             preconditionFailure("unconfirmed deletion must not be treated as complete")
         } catch SocialFailure.server("account_unavailable") { }
+        // PRIV-012: GET retries use the successful attempt's start time; transport-retried
+        // mutations keep the first attempt's start time so idempotent replays stay bounded.
+        ProtocolFixture.state.reset(failing: true, firstDelay: 0.15)
+        let timedGet = try await client.timedRequest("group-rides/ride-1", method: "GET")
+        require(ProtocolFixture.state.requests.count == 2, "timed-out GET retried once")
+        require(timedGet.startedAt >= ProtocolFixture.state.firstAttemptEnded()!,
+                "retried GET uses the retry attempt clock instead of the timed-out attempt")
+        ProtocolFixture.state.reset(failing: false, firstDelay: 0.15)
+        let refreshedGet = try await client.timedRequest("group-rides/ride-1", method: "GET")
+        require(ProtocolFixture.state.requests.count == 2, "401 GET retried after token refresh")
+        require(refreshedGet.startedAt >= ProtocolFixture.state.firstAttemptEnded()!,
+                "401-retried GET uses the post-refresh attempt clock")
+        ProtocolFixture.state.reset(failing: true, firstDelay: 0.15)
+        let timedPost = try await client.timedRequest("group-rides/ride-1/consent", method: "POST", body: Data("{}".utf8))
+        require(ProtocolFixture.state.requests.count == 2, "timed-out mutation retried once")
+        require(timedPost.startedAt < ProtocolFixture.state.firstAttemptEnded()!,
+                "transport-retried mutation keeps its first attempt clock for idempotent replay safety")
         urlSession.invalidateAndCancel()
 
         let secret="capability-secret-1234567890"
@@ -663,6 +720,57 @@ struct SocialRuntimeTests {
             if service.ride != nil { failures.append("ASP-005: group snapshot survived confirmed identity loss: \(failure)") }
             service.reset()
         }
+
+        // PRIV-012: a slow initial GET does not permanently inflate rider ages after reconnect.
+        let slowStart = RideFixture()
+        slowStart.serverTime = 1030.0
+        slowStart.customRiders = [["profile": ["id": "friend", "displayName": "Friend"],
+            "latitude": 1.0, "longitude": 2.0, "capturedAt": 1030.0, "receivedAt": 1030.0,
+            "horizontalAccuracy": 5.0, "sequence": 1, "age": 0.0]]
+        slowStart.readStartOffsets = [.seconds(-30), .zero]
+        let slowService = LiveRideService(client: slowStart, pollNanoseconds: 10_000_000, reconnectNanoseconds: 10_000_000)
+        try await slowService.select(slowStart.selected())
+        try await wait { !slowStart.sockets.isEmpty }
+        slowStart.sockets[0].queue.append(slowStart.snapshot)
+        try await wait { slowStart.sockets[0].delivered >= 1 && !slowService.riders.isEmpty }
+        if slowService.riders.count != 1 || slowService.riders[0].age(at: Date()) < SocialRiderMapMotion.freshAge {
+            failures.append("PRIV-012: initial slow-GET upper bound did not conservatively age first frame")
+        }
+        // Trigger reconnect GET, which returns a tight clock and refreshes snapshotClock.
+        slowStart.sockets[0].queue.append(.string("{}"))
+        try await wait { slowStart.sockets.count >= 2 }
+        slowStart.sockets[1].queue.append(slowStart.snapshot)
+        try await wait { slowStart.sockets[1].delivered >= 1 && slowService.notice == nil }
+        if slowService.riders.count != 1 || slowService.riders[0].age(at: Date()) >= SocialRiderMapMotion.freshAge {
+            failures.append("PRIV-012: reconnect GET did not refresh inflated snapshotClock for fresh live riders")
+        }
+        slowService.reset()
+
+        // PRIV-011: waiting for stopSharing() when switching rides does not double-count initial rider age.
+        let switching = RideFixture()
+        switching.serverTime = 1030.0
+        let switchService = LiveRideService(client: switching, pollNanoseconds: 10_000_000, reconnectNanoseconds: 10_000_000)
+        try await switchService.select(switching.selected())
+        switching.roomID = "ride-2"
+        switching.customRiders = [["profile": ["id": "friend", "displayName": "Friend"],
+            "latitude": 1.0, "longitude": 2.0, "capturedAt": 1000.0, "receivedAt": 1000.0,
+            "horizontalAccuracy": 5.0, "sequence": 1, "age": 30.0]]
+        switching.holdStop = true
+        let nextRide = try switching.selected()
+        let selectTask = Task { try await switchService.select(nextRide) }
+        try await wait { switching.held != nil }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        switching.held?.resume(); switching.held = nil
+        try await selectTask.value
+        if let initialRider = switchService.ride?.riders.first {
+            if abs(initialRider.age(at: Date()) - initialRider.ageSeconds) > 0.1 {
+                failures.append("PRIV-011: stopSharing() wait was double-counted on initial rider snapshot")
+            }
+        } else {
+            failures.append("PRIV-011: initial rider missing after ride switch")
+        }
+        switchService.reset()
+
         return failures
     }
 

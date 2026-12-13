@@ -72,7 +72,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         let session = social.session
         return AccountRouteLibrarySync(client: social.client, store: routeLibrary,
                                        currentGeneration: { session.generation },
-                                       currentOwner: { session.state == .signedIn ? session.currentUID : nil })
+                                       currentOwner: { session.verifiedAccountUID })
     }()
     let bicinoServiceSession: BicinoServiceSession
     let stravaIntegrationCoordinator: StravaIntegrationCoordinator
@@ -207,6 +207,33 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         )
         .store(in: &cancellables)
         let routeLibrarySync = self.routeLibrarySync
+        routeLibrarySync.onBindingsChanged = { [weak routeLibrary] in
+            routeLibrary?.objectWillChange.send()
+        }
+        social.onAccountDeleted = { [weak routeLibrarySync] accountUID in
+            routeLibrarySync?.retireDeletedAccount(owner: accountUID)
+        }
+        routeLibrary.canEditAccountRoute = { [weak routeLibrarySync] id in
+            routeLibrarySync?.canEdit(id) == true
+        }
+        stravaIntegrationCoordinator.accountGeneration = { [weak self] in
+            self?.social.session.generation
+        }
+        routeLibrary.onNewAccountRoute = { [weak routeLibrarySync] route in
+            guard AccountRouteSyncPlannerV1.syncedProviderIDs.contains(route.providerID) else { return }
+            routeLibrarySync?.recordNewRoute(route.id, hash: route.contentHash)
+        }
+        routeLibrary.canAttachAccountRoute = { [weak self] id in
+            guard let self, self.social.capabilities.routeLibrary else { return false }
+            return self.routeLibrarySync.canAttach(id)
+        }
+        routeLibrary.onAttachAccountRoute = { [weak self] id, hash in
+            guard let self, self.routeLibrarySync.canAttach(id),
+                  self.routeLibrary.routes.contains(where: { $0.id == id && $0.contentHash == hash }) else { return }
+            self.routeLibrarySync.recordNewRoute(id, hash: hash)
+            self.routeLibrary.objectWillChange.send()
+            self.syncAccountRouteLibrary()
+        }
         routeLibrary.onRouteDeletedByRider = { [weak routeLibrarySync] routeID in
             routeLibrarySync?.recordLocalDeletion(routeID: routeID)
         }
@@ -516,7 +543,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     /// One account route library round when the signed-in server supports it.
     func syncAccountRouteLibrary() {
         guard social.capabilities.routeLibrary, social.session.state == .signedIn,
-              let owner = social.session.currentUID else { return }
+              let owner = social.session.verifiedAccountUID else { return }
         Task { [routeLibrarySync] in await routeLibrarySync.sync(owner: owner) }
     }
 
@@ -545,6 +572,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         DiagnosticsBrokerClient.shared.setActive(isActive)
         coordinator.setApplicationActive(isActive)
         if isActive {
+            if social.deletion.pending != nil {
+                Task { [social] in await social.recoverDeletion() }
+            }
             // SwiftUI can publish its phase before UIKit commits applicationState.
             DispatchQueue.main.async {
                 DiagnosticsCollectionCoordinator.shared.resumeIfPossible()
