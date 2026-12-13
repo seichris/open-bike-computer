@@ -5,6 +5,25 @@
 
 namespace map_transfer {
 
+// The 1.75 SDMMC path acknowledged a 1,564-byte rollback record but read
+// back three zero sectors followed by the correct 28-byte tail. Keep each
+// metadata request below FatFs's minimum sector size so it uses its file
+// buffer even on sector boundaries. Payload streaming keeps its own I/O.
+// The caller must still sync, close and verify the complete file.
+template <typename WriteAll>
+bool writeMapMetadata(const std::string &text, WriteAll writeAll) {
+  constexpr size_t kChunkBytes = 256;
+  size_t offset = 0;
+  while (offset < text.size()) {
+    const size_t remaining = text.size() - offset;
+    const size_t count = remaining < kChunkBytes ? remaining : kChunkBytes;
+    if (!writeAll(text.data() + offset, count)) return false;
+    offset += count;
+  }
+  return true;
+}
+
+
 // Binary files use checked POSIX I/O: newlib stream-lock allocation can abort
 // under internal-memory pressure. Preserve sticky errors and exact EOF rules.
 class MapReadFile {

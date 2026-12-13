@@ -5374,7 +5374,9 @@ bool MapTransferInstaller::writeTextFile(const std::string &path,
   storageMutationBoundary("write", path, false);
   // A full FAT volume can accept zero bytes without failing the call.
   errno = 0;
-  const bool written = descriptor_file::writeAll(output.get(), text.data(), text.size());
+  const bool written = writeMapMetadata(text, [&](const char *bytes, size_t count) {
+    return descriptor_file::writeAll(output.get(), bytes, count);
+  });
   storageMutationBoundary("write", path, true);
   storageMutationBoundary("flush", path, false);
   // Raw writes have no userspace buffer; retain the mutation boundary
