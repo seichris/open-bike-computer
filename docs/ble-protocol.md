@@ -453,6 +453,34 @@ changes reply using the same status layout with `bond` in place of a nonce.
 A still-encrypted or failed change returns `ERROR|bond_encrypted` or
 `ERROR|bond_change_failed`.
 
+Two-link firmware stores Music bond state in `bleOwner/amsBondV2` and migrates
+existing `amsBondV1` records. On a claimed board with no record of either
+version, it preserves existing NimBLE peers as `Legacy` for the current owner.
+This lets iOS restore encryption before the app signs in. Deleting the board's
+keys during upgrade can prevent reconnection with CoreBluetooth error 14
+(`Peer removed pairing information`).
+
+Restored `Legacy` and `LegacyRetiring` links carry encrypted traffic. The
+client still has 12 seconds to authenticate. Encryption alone grants no
+ownership, reserved slot, ride control or Music access. The device rejects
+fresh pairing outside an authorized window.
+
+- With one historical peer, tapping Pair on the device promotes that peer to
+  `Active` only when the authenticated owner link proves it restored the
+  same key. An unencrypted owner link can start fresh pairing.
+- With several historical peers, direct Pair is unavailable. Use
+  `BOND_RETIRE`, forget the accessory in iOS and complete `BOND_ERASE`.
+  Cancelling retirement returns `LegacyRetiring` to `Legacy`.
+- `LINK_STATUS` reports `Legacy` as `encrypted` on the restored owner link
+  and `stored` otherwise. Both `LegacyRetiring` and `Erasing` report
+  `retiring`. Any connected link using an active or historical key blocks
+  `BOND_ERASE`.
+
+The board saves `Active` before pruning replaced keys. Guided erasure saves
+`Erasing` before deleting keys and writes an explicit `None` on completion.
+This distinguishes interrupted cleanup from a first upgrade. A failed read
+disables pairing until storage can be reconciled.
+
 #### Watch selection and reconciliation
 
 The iPhone publishes the active ownership-v2 DeviceID to Watch in a versioned
@@ -1491,16 +1519,12 @@ document: the device is a GATT client of the iPhone's own Apple Media Service
   (a title with nothing drawable shows "Now playing").
 - Bond lifetime. iOS encrypts every later connection to a bonded accessory
   and refuses to connect ("Peer removed pairing information") once the
-  accessory's half is missing. Music firmware therefore never erases bonds,
-  not even when the owner is cleared; a bond alone grants nothing, because the
-  media service is read only on the owner's session. Every other profile still
-  erases bonds at boot, as before: after a board paired for Music is flashed
-  with such a profile, that iPhone must forget the Bicino in Settings >
-  Bluetooth before it can connect. Erasing the device's settings storage
-  removes the bonds together with the advertised identity, so the phone then
-  sees a new accessory. The store holds three bonds and 24 subscription
-  records in all (one phone uses up to six); a fourth phone replaces the
-  oldest bond.
+  accessory's half is missing. Older one-link Music firmware kept bonds
+  across restarts. Two-link diagnostic firmware migrates them as described
+  above. Profiles without Music, including production one-link firmware,
+  clear bonds at boot. After switching to such a profile, forget the
+  corresponding accessory in iOS Settings > Bluetooth to reconnect. Erasing
+  settings also removes the advertised identity, so iOS sees a new accessory.
 - Changed attribute table. iOS keeps the attribute table of a bonded accessory
   between connections and reads it again only after a Service Changed
   indication (`2A05` in the Generic Attribute service, which the stack

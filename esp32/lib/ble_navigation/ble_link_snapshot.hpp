@@ -50,6 +50,7 @@ struct Link : Key {
   bool encrypted = false;
   bool media = false;
   bool bondProven = false;
+  bool legacyBond = false;
   bool writer = false;
   bool closing = false;
   uint16_t mtu = 23;

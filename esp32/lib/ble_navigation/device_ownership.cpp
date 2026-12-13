@@ -434,12 +434,16 @@ std::string hardwareDeviceIdHex() {
 }
 
 bool DeviceOwnership::begin() {
+  initialized_ = false;
+  deviceIdIntegrityValid_ = true;
   if (!loadOrCreateDeviceId()) {
     return false;
   }
   if (!loadOwner()) {
     // If ownership storage cannot be read, keep the device locked. Treating an
     // I/O failure as "unclaimed" would silently re-enable the shared v1 key.
+    ownerId_.fill(0);
+    ownerKey_.fill(0);
     claimed_ = true;
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;
@@ -448,6 +452,8 @@ bool DeviceOwnership::begin() {
     // Never bind an otherwise valid owner record to a newly minted identity.
     // Stay recoverably locked until the physical owner-reset action removes
     // the orphaned record.
+    ownerId_.fill(0);
+    ownerKey_.fill(0);
     claimed_ = true;
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;
@@ -485,6 +491,7 @@ bool DeviceOwnership::begin() {
   if (deviceName_.empty()) {
     deviceName_ = defaultDeviceName();
   }
+  initialized_ = true;
   return true;
 }
 
@@ -725,10 +732,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
       // durable revocation receipt belongs to the prior owner and must survive
       // every failed new-owner write boundary.
       if (!clearOwnerStorage(false, true)) {
-        claimed_ = true;
-        ownerRecordValid_ = false;
-        legacyAuthenticationAllowed_ = false;
-        clearSessions();
+        lockOwnerState();
       }
       clearPairing();
       return result;
@@ -1148,14 +1152,19 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
                                          hexEncode(receiptProof.data(),
                                                    receiptProof.size()),
                                      protectedResponse, link)) {
+      lockOwnerState();
       result.response = "ERROR|unpair_persistence_failed";
       return result;
     }
     // A durable, signed revocation tombstone is the point of no return.
     // Queue the caller-only encrypted receipt before clearing keys. Reboot
     // finishes any interrupted storage cleanup using the same tombstone.
-    if (receiptSink_) receiptSink_(link, protectedResponse);
+    if (receiptSink_) {
+      receiptSink_(link, protectedResponse);
+      result.receiptQueued = true;
+    }
     if (!clearOwnerStorage(false, true)) {
+      lockOwnerState();
       result.response = "ERROR|unpair_persistence_failed";
       return result;
     }
@@ -1601,6 +1610,19 @@ bool DeviceOwnership::clearWatchControllerStorage(Preferences &preferences) {
   return false;
 }
 
+void DeviceOwnership::lockOwnerState() {
+  clearActiveWatchControllerMemory();
+  clearStagedWatchControllerMemory();
+  watchControllerStorageValid_ = false;
+  ownerId_.fill(0);
+  ownerKey_.fill(0);
+  claimed_ = true;
+  ownerRecordValid_ = false;
+  legacyAuthenticationAllowed_ = false;
+  clearPairing();
+  clearSessions();
+}
+
 bool DeviceOwnership::clearOwner() {
   return clearOwnerStorage(false, false);
 }
@@ -1626,10 +1648,7 @@ bool DeviceOwnership::clearOwnerStorage(bool preserveSession,
   preferences.end();
   if (!watchControllerRemoved || !ownerIdRemoved || !ownerKeyRemoved ||
       !nameRemoved || !markerRemoved || !receiptRemoved) {
-    claimed_ = true;
-    ownerRecordValid_ = false;
-    legacyAuthenticationAllowed_ = false;
-    clearSessions();
+    lockOwnerState();
     return false;
   }
   ownerId_.fill(0);

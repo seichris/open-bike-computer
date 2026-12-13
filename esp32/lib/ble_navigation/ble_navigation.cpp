@@ -754,6 +754,7 @@ static Link representativeLink() {
 }
 
 static std::atomic<bool> twoLinkAvailable{false};
+static std::atomic<bool> ownershipStateValidSnapshot{false};
 static std::atomic<bool> watchRegistered{false};
 static std::atomic<uint32_t> fastRecoveryStartedMs{0};
 static std::atomic<bool> advertisingChanged{false};
@@ -2284,13 +2285,18 @@ static void writerChanged(WriterChange change) {
   workout_telemetry_runtime::beginAuthenticatedResynchronization();
 }
 
-static void publishSessionsLocked(uint32_t now, bool deregistered = false) {
+static void publishSessionsLocked(uint32_t now, bool deregistered = false,
+                                  bool holdForReceipt = false) {
   const bool claimed = deviceOwnership.isClaimed();
-  const bool acceptsTwo = BICINO_TWO_LINK && claimed && !firmware_maintenance::active();
+  device_ownership::OwnerId validOwner{};
+  const bool ownershipValid = deviceOwnership.validOwnerState(validOwner);
+  ownershipStateValidSnapshot.store(ownershipValid, std::memory_order_release);
+  const bool acceptsTwo = BICINO_TWO_LINK && claimed && ownershipValid &&
+                          !firmware_maintenance::active();
   twoLinkAvailable.store(acceptsTwo);
   watchRegistered.store(deviceOwnership.hasWatchController());
   const uint32_t hold = ownership_disconnect_policy::holdMs(
-      deregistered, firmware_maintenance::active());
+      deregistered || holdForReceipt, firmware_maintenance::active());
   bool authenticated = false;
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
     for (const Link &s : r.slots()) {
@@ -2302,12 +2308,21 @@ static void publishSessionsLocked(uint32_t now, bool deregistered = false) {
       if (s.session != id || s.role != role)
         r.setSession(s, role, id, now);
       authenticated |= id != 0;
-      if (deregistered || (ended && !s.media)) {
+      if (deregistered || (ended && !s.media) ||
+          (!ownershipValid &&
+           (ended || s.media || s.bondProven || s.legacyBond))) {
         r.update(s, [&](Link &slot) {
-          slot.closing = true;
-          slot.closeAt = now + hold;
-          slot.localCause = static_cast<uint8_t>(
-              ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated);
+          if (!ownershipValid || deregistered) {
+            slot.media = false;
+            slot.bondProven = false;
+            slot.legacyBond = false;
+          }
+          if (ownership_disconnect_policy::acceptsRequest(slot.closing)) {
+            slot.closing = true;
+            slot.closeAt = now + hold;
+            slot.localCause = static_cast<uint8_t>(
+                ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated);
+          }
         });
       }
     }
@@ -3507,7 +3522,19 @@ static void logAuthPayloadPreview(const std::string &value) {
 static void scheduleLinkPolicy();
 static void publishMedia();
 static std::atomic<bool> forgetMusicPending{false};
+static std::atomic<bool> disableMusicPending{false};
 static std::atomic<bool> pairingWindowOpen{false};
+
+// Host task only. Lock-free so publishMedia() can run under deviceOwnershipMutex.
+static void syncMusicBondInvalidation() {
+  if (forgetMusicPending.exchange(false, std::memory_order_acq_rel)) {
+    disableMusicPending.store(false, std::memory_order_release);
+    music_bond::forget();
+  } else if (disableMusicPending.exchange(false, std::memory_order_acq_rel) ||
+             !ownershipStateValidSnapshot.load(std::memory_order_acquire)) {
+    music_bond::disable();
+  }
+}
 static Recipient pairRequest;
 static portMUX_TYPE pairRequestMux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -3531,12 +3558,17 @@ static bool ownerOperationBusy() {
 }
 
 // Host task only. An active bond can carry media even with no app session.
-// A retiring one proves encryption for the erase check but carries no media.
+// A retiring or legacy bond proves encryption for the erase check but carries
+// no media.
 static void publishMedia() {
   if (!BICINO_TWO_LINK) return;
+  syncMusicBondInvalidation();
   const auto owner = ownerLink();
   music_bond::expire(owner);
-  const bool active = music_bond::state() == music_bond::State::Active &&
+  const bool ownershipValid =
+      ownershipStateValidSnapshot.load(std::memory_order_acquire);
+  const bool active = ownershipValid &&
+                      music_bond::state() == music_bond::State::Active &&
                       !firmware_maintenance::active();
   Link media;
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
@@ -3548,36 +3580,64 @@ static void publishMedia() {
     media = r.media();
   });
   pairingWindowOpen.store(music_bond::pairing());
-  const bool pairable = !firmware_maintenance::active() && owner.signedIn() &&
+  const bool pairable = ownershipValid && !firmware_maintenance::active() &&
+      owner.signedIn() &&
       owner.clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION &&
-      music_bond::state() != music_bond::State::Retiring;
+      music_bond::canPair(owner);
   apple_media::updateLinks(media, pairable, music_bond::pairing());
 }
 
-static void acceptMediaProof(const Link &link, bool accepted) {
+static void applyMediaProof(const Link &link, music_bond::Proof proof) {
+  const bool proven = proof == music_bond::Proof::Restored;
+  const bool legacy = proof == music_bond::Proof::LegacyRestored;
   Link replace;
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
-    if (!r.find(link).connected) return;
+    const auto existing = r.find(link);
+    if (!existing.connected) return;
     for (const auto &slot : r.slots()) {
-      if (slot.connected && slot != link && accepted && slot.bondProven) {
+      if (slot.connected && slot != link && proven &&
+          (slot.bondProven || slot.legacyBond)) {
         replace = slot;
-        r.update(slot, [](Link &s) { s.media = false; });
+        r.update(slot, [](Link &s) {
+          s.media = false;
+          s.bondProven = false;
+          s.legacyBond = false;
+        });
       }
     }
+    const bool hadMedia = existing.bondProven || existing.media;
     r.update(link, [&](Link &slot) {
       slot.peerKey = link.peerKey;
       slot.encrypted = link.encrypted;
-      slot.bondProven = accepted;
+      slot.bondProven = proven;
+      slot.legacyBond = legacy;
+      if (!proven) slot.media = false;
     });
-    if (!accepted) r.restartWindow(link, millis());
+    if (!proven && hadMedia) r.restartWindow(link, millis());
   });
   if (replace.connected)
     requestOwnershipDisconnect(replace, ble_disconnect_diagnostics::LocalCause::OwnershipLost);
-  if (link.encrypted && !accepted)
+  if (link.encrypted && !proven && !legacy)
     requestOwnershipDisconnect(link, ble_disconnect_diagnostics::LocalCause::OwnershipLost);
   publishMedia();
   advertisingChanged.store(true);
   ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
+}
+
+static void acceptMediaProof(const Link &link, bool accepted) {
+  applyMediaProof(link, accepted ? music_bond::Proof::Restored
+                                 : (link.encrypted ? music_bond::Proof::Reject
+                                                   : music_bond::Proof::None));
+}
+
+static bool readValidatedMusicOwner(music_bond::Owner &out) {
+  out = {};
+  if (!deviceOwnershipReady ||
+      !takeOwnershipMutex(pdMS_TO_TICKS(100), "music_bond_owner"))
+    return false;
+  const bool valid = deviceOwnership.validOwnerState(out);
+  xSemaphoreGive(deviceOwnershipMutex);
+  return valid;
 }
 
 static void updateLinkSecurity(ble_gap_event *event) {
@@ -3594,14 +3654,17 @@ static void updateLinkSecurity(ble_gap_event *event) {
     });
     return;
   }
-  const auto proof = music_bond::observe(link, link.encrypted, link.peerKey);
+  syncMusicBondInvalidation();
+  const auto proof = music_bond::observe(
+      link, link.encrypted, link.peerKey,
+      ownershipStateValidSnapshot.load(std::memory_order_acquire));
   if (proof == music_bond::Proof::AwaitKeys) return;
-  acceptMediaProof(link, proof == music_bond::Proof::Restored);
+  applyMediaProof(link, proof);
 }
 
 static void serviceMediaPolicy() {
   if (!BICINO_TWO_LINK) return;
-  if (forgetMusicPending.exchange(false)) music_bond::forget();
+  syncMusicBondInvalidation();
   portENTER_CRITICAL(&pairRequestMux);
   const auto request = pairRequest;
   pairRequest = {};
@@ -3609,9 +3672,12 @@ static void serviceMediaPolicy() {
   if (request.link.valid() && !ownerOperationBusy() &&
       takeOwnershipMutex(pdMS_TO_TICKS(100), "music_pair")) {
     const auto owner = ownerLink();
+    music_bond::Owner validatedOwner{};
     const bool permitted = owner.owns(request) &&
         owner.clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION &&
         deviceOwnership.isOwnerSession(owner) &&
+        deviceOwnership.validOwnerState(validatedOwner) &&
+        validatedOwner != music_bond::Owner{} &&
         !deviceOwnership.watchLeads(millis());
     if (!permitted && owner.owns(request) && deviceOwnership.watchLeads(millis()))
       sendProtectedAuthLocked(owner, "ERROR|ride_active");
@@ -3634,10 +3700,15 @@ static std::string ownerLinkCommand(const Link &source, const std::string &comma
       command.find_first_not_of("0123456789abcdef", 12) != std::string::npos))
     return "ERROR|bad_request";
   bool anyEncrypted = false;
+  bool sourceEncrypted = false;
   bool couldAdmit = false;
   withLinkRegistry(portMAX_DELAY, [&](const Registry &r) {
-    for (const auto &s : r.slots())
-      anyEncrypted |= s.connected && s.encrypted && s.bondProven;
+    for (const auto &s : r.slots()) {
+      const bool enc =
+          s.connected && s.encrypted && (s.bondProven || s.legacyBond);
+      anyEncrypted |= enc;
+      if (s == source) sourceEncrypted = enc;
+    }
     couldAdmit = twoLinkAvailable.load() &&
         (r.count() < ble_link_snapshot::kMaxLinks || r.byRole(LinkRole::Watch).connected);
   });
@@ -3654,13 +3725,15 @@ static std::string ownerLinkCommand(const Link &source, const std::string &comma
     publishMedia();
   }
   const auto state = music_bond::state();
+  const bool reportEncrypted = state != State::None && anyEncrypted;
   const char *name = state == State::None ? "none" :
-      state == State::Retiring ? "retiring" :
-      source.bondProven && source.encrypted ? "encrypted" : "stored";
+      (state == State::Retiring || state == State::LegacyRetiring ||
+       state == State::Erasing) ? "retiring" :
+      sourceEncrypted ? "encrypted" : "stored";
   if (status && couldAdmit && command.size() > 13 && command[12] == 'f')
     fastRecoveryStartedMs.store(now ? now : 1);
   return std::string("LINK_STATUS|") + (status ? command.substr(12) : "bond") +
-         (couldAdmit ? "|1|" : "|0|") + name + (anyEncrypted ? "|1" : "|0") +
+         (couldAdmit ? "|1|" : "|0|") + name + (reportEncrypted ? "|1" : "|0") +
          (watchLeads ? "|1" : "|0");
 }
 
@@ -3699,6 +3772,9 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
     using device_ownership::Event;
     const auto now = millis();
     const auto priorOwner = ownerLink();
+    device_ownership::OwnerId priorValidOwner{};
+    const bool wasOwnershipValid =
+        deviceOwnership.validOwnerState(priorValidOwner);
     const bool protectedCommand = source.signedIn() && !signedInTakeover;
     // Capability and lifecycle requests are authenticated with the very same
     // S2 frame path as other commands. A plaintext INFO cannot reach them.
@@ -3715,15 +3791,18 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
     }
     const auto event = ownershipResult.event;
     const bool deregistered = event == Event::Unpaired;
+    const bool holdForReceipt = deregistered || ownershipResult.receiptQueued;
+    device_ownership::OwnerId validOwner{};
+    const bool ownershipValid = deviceOwnership.validOwnerState(validOwner);
     if (ownershipResult.response == "LEASE_OK")
       rideLeaseRenewedAtMs.store(now ? now : 1, std::memory_order_release);
     if (event == Event::Paired)
       withLinkRegistry(portMAX_DELAY, [&](Registry &r) { r.restartWindow(source, now); });
-    publishSessionsLocked(now, deregistered);
+    publishSessionsLocked(now, deregistered, holdForReceipt);
     const auto changed = publishWriterLocked(now, event == Event::LeaseReleased);
     const auto current = lookupLink(source);
     const auto nextOwner = ownerLink();
-    if (!ownershipResult.response.empty() && !deregistered) {
+    if (!ownershipResult.response.empty() && !holdForReceipt) {
       const auto &answer = ownershipResult.response;
       if (protectedCommand) {
         // GET_NAME returns its own sealed result. Never send an unsealed
@@ -3745,6 +3824,14 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
       if (priorOwner.signedIn())
         endOwnerTransport(!nextOwner.signedIn());
       resetOwnerCapabilities();
+    }
+    if (!ownershipValid && !deregistered) {
+      music_bond::disable();
+      publishMedia();
+      if (wasOwnershipValid) {
+        ownershipAdvertisingDirty = true;
+        scheduleLinkPolicy();
+      }
     }
     if (ownership_ui_dispatch_policy::dispatchMatchedCommand(
             ownershipResult.matched, event, [&](Event update) {
@@ -8054,6 +8141,7 @@ public:
       endOwnerTransport(link.localCause != 0);
       resetOwnerCapabilities();
     }
+    music_bond::linkClosed(link);
     apple_media::linkClosed(link);
     publishMedia();
     if (!server->connected) {
@@ -9118,6 +9206,8 @@ void BLENavigationServer::init(const char *deviceName) try {
   std::string effectiveDeviceName = deviceName;
   std::string stableDeviceId;
   bool ownershipClaimed = true;
+  bool ownershipStateValid = false;
+  music_bond::Owner initialMusicOwner{};
   std::vector<uint8_t> manufacturerData;
   if (!deviceOwnershipMutex || !linkRegistryMutex || !notificationTransportMutex ||
       xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) != pdTRUE)
@@ -9136,10 +9226,16 @@ void BLENavigationServer::init(const char *deviceName) try {
       effectiveDeviceName = deviceOwnership.advertisedName();
       stableDeviceId = deviceOwnership.deviceIdHex();
       ownershipClaimed = deviceOwnership.isClaimed();
-      twoLinkAvailable.store(BICINO_TWO_LINK && ownershipClaimed && !maintenanceBoot);
+      ownershipStateValid = deviceOwnership.validOwnerState(initialMusicOwner);
+      twoLinkAvailable.store(BICINO_TWO_LINK && ownershipClaimed &&
+                             ownershipStateValid && !maintenanceBoot);
       watchRegistered.store(deviceOwnership.hasWatchController());
       manufacturerData = deviceOwnership.advertisementManufacturerData();
     }
+    ownershipStateValidSnapshot.store(ownershipStateValid,
+                                      std::memory_order_release);
+    forgetMusicPending.store(false, std::memory_order_release);
+    disableMusicPending.store(false, std::memory_order_release);
   }
   if (deviceOwnershipReady) {
     mapTransferHttp.setOperationDeviceID(stableDeviceId);
@@ -9183,7 +9279,8 @@ void BLENavigationServer::init(const char *deviceName) try {
   if (!pServer) return;
   pServer->advertiseOnDisconnect(false);
   ble_npl_event_init(&linkPolicyEvent, applyLinkPolicy, nullptr);
-  music_bond::configure(callbackLink, acceptMediaProof, maintenanceBoot);
+  music_bond::configure(callbackLink, acceptMediaProof, readValidatedMusicOwner,
+                        maintenanceBoot, ownershipStateValid, initialMusicOwner);
   apple_media::configurePairRequest(requestMusicPairing);
   pServer->setCallbacks(new MyBLEServerCallbacks(this));
 
@@ -9840,19 +9937,31 @@ bool BLENavigationServer::takeRendererBenchmarkWindowRequest(
 
 bool BLENavigationServer::forgetOwner() {
   bool cleared = false;
+  bool invalidated = false;
   if (deviceOwnershipReady && deviceOwnershipMutex != nullptr &&
       xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) == pdTRUE) {
-    cleared = deviceOwnership.isClaimed() && deviceOwnership.clearOwner();
-    if (cleared) {
-      publishSessionsLocked(millis(), true);
-      publishWriterLocked(millis());
+    const bool wasClaimed = deviceOwnership.isClaimed();
+    device_ownership::OwnerId beforeOwner{};
+    const bool wasValid = deviceOwnership.validOwnerState(beforeOwner);
+    cleared = wasClaimed && deviceOwnership.clearOwner();
+    device_ownership::OwnerId afterOwner{};
+    const bool isValidAfter = deviceOwnership.validOwnerState(afterOwner);
+    invalidated = wasClaimed && !cleared && wasValid && !isValidAfter;
+    if (cleared || invalidated) {
+      const uint32_t now = millis();
+      publishSessionsLocked(now, cleared);
+      publishWriterLocked(now);
+      if (cleared) {
+        forgetMusicPending.store(true, std::memory_order_release);
+      } else {
+        disableMusicPending.store(true, std::memory_order_release);
+      }
     }
     xSemaphoreGive(deviceOwnershipMutex);
   }
-  if (!cleared) {
+  if (!cleared && !invalidated) {
     return false;
   }
-  forgetMusicPending.store(true);
   scheduleLinkPolicy();
   writerChanged(WriterChange::Session);
   resetOwnerCapabilities();
@@ -9862,6 +9971,10 @@ bool BLENavigationServer::forgetOwner() {
   stopActiveDeviceTransfer();
   ownershipAdvertisingDirty = true;
   queueOwnershipUiUpdate();
+  if (!cleared) {
+    Serial.println("BLE: Physical owner clear failed after invalidation; locked");
+    return false;
+  }
   ownershipRestartRequestedMs.store(millis());
   ownershipRestartRequested.store(true);
   Serial.println("BLE: Owner cleared by physical recovery action");
