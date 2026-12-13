@@ -434,7 +434,10 @@ private struct DeviceScreenInstanceEditorView: View {
                 RideStatsLayoutEditorView(
                     layout: rideStatsLayoutBinding,
                     capabilities: capabilities,
-                    firmwareTarget: bleManager.firmwareTarget
+                    firmwareTarget: bleManager.firmwareTarget,
+                    language: bleManager.deviceLanguageRecord?.activeLanguage.flatMap {
+                        NavigationInstructionLanguageV1(rawValue: $0.code)
+                    } ?? .english
                 )
             }
 

@@ -6173,6 +6173,32 @@
         }
       },
       {
+        "name": "StayOnStreet",
+        "en": "{instruction} to stay on {street}",
+        "note": "The maneuver keeps the rider on the named road. {instruction} is an action such as Keep left or Turn right.",
+        "translations": {
+          "de": "{instruction}, um auf {street} zu bleiben",
+          "es": "{instruction} para seguir por {street}",
+          "fr": "{instruction} pour rester sur {street}",
+          "it": "{instruction} per rimanere su {street}",
+          "zh-Hans": "{instruction}，继续沿{street}行驶",
+          "zh-Hant": "{instruction}，繼續沿{street}前進"
+        }
+      },
+      {
+        "name": "StayOnRoad",
+        "en": "{instruction} to stay on this road",
+        "note": "The action stays complete when the bike draws the street name separately or the name cannot fit.",
+        "translations": {
+          "de": "{instruction}, um auf dieser Straße zu bleiben",
+          "es": "{instruction} para seguir por esta vía",
+          "fr": "{instruction} pour rester sur cette route",
+          "it": "{instruction} per rimanere su questa strada",
+          "zh-Hans": "{instruction}，沿路继续前行",
+          "zh-Hant": "{instruction}，沿路繼續前進"
+        }
+      },
+      {
         "name": "Merge",
         "en": "Merge",
         "note": "Join a larger road from a side road or a slip road.",

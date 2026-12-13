@@ -98,6 +98,22 @@ tools/dev-env python3 tools/generate_ride_stats_preview.py --lvgl-source /path/t
    for Chinese. Names use the advertised Latin repertoire.
 5. Review and regenerate the screen baseline as described below.
 
+## Street names on offline maps
+
+When a connected Bicino reports its languages, new map jobs put the
+Bicino’s selected language first, including the English fallback if needed.
+The phone keeps a matching regional spelling such as fr-CA. For Chinese it
+requests zh-Hans or zh-Hant explicitly so the extractor can find that script
+before falling back to a generic Chinese name. Other iPhone preferences fill
+the remaining places in order, up to three languages. Without a language
+record, the phone uses its own list. English remains the international fallback.
+
+Each map stores the available spellings and glyphs when it is built. Changing
+the Bicino language leaves existing maps intact. To change the street names
+on the active map, use the map language update in Settings. Local, Preferred
+and Local + Preferred choose among the installed spellings independently
+on Map and Map + Navigation. Availability depends on the source map data.
+
 ## Song and artist names
 
 Apple Media Service sends title, artist and album directly to the firmware.
@@ -117,10 +133,16 @@ tools/dev-env python3 esp32/tools/generate_media_spellings.py --uconv /opt/homeb
 
 ## Instruction templates
 
-Turn instructions are not drawn from `strings`: the app writes them and sends
-the sentence. Their wording lives in the same file, in the separate
-`instructionTemplates` section (localization plan, step 2), so one table
-serves the Bicino, the iPhone and the Watch.
+The iPhone and Watch render turns from `instructionTemplates` in the same
+file as the device strings. Both send the action and street as separate fields
+when there is a street. The firmware can still display a single field.
+
+A fork that keeps the rider on the current road uses `StayOnStreet` for the
+phone and Watch (“Keep left to stay on Main Street”). The bike uses
+`StayOnRoad` (“Keep left to stay on this road”) with the street on its own
+line. A turn onto a different road still uses the corresponding `Onto`
+form. The saved English sentence preserves this distinction in a V1 route
+without adding a new archive field.
 
 - `languages`: `en` first, then the app's six other languages.
 - `templates`: one entry per sentence form, with `name`, `en`, `note` and
@@ -144,11 +166,14 @@ by the iPhone and Watch targets: `NavigationInstructionLanguageV1`,
 `NavigationInstructionWriterV1` (in `NavigationInstructionWriter.swift`) turns
 a step's data (`NavigationTurnV1`: kind, street, exit, place, heading, a
 sign's destination, a crossing and walk lengths) into a sentence. The iPhone
-and Watch show and speak the app's language, the whole sentence; the Bicino
-gets English from the same templates until the firmware reports a language of
-its own, fitted to the packet (the street and place give way before the
-maneuver, the exit and a walk notice). These texts are not in `glyphs.json`
-yet: that comes with the device language setting.
+and Watch show and speak the app's language. Their shared packet encoder
+renders the structured turn in the language reported by the device. Names
+use the advertised Latin letter set. The template wording uses the firmware
+fonts directly, including the Chinese glyphs generated for the turn labels.
+The action has priority over the separate street when a write is short.
+The app stores its override per paired Bicino and removes it on forget or
+deregistration. The default follows the app, falling back to English when
+the connected image lacks that language.
 
 ### How a route stores its steps
 
@@ -188,8 +213,15 @@ against this tree and the commit in `protocol/fixtures/route-archive-v1/SOURCE`.
 Each reader must accept both versions of the GPX and saved-route archives.
 A shallow checkout fetches that exact commit when needed. Refreshing fixtures
 only writes `new-*.json` after both readers pass and the original writer
-reproduces the archived bytes. The archive schema is unchanged. This change
-keeps the existing single-field Bluetooth format.
+reproduces the archived bytes. The archive schema is unchanged. The device
+language protocol still requires the firmware rollout before the companion.
+
+When navigation starts on an older Bicino, the iPhone waits for a
+capability reply before displaying **Check for Firmware Update**. Tapping
+it opens the regular update and storage migration controls for that
+Bicino. The rider confirms installation separately. Dismissing the
+warning keeps navigation on the phone. If another device connects,
+the original shortcut cannot install an update on the new device.
 
 ## Tests
 

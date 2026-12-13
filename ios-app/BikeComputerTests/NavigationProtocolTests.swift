@@ -936,6 +936,7 @@ struct NavigationProtocolTests {
         testReplacementStepSelectionUsesUnambiguousGeometry()
         testCoordinatorPreviewsAndSelectsAlternateRoutes()
         testCoordinatorRequiresSelectionForSingleRoute()
+        testCoordinatorAsksForFirmwareUpdateWhenBicinoConnectsMidRide()
         testCoordinatorNavigationReclaimsWatchDirectBicino()
         testCoordinatorReroutesAndAppliesLatestRoute()
         testCoordinatorFallsBackToCarWhereCyclingIsUnavailable()
@@ -1056,6 +1057,7 @@ struct NavigationProtocolTests {
         testBLEManagerSendsAutomaticDisplayOffAfterCapabilityNegotiation()
         testBLEManagerSendsFriendMarkerScaleOnlyToSupportingFirmware()
         testBLEManagerSendsLocalTimeOnlyToClockFirmware()
+        testBLEManagerNegotiatesDeviceLanguage()
         testBLEManagerSendsAutomaticDisplayOffSetting()
         testBLEManagerRetriesAutomaticDisplayOffAfterQueuePressure()
         testBLEManagerSendsDisplayInactivityTimeouts()
@@ -1074,6 +1076,7 @@ struct NavigationProtocolTests {
         testNavigationEngineKeepsProgressAtRouteCrossing()
         testNavigationEngineResendsWhenBLEBecomesReady()
         testNavigationEngineDefersReconnectGPSUntilReadinessCommits()
+        testNavigationEngineSendsTurnsOnlyAfterDeviceLanguage()
         testNavigationEngineResendsGPSWhenQualityCapabilityArrives()
         testNavigationEngineResendsRouteGeometryNearLastLocation()
         testNavigationEngineRetriesRejectedRouteGeometryOnSameSegment()
@@ -1112,6 +1115,7 @@ struct NavigationProtocolTests {
         await testOfflineMapCatalogShareAndLinkContracts()
         await testOfflineMapCapabilitiesContract()
         await testOfflineMapClientRejectsUnsupportedRendererWithoutDowngrade()
+        testStreetLabelLanguagePriority()
         testStreetLabelMapContract()
         testBikeMapStreamGoldenVector()
         testBikeMapPOIIndexValidation()
@@ -4617,6 +4621,58 @@ struct NavigationProtocolTests {
         )
     }
 
+    /// CAP2 often arrives mid-ride. A Bicino that lacks the device language
+    /// gets no turns, so the rider is told then, not only at the start.
+    @MainActor
+    static func testCoordinatorAsksForFirmwareUpdateWhenBicinoConnectsMidRide() {
+        let header = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([RideBLEGeneratedProtocolV1.extendedFeatureTLVType, 4, 0x00, 0x40, 0x00, 0x00])
+        let languageRecord = Data([RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 5, 1, 0x01, 0x00, 0, 0])
+        for current in [false, true] {
+            let suite = "CoordinatorDeviceLanguage.\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let factory = TestNavigationDirectionsFactory()
+            let coordinator = BikeComputerCoordinator(
+                destinationStore: SavedDestinationStore(defaults: defaults),
+                directionsFactory: factory.makeTask,
+                startServices: false
+            )
+            let source = CLLocationCoordinate2D(latitude: 37.0, longitude: -122.0)
+            let destination = CLLocationCoordinate2D(latitude: 37.004, longitude: -122.0)
+            coordinator.planNavigation(
+                from: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: source))),
+                to: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: destination))),
+                transportType: RouteTransportTypes.cycling,
+                isTestMode: true
+            )
+            factory.tasks[0].succeed(with: [TestRoute(instructions: "Continue", coordinates: [source, destination])])
+            coordinator.selectRouteAlternative(coordinator.routeAlternatives[0].id)
+            coordinator.startSelectedRoute()
+            assert(coordinator.isNavigating, "the ride runs on the phone")
+            _ = waitForMainLoop(timeout: 0.2) { false }
+            assert(!coordinator.alert.isShowing, "no Bicino yet, so no update is asked for")
+
+            let manager = coordinator.bleManager
+            manager.isConnected = true
+            manager.isNavigationReady = true
+            assert(manager.handleDeviceCapabilitiesNotification(
+                current ? header + extendedWord + languageRecord : header
+            ), "the Bicino's capabilities arrive mid-ride")
+            if current {
+                _ = waitForMainLoop(timeout: 0.3) { false }
+                assert(!coordinator.alert.isShowing, "current firmware is not asked to update")
+            } else {
+                assert(waitForMainLoop(timeout: 1) { coordinator.alert.isShowing },
+                       "a Bicino without the device language is asked to update when it connects mid-ride")
+                assertEqual(coordinator.alert.message,
+                            String(localized: "Update your Bicino's firmware to see turn directions on it."),
+                            "the alert names the firmware update")
+            }
+            coordinator.stopNavigation()
+        }
+    }
+
     @MainActor
     static func testCoordinatorRequiresSelectionForSingleRoute() {
         let suite = "CoordinatorSingleRoute.\(UUID().uuidString)"
@@ -6735,6 +6791,21 @@ struct NavigationProtocolTests {
                     "Cafe Ost", "destination labels are spelled after controls become spaces")
         assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Ærø", maxBytes: 3),
                     "AEr", "destination labels are cut after they are spelled")
+        // With the European fonts a favorite keeps its letters and is cut between them.
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Büro • Zürich", maxBytes: 64, letterSet: .westernEuropean),
+                    "Büro • Zürich", "Western European fonts draw the umlauts of a favorite")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Ærø", maxBytes: 3, letterSet: .westernEuropean),
+                    "Ær", "a favorite is cut between whole letters")
+        assertEqual(DeviceDestinationCatalogBuilder.utf8Prefix("Łódź", maxBytes: 64, letterSet: .centralEuropean),
+                    "Łódź", "Central European fonts draw Polish letters")
+        let zurich = SavedDestination(name: "Zürich")
+        let asciiCatalog = DeviceDestinationCatalogBuilder.build(favorites: [zurich], generation: 1)
+        let europeanCatalog = DeviceDestinationCatalogBuilder.build(
+            favorites: [zurich], generation: 1, letterSet: .westernEuropean)
+        assertEqual(asciiCatalog.payload.items.first?.label, "Zurich", "ASCII fonts get the spelled name")
+        assertEqual(europeanCatalog.payload.items.first?.label, "Zürich", "the catalog spells to the device's letters")
+        assert(asciiCatalog.sourceFingerprint != europeanCatalog.sourceFingerprint,
+               "a new letter set publishes the catalog again")
         let controlOnlyBuild = DeviceDestinationCatalogBuilder.build(
             favorites: [
                 SavedDestination(name: "\u{1}\u{2}"),
@@ -10454,6 +10525,41 @@ struct NavigationProtocolTests {
             ),
             "renderer target 4 is refused before transfer without contour support"
         )
+    }
+
+    static func testStreetLabelLanguagePriority() {
+        func profile(_ language: RideBLEDeviceLanguageV1?, _ phone: [String]) -> OfflineMapJobRequest.LabelProfile {
+            OfflineMapJobRequest.labelProfile(for: language, phoneLanguages: phone)
+        }
+        let phone = ["en_us", "en-US", "it", "de-AT", "fr-CA"]
+        assertEqual(profile(nil, phone).preferredLanguages, ["en-US", "it", "de-AT"],
+                    "a map without a negotiated device keeps the phone's language order")
+        assertEqual(profile(nil, ["1a", "en--UK", "broken tag", "fr-123456789", ""]).preferredLanguages, ["en"],
+                    "invalid label tags cannot make the map job invalid")
+        assertEqual(profile(.de, phone).preferredLanguages, ["de-AT", "en-US", "it"],
+                    "promote a matching regional spelling without duplicating it")
+        assertEqual(profile(.fr, phone).preferredLanguages, ["fr-CA", "en-US", "it"],
+                    "select the matching region before limiting the request to three languages")
+        assertEqual(profile(.es, phone).preferredLanguages, ["es", "en-US", "it"],
+                    "a device override can add a language missing on the phone")
+        assertEqual(profile(.it, []).preferredLanguages, ["it"], "the international fallback is separate")
+        assertEqual(profile(.zhHans, ["zh-Hant", "en"]).preferredLanguages, ["zh-Hans", "zh-Hant", "en"],
+                    "the Chinese scripts are distinct")
+        let traditional = profile(.zhHant, ["zh_Hant_TW", "zh-Hans", "en"])
+        assertEqual(traditional.preferredLanguages, ["zh-Hant", "zh-Hant-TW", "zh-Hans"],
+                    "look up the exact Chinese script before falling back to a region or base")
+        let bounds = OfflineMapBounds(center: CLLocationCoordinate2D(latitude: 35, longitude: 136), sideLengthKm: 5)
+        let base = OfflineMapJobRequest.customBBox(bounds, labels: traditional)
+        for request in [base, base.withTopography(true, terrain: true), base.withMapPois(true)] {
+            let submission = request.forDevice(firmwareVersion: "1.0.0")
+                .identified(clientInstallationId: "test", clientRequestId: "language", installOnDevice: true)
+            assertEqual(submission.labels, traditional, "the job retains the selected languages through negotiation")
+            let encoded = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(submission)) as! [String: Any]
+            let labels = encoded["labels"] as! [String: Any]
+            assertEqual(labels["preferredLanguages"] as? [String], traditional.preferredLanguages,
+                        "the ordered list reaches the map job")
+            assertEqual(labels["internationalFallback"] as? String, "en", "preserve the international fallback")
+        }
     }
 
     static func testStreetLabelMapContract() {

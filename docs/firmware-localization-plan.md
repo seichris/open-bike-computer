@@ -2,12 +2,10 @@
 
 ## Implementation status, 2026-12-12
 
-The firmware and companion changes are separate. The string table and the
-route service's street and exit fields are already on main. This firmware
-change includes the generated contract, templates and preview assets for the
-phone. The phone and Watch still use their existing navigation path here.
-Hold the companion change until all supported boards have received the new
-firmware release. The behavior after both changes is described below.
+The firmware and companion changes ship separately. The string table and the
+route service's street and exit fields are already on main. This companion
+branch includes the firmware and the iPhone and Watch changes. Hold the
+companion release until the new firmware reaches all supported boards.
 
 - AMOLED offers English, German, Spanish, French, Italian and both forms
   of Chinese. E-paper advertises only the five Latin languages.
@@ -26,7 +24,10 @@ The simulator’s `tools/bicino_scenario.py --language CODE` sends setting 42,
 checks CAP2 again after reconnect and exercises short, legacy and long
 turns at MTU 185. The long turn uses both 120-byte fields and a protected
 269-byte write with response. The simulator checks both decoded fields
-against the original input. Its results cover the simulated link only.
+against the original input. Add `--language-lifecycle` to capture the
+waiting screen before a phone reconnects after a restart, check fallback
+to English and verify that a second simulated owner starts in English.
+These runs cover the simulated link only.
 
 ## Original estimates and decisions
 
@@ -718,9 +719,9 @@ gate.
   failing. Not yet measured on hardware.
 - How full FFat is on real devices, and how full the LVGL pool runs. Neither
   is measured anywhere.
-- How the "preferred" language of a map's street labels is chosen. It should
-  follow the same language as the device once this lands; I did not read
-  that path.
+- Resolved for new maps. The [street-name profile](device-strings.md#street-names-on-offline-maps)
+  puts the negotiated device language first. Changing the language leaves
+  installed maps intact until the rider chooses to update them.
 
 ## How the numbers were measured
 

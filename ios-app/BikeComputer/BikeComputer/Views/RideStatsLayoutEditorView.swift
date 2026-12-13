@@ -4,6 +4,7 @@ struct RideStatsLayoutEditorView: View {
     @Binding var layout: RideStatsLayout
     let capabilities: DeviceScreenConfigurationCapabilities
     let firmwareTarget: String
+    let language: NavigationInstructionLanguageV1
     @State private var editMode: EditMode = .inactive
 
     var body: some View {
@@ -65,7 +66,7 @@ struct RideStatsLayoutEditorView: View {
             Text("Preview")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            RideStatsDevicePreview(layout: layout, firmwareTarget: firmwareTarget)
+            RideStatsDevicePreview(layout: layout, firmwareTarget: firmwareTarget, language: language)
             Text("Example values. Smart fields adapt to available sensors during a ride.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
