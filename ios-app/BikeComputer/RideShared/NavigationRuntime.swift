@@ -369,7 +369,7 @@ struct NavigationRuntimeV1 {
             revision: route.revision,
             contentHash: contentHash,
             currentStepIndex: currentStepIndex,
-            maneuver: step.maneuver,
+            maneuver: step.guidanceManeuver(for: turn),
             instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
             distanceToManeuverMeters: maneuverDistance,
             routeRemainingDistanceMeters: remainingDistance,
