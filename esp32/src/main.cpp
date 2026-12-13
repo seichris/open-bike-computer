@@ -184,6 +184,10 @@ static bool waveshareBootWaitingForRelease = false;
 static bool waveshareBootHandledPairingConfirmation = false;
 static uint32_t waveshareBootReleaseStartMs = 0;
 static uint32_t waveshareBootPressStartMs = 0;
+static uint32_t waveshareBootHeldMs = 0;
+static bool waveshareBootPhysicalHold = false;
+static bool waveshareBootRecoveryEarned = false;
+static bool waveshareBootDebouncingRelease = false;
 static ownership_button_policy::FreshPowerButtonGate
     wavesharePowerPairingGate;
 static uint32_t wavesharePowerPairingGeneration = 0;
@@ -246,6 +250,10 @@ static bool processWaveshareBootButton() {
     waveshareBootWaitingForRelease = true;
     waveshareBootHandledPairingConfirmation = false;
     waveshareBootReleaseStartMs = 0;
+    waveshareBootHeldMs = 0;
+    waveshareBootDebouncingRelease = false;
+    waveshareBootPhysicalHold = pressed && !remotePress;
+    waveshareBootRecoveryEarned = false;
     waveshareBootPressStartMs = now;
     waveshareBootHandledPairingConfirmation =
         ownership_button_policy::handleShortPress(
@@ -265,12 +273,26 @@ static bool processWaveshareBootButton() {
     return true;
   }
 
-  if (pressed) {
-    waveshareBootReleaseStartMs = 0;
-    return true;
+  // Recovery needs a physical low sampled through the threshold. A fresh
+  // falling edge can reveal a release missed while the UI was busy. Once a
+  // physical hold earns recovery, preserve that latch across release bounce
+  // without crediting released or synthetic time.
+  if (physicalLatchedPress || (pressed && waveshareBootDebouncingRelease)) {
+    waveshareBootDebouncingRelease = false;
+    if (!waveshareBootRecoveryEarned) {
+      waveshareBootPressStartMs = now;
+      waveshareBootHeldMs = 0;
+    }
+  } else if (pressed && waveshareBootPhysicalHold &&
+             !waveshareBootRecoveryEarned) {
+    waveshareBootHeldMs = now - waveshareBootPressStartMs;
+    waveshareBootRecoveryEarned = ownership_button_policy::shouldRecoverOwner(
+        waveshareBootHeldMs, waveshareBootHandledPairingConfirmation);
   }
+  if (pressed) return true;
 
-  if (waveshareBootReleaseStartMs == 0) {
+  if (!waveshareBootDebouncingRelease) {
+    waveshareBootDebouncingRelease = true;
     waveshareBootReleaseStartMs = now;
     return false;
   }
@@ -280,11 +302,18 @@ static bool processWaveshareBootButton() {
   }
 
   waveshareBootWaitingForRelease = false;
-  const uint32_t pressDurationMs = now - waveshareBootPressStartMs;
+  const uint32_t pressDurationMs = waveshareBootHeldMs;
+  const bool recoverOwner =
+      waveshareBootRecoveryEarned &&
+      ownership_button_policy::shouldRecoverOwner(
+          pressDurationMs, waveshareBootHandledPairingConfirmation);
+  waveshareBootHeldMs = 0;
+  waveshareBootPhysicalHold = false;
+  waveshareBootRecoveryEarned = false;
+  waveshareBootDebouncingRelease = false;
   log_i("Waveshare BOOT released after %lu ms",
         static_cast<unsigned long>(pressDurationMs));
-  if (ownership_button_policy::shouldRecoverOwner(
-          pressDurationMs, waveshareBootHandledPairingConfirmation)) {
+  if (recoverOwner) {
     if (bleNavServer.forgetOwner()) {
       log_i("Waveshare BOOT long press cleared the registered iPhone");
     } else {
@@ -338,6 +367,10 @@ static void armOwnershipPairingAfterRenderedComparison() {
   waveshareBootHandledPairingConfirmation = false;
   waveshareBootReleaseStartMs = 0;
   waveshareBootPressStartMs = 0;
+  waveshareBootHeldMs = 0;
+  waveshareBootPhysicalHold = false;
+  waveshareBootRecoveryEarned = false;
+  waveshareBootDebouncingRelease = false;
   if (!board::startup::discardStalePairingInput()) {
     return;
   }
@@ -936,8 +969,9 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
   lv_obj_t *const activeScreen = lv_screen_active();
   const uint32_t routeRevision = routeOverlay.revision();
 
-  observedTouchActivity = touchWake;
-  bool meaningfulActivity = touchWake;
+  // The IRQ can arrive after the scheduler wake-reason snapshot.
+  observedTouchActivity = touchWake || (touchPending && !signals.touchPending);
+  bool meaningfulActivity = observedTouchActivity;
   if (!signals.initialized) {
     signals.initialized = true;
     signals.screen = activeScreen;
@@ -981,7 +1015,7 @@ static display_inactivity::Update updateDisplayInactivityPolicy(
         routeRevision != signals.routeRevision ||
         audioActive != signals.audioActive ||
         rideAutomationAttention != signals.rideAutomationAttention ||
-        (touchPending && !signals.touchPending) || decodedTouchActivity;
+        decodedTouchActivity;
     signals.screen = activeScreen;
     signals.tile = activeTile;
     signals.connectCount = bleStats.connectCount;
@@ -1404,7 +1438,7 @@ static void processIdleShutdown() {
     // gate.
     return;
   }
-  const uint32_t observed = bleNavServer.drainPendingInputsForShutdownCheck();
+  const auto observed = bleNavServer.drainPendingInputsForShutdownCheck();
   static disconnected_shutdown_policy::Tracker shutdownTracker;
   const auto timeouts = displayPowerManager.displayInactivityTimeouts();
   const disconnected_shutdown_policy::Settings settings{
@@ -2506,40 +2540,31 @@ void loop() {
   }
 
   const display_inactivity::Mode displayModeBeforeUpdate = currentDisplayMode;
+  bool touchWake = ui_scheduler::hasReason(
+      wakeReasons, ui_scheduler::WakeReason::Touch);
   constexpr bool kDecodedTouchPollingRequired = board::touch::wakePolling;
   if (display_inactivity::shouldPollTouchWhileDisplayInactive(
           displayModeBeforeUpdate, kDecodedTouchPollingRequired)) {
     // LVGL is throttled while dimmed and paused while off. Keep only the
     // proven, PM-locked controller reader alive so a decoded frame can restore
     // the UI. Tickless builds may light-sleep between these throttled polls.
-    readTouch();
-  }
-  bool touchWake = ui_scheduler::hasReason(
-      wakeReasons, ui_scheduler::WakeReason::Touch);
-  if constexpr (board::touch::wakePolling) {
-    // TP_INT may return HIGH before the latched edge is serviced. Keep its
-    // current LOW level as a supplemental wake signal; decoded-frame activity
-    // from the throttled reader remains authoritative.
+    // Capture the pending pulse before a release-only frame consumes it.
     touchWake = display_inactivity::touchWakeRequested(
-        currentDisplayMode, touchWake, isTouchWakeSourceActive());
+        currentDisplayMode, touchWake || hasUnattemptedTouchInterrupt(),
+        isTouchWakeSourceActive());
+    readTouch();
   }
   bool observedTouchActivity = false;
   const display_inactivity::Update displayUpdate =
       updateDisplayInactivityPolicy(now, touchWake, observedTouchActivity);
+  setDisplayTouchInactive(
+      display_inactivity::isTouchWakeDisplayMode(displayUpdate.current));
   riderInputPending = riderInputPending || observedTouchActivity;
   if (!power.shutdownPending() &&
       ui_scheduler::isDue(now, lastShutdownHousekeepingMs,
                           kStaticHousekeepingPeriodMs)) {
     lastShutdownHousekeepingMs = now;
     processIdleShutdown();
-  }
-
-  if (display_inactivity::isTouchWakeDisplayMode(displayModeBeforeUpdate) &&
-      displayUpdate.current != displayModeBeforeUpdate &&
-      observedTouchActivity) {
-    // The first contact only restores the display. Releasing it clears this
-    // suppression before a subsequent intentional UI gesture.
-    suppressPrimaryTouchUntilReleaseForDisplayWake();
   }
   displayPowerManager.applyPendingPanelChange();
   if (displayPowerManager.takeFullRefreshRequired()) {

@@ -31,7 +31,6 @@ bool pmuAvailable = false;
 
 constexpr uint8_t AXP2101_STATUS1_REG = 0x00;
 constexpr uint8_t AXP2101_STATUS2_REG = 0x01;
-constexpr uint8_t AXP2101_BATTERY_PERCENTAGE_REG = 0xA4;
 constexpr uint8_t AXP2101_VBUS_GOOD_MASK = 0x20;
 constexpr uint8_t AXP2101_BATTERY_PRESENT_MASK = 0x08;
 constexpr uint8_t AXP2101_BATTERY_CURRENT_DIRECTION_SHIFT = 5;
@@ -121,17 +120,11 @@ bool readBatteryStatus(uint8_t &percentage, bool &charging) {
   }
 
   PowerStatus status;
-  if (!readPowerStatus(status) || !status.batteryPresent) {
-    return false;
-  }
-
-  uint8_t rawPercentage = 0;
-  if (!readRegister(AXP2101_BATTERY_PERCENTAGE_REG, rawPercentage) ||
-      rawPercentage > 100) {
-    return false;
-  }
-
-  percentage = rawPercentage;
+  if (!readPowerStatus(status)) return false;
+  const int percent =
+      register_policy::batteryPercent(status.batteryPresent, readRegister);
+  if (percent < 0) return false;
+  percentage = static_cast<uint8_t>(percent);
   // REG 01H[2:0] values 0-3 are trickle, pre-charge, constant-current,
   // and constant-voltage charging. Require valid VBUS as well so a stale
   // charge phase cannot leave the UI showing external power.
