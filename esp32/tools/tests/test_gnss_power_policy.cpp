@@ -355,6 +355,38 @@ void testOnlyChangesToAppliedSettingsCount() {
   assert(replay.differsFrom(saved));
 }
 
+void testTransferWorkHoldsMaintenanceAndStorageWork() {
+  using disconnected_shutdown_policy::Activity;
+  using disconnected_shutdown_policy::TransferWork;
+  const TransferWork idle{};
+  assert(!idle.active());
+  for (auto field : {&TransferWork::sessionEnabled,
+                     &TransferWork::commitInProgress,
+                     &TransferWork::firmwareMaintenancePending,
+                     &TransferWork::diagnosticsStartInProgress,
+                     &TransferWork::ownershipRestartPending,
+                     &TransferWork::mapStorageWorkActive,
+                     &TransferWork::mapRendererActivationPending}) {
+    TransferWork work{};
+    work.*field = true;
+    assert(work.active());
+    Tracker tracker;
+    Activity activity;
+    assert(tracker.update(0, activity.inUse(0), 120, true).action ==
+           Action::CountdownStarted);
+    activity.transfer = work.active();
+    assert(tracker.update(120'000, activity.inUse(120'000), 120, true).action ==
+           Action::None);
+    work.*field = false;
+    activity.transfer = work.active();
+    assert(!activity.transfer);
+    assert(tracker.update(120'250, activity.inUse(120'250), 120, true).action ==
+           Action::CountdownStarted);
+    assert(tracker.update(240'250, activity.inUse(240'250), 120, true).action ==
+           Action::ShutdownDue);
+  }
+}
+
 void testIdleWithoutGnss() {
   Tracker withDefault;
   Tracker legacy;
@@ -575,6 +607,7 @@ int main() {
   testActivityAtDeadlineAndRelease();
   testOnlyFreshControllerMotionCounts();
   testOnlyChangesToAppliedSettingsCount();
+  testTransferWorkHoldsMaintenanceAndStorageWork();
   testIdleWithoutGnss();
   testNeverAndUseAlwaysWin();
   testMovingRideNeverShutsDown();

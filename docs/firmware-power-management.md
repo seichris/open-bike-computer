@@ -68,14 +68,33 @@ settings resets it. The app cannot wake a sleeping device.
 
 The timer starts afresh after a live authenticated workout (including
 pauses), navigation, pairing, a device transfer or update, or map activation
-ends. The workout or navigation must belong to the current ride session
-with a live lease. A retained display snapshot after a controller disappears
+ends. Active transfer holds also cover firmware maintenance reboot handoff
+(`RebootPending`), asynchronous diagnostics transfer startup, ownership-removal
+restarts, and active user map-library mutations or rollbacks; routine status
+polling (`DSTS`, `MSTS`, operation queries) and background library refreshes or
+coverage suggestions do not hold the timer. The workout or navigation must
+belong to the current ride session and have a live ride lease. Within one
+authenticated session, retained route, maneuver, and workout state survives a
+brief (>= 15 s) owner lease expiration and silent reclaim so stationary
+navigation stays awake when the phone resumes speaking, while a silent or dead
+controller still stops holding sleep once its 15 s lease expires. Session
+boundaries, explicit lease release, and explicit clear packets clear retained
+ride activity so a retained display snapshot after a controller disappears
 does not extend the timeout. A fresh authenticated speed of at least 4 km/h
 also counts as use.
 A sample needs a known age under 2.5 seconds and a usable speed. Disconnect
 ends controller activity. The independent [standalone GNSS
 hold](#standalone-gnss-movement-gnss-boards) can extend any countdown.
 Only boards qualified for whole-device power control use this path.
+
+Before committing idle shutdown, firmware performs a bounded drain of queued
+inbound BLE inputs so just-arrived commands (routes, transfer/maintenance
+requests, screen changes, or settings) are observed without allowing continuous
+idle traffic to defeat sleep. Once `Stage::Drain` closes inbound BLE writes,
+firmware drains already-queued outbound BLE replies (deferred notifications,
+pending ride delivery acknowledgements, and screen-configuration control
+acknowledgements) within a bounded 2-second window inside the 5-second drain
+barrier before shutting down the radio.
 
 Before deep sleep, firmware commands the panel off, stops the SPI and I2C buses,
 and shuts down the radio. It does not rewrite AXP2101 output-enable or voltage

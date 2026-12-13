@@ -1404,6 +1404,7 @@ static void processIdleShutdown() {
     // gate.
     return;
   }
+  const uint32_t observed = bleNavServer.drainPendingInputsForShutdownCheck();
   static disconnected_shutdown_policy::Tracker shutdownTracker;
   const auto timeouts = displayPowerManager.displayInactivityTimeouts();
   const disconnected_shutdown_policy::Settings settings{
@@ -1422,10 +1423,16 @@ static void processIdleShutdown() {
   previousSettings = settings;
   activity.pairing = bleNavServer.hasOwnershipPairingCode() ||
                      apple_media::linkState() == apple_media::LinkState::Pairing;
-  activity.transfer = deviceTransferHttp.isSessionEnabled() ||
-                      mapTransferHttp.activationSnapshot().running ||
-                      pendingMapRendererActivation.source !=
-                          PendingMapRendererActivationSource::None;
+  const disconnected_shutdown_policy::TransferWork transferWork{
+      deviceTransferHttp.isSessionEnabled(),
+      deviceTransferHttp.commitInProgress(),
+      firmware_maintenance::stage() != firmware_maintenance::Stage::Normal,
+      bleNavServer.isDiagnosticsSessionStartInProgress(),
+      bleNavServer.isOwnershipRestartPending(),
+      mapTransferHttp.hasActiveSleepHoldWork(),
+      pendingMapRendererActivation.source !=
+          PendingMapRendererActivationSource::None};
+  activity.transfer = transferWork.active();
   const BLEDebugStats stats = bleNavServer.getDebugStats();
   activity.authenticated = stats.connected && stats.authenticated;
   activity.navigating = stats.currentRoute || stats.currentManeuver;
@@ -1435,11 +1442,16 @@ static void processIdleShutdown() {
                            bleNavServer.rideLeaseMayHoldSleep();
   activity.position = stats.gpsSource;
   const uint32_t nowMs = millis();
-  const auto result = shutdownTracker.update(
+  auto nextTracker = shutdownTracker;
+  const auto result = nextTracker.update(
       nowMs, activity.inUse(nowMs),
       mapRenderSettings.disconnectedSleepTimeoutSeconds,
       bleNavServer.isOwnershipClaimed(), currentGnssMotionHold());
 
+  const bool due = result.action == disconnected_shutdown_policy::Action::ShutdownDue ||
+                   result.action == disconnected_shutdown_policy::Action::ShutdownRetry;
+  if (due && !bleNavServer.tryCommitIdleShutdown(observed)) return;
+  shutdownTracker = nextTracker;
   static bool reportedMotionHold = false;
   if (result.heldByMotion != reportedMotionHold) {
     reportedMotionHold = result.heldByMotion;
@@ -1458,10 +1470,7 @@ static void processIdleShutdown() {
     return;
   }
 
-  if (result.action != disconnected_shutdown_policy::Action::ShutdownDue &&
-      result.action != disconnected_shutdown_policy::Action::ShutdownRetry) {
-    return;
-  }
+  if (!due) return;
 
   if (result.action == disconnected_shutdown_policy::Action::ShutdownDue) {
     Serial.printf("Power: idle for %lu seconds; entering deep "
@@ -2518,7 +2527,8 @@ void loop() {
   const display_inactivity::Update displayUpdate =
       updateDisplayInactivityPolicy(now, touchWake, observedTouchActivity);
   riderInputPending = riderInputPending || observedTouchActivity;
-  if (ui_scheduler::isDue(now, lastShutdownHousekeepingMs,
+  if (!power.shutdownPending() &&
+      ui_scheduler::isDue(now, lastShutdownHousekeepingMs,
                           kStaticHousekeepingPeriodMs)) {
     lastShutdownHousekeepingMs = now;
     processIdleShutdown();
@@ -2632,6 +2642,10 @@ void loop() {
   deadline.lvglBlocked = waitScreenRefresh;
   deadline.displayOff =
       currentDisplayMode == display_inactivity::Mode::DisplayOff;
-  pendingUiWakeReasons = ui_scheduler::wait(
-      board::startup::limitWaitMs(ui_scheduler::nextWaitMs(deadline)));
+  uint32_t waitMs =
+      board::startup::limitWaitMs(ui_scheduler::nextWaitMs(deadline));
+  if (power.shutdownPending() && waitMs > 5U) {
+    waitMs = 5U;
+  }
+  pendingUiWakeReasons = ui_scheduler::wait(waitMs);
 }

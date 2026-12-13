@@ -72,6 +72,15 @@ public:
     if (q.link != link || q.session != link.session) return limit(kind);
     return q.depth < limit(kind) ? limit(kind) - q.depth : 0;
   }
+  // Called after the host drain has stopped. Keep ticket and counter
+  // history, and avoid constructing an entire second set of queues on-stack.
+  void discardPending() {
+    for (auto &queue : queues_) {
+      queue.stats.drops += queue.depth;
+      queue.depth = queue.head = 0;
+    }
+  }
+
   uint8_t depth() const {
     uint8_t result = 0;
     for (const auto &q : queues_) result += q.depth;

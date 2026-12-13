@@ -326,6 +326,22 @@ bool MapTransferHttpServer::shutdownQuiescent() const {
   return quiet;
 }
 
+bool MapTransferHttpServer::hasActiveSleepHoldWork() const {
+  StateGuard guard(*this);
+  const bool activeUserLibraryAction =
+      !libraryAction_.empty() && libraryAction_ != "refresh" &&
+      libraryAction_ != "suggest";
+  return activeUserLibraryAction || !terminalOperationID_.empty() ||
+         commitRecovery_.pending() || pendingCommitGrant_ != 0 ||
+         deferredActivation_.pending() ||
+         activationState_.snapshot().running ||
+         pendingRendererAcknowledgement_ || !pendingMapRoot_.empty() ||
+         rollbackKind_ != RollbackKind::None ||
+         (streamStatusActive_ &&
+          (streamInstallState_.state == MapStreamInstallState::Receiving ||
+           streamInstallState_.state == MapStreamInstallState::Finalizing));
+}
+
 bool MapTransferHttpServer::requestMapLibrary(const std::string &action,
     const std::string &session, const std::string &receipt, const std::string &requestID) {
   if (!requestID.empty() && (requestID.size() != 32 || !std::all_of(requestID.begin(), requestID.end(),
