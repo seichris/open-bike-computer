@@ -617,6 +617,13 @@ def create_app(*, service=None, identity=None, features=None, client_addresses=N
         return await operation(request, auth, lambda c, a: library_item(
             service.rename_library_route(c, a, route_id, data.title)))
 
+    @app.delete("/library/routes/{route_id}/versions/{content_id}/{revision}")
+    async def library_delete_version(route_id: str, content_id: str, revision: int, request: Request,
+                                     auth=Depends(authenticate)):
+        route_id = library_route_id(route_id)
+        return await operation(request, auth, lambda c, a: service.delete_library_route(
+            c, a, route_id, expected=(content_id, revision)))
+
     @app.delete("/library/routes/{route_id}")
     async def library_delete(route_id: str, request: Request, auth=Depends(authenticate)):
         route_id = library_route_id(route_id)

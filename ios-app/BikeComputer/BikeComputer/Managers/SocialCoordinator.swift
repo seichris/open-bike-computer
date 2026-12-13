@@ -45,6 +45,15 @@ final class SocialCoordinator: ObservableObject {
     @Published private(set) var notificationStatus: SocialNotificationBinding.Status = .inactive
     let notifications: SocialNotificationBinding
     let deletion: SocialAccountDeletion
+    var onAccountDeleted: (@MainActor (String) -> Void)? {
+        didSet {
+            guard let onAccountDeleted, !pendingRetiredAccountUIDs.isEmpty else { return }
+            let pending = pendingRetiredAccountUIDs
+            pendingRetiredAccountUIDs.removeAll()
+            for uid in pending { onAccountDeleted(uid) }
+        }
+    }
+    private var pendingRetiredAccountUIDs: [String] = []
     private static let maxPhotoCacheCount = 128
     private static let maxInFlightPhotoLoads = 6
     private let profileEdits = SocialProfileMutationQueue()
@@ -145,6 +154,9 @@ final class SocialCoordinator: ObservableObject {
         #endif
         notifications = SocialNotificationBinding(store: store, client: client, anonymous: client, environment: environment)
         deletion = SocialAccountDeletion(store: store, client: client, anonymous: client)
+        deletion.onConfirmed = { [weak self] completed in
+            await self?.finishDeletion(completed)
+        }
         notifications.onStatusChange = { [weak self] in self?.notificationStatus = $0 }
         session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observers)
         friendLive.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &observers)
@@ -190,6 +202,11 @@ final class SocialCoordinator: ObservableObject {
             await notifications.accountEnded()
             await recoverDeletion()
         case .signedIn:
+            if deletion.pending != nil {
+                let expected = session.generation
+                await recoverDeletion()
+                guard session.state == .signedIn, session.generation == expected else { return }
+            }
             if let owner = session.currentUID {
                 friendLive.setApplicationActive(UIApplication.shared.applicationState == .active)
                 friendLive.start(owner: owner, restoringOnly: true)
@@ -603,7 +620,7 @@ final class SocialCoordinator: ObservableObject {
             throw SocialFailure.accountChanged
         }
         try Task.checkCancellation()
-        let completed = try await deletion.delete(profileID: deletionProfile.id, accountUID: accountUID,
+        _ = try await deletion.delete(profileID: deletionProfile.id, accountUID: accountUID,
             reauthenticate: {
                 guard session.generation == generation, session.currentUID == accountUID else {
                     throw SocialFailure.accountChanged
@@ -613,18 +630,32 @@ final class SocialCoordinator: ObservableObject {
                 return nil
             },
             beforeSending: { await self.stopLiveSharing() })
-        await finishDeletion(completed)
     }
 
-    /// Confirms an earlier accepted deletion after relaunch or automatic sign-out,
-    /// using only its receipt. Never signs in to do so.
-    private func recoverDeletion() async {
-        guard let completed = await deletion.recoverPending() else { return }
-        await finishDeletion(completed)
+    /// Confirms an earlier accepted deletion after relaunch, foregrounding or
+    /// session changes, using only its receipt. Never signs in to do so.
+    func recoverDeletion() async {
+        // A cached sign-in can still restore the deleted UID. Keep its receipt
+        // until sessionChanged can retire that UID and sign out the right user.
+        guard session.state != .restoring else { return }
+        guard await deletion.recoverPending() != nil else { return }
         notice = String(localized: "Your Bicino account deletion was completed.")
     }
 
+    private func retireDeletedAccount(_ accountUID: String) {
+        if let onAccountDeleted {
+            onAccountDeleted(accountUID)
+        } else {
+            pendingRetiredAccountUIDs.append(accountUID)
+        }
+    }
+
     private func finishDeletion(_ completed: SocialPendingDeletion) async {
+        // Retire only the proven-deleted UID's local sync state and bindings
+        // before any await and even if the rider signed out or switched accounts.
+        if let accountUID = completed.accountUID, !accountUID.isEmpty {
+            retireDeletedAccount(accountUID)
+        }
         // The server removed the deleted account's push bindings when deletion began.
         await notifications.forget(owner: completed.profileID)
         // Never sign out an account the rider switched to after the deletion.

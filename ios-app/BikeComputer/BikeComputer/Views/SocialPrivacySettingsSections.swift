@@ -29,7 +29,16 @@ struct SocialPrivacySettingsSections: View {
                 Text("Privacy and notifications")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Your live location stays private until you choose to share it in a group ride.")
+                    Text("Group rides and friend sharing are separate. Leaving a group does not stop sharing with individual friends. Review or stop each share in Friends.")
+                    if !store.friendLive.sharingIDs.isEmpty {
+                        Text("Sharing with \(store.friendLive.sharingIDs.count - store.friendLive.pendingIDs.count) friends. \(store.friendLive.pendingIDs.count) waiting to resume.")
+                        Button("Stop all friend sharing") {
+                            Task {
+                                do { try await store.friendLive.stopSharingWithAll() }
+                                catch { store.reportError(error) }
+                            }
+                        }
+                    }
                     Text(isSaving ? "Saving…" : "Changes save automatically.")
                     if profile.needsProfileSetup { Text("Complete your profile to change account preferences.") }
                     if store.alertsDenied {

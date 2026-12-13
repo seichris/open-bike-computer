@@ -138,6 +138,15 @@ The native API, behind the `routes` feature and advertised as the
   - The 500-item content quota applies, with a separate 600-per-hour `library`
     rate limit.
 - `PATCH /library/routes/{routeID}` takes `{title}`.
+- Upgraded phones use
+  `DELETE /library/routes/{routeID}/versions/{contentID}/{revision}` for
+  queued owner deletions. The server checks the content row and revision
+  while holding the account lock. Deploy support before upgrading phones.
+  A phone retains unacknowledged deletes across offline periods without a
+  time limit and never falls back to an unconditional delete. On upgrade a
+  unique matching sync baseline can identify the owner. Uncertain local
+  archives remain device-only unless a rider explicitly selects account sync.
+  Check older or ambiguous deletions in the owner's bicino.com library.
 - `DELETE /library/routes/{routeID}` stays available while `routes` is
   rolled back.
 

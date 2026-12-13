@@ -123,7 +123,7 @@ struct RouteSaveSheet: View {
         if isPlannedBicinoRoute {
             return String(localized: "Saves this route and its instructions on this iPhone. Eligible routes sync privately to your Bicino account when you’re signed in. Offline map tiles and Watch transfer are not included.")
         }
-        return String(localized: "Saves route guidance on this iPhone, not offline map tiles. You can send the saved route to Apple Watch separately.")
+        return String(localized: "Saves guidance on this iPhone without map tiles. When signed in, eligible routes sync privately to your Bicino library on bicino.com until deleted. You can send a copy to Apple Watch separately.")
     }
 
     var body: some View {

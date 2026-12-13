@@ -67,6 +67,19 @@ class RouteLibraryTest(RouteStoreCase):
         self.assertEqual(self.put(archive, route_id=str(uuid.uuid4())).json()['code'], 'route_id_mismatch')
         self.assertEqual(self.native('alice', 'PUT', '/library/routes/not-a-uuid', body_for(archive)).status_code, 404)
 
+    def test_offline_delete_matches_account_content_id_and_revision(self):
+        archive = archive_body(LINE)
+        row = self.put(archive).json()
+        self.put(archive, who="bob")
+        path = f"/library/routes/{row['routeID']}/versions/{row['id']}/"
+        self.assertEqual(self.native("bob", "DELETE", path + "1").status_code, 409)
+        self.put(archive, title="Updated")
+        self.assertEqual(self.native("alice", "DELETE", path + "1").status_code, 409)
+        self.assertEqual(self.native("alice", "DELETE", path + "2").status_code, 200)
+        self.put(archive)
+        self.assertEqual(self.native("alice", "DELETE", path + "1").status_code, 409)
+        self.assertEqual((len(self.library()), len(self.library("bob"))), (1, 1))
+
     def test_strava_routes_are_kept_privately_without_expiry(self):
         strava = archive_body(LINE, provider=STRAVA)
         self.assertEqual(self.put(strava, title='Strava loop').status_code, 200)
