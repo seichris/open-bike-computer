@@ -87,6 +87,25 @@ struct Settings {
   }
 };
 
+// In-flight maintenance, transfer, restart, and durable map-storage work that
+// must complete before idle sleep may commit. Routine status polls (DSTS/MSTS)
+// and background library refreshes/suggestions are deliberately excluded.
+struct TransferWork {
+  bool sessionEnabled = false;
+  bool commitInProgress = false;
+  bool firmwareMaintenancePending = false;
+  bool diagnosticsStartInProgress = false;
+  bool ownershipRestartPending = false;
+  bool mapStorageWorkActive = false;
+  bool mapRendererActivationPending = false;
+
+  bool active() const {
+    return sessionEnabled || commitInProgress || firmwareMaintenancePending ||
+           diagnosticsStartInProgress || ownershipRestartPending ||
+           mapStorageWorkActive || mapRendererActivationPending;
+  }
+};
+
 struct Activity {
   bool riderInput = false;
   bool pairing = false;

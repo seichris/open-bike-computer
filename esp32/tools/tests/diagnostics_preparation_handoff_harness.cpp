@@ -23,6 +23,8 @@ static Storage diagnosticsStorageResult = Storage::ReadyRemovable;
 static Seal diagnosticsSealResult = Seal::Ready;
 static eTaskState taskState = eRunning;
 static unsigned deletes = 0, enables = 0, released = 0;
+static unsigned replyDrainBegins = 0;
+static bool repliesQuiescent = true;
 static unsigned internalFree = 58 * 1024;
 eTaskState eTaskGetState(TaskHandle_t handle) { assert(handle == &task); return taskState; }
 void vTaskDelete(TaskHandle_t handle) {
@@ -54,10 +56,15 @@ bool record(Level, const char *, const char *, const char *) { return true; }
 void endTransferSnapshotLease() { ++released; }
 }
 void cancelDiagnosticsSessionStart() { ++diagnosticsSessionStartGeneration; }
+void beginShutdownBleReplyDrain() { ++replyDrainBegins; }
+bool pollShutdownBleReplyQuiescence(bool writesQuiescent) {
+  return writesQuiescent && repliesQuiescent;
+}
 // PRODUCTION_FUNCTION
 // PRODUCTION_SHUTDOWN
 void reset() {
   deletes = enables = released = 0; internalFree = 58 * 1024;
+  replyDrainBegins = 0; repliesQuiescent = true;
   taskState = eSuspended; diagnosticsSessionStartTaskHandle = &task;
   diagnosticsSessionPreparationComplete = true; diagnosticsSessionStartInProgress = true;
   diagnosticsSessionStartGeneration = diagnosticsSessionActiveGeneration = 7;
@@ -87,8 +94,14 @@ int main() {
   assert(deviceTransferHttp.state.lastErrorCode == "wifi_memory");
   reset(); taskState = eRunning;
   assert(!pollShutdownQuiescence()); // Storage work must finish before shutdown.
+  assert(replyDrainBegins == 1);
   assert(deletes == 0 && enables == 0 && diagnosticsSessionStartGeneration == 8);
   taskState = eSuspended;
+  repliesQuiescent = false;
+  assert(!pollShutdownQuiescence()); // Pending BLE replies must drain before Stage::Drain finishes.
+  assert(replyDrainBegins == 1);
+  assert(deletes == 1 && enables == 0 && released == 1);
+  repliesQuiescent = true;
   assert(pollShutdownQuiescence());
   assert(deletes == 1 && enables == 0 && released == 1);
 }

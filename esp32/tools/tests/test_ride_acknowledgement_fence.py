@@ -52,12 +52,16 @@ struct portMUX_TYPE { int unused = 0; };
 #define portENTER_CRITICAL(mux) (void)(mux)
 #define portEXIT_CRITICAL(mux) (void)(mux)
 
-static bool bleSessionAuthenticated = true;
+static std::atomic<bool> bleSessionAuthenticated{true};
 static bool deviceOwnershipReady = true;
 static int ownershipLockToken = 1, transportLockToken = 1;
 static void *deviceOwnershipMutex = &ownershipLockToken;
 static void *notificationTransportMutex = &transportLockToken;
 static uint16_t activeConnHandle = 1;
+static struct {
+  bool connected = true;
+  bool isConnected() const { return connected; }
+} bleNavServer;
 static std::atomic<uint32_t> ridePayloadGeneration{5};
 static uint32_t currentLease = 3;
 static bool lockAvailable = true;
@@ -118,7 +122,19 @@ static NimBLECharacteristic *mapTransferStatusCharacteristic = &statusCharacteri
 template <typename T> struct StartupConstructed { T value{}; };
 static std::atomic<bool> deferredNotificationEventReady{true};
 static std::atomic<bool> deferredNotificationEventPending{false};
+static std::atomic<bool> deferredNotificationEventScheduled{false};
 static std::atomic<uint32_t> deferredNotificationDrops{0};
+static std::atomic<bool> screenConfigurationResetRequested{false};
+static bool screenActivationResultPending = false;
+static bool screenConfigurationAckPending = false;
+static int scheduleDeferredCalls = 0;
+static void scheduleDeferredNotificationEvent() {
+  if (deferredNotificationEventReady.load(std::memory_order_acquire) &&
+      deferredNotificationEventPending.load(std::memory_order_acquire) &&
+      !deferredNotificationEventScheduled.load(std::memory_order_acquire)) {
+    ++scheduleDeferredCalls;
+  }
+}
 @QUEUE@
 @ENQUEUE@
 @ADMISSION@
@@ -126,7 +142,23 @@ static bool notifyAuthenticatedNavigation(
     NimBLECharacteristic *, const uint8_t *, size_t,
     NotificationKind = NotificationKind::Control);
 @WRAPPERS@
+static void pumpScreenConfigurationControlReplies() {
+  const uint8_t reply[] = {0xA5};
+  if (screenActivationResultPending &&
+      deferredNotificationAvailableCapacity(NotificationKind::Control) > 0 &&
+      notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, reply,
+                                    sizeof(reply))) {
+    screenActivationResultPending = false;
+  }
+  if (screenConfigurationAckPending &&
+      deferredNotificationAvailableCapacity(NotificationKind::Control) > 0 &&
+      notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, reply,
+                                    sizeof(reply))) {
+    screenConfigurationAckPending = false;
+  }
+}
 @DEFERRED@
+@SHUTDOWN_QUIESCENCE@
 
 #include "ble_navigation/map_transfer_status_chunk_session.hpp"
 #include "ble_navigation/transfer_control_dispatch.hpp"
@@ -151,11 +183,20 @@ static void reset(uint32_t session, uint32_t lease) {
   ridePayloadGeneration = session;
   currentLease = lease;
   bleSessionAuthenticated = true;
+  bleNavServer.connected = true;
+  activeConnHandle = 1;
   lockAvailable = true;
   lockAttempts = 0;
   whileTakingLock = nullptr;
   deferredNotificationHead = deferredNotificationTail = deferredNotificationCount = 0;
+  deferredNotificationEventPending = false;
+  deferredNotificationEventScheduled = false;
   deferredNotificationDrops = 0;
+  screenConfigurationResetRequested = false;
+  screenActivationResultPending = false;
+  screenConfigurationAckPending = false;
+  scheduleDeferredCalls = 0;
+  beginShutdownBleReplyDrain();
   ride_diagnostics::records.clear();
   pendingRideAcknowledgement = {};
 }
@@ -320,6 +361,89 @@ int main() {
   resendPendingRideAcknowledgement();
   assert(deferredNotificationCount == 0 && !pendingRideAcknowledgement.pending);
   assert(lastRecordIs("fenced"));
+
+  // Shutdown quiescence drains deferred notifications, pending ride ACKs, and
+  // screen-configuration control replies before permitting Stage::Drain exit.
+  reset(12, 8);
+  now = 5000;
+  for (int i = 0; i < kDeferredNotificationCapacity; ++i)
+    assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
+  notifyRideDeliveryAcknowledgement(acknowledgement(8));
+  screenActivationResultPending = true;
+  screenConfigurationAckPending = true;
+  assert(pendingRideAcknowledgement.pending);
+  assert(!pollShutdownBleReplyQuiescence(false));
+  assert(scheduleDeferredCalls > 0);
+  // Queue full: poll keeps scheduling drain without burning ACK retries.
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(pendingRideAcknowledgement.pending && pendingRideAcknowledgement.attempts == 0);
+  assert(screenActivationResultPending && screenConfigurationAckPending);
+  // Drain 3 slots: both screen-config replies and the ride ACK enqueue into the FIFO.
+  drainOne();
+  drainOne();
+  drainOne();
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(!screenActivationResultPending && !screenConfigurationAckPending);
+  assert(!pendingRideAcknowledgement.pending && lastRecordIs("resent"));
+  assert(deferredNotificationCount == kDeferredNotificationCapacity);
+  while (deferredNotificationCount > 0) {
+    assert(!pollShutdownBleReplyQuiescence(true));
+    drainOne();
+  }
+  // An active host drain event still holds quiescence until it finishes.
+  deferredNotificationEventScheduled = true;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  deferredNotificationEventScheduled = false;
+  assert(pollShutdownBleReplyQuiescence(true));
+
+  // Stalled peer: bounded drain retires undrainable replies after timeout
+  // (including across 32-bit millis() wrap), well inside the 5 s drain barrier.
+  reset(13, 9);
+  now = UINT32_MAX - 500;
+  for (int i = 0; i < kDeferredNotificationCapacity; ++i)
+    assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
+  notifyRideDeliveryAcknowledgement(acknowledgement(9));
+  assert(!pollShutdownBleReplyQuiescence(true));
+  now += kRideAcknowledgementWaitMs;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(!pendingRideAcknowledgement.pending && lastRecordIs("expired"));
+  assert(deferredNotificationCount == kDeferredNotificationCapacity);
+  now += kShutdownBleReplyDrainTimeoutMs - kRideAcknowledgementWaitMs - 1;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  ++now;
+  deferredNotificationEventScheduled = true;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  deferredNotificationEventScheduled = false;
+  assert(pollShutdownBleReplyQuiescence(true));
+  assert(deferredNotificationCount == 0);
+
+  // Disconnecting mid-drain retires pending replies immediately.
+  reset(14, 10);
+  now = 10000;
+  pendOldAcknowledgement(10);
+  assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
+  screenConfigurationAckPending = true;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  bleNavServer.connected = false;
+  activeConnHandle = BLE_HS_CONN_HANDLE_NONE;
+  bleSessionAuthenticated = false;
+  assert(pollShutdownBleReplyQuiescence(true));
+  assert(!pendingRideAcknowledgement.pending && !screenConfigurationAckPending &&
+         deferredNotificationCount == 0);
+
+  // Connected but unauthenticated (e.g. UNPAIRED2 receipt queued after UNPAIR):
+  // clears authenticated retries while still draining queued notifications.
+  reset(15, 11);
+  now = 20000;
+  pendOldAcknowledgement(11);
+  assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
+  screenActivationResultPending = true;
+  bleSessionAuthenticated = false;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(!pendingRideAcknowledgement.pending && !screenActivationResultPending);
+  assert(deferredNotificationCount == 1);
+  drainOne();
+  assert(pollShutdownBleReplyQuiescence(true));
   return 0;
 }
 '''
@@ -336,7 +460,9 @@ class RideAcknowledgementFenceTests(unittest.TestCase):
                    .replace("@ADMISSION@",
                             marked(text, "authenticated notification admission"))
                    .replace("@DEFERRED@",
-                            marked(text, "deferred ride acknowledgement")))
+                            marked(text, "deferred ride acknowledgement"))
+                   .replace("@SHUTDOWN_QUIESCENCE@",
+                            marked(text, "shutdown reply quiescence")))
         compiler = shutil.which("c++")
         self.assertIsNotNone(compiler, "a host C++ compiler is required")
         with tempfile.TemporaryDirectory(prefix="ride-ack-fence-") as directory:

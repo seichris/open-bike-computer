@@ -246,8 +246,8 @@ struct BLEDebugStats {
   uint32_t routePacketCount = 0;
   uint32_t gpsPacketCount = 0;
   gps_input_freshness::SourceSample gpsSource{};
-  // Display state can outlive a session. Only accepted current-generation
-  // values can hold off whole-device sleep.
+  // Display state can outlive a session. Only accepted current-session
+  // values (gated by a live ride lease) can hold off whole-device sleep.
   bool currentRoute = false;
   bool currentManeuver = false;
   bool currentWorkout = false;
@@ -314,6 +314,10 @@ public:
    * @brief Process any pending BLE events (call from main loop)
    */
   void process();
+  // Bounded drain of queued inbound BLE commands on the UI task before idle
+  // shutdown evaluates whether the device is still in use.
+  uint32_t drainPendingInputsForShutdownCheck();
+  bool tryCommitIdleShutdown(uint32_t observed);
   bool pollShutdownQuiescence();
 
   /** Queue a fresh map-status snapshot after the renderer learns whether the
@@ -346,6 +350,8 @@ public:
   bool hasOwnershipPairingCode();
   // Power policy only. A busy lock defers idle shutdown. Never authorizes commands.
   bool rideLeaseMayHoldSleep() const;
+  bool isDiagnosticsSessionStartInProgress() const;
+  bool isOwnershipRestartPending() const;
   bool confirmOwnershipPairing();
 
   /** Notify the authenticated iPhone app that the device requested a workout. */

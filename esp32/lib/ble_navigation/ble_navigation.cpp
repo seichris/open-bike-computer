@@ -791,6 +791,10 @@ static std::atomic<bool> deferredNotificationEventScheduled{false};
 static std::atomic<TaskHandle_t> nimbleCallbackTask{nullptr};
 static std::atomic<bool> shutdownWritesClosed{false};
 static std::atomic<uint32_t> shutdownWritesInFlight{0};
+// Closing idle admission and entering a callback must be mutually exclusive.
+// A write can also finish between draining inputs and sampling activity.
+static portMUX_TYPE idleAdmissionMux = portMUX_INITIALIZER_UNLOCKED;
+static std::atomic<uint32_t> completedBleWrites{0};
 static std::atomic<uint32_t> deferredNotificationDrops{0};
 static StaticSemaphore_t diagnosticsSessionMutexStorage;
 static SemaphoreHandle_t diagnosticsSessionMutex = nullptr;
@@ -801,7 +805,7 @@ static bool ownershipDisconnectPending = false;
 // before the flag above is set, read by the owner task in process().
 static std::atomic<uint32_t> ownershipDisconnectRequestedMs{0};
 static std::atomic<uint32_t> ownershipDisconnectHoldMs{0};
-static bool ownershipRestartRequested = false;
+static std::atomic<bool> ownershipRestartRequested{false};
 static uint32_t ownershipRestartRequestedMs = 0;
 
 // Ask process() to end the active link because its secure session is gone.
@@ -1604,13 +1608,24 @@ static void resetRideDeliveryTracking() {
   }
 }
 
+// Advances the ride payload generation for mailbox/command fencing and clears
+// transient GPS freshness without erasing same-session navigation or workout
+// retention (a same-session owner lease reclaim after >= 15 s must keep them).
 static void advanceRidePayloadGeneration() {
-  bleDebugStats.updateWith([](BLEDebugStats &stats) { stats.clearRideActivity(); });
+  bleDebugStats.updateWith([](BLEDebugStats &stats) { stats.gpsSource = {}; });
   uint32_t next = ridePayloadGeneration.fetch_add(
       1, std::memory_order_acq_rel) + 1U;
   if (next == 0) {
     ridePayloadGeneration.store(1, std::memory_order_release);
   }
+}
+
+// Session or explicit controller-release boundary: clears retained route,
+// maneuver, and workout activity in addition to advancing the generation.
+static void resetRideSessionGeneration() {
+  bleDebugStats.updateWith(
+      [](BLEDebugStats &stats) { stats.clearRideActivity(); });
+  advanceRidePayloadGeneration();
 }
 
 // Native route/GPS timing only; ordinary/production builds optimize this away.
@@ -2231,6 +2246,7 @@ static bool decodeSessionPayload(
     clearRendererWindowRequest();
     bleDebugStats.updateWith([](BLEDebugStats &stats) {
       stats.authenticated = false;
+      stats.clearRideActivity();
     });
     requestOwnershipDisconnect(
         ble_disconnect_diagnostics::LocalCause::OwnershipLost,
@@ -2832,12 +2848,15 @@ static bool beginScreenConfigurationSnapshot(uint32_t requestID) {
   return true;
 }
 
-static void pumpScreenConfigurationNotifications() {
+static void pumpScreenConfigurationControlReplies() {
   if (!screen_configuration::isReady() ||
-      screenConfigurationCharacteristic == nullptr ||
-      deferredNotificationAvailableCapacity(NotificationKind::Control) == 0)
+      screenConfigurationCharacteristic == nullptr) {
+    screenActivationResultPending = false;
+    screenConfigurationAckPending = false;
     return;
-  if (screenActivationResultPending) {
+  }
+  if (screenActivationResultPending &&
+      deferredNotificationAvailableCapacity(NotificationKind::Control) > 0) {
     if (notifyAuthenticatedPayload(
             screenConfigurationCharacteristic,
             device_ownership::AuthenticatedChannel::ScreenConfiguration,
@@ -2845,9 +2864,9 @@ static void pumpScreenConfigurationNotifications() {
             screenActivationResultFrame.size(), "screen activation result")) {
       screenActivationResultPending = false;
     }
-    return;
   }
-  if (screenConfigurationAckPending) {
+  if (screenConfigurationAckPending &&
+      deferredNotificationAvailableCapacity(NotificationKind::Control) > 0) {
     uint8_t frame[screen_configuration_protocol::ACK_BYTES]{};
     const std::size_t length =
         screen_configuration_protocol::encodeAcknowledgement(
@@ -2858,13 +2877,23 @@ static void pumpScreenConfigurationNotifications() {
             screenConfigurationAckOutcome.revision,
             screenConfigurationAckOutcome.documentCRC, frame,
             sizeof(frame));
-    if (length != 0 && notifyAuthenticatedPayload(
+    if (length == 0 || notifyAuthenticatedPayload(
                            screenConfigurationCharacteristic,
                            device_ownership::AuthenticatedChannel::
                                ScreenConfiguration,
                            frame, length, "screen configuration ack")) {
       screenConfigurationAckPending = false;
     }
+  }
+}
+
+static void pumpScreenConfigurationNotifications() {
+  if (!screen_configuration::isReady() ||
+      screenConfigurationCharacteristic == nullptr ||
+      deferredNotificationAvailableCapacity(NotificationKind::Control) == 0)
+    return;
+  if (screenActivationResultPending || screenConfigurationAckPending) {
+    pumpScreenConfigurationControlReplies();
     return;
   }
   if (!outgoingScreenConfiguration.active ||
@@ -3428,6 +3457,7 @@ static void handleAuthPayload(const std::string &frame) {
       clearRendererWindowRequest();
       bleDebugStats.updateWith([](BLEDebugStats &stats) {
         stats.authenticated = false;
+        stats.clearRideActivity();
       });
       Serial.println("BLE: Ownership command invalidated session; disconnect requested");
     }
@@ -3467,7 +3497,7 @@ static void handleAuthPayload(const std::string &frame) {
     resetRouteReferenceTrackSession();
                 rideDeliveryLeaseGenerationSnapshot.store(
                     0, std::memory_order_release);
-                advanceRidePayloadGeneration();
+                resetRideSessionGeneration();
                 resetRideDeliveryTracking();
                 Serial.println("BLE: Controller lease released; GPS evidence cleared");
                 break;
@@ -3492,6 +3522,7 @@ static void handleAuthPayload(const std::string &frame) {
                 clearRendererWindowRequest();
                 bleDebugStats.updateWith([](BLEDebugStats &stats) {
                   stats.authenticated = false;
+                  stats.clearRideActivity();
                 });
                 // The link stays up for the receipt, so the transfer
                 // authorization ends here instead of at the disconnect.
@@ -3594,7 +3625,7 @@ static void handleAuthPayload(const std::string &frame) {
 #endif
     rideDeliveryLeaseGenerationSnapshot.store(0,
                                                std::memory_order_release);
-    advanceRidePayloadGeneration();
+    resetRideSessionGeneration();
     resetRideDeliveryTracking();
     lastRendererMetricsRequestMs.store(0, std::memory_order_release);
     lastRendererWindowRequestMs.store(0, std::memory_order_release);
@@ -7295,7 +7326,9 @@ public:
   TaskHandle_t previousTask = nullptr;
 
   ScopedNimbleCallback() {
+    portENTER_CRITICAL(&idleAdmissionMux);
     shutdownWritesInFlight.fetch_add(1);
+    portEXIT_CRITICAL(&idleAdmissionMux);
     previousTask = nimbleCallbackTask.exchange(
         xTaskGetCurrentTaskHandle(), std::memory_order_acq_rel);
     const uint16_t connectionHandle = activeConnHandle;
@@ -7309,6 +7342,7 @@ public:
   }
   ~ScopedNimbleCallback() {
     nimbleCallbackTask.store(previousTask, std::memory_order_release);
+    completedBleWrites.fetch_add(1);
     shutdownWritesInFlight.fetch_sub(1);
   }
 };
@@ -7475,7 +7509,7 @@ public:
 #endif
     rideDeliveryLeaseGenerationSnapshot.store(0,
                                                std::memory_order_release);
-    advanceRidePayloadGeneration();
+    resetRideSessionGeneration();
     resetRideDeliveryTracking();
     lastRendererMetricsRequestMs.store(0, std::memory_order_release);
     lastRendererWindowRequestMs.store(0, std::memory_order_release);
@@ -7638,7 +7672,7 @@ public:
 #endif
     rideDeliveryLeaseGenerationSnapshot.store(0,
                                                std::memory_order_release);
-    advanceRidePayloadGeneration();
+    resetRideSessionGeneration();
     resetRideDeliveryTracking();
     lastRendererMetricsRequestMs.store(0, std::memory_order_release);
     lastRendererWindowRequestMs.store(0, std::memory_order_release);
@@ -8874,20 +8908,136 @@ void BLENavigationServer::init(const char *deviceName) {
                 effectiveDeviceName.c_str());
 }
 
+// BEGIN shutdown reply quiescence
+// (compiled on the host by tools/tests/test_ride_acknowledgement_fence.py)
+//
+// Bounded wait for outbound BLE replies during Stage::Drain. Exceeds
+// kRideAcknowledgementWaitMs (1000 ms) so a pending ride ACK gets its full
+// retry window plus NimBLE notification drain, while staying well inside the
+// 5000 ms Stage::Drain barrier so a stalled peer cannot defer deep sleep.
+static constexpr uint32_t kShutdownBleReplyDrainTimeoutMs = 2000;
+static bool shutdownReplyDrainTimingStarted = false;
+static uint32_t shutdownReplyDrainStartedMs = 0;
+
+static bool hasPendingRideAcknowledgement() {
+  portENTER_CRITICAL(&pendingRideAcknowledgementMux);
+  const bool pending = pendingRideAcknowledgement.pending;
+  portEXIT_CRITICAL(&pendingRideAcknowledgementMux);
+  return pending;
+}
+
+static void clearPendingRideAcknowledgement() {
+  portENTER_CRITICAL(&pendingRideAcknowledgementMux);
+  pendingRideAcknowledgement.pending = false;
+  portEXIT_CRITICAL(&pendingRideAcknowledgementMux);
+}
+
+static void clearDeferredNotificationQueue() {
+  portENTER_CRITICAL(&deferredNotificationMux);
+  deferredNotificationHead = 0;
+  deferredNotificationTail = 0;
+  deferredNotificationCount = 0;
+  portEXIT_CRITICAL(&deferredNotificationMux);
+  deferredNotificationEventPending.store(false, std::memory_order_release);
+}
+
+static void beginShutdownBleReplyDrain() {
+  shutdownReplyDrainTimingStarted = false;
+  shutdownReplyDrainStartedMs = 0;
+}
+
+static bool pollShutdownBleReplyQuiescence(bool writesQuiescent) {
+  if (!writesQuiescent) {
+    if (deferredNotificationDepth() > 0) {
+      deferredNotificationEventPending.store(true, std::memory_order_release);
+    }
+    scheduleDeferredNotificationEvent();
+    return false;
+  }
+  const uint32_t nowMs = millis();
+  if (!shutdownReplyDrainTimingStarted) {
+    shutdownReplyDrainTimingStarted = true;
+    shutdownReplyDrainStartedMs = nowMs;
+  }
+  const bool drainTimedOut =
+      static_cast<uint32_t>(nowMs - shutdownReplyDrainStartedMs) >=
+      kShutdownBleReplyDrainTimeoutMs;
+  if (drainTimedOut) {
+    // Never schedule another host drain after expiry. Retire the queue only
+    // after the host has released its last event.
+    if (deferredNotificationEventScheduled.load(std::memory_order_acquire))
+      return false;
+    clearPendingRideAcknowledgement();
+    screenActivationResultPending = false;
+    screenConfigurationAckPending = false;
+    clearDeferredNotificationQueue();
+    return true;
+  }
+  const bool peerConnected =
+      bleNavServer.isConnected() && activeConnHandle != BLE_HS_CONN_HANDLE_NONE;
+  const bool peerAuthenticated =
+      peerConnected && bleSessionAuthenticated.load(std::memory_order_acquire);
+  if (!peerAuthenticated) {
+    clearPendingRideAcknowledgement();
+    screenActivationResultPending = false;
+    screenConfigurationAckPending = false;
+    if (!peerConnected &&
+        !deferredNotificationEventScheduled.load(std::memory_order_acquire)) {
+      clearDeferredNotificationQueue();
+    }
+  } else {
+    if (screenConfigurationResetRequested.exchange(
+            false, std::memory_order_acq_rel)) {
+      screenActivationResultPending = false;
+      screenConfigurationAckPending = false;
+    }
+    pumpScreenConfigurationControlReplies();
+    resendPendingRideAcknowledgement();
+  }
+  if (deferredNotificationDepth() > 0) {
+    deferredNotificationEventPending.store(true, std::memory_order_release);
+  }
+  scheduleDeferredNotificationEvent();
+
+  const bool rideAckPending = hasPendingRideAcknowledgement();
+  const bool screenReplyPending =
+      screenActivationResultPending || screenConfigurationAckPending;
+  const uint8_t queuedNotifications = deferredNotificationDepth();
+  const bool eventScheduled =
+      deferredNotificationEventScheduled.load(std::memory_order_acquire);
+  if (!rideAckPending && !screenReplyPending && queuedNotifications == 0 &&
+      !eventScheduled) {
+    return true;
+  }
+  return false;
+}
+// END shutdown reply quiescence
+
 bool BLENavigationServer::pollShutdownQuiescence() {
-  if (!shutdownWritesClosed.exchange(true, std::memory_order_acq_rel))
+  if (!shutdownWritesClosed.exchange(true, std::memory_order_acq_rel)) {
     cancelDiagnosticsSessionStart();
+    beginShutdownBleReplyDrain();
+  }
   // Preparation can still own storage work after the BLE callback returned.
   // Drain its result and lease before storage shutdown may advance.
   processCompletedDiagnosticsSessionStart();
-  return shutdownWritesInFlight.load() == 0 &&
-         !diagnosticsSessionStartInProgress.load(std::memory_order_acquire);
+  const bool writesQuiescent =
+      shutdownWritesInFlight.load(std::memory_order_acquire) == 0;
+  const bool diagnosticsQuiescent =
+      !diagnosticsSessionStartInProgress.load(std::memory_order_acquire);
+  const bool repliesQuiescent =
+      pollShutdownBleReplyQuiescence(writesQuiescent);
+  return writesQuiescent && diagnosticsQuiescent && repliesQuiescent;
 }
 
 void BLENavigationServer::process() {
   processCompletedDiagnosticsSessionStart();
   drainProbeRecords();
   scheduleDeferredNotificationEvent();
+  if (shutdownWritesClosed.load(std::memory_order_acquire)) {
+    resendPendingRideAcknowledgement();
+    return;
+  }
   // Maintenance boots need a reachable owner too, so this precedes them.
   superviseAdvertising(connected);
   resendPendingRideAcknowledgement();
@@ -9311,6 +9461,7 @@ bool BLENavigationServer::forgetOwner() {
     resetRouteReferenceTrackSession();
   bleDebugStats.updateWith([](BLEDebugStats &stats) {
     stats.authenticated = false;
+    stats.clearRideActivity();
   });
   // Physical owner recovery is an immediate authorization boundary. Revoke
   // the token before the scheduled restart rather than relying on that later
@@ -9375,6 +9526,58 @@ bool BLENavigationServer::armOwnershipPairingConfirmation(
   return armed;
 }
 
+static bool hasPendingScreenConfigurationInput() {
+  if (!screen_configuration::isReady() || !screenConfigurationMutex)
+    return false;
+  if (xSemaphoreTake(screenConfigurationMutex, 0) != pdTRUE) return true;
+  // A staged edit still needs to run even when a preceding reply is blocked.
+  const bool pending = pendingScreenConfiguration.activationRequested ||
+      pendingScreenConfiguration.activationRejectionReady ||
+      pendingScreenConfiguration.uploadReady ||
+      pendingScreenConfiguration.acknowledgementReady ||
+      (pendingScreenConfiguration.snapshotRequested &&
+       !screenConfigurationSnapshotActive.load(std::memory_order_acquire));
+  xSemaphoreGive(screenConfigurationMutex);
+  return pending;
+}
+
+static bool hasPendingInboundBleInput() {
+  return pendingMapInputCount.load(std::memory_order_acquire) != 0 ||
+         !pendingTransferControl.empty() ||
+         hasPendingScreenConfigurationInput() ||
+         diagnosticsSessionPreparationComplete.load(std::memory_order_acquire);
+}
+
+uint32_t BLENavigationServer::drainPendingInputsForShutdownCheck() {
+  const uint32_t observed = completedBleWrites.load();
+  if (shutdownWritesClosed.load(std::memory_order_acquire))
+    return observed;
+  // Bound passes so continuous idle traffic (stationary GPS, repeated
+  // settings, status polls) can never spin or defeat sleep, while a short
+  // burst of queued commands (route, DTRN, screen config, settings) is
+  // applied before ShutdownDue commits.
+  constexpr uint8_t kMaxDrainPasses = 4;
+  for (uint8_t pass = 0; pass < kMaxDrainPasses && hasPendingInboundBleInput();
+       ++pass) {
+    process();
+  }
+  return observed;
+}
+
+bool BLENavigationServer::tryCommitIdleShutdown(uint32_t observed) {
+  if (hasPendingInboundBleInput()) return false;
+  // A late callback invalidates this one sample. Leave the original deadline
+  // intact and re-evaluate on the next loop, without dropping accepted input.
+  portENTER_CRITICAL(&idleAdmissionMux);
+  const bool ready = !shutdownWritesClosed.load() &&
+                     shutdownWritesInFlight.load() == 0 &&
+                     completedBleWrites.load() == observed;
+  if (ready) shutdownWritesClosed.store(true);
+  portEXIT_CRITICAL(&idleAdmissionMux);
+  if (ready) beginShutdownBleReplyDrain();
+  return ready;
+}
+
 bool BLENavigationServer::rideLeaseMayHoldSleep() const {
   // A busy owner lock must not turn a ride into an idle timeout at the
   // deadline. Recheck next poll. Reading the lease never renews it.
@@ -9385,6 +9588,14 @@ bool BLENavigationServer::rideLeaseMayHoldSleep() const {
   const bool live = deviceOwnership.authenticatedRideLeaseGeneration(millis()) != 0;
   xSemaphoreGive(deviceOwnershipMutex);
   return live;
+}
+
+bool BLENavigationServer::isDiagnosticsSessionStartInProgress() const {
+  return diagnosticsSessionStartInProgress.load(std::memory_order_acquire);
+}
+
+bool BLENavigationServer::isOwnershipRestartPending() const {
+  return ownershipRestartRequested.load(std::memory_order_acquire);
 }
 
 bool BLENavigationServer::hasOwnershipPairingCode() {

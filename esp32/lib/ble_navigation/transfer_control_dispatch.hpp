@@ -78,6 +78,10 @@ public:
             decodeDisconnectCleanup(state)};
   }
 
+  bool empty() const {
+    return state_.load(std::memory_order_acquire) == 0;
+  }
+
 private:
   static constexpr uint32_t kActionMask = 0xff;
   static constexpr uint32_t kNotificationShift = 8;
