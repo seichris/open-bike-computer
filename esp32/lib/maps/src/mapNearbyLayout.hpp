@@ -1,7 +1,7 @@
 #pragma once
 
 #include "mapNearbyQuery.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include <algorithm>
 #include <array>
@@ -82,6 +82,7 @@ inline bool formatDirectDistance(double meters, bool &kilometres,
                       std::round(meters / 100.0) / 10.0)
       : std::snprintf(buffer, capacity, "%.0f m",
                       std::round(meters / 10.0) * 10.0);
+  i18n::localizeNumber(buffer);
   return written >= 0 && static_cast<size_t>(written) < capacity;
 }
 

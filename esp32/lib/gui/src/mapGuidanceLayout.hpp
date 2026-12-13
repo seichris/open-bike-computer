@@ -10,11 +10,11 @@
 #include <cstring>
 
 // Map + Navigation covers the bottom of the map with the turn arrow and the
-// distance. A line above them names the street of the instruction: the text
-// after " onto ", where the Navigation screen also splits it ("Turn left onto
-// Kurfuerstendamm" shows "Kurfuerstendamm"), or the whole instruction when it
-// has none ("Continue on Unter den Linden"). A full stop at the end is left
-// out. The arrow already shows the turn.
+// distance. A line above them names the street of the instruction: its street
+// part, which the Navigation screen draws below the action ("Turn left" and
+// "Kurfuerstendamm" shows "Kurfuerstendamm"), or the whole action when the
+// turn names no street ("Continue on Unter den Linden"). A full stop at the
+// end is left out. The arrow already shows the turn.
 //
 // The overlay grows upward by that line, so the arrow and the distance keep
 // their place. The line is centred halfway between the overlay's top edge and
@@ -152,15 +152,16 @@ constexpr int32_t streetTopRow(int32_t overlayTop, int32_t arrowTop,
   return top > overlayTop ? top : overlayTop;
 }
 
-// Writes the street line for `instruction` into `buffer`.
-inline void streetText(const char *instruction, char *buffer,
+// Writes the street line for an instruction's `action` and `street` parts
+// (navigation_instruction_packet.hpp) into `buffer`.
+inline void streetText(const char *action, const char *street, char *buffer,
                        std::size_t size) {
   if (size == 0) {
     return;
   }
   buffer[0] = '\0';
-  if (instruction == nullptr) {
-    return;
+  if (action == nullptr) {
+    action = "";
   }
 
   const auto trimmed = [](const char *start, std::size_t &length) {
@@ -181,18 +182,22 @@ inline void streetText(const char *instruction, char *buffer,
   };
 
   std::size_t length = 0;
-  const char *start = trimmed(instruction, length);
-  static constexpr char kOnto[] = " onto ";
-  if (const char *onto = std::strstr(instruction, kOnto)) {
+  const char *start = trimmed(action, length);
+  if (street != nullptr) {
     std::size_t streetLength = 0;
-    const char *street = trimmed(onto + sizeof(kOnto) - 1, streetLength);
+    const char *named = trimmed(street, streetLength);
     if (streetLength > 0) {
-      start = street;
+      start = named;
       length = streetLength;
     }
   }
   if (length >= size) {
+    // Never half a letter: back up to the start of the cut code point.
     length = size - 1;
+    while (length > 0 &&
+           (static_cast<unsigned char>(start[length]) & 0xC0) == 0x80) {
+      --length;
+    }
   }
   std::memcpy(buffer, start, length);
   buffer[length] = '\0';

@@ -12,6 +12,7 @@ enum RideSharedTests {
         try testRideBLETransportStateMachine()
         try testRideBLEATTWatchdogPolicy()
         try testWatchDirectBLEContract()
+        testWatchDeviceLanguage()
         try testGPSDispatchAndGoldenPacket()
         testMotionDispatchAge()
         try testFavoriteSyncPolicyAndCoordinateNormalization()
@@ -21,6 +22,73 @@ enum RideSharedTests {
         try testStravaAthleteRoutePages()
         try testStravaRouteContractAndReloadBookmarks()
         print("RideSharedTests passed")
+    }
+
+    /// The Watch reads CAP2 records 3 and 7 and sends the same two-part
+    /// maneuver packet as the iPhone.
+    private static func testWatchDeviceLanguage() {
+        let suite = "test.bicino.language." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = DeviceLanguagePreferences(defaults: defaults)
+        settings["a"] = .de
+        settings["b"] = .zhHant
+        expect(DeviceLanguagePreferences(defaults: defaults)["a"] == .de, "language survives reconnect")
+        settings["a"] = nil
+        expect(settings["a"] == nil && settings["b"] == .zhHant, "forgetting one bike keeps the other choice")
+        let header = Data("CAP2".utf8) + Data([1, 0, 0, 0, 0])
+        let extendedWord = Data([3, 4, 0x00, 0x40, 0x00, 0x00])
+        let record = Data([7, 5, 1, 0x01, 0x00, 0, 2])
+        // Versions 41 and 42 use bits 12 and 13 for leases and Music.
+        let earlierFeatures = Data([3, 4, 0x00, 0x30, 0x00, 0x00])
+        let previous = WatchDeviceCapabilitiesV1.decode(header + earlierFeatures)
+        expect(previous?.supportsDeviceLanguage == false, "leases and Music alone do not authorize two-part turns")
+        expect(WatchDeviceCapabilitiesV1.decode(header + earlierFeatures + record) == nil,
+               "a language record requires its own feature bit")
+        let combined = Data([3, 4, 0x00, 0x70, 0x00, 0x00])
+        expect(WatchDeviceCapabilitiesV1.decode(header + combined + record)?.supportsDeviceLanguage == true,
+               "the language feature coexists with leases and Music")
+        let current = WatchDeviceCapabilitiesV1.decode(header + extendedWord + record)
+        expect(current?.supportsDeviceLanguage == true, "the Watch reads extended bit 14")
+        expect(current?.letterSet == .centralEuropean, "the Watch reads the letter set from record 7")
+        let older = WatchDeviceCapabilitiesV1.decode(header)
+        expect(older?.supportsDeviceLanguage == false && older?.letterSet == .ascii,
+               "firmware without record 7 has ASCII fonts")
+        expect(WatchDeviceCapabilitiesV1.decode(header + extendedWord) == nil,
+               "the language bit without its record is rejected")
+        expect(WatchDeviceCapabilitiesV1.decode(header + record) == nil,
+               "the language record without its bit is rejected")
+        expect(WatchDeviceCapabilitiesV1.decode(header + extendedWord + Data([7, 5, 1, 0x02, 0x00, 1, 2])) == nil,
+               "a record without English is rejected")
+        expect(WatchDeviceCapabilitiesV1.decode(header + Data([3, 3, 0, 0, 0])) == nil,
+               "a short extended word is rejected")
+
+        func snapshot(_ instruction: String) -> NavigationSnapshotV1 {
+            NavigationSnapshotV1(
+                navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil,
+                currentStepIndex: 0, maneuver: .left, instruction: instruction,
+                distanceToManeuverMeters: 120, routeRemainingDistanceMeters: 500,
+                expectedArrival: nil, offRouteDistanceMeters: nil, mode: .offline,
+                routeWindow: Data()
+            )
+        }
+        func text(_ data: Data) -> String { String(data: data, encoding: .utf8) ?? "" }
+        let turn = snapshot("Turn left onto Łódzka Straße.")
+        expect(text(WatchRidePacketEncoderV1.maneuver(turn, capabilities: current)) ==
+                "2|120|Turn left\u{1F}Łódzka Straße.",
+               "current firmware gets the action and the street in its letters")
+        expect(text(WatchRidePacketEncoderV1.maneuver(turn, capabilities: older)) ==
+                WatchRidePacketEncoderV1.navigationIdlePacket,
+               "older firmware gets no turns, only the clear")
+        expect(text(WatchRidePacketEncoderV1.maneuver(turn)) == WatchRidePacketEncoderV1.navigationIdlePacket,
+               "no turns before the capabilities arrive")
+        let long = snapshot("Turn left onto " + String(repeating: "Ä", count: 100))
+        let tight = WatchRidePacketEncoderV1.maneuver(long, capabilities: current, maximumBytes: 80)
+        expect(tight.count <= 80 && String(data: tight, encoding: .utf8) != nil,
+               "a packet fits the Watch's write and keeps whole letters")
+        expect(text(WatchRidePacketEncoderV1.maneuver(nil, capabilities: current)) ==
+                WatchRidePacketEncoderV1.navigationIdlePacket,
+               "the clear is the same exact packet")
     }
 
     private static func testGPSDispatchAndGoldenPacket() throws {
@@ -79,6 +147,120 @@ enum RideSharedTests {
     }
 
     private static func testRideBLETransportStateMachine() throws {
+        var phone = PhoneRideLeaseV1()
+        phone.authenticated(yielded: false)
+        expect(phone.next(now: 0, pendingRide: true) == nil && !phone.maySendRide,
+               "Queued ride waits for capabilities")
+        phone.capabilities(explicit: true)
+        expect(phone.next(now: 0, pendingRide: false) == nil && phone.maySendPosition,
+               "Idle owner drives map without a claim")
+        phone.setDemand(true)
+        expect(phone.next(now: 1, pendingRide: false) == .claim && !phone.maySendRide,
+               "Ride begins with an ordinary claim")
+        expect(phone.receive("LEASE_OK", now: 2) == .accepted && phone.maySendRide, "Granted")
+        expect(phone.next(now: 7, pendingRide: false) == .heartbeat, "Renews lease")
+        phone.yield()
+        expect(phone.receive("LEASE_OK", now: 8) == .accepted && !phone.maySendPosition,
+               "Heartbeat crossing a yield cannot reopen the writer")
+        expect(phone.next(now: 8, pendingRide: false) == .release, "Connected yield releases")
+        expect(phone.receive("LEASE_RELEASED", now: 9) == .accepted, "Release acknowledged")
+        phone.disconnected()
+        phone.authenticated(yielded: true)
+        phone.capabilities(explicit: true)
+        phone.setDemand(true)
+        expect(phone.next(now: 500, pendingRide: true) == nil && !phone.maySendPosition,
+               "Restart with persisted yield cannot write or claim")
+        phone.exactWatchRelease()
+        expect(phone.next(now: 501, pendingRide: false) == .claim, "Exact release uses ordinary claim")
+        expect(phone.receive("ERROR|lease_reserved", now: 502) == .refused &&
+               phone.next(now: 900, pendingRide: true) == nil, "No automatic handback after refusal")
+        phone.continueOnPhone()
+        expect(phone.next(now: 901, pendingRide: false) == .handback, "Only explicit rider handback")
+        phone.yield()
+        expect(phone.receive("LEASE_OK", now: 902) == .accepted && !phone.maySendRide,
+               "New Watch prepare wins over delayed handback")
+
+        // Non-explicit shipping firmware never runs demand/heartbeat/release lifecycle.
+        var shipping = PhoneRideLeaseV1()
+        shipping.authenticated(yielded: false)
+        shipping.capabilities(explicit: false)
+        shipping.setDemand(true)
+        expect(shipping.next(now: 1, pendingRide: true) == nil,
+               "Non-explicit shipping firmware never emits demand LEASE_CLAIM")
+        shipping.setDemand(false)
+        expect(shipping.next(now: 2, pendingRide: false) == nil,
+               "Non-explicit shipping firmware never emits idle LEASE_RELEASE")
+        shipping.disconnected()
+        shipping.authenticated(yielded: true)
+        shipping.capabilities(explicit: false)
+        shipping.continueOnPhone()
+        expect(shipping.hasPendingHandback && shipping.next(now: 3, pendingRide: false) == .claim,
+               "Scoped-Watch non-explicit handback uses ordinary LEASE_CLAIM")
+        expect(shipping.receive("LEASE_OK", now: 4) == .accepted && !shipping.watchLeads && shipping.maySendRide,
+               "Non-explicit handback claim clears yield on LEASE_OK")
+        expect(shipping.next(now: 20, pendingRide: false) == nil,
+               "Non-explicit firmware emits neither heartbeats nor LEASE_RELEASE after handback")
+        shipping.disconnected()
+        shipping.authenticated(yielded: true)
+        shipping.capabilities(explicit: false)
+        shipping.exactWatchRelease()
+        expect(!shipping.watchLeads && shipping.phase == .idle &&
+               shipping.next(now: 21, pendingRide: false) == nil,
+               "Non-explicit exact release returns to idle without queueing LEASE_CLAIM")
+
+        // clearYield clears transient observed leadership without forcing an idle claim.
+        var observed = PhoneRideLeaseV1()
+        observed.authenticated(yielded: false)
+        observed.capabilities(explicit: true)
+        observed.yield()
+        expect(observed.phase == .yielded && !observed.maySendPosition,
+               "Observed Watch leadership yields idle phone")
+        observed.clearYield()
+        expect(!observed.watchLeads && observed.phase == .idle && observed.maySendPosition &&
+               observed.next(now: 10, pendingRide: false) == nil,
+               "clearYield restores idle map position without sending an idle LEASE_CLAIM")
+        observed.setDemand(true)
+        expect(observed.next(now: 11, pendingRide: false) == .claim,
+               "Active demand after clearYield sends ordinary LEASE_CLAIM")
+
+        // Transient idle write (e.g. idle Ride Automation configuration) gets one drain turn
+        // before releasing, while a racing Watch yield still releases immediately.
+        var transient = PhoneRideLeaseV1()
+        transient.authenticated(yielded: false)
+        transient.capabilities(explicit: true)
+        expect(transient.next(now: 100, pendingRide: true) == .claim,
+               "Pending ride control while idle claims a transient lease")
+        expect(transient.receive("LEASE_OK", now: 101) == .accepted && transient.maySendRide,
+               "Transient lease becomes leading")
+        expect(transient.next(now: 102, pendingRide: false) == nil,
+               "Transient lease keeps one drain turn before releasing")
+        expect(transient.next(now: 103, pendingRide: false) == .release &&
+               transient.receive("LEASE_RELEASED", now: 104) == .accepted &&
+               transient.phase == .idle,
+               "Transient lease releases back to idle after drain turn")
+        expect(transient.next(now: 110, pendingRide: true) == .claim,
+               "Second transient write claims normally")
+        transient.yield()
+        expect(transient.receive("LEASE_OK", now: 111) == .accepted && !transient.maySendRide &&
+               transient.next(now: 111, pendingRide: false) == .release,
+               "Racing Watch yield bypasses drain turn and releases immediately")
+
+        let status = BicinoLinkStatusV1("LINK_STATUS|f12|1|stored|0|0")
+        expect(WatchHandoffFlowV1.choose(explicit: true, watchSupportsConnected: true,
+                                         freshStatus: status) == .connected &&
+               WatchHandoffFlowV1.choose(explicit: true, watchSupportsConnected: false,
+                                         freshStatus: status) == .endSession &&
+               WatchHandoffFlowV1.choose(explicit: true, watchSupportsConnected: true,
+                                         freshStatus: nil) == .endSession &&
+               WatchHandoffFlowV1.choose(explicit: false, watchSupportsConnected: true,
+                                         freshStatus: nil) == .disconnect,
+               "Only a fresh compatible status permits connected yield")
+        expect(BicinoLinkStatusV1("LINK_STATUS|a|1|encrypted|0|0") == nil, "Conflicting proof denied")
+        let request = try WatchDirectRidePreparationRequestV1(
+            preparationID: UUID(), operation: .prepare, deviceID: String(repeating: "a", count: 32),
+            supportsConnectedYield: nil)
+        let decoded = try WatchDirectRidePreparationRequestV1.decode(request.encoded())
+        expect(decoded.supportsConnectedYield == nil, "Old Watch never opts in implicitly")
         for role in [
             RideBLEControllerRoleV1.ownerPhone,
             .scopedWatch,
@@ -105,18 +287,18 @@ enum RideSharedTests {
                 transport.reduce(.capabilitiesAccepted(
                     generation: 1,
                     schemaVersion: 20
-                )) == .rejectedInvalidTransition,
+                )) == (role == .ownerPhone ? .applied : .rejectedInvalidTransition) && !transport.isReady,
                 "\(role.rawValue) cannot report Ready before its firmware lease"
             )
             expect(
                 transport.reduce(.leaseAccepted(
                     generation: 1,
                     leaseGeneration: 7
-                )) == .applied &&
+                )) == (role == .ownerPhone ? .becameReady : .applied) &&
                     transport.reduce(.capabilitiesAccepted(
                         generation: 1,
                         schemaVersion: 20
-                    )) == .becameReady &&
+                    )) == (role == .ownerPhone ? .applied : .becameReady) &&
                     transport.isReady,
                 "\(role.rawValue) becomes Ready only after auth, lease, and capabilities"
             )

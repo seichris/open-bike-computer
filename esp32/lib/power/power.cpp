@@ -20,6 +20,8 @@
 #include "lvgl.h"
 #include "../tft/tft.hpp"
 #include "pwr_key_wake.hpp"
+#include "../board/board.hpp"
+#include "../waveshare_board/qmi8658.hpp"
 #include "sleep_audit.hpp"
 #include "sleep_audit_policy.hpp"
 #include "../ride_diagnostics/ride_diagnostics.hpp"
@@ -103,6 +105,14 @@ void Power::powerOffPeripherals() {
   const bool panelChangeApplied = displayPowerManager.applyPendingPanelChange();
   sleep_audit::panelRequested(panelChangeApplied);
   SPI.end();
+#if defined(WAVESHARE_IMU_DIAGNOSTICS) || defined(RIDE_AUTOMATION_SHADOW)
+  if constexpr (board::power::qualifiedPowerControl) {
+    // All readers have drained. A missing or unresponsive sensor must not
+    // strand the whole board awake. Retain the verified outcome across sleep.
+    sleep_audit::imuStandby(
+        static_cast<uint8_t>(waveshare_board::imu::prepareForSleep()));
+  }
+#endif
   // Last use of the PMIC before the bus goes away: only a PWR press from here
   // on may wake the board.
   pwr_key_wake::prepareBeforeBusRelease();

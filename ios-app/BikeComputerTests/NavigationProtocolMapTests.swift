@@ -9136,12 +9136,23 @@ extension NavigationProtocolTests {
     }
 
     static func testNavigationPacketBuilder() {
+        let separator = "\u{1F}"
         let shortPacket = "2|150|Turn left"
         guard let shortData = NavigationPacketBuilder.data(from: shortPacket, maxLength: NavigationPacketBuilder.protocolMaxBytes) else {
             assert(false, "short packet should encode")
             return
         }
         assertEqual(String(data: shortData, encoding: .utf8), shortPacket, "short packet passes unchanged")
+        assertEqual(String(data: NavigationPacketBuilder.data(
+                        from: WatchRidePacketEncoderV1.navigationIdlePacket,
+                        maxLength: NavigationPacketBuilder.protocolMaxBytes,
+                        letterSet: .centralEuropean) ?? Data(), encoding: .utf8),
+                    WatchRidePacketEncoderV1.navigationIdlePacket,
+                    "the navigation clear stays the exact packet the firmware recognizes")
+        assertEqual(NavigationPacketBuilder.protocolMaxBytes, 256,
+                    "a packet holds two 120-byte parts, the separator and its prefix")
+        assertEqual(RideBLEGeneratedProtocolV1.maximumInstructionPartBytes, 120, "each part holds up to 120 bytes")
+        assertEqual(RideBLEGeneratedProtocolV1.instructionPartSeparator, 0x1F, "the unit separator splits the parts")
 
         let longInstruction = String(repeating: "直行", count: 80)
         guard let data = NavigationPacketBuilder.data(
@@ -9157,34 +9168,65 @@ extension NavigationProtocolTests {
         assert(packet?.hasPrefix("1|4294967295|") == true, "truncated packet keeps prefix")
         assert(packet?.contains("\u{FFFD}") == false, "truncated packet remains valid UTF-8")
         let instruction = packet?.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).last
-        assert(instruction?.data(using: .utf8)?.count ?? Int.max <= NavigationPacketBuilder.instructionMaxBytes, "instruction respects firmware byte limit")
+        assert(instruction?.data(using: .utf8)?.count ?? Int.max <= RideBLEGeneratedProtocolV1.maximumInstructionPartBytes,
+               "an action respects the firmware's part limit")
 
         assert(NavigationPacketBuilder.data(from: "not-a-packet", maxLength: 8) == nil, "malformed packets fail when truncation is needed")
         assert(NavigationPacketBuilder.data(from: "1|4294967295|Turn", maxLength: 4) == nil, "oversized prefix fails")
         let fallbackData = NavigationPacketBuilder.data(from: "1|100|", maxLength: NavigationPacketBuilder.protocolMaxBytes)
         assertEqual(String(data: fallbackData ?? Data(), encoding: .utf8), "1|100|Continue", "empty instruction falls back to continue")
 
-        // The Bicino's fonts hold ASCII, the degree sign and the bullet, so the instruction is spelled in
-        // ASCII before it is cut. The phone's own text is not touched: only the packet is.
-        func sent(_ instruction: String) -> String {
+        // The instruction travels as the action and the street. The phone's own text is not touched:
+        // only the packet is. `sent` shows the separator as " | ".
+        func sent(_ instruction: String, letterSet: RideBLEDeviceLetterSetV1 = .ascii,
+                  maxLength: Int = NavigationPacketBuilder.protocolMaxBytes) -> String {
             let data = NavigationPacketBuilder.data(
                 from: "1|100|\(instruction)",
-                maxLength: NavigationPacketBuilder.protocolMaxBytes
+                maxLength: maxLength,
+                letterSet: letterSet
             )
+            assert(data.map { $0.count <= maxLength } ?? false, "a packet fits its write: \(instruction)")
             let packet = String(data: data ?? Data(), encoding: .utf8) ?? ""
             assert(packet.hasPrefix("1|100|"), "a spelled packet keeps its prefix")
-            return String(packet.dropFirst("1|100|".count))
+            assert(packet.components(separatedBy: separator).count <= 2, "a packet holds at most one separator")
+            return String(packet.dropFirst("1|100|".count)).replacingOccurrences(of: separator, with: " | ")
         }
+        assertEqual(sent("Turn left onto Main Street."), "Turn left | Main Street.",
+                    "the street after \"onto\" is the second part, without the word")
+        assertEqual(sent("Turn left onto Main Street"), "Turn left | Main Street", "with or without a full stop")
+        assertEqual(sent("Keep right onto the ramp onto A 100"), "Keep right | the ramp onto A 100",
+                    "the first \"onto\" splits")
+        assertEqual(sent("Turn left onto ."), "Turn left onto .", "a sentence with no street after \"onto\" is drawn whole")
+        assertEqual(sent("Continue on Unter den Linden"), "Continue on Unter den Linden",
+                    "a sentence without \"onto\" is an action alone")
+        assertEqual(sent("Arrive at Alexanderplatz"), "Arrive at Alexanderplatz", "arrivals are one part")
+        assertEqual(sent("Turn left\(separator)Main Street"), "Turn left | Main Street",
+                    "parts written by the caller pass as they are")
+        assertEqual(sent("Links abbiegen\(separator)Kurfürstendamm", letterSet: .westernEuropean),
+                    "Links abbiegen | Kurfürstendamm", "the separator works for every language")
+        assertEqual(sent("\(separator)Main Street"), "Main Street", "a street alone is drawn whole")
+        assertEqual(sent("Turn left\(separator)Main\(separator)Street\nNorth"), "Turn left | Main Street North",
+                    "control characters inside a part become spaces")
         assertEqual(sent("Turn right onto Rua António Maria Cardoso."),
-                    "Turn right onto Rua Antonio Maria Cardoso.", "accents are dropped from Latin letters")
+                    "Turn right | Rua Antonio Maria Cardoso.", "accents are dropped from Latin letters for ASCII fonts")
+        assertEqual(sent("Turn right onto Rua António Maria Cardoso.", letterSet: .westernEuropean),
+                    "Turn right | Rua António Maria Cardoso.", "Western European fonts draw the accent")
         assertEqual(sent("Bear left onto Straße des 17. Juni."),
-                    "Bear left onto Strasse des 17. Juni.", "a sharp s is spelled out")
+                    "Bear left | Strasse des 17. Juni.", "a sharp s is spelled out for ASCII fonts")
+        assertEqual(sent("Bear left onto Straße des 17. Juni.", letterSet: .westernEuropean),
+                    "Bear left | Straße des 17. Juni.", "and drawn by the European fonts")
         assertEqual(sent("Turn left onto Đường Nguyễn Huệ."),
-                    "Turn left onto Duong Nguyen Hue.", "Vietnamese is spelled without its marks")
+                    "Turn left | Duong Nguyen Hue.", "Vietnamese is spelled without its marks")
         assertEqual(sent("Turn left onto Ærøskøbing Łódź."),
-                    "Turn left onto AEroskobing Lodz.", "letters with no accent to drop are spelled too")
+                    "Turn left | AEroskobing Lodz.", "letters with no accent to drop are spelled too")
+        assertEqual(sent("Turn left onto Ærøskøbing Łódź.", letterSet: .westernEuropean),
+                    "Turn left | Ærøskøbing Lódz.", "Western European fonts lack the Polish letters")
+        assertEqual(sent("Turn left onto Ærøskøbing Łódź.", letterSet: .centralEuropean),
+                    "Turn left | Ærøskøbing Łódź.", "Central European fonts draw them")
         assertEqual(sent("Turn left onto Тверская улица/М10."),
-                    "Turn left onto Tverskaya ulitsa/M10.", "Cyrillic is spelled the way English texts write it")
+                    "Turn left | Tverskaya ulitsa/M10.", "Cyrillic is spelled the way English texts write it")
+        assertEqual(sent("Turn left onto Тверская улица/М10.", letterSet: .centralEuropean),
+                    "Turn left | Tverskaya ulitsa/M10.", "with every letter set")
         // The system's spelling of these is "Puskin\"", "Nevskij prospekt", "Selkovskoe sosse".
         for (cyrillic, latin) in [
             ("Кафе Пушкинъ", "Kafe Pushkin"),
@@ -9207,9 +9249,13 @@ extension NavigationProtocolTests {
             ("Његошева, Ђорђа, Џона", "Njegosheva, Djordja, Dzona"),
         ] {
             assertEqual(DeviceText.drawable(cyrillic), latin, "\(cyrillic) is spelled for an English reader")
+            assertEqual(DeviceText.drawable(cyrillic, letterSet: .centralEuropean), latin,
+                        "\(cyrillic) is spelled the same for the European fonts")
         }
         assertEqual(DeviceText.drawable("Невски\u{438}\u{306} и Щ\u{435}\u{308}лково"), "Nevsky i Shchyolkovo",
                     "a letter that arrives with a separate mark is spelled like the composed one")
+        assertEqual(DeviceText.drawable("Mu\u{308}nchen", letterSet: .westernEuropean), "München",
+                    "a letter with a separate mark is composed into the fonts' letter")
         assertEqual(CyrillicSpelling.spelled("Rua António • 21°"), "Rua António • 21°",
                     "text with no Cyrillic letter is left to the system's spelling")
         // A letter the table does not hold, here a Kazakh one, still gets the system's spelling.
@@ -9217,28 +9263,89 @@ extension NavigationProtocolTests {
         assert(kazakh.utf8.allSatisfy { $0 < 0x80 } && kazakh.hasPrefix("K") && kazakh.contains("ktem k"),
                "a Cyrillic letter outside the table is spelled by the system: \(kazakh)")
         assertEqual(sent("Turn right onto Οδός Ερμού."),
-                    "Turn right onto Odos Ermou.", "Greek is spelled in Latin letters")
-        for name in ["شارع اليمامة", "中山路", "外堀通り", "さくら通り", "테헤란로", "ถนนสุขุมวิท", "רחוב דיזנגוף",
-                     "रिंग रोड", "რუსთაველის გამზირი"] {
-            let text = sent("Turn right onto \(name).")
-            assert(text.utf8.allSatisfy { $0 < 0x80 }, "\(name) reaches the Bicino in ASCII: \(text)")
-            assert(text.hasPrefix("Turn right onto ") && text.hasSuffix(".") &&
-                   text.dropFirst("Turn right onto ".count).dropLast().contains(where: \.isLetter),
-                   "\(name) keeps a name the rider can read: \(text)")
+                    "Turn right | Odos Ermou.", "Greek is spelled in Latin letters")
+        for letterSet in RideBLEDeviceLetterSetV1.allCases {
+            for name in ["شارع اليمامة", "中山路", "外堀通り", "さくら通り", "테헤란로", "ถนนสุขุมวิท", "רחוב דיזנגוף",
+                         "रिंग रोड", "რუსთაველის გამზირი"] {
+                let text = sent("Turn right onto \(name).", letterSet: letterSet)
+                assert(text.unicodeScalars.allSatisfy(letterSet.contains),
+                       "\(name) reaches the Bicino in its letters: \(text)")
+                assert(text.hasPrefix("Turn right | ") && text.hasSuffix(".") &&
+                       text.dropFirst("Turn right | ".count).dropLast().contains(where: \.isLetter),
+                       "\(name) keeps a name the rider can read: \(text)")
+            }
         }
         assertEqual(sent("Climb 25° • l’Église “north”"), "Climb 25° • l'Eglise \"north\"",
                     "the degree sign and the bullet stay, quotes become plain")
+        assertEqual(sent("Climb 25° • l’Église “north”", letterSet: .centralEuropean), "Climb 25° • l’Église “north”",
+                    "Central European fonts draw typographic quotes")
         assertEqual(sent("Ride 🚲 on"), "Ride on", "a character with no spelling leaves no gap")
         assertEqual(sent("🚲"), "Continue", "an instruction with nothing to draw falls back to continue")
-        assertEqual(sent("Turn left onto Main Street."), "Turn left onto Main Street.", "ASCII passes unchanged")
-        // Spelling comes before the cut: 63 bytes of Cyrillic are 31 letters, of its spelling 63.
-        let longCyrillic = sent("Поверните направо на улицу Большая Садовая и следуйте по ней до конца")
+        assertEqual(sent("Turn left onto 🚲"), "Turn left", "a street with nothing to draw leaves the action")
+        // Spelling comes before the cut.
+        let longCyrillic = sent("Поверните направо на улицу Большая Садовая и следуйте по ней до конца",
+                                maxLength: 6 + 63)
         assert(longCyrillic.utf8.allSatisfy { $0 < 0x80 }, "a long instruction is spelled before it is cut")
-        assert((56...NavigationPacketBuilder.instructionMaxBytes).contains(longCyrillic.utf8.count),
-               "a spelled instruction fills the firmware's limit: \(longCyrillic.utf8.count)")
+        assert((56...63).contains(longCyrillic.utf8.count),
+               "a spelled instruction fills the write: \(longCyrillic.utf8.count)")
         assert(!longCyrillic.hasSuffix(" "), "a cut instruction does not end in a space")
         assertEqual(DeviceText.drawable("  Zürich\u{A0}Hauptbahnhof  "), "Zurich Hauptbahnhof",
                     "text for the Bicino is trimmed and a no-break space is a space")
+        testInstructionPartBoundaries()
+    }
+
+    /// Two 120-byte parts at the protocol's limit; tighter writes share the
+    /// room without cutting a letter or an exit number.
+    static func testInstructionPartBoundaries() {
+        func parts(_ instruction: String, letterSet: RideBLEDeviceLetterSetV1 = .westernEuropean,
+                   maxLength: Int = NavigationPacketBuilder.protocolMaxBytes) -> (action: String, street: String) {
+            guard let data = NavigationPacketBuilder.data(from: "6|50|\(instruction)", maxLength: maxLength,
+                                                          letterSet: letterSet),
+                  let packet = String(data: data, encoding: .utf8) else {
+                assert(false, "\(instruction) encodes as valid UTF-8 within \(maxLength) bytes")
+                return ("", "")
+            }
+            assert(data.count <= maxLength, "\(instruction) fits \(maxLength) bytes")
+            assert(!packet.contains("\u{FFFD}"), "no part ends in half a letter")
+            let text = packet.dropFirst("6|50|".count)
+            let split = text.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false)
+            return (String(split[0]), split.count > 1 ? String(split[1]) : "")
+        }
+        // 200 two-byte letters: each part keeps 60 of them, 120 bytes, never a lone lead byte.
+        let umlauts = String(repeating: "ä", count: 200)
+        let whole = parts("Turn left\u{1F}\(umlauts)")
+        assertEqual(whole.street.utf8.count, 120, "a street keeps 120 bytes")
+        assertEqual(whole.street, String(repeating: "ä", count: 60), "of whole letters")
+        let oddBudget = parts("\(umlauts)", maxLength: 5 + 61)
+        assertEqual(oddBudget.action, String(repeating: "ä", count: 30), "an odd budget stops before half a letter")
+        let chinese = parts("\(String(repeating: "直行", count: 80))", letterSet: .ascii, maxLength: 5 + 61)
+        assert(chinese.action.utf8.count <= 61 && !chinese.action.hasSuffix(" "), "a spelled run is cut between letters")
+        // Roundabout exits stay distinct even when the street is long and the write is small.
+        let longStreet = "Sheikh Mohammed bin Rashid Al Maktoum Boulevard Service Road North"
+        for maxLength in [NavigationPacketBuilder.protocolMaxBytes, 5 + 63, 5 + 50] {
+            let second = parts("At the roundabout, take the 2nd exit onto \(longStreet)", maxLength: maxLength)
+            let third = parts("At the roundabout, take the 3rd exit onto \(longStreet)", maxLength: maxLength)
+            assert(second.action != third.action, "exits stay distinct within \(maxLength) bytes: \(second.action)")
+            assert(second.action.contains("2nd") && third.action.contains("3rd"),
+                   "the exit number survives within \(maxLength) bytes: \(second.action)")
+            assert(!second.street.isEmpty, "the street keeps a share of \(maxLength) bytes")
+        }
+        // Long walk and turn cues keep their words at the protocol limit.
+        let walk = "Walk your bike for 350 m through the pedestrian zone and the market square, then ride again"
+        assertEqual(parts(walk).action, walk, "a long walking cue is sent whole")
+        let turn = "Make a sharp left turn after the bridge and keep to the bike lane onto Avenida da República"
+        let turnParts = parts(turn)
+        assertEqual(turnParts.action, "Make a sharp left turn after the bridge and keep to the bike lane",
+                    "a long action is whole")
+        assertEqual(turnParts.street, "Avenida da República", "and so is its street")
+        let tight = parts(turn, maxLength: 5 + 63)
+        assertEqual(tight.action, String(turnParts.action.prefix(63)), "the maneuver has priority")
+        assert(tight.street.isEmpty, "no dangling separator or partial name when the action fills the write")
+        // Both parts at their limit fill the packet exactly.
+        let a = String(repeating: "a", count: 130), b = String(repeating: "b", count: 130)
+        let full = parts("\(a)\u{1F}\(b)")
+        assertEqual(full.action.utf8.count, 120, "an action stops at 120 bytes")
+        assertEqual(full.street.utf8.count, 120, "a street stops at 120 bytes")
     }
 
     static func testNavigationWriteQueue() {
@@ -11946,8 +12053,22 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
-        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 40,
-                    "capability version negotiates the Map + Navigation turn panel size after the street-name setting")
+        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 43,
+                    "capability version negotiates the device language after explicit leases and Music lifecycle")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedExplicitLeaseFeature, 1 << 12,
+                    "extended bit 12 advertises explicit owner leases")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedExplicitLeaseMinimumClientVersion, 41,
+                    "explicit leases require the version 41 client")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMusicLifecycleFeature, 1 << 13,
+                    "extended bit 13 advertises the Music pairing lifecycle")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMusicLifecycleMinimumClientVersion, 42,
+                    "the Music pairing lifecycle requires the version 42 client")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature, 1 << 14,
+                    "extended bit 14 advertises the device language")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1MinimumClientVersion, 43,
+                    "the device language requires the version 43 client")
+        assertEqual(RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 7, "the language record is CAP2 type 7")
+        assertEqual(RideBLEGeneratedProtocolV1.deviceLanguageSettingID, 42, "the language is map setting 42")
         assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature, 1 << 10,
                     "extended bit 10 advertises the Map + Navigation street-name setting")
         assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameMinimumClientVersion, 39,

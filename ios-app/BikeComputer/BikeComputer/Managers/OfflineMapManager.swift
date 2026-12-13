@@ -2518,6 +2518,15 @@ nonisolated enum SupersededLibraryCopyPolicy {
 }
 
 @MainActor
+extension BLEManager {
+    /// A disconnected or older device has no negotiated language. Maps
+    /// created then keep the phone's language list.
+    var offlineMapLabelProfile: OfflineMapJobRequest.LabelProfile {
+        OfflineMapJobRequest.labelProfile(for: deviceLanguageRecord == nil ? nil : requestedDeviceLanguage)
+    }
+}
+
+@MainActor
 final class OfflineMapManager: ObservableObject {
     private static let maximumInMemoryDetailPreviewCount = 3
 
@@ -2934,7 +2943,7 @@ final class OfflineMapManager: ObservableObject {
         isMapAreaSelectionActive = false
         createJobAndDownload(
             request: OfflineMapJobRequest
-                .customBBox(selectedMapBounds)
+                .customBBox(selectedMapBounds, labels: bleManager.offlineMapLabelProfile)
                 .withTopography(includeTopographyInNewMaps, terrain: bleManager.supportsTerrainExperiments)
                 .withFineHillshade(bleManager.supportsFineHillshade),
             deviceSupportsMapPois: bleManager.supportsMapPois
@@ -3015,6 +3024,7 @@ final class OfflineMapManager: ObservableObject {
 
         // Bind the request before registration, negotiation or creation suspends.
         let target = bleManager.activeDeviceID
+        let labels = bleManager.offlineMapLabelProfile
         startMapJobTask { manager in
             var client = try await manager.makeClient()
             client = try await manager.ensureRegisteredInstallation(client: client)
@@ -3027,7 +3037,7 @@ final class OfflineMapManager: ObservableObject {
             guard target == bleManager.activeDeviceID else { throw CancellationError() }
             let request = try await manager.negotiatedGenerationRequest(
                 OfflineMapJobRequest
-                    .customBBox(bounds)
+                    .customBBox(bounds, labels: labels)
                     .withTopography(includeContours, terrain: bleManager.supportsTerrainExperiments)
                     .withFineHillshade(bleManager.supportsFineHillshade)
                     .forDevice(

@@ -68,6 +68,13 @@ inline bool graceExpired(uint32_t nowMs, uint32_t deadlineMs) {
   return static_cast<uint32_t>(nowMs - deadlineMs) < UINT32_MAX / 2;
 }
 
+// An arriving BLE link may extend an open grace window only while no
+// authenticated owner is already connected and the deadline has not passed.
+inline bool mayExtendForLink(bool graceActive, bool ownerSignedIn,
+                             uint32_t nowMs, uint32_t deadlineMs) {
+  return graceActive && !ownerSignedIn && !graceExpired(nowMs, deadlineMs);
+}
+
 // A BLE link appearing while the window is open is the owner coming back (or
 // a stray central, which the cap bounds): the deadline moves to a full window
 // from that link, no later than the cap from the first loss, and never

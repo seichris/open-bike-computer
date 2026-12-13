@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../waveshare_board/axp2101_register_policy.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -88,11 +89,9 @@ inline int batteryPresent(const PmicSnapshot &s) {
 }
 
 inline int batteryPercent(const PmicSnapshot &s) {
-  uint8_t gauge = 0, percent = 0;
-  if (batteryPresent(s) != 1 || !get(s, 0x18, gauge) ||
-      (gauge & 0x08) == 0 || !get(s, 0xA4, percent) || percent > 100)
-    return -1;
-  return percent;
+  return waveshare_board::axp2101::register_policy::batteryPercent(
+      batteryPresent(s) == 1,
+      [&s](uint8_t reg, uint8_t &value) { return get(s, reg, value); });
 }
 
 inline int batteryMillivolts(const PmicSnapshot &s) {
@@ -140,7 +139,7 @@ struct Capsule {
   uint8_t spiEndCalled;
   uint8_t wireEndCalled;
   uint8_t bootPinLevel;
-  uint8_t reserved;
+  uint8_t imuStandby; // formerly reserved, zero means unavailable
   uint32_t checksum;
 };
 static_assert(std::is_trivial<Capsule>::value &&

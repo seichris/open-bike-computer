@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 // When the firmware ends a BLE link whose secure session is no longer valid.
 //
@@ -51,6 +52,19 @@ constexpr bool due(uint32_t nowMs, uint32_t requestedMs, uint32_t heldForMs) {
 
 constexpr bool restartDue(uint32_t nowMs, uint32_t requestedMs) {
   return due(nowMs, requestedMs, kDeregistrationRestartDelayMs);
+}
+
+// A new process on a link held by iOS may restart a handshake. Only a
+// verified proof replaces a session. Authorization never accepts plaintext.
+inline bool isSignedInTakeoverHandshake(bool handshake,
+                                        bool sessionAuthenticated,
+                                        bool validFrame,
+                                        const std::string &frame) {
+  return handshake && sessionAuthenticated && !validFrame &&
+         (frame == "INFO" || frame.compare(0, 6, "OWNER|") == 0 ||
+          frame.compare(0, 6, "PROOF|") == 0 ||
+          frame.compare(0, 6, "WATCH|") == 0 ||
+          frame.compare(0, 12, "WATCH_PROOF|") == 0);
 }
 
 } // namespace ownership_disconnect_policy

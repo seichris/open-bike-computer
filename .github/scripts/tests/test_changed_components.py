@@ -17,6 +17,17 @@ SPEC.loader.exec_module(changed_components)
 
 
 class ChangedComponentsTests(unittest.TestCase):
+    def test_instruction_template_edit_checks_device_string_freshness_and_ios(self):
+        paths = ["ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift"]
+        selected = changed_components.classify_paths(paths)
+        self.assertTrue(selected["ios"])
+        self.assertTrue(changed_components.native_ios_required(paths))
+        self.assertFalse(selected["firmware_build"])
+        scopes = changed_components.ci_scopes
+        checks = scopes.firmware_host_checks(paths, selected=selected["firmware_host"])
+        self.assertTrue(any(check["id"] in checks and "tools.tests.test_device_strings" in check["command"]
+                            for check in scopes.registry_checks()))
+
     def test_pinned_social_renderer_inputs_select_its_build_job(self):
         for path in changed_components.FIRMWARE_RENDER_TEST_PATHS:
             with self.subTest(path=path):
@@ -346,6 +357,17 @@ class ChangedComponentsTests(unittest.TestCase):
         self.assertTrue(selected["ios"])
         self.assertTrue(selected["map_backend"])
         self.assertFalse(selected["firmware_build"])
+
+    def test_route_archive_fixtures_select_the_app_and_the_map_server(self) -> None:
+        for path in (
+            "protocol/fixtures/route-archive-v1/main-saved-route.json",
+            "protocol/fixtures/route-archive-v1/SOURCE",
+        ):
+            with self.subTest(path=path):
+                selected = changed_components.classify_paths([path])
+                self.assertTrue(selected["ios"])
+                self.assertTrue(selected["map_backend"])
+                self.assertFalse(selected["firmware_build"])
 
     def test_route_elevation_fixtures_select_every_consumer(self) -> None:
         for path in (

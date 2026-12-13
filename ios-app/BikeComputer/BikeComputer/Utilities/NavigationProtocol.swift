@@ -219,9 +219,12 @@ enum DeviceDestinationCatalogBuilder {
     static let favoriteLimit = 3
     static let labelMaxBytes = 64
 
+    /// Names are spelled to `letterSet`, the letters the device's fonts hold
+    /// (CAP2 record 7); ASCII for a device that does not say.
     static func build(
         favorites: [SavedDestination],
-        generation: UInt32
+        generation: UInt32,
+        letterSet: RideBLEDeviceLetterSetV1 = .ascii
     ) -> DeviceDestinationCatalogBuild {
         var selected: [(
             kind: DeviceDestinationKind,
@@ -231,7 +234,7 @@ enum DeviceDestinationCatalogBuilder {
         var seenIdentities = Set<String>()
 
         for (index, destination) in favorites.enumerated() where selected.count < favoriteLimit {
-            var label = utf8Prefix(destination.name, maxBytes: labelMaxBytes)
+            var label = utf8Prefix(destination.name, maxBytes: labelMaxBytes, letterSet: letterSet)
             if label.isEmpty, hasVisibleText(destination.name) {
                 // A name the fonts cannot spell, such as an emoji alone, keeps its place
                 // on the Bicino under its position among the phone's favorites.
@@ -260,7 +263,11 @@ enum DeviceDestinationCatalogBuilder {
             let longitude = destination.longitude.map { String($0) } ?? "-"
             return "\(kind.rawValue)|\(destination.id.uuidString)|\(latitude)|\(longitude)|\(destination.name)"
         }
-        let fingerprint = fingerprintParts.joined(separator: "\u{1F}")
+        var fingerprint = fingerprintParts.joined(separator: "\u{1F}")
+        if letterSet != .ascii {
+            // The same favorites are spelled differently for other letters.
+            fingerprint += "\u{1F}letters=\(letterSet.rawValue)"
+        }
 
         return DeviceDestinationCatalogBuild(
             payload: DeviceDestinationCatalogPayload(
@@ -273,7 +280,11 @@ enum DeviceDestinationCatalogBuilder {
         )
     }
 
-    static func utf8Prefix(_ value: String, maxBytes: Int) -> String {
+    static func utf8Prefix(
+        _ value: String,
+        maxBytes: Int,
+        letterSet: RideBLEDeviceLetterSetV1 = .ascii
+    ) -> String {
         guard maxBytes > 0 else { return "" }
         var sanitized = ""
         for scalar in value.unicodeScalars {
@@ -284,7 +295,7 @@ enum DeviceDestinationCatalogBuilder {
                 CharacterSet.controlCharacters.contains(scalar) ? " " : scalar
             )
         }
-        var result = DeviceText.drawable(sanitized)
+        var result = DeviceText.drawable(sanitized, letterSet: letterSet)
         while result.utf8.count > maxBytes && !result.isEmpty {
             result.removeLast()
         }
@@ -417,22 +428,6 @@ private extension Data {
             (UInt32(self[offset + 1]) << 8) |
             (UInt32(self[offset + 2]) << 16) |
             (UInt32(self[offset + 3]) << 24)
-    }
-}
-
-enum NavigationInstructionMapper {
-    static func iconID(for instruction: String) -> Int {
-        let lower = instruction.lowercased()
-
-        if lower.contains("u-turn") || lower.contains("uturn") {
-            return NavigationIconID.uTurn
-        } else if lower.contains("left") {
-            return NavigationIconID.left
-        } else if lower.contains("right") {
-            return NavigationIconID.right
-        } else {
-            return NavigationIconID.straight
-        }
     }
 }
 
@@ -1043,150 +1038,19 @@ enum DeviceGPSHeadingWirePolicy {
     }
 }
 
-/// Cyrillic in the letters English texts use for it ("Тверская улица" as
-/// "Tverskaya ulitsa"). The system's transliteration is the scholarly one
-/// ("Tverskaâ ulica", "Puškinʺ"), which reads wrongly once its marks are gone.
-/// One table serves every language: a letter Russian does not have gets its
-/// usual value, a letter the table does not hold is left for the system, and
-/// a Ukrainian "и" or "г" comes out as the Russian letter does.
-nonisolated enum CyrillicSpelling {
-    private static let letters: [Unicode.Scalar: String] = [
-        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo", "ж": "zh", "з": "z",
-        "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
-        "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh",
-        "щ": "shch", "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
-        // Ukrainian and Belarusian
-        "є": "ye", "і": "i", "ї": "yi", "ґ": "g", "ў": "u",
-        // Serbian and Macedonian
-        "ђ": "dj", "ј": "j", "љ": "lj", "њ": "nj", "ћ": "c", "џ": "dz", "ѓ": "gj", "ќ": "kj", "ѕ": "dz",
-    ]
-    private static let vowels: Set<Unicode.Scalar> = [
-        "а", "е", "ё", "и", "о", "у", "ы", "э", "ю", "я", "є", "і", "ї",
-    ]
-
-    static func spelled(_ text: String) -> String {
-        // Composed first: "й" and "ё" may arrive as a letter and a mark.
-        let scalars = Array(text.precomposedStringWithCanonicalMapping.unicodeScalars)
-        guard scalars.contains(where: { letters[lowercase($0)] != nil }) else { return text }
-
-        var result = String.UnicodeScalarView()
-        var index = 0
-        while index < scalars.count {
-            let scalar = scalars[index]
-            let letter = lowercase(scalar)
-            guard var latin = letters[letter] else {
-                result.append(scalar)
-                index += 1
-                continue
-            }
-            let previous = index > 0 ? lowercase(scalars[index - 1]) : nil
-            let next = index + 1 < scalars.count ? lowercase(scalars[index + 1]) : nil
-            var taken = 1
-            switch letter {
-            case "ъ":
-                // Bulgarian writes a vowel with it ("Търново"). In Russian it
-                // stands before a vowel or, in old spelling, ends the word.
-                if let next, letters[next] != nil, !vowels.contains(next) { latin = "a" }
-            case "ь":
-                if next == "о" { latin = "y" }
-            case "е":
-                if previous == "ъ" || previous == "ь" { latin = "ye" }
-            case "и", "ы":
-                // "Невский", "Красный": the ending is written with one "y".
-                let afterNext = index + 2 < scalars.count ? scalars[index + 2] : nil
-                if next == "й", !(afterNext?.properties.isAlphabetic ?? false) {
-                    latin = "y"
-                    taken = 2
-                }
-            default:
-                break
-            }
-            if scalar.properties.isUppercase, let first = latin.first {
-                let after = index + taken < scalars.count ? scalars[index + taken] : nil
-                let before = index > 0 ? scalars[index - 1] : nil
-                // "ШОССЕ" is "SHOSSE" and "Шоссе" is "Shosse": the next letter
-                // decides, and the one before when the word ends here.
-                let allCapitals: Bool
-                if let after, after.properties.isAlphabetic {
-                    allCapitals = after.properties.isUppercase
-                } else {
-                    allCapitals = before?.properties.isUppercase ?? false
-                }
-                latin = latin.count == 1 || allCapitals
-                    ? latin.uppercased()
-                    : first.uppercased() + latin.dropFirst()
-            }
-            result.append(contentsOf: latin.unicodeScalars)
-            index += taken
-        }
-        return String(result)
-    }
-
-    private static func lowercase(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
-        let mapped = scalar.properties.lowercaseMapping.unicodeScalars
-        return mapped.count == 1 ? mapped[mapped.startIndex] : scalar
-    }
-}
-
-/// Text the Bicino can draw. Its fonts hold ASCII, the degree sign and the
-/// bullet, so every other character is spelled in ASCII first ("Straße" as
-/// "Strasse", "Тверская улица" as "Tverskaya ulitsa") and left out when it
-/// has no spelling. The phone's own screens keep the text as it is.
-nonisolated enum DeviceText {
-    private static let spelling = StringTransform("Any-Latin; Latin-ASCII")
-    private static let degreeSign: Unicode.Scalar = "\u{B0}"
-    private static let bullet: Unicode.Scalar = "\u{2022}"
-
-    static func drawable(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.utf8.allSatisfy({ $0 < 0x80 }) else { return trimmed }
-        let cyrillic = CyrillicSpelling.spelled(trimmed)
-        let spelled = cyrillic.applyingTransform(spelling, reverse: false) ?? cyrillic
-        var drawn = String.UnicodeScalarView()
-        for scalar in spelled.unicodeScalars
-        where scalar.isASCII || scalar == degreeSign || scalar == bullet {
-            drawn.append(scalar)
-        }
-        // A character that was left out, or spelled with a space of its own,
-        // must not leave two spaces behind.
-        return String(drawn).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
-    }
-}
-
+/// The iPhone's maneuver packet on 2A6E: "IconID|Distance|" and the action
+/// and street of the turn as two parts (`DeviceInstructionPacketV1`).
 enum NavigationPacketBuilder {
-    static let protocolMaxBytes = 96
-    static let instructionMaxBytes = 63
+    static let protocolMaxBytes = DeviceInstructionPacketV1.maximumPacketBytes
 
-    static func data(from packet: String, maxLength: Int) -> Data? {
-        guard maxLength > 0 else { return nil }
-
-        let parts = packet.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
-        guard parts.count == 3 else { return nil }
-
-        let prefix = "\(parts[0])|\(parts[1])|"
-        guard let prefixData = prefix.data(using: .utf8), prefixData.count < maxLength else {
-            return nil
-        }
-
-        let maxInstructionBytes = min(instructionMaxBytes, maxLength - prefixData.count)
-        guard maxInstructionBytes > 0 else { return nil }
-
-        // Spelled for the Bicino's fonts before the cut, so the 63 bytes hold
-        // as much of the instruction as they can.
-        var instruction = DeviceText.drawable(String(parts[2]))
-        if instruction.isEmpty {
-            instruction = "Continue"
-        }
-        while let instructionData = instruction.data(using: .utf8), instructionData.count > maxInstructionBytes {
-            guard !instruction.isEmpty else { return nil }
-            instruction.removeLast()
-        }
-        instruction = instruction.trimmingCharacters(in: .whitespaces)
-        if instruction.isEmpty {
-            instruction = "Continue"
-        }
-
-        return "\(prefix)\(instruction)".data(using: .utf8)
+    static func data(
+        from packet: String,
+        maxLength: Int,
+        turn: NavigationTurnV1? = nil,
+        letterSet: RideBLEDeviceLetterSetV1 = .ascii,
+        language: RideBLEDeviceLanguageV1 = .en
+    ) -> Data? {
+        DeviceInstructionPacketV1.data(packet: packet, letterSet: letterSet, maximumBytes: maxLength, turn: turn, language: language)
     }
 }
 
@@ -1195,7 +1059,11 @@ struct NavigationManeuverSnapshot: Equatable {
 
     let iconID: Int
     let distance: Int
+    /// The sentence the iPhone shows.
     let instruction: String
+    /// The step as data, so the packet's instruction can be fitted to the
+    /// write length; nil for a fixed text such as off route.
+    var turn: NavigationTurnV1? = nil
 
     var packet: String {
         let transportDistance = min(max(distance, 0), Self.maximumTransportDistance)
@@ -1228,7 +1096,8 @@ struct NavigationSendTracker {
             return true
         }
 
-        if snapshot.instruction != lastSentSnapshot.instruction {
+        if snapshot.instruction != lastSentSnapshot.instruction ||
+            snapshot.turn != lastSentSnapshot.turn {
             return true
         }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../../ble_navigation/workout_telemetry_state.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -171,7 +171,8 @@ inline void unavailable(char *buffer, std::size_t size) {
 }
 
 inline void formatTenths(uint32_t value, char *buffer, std::size_t size) {
-  std::snprintf(buffer, size, "%lu.%lu", static_cast<unsigned long>(value / 10),
+  std::snprintf(buffer, size, "%lu%c%lu", static_cast<unsigned long>(value / 10),
+                i18n::decimalPoint(),
                 static_cast<unsigned long>(value % 10));
 }
 
@@ -226,8 +227,8 @@ inline void formatDistance(
                   static_cast<unsigned long>(meters / 1000));
   } else if (meters >= 1000) {
     const uint32_t deciKilometers = (meters + 50U) / 100U;
-    std::snprintf(buffer, size, "%lu.%lu km",
-                  static_cast<unsigned long>(deciKilometers / 10U),
+    std::snprintf(buffer, size, "%lu%c%lu km",
+                  static_cast<unsigned long>(deciKilometers / 10U), i18n::decimalPoint(),
                   static_cast<unsigned long>(deciKilometers % 10U));
   } else {
     std::snprintf(buffer, size, "%lu m",

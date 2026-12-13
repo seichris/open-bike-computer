@@ -35,6 +35,23 @@ class RideStatsPreviewTests(unittest.TestCase):
                          'Regenerate the Ride Stats preview after renderer changes')
         self.assertEqual(self.spec['lvglCommit'], generator.LVGL_COMMIT)
 
+    def test_each_device_language_has_its_own_render(self):
+        languages = json.loads((ROOT / "esp32/i18n/device-strings.json").read_text())["languages"]
+        atlases = set()
+        for language in languages:
+            suffix = "" if language == "en" else "-" + language
+            spec = ASSETS / f"RideStatsPreview{suffix}.dataset/preview.json"
+            atlas = ASSETS / f"RideStatsPreviewAtlas{suffix}.imageset/atlas.png"
+            with self.subTest(language=language):
+                localized = json.loads(spec.read_text())
+                self.assertEqual(localized["sourceHashes"], self.spec["sourceHashes"])
+                self.assertEqual(localized["boards"].keys(), self.spec["boards"].keys())
+                for board, scenarios in localized["boards"].items():
+                    for kind in ("normal", "pairs"):
+                        self.assertEqual(scenarios[kind].keys(), self.spec["boards"][board][kind].keys())
+                atlases.add(atlas.read_bytes())
+        self.assertEqual(len(atlases), len(languages))
+
     def test_complete_widget_and_row_pair_coverage(self):
         self.assertEqual(self.spec['schema'], 1)
         self.assertEqual(len(self.spec['boards']), 8)

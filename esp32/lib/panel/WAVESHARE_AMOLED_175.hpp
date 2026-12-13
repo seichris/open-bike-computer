@@ -34,7 +34,7 @@ extern uint16_t touchX, touchY;
 waveshare_board::touch::TouchFrame getTouchFrameSnapshot();
 uint32_t getTouchActivityGeneration();
 bool isPrimaryTouchSuppressed();
-void suppressPrimaryTouchUntilReleaseForDisplayWake();
+void setDisplayTouchInactive(bool);
 using MultiTouchSuppressionPolicy = bool (*)();
 void setMultiTouchSuppressionPolicy(MultiTouchSuppressionPolicy policy);
 bool hasUnattemptedTouchInterrupt();

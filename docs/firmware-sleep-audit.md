@@ -130,6 +130,13 @@ Domain values are `context`, `pmic_registers`, `pmic_read`, `battery`, `resume`,
 part of the recorder envelope. The C++/Swift/Python field allowlists are not
 relaxed or extended.
 
+The wake checkpoint includes `imu_standby` from the previously reserved
+RTC byte. Zero means skipped or legacy, 1 means no identified sensor at
+startup, 2 means verified CTRL7 and CTRL1 standby readback, and 3 means
+verification failed. The AMOLED driver rechecks the original QMI8658 identity
+after the reader drain and before bus release. Failure is recorded without
+blocking sleep. Readback alone cannot establish battery current.
+
 For a battery experiment, start charged, unplug USB, let the actual disconnected
 timeout expire, leave the board untouched, and wake with BOOT. Compare logs only
 after the test; attaching USB can alter power state/reset the device. Repeated

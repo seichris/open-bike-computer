@@ -319,8 +319,8 @@ int main() {
   assert(encodeCap2(0, nullptr, false, response, 24, nullptr, 0, displayFeature,
                     metadata) == 0);
   const uint8_t screens[SCREEN_CONFIGURATION_TLV_BYTES] = {2, 14, 1};
-  // Display record plus the position-source record after it.
-  static_assert(CAP2_MAX_BYTES == 52);
+  // Display, position-source and device-language records.
+  static_assert(CAP2_MAX_BYTES == 59);
   static_assert(generated::BOARD_DISPLAY_TLV_TYPE == 4);
   static_assert(displayFeature == (1UL << 4));
   static_assert(generated::EXTENDED_BOARD_DISPLAY_METADATA_MINIMUM_CLIENT_VERSION == 34);
@@ -362,6 +362,7 @@ int main() {
                  generated::TERRAIN_EXPERIMENTS_FEATURE));
   static_assert(epaper_policy::UNSUPPORTED_EXTENDED_FEATURES ==
                 (generated::EXTENDED_MAP_POIS_FEATURE |
+                 generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE |
                  (generated::EXTENDED_FINE_HILLSHADE_FEATURE |
                   generated::EXTENDED_NAVIGATION_TERRAIN_3D_FEATURE)));
   static_assert((epaper_policy::SUPPORTED_EXTENDED_FEATURES & displayFeature) != 0);

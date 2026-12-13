@@ -59,3 +59,18 @@ tests must check the same file. `knownFileProblems` is empty: neither
 Strava's pages nor the Strava test showed a wording for a file it cannot read,
 and an unknown wording counts as unclear. Wording is learned with the probe on
 a test account, never from riders' answers.
+
+# Route archive fixtures
+
+`route-archive-v1/` holds route archives written from the same inputs (an
+imported GPX route and a saved route-service route, the Dubai answer in
+`bicycle-detour-v1/`) by `main`'s code before instruction templates
+(`main-*.json`, commit in `SOURCE`) and by the current code (`new-*.json`).
+`ios-app/scripts/check-route-archive-compatibility.py` builds both versions'
+readers and decodes every archive with each, then compares the checked-in
+files with what each version writes. The saved-route suite uses
+`--fetch-pinned` to obtain that exact commit if the checkout lacks it.
+`--update-fixtures` replaces only `new-*.json` after the compatibility
+checks pass. Keep `SOURCE` and the two pre-template archives together.
+`NavigationInstructionWriterTests.swift` reads both with the current code and
+requires the new archives to have no field the old ones lack.

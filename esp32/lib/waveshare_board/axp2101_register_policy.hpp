@@ -12,6 +12,18 @@ namespace waveshare_board::axp2101::register_policy {
 // dedicated one-way display recovery below is deliberately not part of this
 // generic allowlist.
 constexpr uint8_t DEVICE_ADDRESS = 0x34;
+constexpr uint8_t GAUGE_CONTROL = 0x18;
+constexpr uint8_t GAUGE_PERCENTAGE = 0xA4;
+
+// A plausible REG A4 value can remain visible while the gauge is disabled.
+template <typename Read>
+int batteryPercent(bool present, Read read) {
+  uint8_t gauge = 0, percent = 0;
+  if (!present || !read(GAUGE_CONTROL, gauge) || (gauge & 0x08) == 0 ||
+      !read(GAUGE_PERCENTAGE, percent) || percent > 100)
+    return -1;
+  return percent;
+}
 constexpr uint8_t INTERRUPT_ENABLE_1 = 0x41;
 constexpr uint8_t INTERRUPT_STATUS_1 = 0x49;
 // PWR-key bits, the same in the enable and the latched status register. The
