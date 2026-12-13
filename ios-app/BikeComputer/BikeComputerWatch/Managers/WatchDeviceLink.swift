@@ -416,6 +416,9 @@ final class WatchDeviceLink: NSObject, ObservableObject {
 
     private func reconcileDemand() {
         guard !gracefulStopPending else { return }
+        if demand.navigationActive, capabilities?.supportsDeviceLanguage == false {
+            lastError = String(localized: "Bicino firmware does not support Watch navigation")
+        }
         guard hasDemand else {
             phoneNavigationHandback = nil
             stop()
@@ -1484,10 +1487,13 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 (transportTransition == .applied &&
                  transportStateMachine.isReady) else { return }
         self.capabilities = capabilities
+        if demand.navigationActive && !capabilities.supportsDeviceLanguage {
+            lastError = String(localized: "Bicino firmware does not support Watch navigation")
+        }
         // A supported refresh is idempotent; do not clear pending deliveries.
         guard transportTransition == .becameReady else { return }
         reconnectAttempt = 0
-        lastError = nil
+        if !demand.navigationActive || capabilities.supportsDeviceLanguage { lastError = nil }
         state = .ready(deviceID: credential?.deviceID ?? "")
         operationTimeoutTask?.cancel()
         operationTimeoutTask = nil
@@ -1568,7 +1574,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                     target: .navigation,
                     payload: WatchRidePacketEncoderV1.maneuver(
                         latestNavigationSnapshot,
-                        maximumBytes: maneuverPacketLimit
+                        capabilities: capabilities,
+                        maximumBytes: maneuverMaximumBytes
                     ),
                     navigationSnapshot: latestNavigationSnapshot
                 )]
@@ -1613,7 +1620,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                     target: .navigation,
                     payload: WatchRidePacketEncoderV1.maneuver(
                         snapshot,
-                        maximumBytes: maneuverPacketLimit
+                        capabilities: capabilities,
+                        maximumBytes: maneuverMaximumBytes
                     ),
                     navigationSnapshot: snapshot
                 )]
@@ -1638,6 +1646,16 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 snapshot.distanceToManeuverMeters -
                     previous.distanceToManeuverMeters
             ) >= 10
+    }
+
+    /// The largest maneuver packet one protected write carries, with room for
+    /// an application envelope.
+    private var maneuverMaximumBytes: Int {
+        guard let peripheral else { return DeviceInstructionPacketV1.maximumPacketBytes }
+        return min(peripheral.maximumWriteValueLength(for: .withResponse),
+                   peripheral.maximumWriteValueLength(for: .withoutResponse)) -
+            RideBLEGeneratedProtocolV1.protectedFrameOverhead -
+            RideBLEGeneratedProtocolV1.applicationCommandHeaderBytes
     }
 
     private func enqueueWorkoutFrames(_ frames: WorkoutDeviceFrames) {
@@ -1776,18 +1794,6 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             return false
         }
         return true
-    }
-
-    /// What the negotiated write length leaves for a maneuver packet once
-    /// it is protected and, for a critical group, wrapped as a command.
-    private var maneuverPacketLimit: Int {
-        guard let peripheral else { return WatchRidePacketEncoderV1.maximumPacketBytes }
-        let length = min(
-            peripheral.maximumWriteValueLength(for: .withResponse),
-            peripheral.maximumWriteValueLength(for: .withoutResponse)
-        )
-        return length - RideBLEGeneratedProtocolV1.protectedFrameOverhead -
-            RideBLEGeneratedProtocolV1.applicationCommandHeaderBytes
     }
 
     private func drainQueue() {

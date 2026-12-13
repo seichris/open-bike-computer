@@ -23,6 +23,11 @@ import generate_montserrat_fonts as montserrat  # noqa: E402
 from test_lvgl_format_strings import without_comments  # noqa: E402
 
 ENGLISH_FIXTURE = ESP32_ROOT / "tools" / "tests" / "fixtures" / "device-strings-english-2fa04a5f.json"
+# Fixture entries no screen draws any more: name -> why.
+REMOVED_SINCE_FIXTURE = {
+    "NavigationInstructionOnto": "the phone sends the action and the street as two parts "
+                                 "(plan step 2); the device inserts no word between them",
+}
 
 SCANNED = ("lib", "src", "include")
 NOT_SCANNED = {"lvgl", "fonts", "i18n"}
@@ -36,9 +41,8 @@ DISPLAY_FILES = ("lib/social_riders/social_riders_view.cpp", "lib/maps/src/mapNe
 # Files that mix display text with protocol or diagnostics code: only these
 # function bodies are display code.
 DISPLAY_FUNCTIONS = {
-    "lib/maps/src/maps.cpp": ("void Maps::showNoMap",),
     "src/main.cpp": ("static void updateMapActivationProgressOverlay",
-                     "static void prepareShutdownDeferredNotice"),
+                     "static void showShutdownDeferredNotice"),
     "lib/ble_navigation/ble_navigation.cpp": ("static bool handleDestinationPickerPayload",),
 }
 # Calls whose arguments are device text wherever they appear in these files.
@@ -72,12 +76,6 @@ ALLOWED_LITERALS = {
     ("lib/gui/src/mapSchedulerEpaper.cpp",
      r"foreground|base|coalesced|duplicate|invalid|stale|deadband|incompatible|none"):
         "disposition names for FIRMWARE_DIAGNOSTICS logs",
-    ("lib/gui/src/musicPresenter.hpp", r"[A-Za-z*]{30,}|AE|ae|Th|th|ss|OE|oe"):
-        "transliteration tables that fold accented letters of phone text",
-    ("lib/gui/src/navScr.cpp", r" onto "):
-        "the phone's English instruction is split on this (plan section 4)",
-    ("lib/gui/src/mapGuidanceLayout.hpp", r" onto "):
-        "the phone's English instruction is split on this (plan section 4)",
     ("lib/ble_navigation/ble_navigation.cpp", r"DLST|DNST"):
         "BLE payload tags",
 }
@@ -246,24 +244,76 @@ class DeviceStringTableTests(unittest.TestCase):
         with self.assertRaisesRegex(generator.StringTableError, "LV_USE_FLOAT"):
             generator.validate(document)
 
+    def test_catalog_and_glossary_match(self):
+        catalog = json.loads((ESP32_ROOT.parent /
+            "ios-app/BikeComputer/BikeComputer/Localizable.xcstrings").read_text())["strings"]
+        glossary = self.document["glossary"]
+        languages = self.document["languages"][1:]
+        self.assertEqual(languages, ["de", "es", "fr", "it", "zh-Hans", "zh-Hant"])
+        for term, translations in glossary.items():
+            self.assertEqual(set(translations), set(languages))
+            if term != "Saved Destination":  # The app only has Destination on its own.
+                for code in languages:
+                    self.assertEqual(translations[code],
+                        catalog[term]["localizations"][code]["stringUnit"]["value"])
+        for entry in self.document["strings"]:
+            if entry.get("englishOnly"):
+                continue
+            key = entry["en"]
+            short = entry.get("shortForms", {})
+            self.assertFalse(set(short) - set(languages))
+            for code, text in entry["translations"].items():
+                context = (entry["name"], code, text)
+                if code in short:
+                    self.assertTrue(short[code].strip(), context)
+                    continue
+                if key in catalog:
+                    unit = catalog[key]["localizations"][code]["stringUnit"]
+                    self.assertEqual(text, unit["value"], context)
+                for term, translations in glossary.items():
+                    if re.search(r"\b" + re.escape(term) + r"s?\b", key, re.I):
+                        # This prompt uses the plural in the four Latin languages.
+                        expected = translations[code]
+                        if term == "Saved Destination":
+                            expected = {"de": "Gespeicherte Ziele", "es": "Destinos guardados",
+                                        "fr": "Destinations enregistrées",
+                                        "it": "Destinazioni salvate"}.get(code, expected)
+                        self.assertIn(expected.casefold(), text.casefold(), context)
+
     def test_every_character_is_in_its_font(self):
         glyphs = generator.glyphs(self.document)
         self.assertTrue(glyphs)
+        coverage = {size: montserrat.BASE_CODE_POINTS | montserrat.chinese_points(size)
+                    for size in montserrat.SIZES}
         for size, characters in glyphs.items():
-            missing = sorted({ch for ch in characters if ord(ch) not in montserrat.BASE_CODE_POINTS})
+            missing = sorted({ch for ch in characters if ord(ch) not in coverage[size]})
             self.assertEqual(missing, [], "Montserrat %d lacks %r" % (size, missing))
-        # The measured texts include every character pattern arguments add.
         for entry in self.document["strings"]:
+            sizes = {size for boxes in generator.label_boxes(self.document, entry).values()
+                     for box in boxes for size in generator.box_fonts(box)}
             for language in self.document["languages"]:
-                for text in generator.measured_texts(self.document, entry, language):
-                    missing = sorted({ch for ch in text if ch != "\n"
-                                      and ord(ch) not in montserrat.BASE_CODE_POINTS})
-                    self.assertEqual(missing, [], "%s (%s): %r" % (entry["name"], language, missing))
+                texts = generator.measured_texts(self.document, entry, language)
+                for size in sizes:
+                    actual = max(16, size) if language.startswith("zh-") else size
+                    missing = {ch for text in texts for ch in text if ch != "\n"
+                               and ord(ch) not in coverage[actual]}
+                    self.assertFalse(missing, (entry["name"], language, actual, missing))
 
     def test_english_is_the_text_drawn_before_the_table(self):
         # Literals as they stood in the source at 2fa04a5f, before the move.
         fixture = json.loads(ENGLISH_FIXTURE.read_text(encoding="utf-8"))["strings"]
+        # These five captions clipped in the original English UI.
+        fixture.update({
+            "RideStatusGpsStale": "GPS unavailable",
+            "NavigationNoSavedDestinations": "Save destinations in the app",
+            "NearbyCategoryRestaurants": "Dining\n& Cafes",
+            "NearbyCategoryToilets": "Toilets",
+            "NearbyCategoryGasStations": "Fuel",
+        })
         for name, text in fixture.items():
+            if name in REMOVED_SINCE_FIXTURE:
+                self.assertNotIn(name, self.entries, name)
+                continue
             self.assertIn(name, self.entries, name)
             self.assertEqual(self.entries[name]["en"], text, name)
         # Entries the move added; each is pinned to the output it replaces.
@@ -276,11 +326,6 @@ class DeviceStringTableTests(unittest.TestCase):
             generator.printf(self.entries["NearbyAbsentCategories"]["en"], ["shops, toilets", 10.0]),
             "No shops, toilets within 10 km")
         # Patterns that replaced composed literals give the same output.
-        instruction = "Turn left onto Main Street"
-        self.assertEqual(
-            generator.printf(self.entries["NavigationInstructionOnto"]["en"],
-                             [instruction.index(" onto "), instruction, "Main Street"]),
-            "Turn left\nonto\nMain Street")
         self.assertEqual(generator.printf(self.entries["ClockDate"]["en"], ["WED", 7, "MAY"]),
                          "WED 7 MAY")
         self.assertEqual(generator.printf(self.entries["RideTileTitleWithUnit"]["en"],
@@ -304,6 +349,7 @@ class DeviceStringTableTests(unittest.TestCase):
         # Each way device text has been written in this code base, with words.
         samples = {
             "lib/gui/src/elevationScr.cpp": '(void)makeMetric(root, 1, "NEW ENGLISH TITLE", 2);',
+            "lib/gui/src/mapAvailabilityMessage.hpp": 'lv_label_set_text_static(hint, "Map missing");',
             "lib/gui/src/musicPresenter.hpp": 'copyText(model.subtitle, "Hold on a moment");',
             "lib/gui/src/rideTelemetryPresenter.hpp": 'inline const char *f() { return "Paused"; }',
             "lib/gui/src/preConnectionPresentation.hpp": 'constexpr Copy c{Group::Welcome, "Title", "Body"};',
@@ -329,13 +375,9 @@ class DeviceStringTableTests(unittest.TestCase):
             for literal in STRING_LITERAL.findall(line):
                 if WORD.search(literal):
                     self.assertIn(literal, found, line)
-        # A DNST status message and the no-map canvas text in mixed files.
+        # A DNST status message in a mixed file.
         ble = root / "lib/ble_navigation/ble_navigation.cpp"
         ble.write_text(ble.read_text() + '\nvoid g() { setDestinationPickerStatus(a, b, c, "Route ready"); }\n')
-        maps = root / "lib/maps/src/maps.cpp"
-        maps.write_text(maps.read_text().replace(
-            "void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {",
-            'void Maps::showNoMap(lv_obj_t *canvas, bool sdPresent) {\n  hint = "Map missing";', 1))
         found = {literal for _, literal in drawn_literals(root)}
         self.assertIn("Route ready", found)
         self.assertIn("Map missing", found)
@@ -368,7 +410,8 @@ class DeviceStringTableTests(unittest.TestCase):
         self.assertEqual(sorted(includes), ["cstddef", "cstdint"])
         handwritten = (generator.HEADER_OUTPUT.parent / "i18n.hpp").read_text(encoding="utf-8")
         includes = re.findall(r'#include\s+[<"]([^>"]+)[>"]', handwritten)
-        self.assertTrue(set(includes) <= {"device_strings.generated.hpp", "cstddef", "cstdint"},
+        self.assertTrue(set(includes) <= {"device_strings.generated.hpp", "font_letter_set.generated.hpp",
+                                             "../board/board_languages.hpp", "atomic", "cstddef", "cstdint"},
                         includes)
 
 

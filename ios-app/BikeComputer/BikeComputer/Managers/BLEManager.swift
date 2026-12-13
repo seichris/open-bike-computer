@@ -1133,6 +1133,22 @@ class BLEManager: NSObject, ObservableObject {
     @Published private(set) var supportsRouteReferenceTrack = false
     /// Showing a configured screen on request (SCSW), for Siri and Shortcuts.
     @Published private(set) var supportsScreenActivation = false
+    /// The device's languages (extended bit 14): CAP2 record 7, map setting
+    /// 42 and two-part turn instructions. This app does not navigate a Bicino
+    /// without it (`navigationRequiresFirmwareUpdate`).
+    @Published private(set) var supportsDeviceLanguage = false
+    /// The connected device's languages and letters (CAP2 record 7).
+    @Published private(set) var deviceLanguageRecord: DeviceLanguageRecordV1?
+    /// The rider's "Bicino language" choice. Nil follows the app's language.
+    @Published var deviceLanguageOverride: RideBLEDeviceLanguageV1? {
+        didSet {
+            guard deviceLanguageOverride != oldValue, !loadingLanguagePreference else { return }
+            if let deviceID = connectedDeviceID {
+                languagePreferences[deviceID] = deviceLanguageOverride
+            }
+            sendDeviceLanguageSettingIfNeeded()
+        }
+    }
     var onRouteElevationAcknowledgement: ((Data) -> Void)?
     /// Shared by the iPhone map and every bike-computer map screen.
     @Published private(set) var friendMarkerScale: FriendMarkerScale = .normal
@@ -1197,7 +1213,17 @@ class BLEManager: NSObject, ObservableObject {
     private var isOpportunisticDiscoveryEnabled = true
     @Published private(set) var observedIdentityMismatchDeviceIDs: Set<String> = []
     @Published private(set) var activeDeviceID: String?
-    @Published private(set) var connectedDeviceID: String?
+    private let languagePreferences = DeviceLanguagePreferences()
+    private var loadingLanguagePreference = false
+    @Published private(set) var connectedDeviceID: String? {
+        didSet {
+            guard connectedDeviceID != oldValue else { return }
+            lastSentDeviceLanguage = nil
+            loadingLanguagePreference = true
+            deviceLanguageOverride = connectedDeviceID.flatMap { languagePreferences[$0] }
+            loadingLanguagePreference = false
+        }
+    }
     /// The Bicino iOS last refused to connect to because that Bicino lost its
     /// Bluetooth bond with this iPhone (`BLEBondLossPolicy`).
     @Published private(set) var bluetoothPairingLostDeviceID: String?
@@ -2074,6 +2100,10 @@ class BLEManager: NSObject, ObservableObject {
     private var lastSentLocalTimeSetting: Int32?
     /// Replaceable so host tests can move the phone between zones.
     var localTimeSettingProvider: () -> Int32? = { DeviceLocalTime.settingValue() }
+    /// Last device language (setting 42) delivered on this connection.
+    private var lastSentDeviceLanguage: RideBLEDeviceLanguageV1?
+    /// The app's own language; replaceable for host tests.
+    var appLanguageProvider: () -> RideBLEDeviceLanguageV1 = { RideBLEDeviceLanguageV1.app() }
     private var isSendingNegotiatedMapProfiles = false
     private var lastSentPhoneBatteryPercent: Int32?
     private var lastSentPhoneBatteryCharging: Bool?
@@ -4679,6 +4709,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         queueRememberedWatchControllerDeletion(deviceID: device.deviceID)
         deviceScreenConfigurationController.clearCache(deviceID: device.deviceID)
+        languagePreferences[device.deviceID] = nil
         if deregistrationConfirmationDeviceID == device.deviceID {
             cancelDeregistrationConfirmation()
         }
@@ -4819,10 +4850,12 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
     
-    /// Send navigation data to ESP32
+    /// Send navigation data to ESP32: "IconID|Distance|Instruction", the
+    /// instruction as action and street (`DeviceInstructionPacketV1`).
     @discardableResult
     func sendNavigationData(_ data: String, turn: NavigationTurnV1? = nil) -> Bool {
-        if data != WatchRidePacketEncoderV1.navigationIdlePacket {
+        let isIdle = data == WatchRidePacketEncoderV1.navigationIdlePacket
+        if !isIdle {
             supersedePendingNavigationClear()
         }
         guard let endpoint = navigationWriteEndpoint,
@@ -4831,9 +4864,23 @@ class BLEManager: NSObject, ObservableObject {
             log("Cannot send: not connected or navigation not ready")
             return false
         }
-        
+        // Firmware without the device language reads one-part English
+        // sentences only. The clear still goes out.
+        guard isIdle || navigationTurnsAllowed else {
+            log(navigationRequiresFirmwareUpdate
+                ? "Navigation not sent: the Bicino needs a firmware update"
+                : "Navigation not sent: waiting for the Bicino's capabilities")
+            return false
+        }
+
         let maxLength = min(endpoint.maximumWriteLength, NavigationPacketBuilder.protocolMaxBytes)
-        guard let dataToSend = NavigationPacketBuilder.data(from: data, maxLength: maxLength, turn: turn) else {
+        guard let dataToSend = NavigationPacketBuilder.data(
+            from: data,
+            maxLength: maxLength,
+            turn: turn,
+            letterSet: deviceLetterSet,
+            language: deviceLanguageRecord?.activeLanguage ?? .en
+        ) else {
             log("Failed to encode navigation data")
             return false
         }
@@ -6316,6 +6363,12 @@ class BLEManager: NSObject, ObservableObject {
                 self.lastSentLocalTimeSetting = nil
                 self.log("Local time was dropped before transmission")
             }
+        } else if id == RideBLEGeneratedProtocolV1.deviceLanguageSettingID {
+            onDrop = { [weak self] in
+                guard let self else { return }
+                self.lastSentDeviceLanguage = nil
+                self.log("Device language was dropped before transmission")
+            }
         } else {
             onDrop = nil
         }
@@ -6611,6 +6664,8 @@ class BLEManager: NSObject, ObservableObject {
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
+        supportsDeviceLanguage = false
+        deviceLanguageRecord = nil
         supportsRideAutomation = false
         supportsExplicitInvalidGPSHeading = false
         supportsScopedWatchController = false
@@ -6843,6 +6898,7 @@ class BLEManager: NSObject, ObservableObject {
         sendDisplayInactivityTimeoutsAfterCapabilityNegotiation()
         sendFriendMarkerScaleAfterCapabilityNegotiation()
         sendLocalTimeSettingIfNeeded()
+        sendDeviceLanguageSettingIfNeeded()
         guard supportsDeviceSettings,
               hasReceivedDeviceCapabilities,
               !hasSentScreenSettingsForConnection else {
@@ -6881,16 +6937,76 @@ class BLEManager: NSObject, ObservableObject {
         }
     }
 
+    /// The language the Bicino should draw in: the rider's choice, else the
+    /// app's own language.
+    var requestedDeviceLanguage: RideBLEDeviceLanguageV1 {
+        let desired = deviceLanguageOverride ?? appLanguageProvider()
+        return deviceLanguageRecord?.holds(desired) == false ? .en : desired
+    }
+
+    /// Only a missing preference means “Same as app”. If an image lacks the
+    /// saved choice, show the English fallback and keep the choice for images
+    /// that support it again. The rider can still select “Same as app”.
+    var deviceLanguagePickerSelection: RideBLEDeviceLanguageV1? {
+        deviceLanguageOverride == nil ? nil : requestedDeviceLanguage
+    }
+
+    /// Sends map setting 42 to firmware with the device language: once per
+    /// connection after the capability exchange, and again when the app's
+    /// language or the rider's choice changes. The device draws English for
+    /// a language its image lacks.
+    func sendDeviceLanguageSettingIfNeeded() {
+        let language = requestedDeviceLanguage
+        guard supportsDeviceSettings,
+              hasReceivedDeviceCapabilities,
+              supportsDeviceLanguage,
+              language != lastSentDeviceLanguage else {
+            return
+        }
+        if sendSettingPacket(
+            id: RideBLEGeneratedProtocolV1.deviceLanguageSettingID,
+            value: Int32(language.rawValue),
+            label: "device language"
+        ) {
+            lastSentDeviceLanguage = language
+            deviceLanguageRecord = deviceLanguageRecord?.applying(language)
+        }
+    }
+
+    /// True while the connected Bicino's firmware predates the device
+    /// language (extended bit 14). It cannot read two-part instructions, so
+    /// the app does not navigate it and asks for the firmware update instead.
+    var navigationRequiresFirmwareUpdate: Bool {
+        DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(
+            hasReceivedCapabilities: hasReceivedDeviceCapabilities,
+            supportsDeviceLanguage: supportsDeviceLanguage
+        )
+    }
+
+    var navigationTurnsAllowed: Bool {
+        deviceLanguageRecord != nil && DeviceLanguageNavigationGateV1.allowsTurns(
+            hasReceivedCapabilities: hasReceivedDeviceCapabilities,
+            supportsDeviceLanguage: supportsDeviceLanguage
+        )
+    }
+
+    /// The letters the connected device's fonts hold.
+    var deviceLetterSet: RideBLEDeviceLetterSetV1 {
+        deviceLanguageRecord?.letterSet ?? .ascii
+    }
+
     /// Foundation does not promise the time-zone and locale notifications on
     /// the main thread, so anything posted elsewhere hops there first.
     @objc nonisolated private func phoneLocalTimeDidChange(_ notification: Notification) {
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 sendLocalTimeSettingIfNeeded()
+                sendDeviceLanguageSettingIfNeeded()
             }
         } else {
             Task { @MainActor [weak self] in
                 self?.sendLocalTimeSettingIfNeeded()
+                self?.sendDeviceLanguageSettingIfNeeded()
             }
         }
     }
@@ -8447,6 +8563,8 @@ class BLEManager: NSObject, ObservableObject {
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
+        supportsDeviceLanguage = false
+        deviceLanguageRecord = nil
         supportsRideAutomation = false
         supportsExplicitInvalidGPSHeading = false
         supportsScopedWatchController = false
@@ -8488,6 +8606,7 @@ class BLEManager: NSObject, ObservableObject {
         hasSentDisplayInactivityTimeoutsForConnection = false
         hasSentFriendMarkerScaleForConnection = false
         lastSentLocalTimeSetting = nil
+        lastSentDeviceLanguage = nil
         isSendingNegotiatedMapProfiles = false
         clearPendingPowerButtonHonkConfiguration()
     }
@@ -9505,6 +9624,7 @@ class BLEManager: NSObject, ObservableObject {
         queueRememberedWatchControllerDeletion(deviceID: deviceID)
         disconnectScreenClients()
         deviceScreenConfigurationController.clearCache(deviceID: deviceID)
+        languagePreferences[deviceID] = nil
         connectedDeviceID = nil
         explicitDiscoveryRequested = false
         isExplicitDiscoveryPausedForCandidate = false
@@ -10446,12 +10566,14 @@ class BLEManager: NSObject, ObservableObject {
                 !hasSentDisplayInactivityTimeoutsForConnection ||
             supportsFriendMarkerScale &&
                 !hasSentFriendMarkerScaleForConnection ||
-            supportsClockScreen && lastSentLocalTimeSetting == nil) {
+            supportsClockScreen && lastSentLocalTimeSetting == nil ||
+            supportsDeviceLanguage && lastSentDeviceLanguage == nil) {
             DispatchQueue.main.async { [weak self] in
                 self?.sendAutomaticDisplayOffSettingAfterCapabilityNegotiation()
                 self?.sendDisplayInactivityTimeoutsAfterCapabilityNegotiation()
                 self?.sendFriendMarkerScaleAfterCapabilityNegotiation()
                 self?.sendLocalTimeSettingIfNeeded()
+                self?.sendDeviceLanguageSettingIfNeeded()
             }
         }
     }
@@ -10892,12 +11014,18 @@ class BLEManager: NSObject, ObservableObject {
     func requestNameForTesting() { enqueueAuthMessage("GET_NAME") }
     func finishAuthenticationForTesting(_ peripheral: CBPeripheral) { completeAuthentication(for: peripheral) }
 #endif
+    func configureDeviceLanguageForTesting() {
+        hasReceivedDeviceCapabilities = true
+        supportsDeviceLanguage = true
+        deviceLanguageRecord = .init(availableLanguages: 0x7f, activeLanguage: .en, letterSet: .centralEuropean)
+    }
     func configureNavigationClearForTesting(_ endpoint: NavigationWriteEndpoint) {
         lastConnectedPeripheralIdentifier = nil
         navigationClearEndpointForTesting = endpoint
         installNavigationWriteEndpoint(endpoint)
         hasReceivedDeviceCapabilities = true
         supportsRideDeliveryAcknowledgement = true
+        configureDeviceLanguageForTesting()
         isConnected = true
         isNavigationReady = true
     }
@@ -12382,6 +12510,8 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         supportsRouteElevation = false
         supportsRouteReferenceTrack = false
         supportsScreenActivation = false
+        supportsDeviceLanguage = false
+        deviceLanguageRecord = nil
         supportsRideAutomation = false
         supportsExplicitInvalidGPSHeading = false
         supportsScopedWatchController = false
@@ -12415,6 +12545,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         hasSentDisplayInactivityTimeoutsForConnection = false
         hasSentFriendMarkerScaleForConnection = false
         lastSentLocalTimeSetting = nil
+        lastSentDeviceLanguage = nil
         hasSentMapProfileForConnection = false
         hasSentMapNavigationProfileForConnection = false
         clearPendingPowerButtonHonkConfiguration()
@@ -12440,6 +12571,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         var parsedDisplay: DeviceDisplayMetadata?
         var parsedPositionSource: DevicePositionSourceMetadata?
         var parsedNavigationBatterySaving: Bool?
+        var parsedDeviceLanguage: DeviceLanguageRecordV1?
         var screenConfigurationCapabilities:
             DeviceScreenConfigurationCapabilities? = nil
         var extendedFeatureFlags: UInt32 = 0
@@ -12518,6 +12650,13 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                         break
                     }
                     parsedNavigationBatterySaving = data[offset] == 1
+                } else if type == RideBLEGeneratedProtocolV1.deviceLanguageTLVType {
+                    guard let record = DeviceLanguageRecordV1(payload:
+                        data.subdata(in: offset..<(offset + length))) else {
+                        valid = false
+                        break
+                    }
+                    parsedDeviceLanguage = record
                 } else if type == RideBLEGeneratedProtocolV1
                     .screenConfigurationCapabilityTLVType {
                     guard let parsed = DeviceScreenConfigurationCapabilities(
@@ -12552,6 +12691,22 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             return true
         }
         positionSourceMetadata = parsedPositionSource
+        let advertisesDeviceLanguage = extendedFeatureFlags &
+            RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature != 0
+        guard advertisesDeviceLanguage == (parsedDeviceLanguage != nil) else {
+            rejectDeviceCapabilities("Received inconsistent device language capabilities")
+            return true
+        }
+        if supportsDeviceLanguage != advertisesDeviceLanguage {
+            lastSentDeviceLanguage = nil
+        }
+        supportsDeviceLanguage = advertisesDeviceLanguage
+        if let sent = lastSentDeviceLanguage, let record = parsedDeviceLanguage, record.holds(sent) {
+            // Another capability refresh can cross the pending setting write.
+            deviceLanguageRecord = record.applying(sent)
+        } else {
+            deviceLanguageRecord = parsedDeviceLanguage
+        }
         navigationBatterySaving = parsedNavigationBatterySaving
         if parsedDisplay?.isEPaper == true { hardwareLabel = "Waveshare ePaper 3.97" }
         let legacyFlags = UInt8(truncatingIfNeeded: flags)

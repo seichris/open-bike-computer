@@ -29,10 +29,13 @@ static void radioAndTransport() {
   auto send = [&](const Link &target, Kind kind, bool final = false) {
     return queues.enqueue(target, &characteristic, 1, bytes, 2, kind, final);
   };
-  for (size_t i = 0; i < capacity - 1; ++i) assert(send(first, Kind::Bulk));
+  const uint8_t bulkLimit = Queues<int, 2>::limit(Kind::Bulk);
+  assert(bulkLimit == capacity - ble_notification_dispatch_policy::kControlReplyReserve);
+  for (size_t i = 0; i < bulkLimit; ++i) assert(send(first, Kind::Bulk));
   assert(!send(first, Kind::Bulk));
-  assert(queues.available(second, Kind::Bulk) == 7);
-  assert(send(first, Kind::Control));
+  assert(queues.available(second, Kind::Bulk) == bulkLimit);
+  for (size_t i = 0; i < ble_notification_dispatch_policy::kControlReplyReserve; ++i)
+    assert(send(first, Kind::Control));
   assert(!send(first, Kind::Control));
   assert(send(second, Kind::Control));
   decltype(queues)::Frame next;

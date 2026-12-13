@@ -9,14 +9,42 @@ and presenter code looks text up by name:
 lv_label_set_text(label, i18n::tr(i18n::Text::NearbyShowButton));
 ```
 
-This is step 1 of the [localization plan](firmware-localization-plan.md):
-English only, and nothing a rider sees changes. Step 2 adds the language
-setting behind `i18n::activeLanguage()`; call sites stay as they are.
+The AMOLED firmware contains English, German, Spanish, French, Italian,
+Simplified Chinese and Traditional Chinese. E-paper offers the five Latin
+languages. English is the initial language, the fallback for unsupported
+settings and the reset value when the owner is removed. The phone chooses
+the language after capability negotiation. The UI task refreshes existing
+labels on a change. Wire IDs and table indexes are mapped by code.
+
+## The active language
+
+`i18n.hpp` also holds the device's language, header-only and free of Arduino:
+
+```cpp
+enum class LanguageId : uint8_t { English, German, Spanish, French, Italian,
+                                  ChineseSimplified, ChineseTraditional };
+constexpr bool languageIdFromCode(const char *code, LanguageId *out); // "de", "zh-Hant"
+constexpr bool tableForLanguageId(LanguageId id, Language *out);      // false: no table
+constexpr uint16_t availableLanguageMask();  // bit 1 << LanguageId, English always
+LanguageId activeLanguageId();
+Language activeLanguage();
+bool setActiveLanguage(LanguageId id);  // false, and English, when there is no table
+inline constexpr uint8_t kFontLetterSet; // 0 ASCII, 1 Western, 2 Central European
+```
+
+`LanguageId` numbers travel over Bluetooth (map setting `42`, CAP2 record `7`,
+see `docs/ble-protocol.md`) and are stored in NVS, so they never change.
+`Language` numbers the tables compiled into the image, English first; a
+language maps to its table through the generated `kLanguageCodes`. The active
+id and table are one atomic value, so a screen never reads one without the
+other. The font generator declares `i18n::kFontLetterSet` in
+`lib/i18n/font_letter_set.generated.hpp`; without that file the image has the
+ASCII set. `tools/tests/test_i18n_language.py` runs the API against the real
+table and against a simulated three-language table set.
 
 ## The file
 
-- `languages`: the languages built into the firmware, English first. Today
-  `["en"]`.
+- `languages`: the languages built into the firmware, English first.
 - `boards`: the three panels a box can be measured on (`round466` for the
   1.75 and its GNSS variant, `rect410x502` for the 2.06, `epaper480x800`).
 - `labels`: where text is drawn. Each label has, per board, one box or a list
@@ -53,16 +81,68 @@ are not strings: they stay literals in the code.
    and writes `esp32/lib/i18n/device_strings.generated.hpp` (the `Text` enum
    and one table per language) and `esp32/i18n/generated/glyphs.json` (the
    characters each font size needs). `--check` fails when either is stale.
-3. Use `i18n::tr(i18n::Text::Name)` in the code. A buffer that receives
-   translated text is sized for about 1.67 times the English.
-4. Run the tests below.
+3. Run the following commands from the repository root. Use the pinned
+   LVGL 9.2.2 source and lv_font_conv 1.5.3. The generator takes Montserrat
+   and the symbols from LVGL and the Chinese subset from its
+   `tests/src/test_files/fonts/noto/NotoSansSC-Regular.ttf`.
+   See the [font license](licenses/NotoSansSC-OFL.txt). Regenerate the
+   numeric fonts too so decimal commas use the same sizes as periods.
+
+```sh
+tools/dev-env python3 esp32/tools/generate_montserrat_fonts.py --lvgl-dir /path/to/lvgl
+tools/dev-env python3 tools/generate_ride_stats_preview.py --lvgl-source /path/to/lvgl
+```
+
+4. Size text buffers in UTF-8 bytes. The tests check the app catalog,
+   product glossary and supported glyphs for each size. Use 16 px or larger
+   for Chinese. Names use the advertised Latin repertoire.
+5. Review and regenerate the screen baseline as described below.
+
+## Street names on offline maps
+
+When a connected Bicino reports its languages, new map jobs put the
+Bicino’s selected language first, including the English fallback if needed.
+The phone keeps a matching regional spelling such as fr-CA. For Chinese it
+requests zh-Hans or zh-Hant explicitly so the extractor can find that script
+before falling back to a generic Chinese name. Other iPhone preferences fill
+the remaining places in order, up to three languages. Without a language
+record, the phone uses its own list. English remains the international fallback.
+
+Each map stores the available spellings and glyphs when it is built. Changing
+the Bicino language leaves existing maps intact. To change the street names
+on the active map, use the map language update in Settings. Local, Preferred
+and Local + Preferred choose among the installed spellings independently
+on Map and Map + Navigation. Availability depends on the source map data.
+
+## Song and artist names
+
+Apple Media Service sends title, artist and album directly to the firmware.
+Keep supported Latin letters intact. For Greek, Cyrillic, Arabic and Han
+characters the Music screen uses a compact table of Latin spellings. Chinese
+uses one Mandarin reading per character. This cannot infer personal names,
+Japanese readings, contextual pronunciation or unwritten Arabic vowels.
+Unmapped characters are skipped and an entirely unsupported title gets the
+localized Now Playing label. Fixed Chinese labels never use this table.
+
+The generated header has no runtime dependency on ICU. To reproduce it,
+use ICU 79.1 and its [license](licenses/ICU-79.1.txt).
+
+```sh
+tools/dev-env python3 esp32/tools/generate_media_spellings.py --uconv /opt/homebrew/opt/icu4c@79/bin/uconv --check
+```
 
 ## Instruction templates
 
-Turn instructions are not drawn from `strings`: the app writes them and sends
-the sentence. Their wording lives in the same file, in the separate
-`instructionTemplates` section (localization plan, step 2), so one table
-serves the Bicino, the iPhone and the Watch.
+The iPhone and Watch render turns from `instructionTemplates` in the same
+file as the device strings. Both send the action and street as separate fields
+when there is a street. The firmware can still display a single field.
+
+A fork that keeps the rider on the current road uses `StayOnStreet` for the
+phone and Watch (“Keep left to stay on Main Street”). The bike uses
+`StayOnRoad` (“Keep left to stay on this road”) with the street on its own
+line. A turn onto a different road still uses the corresponding `Onto`
+form. The saved English sentence preserves this distinction in a V1 route
+without adding a new archive field.
 
 - `languages`: `en` first, then the app's six other languages.
 - `templates`: one entry per sentence form, with `name`, `en`, `note` and
@@ -86,11 +166,14 @@ by the iPhone and Watch targets: `NavigationInstructionLanguageV1`,
 `NavigationInstructionWriterV1` (in `NavigationInstructionWriter.swift`) turns
 a step's data (`NavigationTurnV1`: kind, street, exit, place, heading, a
 sign's destination, a crossing and walk lengths) into a sentence. The iPhone
-and Watch show and speak the app's language, the whole sentence; the Bicino
-gets English from the same templates until the firmware reports a language of
-its own, fitted to the packet (the street and place give way before the
-maneuver, the exit and a walk notice). These texts are not in `glyphs.json`
-yet: that comes with the device language setting.
+and Watch show and speak the app's language. Their shared packet encoder
+renders the structured turn in the language reported by the device. Names
+use the advertised Latin letter set. The template wording uses the firmware
+fonts directly, including the Chinese glyphs generated for the turn labels.
+The action has priority over the separate street when a write is short.
+The app stores its override per paired Bicino and removes it on forget or
+deregistration. The default follows the app, falling back to English when
+the connected image lacks that language.
 
 ### How a route stores its steps
 
@@ -130,37 +213,40 @@ against this tree and the commit in `protocol/fixtures/route-archive-v1/SOURCE`.
 Each reader must accept both versions of the GPX and saved-route archives.
 A shallow checkout fetches that exact commit when needed. Refreshing fixtures
 only writes `new-*.json` after both readers pass and the original writer
-reproduces the archived bytes. The archive schema is unchanged. This change
-keeps the existing single-field Bluetooth format.
+reproduces the archived bytes. The archive schema is unchanged. The device
+language protocol still requires the firmware rollout before the companion.
+
+When navigation starts on an older Bicino, the iPhone waits for a
+capability reply before displaying **Check for Firmware Update**. Tapping
+it opens the regular update and storage migration controls for that
+Bicino. The rider confirms installation separately. Dismissing the
+warning keeps navigation on the phone. If another device connects,
+the original shortcut cannot install an update on the new device.
 
 ## Tests
 
 | Test | Where | Checks |
 | --- | --- | --- |
-| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with a word (two or more letters) anywhere in display code: all of `lib/gui/src`, `social_riders_view.cpp`, `mapNearbyLayout.hpp`, and the display functions and `setDestinationPickerStatus` calls in `maps.cpp`, `main.cpp` and `ble_navigation.cpp`. Log and assert arguments, comments and include paths are skipped; units, GPS fix codes and a few never-drawn literals are allowlisted with a reason; every instruction template exists in every language with English's named placeholders, each turn has a form with and without a street, the exit and compass words are complete, broken templates are rejected and the Swift table is fresh |
+| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it at each size. Except for the five shortened labels, the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with words reaches an LVGL text setter or a screen's own text wrapper; every instruction template exists in every language with English's named placeholders, each turn has a form with and without a street, the exit and compass words are complete, broken templates are rejected and the Swift table is fresh |
 | `NavigationInstructionWriterTests.swift` | Swift navigation tests (`navigation-5`) | every kind in every language; stored sentences read back to exactly the same data, also for names holding the templates' words and punctuation; earlier Apple Maps steps in every language become data or stay as saved, on the phone, the Watch and the Bicino; walks stored in metres and shown in the rider's units; Apple Maps and route-service English keep their meaning; placeholder stops are localized; the phone shows whole sentences; the Bicino's and the Watch's packets keep the maneuver, exit and walk within the write length; archives of `main` and this code read with each other's rules |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
-| `render_device_screens.py` | full level, `device-screens-render` | every screen in the list below rendered on all three panels from the firmware's own screen files, fonts and production `lv_conf.h`; each frame's pixel hash must equal `esp32/i18n/renders/baseline-en.json`, and four checks run on every frame: no lit pixel outside the 1.75 circle, no label whose text is larger than its box, no two labels whose drawn text overlaps, no shown label clipped entirely out of view by its parents or the panel. A self-check frame with labels pushed out of view must be flagged on every run |
+| `test_ride_zone_rendering.cpp` | full level, `epaper-workout-lvgl` | on both AMOLED layouts, the visible zone text matches the active number in every slot, language and heart rate or power configuration with three to nine zones. The real tabular font must fit the label with its insets. |
+| `render_device_screens.py` | full level, `device-screens-render` | every screen in the list below rendered on all three panels from the firmware's own screen files, fonts and production `lv_conf.h`; each frame's pixel hash must equal `esp32/i18n/renders/baseline.json`, and every frame is checked for lit pixels outside the 1.75 circle, overflowing text, overlapping text and labels clipped entirely out of view |
 
-The measuring check needs the pinned LVGL checkout, as the e-paper replay
-does:
+The measuring check and workout tests use the pinned LVGL checkout.
+The Chinese zone label needs an 18 px line for its 16 px font. The tabular
+digit brings the longest label to 43 px. A missing label can still match a
+pixel baseline, so the workout test also reads back the text after layout.
 
 ```sh
-EPAPER_LVGL_SOURCE=/path/to/lvgl-7f07a129 tools/dev-env tools/dev-check --check device-strings-measure
+EPAPER_LVGL_SOURCE=/path/to/lvgl-7f07a129 tools/dev-env tools/dev-check --check device-strings-measure --check epaper-workout-lvgl
 python3 esp32/tools/measure_device_strings.py --lvgl-source /path/to/lvgl --report /tmp/widths.json
 ```
 
-It fails on any overflow that is not recorded, and on a recorded overflow
-that no longer happens. The English overflows recorded when the table was
-built (all pre-existing, none changed by the move):
-
-| String | Board | What happens |
-| --- | --- | --- |
-| `RideStatusGpsStale` | 1.75 | 164 px in the 132 px status band; clipped |
-| `NavigationNoSavedDestinations` | 1.75 | the 308 px line reaches 2 px past the circle at its top row |
-| `NearbyCategoryRestaurants`, `NearbyCategoryToilets`, `NearbyCategoryGasStations` | 2.06 | the tile label is 106 px wide, so these wrap to one line more than the tile was laid out for |
-| `WorldRadioNext` | 1.75 | the button sits outside the circle (developer image) |
+The layout check has no outstanding exceptions. The round GPS status and
+destination prompt and three rectangular Nearby categories use shorter
+English text. The round World Radio button is centred.
 
 ## Screen renders
 
@@ -178,34 +264,67 @@ EPAPER_LVGL_SOURCE=/path/to/lvgl-7f07a129 tools/dev-env tools/dev-check --check 
 tools/dev-env python esp32/tools/render_device_screens.py --lvgl-source /path/to/lvgl --sheets /tmp/renders
 ```
 
-`--sheets DIR` writes every frame as a PNG and one contact sheet per panel
+`--sheets DIR` writes every frame as a PNG and one contact sheet per supported language and panel
 (needs Pillow); sheets are not committed. `--update` rewrites the baseline
 after an intended change, and refuses while a check fails.
 
-The baseline (`esp32/i18n/renders/baseline-en.json`) was captured from
-today's English with today's fonts, before step 2 changes a font or a
-layout, so every later step shows exactly which frames it changes. It holds
-the SHA-256 of each frame's pixels (screen, state, panel, language), the
-violations each frame has, and the list of screens not rendered.
+The original English baseline (`esp32/i18n/renders/baseline-en.json`) was captured from
+the English-only build. The active baseline is `esp32/i18n/renders/baseline.json`.
+It contains hashes for every supported panel and language. Each render runs in
+a separate process per panel and language. Ride Stats, the map notices and the
+friends' orientation label switch languages after creation in English.
+The harness rejects missing glyphs in the actual font chosen for each label.
+A self-test runs for every supported panel and language. It must detect
+one label off the panel
+and one outside its parent while ignoring an intentionally hidden label.
 
 | Screen | States |
 | --- | --- |
 | Speed gauge, Power and Cadence gauge | no data, live, no sensor, stale |
 | Clock | 24 h, 12 h, UTC without a position, no time |
 | Music | no phone, needs pairing, pairing, connecting, unavailable, no touch, ready, playing, paused |
-| Navigation | continue, turn onto a street, long street name, roundabout exit, U-turn, arrive |
+| Navigation | continue, turn onto a street, long street name, roundabout exit, U-turn, arrive, long sign and full 120-byte street |
 | Destination list | none saved, three, eight with long names, starting, three failures, list changed |
+| Map availability | outside map coverage, missing microSD card, with a line behind the message |
 | Map + Navigation overlay | turn panel sizes 1 to 6 with and without the street, each instruction at the default size (map drawn black) |
 | Pairing and waiting | welcome, pairing code, pairing confirmed, waiting for iPhone, connecting, getting location, low battery charging |
 | Ride Stats | idle (start workout, start on Apple Watch, unavailable, GPS stale, phone totals, navigating), each ride-detection step and error, workout starting, live, no heart rate, stale, paused, ending, ended, failed, and four phone-configured layouts |
 | Route Elevation (AMOLED) | no phone, app update needed, no route, loading, each unavailable reason, a profile before the start and while riding, with each quality footer |
+| Map operations | activation start, midpoint, completion and deferred shutdown after a language switch |
+| Nearby (POI-enabled AMOLED) | category picker, live search, partial coverage, group chooser, cached results, GPS loss, recovery, and empty results with partial or complete coverage |
 | Battery Status | both known, both charging, phone unknown, device unknown |
 | Friends | badges and a cluster at two sizes, no-map orientation (course up, north up) |
 | E-paper status line and key menu (e-paper) | each status line state, the screen and map menus, screen controls |
 
 E-paper frames get the firmware's own `epaper_ui` pass (status line, then
-black on white) before each capture. 348 frames: 117 on each AMOLED panel,
-114 on the e-paper.
+black on white) before each capture. The current baseline contains 2,467
+frames. Each AMOLED renders 133 states in seven languages and e-paper
+renders 121 states in five languages.
+
+The AMOLED harness enables the development-only Nearby UI. Its map worker
+returns two places in one group. The test switches languages while the
+search is running and again while the chooser is open. The same results
+must remain available without another request. Live POI index and viewport
+checks still run separately on a map card.
+
+Map activation shows the start, midpoint and end of the progress bar. The
+round screen keeps the entire bar inside the circle. Deferred shutdown
+uses a preallocated system-layer panel. The UI takes a fresh language
+snapshot before teardown, even when the device has stayed on another
+screen since the language changed. The fallback only reveals the panel.
+The render test starts the panel in another language and checks the
+switched text, including the 16 px Chinese font.
+
+A missing map or microSD card shows a notice above the route. Its opaque
+background keeps the line from crossing the text. The notice stays fixed on
+the screen during a pan. The UI task refreshes it on a language change even
+when the rider is stationary. This needs no new map tiles or GPS fix.
+
+The long navigation case goes beyond the available height on both AMOLED
+panels. The screen uses LVGL’s line breaks to keep only complete lines above
+the distance. Limiting label height alone leaves the tops of extra letters
+visible in LVGL’s drawing margin. The full message remains available to the
+map overlay and a later instruction is measured against the original input.
 
 ### Screens the render check does not draw
 
@@ -213,28 +332,23 @@ Also listed in the baseline (`notRendered`).
 
 | Screen | Why not | Covered by |
 | --- | --- | --- |
-| The map: tiles, route line, rider arrow, POI and street labels, and its messages ("No map data", `Maps::showNoMap`) | drawn by `lib/maps` from the SD card into canvases, not by LVGL widgets; the overlays above it are rendered over a black map | esp32sim with a preloaded microSD image; the per-board map check |
+| The map tiles, actual route line, rider arrow, POI and street labels | the tile renderer reads the SD card and draws these into canvases. The host uses a test line for map notices and a black background for guidance and friends. | esp32sim with a preloaded microSD image and the per-board map check |
 | Main screen composition: tile order, swipes, indicator, transitions, the notification bar (`notifyBar.cpp`) | `mainScr.cpp` needs the whole runtime; the scenes call the same screen builders on a full-panel tile instead | esp32sim boot and navigation runs; the board check |
-| Nearby | only in `MAP_POIS_RUNTIME_ENABLED` images (remote-debug and POI qualification), drawn from the map's POI index | esp32sim with a map card; POI lifecycle qualification |
 | World Radio | developer image only, English only | esp32sim; the developer-image board check |
-| Boot, firmware update, map transfer and power-off panels | drawn from `src/main.cpp` and the update/transfer owners | esp32sim boot runs; the per-board update and transfer checks |
+| Boot, firmware update, map transfer and power-off panels outside map activation and deferred shutdown | drawn from `src/main.cpp` and the update/transfer owners | esp32sim boot runs; the per-board update and transfer checks |
 | E-paper 1-bit image | frames are LVGL's output after the black-on-white pass; the driver's 1-bit threshold and partial refresh are not applied | the e-paper board check |
 | 1.75 GNSS variant | same panel and screen code as the 1.75 | the `round466` frames |
 
 ### Known violations
 
-Recorded with a reason in `esp32/i18n/renders/known-violations.json` (37
-entries); a new violation fails, and so does a recorded one that no longer
-happens. All are in today's English and none comes from the string table:
+The renderer applies each documented exception in
+`esp32/i18n/renders/known-violations.json` to every supported language.
+Both a new violation and a stale exception fail the check.
 
 | Where | What |
 | --- | --- |
-| Ride Stats ride-detection panel, 1.75 (12 states) | the panel is a rectangle (page width - 28 by 190 px); its corners and border reach past the circle |
-| Ride Stats idle, GPS stale, 1.75 | `RideStatusGpsStale` clipped in its 132 px band (as measured above) |
-| Route Elevation with a profile, 1.75 (4 states) | "214 m" in Montserrat 48 is 142 px in a 140 px CLIP box; longer values clip visibly |
 | Map + Navigation U-turn, 1.75 | five dim edge pixels of the arrow outside the circle |
-| Destination list with eight long names, 1.75 and 2.06 | the row at the bottom of the scrolling list is cut by the list, and the rows below it are scrolled out of view (reported as hidden); on the 1.75 the list also reaches past the circle |
-| Waiting for iPhone, all panels | the Wi-Fi symbol's box ends 1 px past its 112 px icon box (no ink lost) |
+| Destination list with eight long names, 1.75 and 2.06 | the bottom row is partly visible and extends past the circle on the 1.75. Scroll to see the remaining rows, four on the 1.75 and three on the 2.06 |
 | Friends cluster, 1.75 and 2.06 (6 states) | the "+1" count sits on the badge's corner over the initials' box, by design |
 
 Not verified: whether Linux GCC (CI) produces the same pixel hashes as the
@@ -251,15 +365,18 @@ beyond whole-pixel placement, but the first CI run is the proof.
   title `Ride Detection` were always replaced before being drawn; they are
   now empty. The zone label `ZONE n` / `Zn` is a format (`RideZoneStripLabel`,
   `RideZoneStripLabelShort`).
-- "onto" in a navigation instruction is drawn from `NavigationInstructionOnto`;
-  the phone's English " onto " is still what the firmware splits on (plan
-  section 4).
+- A navigation instruction arrives as an action and a street (plan step 2,
+  `docs/ble-protocol.md`, "Navigation instruction"); the device draws the
+  street on its own line and inserts no word, so `NavigationInstructionOnto`
+  is gone and the firmware no longer looks for " onto ".
 - The absent-category sentence on Nearby is one format,
   `NearbyAbsentCategories`, filled with the translated names joined by
   `NearbyAbsentListSeparator`.
-- The destination-status messages the firmware stores for the phone and the
-  screen (`ble_navigation.cpp`) are looked up when stored; World Radio's
-  runtime status messages are protocol data and not drawn.
+- The destination-status messages the firmware stores for the screen
+  (`ble_navigation.cpp`) are stored as their `Text` key and looked up when
+  drawn, so they follow a language change; the phone's DNST sentence is
+  ignored. World Radio's runtime status messages are protocol data and not
+  drawn.
 - The destination list moved from `mainScr.cpp` to `destinationPicker.cpp`
   and Nearby to `nearbyScr.cpp`, without behaviour change.
 - `ride_metric_typography::supportsText()` now checks whole UTF-8 code points

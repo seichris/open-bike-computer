@@ -8,11 +8,23 @@ namespace i18n {
 
 enum class Language : uint8_t {
   English,
+  German,
+  Spanish,
+  French,
+  Italian,
+  ChineseSimplified,
+  ChineseTraditional,
   Count,
 };
 
 inline constexpr const char *kLanguageCodes[] = {
     "en",
+    "de",
+    "es",
+    "fr",
+    "it",
+    "zh-Hans",
+    "zh-Hant",
 };
 
 enum class Text : uint16_t {
@@ -146,7 +158,6 @@ enum class Text : uint16_t {
   NavigationNotificationFailed,
   NavigationStarted,
   NavigationCouldNotStart,
-  NavigationInstructionOnto,
   MapNoMapForArea,
   MapNoSdCard,
   MapDownloadHint,
@@ -232,7 +243,7 @@ enum class Text : uint16_t {
 
 namespace generated {
 
-// en: 211 strings, 3890 bytes.
+// en: 210 strings, 3844 bytes.
 inline constexpr char kEnglishText[] =
     "Welcome" "\0"  // PairingWelcomeTitle
     "Download the Bicino app\nand add your new device!" "\0"  // PairingWelcomeBody
@@ -273,7 +284,7 @@ inline constexpr char kEnglishText[] =
     "Cadence rpm" "\0"  // RideCadence
     "Max speed" "\0"  // RideMaximumSpeed
     "Calories" "\0"  // RideCalories
-    "GPS stale / unavailable" "\0"  // RideStatusGpsStale
+    "GPS unavailable" "\0"  // RideStatusGpsStale
     "LINK LOST" "\0"  // RideStatusLinkLost
     "STARTING" "\0"  // RideStatusStarting
     "AUTO-PAUSED" "\0"  // RideStatusAutoPaused
@@ -356,7 +367,7 @@ inline constexpr char kEnglishText[] =
     "Partial elevation" "\0"  // ElevationQualityPartial
     "Some estimated" "\0"  // ElevationQualitySomeEstimated
     "Choose Destination" "\0"  // NavigationChooseDestination
-    "Add saved destinations in the app" "\0"  // NavigationNoSavedDestinations
+    "Save destinations in the app" "\0"  // NavigationNoSavedDestinations
     "Starting navigation..." "\0"  // NavigationStarting
     "Destination list changed" "\0"  // NavigationDestinationListChanged
     "Open app to start navigation" "\0"  // NavigationOpenApp
@@ -364,7 +375,6 @@ inline constexpr char kEnglishText[] =
     "Secure notification failed" "\0"  // NavigationNotificationFailed
     "Navigation started" "\0"  // NavigationStarted
     "Could not start navigation" "\0"  // NavigationCouldNotStart
-    "%.*s\nonto\n%s" "\0"  // NavigationInstructionOnto
     "No map for this area" "\0"  // MapNoMapForArea
     "No microSD card" "\0"  // MapNoSdCard
     "Download a map\nin the Bicino app" "\0"  // MapDownloadHint
@@ -404,9 +414,9 @@ inline constexpr char kEnglishText[] =
     "Pair" "\0"  // MusicPairButton
     "Nearby" "\0"  // NearbyTitle
     "Shops" "\0"  // NearbyCategoryShops
-    "Restaurants\n& Cafes" "\0"  // NearbyCategoryRestaurants
-    "Public Toilets" "\0"  // NearbyCategoryToilets
-    "Gas Stations" "\0"  // NearbyCategoryGasStations
+    "Dining\n& Cafes" "\0"  // NearbyCategoryRestaurants
+    "Toilets" "\0"  // NearbyCategoryToilets
+    "Fuel" "\0"  // NearbyCategoryGasStations
     "Bicycle Shops\n& Repair" "\0"  // NearbyCategoryBicycleShops
     "Show nearby" "\0"  // NearbyShowButton
     "Choose one or more categories" "\0"  // NearbyChooseCategories
@@ -449,21 +459,1419 @@ inline constexpr uint16_t kEnglishOffsets[] = {
     0, 8, 57, 75, 130, 179, 194, 226, 245, 273, 287, 317,
     334, 359, 365, 379, 390, 401, 409, 420, 431, 445, 456, 469,
     485, 497, 510, 518, 528, 536, 540, 549, 556, 564, 575, 586,
-    594, 606, 616, 625, 649, 659, 668, 680, 687, 694, 700, 707,
-    720, 728, 739, 753, 774, 789, 825, 837, 891, 900, 947, 961,
-    1011, 1019, 1056, 1072, 1109, 1118, 1131, 1176, 1193, 1242, 1288, 1322,
-    1362, 1368, 1374, 1382, 1391, 1399, 1407, 1411, 1415, 1419, 1423, 1427,
-    1431, 1435, 1439, 1443, 1447, 1451, 1455, 1459, 1463, 1467, 1471, 1475,
-    1479, 1483, 1500, 1509, 1520, 1532, 1545, 1554, 1577, 1609, 1631, 1651,
-    1672, 1694, 1703, 1737, 1754, 1783, 1813, 1833, 1856, 1872, 1887, 1905,
-    1923, 1938, 1957, 1991, 2014, 2039, 2068, 2100, 2127, 2146, 2173, 2186,
-    2207, 2223, 2256, 2290, 2326, 2369, 2388, 2406, 2414, 2422, 2431, 2444,
-    2460, 2465, 2490, 2529, 2561, 2592, 2637, 2678, 2707, 2752, 2782, 2816,
-    2826, 2847, 2864, 2890, 2908, 2931, 2942, 2960, 2981, 3002, 3018, 3030,
-    3035, 3042, 3048, 3068, 3083, 3096, 3119, 3131, 3161, 3176, 3190, 3196,
-    3201, 3219, 3233, 3245, 3261, 3274, 3281, 3297, 3329, 3355, 3381, 3406,
-    3450, 3504, 3528, 3567, 3616, 3640, 3665, 3694, 3739, 3769, 3790, 3793,
-    3799, 3811, 3819, 3832, 3843, 3858, 3885,
+    594, 606, 616, 625, 641, 651, 660, 672, 679, 686, 692, 699,
+    712, 720, 731, 745, 766, 781, 817, 829, 883, 892, 939, 953,
+    1003, 1011, 1048, 1064, 1101, 1110, 1123, 1168, 1185, 1234, 1280, 1314,
+    1354, 1360, 1366, 1374, 1383, 1391, 1399, 1403, 1407, 1411, 1415, 1419,
+    1423, 1427, 1431, 1435, 1439, 1443, 1447, 1451, 1455, 1459, 1463, 1467,
+    1471, 1475, 1492, 1501, 1512, 1524, 1537, 1546, 1569, 1601, 1623, 1643,
+    1664, 1686, 1695, 1729, 1746, 1775, 1805, 1825, 1848, 1864, 1879, 1897,
+    1915, 1930, 1949, 1978, 2001, 2026, 2055, 2087, 2114, 2133, 2160, 2181,
+    2197, 2230, 2264, 2300, 2343, 2362, 2380, 2388, 2396, 2405, 2418, 2434,
+    2439, 2464, 2503, 2535, 2566, 2611, 2652, 2681, 2726, 2756, 2790, 2800,
+    2821, 2838, 2864, 2882, 2905, 2916, 2934, 2955, 2976, 2992, 3004, 3009,
+    3016, 3022, 3037, 3045, 3050, 3073, 3085, 3115, 3130, 3144, 3150, 3155,
+    3173, 3187, 3199, 3215, 3228, 3235, 3251, 3283, 3309, 3335, 3360, 3404,
+    3458, 3482, 3521, 3570, 3594, 3619, 3648, 3693, 3723, 3744, 3747, 3753,
+    3765, 3773, 3786, 3797, 3812, 3839,
+};
+
+// de: 210 strings, 3791 bytes.
+inline constexpr char kGermanText[] =
+    "Willkommen" "\0"  // PairingWelcomeTitle
+    "Bicino laden und das\nneue Ger\303\244t hinzuf\303\274gen!" "\0"  // PairingWelcomeBody
+    "Code best\303\244tigen" "\0"  // PairingConfirmCodeTitle
+    "Wie auf dem iPhone? Dann\neine Ger\303\244tetaste dr\303\274cken." "\0"  // PairingConfirmCodeBodyButtons
+    "Wie auf dem iPhone? Dann\nmittlere Taste dr\303\274cken." "\0"  // PairingConfirmCodeBodyCenterKey
+    "Hier best\303\244tigt" "\0"  // PairingConfirmedTitle
+    "Auf dem iPhone gleiche\nCodes best\303\244tigen." "\0"  // PairingConfirmedBody
+    "Warte auf iPhone" "\0"  // PairingWaitingForIphoneTitle
+    "Bicino auf dem iPhone \303\266ffnen." "\0"  // PairingWaitingForIphoneBody
+    "Verbinden..." "\0"  // PairingConnectingTitle
+    "Sichere Verbindung wird aufgebaut." "\0"  // PairingConnectingBody
+    "iPhone verbunden" "\0"  // PairingIphoneConnectedTitle
+    "Standort wird ermittelt..." "\0"  // PairingGettingLocationBody
+    "Geschwindigkeit" "\0"  // RideSpeed
+    "Tempo \303\230" "\0"  // RideAverageSpeed
+    "Puls" "\0"  // RideHeartRate
+    "\303\230 Herzfrequenz" "\0"  // RideAverageHeartRate
+    "Pulszone" "\0"  // RideHeartRateZone
+    "Leist.zone" "\0"  // RidePowerZone
+    "Puls: Health" "\0"  // RideHeartRateZoneHealth
+    "W: Health" "\0"  // RidePowerZoneHealth
+    "Puls: Bicino" "\0"  // RideHeartRateZoneBicino
+    "Zeit in PZ" "\0"  // RideHeartRateZoneTime
+    "Zeit in LZ" "\0"  // RidePowerZoneTime
+    "Pulszone bpm" "\0"  // RideHeartRateZoneRange
+    "Zone W" "\0"  // RidePowerZoneRange
+    "bis %.5g" "\0"  // RideZoneRangeBelow
+    "ab %.5g" "\0"  // RideZoneRangeAbove
+    "ZONE %u" "\0"  // RideZoneStripLabel
+    "Z%u" "\0"  // RideZoneStripLabelShort
+    "Distanz" "\0"  // RideDistance
+    "Bewegt" "\0"  // RideMovingTime
+    "Gesamt" "\0"  // RideElapsedTime
+    "H\303\266he m" "\0"  // RideAltitude
+    "Restweg" "\0"  // RideRouteRemaining
+    "Leistung W" "\0"  // RidePower
+    "Kadenz rpm" "\0"  // RideCadence
+    "Max. Tempo" "\0"  // RideMaximumSpeed
+    "Kalorien" "\0"  // RideCalories
+    "Kein GPS" "\0"  // RideStatusGpsStale
+    "GETRENNT" "\0"  // RideStatusLinkLost
+    "START..." "\0"  // RideStatusStarting
+    "AUTO-PAUSE" "\0"  // RideStatusAutoPaused
+    "PAUSE" "\0"  // RideStatusPaused
+    "ENDE..." "\0"  // RideStatusEnding
+    "BEENDET" "\0"  // RideStatusEnded
+    "FEHLER" "\0"  // RideStatusFailed
+    "\303\230 km/h" "\0"  // RideAverageSpeedUnit
+    "Nicht jetzt" "\0"  // RideDetectionNotNow
+    "Fahrt starten" "\0"  // RideDetectionStartRide
+    "Training starten" "\0"  // RideStartWorkout
+    "Start auf Apple Watch" "\0"  // RideStartOnAppleWatch
+    "Fahrt erkennen" "\0"  // RideDetectionDetecting
+    "Pr\303\274fe, ob du weiterf\303\244hrst" "\0"  // RideDetectionDetectingDetail
+    "Fahrt starten?" "\0"  // RideDetectionStartPrompt
+    "Fahrt erkannt. Auf Apple Watch starten? Noch %u s" "\0"  // RideDetectionStartPromptDetail
+    "Wird gestartet" "\0"  // RideDetectionStarting
+    "Warte auf Trainingsbest\303\244tigung der Apple Watch" "\0"  // RideDetectionStartingDetail
+    "Halt pr\303\274fen" "\0"  // RideDetectionCheckingStop
+    "Fahrt l\303\244uft bis zur Best\303\244tigung der Apple Watch weiter" "\0"  // RideDetectionCheckingStopDetail
+    "Pausieren" "\0"  // RideDetectionPausing
+    "Warte auf Best\303\244tigung der Apple Watch" "\0"  // RideDetectionAwaitingWatch
+    "Bewegung pr\303\274fen" "\0"  // RideDetectionCheckingMotion
+    "Pr\303\274fe, ob die Fahrt weitergeht" "\0"  // RideDetectionCheckingMotionDetail
+    "Fortsetzen" "\0"  // RideDetectionResuming
+    "Fahrt fortgesetzt" "\0"  // RideDetectionResumed
+    "Apple Watch z\303\244hlt die Fahrzeit wieder" "\0"  // RideDetectionResumedDetail
+    "Fahrt nicht gestartet" "\0"  // RideDetectionErrorTitle
+    "F\303\274rs Watch-Training Bicino auf dem iPhone \303\266ffnen" "\0"  // RideDetectionErrorPhoneUnavailable
+    "Bicino wieder mit dem Watch-Training verbinden" "\0"  // RideDetectionErrorSessionMismatch
+    "Fahrtanfrage abgelehnt" "\0"  // RideDetectionErrorRejected
+    "Apple Watch hat die Anfrage nicht best\303\244tigt" "\0"  // RideDetectionErrorNoConfirmation
+    "%s %s" "\0"  // RideTileTitleWithUnit
+    "Leistung" "\0"  // GaugePower
+    "Trittfrequenz" "\0"  // GaugeCadence
+    "\303\230 km/h" "\0"  // GaugeAverageSpeedUnit
+    "\303\230 rpm" "\0"  // GaugeAverageCadence
+    "Gesamt" "\0"  // GaugeElapsed
+    "So" "\0"  // ClockWeekdaySun
+    "Mo" "\0"  // ClockWeekdayMon
+    "Di" "\0"  // ClockWeekdayTue
+    "Mi" "\0"  // ClockWeekdayWed
+    "Do" "\0"  // ClockWeekdayThu
+    "Fr" "\0"  // ClockWeekdayFri
+    "Sa" "\0"  // ClockWeekdaySat
+    "Jan" "\0"  // ClockMonthJan
+    "Feb" "\0"  // ClockMonthFeb
+    "M\303\244r" "\0"  // ClockMonthMar
+    "Apr" "\0"  // ClockMonthApr
+    "Mai" "\0"  // ClockMonthMay
+    "Jun" "\0"  // ClockMonthJun
+    "Jul" "\0"  // ClockMonthJul
+    "Aug" "\0"  // ClockMonthAug
+    "Sep" "\0"  // ClockMonthSep
+    "Okt" "\0"  // ClockMonthOct
+    "Nov" "\0"  // ClockMonthNov
+    "Dez" "\0"  // ClockMonthDec
+    "Warte auf Uhrzeit" "\0"  // ClockWaitingForTime
+    "%s %u. %s" "\0"  // ClockDate
+    "H\303\226HE" "\0"  // ElevationRouteElevation
+    "STEIGUNG" "\0"  // ElevationRouteGrade
+    "ANSTIEG" "\0"  // ElevationTotalAscent
+    "NOCH HOCH" "\0"  // ElevationToClimb
+    "Bicino verbinden" "\0"  // ElevationConnectAppTitle
+    "H\303\266hendaten kommen vom Telefon" "\0"  // ElevationConnectAppDetail
+    "Bicino aktualisieren" "\0"  // ElevationUpdateAppTitle
+    "f\303\274r das H\303\266henprofil" "\0"  // ElevationUpdateAppDetail
+    "Lade H\303\266henprofil..." "\0"  // ElevationLoading
+    "Keine H\303\266hendaten" "\0"  // ElevationUnavailable
+    "Keine Route" "\0"  // ElevationNoRoute
+    "F\303\274r H\303\266henprofil Navigation starten" "\0"  // ElevationNoRouteDetail
+    "Telefon offline" "\0"  // ElevationReasonOffline
+    "F\303\274r diese Route nicht verf\303\274gbar" "\0"  // ElevationReasonNotPermitted
+    "H\303\266hendienst nicht verf\303\274gbar" "\0"  // ElevationReasonServiceUnavailable
+    "Tageslimit erreicht" "\0"  // ElevationReasonQuota
+    "Hier keine H\303\266hendaten" "\0"  // ElevationReasonNoCoverage
+    "\303\234bertragung fehlgeschlagen" "\0"  // ElevationReasonTransferFailed
+    "Route zu lang" "\0"  // ElevationReasonRouteTooLong
+    "Br\303\274cken unklar" "\0"  // ElevationQualityUncertainBridges
+    "Profil l\303\274ckenhaft" "\0"  // ElevationQualityPartial
+    "Teils gesch\303\244tzt" "\0"  // ElevationQualitySomeEstimated
+    "Ziel w\303\244hlen" "\0"  // NavigationChooseDestination
+    "Gespeicherte Ziele in der App" "\0"  // NavigationNoSavedDestinations
+    "Navigation wird gestartet \342\200\246" "\0"  // NavigationStarting
+    "Zielliste ge\303\244ndert" "\0"  // NavigationDestinationListChanged
+    "Zum Start die App \303\266ffnen" "\0"  // NavigationOpenApp
+    "Zum Start iPhone \303\266ffnen" "\0"  // NavigationOpenIphone
+    "Sichere Mitteilung fehlgeschlagen" "\0"  // NavigationNotificationFailed
+    "Navigation gestartet" "\0"  // NavigationStarted
+    "Navigationsstart fehlgeschlagen" "\0"  // NavigationCouldNotStart
+    "Hier keine Karte" "\0"  // MapNoMapForArea
+    "Keine microSD-Karte" "\0"  // MapNoSdCard
+    "Karte in Bicino\nherunterladen" "\0"  // MapDownloadHint
+    "microSD einlegen und neu starten" "\0"  // MapInsertSdHint
+    "Karten\303\274bertragung:\nSchritt %u - %u%%" "\0"  // MapUploadProgress
+    "Abschalten verz\303\266gert\n\nGer\303\244t eingeschaltet lassen" "\0"  // MapShutdownDeferred
+    "Freunde: Fahrtrichtung" "\0"  // FriendsCourseUp
+    "Freunde: Norden oben" "\0"  // FriendsNorthUp
+    "Aktionen" "\0"  // EpaperActionsTitle
+    "Vergr\303\266\303\237ern" "\0"  // EpaperZoomIn
+    "Verkleinern" "\0"  // EpaperZoomOut
+    "Karte zentrieren" "\0"  // EpaperRecenterMap
+    "Steuerung" "\0"  // EpaperScreenControls
+    "Zur\303\274ck" "\0"  // EpaperBack
+    "Anzeige defekt - neuer Versuch" "\0"  // EpaperStatusDisplayFault
+    "Mitte: OK   Hoch/tief halten: Abbruch" "\0"  // EpaperStatusPairingKeys
+    "Getrennt - evtl. altes Bild" "\0"  // EpaperStatusDisconnected
+    "Warte auf Telefonregistrierung" "\0"  // EpaperStatusWaitingRegistration
+    "Hoch/tief: Wahl   Mitte: OK   Lang: zur\303\274ck" "\0"  // EpaperStatusControlsKeys
+    "GPS veraltet - warte auf Position" "\0"  // EpaperStatusGpsStale
+    "Kartenfehler - neuer Versuch" "\0"  // EpaperStatusMapUpdateFailed
+    "Keine Karte - Gebiet installieren" "\0"  // EpaperStatusNoCoverage
+    "Keine Karte - zentriere neu" "\0"  // EpaperStatusMapUnavailable
+    "Hoch/tief: Ansicht   Mitte: Aktionen" "\0"  // EpaperStatusDefaultKeys
+    "Kein iPhone" "\0"  // MusicNoIphone
+    "F\303\274r Musik verbinden" "\0"  // MusicNoIphoneDetail
+    "iPhone koppeln" "\0"  // MusicPairWithIphone
+    "Zur Musiksteuerung" "\0"  // MusicPairDetail
+    "Bitte best\303\244tigen" "\0"  // MusicConfirmOnIphone
+    "Am iPhone \342\200\236Koppeln\342\200\234" "\0"  // MusicConfirmDetail
+    "Verbinden" "\0"  // MusicConnecting
+    "Keine Musik" "\0"  // MusicUnavailable
+    "iPhone neu verbinden" "\0"  // MusicReconnectIphone
+    "Touchscreen n\303\266tig" "\0"  // MusicNeedsTouchScreen
+    "Keine Wiedergabe" "\0"  // MusicNothingPlaying
+    "L\303\244uft gerade" "\0"  // MusicNowPlaying
+    "Koppeln" "\0"  // MusicPairButton
+    "In der N\303\244he" "\0"  // NearbyTitle
+    "Gesch\303\244fte" "\0"  // NearbyCategoryShops
+    "Essen\n& Caf\303\251s" "\0"  // NearbyCategoryRestaurants
+    "WC" "\0"  // NearbyCategoryToilets
+    "Tankstellen" "\0"  // NearbyCategoryGasStations
+    "Radl\303\244den\n& Service" "\0"  // NearbyCategoryBicycleShops
+    "In der N\303\244he suchen" "\0"  // NearbyShowButton
+    "Kategorien w\303\244hlen" "\0"  // NearbyChooseCategories
+    "Weiter suchen" "\0"  // NearbySearchFurther
+    "Orte in der N\303\244he" "\0"  // NearbyChooserTitle
+    "OK" "\0"  // NearbyChooserClose
+    "Laden" "\0"  // NearbyPlaceShop
+    "Restaurant / Caf\303\251" "\0"  // NearbyPlaceRestaurant
+    "\303\226ffentliche Toilette" "\0"  // NearbyPlaceToilet
+    "Tankstelle" "\0"  // NearbyPlaceGasStation
+    "Radservice" "\0"  // NearbyPlaceBicycleService
+    "Verschiedene Orte" "\0"  // NearbyPlaceMixed
+    "%s  %s" "\0"  // NearbyChooserRow
+    "Warte auf GPS" "\0"  // NearbyWaitingForGps
+    "Warte auf GPS - alte Treffer" "\0"  // NearbyWaitingForGpsStale
+    "Suche nicht verf\303\274gbar" "\0"  // NearbySearchUnavailable
+    "Aktualisiere Orte..." "\0"  // NearbyUpdating
+    "Suche in der N\303\244he..." "\0"  // NearbyFinding
+    "Keine Treffer im Umkreis von %u km" "\0"  // NearbyNoMatchesComplete
+    "Keine Treffer (%u km)\nKartenrand in der N\303\244he" "\0"  // NearbyNoMatchesPartial
+    "%u Orte - %u km%s%s%s" "\0"  // NearbyResultsSummary
+    "\nNur Kartenbereich; Rand nah" "\0"  // NearbyPartialCoverage
+    "Offlinekarte am Telefon aktualisieren" "\0"  // NearbyMapUpdateRequired
+    "Ortsdaten besch\303\244digt" "\0"  // NearbyPoiCorrupt
+    "Ortsdaten nicht lesbar" "\0"  // NearbyPoiReadFailed
+    "Zu wenig Speicher f\303\274r die Suche" "\0"  // NearbyOutOfMemory
+    "Neuer Versuch - alte Treffer" "\0"  // NearbyInterruptedStale
+    "Suche unterbrochen - neuer Versuch" "\0"  // NearbyInterrupted
+    "Keine %s in %.0f km" "\0"  // NearbyAbsentCategories
+    ", " "\0"  // NearbyAbsentListSeparator
+    "L\303\244den" "\0"  // NearbyAbsentShops
+    "Lokale" "\0"  // NearbyAbsentRestaurants
+    "WCs" "\0"  // NearbyAbsentToilets
+    "Tankstellen" "\0"  // NearbyAbsentGasStations
+    "Radl\303\244den" "\0"  // NearbyAbsentBikeShops
+    "Connect iPhone" "\0"  // WorldRadioConnectIphone
+    "Open Bicino on your iPhone" "\0"  // WorldRadioOpenBicino
+    "NEXT";  // WorldRadioNext
+inline constexpr uint16_t kGermanOffsets[] = {
+    0, 11, 57, 74, 127, 177, 193, 235, 252, 283, 296, 331,
+    348, 375, 391, 400, 405, 421, 430, 441, 454, 464, 477, 488,
+    499, 512, 519, 528, 536, 544, 548, 556, 563, 570, 578, 586,
+    597, 608, 619, 628, 637, 646, 655, 666, 672, 680, 688, 695,
+    703, 715, 729, 746, 768, 783, 811, 826, 876, 891, 939, 952,
+    1009, 1019, 1058, 1075, 1107, 1118, 1136, 1175, 1197, 1248, 1295, 1318,
+    1363, 1369, 1378, 1392, 1400, 1407, 1414, 1417, 1420, 1423, 1426, 1429,
+    1432, 1435, 1439, 1443, 1448, 1452, 1456, 1460, 1464, 1468, 1472, 1476,
+    1480, 1484, 1502, 1512, 1518, 1527, 1535, 1545, 1562, 1593, 1614, 1636,
+    1657, 1675, 1687, 1724, 1740, 1774, 1804, 1824, 1847, 1875, 1889, 1905,
+    1924, 1941, 1954, 1984, 2014, 2034, 2060, 2085, 2119, 2140, 2172, 2189,
+    2209, 2239, 2272, 2310, 2361, 2384, 2405, 2414, 2427, 2439, 2456, 2466,
+    2474, 2505, 2543, 2571, 2602, 2646, 2680, 2709, 2743, 2771, 2808, 2820,
+    2841, 2856, 2875, 2893, 2917, 2927, 2939, 2960, 2979, 2996, 3010, 3018,
+    3031, 3042, 3057, 3060, 3072, 3092, 3112, 3131, 3145, 3163, 3166, 3172,
+    3191, 3213, 3224, 3235, 3253, 3260, 3274, 3303, 3326, 3347, 3369, 3404,
+    3450, 3472, 3501, 3539, 3561, 3584, 3617, 3646, 3681, 3701, 3704, 3711,
+    3718, 3722, 3734, 3744, 3759, 3786,
+};
+
+// es: 210 strings, 3941 bytes.
+inline constexpr char kSpanishText[] =
+    "Bienvenido" "\0"  // PairingWelcomeTitle
+    "Descarga Bicino y a\303\261ade\ntu nuevo dispositivo." "\0"  // PairingWelcomeBody
+    "Confirma el c\303\263digo" "\0"  // PairingConfirmCodeTitle
+    "Si coincide con el del iPhone,\npulsa cualquier bot\303\263n." "\0"  // PairingConfirmCodeBodyButtons
+    "Si coincide con el del iPhone,\npulsa el bot\303\263n central." "\0"  // PairingConfirmCodeBodyCenterKey
+    "Confirmado aqu\303\255" "\0"  // PairingConfirmedTitle
+    "Confirma en el iPhone que\nlos c\303\263digos coinciden." "\0"  // PairingConfirmedBody
+    "Esperando iPhone" "\0"  // PairingWaitingForIphoneTitle
+    "Abre Bicino en el iPhone." "\0"  // PairingWaitingForIphoneBody
+    "Conectando..." "\0"  // PairingConnectingTitle
+    "Creando una conexi\303\263n segura." "\0"  // PairingConnectingBody
+    "iPhone conectado" "\0"  // PairingIphoneConnectedTitle
+    "Obteniendo tu ubicaci\303\263n..." "\0"  // PairingGettingLocationBody
+    "Velocidad" "\0"  // RideSpeed
+    "Vel. media" "\0"  // RideAverageSpeed
+    "Frec. card." "\0"  // RideHeartRate
+    "FC media" "\0"  // RideAverageHeartRate
+    "Zona FC" "\0"  // RideHeartRateZone
+    "Zona pot." "\0"  // RidePowerZone
+    "FC: Salud" "\0"  // RideHeartRateZoneHealth
+    "W: Salud" "\0"  // RidePowerZoneHealth
+    "FC: Bicino" "\0"  // RideHeartRateZoneBicino
+    "Tiempo FC" "\0"  // RideHeartRateZoneTime
+    "Tiempo pot." "\0"  // RidePowerZoneTime
+    "Zona FC bpm" "\0"  // RideHeartRateZoneRange
+    "Zona W" "\0"  // RidePowerZoneRange
+    "hasta %.5g" "\0"  // RideZoneRangeBelow
+    "desde %.5g" "\0"  // RideZoneRangeAbove
+    "ZONA %u" "\0"  // RideZoneStripLabel
+    "Z%u" "\0"  // RideZoneStripLabelShort
+    "Distancia" "\0"  // RideDistance
+    "En mov." "\0"  // RideMovingTime
+    "Transcurrido" "\0"  // RideElapsedTime
+    "Altitud m" "\0"  // RideAltitude
+    "Resta" "\0"  // RideRouteRemaining
+    "Potencia W" "\0"  // RidePower
+    "Cad. rpm" "\0"  // RideCadence
+    "Vel. m\303\241x." "\0"  // RideMaximumSpeed
+    "Calor\303\255as" "\0"  // RideCalories
+    "Sin GPS" "\0"  // RideStatusGpsStale
+    "SIN ENLACE" "\0"  // RideStatusLinkLost
+    "INICIANDO" "\0"  // RideStatusStarting
+    "PAUSA AUTO" "\0"  // RideStatusAutoPaused
+    "EN PAUSA" "\0"  // RideStatusPaused
+    "FINALIZANDO" "\0"  // RideStatusEnding
+    "FINALIZADO" "\0"  // RideStatusEnded
+    "ERROR" "\0"  // RideStatusFailed
+    "media km/h" "\0"  // RideAverageSpeedUnit
+    "Ahora no" "\0"  // RideDetectionNotNow
+    "Iniciar recorrido" "\0"  // RideDetectionStartRide
+    "Iniciar entrenamiento" "\0"  // RideStartWorkout
+    "Inicia en Apple Watch" "\0"  // RideStartOnAppleWatch
+    "Detectando recorrido" "\0"  // RideDetectionDetecting
+    "Comprobando si sigues pedaleando" "\0"  // RideDetectionDetectingDetail
+    "\302\277Iniciar recorrido?" "\0"  // RideDetectionStartPrompt
+    "Ciclismo detectado. \302\277Iniciar en Apple Watch? Quedan %u s" "\0"  // RideDetectionStartPromptDetail
+    "Iniciando" "\0"  // RideDetectionStarting
+    "Esperando que el Apple Watch confirme el entrenamiento" "\0"  // RideDetectionStartingDetail
+    "Verificando parada" "\0"  // RideDetectionCheckingStop
+    "El recorrido sigue hasta que confirme el Apple Watch" "\0"  // RideDetectionCheckingStopDetail
+    "Pausando" "\0"  // RideDetectionPausing
+    "Esperando confirmaci\303\263n del Apple Watch" "\0"  // RideDetectionAwaitingWatch
+    "Verificando marcha" "\0"  // RideDetectionCheckingMotion
+    "Comprobando si se reanud\303\263 el recorrido" "\0"  // RideDetectionCheckingMotionDetail
+    "Reanudando" "\0"  // RideDetectionResuming
+    "Recorrido reanudado" "\0"  // RideDetectionResumed
+    "El Apple Watch vuelve a contar el tiempo en marcha" "\0"  // RideDetectionResumedDetail
+    "Sin iniciar recorrido" "\0"  // RideDetectionErrorTitle
+    "Abre Bicino en el iPhone para iniciar el entrenamiento del Watch" "\0"  // RideDetectionErrorPhoneUnavailable
+    "Vuelve a conectar Bicino al entrenamiento del Watch" "\0"  // RideDetectionErrorSessionMismatch
+    "Se rechaz\303\263 la solicitud de recorrido" "\0"  // RideDetectionErrorRejected
+    "El Apple Watch no confirm\303\263 la solicitud" "\0"  // RideDetectionErrorNoConfirmation
+    "%s %s" "\0"  // RideTileTitleWithUnit
+    "Potencia" "\0"  // GaugePower
+    "Cadencia" "\0"  // GaugeCadence
+    "med. km/h" "\0"  // GaugeAverageSpeedUnit
+    "Med. rpm" "\0"  // GaugeAverageCadence
+    "Transcurrido" "\0"  // GaugeElapsed
+    "dom" "\0"  // ClockWeekdaySun
+    "lun" "\0"  // ClockWeekdayMon
+    "mar" "\0"  // ClockWeekdayTue
+    "mi\303\251" "\0"  // ClockWeekdayWed
+    "jue" "\0"  // ClockWeekdayThu
+    "vie" "\0"  // ClockWeekdayFri
+    "s\303\241b" "\0"  // ClockWeekdaySat
+    "ene" "\0"  // ClockMonthJan
+    "feb" "\0"  // ClockMonthFeb
+    "mar" "\0"  // ClockMonthMar
+    "abr" "\0"  // ClockMonthApr
+    "may" "\0"  // ClockMonthMay
+    "jun" "\0"  // ClockMonthJun
+    "jul" "\0"  // ClockMonthJul
+    "ago" "\0"  // ClockMonthAug
+    "sept" "\0"  // ClockMonthSep
+    "oct" "\0"  // ClockMonthOct
+    "nov" "\0"  // ClockMonthNov
+    "dic" "\0"  // ClockMonthDec
+    "Esperando la hora" "\0"  // ClockWaitingForTime
+    "%s %u %s" "\0"  // ClockDate
+    "ALTITUD" "\0"  // ElevationRouteElevation
+    "PENDIENTE" "\0"  // ElevationRouteGrade
+    "ASCENSO" "\0"  // ElevationTotalAscent
+    "POR SUBIR" "\0"  // ElevationToClimb
+    "Conecta Bicino" "\0"  // ElevationConnectAppTitle
+    "El m\303\263vil env\303\255a la altitud" "\0"  // ElevationConnectAppDetail
+    "Actualiza Bicino" "\0"  // ElevationUpdateAppTitle
+    "para ver el perfil de altitud" "\0"  // ElevationUpdateAppDetail
+    "Cargando altitud..." "\0"  // ElevationLoading
+    "Altitud no disponible" "\0"  // ElevationUnavailable
+    "Sin ruta" "\0"  // ElevationNoRoute
+    "Inicia la navegaci\303\263n para ver la altitud" "\0"  // ElevationNoRouteDetail
+    "M\303\263vil sin conexi\303\263n" "\0"  // ElevationReasonOffline
+    "No disponible para esta ruta" "\0"  // ElevationReasonNotPermitted
+    "Servicio de altitud no disponible" "\0"  // ElevationReasonServiceUnavailable
+    "L\303\255mite diario alcanzado" "\0"  // ElevationReasonQuota
+    "Sin altitud en esta zona" "\0"  // ElevationReasonNoCoverage
+    "Error de transferencia" "\0"  // ElevationReasonTransferFailed
+    "Ruta demasiado larga" "\0"  // ElevationReasonRouteTooLong
+    "Puentes dudosos" "\0"  // ElevationQualityUncertainBridges
+    "Perfil parcial" "\0"  // ElevationQualityPartial
+    "Parte estimada" "\0"  // ElevationQualitySomeEstimated
+    "Elige destino" "\0"  // NavigationChooseDestination
+    "Destinos guardados en la app" "\0"  // NavigationNoSavedDestinations
+    "Iniciando navegaci\303\263n\342\200\246" "\0"  // NavigationStarting
+    "Lista de destinos actualizada" "\0"  // NavigationDestinationListChanged
+    "Abre la app para navegar" "\0"  // NavigationOpenApp
+    "Abre el iPhone para navegar" "\0"  // NavigationOpenIphone
+    "Error de aviso seguro" "\0"  // NavigationNotificationFailed
+    "Navegaci\303\263n iniciada" "\0"  // NavigationStarted
+    "No se pudo iniciar la navegaci\303\263n" "\0"  // NavigationCouldNotStart
+    "Sin mapa de la zona" "\0"  // MapNoMapForArea
+    "Sin tarjeta microSD" "\0"  // MapNoSdCard
+    "Descarga un mapa\nen Bicino" "\0"  // MapDownloadHint
+    "Inserta una microSD y reinicia" "\0"  // MapInsertSdHint
+    "Env\303\255o de mapa:\nPaso %u - %u%%" "\0"  // MapUploadProgress
+    "Apagado aplazado\n\nMant\303\251n el equipo encendido" "\0"  // MapShutdownDeferred
+    "Amigos: rumbo arriba" "\0"  // FriendsCourseUp
+    "Amigos: norte arriba" "\0"  // FriendsNorthUp
+    "Acciones" "\0"  // EpaperActionsTitle
+    "Acercar" "\0"  // EpaperZoomIn
+    "Alejar" "\0"  // EpaperZoomOut
+    "Centrar mapa" "\0"  // EpaperRecenterMap
+    "Controles" "\0"  // EpaperScreenControls
+    "Atr\303\241s" "\0"  // EpaperBack
+    "Fallo de pantalla - reintento" "\0"  // EpaperStatusDisplayFault
+    "Centro: OK   Mant\303\251n arriba/abajo: salir" "\0"  // EpaperStatusPairingKeys
+    "Sin conexi\303\263n - imagen anterior" "\0"  // EpaperStatusDisconnected
+    "Esperando registro del m\303\263vil" "\0"  // EpaperStatusWaitingRegistration
+    "Arriba/abajo: elegir   Centro: OK   Largo: atr\303\241s" "\0"  // EpaperStatusControlsKeys
+    "GPS antiguo - esperando posici\303\263n" "\0"  // EpaperStatusGpsStale
+    "Error de mapa - reintento" "\0"  // EpaperStatusMapUpdateFailed
+    "Sin mapa - instala la zona" "\0"  // EpaperStatusNoCoverage
+    "Sin mapa - centrando" "\0"  // EpaperStatusMapUnavailable
+    "Arriba/abajo: vista   Centro: acciones" "\0"  // EpaperStatusDefaultKeys
+    "Sin iPhone" "\0"  // MusicNoIphone
+    "Con\303\251ctate para ver m\303\272sica" "\0"  // MusicNoIphoneDetail
+    "Enlaza el iPhone" "\0"  // MusicPairWithIphone
+    "Para controlar la m\303\272sica" "\0"  // MusicPairDetail
+    "Confirma" "\0"  // MusicConfirmOnIphone
+    "Pulsa Enlazar en el iPhone" "\0"  // MusicConfirmDetail
+    "Conectando" "\0"  // MusicConnecting
+    "Sin m\303\272sica" "\0"  // MusicUnavailable
+    "Reconecta el iPhone" "\0"  // MusicReconnectIphone
+    "Requiere pantalla t\303\241ctil" "\0"  // MusicNeedsTouchScreen
+    "Sin reproducci\303\263n" "\0"  // MusicNothingPlaying
+    "En reproducci\303\263n" "\0"  // MusicNowPlaying
+    "Enlazar" "\0"  // MusicPairButton
+    "Cerca" "\0"  // NearbyTitle
+    "Tiendas" "\0"  // NearbyCategoryShops
+    "Bares y\ncaf\303\251s" "\0"  // NearbyCategoryRestaurants
+    "Aseos" "\0"  // NearbyCategoryToilets
+    "Gasolineras" "\0"  // NearbyCategoryGasStations
+    "Talleres\nde bicis" "\0"  // NearbyCategoryBicycleShops
+    "Buscar cerca" "\0"  // NearbyShowButton
+    "Elige una o m\303\241s categor\303\255as" "\0"  // NearbyChooseCategories
+    "M\303\241s lejos" "\0"  // NearbySearchFurther
+    "Lugares cercanos" "\0"  // NearbyChooserTitle
+    "Cerrar" "\0"  // NearbyChooserClose
+    "Tienda" "\0"  // NearbyPlaceShop
+    "Restaurante / caf\303\251" "\0"  // NearbyPlaceRestaurant
+    "Ba\303\261o p\303\272blico" "\0"  // NearbyPlaceToilet
+    "Gasolinera" "\0"  // NearbyPlaceGasStation
+    "Taller de bicis" "\0"  // NearbyPlaceBicycleService
+    "Varios lugares" "\0"  // NearbyPlaceMixed
+    "%s  %s" "\0"  // NearbyChooserRow
+    "Esperando GPS" "\0"  // NearbyWaitingForGps
+    "Esperando GPS - datos antiguos" "\0"  // NearbyWaitingForGpsStale
+    "B\303\272squeda no disponible" "\0"  // NearbySearchUnavailable
+    "Actualizando lugares..." "\0"  // NearbyUpdating
+    "Buscando cerca..." "\0"  // NearbyFinding
+    "Sin resultados en %u km en este mapa" "\0"  // NearbyNoMatchesComplete
+    "Sin resultados (%u km)\nCerca del borde del mapa" "\0"  // NearbyNoMatchesPartial
+    "%u lugares - %u km%s%s%s" "\0"  // NearbyResultsSummary
+    "\nSolo zona descargada; borde cerca" "\0"  // NearbyPartialCoverage
+    "Actualiza el mapa sin conexi\303\263n en el m\303\263vil" "\0"  // NearbyMapUpdateRequired
+    "Datos de lugares da\303\261ados" "\0"  // NearbyPoiCorrupt
+    "Error al leer lugares" "\0"  // NearbyPoiReadFailed
+    "Falta memoria para buscar" "\0"  // NearbyOutOfMemory
+    "Reintentando - datos antiguos" "\0"  // NearbyInterruptedStale
+    "B\303\272squeda interrumpida - reintento" "\0"  // NearbyInterrupted
+    "Sin %s en %.0f km" "\0"  // NearbyAbsentCategories
+    ", " "\0"  // NearbyAbsentListSeparator
+    "tiendas" "\0"  // NearbyAbsentShops
+    "restaurantes" "\0"  // NearbyAbsentRestaurants
+    "aseos" "\0"  // NearbyAbsentToilets
+    "gasolineras" "\0"  // NearbyAbsentGasStations
+    "talleres de bicis" "\0"  // NearbyAbsentBikeShops
+    "Connect iPhone" "\0"  // WorldRadioConnectIphone
+    "Open Bicino on your iPhone" "\0"  // WorldRadioOpenBicino
+    "NEXT";  // WorldRadioNext
+inline constexpr uint16_t kSpanishOffsets[] = {
+    0, 11, 58, 78, 133, 189, 206, 256, 273, 299, 313, 343,
+    360, 388, 398, 409, 421, 430, 438, 448, 458, 467, 478, 488,
+    500, 512, 519, 530, 541, 549, 553, 563, 571, 584, 594, 600,
+    611, 620, 631, 641, 649, 660, 670, 681, 690, 702, 713, 719,
+    730, 739, 757, 779, 801, 822, 855, 876, 934, 944, 999, 1018,
+    1071, 1080, 1120, 1139, 1179, 1190, 1210, 1261, 1283, 1348, 1400, 1438,
+    1479, 1485, 1494, 1503, 1513, 1522, 1535, 1539, 1543, 1547, 1552, 1556,
+    1560, 1565, 1569, 1573, 1577, 1581, 1585, 1589, 1593, 1597, 1602, 1606,
+    1610, 1614, 1632, 1641, 1649, 1659, 1667, 1677, 1692, 1720, 1737, 1767,
+    1787, 1809, 1818, 1860, 1881, 1910, 1944, 1969, 1994, 2017, 2038, 2054,
+    2069, 2084, 2098, 2127, 2152, 2182, 2207, 2235, 2257, 2278, 2312, 2332,
+    2352, 2379, 2410, 2441, 2487, 2508, 2529, 2538, 2546, 2553, 2566, 2576,
+    2583, 2613, 2654, 2686, 2716, 2766, 2800, 2826, 2853, 2874, 2913, 2924,
+    2952, 2969, 2995, 3004, 3031, 3042, 3054, 3074, 3100, 3118, 3135, 3143,
+    3149, 3157, 3172, 3178, 3190, 3208, 3221, 3250, 3261, 3278, 3285, 3292,
+    3312, 3327, 3338, 3354, 3369, 3376, 3390, 3421, 3445, 3469, 3487, 3524,
+    3572, 3597, 3632, 3677, 3703, 3725, 3751, 3781, 3816, 3834, 3837, 3845,
+    3858, 3864, 3876, 3894, 3909, 3936,
+};
+
+// fr: 210 strings, 3988 bytes.
+inline constexpr char kFrenchText[] =
+    "Bienvenue" "\0"  // PairingWelcomeTitle
+    "T\303\251l\303\251chargez Bicino et ajoutez\nvotre appareil." "\0"  // PairingWelcomeBody
+    "Confirmez le code" "\0"  // PairingConfirmCodeTitle
+    "M\303\252me code sur l'iPhone ?\nAppuyez sur un bouton." "\0"  // PairingConfirmCodeBodyButtons
+    "M\303\252me code sur l'iPhone ?\nAppuyez sur le bouton central." "\0"  // PairingConfirmCodeBodyCenterKey
+    "Confirm\303\251 ici" "\0"  // PairingConfirmedTitle
+    "Confirmez sur l'iPhone que\nles codes correspondent." "\0"  // PairingConfirmedBody
+    "Attente de l'iPhone" "\0"  // PairingWaitingForIphoneTitle
+    "Ouvrez Bicino sur l'iPhone." "\0"  // PairingWaitingForIphoneBody
+    "Connexion..." "\0"  // PairingConnectingTitle
+    "Connexion s\303\251curis\303\251e en cours." "\0"  // PairingConnectingBody
+    "iPhone connect\303\251" "\0"  // PairingIphoneConnectedTitle
+    "Localisation en cours..." "\0"  // PairingGettingLocationBody
+    "Vitesse" "\0"  // RideSpeed
+    "Vit. moy." "\0"  // RideAverageSpeed
+    "Fr\303\251q. card." "\0"  // RideHeartRate
+    "FC moyenne" "\0"  // RideAverageHeartRate
+    "Zone FC" "\0"  // RideHeartRateZone
+    "Zone puiss." "\0"  // RidePowerZone
+    "FC: Sant\303\251" "\0"  // RideHeartRateZoneHealth
+    "W: Sant\303\251" "\0"  // RidePowerZoneHealth
+    "FC: Bicino" "\0"  // RideHeartRateZoneBicino
+    "Dur\303\251e FC" "\0"  // RideHeartRateZoneTime
+    "Dur\303\251e W" "\0"  // RidePowerZoneTime
+    "Zone FC bpm" "\0"  // RideHeartRateZoneRange
+    "Zone W" "\0"  // RidePowerZoneRange
+    "\303\240 %.5g" "\0"  // RideZoneRangeBelow
+    "d\303\250s %.5g" "\0"  // RideZoneRangeAbove
+    "ZONE %u" "\0"  // RideZoneStripLabel
+    "Z%u" "\0"  // RideZoneStripLabelShort
+    "Distance" "\0"  // RideDistance
+    "En mouv." "\0"  // RideMovingTime
+    "\303\211coul\303\251" "\0"  // RideElapsedTime
+    "Altitude m" "\0"  // RideAltitude
+    "Reste" "\0"  // RideRouteRemaining
+    "Puiss. W" "\0"  // RidePower
+    "Cad. rpm" "\0"  // RideCadence
+    "Vit. max." "\0"  // RideMaximumSpeed
+    "Calories" "\0"  // RideCalories
+    "Sans GPS" "\0"  // RideStatusGpsStale
+    "D\303\211CONNECT\303\211" "\0"  // RideStatusLinkLost
+    "D\303\211MARRAGE" "\0"  // RideStatusStarting
+    "PAUSE AUTO" "\0"  // RideStatusAutoPaused
+    "EN PAUSE" "\0"  // RideStatusPaused
+    "ARR\303\212T..." "\0"  // RideStatusEnding
+    "TERMIN\303\211" "\0"  // RideStatusEnded
+    "\303\211CHEC" "\0"  // RideStatusFailed
+    "moy. km/h" "\0"  // RideAverageSpeedUnit
+    "Plus tard" "\0"  // RideDetectionNotNow
+    "D\303\251marrer" "\0"  // RideDetectionStartRide
+    "D\303\251marrer la s\303\251ance" "\0"  // RideStartWorkout
+    "Via Apple Watch" "\0"  // RideStartOnAppleWatch
+    "D\303\251tection de sortie" "\0"  // RideDetectionDetecting
+    "V\303\251rification du p\303\251dalage continu" "\0"  // RideDetectionDetectingDetail
+    "D\303\251marrer la sortie ?" "\0"  // RideDetectionStartPrompt
+    "V\303\251lo d\303\251tect\303\251. D\303\251marrer sur Apple Watch ? Encore %u s" "\0"  // RideDetectionStartPromptDetail
+    "D\303\251marrage" "\0"  // RideDetectionStarting
+    "S\303\251ance \303\240 confirmer sur Apple Watch" "\0"  // RideDetectionStartingDetail
+    "Arr\303\252t \303\240 confirmer" "\0"  // RideDetectionCheckingStop
+    "La sortie continue jusqu'\303\240 confirmation de l'Apple Watch" "\0"  // RideDetectionCheckingStopDetail
+    "Mise en pause" "\0"  // RideDetectionPausing
+    "En attente de confirmation de l'Apple Watch" "\0"  // RideDetectionAwaitingWatch
+    "Mouvement ?" "\0"  // RideDetectionCheckingMotion
+    "V\303\251rification de la reprise de la sortie" "\0"  // RideDetectionCheckingMotionDetail
+    "Reprise" "\0"  // RideDetectionResuming
+    "Sortie reprise" "\0"  // RideDetectionResumed
+    "L'Apple Watch compte de nouveau le temps en mouvement" "\0"  // RideDetectionResumedDetail
+    "Sortie non lanc\303\251e" "\0"  // RideDetectionErrorTitle
+    "Ouvrez Bicino sur l'iPhone pour lancer la s\303\251ance sur la Watch" "\0"  // RideDetectionErrorPhoneUnavailable
+    "Reconnectez Bicino \303\240 la s\303\251ance de la Watch" "\0"  // RideDetectionErrorSessionMismatch
+    "Demande de sortie refus\303\251e" "\0"  // RideDetectionErrorRejected
+    "L'Apple Watch n'a pas confirm\303\251 la demande" "\0"  // RideDetectionErrorNoConfirmation
+    "%s %s" "\0"  // RideTileTitleWithUnit
+    "Puissance" "\0"  // GaugePower
+    "Cadence" "\0"  // GaugeCadence
+    "moy. km/h" "\0"  // GaugeAverageSpeedUnit
+    "Moy. rpm" "\0"  // GaugeAverageCadence
+    "\303\211coul\303\251" "\0"  // GaugeElapsed
+    "dim." "\0"  // ClockWeekdaySun
+    "lun." "\0"  // ClockWeekdayMon
+    "mar." "\0"  // ClockWeekdayTue
+    "mer." "\0"  // ClockWeekdayWed
+    "jeu." "\0"  // ClockWeekdayThu
+    "ven." "\0"  // ClockWeekdayFri
+    "sam." "\0"  // ClockWeekdaySat
+    "janv." "\0"  // ClockMonthJan
+    "f\303\251vr." "\0"  // ClockMonthFeb
+    "mars" "\0"  // ClockMonthMar
+    "avr." "\0"  // ClockMonthApr
+    "mai" "\0"  // ClockMonthMay
+    "juin" "\0"  // ClockMonthJun
+    "juil." "\0"  // ClockMonthJul
+    "ao\303\273t" "\0"  // ClockMonthAug
+    "sept." "\0"  // ClockMonthSep
+    "oct." "\0"  // ClockMonthOct
+    "nov." "\0"  // ClockMonthNov
+    "d\303\251c." "\0"  // ClockMonthDec
+    "Heure en attente" "\0"  // ClockWaitingForTime
+    "%s %u %s" "\0"  // ClockDate
+    "ALTITUDE" "\0"  // ElevationRouteElevation
+    "PENTE" "\0"  // ElevationRouteGrade
+    "D\303\211NIVEL\303\211 +" "\0"  // ElevationTotalAscent
+    "\303\200 MONTER" "\0"  // ElevationToClimb
+    "Connectez Bicino" "\0"  // ElevationConnectAppTitle
+    "L'altitude vient du t\303\251l\303\251phone" "\0"  // ElevationConnectAppDetail
+    "Mettez Bicino \303\240 jour" "\0"  // ElevationUpdateAppTitle
+    "pour voir le profil d'altitude" "\0"  // ElevationUpdateAppDetail
+    "Chargement du profil..." "\0"  // ElevationLoading
+    "Altitude indisponible" "\0"  // ElevationUnavailable
+    "Aucun itin\303\251raire" "\0"  // ElevationNoRoute
+    "Lancez le guidage pour voir le profil" "\0"  // ElevationNoRouteDetail
+    "T\303\251l\303\251phone hors ligne" "\0"  // ElevationReasonOffline
+    "Indisponible pour cet itin\303\251raire" "\0"  // ElevationReasonNotPermitted
+    "Service d'altitude indisponible" "\0"  // ElevationReasonServiceUnavailable
+    "Limite du jour atteinte" "\0"  // ElevationReasonQuota
+    "Aucune altitude ici" "\0"  // ElevationReasonNoCoverage
+    "\303\211chec du transfert" "\0"  // ElevationReasonTransferFailed
+    "Itin\303\251raire trop long" "\0"  // ElevationReasonRouteTooLong
+    "Ponts incertains" "\0"  // ElevationQualityUncertainBridges
+    "Profil partiel" "\0"  // ElevationQualityPartial
+    "Estimation partielle" "\0"  // ElevationQualitySomeEstimated
+    "Choisir la destination" "\0"  // NavigationChooseDestination
+    "Destinations enregistr\303\251es" "\0"  // NavigationNoSavedDestinations
+    "Lancement de la navigation\342\200\246" "\0"  // NavigationStarting
+    "Destinations modifi\303\251es" "\0"  // NavigationDestinationListChanged
+    "Ouvrez l'app pour d\303\251marrer" "\0"  // NavigationOpenApp
+    "Ouvrez l'iPhone pour d\303\251marrer" "\0"  // NavigationOpenIphone
+    "\303\211chec de notification s\303\251curis\303\251e" "\0"  // NavigationNotificationFailed
+    "Guidage lanc\303\251" "\0"  // NavigationStarted
+    "Guidage impossible" "\0"  // NavigationCouldNotStart
+    "Pas de carte ici" "\0"  // MapNoMapForArea
+    "Pas de carte microSD" "\0"  // MapNoSdCard
+    "T\303\251l\303\251chargez une carte\ndans Bicino" "\0"  // MapDownloadHint
+    "Ins\303\251rez une microSD et red\303\251marrez" "\0"  // MapInsertSdHint
+    "Envoi de la carte :\n\303\211tape %u - %u%%" "\0"  // MapUploadProgress
+    "Arr\303\252t diff\303\251r\303\251\n\nLaissez l'appareil allum\303\251" "\0"  // MapShutdownDeferred
+    "Amis : cap en haut" "\0"  // FriendsCourseUp
+    "Amis : nord en haut" "\0"  // FriendsNorthUp
+    "Actions" "\0"  // EpaperActionsTitle
+    "Agrandir" "\0"  // EpaperZoomIn
+    "R\303\251duire" "\0"  // EpaperZoomOut
+    "Recentrer" "\0"  // EpaperRecenterMap
+    "Commandes" "\0"  // EpaperScreenControls
+    "Retour" "\0"  // EpaperBack
+    "\303\211cran en erreur - nouvel essai" "\0"  // EpaperStatusDisplayFault
+    "Centre : OK   Haut/bas long : annuler" "\0"  // EpaperStatusPairingKeys
+    "D\303\251connect\303\251 - image peut-\303\252tre ancienne" "\0"  // EpaperStatusDisconnected
+    "En attente du t\303\251l\303\251phone" "\0"  // EpaperStatusWaitingRegistration
+    "Haut/bas : choix   Centre : OK   Long : retour" "\0"  // EpaperStatusControlsKeys
+    "GPS ancien - attente de position" "\0"  // EpaperStatusGpsStale
+    "Erreur de carte - nouvel essai" "\0"  // EpaperStatusMapUpdateFailed
+    "Pas de carte - installez la zone" "\0"  // EpaperStatusNoCoverage
+    "Carte absente - recentrage" "\0"  // EpaperStatusMapUnavailable
+    "Haut/bas : \303\251cran   Centre : actions" "\0"  // EpaperStatusDefaultKeys
+    "Aucun iPhone" "\0"  // MusicNoIphone
+    "Connectez votre iPhone" "\0"  // MusicNoIphoneDetail
+    "Jumeler l'iPhone" "\0"  // MusicPairWithIphone
+    "Pour g\303\251rer la musique" "\0"  // MusicPairDetail
+    "Confirmez" "\0"  // MusicConfirmOnIphone
+    "Sur l\342\200\231iPhone : Jumeler" "\0"  // MusicConfirmDetail
+    "Connexion" "\0"  // MusicConnecting
+    "Pas de musique" "\0"  // MusicUnavailable
+    "Reconnectez l'iPhone" "\0"  // MusicReconnectIphone
+    "\303\211cran tactile requis" "\0"  // MusicNeedsTouchScreen
+    "Aucune lecture" "\0"  // MusicNothingPlaying
+    "En lecture" "\0"  // MusicNowPlaying
+    "Jumeler" "\0"  // MusicPairButton
+    "\303\200 proximit\303\251" "\0"  // NearbyTitle
+    "Magasins" "\0"  // NearbyCategoryShops
+    "Restos\net caf\303\251s" "\0"  // NearbyCategoryRestaurants
+    "Toilettes" "\0"  // NearbyCategoryToilets
+    "Essence" "\0"  // NearbyCategoryGasStations
+    "V\303\251los et\natelier" "\0"  // NearbyCategoryBicycleShops
+    "Chercher \303\240 proximit\303\251" "\0"  // NearbyShowButton
+    "Choisissez des cat\303\251gories" "\0"  // NearbyChooseCategories
+    "\303\211largir la zone" "\0"  // NearbySearchFurther
+    "Lieux proches" "\0"  // NearbyChooserTitle
+    "OK" "\0"  // NearbyChooserClose
+    "Magasin" "\0"  // NearbyPlaceShop
+    "Restaurant / caf\303\251" "\0"  // NearbyPlaceRestaurant
+    "Toilettes publiques" "\0"  // NearbyPlaceToilet
+    "Station-service" "\0"  // NearbyPlaceGasStation
+    "Atelier v\303\251lo" "\0"  // NearbyPlaceBicycleService
+    "Divers lieux" "\0"  // NearbyPlaceMixed
+    "%s  %s" "\0"  // NearbyChooserRow
+    "Attente du GPS" "\0"  // NearbyWaitingForGps
+    "Attente GPS - anciens r\303\251sultats" "\0"  // NearbyWaitingForGpsStale
+    "Recherche indisponible" "\0"  // NearbySearchUnavailable
+    "Mise \303\240 jour des lieux..." "\0"  // NearbyUpdating
+    "Recherche \303\240 proximit\303\251..." "\0"  // NearbyFinding
+    "Aucun lieu \303\240 %u km sur cette carte" "\0"  // NearbyNoMatchesComplete
+    "Aucun r\303\251sultat (%u km)\nLimite de carte proche" "\0"  // NearbyNoMatchesPartial
+    "%u lieux - %u km%s%s%s" "\0"  // NearbyResultsSummary
+    "\nZone t\303\251l\303\251charg\303\251e ; limite proche" "\0"  // NearbyPartialCoverage
+    "Actualisez la carte sur le t\303\251l\303\251phone" "\0"  // NearbyMapUpdateRequired
+    "Donn\303\251es des lieux corrompues" "\0"  // NearbyPoiCorrupt
+    "Lecture des lieux impossible" "\0"  // NearbyPoiReadFailed
+    "M\303\251moire insuffisante" "\0"  // NearbyOutOfMemory
+    "Nouvel essai - anciens r\303\251sultats" "\0"  // NearbyInterruptedStale
+    "Recherche interrompue - nouvel essai" "\0"  // NearbyInterrupted
+    "Sans %s \303\240 %.0f km" "\0"  // NearbyAbsentCategories
+    ", " "\0"  // NearbyAbsentListSeparator
+    "magasins" "\0"  // NearbyAbsentShops
+    "restaurants" "\0"  // NearbyAbsentRestaurants
+    "toilettes" "\0"  // NearbyAbsentToilets
+    "stations-service" "\0"  // NearbyAbsentGasStations
+    "ateliers v\303\251lo" "\0"  // NearbyAbsentBikeShops
+    "Connect iPhone" "\0"  // WorldRadioConnectIphone
+    "Open Bicino on your iPhone" "\0"  // WorldRadioOpenBicino
+    "NEXT";  // WorldRadioNext
+inline constexpr uint16_t kFrenchOffsets[] = {
+    0, 10, 58, 76, 125, 182, 196, 248, 268, 296, 309, 341,
+    358, 383, 391, 401, 414, 425, 433, 445, 456, 466, 477, 487,
+    496, 508, 515, 523, 533, 541, 545, 554, 563, 572, 583, 589,
+    598, 607, 617, 626, 635, 648, 659, 670, 679, 689, 698, 705,
+    715, 725, 735, 756, 772, 793, 828, 850, 907, 918, 955, 975,
+    1033, 1047, 1091, 1103, 1144, 1152, 1167, 1221, 1240, 1303, 1348, 1375,
+    1418, 1424, 1434, 1442, 1452, 1461, 1470, 1475, 1480, 1485, 1490, 1495,
+    1500, 1505, 1511, 1518, 1523, 1528, 1532, 1537, 1543, 1549, 1555, 1560,
+    1565, 1571, 1588, 1597, 1606, 1612, 1625, 1635, 1652, 1684, 1706, 1737,
+    1761, 1783, 1801, 1839, 1862, 1896, 1928, 1952, 1972, 1992, 2014, 2031,
+    2046, 2067, 2090, 2117, 2147, 2171, 2199, 2230, 2265, 2280, 2299, 2316,
+    2337, 2373, 2409, 2446, 2491, 2510, 2530, 2538, 2547, 2556, 2566, 2576,
+    2583, 2615, 2653, 2694, 2720, 2767, 2800, 2831, 2864, 2891, 2928, 2941,
+    2964, 2981, 3004, 3014, 3039, 3049, 3064, 3085, 3107, 3122, 3133, 3141,
+    3155, 3164, 3181, 3191, 3199, 3217, 3240, 3267, 3284, 3298, 3301, 3309,
+    3328, 3348, 3364, 3378, 3391, 3398, 3413, 3446, 3469, 3495, 3522, 3558,
+    3605, 3628, 3665, 3704, 3734, 3763, 3785, 3819, 3856, 3875, 3878, 3887,
+    3899, 3909, 3926, 3941, 3956, 3983,
+};
+
+// it: 210 strings, 3748 bytes.
+inline constexpr char kItalianText[] =
+    "Benvenuto" "\0"  // PairingWelcomeTitle
+    "Scarica Bicino e aggiungi\nil nuovo dispositivo." "\0"  // PairingWelcomeBody
+    "Conferma il codice" "\0"  // PairingConfirmCodeTitle
+    "Se \303\250 uguale a quello su iPhone,\npremi uno dei due tasti." "\0"  // PairingConfirmCodeBodyButtons
+    "Se \303\250 uguale a quello su iPhone,\npremi il tasto centrale." "\0"  // PairingConfirmCodeBodyCenterKey
+    "Confermato qui" "\0"  // PairingConfirmedTitle
+    "Conferma su iPhone che\ni codici coincidono." "\0"  // PairingConfirmedBody
+    "Attendo iPhone" "\0"  // PairingWaitingForIphoneTitle
+    "Apri Bicino su iPhone." "\0"  // PairingWaitingForIphoneBody
+    "Connessione..." "\0"  // PairingConnectingTitle
+    "Connessione sicura in corso." "\0"  // PairingConnectingBody
+    "iPhone connesso" "\0"  // PairingIphoneConnectedTitle
+    "Localizzazione in corso..." "\0"  // PairingGettingLocationBody
+    "Velocit\303\240" "\0"  // RideSpeed
+    "Vel. media" "\0"  // RideAverageSpeed
+    "Freq. card." "\0"  // RideHeartRate
+    "FC media" "\0"  // RideAverageHeartRate
+    "Zona FC" "\0"  // RideHeartRateZone
+    "Zona pot." "\0"  // RidePowerZone
+    "FC: Salute" "\0"  // RideHeartRateZoneHealth
+    "W: Salute" "\0"  // RidePowerZoneHealth
+    "FC: Bicino" "\0"  // RideHeartRateZoneBicino
+    "Tempo FC" "\0"  // RideHeartRateZoneTime
+    "Tempo pot." "\0"  // RidePowerZoneTime
+    "Zona FC bpm" "\0"  // RideHeartRateZoneRange
+    "Zona W" "\0"  // RidePowerZoneRange
+    "fino a %.5g" "\0"  // RideZoneRangeBelow
+    "da %.5g" "\0"  // RideZoneRangeAbove
+    "ZONA %u" "\0"  // RideZoneStripLabel
+    "Z%u" "\0"  // RideZoneStripLabelShort
+    "Distanza" "\0"  // RideDistance
+    "In mov." "\0"  // RideMovingTime
+    "Trascorso" "\0"  // RideElapsedTime
+    "Quota m" "\0"  // RideAltitude
+    "Rimanente" "\0"  // RideRouteRemaining
+    "Potenza W" "\0"  // RidePower
+    "Cad. rpm" "\0"  // RideCadence
+    "Vel. max." "\0"  // RideMaximumSpeed
+    "Calorie" "\0"  // RideCalories
+    "GPS assente" "\0"  // RideStatusGpsStale
+    "DISCONNESSO" "\0"  // RideStatusLinkLost
+    "AVVIO" "\0"  // RideStatusStarting
+    "PAUSA AUTO" "\0"  // RideStatusAutoPaused
+    "IN PAUSA" "\0"  // RideStatusPaused
+    "FINE..." "\0"  // RideStatusEnding
+    "TERMINATO" "\0"  // RideStatusEnded
+    "ERRORE" "\0"  // RideStatusFailed
+    "media km/h" "\0"  // RideAverageSpeedUnit
+    "Non ora" "\0"  // RideDetectionNotNow
+    "Avvia uscita" "\0"  // RideDetectionStartRide
+    "Avvia allenamento" "\0"  // RideStartWorkout
+    "Avvia su Apple Watch" "\0"  // RideStartOnAppleWatch
+    "Rilevo uscita" "\0"  // RideDetectionDetecting
+    "Verifico se continui a pedalare" "\0"  // RideDetectionDetectingDetail
+    "Avvia uscita?" "\0"  // RideDetectionStartPrompt
+    "Giro rilevato. Avviare su Apple Watch? Restano %u s" "\0"  // RideDetectionStartPromptDetail
+    "Avvio" "\0"  // RideDetectionStarting
+    "Attendo conferma allenamento da Apple Watch" "\0"  // RideDetectionStartingDetail
+    "Verifico sosta" "\0"  // RideDetectionCheckingStop
+    "L'uscita continua finch\303\251 Apple Watch non conferma" "\0"  // RideDetectionCheckingStopDetail
+    "In pausa" "\0"  // RideDetectionPausing
+    "Attendo conferma da Apple Watch" "\0"  // RideDetectionAwaitingWatch
+    "Verifico movimento" "\0"  // RideDetectionCheckingMotion
+    "Verifico se l'uscita \303\250 ripresa" "\0"  // RideDetectionCheckingMotionDetail
+    "Ripresa" "\0"  // RideDetectionResuming
+    "Uscita ripresa" "\0"  // RideDetectionResumed
+    "Apple Watch conta di nuovo il tempo in movimento" "\0"  // RideDetectionResumedDetail
+    "Uscita non avviata" "\0"  // RideDetectionErrorTitle
+    "Apri Bicino su iPhone per avviare l\342\200\231allenamento su Apple Watch" "\0"  // RideDetectionErrorPhoneUnavailable
+    "Ricollega Bicino all'allenamento su Apple Watch" "\0"  // RideDetectionErrorSessionMismatch
+    "Richiesta di uscita rifiutata" "\0"  // RideDetectionErrorRejected
+    "Apple Watch non ha confermato la richiesta" "\0"  // RideDetectionErrorNoConfirmation
+    "%s %s" "\0"  // RideTileTitleWithUnit
+    "Potenza" "\0"  // GaugePower
+    "Cadenza" "\0"  // GaugeCadence
+    "med. km/h" "\0"  // GaugeAverageSpeedUnit
+    "Med. rpm" "\0"  // GaugeAverageCadence
+    "Trascorso" "\0"  // GaugeElapsed
+    "dom" "\0"  // ClockWeekdaySun
+    "lun" "\0"  // ClockWeekdayMon
+    "mar" "\0"  // ClockWeekdayTue
+    "mer" "\0"  // ClockWeekdayWed
+    "gio" "\0"  // ClockWeekdayThu
+    "ven" "\0"  // ClockWeekdayFri
+    "sab" "\0"  // ClockWeekdaySat
+    "gen" "\0"  // ClockMonthJan
+    "feb" "\0"  // ClockMonthFeb
+    "mar" "\0"  // ClockMonthMar
+    "apr" "\0"  // ClockMonthApr
+    "mag" "\0"  // ClockMonthMay
+    "giu" "\0"  // ClockMonthJun
+    "lug" "\0"  // ClockMonthJul
+    "ago" "\0"  // ClockMonthAug
+    "set" "\0"  // ClockMonthSep
+    "ott" "\0"  // ClockMonthOct
+    "nov" "\0"  // ClockMonthNov
+    "dic" "\0"  // ClockMonthDec
+    "Attendo l'ora" "\0"  // ClockWaitingForTime
+    "%s %u %s" "\0"  // ClockDate
+    "QUOTA" "\0"  // ElevationRouteElevation
+    "PENDENZA" "\0"  // ElevationRouteGrade
+    "DISLIVELLO +" "\0"  // ElevationTotalAscent
+    "DA SALIRE" "\0"  // ElevationToClimb
+    "Connetti Bicino" "\0"  // ElevationConnectAppTitle
+    "La quota arriva dal telefono" "\0"  // ElevationConnectAppDetail
+    "Aggiorna Bicino" "\0"  // ElevationUpdateAppTitle
+    "per il profilo altimetrico" "\0"  // ElevationUpdateAppDetail
+    "Carico il profilo..." "\0"  // ElevationLoading
+    "Quota non disponibile" "\0"  // ElevationUnavailable
+    "Nessun percorso" "\0"  // ElevationNoRoute
+    "Avvia la guida per vedere il profilo" "\0"  // ElevationNoRouteDetail
+    "Telefono offline" "\0"  // ElevationReasonOffline
+    "Non disponibile su questo percorso" "\0"  // ElevationReasonNotPermitted
+    "Servizio quote non disponibile" "\0"  // ElevationReasonServiceUnavailable
+    "Limite giornaliero raggiunto" "\0"  // ElevationReasonQuota
+    "Nessuna quota qui" "\0"  // ElevationReasonNoCoverage
+    "Trasferimento fallito" "\0"  // ElevationReasonTransferFailed
+    "Percorso troppo lungo" "\0"  // ElevationReasonRouteTooLong
+    "Ponti incerti" "\0"  // ElevationQualityUncertainBridges
+    "Profilo parziale" "\0"  // ElevationQualityPartial
+    "Stima parziale" "\0"  // ElevationQualitySomeEstimated
+    "Scegli la meta" "\0"  // NavigationChooseDestination
+    "Destinazioni salvate" "\0"  // NavigationNoSavedDestinations
+    "Avvio della navigazione\342\200\246" "\0"  // NavigationStarting
+    "Elenco mete aggiornato" "\0"  // NavigationDestinationListChanged
+    "Apri l'app per iniziare" "\0"  // NavigationOpenApp
+    "Apri iPhone per iniziare" "\0"  // NavigationOpenIphone
+    "Notifica sicura non riuscita" "\0"  // NavigationNotificationFailed
+    "Navigazione avviata" "\0"  // NavigationStarted
+    "Impossibile avviare la guida" "\0"  // NavigationCouldNotStart
+    "Mappa assente" "\0"  // MapNoMapForArea
+    "Nessuna microSD" "\0"  // MapNoSdCard
+    "Scarica una mappa\nin Bicino" "\0"  // MapDownloadHint
+    "Inserisci la microSD e riavvia" "\0"  // MapInsertSdHint
+    "Invio mappa:\nFase %u - %u%%" "\0"  // MapUploadProgress
+    "Spegnimento rinviato\n\nLascia il dispositivo acceso" "\0"  // MapShutdownDeferred
+    "Amici: direzione in alto" "\0"  // FriendsCourseUp
+    "Amici: nord in alto" "\0"  // FriendsNorthUp
+    "Azioni" "\0"  // EpaperActionsTitle
+    "Ingrandisci" "\0"  // EpaperZoomIn
+    "Riduci" "\0"  // EpaperZoomOut
+    "Centra mappa" "\0"  // EpaperRecenterMap
+    "Comandi" "\0"  // EpaperScreenControls
+    "Indietro" "\0"  // EpaperBack
+    "Errore schermo - riprovo" "\0"  // EpaperStatusDisplayFault
+    "Centro: OK   Tieni su/gi\303\271: annulla" "\0"  // EpaperStatusPairingKeys
+    "Disconnesso - immagine non aggiornata" "\0"  // EpaperStatusDisconnected
+    "Attendo registrazione telefono" "\0"  // EpaperStatusWaitingRegistration
+    "Su/gi\303\271: scegli   Centro: OK   Lungo: indietro" "\0"  // EpaperStatusControlsKeys
+    "GPS obsoleto - attendo posizione" "\0"  // EpaperStatusGpsStale
+    "Errore mappa - riprovo" "\0"  // EpaperStatusMapUpdateFailed
+    "Mappa assente - installa la zona" "\0"  // EpaperStatusNoCoverage
+    "Mappa assente - ricentro" "\0"  // EpaperStatusMapUnavailable
+    "Su/gi\303\271: vista   Centro: azioni" "\0"  // EpaperStatusDefaultKeys
+    "Nessun iPhone" "\0"  // MusicNoIphone
+    "Connetti per la musica" "\0"  // MusicNoIphoneDetail
+    "Abbina iPhone" "\0"  // MusicPairWithIphone
+    "Per gestire la musica" "\0"  // MusicPairDetail
+    "Conferma" "\0"  // MusicConfirmOnIphone
+    "Tocca Abbina su iPhone" "\0"  // MusicConfirmDetail
+    "Connessione" "\0"  // MusicConnecting
+    "Musica assente" "\0"  // MusicUnavailable
+    "Riconnetti iPhone" "\0"  // MusicReconnectIphone
+    "Serve un touch screen" "\0"  // MusicNeedsTouchScreen
+    "Niente in ascolto" "\0"  // MusicNothingPlaying
+    "In ascolto" "\0"  // MusicNowPlaying
+    "Abbina" "\0"  // MusicPairButton
+    "Nelle vicinanze" "\0"  // NearbyTitle
+    "Negozi" "\0"  // NearbyCategoryShops
+    "Ristoro\ne bar" "\0"  // NearbyCategoryRestaurants
+    "Bagni" "\0"  // NearbyCategoryToilets
+    "Benzina" "\0"  // NearbyCategoryGasStations
+    "Bici e\nofficine" "\0"  // NearbyCategoryBicycleShops
+    "Cerca vicino" "\0"  // NearbyShowButton
+    "Scegli una o pi\303\271 categorie" "\0"  // NearbyChooseCategories
+    "Pi\303\271 lontano" "\0"  // NearbySearchFurther
+    "Luoghi vicini" "\0"  // NearbyChooserTitle
+    "Chiudi" "\0"  // NearbyChooserClose
+    "Negozio" "\0"  // NearbyPlaceShop
+    "Ristorante / bar" "\0"  // NearbyPlaceRestaurant
+    "Bagno pubblico" "\0"  // NearbyPlaceToilet
+    "Distributore" "\0"  // NearbyPlaceGasStation
+    "Officina bici" "\0"  // NearbyPlaceBicycleService
+    "Luoghi vari" "\0"  // NearbyPlaceMixed
+    "%s  %s" "\0"  // NearbyChooserRow
+    "Attendo GPS" "\0"  // NearbyWaitingForGps
+    "Attendo GPS - dati obsoleti" "\0"  // NearbyWaitingForGpsStale
+    "Ricerca non disponibile" "\0"  // NearbySearchUnavailable
+    "Aggiorno i luoghi..." "\0"  // NearbyUpdating
+    "Cerco nelle vicinanze..." "\0"  // NearbyFinding
+    "Nessun luogo entro %u km sulla mappa" "\0"  // NearbyNoMatchesComplete
+    "Nessun risultato (%u km)\nBordo mappa vicino" "\0"  // NearbyNoMatchesPartial
+    "%u luoghi - %u km%s%s%s" "\0"  // NearbyResultsSummary
+    "\nSolo area scaricata; bordo vicino" "\0"  // NearbyPartialCoverage
+    "Aggiorna la mappa offline sul telefono" "\0"  // NearbyMapUpdateRequired
+    "Dati dei luoghi danneggiati" "\0"  // NearbyPoiCorrupt
+    "Lettura luoghi non riuscita" "\0"  // NearbyPoiReadFailed
+    "Memoria insufficiente" "\0"  // NearbyOutOfMemory
+    "Riprovo - risultati obsoleti" "\0"  // NearbyInterruptedStale
+    "Ricerca interrotta - riprovo" "\0"  // NearbyInterrupted
+    "Niente %s entro %.0f km" "\0"  // NearbyAbsentCategories
+    ", " "\0"  // NearbyAbsentListSeparator
+    "negozi" "\0"  // NearbyAbsentShops
+    "ristoranti" "\0"  // NearbyAbsentRestaurants
+    "bagni" "\0"  // NearbyAbsentToilets
+    "distributori" "\0"  // NearbyAbsentGasStations
+    "officine bici" "\0"  // NearbyAbsentBikeShops
+    "Connect iPhone" "\0"  // WorldRadioConnectIphone
+    "Open Bicino on your iPhone" "\0"  // WorldRadioOpenBicino
+    "NEXT";  // WorldRadioNext
+inline constexpr uint16_t kItalianOffsets[] = {
+    0, 10, 58, 77, 135, 193, 208, 252, 267, 290, 305, 334,
+    350, 377, 387, 398, 410, 419, 427, 437, 448, 458, 469, 478,
+    489, 501, 508, 520, 528, 536, 540, 549, 557, 567, 575, 585,
+    595, 604, 614, 622, 634, 646, 652, 663, 672, 680, 690, 697,
+    708, 716, 729, 747, 768, 782, 814, 828, 880, 886, 930, 945,
+    996, 1005, 1037, 1056, 1088, 1096, 1111, 1160, 1179, 1244, 1292, 1322,
+    1365, 1371, 1379, 1387, 1397, 1406, 1416, 1420, 1424, 1428, 1432, 1436,
+    1440, 1444, 1448, 1452, 1456, 1460, 1464, 1468, 1472, 1476, 1480, 1484,
+    1488, 1492, 1506, 1515, 1521, 1530, 1543, 1553, 1569, 1598, 1614, 1641,
+    1662, 1684, 1700, 1737, 1754, 1789, 1820, 1849, 1867, 1889, 1911, 1925,
+    1942, 1957, 1972, 1993, 2020, 2043, 2067, 2092, 2121, 2141, 2170, 2184,
+    2200, 2228, 2259, 2287, 2338, 2363, 2383, 2390, 2402, 2409, 2422, 2430,
+    2439, 2464, 2500, 2538, 2569, 2616, 2649, 2672, 2705, 2730, 2762, 2776,
+    2799, 2813, 2835, 2844, 2867, 2879, 2894, 2912, 2934, 2952, 2963, 2970,
+    2986, 2993, 3007, 3013, 3021, 3037, 3050, 3078, 3091, 3105, 3112, 3120,
+    3137, 3152, 3165, 3179, 3191, 3198, 3210, 3238, 3262, 3283, 3308, 3345,
+    3389, 3413, 3448, 3487, 3515, 3543, 3565, 3594, 3623, 3647, 3650, 3657,
+    3668, 3674, 3687, 3701, 3716, 3743,
+};
+
+// zh-Hans: 210 strings, 3797 bytes.
+inline constexpr char kChineseSimplifiedText[] =
+    "\346\254\242\350\277\216" "\0"  // PairingWelcomeTitle
+    "\344\270\213\350\275\275 Bicino \345\272\224\347\224\250\n\345\271\266\346\267\273\345\212\240\346\226\260\350\256\276\345\244\207" "\0"  // PairingWelcomeBody
+    "\347\241\256\350\256\244\346\255\244\344\273\243\347\240\201" "\0"  // PairingConfirmCodeTitle
+    "\350\213\245\344\270\216 iPhone \344\270\212\347\232\204\344\273\243\347\240\201\347\233\270\345\220\214\n\350\257\267\346\214\211\350\256\276\345\244\207\344\273\273\344\270\200\346\214\211\351\222\256" "\0"  // PairingConfirmCodeBodyButtons
+    "\350\213\245\344\270\216 iPhone \344\270\212\347\232\204\344\273\243\347\240\201\347\233\270\345\220\214\n\350\257\267\346\214\211\344\270\255\351\227\264\351\224\256" "\0"  // PairingConfirmCodeBodyCenterKey
+    "\345\267\262\345\234\250\346\255\244\347\241\256\350\256\244" "\0"  // PairingConfirmedTitle
+    "\350\257\267\345\234\250 iPhone \344\270\212\347\241\256\350\256\244\n\344\273\243\347\240\201\344\270\200\350\207\264" "\0"  // PairingConfirmedBody
+    "\347\255\211\345\276\205 iPhone" "\0"  // PairingWaitingForIphoneTitle
+    "\345\234\250 iPhone \344\270\212\346\211\223\345\274\200 Bicino" "\0"  // PairingWaitingForIphoneBody
+    "\346\255\243\345\234\250\350\277\236\346\216\245..." "\0"  // PairingConnectingTitle
+    "\346\255\243\345\234\250\345\273\272\347\253\213\345\256\211\345\205\250\350\277\236\346\216\245" "\0"  // PairingConnectingBody
+    "iPhone \345\267\262\350\277\236\346\216\245" "\0"  // PairingIphoneConnectedTitle
+    "\346\255\243\345\234\250\345\256\232\344\275\215..." "\0"  // PairingGettingLocationBody
+    "\351\200\237\345\272\246" "\0"  // RideSpeed
+    "\345\271\263\345\235\207\351\200\237\345\272\246" "\0"  // RideAverageSpeed
+    "\345\277\203\347\216\207" "\0"  // RideHeartRate
+    "\345\271\263\345\235\207\345\277\203\347\216\207" "\0"  // RideAverageHeartRate
+    "\345\277\203\347\216\207\345\214\272\351\227\264" "\0"  // RideHeartRateZone
+    "\345\212\237\347\216\207\345\214\272\351\227\264" "\0"  // RidePowerZone
+    "\345\277\203\347\216\207: \345\201\245\345\272\267" "\0"  // RideHeartRateZoneHealth
+    "\345\212\237\347\216\207: \345\201\245\345\272\267" "\0"  // RidePowerZoneHealth
+    "\345\277\203\347\216\207: Bicino" "\0"  // RideHeartRateZoneBicino
+    "\345\277\203\347\216\207\345\214\272\346\227\266\351\227\264" "\0"  // RideHeartRateZoneTime
+    "\345\212\237\347\216\207\345\214\272\346\227\266\351\227\264" "\0"  // RidePowerZoneTime
+    "\345\277\203\347\216\207\345\214\272 bpm" "\0"  // RideHeartRateZoneRange
+    "\345\212\237\347\216\207\345\214\272 W" "\0"  // RidePowerZoneRange
+    "\350\207\263 %.5g" "\0"  // RideZoneRangeBelow
+    "\344\273\216 %.5g" "\0"  // RideZoneRangeAbove
+    "\345\214\272\351\227\264%u" "\0"  // RideZoneStripLabel
+    "Z%u" "\0"  // RideZoneStripLabelShort
+    "\350\267\235\347\246\273" "\0"  // RideDistance
+    "\350\277\220\345\212\250\344\270\255" "\0"  // RideMovingTime
+    "\346\200\273\346\227\266\351\225\277" "\0"  // RideElapsedTime
+    "\346\265\267\346\213\224 m" "\0"  // RideAltitude
+    "\345\211\251\344\275\231\350\267\235\347\246\273" "\0"  // RideRouteRemaining
+    "\345\212\237\347\216\207 W" "\0"  // RidePower
+    "\350\270\217\351\242\221 rpm" "\0"  // RideCadence
+    "\346\234\200\351\253\230\351\200\237\345\272\246" "\0"  // RideMaximumSpeed
+    "\345\215\241\350\267\257\351\207\214" "\0"  // RideCalories
+    "GPS \346\227\240\344\277\241\345\217\267" "\0"  // RideStatusGpsStale
+    "\350\277\236\346\216\245\344\270\255\346\226\255" "\0"  // RideStatusLinkLost
+    "\346\255\243\345\234\250\345\274\200\345\247\213" "\0"  // RideStatusStarting
+    "\350\207\252\345\212\250\346\232\202\345\201\234" "\0"  // RideStatusAutoPaused
+    "\345\267\262\346\232\202\345\201\234" "\0"  // RideStatusPaused
+    "\346\255\243\345\234\250\347\273\223\346\235\237" "\0"  // RideStatusEnding
+    "\345\267\262\347\273\223\346\235\237" "\0"  // RideStatusEnded
+    "\345\244\261\350\264\245" "\0"  // RideStatusFailed
+    "\345\271\263\345\235\207 km/h" "\0"  // RideAverageSpeedUnit
+    "\344\273\245\345\220\216" "\0"  // RideDetectionNotNow
+    "\345\274\200\345\247\213\351\252\221\350\241\214" "\0"  // RideDetectionStartRide
+    "\345\274\200\345\247\213\344\275\223\350\203\275\350\256\255\347\273\203" "\0"  // RideStartWorkout
+    "\345\234\250 Apple Watch \344\270\212\345\274\200\345\247\213" "\0"  // RideStartOnAppleWatch
+    "\346\255\243\345\234\250\346\243\200\346\265\213\351\252\221\350\241\214" "\0"  // RideDetectionDetecting
+    "\346\255\243\345\234\250\347\241\256\350\256\244\346\230\257\345\220\246\346\214\201\347\273\255\351\252\221\350\241\214" "\0"  // RideDetectionDetectingDetail
+    "\345\274\200\345\247\213\351\252\221\350\241\214\357\274\237" "\0"  // RideDetectionStartPrompt
+    "\346\243\200\346\265\213\345\210\260\351\252\221\350\241\214\343\200\202\345\234\250 Apple Watch \344\270\212\345\274\200\345\247\213\357\274\237\345\211\251\344\275\231 %u \347\247\222" "\0"  // RideDetectionStartPromptDetail
+    "\346\255\243\345\234\250\345\274\200\345\247\213" "\0"  // RideDetectionStarting
+    "\347\255\211\345\276\205 Apple Watch \347\241\256\350\256\244\344\275\223\350\203\275\350\256\255\347\273\203" "\0"  // RideDetectionStartingDetail
+    "\346\255\243\345\234\250\347\241\256\350\256\244\345\201\234\350\275\246" "\0"  // RideDetectionCheckingStop
+    "Apple Watch \347\241\256\350\256\244\345\211\215\347\273\247\347\273\255\350\256\260\345\275\225\351\252\221\350\241\214" "\0"  // RideDetectionCheckingStopDetail
+    "\346\255\243\345\234\250\346\232\202\345\201\234" "\0"  // RideDetectionPausing
+    "\347\255\211\345\276\205 Apple Watch \347\241\256\350\256\244" "\0"  // RideDetectionAwaitingWatch
+    "\346\255\243\345\234\250\346\243\200\346\265\213\347\247\273\345\212\250" "\0"  // RideDetectionCheckingMotion
+    "\346\255\243\345\234\250\347\241\256\350\256\244\346\230\257\345\220\246\346\201\242\345\244\215\351\252\221\350\241\214" "\0"  // RideDetectionCheckingMotionDetail
+    "\346\255\243\345\234\250\346\201\242\345\244\215" "\0"  // RideDetectionResuming
+    "\351\252\221\350\241\214\345\267\262\346\201\242\345\244\215" "\0"  // RideDetectionResumed
+    "Apple Watch \345\267\262\346\201\242\345\244\215\350\256\260\345\275\225\347\247\273\345\212\250\346\227\266\351\227\264" "\0"  // RideDetectionResumedDetail
+    "\351\252\221\350\241\214\346\234\252\345\274\200\345\247\213" "\0"  // RideDetectionErrorTitle
+    "\345\234\250 iPhone \344\270\212\346\211\223\345\274\200 Bicino \344\273\245\345\274\200\345\247\213\346\211\213\350\241\250\344\275\223\350\203\275\350\256\255\347\273\203" "\0"  // RideDetectionErrorPhoneUnavailable
+    "\345\260\206 Bicino \351\207\215\346\226\260\350\277\236\346\216\245\350\207\263\345\275\223\345\211\215\346\211\213\350\241\250\344\275\223\350\203\275\350\256\255\347\273\203" "\0"  // RideDetectionErrorSessionMismatch
+    "\351\252\221\350\241\214\350\257\267\346\261\202\346\234\252\350\216\267\346\216\245\345\217\227" "\0"  // RideDetectionErrorRejected
+    "Apple Watch \346\234\252\347\241\256\350\256\244\350\257\267\346\261\202" "\0"  // RideDetectionErrorNoConfirmation
+    "%s %s" "\0"  // RideTileTitleWithUnit
+    "\345\212\237\347\216\207" "\0"  // GaugePower
+    "\350\270\217\351\242\221" "\0"  // GaugeCadence
+    "\345\271\263\345\235\207 km/h" "\0"  // GaugeAverageSpeedUnit
+    "\345\271\263\345\235\207 rpm" "\0"  // GaugeAverageCadence
+    "\346\200\273\346\227\266\351\225\277" "\0"  // GaugeElapsed
+    "\345\221\250\346\227\245" "\0"  // ClockWeekdaySun
+    "\345\221\250\344\270\200" "\0"  // ClockWeekdayMon
+    "\345\221\250\344\272\214" "\0"  // ClockWeekdayTue
+    "\345\221\250\344\270\211" "\0"  // ClockWeekdayWed
+    "\345\221\250\345\233\233" "\0"  // ClockWeekdayThu
+    "\345\221\250\344\272\224" "\0"  // ClockWeekdayFri
+    "\345\221\250\345\205\255" "\0"  // ClockWeekdaySat
+    "1\346\234\210" "\0"  // ClockMonthJan
+    "2\346\234\210" "\0"  // ClockMonthFeb
+    "3\346\234\210" "\0"  // ClockMonthMar
+    "4\346\234\210" "\0"  // ClockMonthApr
+    "5\346\234\210" "\0"  // ClockMonthMay
+    "6\346\234\210" "\0"  // ClockMonthJun
+    "7\346\234\210" "\0"  // ClockMonthJul
+    "8\346\234\210" "\0"  // ClockMonthAug
+    "9\346\234\210" "\0"  // ClockMonthSep
+    "10\346\234\210" "\0"  // ClockMonthOct
+    "11\346\234\210" "\0"  // ClockMonthNov
+    "12\346\234\210" "\0"  // ClockMonthDec
+    "\347\255\211\345\276\205\346\227\266\351\227\264\345\220\214\346\255\245" "\0"  // ClockWaitingForTime
+    "%s%u\346\227\245 %s" "\0"  // ClockDate
+    "\350\267\257\347\272\277\346\265\267\346\213\224" "\0"  // ElevationRouteElevation
+    "\350\267\257\347\272\277\345\235\241\345\272\246" "\0"  // ElevationRouteGrade
+    "\347\264\257\350\256\241\347\210\254\345\215\207" "\0"  // ElevationTotalAscent
+    "\345\211\251\344\275\231\347\210\254\345\215\207" "\0"  // ElevationToClimb
+    "\350\277\236\346\216\245 Bicino \345\272\224\347\224\250" "\0"  // ElevationConnectAppTitle
+    "\346\265\267\346\213\224\346\225\260\346\215\256\346\235\245\350\207\252\346\211\213\346\234\272" "\0"  // ElevationConnectAppDetail
+    "\346\233\264\346\226\260 Bicino \345\272\224\347\224\250" "\0"  // ElevationUpdateAppTitle
+    "\344\273\245\346\237\245\347\234\213\350\267\257\347\272\277\346\265\267\346\213\224" "\0"  // ElevationUpdateAppDetail
+    "\346\255\243\345\234\250\345\212\240\350\275\275\346\265\267\346\213\224..." "\0"  // ElevationLoading
+    "\346\232\202\346\227\240\346\265\267\346\213\224\346\225\260\346\215\256" "\0"  // ElevationUnavailable
+    "\346\232\202\346\227\240\350\267\257\347\272\277" "\0"  // ElevationNoRoute
+    "\345\274\200\345\247\213\345\257\274\350\210\252\344\273\245\346\237\245\347\234\213\346\265\267\346\213\224" "\0"  // ElevationNoRouteDetail
+    "\346\211\213\346\234\272\347\246\273\347\272\277" "\0"  // ElevationReasonOffline
+    "\346\255\244\350\267\257\347\272\277\344\270\215\346\224\257\346\214\201" "\0"  // ElevationReasonNotPermitted
+    "\346\265\267\346\213\224\346\234\215\345\212\241\344\270\215\345\217\257\347\224\250" "\0"  // ElevationReasonServiceUnavailable
+    "\345\267\262\350\276\276\346\257\217\346\227\245\344\270\212\351\231\220" "\0"  // ElevationReasonQuota
+    "\346\255\244\345\244\204\346\227\240\346\265\267\346\213\224\346\225\260\346\215\256" "\0"  // ElevationReasonNoCoverage
+    "\344\274\240\350\276\223\345\244\261\350\264\245" "\0"  // ElevationReasonTransferFailed
+    "\350\267\257\347\272\277\350\277\207\351\225\277" "\0"  // ElevationReasonRouteTooLong
+    "\346\241\245\346\242\201\351\253\230\345\272\246\344\270\215\347\241\256\345\256\232" "\0"  // ElevationQualityUncertainBridges
+    "\351\203\250\345\210\206\346\265\267\346\213\224" "\0"  // ElevationQualityPartial
+    "\351\203\250\345\210\206\344\270\272\344\274\260\347\256\227\345\200\274" "\0"  // ElevationQualitySomeEstimated
+    "\351\200\211\346\213\251\347\233\256\347\232\204\345\234\260" "\0"  // NavigationChooseDestination
+    "\345\234\250\345\272\224\347\224\250\344\270\255\346\267\273\345\212\240\345\267\262\345\255\230\347\233\256\347\232\204\345\234\260" "\0"  // NavigationNoSavedDestinations
+    "\346\255\243\345\234\250\345\274\200\345\247\213\345\257\274\350\210\252\342\200\246" "\0"  // NavigationStarting
+    "\347\233\256\347\232\204\345\234\260\345\210\227\350\241\250\345\267\262\346\233\264\346\226\260" "\0"  // NavigationDestinationListChanged
+    "\346\211\223\345\274\200\345\272\224\347\224\250\344\273\245\345\274\200\345\247\213\345\257\274\350\210\252" "\0"  // NavigationOpenApp
+    "\346\211\223\345\274\200 iPhone \344\273\245\345\274\200\345\247\213\345\257\274\350\210\252" "\0"  // NavigationOpenIphone
+    "\345\256\211\345\205\250\351\200\232\347\237\245\345\244\261\350\264\245" "\0"  // NavigationNotificationFailed
+    "\345\257\274\350\210\252\345\267\262\345\274\200\345\247\213" "\0"  // NavigationStarted
+    "\346\227\240\346\263\225\345\274\200\345\247\213\345\257\274\350\210\252" "\0"  // NavigationCouldNotStart
+    "\346\255\244\345\214\272\345\237\237\346\227\240\345\234\260\345\233\276" "\0"  // MapNoMapForArea
+    "\346\227\240 microSD \345\215\241" "\0"  // MapNoSdCard
+    "\345\234\250 Bicino \345\272\224\347\224\250\344\270\255\n\344\270\213\350\275\275\345\234\260\345\233\276" "\0"  // MapDownloadHint
+    "\346\217\222\345\205\245 microSD \345\215\241\345\271\266\351\207\215\345\220\257" "\0"  // MapInsertSdHint
+    "\345\234\260\345\233\276\344\270\212\344\274\240\350\277\233\345\272\246:\n\346\255\245\351\252\244 %u - %u%%" "\0"  // MapUploadProgress
+    "\345\267\262\346\216\250\350\277\237\345\205\263\346\234\272\n\n\350\257\267\344\277\235\346\214\201\350\256\276\345\244\207\345\274\200\345\220\257" "\0"  // MapShutdownDeferred
+    "\345\245\275\345\217\213: \345\211\215\350\277\233\346\226\271\345\220\221\346\234\235\344\270\212" "\0"  // FriendsCourseUp
+    "\345\245\275\345\217\213: \345\214\227\346\234\235\344\270\212" "\0"  // FriendsNorthUp
+    "\346\223\215\344\275\234" "\0"  // EpaperActionsTitle
+    "\346\224\276\345\244\247" "\0"  // EpaperZoomIn
+    "\347\274\251\345\260\217" "\0"  // EpaperZoomOut
+    "\345\234\260\345\233\276\345\261\205\344\270\255" "\0"  // EpaperRecenterMap
+    "\345\261\217\345\271\225\346\216\247\345\210\266" "\0"  // EpaperScreenControls
+    "\350\277\224\345\233\236" "\0"  // EpaperBack
+    "\346\230\276\347\244\272\346\225\205\351\232\234\357\274\214\346\255\243\345\234\250\351\207\215\350\257\225" "\0"  // EpaperStatusDisplayFault
+    "\344\270\255\351\224\256\347\241\256\350\256\244\357\274\214\351\225\277\346\214\211\344\270\212\344\270\213\351\224\256\345\217\226\346\266\210" "\0"  // EpaperStatusPairingKeys
+    "\345\267\262\346\226\255\345\274\200\357\274\214\345\233\276\345\203\217\345\217\257\350\203\275\350\277\207\346\227\266" "\0"  // EpaperStatusDisconnected
+    "\347\255\211\345\276\205\346\211\213\346\234\272\346\263\250\345\206\214" "\0"  // EpaperStatusWaitingRegistration
+    "\344\270\212\344\270\213\351\200\211\346\213\251\357\274\214\344\270\255\351\224\256\347\241\256\350\256\244\357\274\214\351\225\277\346\214\211\350\277\224\345\233\236" "\0"  // EpaperStatusControlsKeys
+    "GPS \345\267\262\350\277\207\346\227\266\357\274\214\347\255\211\345\276\205\345\256\232\344\275\215" "\0"  // EpaperStatusGpsStale
+    "\345\234\260\345\233\276\346\233\264\346\226\260\345\244\261\350\264\245\357\274\214\346\255\243\345\234\250\351\207\215\350\257\225" "\0"  // EpaperStatusMapUpdateFailed
+    "\346\227\240\345\234\260\345\233\276\357\274\214\350\257\267\345\256\211\350\243\205\346\255\244\345\214\272\345\237\237" "\0"  // EpaperStatusNoCoverage
+    "\345\234\260\345\233\276\344\270\215\345\217\257\347\224\250\357\274\214\346\255\243\345\234\250\345\261\205\344\270\255" "\0"  // EpaperStatusMapUnavailable
+    "\344\270\212\344\270\213\345\210\207\345\261\217\357\274\214\344\270\255\351\224\256\346\223\215\344\275\234" "\0"  // EpaperStatusDefaultKeys
+    "\346\234\252\350\277\236\346\216\245 iPhone" "\0"  // MusicNoIphone
+    "\350\277\236\346\216\245\345\220\216\346\237\245\347\234\213\351\237\263\344\271\220" "\0"  // MusicNoIphoneDetail
+    "\344\270\216 iPhone \351\205\215\345\257\271" "\0"  // MusicPairWithIphone
+    "\344\273\245\346\237\245\347\234\213\345\222\214\346\216\247\345\210\266\351\237\263\344\271\220" "\0"  // MusicPairDetail
+    "\345\234\250 iPhone \344\270\212\347\241\256\350\256\244" "\0"  // MusicConfirmOnIphone
+    "\345\234\250 iPhone \344\270\212\350\275\273\347\202\271\351\205\215\345\257\271" "\0"  // MusicConfirmDetail
+    "\346\255\243\345\234\250\350\277\236\346\216\245" "\0"  // MusicConnecting
+    "\351\237\263\344\271\220\344\270\215\345\217\257\347\224\250" "\0"  // MusicUnavailable
+    "\351\207\215\346\226\260\350\277\236\346\216\245 iPhone" "\0"  // MusicReconnectIphone
+    "\351\234\200\350\246\201\350\247\246\346\221\270\345\261\217" "\0"  // MusicNeedsTouchScreen
+    "\346\234\252\345\234\250\346\222\255\346\224\276" "\0"  // MusicNothingPlaying
+    "\346\255\243\345\234\250\346\222\255\346\224\276" "\0"  // MusicNowPlaying
+    "\351\205\215\345\257\271" "\0"  // MusicPairButton
+    "\351\231\204\350\277\221" "\0"  // NearbyTitle
+    "\345\225\206\345\272\227" "\0"  // NearbyCategoryShops
+    "\351\244\220\345\216\205\345\222\214\345\222\226\345\225\241\351\246\206" "\0"  // NearbyCategoryRestaurants
+    "\345\205\254\345\205\261\345\216\225\346\211\200" "\0"  // NearbyCategoryToilets
+    "\345\212\240\346\262\271\347\253\231" "\0"  // NearbyCategoryGasStations
+    "\350\275\246\345\272\227\345\222\214\347\273\264\344\277\256" "\0"  // NearbyCategoryBicycleShops
+    "\346\230\276\347\244\272\351\231\204\350\277\221\345\234\260\347\202\271" "\0"  // NearbyShowButton
+    "\351\200\211\346\213\251\344\270\200\344\270\252\346\210\226\345\244\232\344\270\252\347\261\273\345\210\253" "\0"  // NearbyChooseCategories
+    "\346\211\251\345\244\247\346\220\234\347\264\242\350\214\203\345\233\264" "\0"  // NearbySearchFurther
+    "\351\231\204\350\277\221\345\234\260\347\202\271" "\0"  // NearbyChooserTitle
+    "\345\205\263\351\227\255" "\0"  // NearbyChooserClose
+    "\345\225\206\345\272\227" "\0"  // NearbyPlaceShop
+    "\351\244\220\345\216\205\346\210\226\345\222\226\345\225\241\351\246\206" "\0"  // NearbyPlaceRestaurant
+    "\345\205\254\345\205\261\345\216\225\346\211\200" "\0"  // NearbyPlaceToilet
+    "\345\212\240\346\262\271\347\253\231" "\0"  // NearbyPlaceGasStation
+    "\350\207\252\350\241\214\350\275\246\347\273\264\344\277\256" "\0"  // NearbyPlaceBicycleService
+    "\345\244\232\347\247\215\345\234\260\347\202\271" "\0"  // NearbyPlaceMixed
+    "%s  %s" "\0"  // NearbyChooserRow
+    "\347\255\211\345\276\205 GPS" "\0"  // NearbyWaitingForGps
+    "\347\255\211\345\276\205 GPS\357\274\214\347\273\223\346\236\234\345\267\262\350\277\207\346\227\266" "\0"  // NearbyWaitingForGpsStale
+    "\351\231\204\350\277\221\346\220\234\347\264\242\344\270\215\345\217\257\347\224\250" "\0"  // NearbySearchUnavailable
+    "\346\255\243\345\234\250\346\233\264\346\226\260\351\231\204\350\277\221\345\234\260\347\202\271..." "\0"  // NearbyUpdating
+    "\346\255\243\345\234\250\346\237\245\346\211\276\351\231\204\350\277\221\345\234\260\347\202\271..." "\0"  // NearbyFinding
+    "\346\255\244\345\234\260\345\233\276 %u km \345\206\205\346\227\240\347\273\223\346\236\234" "\0"  // NearbyNoMatchesComplete
+    "\344\270\213\350\275\275\345\214\272\345\237\237\345\206\205\346\227\240\347\273\223\346\236\234 (%u km)\n\346\216\245\350\277\221\345\234\260\345\233\276\350\276\271\347\274\230" "\0"  // NearbyNoMatchesPartial
+    "%u \344\270\252\345\234\260\347\202\271 - %u km%s%s%s" "\0"  // NearbyResultsSummary
+    "\n\344\273\205\351\231\220\344\270\213\350\275\275\345\214\272\345\237\237\357\274\214\346\216\245\350\277\221\345\234\260\345\233\276\350\276\271\347\274\230" "\0"  // NearbyPartialCoverage
+    "\350\257\267\345\234\250\346\211\213\346\234\272\344\270\212\346\233\264\346\226\260\347\246\273\347\272\277\345\234\260\345\233\276" "\0"  // NearbyMapUpdateRequired
+    "\345\234\260\345\233\276\345\234\260\347\202\271\346\225\260\346\215\256\346\215\237\345\235\217" "\0"  // NearbyPoiCorrupt
+    "\346\227\240\346\263\225\350\257\273\345\217\226\345\234\260\345\233\276\345\234\260\347\202\271" "\0"  // NearbyPoiReadFailed
+    "\345\206\205\345\255\230\344\270\215\350\266\263\357\274\214\346\227\240\346\263\225\346\220\234\347\264\242" "\0"  // NearbyOutOfMemory
+    "\346\220\234\347\264\242\344\270\255\346\226\255\357\274\214\346\255\243\345\234\250\351\207\215\350\257\225\357\274\214\347\273\223\346\236\234\345\267\262\350\277\207\346\227\266" "\0"  // NearbyInterruptedStale
+    "\346\220\234\347\264\242\344\270\255\346\226\255\357\274\214\346\255\243\345\234\250\351\207\215\350\257\225" "\0"  // NearbyInterrupted
+    "\346\234\252\346\211\276\345\210\260%s (%.0f km)" "\0"  // NearbyAbsentCategories
+    "\343\200\201" "\0"  // NearbyAbsentListSeparator
+    "\345\225\206\345\272\227" "\0"  // NearbyAbsentShops
+    "\351\244\220\345\216\205" "\0"  // NearbyAbsentRestaurants
+    "\345\205\254\345\216\225" "\0"  // NearbyAbsentToilets
+    "\345\212\240\346\262\271\347\253\231" "\0"  // NearbyAbsentGasStations
+    "\350\207\252\350\241\214\350\275\246\345\272\227" "\0"  // NearbyAbsentBikeShops
+    "Connect iPhone" "\0"  // WorldRadioConnectIphone
+    "Open Bicino on your iPhone" "\0"  // WorldRadioOpenBicino
+    "NEXT";  // WorldRadioNext
+inline constexpr uint16_t kChineseSimplifiedOffsets[] = {
+    0, 7, 47, 63, 121, 170, 186, 223, 237, 265, 281, 306,
+    323, 339, 346, 359, 366, 379, 392, 405, 420, 435, 450, 466,
+    482, 496, 508, 517, 526, 535, 539, 546, 556, 566, 575, 588,
+    597, 608, 621, 631, 645, 658, 671, 684, 694, 707, 717, 724,
+    736, 743, 756, 775, 801, 820, 851, 867, 927, 940, 978, 997,
+    1037, 1050, 1076, 1095, 1126, 1139, 1155, 1195, 1211, 1267, 1318, 1343,
+    1371, 1377, 1384, 1391, 1403, 1414, 1424, 1431, 1438, 1445, 1452, 1459,
+    1466, 1473, 1478, 1483, 1488, 1493, 1498, 1503, 1508, 1513, 1518, 1524,
+    1530, 1536, 1555, 1566, 1579, 1592, 1605, 1618, 1639, 1664, 1685, 1707,
+    1729, 1748, 1761, 1789, 1802, 1821, 1843, 1862, 1884, 1897, 1910, 1932,
+    1945, 1964, 1980, 2014, 2036, 2061, 2089, 2119, 2138, 2154, 2173, 2192,
+    2208, 2242, 2270, 2307, 2346, 2373, 2391, 2398, 2405, 2412, 2425, 2438,
+    2445, 2473, 2510, 2541, 2560, 2603, 2632, 2666, 2697, 2728, 2756, 2773,
+    2795, 2813, 2838, 2859, 2886, 2899, 2915, 2935, 2951, 2964, 2977, 2984,
+    2991, 2998, 3017, 3030, 3040, 3056, 3075, 3103, 3122, 3135, 3142, 3149,
+    3168, 3181, 3191, 3207, 3220, 3227, 3238, 3267, 3289, 3317, 3345, 3374,
+    3426, 3453, 3494, 3528, 3553, 3578, 3606, 3652, 3680, 3702, 3706, 3713,
+    3720, 3727, 3737, 3750, 3765, 3792,
+};
+
+// zh-Hant: 210 strings, 3790 bytes.
+inline constexpr char kChineseTraditionalText[] =
+    "\346\255\241\350\277\216" "\0"  // PairingWelcomeTitle
+    "\344\270\213\350\274\211 Bicino App\n\344\270\246\345\212\240\345\205\245\346\226\260\350\243\235\347\275\256" "\0"  // PairingWelcomeBody
+    "\347\242\272\350\252\215\346\255\244\344\273\243\347\242\274" "\0"  // PairingConfirmCodeTitle
+    "\350\213\245\350\210\207 iPhone \344\270\212\347\232\204\344\273\243\347\242\274\347\233\270\345\220\214\n\350\253\213\346\214\211\350\243\235\347\275\256\344\273\273\344\270\200\346\214\211\351\210\225" "\0"  // PairingConfirmCodeBodyButtons
+    "\350\213\245\350\210\207 iPhone \344\270\212\347\232\204\344\273\243\347\242\274\347\233\270\345\220\214\n\350\253\213\346\214\211\344\270\255\351\226\223\351\215\265" "\0"  // PairingConfirmCodeBodyCenterKey
+    "\345\267\262\345\234\250\346\255\244\347\242\272\350\252\215" "\0"  // PairingConfirmedTitle
+    "\350\253\213\345\234\250 iPhone \344\270\212\347\242\272\350\252\215\n\344\273\243\347\242\274\347\233\270\345\220\214" "\0"  // PairingConfirmedBody
+    "\347\255\211\345\276\205 iPhone" "\0"  // PairingWaitingForIphoneTitle
+    "\345\234\250 iPhone \344\270\212\346\211\223\351\226\213 Bicino" "\0"  // PairingWaitingForIphoneBody
+    "\351\200\243\347\267\232\344\270\255..." "\0"  // PairingConnectingTitle
+    "\346\255\243\345\234\250\345\273\272\347\253\213\345\256\211\345\205\250\351\200\243\347\267\232" "\0"  // PairingConnectingBody
+    "iPhone \345\267\262\351\200\243\347\267\232" "\0"  // PairingIphoneConnectedTitle
+    "\346\255\243\345\234\250\345\256\232\344\275\215..." "\0"  // PairingGettingLocationBody
+    "\351\200\237\345\272\246" "\0"  // RideSpeed
+    "\345\271\263\345\235\207\351\200\237\345\272\246" "\0"  // RideAverageSpeed
+    "\345\277\203\347\216\207" "\0"  // RideHeartRate
+    "\345\271\263\345\235\207\345\277\203\347\216\207" "\0"  // RideAverageHeartRate
+    "\345\277\203\347\216\207\345\215\200\351\226\223" "\0"  // RideHeartRateZone
+    "\345\212\237\347\216\207\345\215\200\351\226\223" "\0"  // RidePowerZone
+    "\345\277\203\347\216\207: \345\201\245\345\272\267" "\0"  // RideHeartRateZoneHealth
+    "\345\212\237\347\216\207: \345\201\245\345\272\267" "\0"  // RidePowerZoneHealth
+    "\345\277\203\347\216\207: Bicino" "\0"  // RideHeartRateZoneBicino
+    "\345\277\203\347\216\207\345\215\200\346\231\202\351\226\223" "\0"  // RideHeartRateZoneTime
+    "\345\212\237\347\216\207\345\215\200\346\231\202\351\226\223" "\0"  // RidePowerZoneTime
+    "\345\277\203\347\216\207\345\215\200 bpm" "\0"  // RideHeartRateZoneRange
+    "\345\212\237\347\216\207\345\215\200 W" "\0"  // RidePowerZoneRange
+    "\350\207\263 %.5g" "\0"  // RideZoneRangeBelow
+    "\345\276\236 %.5g" "\0"  // RideZoneRangeAbove
+    "\345\215\200\351\226\223%u" "\0"  // RideZoneStripLabel
+    "Z%u" "\0"  // RideZoneStripLabelShort
+    "\350\267\235\351\233\242" "\0"  // RideDistance
+    "\347\247\273\345\213\225\344\270\255" "\0"  // RideMovingTime
+    "\347\270\275\346\231\202\351\225\267" "\0"  // RideElapsedTime
+    "\346\265\267\346\213\224 m" "\0"  // RideAltitude
+    "\345\211\251\351\244\230\350\267\235\351\233\242" "\0"  // RideRouteRemaining
+    "\345\212\237\347\216\207 W" "\0"  // RidePower
+    "\350\270\217\351\240\273 rpm" "\0"  // RideCadence
+    "\346\234\200\351\253\230\351\200\237\345\272\246" "\0"  // RideMaximumSpeed
+    "\345\215\241\350\267\257\351\207\214" "\0"  // RideCalories
+    "GPS \347\204\241\350\250\212\350\231\237" "\0"  // RideStatusGpsStale
+    "\351\200\243\347\267\232\344\270\255\346\226\267" "\0"  // RideStatusLinkLost
+    "\346\255\243\345\234\250\351\226\213\345\247\213" "\0"  // RideStatusStarting
+    "\350\207\252\345\213\225\346\232\253\345\201\234" "\0"  // RideStatusAutoPaused
+    "\345\267\262\346\232\253\345\201\234" "\0"  // RideStatusPaused
+    "\346\255\243\345\234\250\347\265\220\346\235\237" "\0"  // RideStatusEnding
+    "\345\267\262\347\265\220\346\235\237" "\0"  // RideStatusEnded
+    "\345\244\261\346\225\227" "\0"  // RideStatusFailed
+    "\345\271\263\345\235\207 km/h" "\0"  // RideAverageSpeedUnit
+    "\347\250\215\345\276\214" "\0"  // RideDetectionNotNow
+    "\351\226\213\345\247\213\351\250\216\350\241\214" "\0"  // RideDetectionStartRide
+    "\351\226\213\345\247\213\351\253\224\350\203\275\350\250\223\347\267\264" "\0"  // RideStartWorkout
+    "\345\234\250 Apple Watch \344\270\212\351\226\213\345\247\213" "\0"  // RideStartOnAppleWatch
+    "\346\255\243\345\234\250\345\201\265\346\270\254\351\250\216\350\241\214" "\0"  // RideDetectionDetecting
+    "\346\255\243\345\234\250\347\242\272\350\252\215\346\230\257\345\220\246\346\214\201\347\272\214\351\250\216\344\271\230" "\0"  // RideDetectionDetectingDetail
+    "\351\226\213\345\247\213\351\250\216\350\241\214\357\274\237" "\0"  // RideDetectionStartPrompt
+    "\345\201\265\346\270\254\345\210\260\351\250\216\344\271\230\343\200\202\345\234\250 Apple Watch \344\270\212\351\226\213\345\247\213\357\274\237\345\211\251\351\244\230 %u \347\247\222" "\0"  // RideDetectionStartPromptDetail
+    "\346\255\243\345\234\250\351\226\213\345\247\213" "\0"  // RideDetectionStarting
+    "\347\255\211\345\276\205 Apple Watch \347\242\272\350\252\215\351\253\224\350\203\275\350\250\223\347\267\264" "\0"  // RideDetectionStartingDetail
+    "\346\255\243\345\234\250\347\242\272\350\252\215\345\201\234\350\273\212" "\0"  // RideDetectionCheckingStop
+    "Apple Watch \347\242\272\350\252\215\345\211\215\347\271\274\347\272\214\350\250\230\351\214\204\351\250\216\350\241\214" "\0"  // RideDetectionCheckingStopDetail
+    "\346\255\243\345\234\250\346\232\253\345\201\234" "\0"  // RideDetectionPausing
+    "\347\255\211\345\276\205 Apple Watch \347\242\272\350\252\215" "\0"  // RideDetectionAwaitingWatch
+    "\346\255\243\345\234\250\345\201\265\346\270\254\347\247\273\345\213\225" "\0"  // RideDetectionCheckingMotion
+    "\346\255\243\345\234\250\347\242\272\350\252\215\346\230\257\345\220\246\346\201\242\345\276\251\351\250\216\350\241\214" "\0"  // RideDetectionCheckingMotionDetail
+    "\346\255\243\345\234\250\346\201\242\345\276\251" "\0"  // RideDetectionResuming
+    "\351\250\216\350\241\214\345\267\262\346\201\242\345\276\251" "\0"  // RideDetectionResumed
+    "Apple Watch \345\267\262\346\201\242\345\276\251\350\250\230\351\214\204\347\247\273\345\213\225\346\231\202\351\226\223" "\0"  // RideDetectionResumedDetail
+    "\351\250\216\350\241\214\346\234\252\351\226\213\345\247\213" "\0"  // RideDetectionErrorTitle
+    "\345\234\250 iPhone \344\270\212\346\211\223\351\226\213 Bicino \344\273\245\351\226\213\345\247\213\346\211\213\351\214\266\351\253\224\350\203\275\350\250\223\347\267\264" "\0"  // RideDetectionErrorPhoneUnavailable
+    "\345\260\207 Bicino \351\207\215\346\226\260\351\200\243\346\216\245\350\207\263\347\233\256\345\211\215\347\232\204\346\211\213\351\214\266\351\253\224\350\203\275\350\250\223\347\267\264" "\0"  // RideDetectionErrorSessionMismatch
+    "\351\250\216\350\241\214\350\246\201\346\261\202\346\234\252\347\215\262\346\216\245\345\217\227" "\0"  // RideDetectionErrorRejected
+    "Apple Watch \346\234\252\347\242\272\350\252\215\350\246\201\346\261\202" "\0"  // RideDetectionErrorNoConfirmation
+    "%s %s" "\0"  // RideTileTitleWithUnit
+    "\345\212\237\347\216\207" "\0"  // GaugePower
+    "\350\270\217\351\240\273" "\0"  // GaugeCadence
+    "\345\271\263\345\235\207 km/h" "\0"  // GaugeAverageSpeedUnit
+    "\345\271\263\345\235\207 rpm" "\0"  // GaugeAverageCadence
+    "\347\270\275\346\231\202\351\225\267" "\0"  // GaugeElapsed
+    "\351\200\261\346\227\245" "\0"  // ClockWeekdaySun
+    "\351\200\261\344\270\200" "\0"  // ClockWeekdayMon
+    "\351\200\261\344\272\214" "\0"  // ClockWeekdayTue
+    "\351\200\261\344\270\211" "\0"  // ClockWeekdayWed
+    "\351\200\261\345\233\233" "\0"  // ClockWeekdayThu
+    "\351\200\261\344\272\224" "\0"  // ClockWeekdayFri
+    "\351\200\261\345\205\255" "\0"  // ClockWeekdaySat
+    "1\346\234\210" "\0"  // ClockMonthJan
+    "2\346\234\210" "\0"  // ClockMonthFeb
+    "3\346\234\210" "\0"  // ClockMonthMar
+    "4\346\234\210" "\0"  // ClockMonthApr
+    "5\346\234\210" "\0"  // ClockMonthMay
+    "6\346\234\210" "\0"  // ClockMonthJun
+    "7\346\234\210" "\0"  // ClockMonthJul
+    "8\346\234\210" "\0"  // ClockMonthAug
+    "9\346\234\210" "\0"  // ClockMonthSep
+    "10\346\234\210" "\0"  // ClockMonthOct
+    "11\346\234\210" "\0"  // ClockMonthNov
+    "12\346\234\210" "\0"  // ClockMonthDec
+    "\347\255\211\345\276\205\346\231\202\351\226\223\345\220\214\346\255\245" "\0"  // ClockWaitingForTime
+    "%s%u\346\227\245 %s" "\0"  // ClockDate
+    "\350\267\257\347\267\232\346\265\267\346\213\224" "\0"  // ElevationRouteElevation
+    "\350\267\257\347\267\232\345\235\241\345\272\246" "\0"  // ElevationRouteGrade
+    "\347\264\257\350\250\210\347\210\254\345\215\207" "\0"  // ElevationTotalAscent
+    "\345\211\251\351\244\230\347\210\254\345\215\207" "\0"  // ElevationToClimb
+    "\351\200\243\346\216\245 Bicino App" "\0"  // ElevationConnectAppTitle
+    "\346\265\267\346\213\224\350\263\207\346\226\231\344\276\206\350\207\252\346\211\213\346\251\237" "\0"  // ElevationConnectAppDetail
+    "\346\233\264\346\226\260 Bicino App" "\0"  // ElevationUpdateAppTitle
+    "\344\273\245\346\237\245\347\234\213\350\267\257\347\267\232\346\265\267\346\213\224" "\0"  // ElevationUpdateAppDetail
+    "\346\255\243\345\234\250\350\274\211\345\205\245\346\265\267\346\213\224..." "\0"  // ElevationLoading
+    "\347\204\241\346\265\267\346\213\224\350\263\207\346\226\231" "\0"  // ElevationUnavailable
+    "\347\204\241\350\267\257\347\267\232" "\0"  // ElevationNoRoute
+    "\351\226\213\345\247\213\345\260\216\350\210\252\344\273\245\346\237\245\347\234\213\346\265\267\346\213\224" "\0"  // ElevationNoRouteDetail
+    "\346\211\213\346\251\237\351\233\242\347\267\232" "\0"  // ElevationReasonOffline
+    "\346\255\244\350\267\257\347\267\232\344\270\215\346\224\257\346\217\264" "\0"  // ElevationReasonNotPermitted
+    "\346\265\267\346\213\224\346\234\215\345\213\231\347\204\241\346\263\225\344\275\277\347\224\250" "\0"  // ElevationReasonServiceUnavailable
+    "\345\267\262\351\201\224\346\257\217\346\227\245\344\270\212\351\231\220" "\0"  // ElevationReasonQuota
+    "\346\255\244\350\231\225\347\204\241\346\265\267\346\213\224\350\263\207\346\226\231" "\0"  // ElevationReasonNoCoverage
+    "\345\202\263\350\274\270\345\244\261\346\225\227" "\0"  // ElevationReasonTransferFailed
+    "\350\267\257\347\267\232\351\201\216\351\225\267" "\0"  // ElevationReasonRouteTooLong
+    "\346\251\213\346\242\201\351\253\230\345\272\246\344\270\215\347\242\272\345\256\232" "\0"  // ElevationQualityUncertainBridges
+    "\351\203\250\345\210\206\346\265\267\346\213\224" "\0"  // ElevationQualityPartial
+    "\351\203\250\345\210\206\347\202\272\344\274\260\347\256\227\345\200\274" "\0"  // ElevationQualitySomeEstimated
+    "\351\201\270\346\223\207\347\233\256\347\232\204\345\234\260" "\0"  // NavigationChooseDestination
+    "\345\234\250 App \344\270\255\345\212\240\345\205\245\345\267\262\345\255\230\347\233\256\347\232\204\345\234\260" "\0"  // NavigationNoSavedDestinations
+    "\346\255\243\345\234\250\351\226\213\345\247\213\345\260\216\350\210\252\342\200\246" "\0"  // NavigationStarting
+    "\347\233\256\347\232\204\345\234\260\346\270\205\345\226\256\345\267\262\346\233\264\346\226\260" "\0"  // NavigationDestinationListChanged
+    "\346\211\223\351\226\213 App \344\273\245\351\226\213\345\247\213\345\260\216\350\210\252" "\0"  // NavigationOpenApp
+    "\346\211\223\351\226\213 iPhone \344\273\245\351\226\213\345\247\213\345\260\216\350\210\252" "\0"  // NavigationOpenIphone
+    "\345\256\211\345\205\250\351\200\232\347\237\245\345\244\261\346\225\227" "\0"  // NavigationNotificationFailed
+    "\345\260\216\350\210\252\345\267\262\351\226\213\345\247\213" "\0"  // NavigationStarted
+    "\347\204\241\346\263\225\351\226\213\345\247\213\345\260\216\350\210\252" "\0"  // NavigationCouldNotStart
+    "\346\255\244\345\215\200\345\237\237\347\204\241\345\234\260\345\234\226" "\0"  // MapNoMapForArea
+    "\347\204\241 microSD \345\215\241" "\0"  // MapNoSdCard
+    "\345\234\250 Bicino App \344\270\255\n\344\270\213\350\274\211\345\234\260\345\234\226" "\0"  // MapDownloadHint
+    "\346\217\222\345\205\245 microSD \345\215\241\344\270\246\351\207\215\346\226\260\345\225\237\345\213\225" "\0"  // MapInsertSdHint
+    "\345\234\260\345\234\226\344\270\212\345\202\263\351\200\262\345\272\246:\n\346\255\245\351\251\237 %u - %u%%" "\0"  // MapUploadProgress
+    "\345\267\262\345\273\266\345\276\214\351\227\234\346\251\237\n\n\350\253\213\344\277\235\346\214\201\350\243\235\347\275\256\351\226\213\345\225\237" "\0"  // MapShutdownDeferred
+    "\345\245\275\345\217\213: \350\241\214\351\200\262\346\226\271\345\220\221\346\234\235\344\270\212" "\0"  // FriendsCourseUp
+    "\345\245\275\345\217\213: \345\214\227\346\234\235\344\270\212" "\0"  // FriendsNorthUp
+    "\346\223\215\344\275\234" "\0"  // EpaperActionsTitle
+    "\346\224\276\345\244\247" "\0"  // EpaperZoomIn
+    "\347\270\256\345\260\217" "\0"  // EpaperZoomOut
+    "\345\234\260\345\234\226\347\275\256\344\270\255" "\0"  // EpaperRecenterMap
+    "\350\236\242\345\271\225\346\216\247\345\210\266" "\0"  // EpaperScreenControls
+    "\350\277\224\345\233\236" "\0"  // EpaperBack
+    "\351\241\257\347\244\272\347\225\260\345\270\270\357\274\214\346\255\243\345\234\250\351\207\215\350\251\246" "\0"  // EpaperStatusDisplayFault
+    "\344\270\255\351\215\265\347\242\272\350\252\215\357\274\214\351\225\267\346\214\211\344\270\212\344\270\213\351\215\265\345\217\226\346\266\210" "\0"  // EpaperStatusPairingKeys
+    "\345\267\262\346\226\267\347\267\232\357\274\214\347\225\253\351\235\242\345\217\257\350\203\275\351\201\216\346\231\202" "\0"  // EpaperStatusDisconnected
+    "\347\255\211\345\276\205\346\211\213\346\251\237\350\250\273\345\206\212" "\0"  // EpaperStatusWaitingRegistration
+    "\344\270\212\344\270\213\351\201\270\346\223\207\357\274\214\344\270\255\351\215\265\347\242\272\350\252\215\357\274\214\351\225\267\346\214\211\350\277\224\345\233\236" "\0"  // EpaperStatusControlsKeys
+    "GPS \345\267\262\351\201\216\346\231\202\357\274\214\347\255\211\345\276\205\345\256\232\344\275\215" "\0"  // EpaperStatusGpsStale
+    "\345\234\260\345\234\226\346\233\264\346\226\260\345\244\261\346\225\227\357\274\214\346\255\243\345\234\250\351\207\215\350\251\246" "\0"  // EpaperStatusMapUpdateFailed
+    "\347\204\241\345\234\260\345\234\226\357\274\214\350\253\213\345\256\211\350\243\235\346\255\244\345\215\200\345\237\237" "\0"  // EpaperStatusNoCoverage
+    "\345\234\260\345\234\226\347\204\241\346\263\225\344\275\277\347\224\250\357\274\214\346\255\243\345\234\250\347\275\256\344\270\255" "\0"  // EpaperStatusMapUnavailable
+    "\344\270\212\344\270\213\345\210\207\346\217\233\357\274\214\344\270\255\351\215\265\346\223\215\344\275\234" "\0"  // EpaperStatusDefaultKeys
+    "\346\234\252\351\200\243\346\216\245 iPhone" "\0"  // MusicNoIphone
+    "\351\200\243\347\267\232\345\276\214\346\237\245\347\234\213\351\237\263\346\250\202" "\0"  // MusicNoIphoneDetail
+    "\350\210\207 iPhone \351\205\215\345\260\215" "\0"  // MusicPairWithIphone
+    "\344\273\245\346\237\245\347\234\213\345\222\214\346\216\247\345\210\266\351\237\263\346\250\202" "\0"  // MusicPairDetail
+    "\345\234\250 iPhone \344\270\212\347\242\272\350\252\215" "\0"  // MusicConfirmOnIphone
+    "\345\234\250 iPhone \344\270\212\351\273\236\351\201\270\351\205\215\345\260\215" "\0"  // MusicConfirmDetail
+    "\351\200\243\347\267\232\344\270\255" "\0"  // MusicConnecting
+    "\351\237\263\346\250\202\347\204\241\346\263\225\344\275\277\347\224\250" "\0"  // MusicUnavailable
+    "\351\207\215\346\226\260\351\200\243\346\216\245 iPhone" "\0"  // MusicReconnectIphone
+    "\351\234\200\350\246\201\350\247\270\346\216\247\350\236\242\345\271\225" "\0"  // MusicNeedsTouchScreen
+    "\346\234\252\345\234\250\346\222\255\346\224\276" "\0"  // MusicNothingPlaying
+    "\346\255\243\345\234\250\346\222\255\346\224\276" "\0"  // MusicNowPlaying
+    "\351\205\215\345\260\215" "\0"  // MusicPairButton
+    "\351\231\204\350\277\221" "\0"  // NearbyTitle
+    "\345\225\206\345\272\227" "\0"  // NearbyCategoryShops
+    "\351\244\220\345\273\263\345\222\214\345\222\226\345\225\241\345\272\227" "\0"  // NearbyCategoryRestaurants
+    "\345\205\254\345\205\261\345\273\201\346\211\200" "\0"  // NearbyCategoryToilets
+    "\345\212\240\346\262\271\347\253\231" "\0"  // NearbyCategoryGasStations
+    "\350\273\212\345\272\227\345\222\214\347\266\255\344\277\256" "\0"  // NearbyCategoryBicycleShops
+    "\351\241\257\347\244\272\351\231\204\350\277\221\345\234\260\351\273\236" "\0"  // NearbyShowButton
+    "\351\201\270\346\223\207\344\270\200\346\210\226\345\244\232\345\200\213\351\241\236\345\210\245" "\0"  // NearbyChooseCategories
+    "\346\223\264\345\244\247\346\220\234\345\260\213\347\257\204\345\234\215" "\0"  // NearbySearchFurther
+    "\351\231\204\350\277\221\345\234\260\351\273\236" "\0"  // NearbyChooserTitle
+    "\351\227\234\351\226\211" "\0"  // NearbyChooserClose
+    "\345\225\206\345\272\227" "\0"  // NearbyPlaceShop
+    "\351\244\220\345\273\263\346\210\226\345\222\226\345\225\241\345\272\227" "\0"  // NearbyPlaceRestaurant
+    "\345\205\254\345\205\261\345\273\201\346\211\200" "\0"  // NearbyPlaceToilet
+    "\345\212\240\346\262\271\347\253\231" "\0"  // NearbyPlaceGasStation
+    "\345\226\256\350\273\212\347\266\255\344\277\256" "\0"  // NearbyPlaceBicycleService
+    "\345\244\232\347\250\256\345\234\260\351\273\236" "\0"  // NearbyPlaceMixed
+    "%s  %s" "\0"  // NearbyChooserRow
+    "\347\255\211\345\276\205 GPS" "\0"  // NearbyWaitingForGps
+    "\347\255\211\345\276\205 GPS\357\274\214\347\265\220\346\236\234\345\267\262\351\201\216\346\231\202" "\0"  // NearbyWaitingForGpsStale
+    "\351\231\204\350\277\221\346\220\234\345\260\213\347\204\241\346\263\225\344\275\277\347\224\250" "\0"  // NearbySearchUnavailable
+    "\346\255\243\345\234\250\346\233\264\346\226\260\351\231\204\350\277\221\345\234\260\351\273\236..." "\0"  // NearbyUpdating
+    "\346\255\243\345\234\250\345\260\213\346\211\276\351\231\204\350\277\221\345\234\260\351\273\236..." "\0"  // NearbyFinding
+    "\346\255\244\345\234\260\345\234\226 %u km \345\205\247\347\204\241\347\265\220\346\236\234" "\0"  // NearbyNoMatchesComplete
+    "\344\270\213\350\274\211\345\215\200\345\237\237\345\205\247\347\204\241\347\265\220\346\236\234 (%u km)\n\346\216\245\350\277\221\345\234\260\345\234\226\351\202\212\347\267\243" "\0"  // NearbyNoMatchesPartial
+    "%u \345\200\213\345\234\260\351\273\236 - %u km%s%s%s" "\0"  // NearbyResultsSummary
+    "\n\345\203\205\351\231\220\344\270\213\350\274\211\345\215\200\345\237\237\357\274\214\346\216\245\350\277\221\345\234\260\345\234\226\351\202\212\347\267\243" "\0"  // NearbyPartialCoverage
+    "\350\253\213\345\234\250\346\211\213\346\251\237\344\270\212\346\233\264\346\226\260\351\233\242\347\267\232\345\234\260\345\234\226" "\0"  // NearbyMapUpdateRequired
+    "\345\234\260\345\234\226\345\234\260\351\273\236\350\263\207\346\226\231\346\220\215\345\243\236" "\0"  // NearbyPoiCorrupt
+    "\347\204\241\346\263\225\350\256\200\345\217\226\345\234\260\345\234\226\345\234\260\351\273\236" "\0"  // NearbyPoiReadFailed
+    "\350\250\230\346\206\266\351\253\224\344\270\215\350\266\263\357\274\214\347\204\241\346\263\225\346\220\234\345\260\213" "\0"  // NearbyOutOfMemory
+    "\346\220\234\345\260\213\344\270\255\346\226\267\357\274\214\346\255\243\345\234\250\351\207\215\350\251\246\357\274\214\347\265\220\346\236\234\345\267\262\351\201\216\346\231\202" "\0"  // NearbyInterruptedStale
+    "\346\220\234\345\260\213\344\270\255\346\226\267\357\274\214\346\255\243\345\234\250\351\207\215\350\251\246" "\0"  // NearbyInterrupted
+    "\346\234\252\346\211\276\345\210\260%s (%.0f km)" "\0"  // NearbyAbsentCategories
+    "\343\200\201" "\0"  // NearbyAbsentListSeparator
+    "\345\225\206\345\272\227" "\0"  // NearbyAbsentShops
+    "\351\244\220\345\273\263" "\0"  // NearbyAbsentRestaurants
+    "\345\205\254\345\273\201" "\0"  // NearbyAbsentToilets
+    "\345\212\240\346\262\271\347\253\231" "\0"  // NearbyAbsentGasStations
+    "\345\226\256\350\273\212\345\272\227" "\0"  // NearbyAbsentBikeShops
+    "Connect iPhone" "\0"  // WorldRadioConnectIphone
+    "Open Bicino on your iPhone" "\0"  // WorldRadioOpenBicino
+    "NEXT";  // WorldRadioNext
+inline constexpr uint16_t kChineseTraditionalOffsets[] = {
+    0, 7, 44, 60, 118, 167, 183, 220, 234, 262, 275, 300,
+    317, 333, 340, 353, 360, 373, 386, 399, 414, 429, 444, 460,
+    476, 490, 502, 511, 520, 529, 533, 540, 550, 560, 569, 582,
+    591, 602, 615, 625, 639, 652, 665, 678, 688, 701, 711, 718,
+    730, 737, 750, 769, 795, 814, 845, 861, 921, 934, 972, 991,
+    1031, 1044, 1070, 1089, 1120, 1133, 1149, 1189, 1205, 1261, 1315, 1340,
+    1368, 1374, 1381, 1388, 1400, 1411, 1421, 1428, 1435, 1442, 1449, 1456,
+    1463, 1470, 1475, 1480, 1485, 1490, 1495, 1500, 1505, 1510, 1515, 1521,
+    1527, 1533, 1552, 1563, 1576, 1589, 1602, 1615, 1633, 1658, 1676, 1698,
+    1720, 1736, 1746, 1774, 1787, 1806, 1831, 1850, 1872, 1885, 1898, 1920,
+    1933, 1952, 1968, 2001, 2023, 2048, 2075, 2105, 2124, 2140, 2159, 2178,
+    2194, 2226, 2260, 2297, 2336, 2363, 2381, 2388, 2395, 2402, 2415, 2428,
+    2435, 2463, 2500, 2531, 2550, 2593, 2622, 2656, 2687, 2721, 2749, 2766,
+    2788, 2806, 2831, 2852, 2879, 2889, 2908, 2928, 2947, 2960, 2973, 2980,
+    2987, 2994, 3013, 3026, 3036, 3052, 3071, 3096, 3115, 3128, 3135, 3142,
+    3161, 3174, 3184, 3197, 3210, 3217, 3228, 3257, 3282, 3310, 3338, 3367,
+    3419, 3446, 3487, 3521, 3546, 3571, 3602, 3648, 3676, 3698, 3702, 3709,
+    3716, 3723, 3733, 3743, 3758, 3785,
 };
 
 struct Table {
@@ -473,6 +1881,12 @@ struct Table {
 
 inline constexpr Table kTables[] = {
     {kEnglishText, kEnglishOffsets},
+    {kGermanText, kGermanOffsets},
+    {kSpanishText, kSpanishOffsets},
+    {kFrenchText, kFrenchOffsets},
+    {kItalianText, kItalianOffsets},
+    {kChineseSimplifiedText, kChineseSimplifiedOffsets},
+    {kChineseTraditionalText, kChineseTraditionalOffsets},
 };
 static_assert(sizeof(kTables) / sizeof(kTables[0]) ==
               static_cast<std::size_t>(Language::Count));

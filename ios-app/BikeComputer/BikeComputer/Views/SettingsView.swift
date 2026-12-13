@@ -746,9 +746,68 @@ private struct RideDetectionSettingsView: View {
     }
 }
 
+extension View {
+    func navigationFirmwareWarning(
+        isPresented: Binding<Bool>, prompt: NavigationFirmwarePrompt?,
+        review: @escaping (NavigationFirmwarePrompt) -> Void
+    ) -> some View {
+        alert("Firmware Update", isPresented: isPresented, presenting: prompt) { prompt in
+            Button("Check for Firmware Update") { review(prompt) }
+            Button("Not Now", role: .cancel) {}
+        } message: { _ in
+            Text("Update your Bicino's firmware to see turn directions on it.")
+        }
+    }
+}
+
+extension NavigationFirmwarePrompt {
+    @MainActor
+    func reviewUpdate(on device: BLEManager, using manager: FirmwareUpdateManager) -> Bool {
+        guard device.navigationRequiresFirmwareUpdate,
+              isConnected(to: device.connectedDeviceID, ready: device.isNavigationReady)
+        else { return false }
+        if !manager.isBusy, manager.storageMigrationNotice == nil,
+           manager.layoutMigrationNotice == nil,
+           manager.latestManifest.map({ manager.isNewerUpdateAvailable($0, bleManager: device) }) != true {
+            manager.checkForUpdate(bleManager: device)
+        }
+        return true
+    }
+}
+
+/// The same release and migration controls as Settings, without the
+/// developer channel or downgrade switches.
+struct NavigationFirmwareUpdateView: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var bleManager: BLEManager
+    let prompt: NavigationFirmwarePrompt
+    @ObservedObject var manager: FirmwareUpdateManager
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if prompt.isConnected(to: bleManager.connectedDeviceID,
+                                      ready: bleManager.isNavigationReady) {
+                    MainFirmwareUpdateSection(manager: manager, prompt: prompt)
+                } else {
+                    Label("Reconnect Bicino", systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
+            .navigationTitle("Firmware Update")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 private struct MainFirmwareUpdateSection: View {
     @EnvironmentObject private var bleManager: BLEManager
     @ObservedObject var manager: FirmwareUpdateManager
+    var prompt: NavigationFirmwarePrompt? = nil
 
     var body: some View {
         if manager.storageMigrationNotice != nil {
@@ -808,6 +867,8 @@ private struct MainFirmwareUpdateSection: View {
                 }
 
                 Button {
+                    if let prompt, !prompt.isConnected(to: bleManager.connectedDeviceID,
+                                                        ready: bleManager.isNavigationReady) { return }
                     manager.installLatest(bleManager: bleManager)
                 } label: {
                     Label("Install Update", systemImage: "arrow.up.forward.app")
@@ -815,6 +876,22 @@ private struct MainFirmwareUpdateSection: View {
                 .disabled(manager.isBusy || !bleManager.isNavigationReady)
 
                 ForgetUnfinishedFirmwareUpdateButton(manager: manager)
+            }
+        } else if let prompt, manager.storageMigrationNotice == nil, manager.layoutMigrationNotice == nil {
+            Section {
+                if let error = manager.errorMessage {
+                    Text(error).foregroundStyle(.red)
+                } else if !manager.statusMessage.isEmpty {
+                    StatusValueRow(status: manager.statusMessage, isBusy: manager.isBusy)
+                }
+                Button {
+                    guard prompt.isConnected(to: bleManager.connectedDeviceID,
+                                             ready: bleManager.isNavigationReady) else { return }
+                    manager.checkForUpdate(bleManager: bleManager)
+                } label: {
+                    Label("Check for Firmware Update", systemImage: "arrow.clockwise")
+                }
+                .disabled(manager.isBusy)
             }
         }
     }
@@ -2620,7 +2697,7 @@ private struct MapStyleSettingsView: View {
     private var labelLanguagesNeedUpdate: Bool {
         labelsAvailable &&
             bleManager.activeMapLabelLanguages !=
-                OfflineMapJobRequest.preferredLabelLanguages
+                bleManager.offlineMapLabelProfile.preferredLanguages
     }
 
     private var streetLabelsFooter: String {
@@ -2631,12 +2708,12 @@ private struct MapStyleSettingsView: View {
             return String(localized: "This map's street-name font asset is unavailable. Download the map again to repair it.")
         }
         if labelLanguagesNeedUpdate {
-            return String(localized: "Your iPhone language preferences changed after this map was built. Update the map to use the current language list.")
+            return String(localized: "Update this map to use your current language preferences for street names.")
         }
         if !labelsEnabled.wrappedValue {
             return String(localized: "Street names are hidden on this screen.")
         }
-        return String(localized: "Follow Roads and Keep Upright are rendered on the device and apply immediately. Changing the iPhone language list may require updating map languages.")
+        return String(localized: "Follow Roads and Keep Upright apply immediately. Changing the language on your Bicino or iPhone may require a map update.")
     }
 
     private var navigationTitle: String {

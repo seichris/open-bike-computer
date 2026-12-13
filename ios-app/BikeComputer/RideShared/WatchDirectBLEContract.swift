@@ -296,6 +296,17 @@ final class WatchAuthenticatedBLESessionV1 {
 
 struct WatchDeviceCapabilitiesV1: Equatable {
     let featureFlags: UInt32
+    /// The extended feature word (CAP2 record 3).
+    var extendedFeatureFlags: UInt32 = 0
+    /// The letters the device's fonts hold (CAP2 record 7); ASCII for a
+    /// device that does not say.
+    var letterSet: RideBLEDeviceLetterSetV1 = .ascii
+    var activeLanguage: RideBLEDeviceLanguageV1 = .en
+
+    /// Two-part turn instructions in the device's language (extended bit 14).
+    var supportsDeviceLanguage: Bool {
+        extendedFeatureFlags & RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature != 0
+    }
 
     var supportsScopedController: Bool {
         featureFlags & WatchDirectBLEProtocolV1.scopedControllerFeature != 0
@@ -336,19 +347,37 @@ struct WatchDeviceCapabilitiesV1: Equatable {
             (UInt32(data[6]) << 8) |
             (UInt32(data[7]) << 16) |
             (UInt32(data[8]) << 24)
+        let bytes = [UInt8](data)
         var offset = 9
         var seen = Set<UInt8>()
-        while offset < data.count {
-            guard offset + 2 <= data.count else { return nil }
-            let type = data[offset]
-            let length = Int(data[offset + 1])
+        var extended: UInt32 = 0
+        var languageRecord: DeviceLanguageRecordV1?
+        while offset < bytes.count {
+            guard offset + 2 <= bytes.count else { return nil }
+            let type = bytes[offset]
+            let length = Int(bytes[offset + 1])
             offset += 2
             guard seen.insert(type).inserted,
-                  offset + length <= data.count else { return nil }
+                  offset + length <= bytes.count else { return nil }
             if type == 1, length != 3 { return nil }
+            if type == RideBLEGeneratedProtocolV1.extendedFeatureTLVType {
+                guard length == 4 else { return nil }
+                extended = (0..<4).reduce(UInt32(0)) {
+                    $0 | UInt32(bytes[offset + $1]) << ($1 * 8)
+                }
+            } else if type == RideBLEGeneratedProtocolV1.deviceLanguageTLVType {
+                let payload = Data(bytes[offset..<(offset + length)])
+                guard let record = DeviceLanguageRecordV1(payload: payload) else { return nil }
+                languageRecord = record
+            }
             offset += length
         }
-        return Self(featureFlags: flags)
+        let advertisesLanguage = extended &
+            RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature != 0
+        guard advertisesLanguage == (languageRecord != nil) else { return nil }
+        return Self(featureFlags: flags, extendedFeatureFlags: extended,
+                    letterSet: languageRecord?.letterSet ?? .ascii,
+                    activeLanguage: languageRecord?.activeLanguage ?? .en)
     }
 }
 
@@ -1139,39 +1168,28 @@ enum WatchRidePacketEncoderV1 {
     /// Exact maneuver packet firmware accepts as the navigation-clear member.
     static let navigationIdlePacket = "1|0|Navigation idle"
 
-    /// The firmware's limits: a 96-byte packet with at most 63 bytes of
-    /// instruction.
-    static let maximumPacketBytes = 96
-    static let maximumInstructionBytes = 63
-
-    /// The maneuver packet in at most `maximumBytes` (what the Watch's write
-    /// length leaves for it). With the step's data the instruction is
-    /// written to fit, so the street gives way before the maneuver, the exit
-    /// or a walk notice; a fixed text is cut.
+    /// Reserve space for the protected write before fitting the turn.
     static func maneuver(
         _ snapshot: NavigationSnapshotV1?,
-        maximumBytes: Int = maximumPacketBytes
+        capabilities: WatchDeviceCapabilitiesV1? = nil,
+        maximumBytes: Int = DeviceInstructionPacketV1.maximumPacketBytes
     ) -> Data {
-        guard let snapshot else {
+        guard let snapshot, let capabilities, capabilities.supportsDeviceLanguage else {
             return Data(navigationIdlePacket.utf8)
         }
         let distance = min(
             max(Int(snapshot.distanceToManeuverMeters.rounded()), 0),
             Int(UInt16.max)
         )
-        let prefix = "\(snapshot.maneuver.deviceIconID)|\(distance)|"
-        let budget = max(min(maximumInstructionBytes, min(maximumBytes, maximumPacketBytes) - prefix.utf8.count), 1)
-        var instruction: String
-        if let turn = snapshot.turn {
-            instruction = NavigationInstructionWriterV1.deviceSentence(for: turn, maximumBytes: budget)
-        } else {
-            instruction = snapshot.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if instruction.isEmpty { instruction = "Continue" }
-        while instruction.utf8.count > budget {
-            instruction.removeLast()
-        }
-        return Data((prefix + instruction).utf8)
+        let offRoute = snapshot.mode == .offline && snapshot.offRouteDistanceMeters != nil
+        let instruction = offRoute ? NavigationInstructionWriterV1.offRoute(in: .english) : snapshot.instruction
+        return DeviceInstructionPacketV1.data(
+            packet: "\(snapshot.maneuver.deviceIconID)|\(distance)|\(instruction)",
+            letterSet: capabilities.letterSet,
+            maximumBytes: maximumBytes,
+            turn: offRoute ? nil : snapshot.turn,
+            language: capabilities.activeLanguage
+        ) ?? Data(navigationIdlePacket.utf8)
     }
 
     static func gps(

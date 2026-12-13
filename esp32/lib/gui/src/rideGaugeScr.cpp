@@ -1,7 +1,7 @@
 #include "rideGaugeScr.hpp"
 #include "../../board/board.hpp"
 #include "rideMetricTypography.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -170,6 +170,12 @@ Dial sensorRow(lv_obj_t *page, int size, int y, bool watts) {
 
 void showSpeed(lv_obj_t *page, const Model &ride, bool animate) {
   const int size = faceSize(page);
+  static auto drawnLanguage = i18n::Language::English;
+  if (const auto language = i18n::activeLanguage(); language != drawnLanguage) {
+    // Captions are constructed once. Only this gauge owns the page children.
+    lv_obj_clean(page);
+    drawnLanguage = language;
+  }
   if (lv_obj_get_child_count(page) == 0) {
     setPageBackground(page);
     speed.arc = arc(page, size * 69 / 100, size / 30, 0, size / 100, speedRange,
@@ -178,7 +184,7 @@ void showSpeed(lv_obj_t *page, const Model &ride, bool animate) {
         label(page, "", &lv_font_montserrat_48, foreground, 0, -size * 11 / 100);
     label(page, "km/h", &lv_font_montserrat_24, foreground, 0, 0);
     label(page, i18n::tr(i18n::Text::GaugeAverageSpeedUnit),
-          &lv_font_montserrat_14, muted, 0, size * 14 / 100);
+          (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), muted, 0, size * 14 / 100);
     auto *pill = box(page, size * 42 / 100, size * 11 / 100, 0, size * 24 / 100,
                      background);
     lv_obj_set_style_border_width(pill, 1, 0);
@@ -199,6 +205,12 @@ void showSpeed(lv_obj_t *page, const Model &ride, bool animate) {
 
 void showPowerCadence(lv_obj_t *page, const Model &ride, bool animate) {
   const int size = faceSize(page);
+  static auto drawnLanguage = i18n::Language::English;
+  if (const auto language = i18n::activeLanguage(); language != drawnLanguage) {
+    // Captions are constructed once. Only this gauge owns the page children.
+    lv_obj_clean(page);
+    drawnLanguage = language;
+  }
   if (lv_obj_get_child_count(page) == 0) {
     setPageBackground(page);
     power = sensorRow(page, size, -size * 17 / 100, true);
@@ -207,9 +219,9 @@ void showPowerCadence(lv_obj_t *page, const Model &ride, bool animate) {
     box(page, size * 66 / 100, 1, 0, size * 23 / 100, 0x393940);
     box(page, 1, size / 10, 0, size * 32 / 100, 0x393940);
     const int x = size * 17 / 100;
-    label(page, i18n::tr(i18n::Text::GaugeElapsed), &lv_font_montserrat_14, muted, -x,
+    label(page, i18n::tr(i18n::Text::GaugeElapsed), (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), muted, -x,
           size * 28 / 100);
-    label(page, i18n::tr(i18n::Text::GaugeAverageCadence), &lv_font_montserrat_14, muted, x,
+    label(page, i18n::tr(i18n::Text::GaugeAverageCadence), (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), muted, x,
           size * 28 / 100);
     elapsed =
         label(page, "", &lv_font_montserrat_24, foreground, -x, size * 35 / 100);

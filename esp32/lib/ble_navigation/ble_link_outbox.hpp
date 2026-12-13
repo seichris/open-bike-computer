@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ble_link_snapshot.hpp"
+#include "deferred_notification_dispatch_policy.hpp"
 #include <array>
 #include <cstring>
 
@@ -13,6 +14,7 @@ using ble_link_snapshot::Link;
 using ble_link_snapshot::Recipient;
 
 constexpr uint8_t capacity = 8;
+static_assert(ble_notification_dispatch_policy::canQueueChunk(capacity));
 constexpr size_t payloadBytes = 256;
 enum class Kind : uint8_t { Control, Bulk };
 
@@ -68,7 +70,11 @@ public:
   }
 
   static constexpr uint8_t limit(Kind kind) {
-    return kind == Kind::Bulk ? capacity - 1 : capacity;
+    return kind == Kind::Bulk
+               ? capacity -
+                     static_cast<uint8_t>(
+                         ble_notification_dispatch_policy::kControlReplyReserve)
+               : capacity;
   }
   uint8_t available(const Link &link, Kind kind) const {
     if (!link.connected || link.slot >= Count || link.closing) return 0;

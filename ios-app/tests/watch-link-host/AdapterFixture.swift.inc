@@ -131,7 +131,7 @@ extension WatchDeviceLink {
         ).encoded(), on: peer)
     }
     var testActiveGroup: WatchBLEOutboundGroupV1? { activeWriteGroup }
-    func testFinishReconnect(_ peer: CBPeripheral) {
+    func testFinishReconnect(_ peer: CBPeripheral, capabilities: Bool = true) {
         centralManager(central, didConnect: peer)
         self.peripheral(peer, didDiscoverServices: nil)
         self.peripheral(peer, didDiscoverCharacteristicsFor: peer.services![0], error: nil)
@@ -146,6 +146,7 @@ extension WatchDeviceLink {
         testDrainATT(on: peer)
         testAuth("LEASE_OK", on: peer)
         testDrainATT(on: peer)
+        guard capabilities else { return }
         testCapabilities(on: peer)
         testDrainATT(on: peer)
     }

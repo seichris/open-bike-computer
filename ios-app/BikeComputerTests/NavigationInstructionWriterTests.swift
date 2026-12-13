@@ -8,10 +8,11 @@ enum NavigationInstructionWriterTests {
         testSamplesPerLanguage()
         testChineseStreetSpacing()
         testWalkNotices()
-        testShortWalks()
         testShortWalkNotices()
-        testEnglishReader()
+        testShortWalks()
         testEnglishNamesWithManeuverWords()
+        testEnglishReader()
+        testStayingOnTheSameRoad()
         testStoredStepsKeepTheirHash()
         testStoredSentencesReadBackExactly()
         testNamesWithTemplateWordsReadBackExactly()
@@ -206,8 +207,6 @@ enum NavigationInstructionWriterTests {
         }
     }
 
-    /// A maneuver's word inside a name decides nothing, whichever word
-    /// leads to the name.
     static func testEnglishNamesWithManeuverWords() {
         func read(_ text: String, _ maneuver: ManeuverV1) -> NavigationTurnV1 {
             NavigationTurnReaderV1.turn(fromStored: text, maneuver: maneuver)
@@ -215,7 +214,7 @@ enum NavigationInstructionWriterTests {
         assertEqual(read("Continue on Left Bank Road.", .straight),
                     NavigationTurnV1(kind: .straight, street: "Left Bank Road"), "Left in a name")
         assertEqual(read("Keep right to stay on Rotary Drive.", .slightRight),
-                    NavigationTurnV1(kind: .keepRight, street: "Rotary Drive"), "Rotary in a name")
+                    NavigationTurnV1(kind: .keepRight, street: "Rotary Drive", staysOnStreet: true), "Rotary in a name")
         assertEqual(read("Continue on Destination Drive.", .straight),
                     NavigationTurnV1(kind: .straight, street: "Destination Drive"), "Destination in a name")
         assertEqual(read("Take the exit onto Ferry Road.", .straight),
@@ -235,6 +234,36 @@ enum NavigationInstructionWriterTests {
                     "Your destination is on the right", "but not before a lowercase word")
     }
 
+    static func testStayingOnTheSameRoad() {
+        let stay = NavigationTurnV1(kind: .keepLeft, street: "Main Street", staysOnStreet: true)
+        let join = NavigationTurnV1(kind: .keepLeft, street: "Main Street")
+        assertEqual(NavigationInstructionWriterV1.storedSentence(for: stay),
+                    "Keep left to stay on Main Street", "a fork on the same road")
+        assertEqual(NavigationInstructionWriterV1.storedSentence(for: join),
+                    "Keep left onto Main Street", "a fork onto a different road")
+        for language in NavigationInstructionLanguageV1.allCases {
+            let sentence = NavigationInstructionWriterV1.sentence(for: stay, in: language)
+            assert(sentence.contains("Main Street") &&
+                   sentence != NavigationInstructionWriterV1.sentence(for: join, in: language),
+                   "the road distinction survives in \(language): \(sentence)")
+        }
+        let apple = MapKitStepLanguageV1.turn(from: "Keep right to stay on Hauptstraße toward Berlin.",
+                                              isFirstStep: false, isLastStep: false, turnDegrees: nil)
+        assertEqual(apple, NavigationTurnV1(kind: .keepRight, street: "Hauptstraße",
+                                            staysOnStreet: true, toward: "Berlin"), "Apple Maps sign and road")
+        let embedded = NavigationTurnReaderV1.providerTurn(fromEnglish: "Keep left onto Way to Stay On Main.",
+                                                         maneuver: .slightLeft)
+        assertEqual(embedded, NavigationTurnV1(kind: .keepLeft, street: "Way to Stay On Main"),
+                    "words inside a street name do not change the maneuver")
+        for kind in kinds where kind.canStayOnStreet {
+            for street: String? in [nil, "this road", "St. John’s Rd.", "A toward B", "Łódzka Straße"] {
+                let turn = NavigationTurnV1(kind: kind, street: street, staysOnStreet: true,
+                                            toward: "Gate 2", usesCrosswalk: true, walkAfterMeters: 140)
+                assertReadsBack(turn, "keeping the same road, including quoted names and walk notices")
+            }
+        }
+    }
+
     /// Steps saved before steps carried data are read from their English.
     static func testEnglishReader() {
         func read(_ text: String, _ maneuver: ManeuverV1) -> NavigationTurnV1 {
@@ -243,13 +272,13 @@ enum NavigationInstructionWriterTests {
         assertEqual(read("Turn left onto Avebury Boulevard", .left),
                     NavigationTurnV1(kind: .left, street: "Avebury Boulevard"), "onto")
         assertEqual(read("Keep left to stay on شارع الدرار.", .slightLeft),
-                    NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار"), "Valhalla keep left")
+                    NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار", staysOnStreet: true), "Valhalla keep left")
         assertEqual(read("Bear right toward Al Safa Street.", .slightRight),
                     NavigationTurnV1(kind: .bearRight, toward: "Al Safa Street"), "a sign's destination is not a street")
         assertEqual(read("Turn left onto the walkway. Walk your bike 140 m.", .left),
                     NavigationTurnV1(kind: .left, walkAfterMeters: 140), "an old walk notice and a generic way")
         assertEqual(read("Walk your bike 160 m. Turn left to stay on Piazza dei Pitti.", .left),
-                    NavigationTurnV1(kind: .left, street: "Piazza dei Pitti", walkBeforeMeters: 160),
+                    NavigationTurnV1(kind: .left, street: "Piazza dei Pitti", staysOnStreet: true, walkBeforeMeters: 160),
                     "a route that started on foot")
         assertEqual(read("Enter the roundabout and take the 2nd exit onto Drove Road.", .roundabout),
                     NavigationTurnV1(kind: .roundabout, street: "Drove Road", exit: 2), "Valhalla roundabout")
@@ -294,16 +323,12 @@ enum NavigationInstructionWriterTests {
                                         distanceMeters: 50)
         assertEqual(new.instruction, "At the roundabout, take the third exit onto Drove Road", "English is stored")
         assertEqual(new.maneuver, .roundabout, "the kind's arrow")
-        let newJSON = String(decoding: try! encoder.encode(new), as: UTF8.self)
-        let again = try! JSONDecoder().decode(NavigationRouteStepV1.self, from: Data(newJSON.utf8))
+        let encoded = try! encoder.encode(new)
+        let again = try! JSONDecoder().decode(NavigationRouteStepV1.self, from: encoded)
         assertEqual(again, new, "the data survives storage")
-        func keys(_ json: String) -> Set<String> {
-            Set((try! JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]).keys)
-        }
-        assert(!newJSON.contains("\"turn\""), "a new step stores no data beside its sentence: \(newJSON)")
-        assertEqual(keys(newJSON), keys(oldJSON), "a new step encodes the same fields as an old one")
-        assertEqual(keys(newJSON), ["id", "geometryStartIndex", "geometryEndIndex", "instruction", "maneuver",
-                                    "distanceMeters"], "only the sentence and its step")
+        let newFields = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        let oldFields = try! JSONSerialization.jsonObject(with: Data(oldJSON.utf8)) as! [String: Any]
+        assertEqual(Set(newFields.keys), Set(oldFields.keys), "a new turn keeps the old step's archive fields")
         assert(!NavigationTurnV1(kind: .left, walkAfterMeters: -1).isValid, "negative walks are invalid")
         assertEqual(NavigationTurnV1(kind: .roundabout, exit: 12).exit, nil, "exits beyond ten are dropped")
         assertEqual(NavigationTurnV1(kind: .left, street: "  ").street, nil, "a blank street is none")
@@ -522,19 +547,30 @@ enum NavigationInstructionWriterTests {
                                              maneuver: item.maneuver, distanceMeters: 40)
             let turn = step.resolvedTurn
             assertEqual(turn, item.turn, "saved \(item.saved)")
+            let guidance = step.guidanceManeuver(for: turn)
+            if turn.kind == .left || turn.kind == .right {
+                assertEqual(guidance, turn.kind.maneuver, "the decoded turn replaces an old straight arrow")
+            }
+            assertEqual(step.maneuver, item.maneuver, "guidance does not rewrite the original step")
             let snapshot = NavigationSnapshotV1(
                 navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil, currentStepIndex: 1,
-                maneuver: step.maneuver, instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
+                maneuver: guidance, instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
                 distanceToManeuverMeters: 120, routeRemainingDistanceMeters: 500, expectedArrival: nil,
                 offRouteDistanceMeters: nil, mode: .offline, routeWindow: Data(), turn: turn
             )
-            let watchPacket = String(decoding: WatchRidePacketEncoderV1.maneuver(snapshot), as: UTF8.self)
+            let capabilities = WatchDeviceCapabilitiesV1(featureFlags: 0,
+                extendedFeatureFlags: RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature,
+                letterSet: .centralEuropean)
+            let watchPacket = String(decoding: WatchRidePacketEncoderV1.maneuver(
+                snapshot, capabilities: capabilities, maximumBytes: 96), as: UTF8.self)
             let phoneSnapshot = NavigationManeuverSnapshot(
-                iconID: step.maneuver.deviceIconID, distance: 120,
+                iconID: guidance.deviceIconID, distance: 120,
                 instruction: NavigationEngine.displayInstruction(turn, in: .device), turn: turn
             )
             let phonePacket = String(decoding: NavigationPacketBuilder.data(
-                from: phoneSnapshot.packet, maxLength: 96, turn: turn)!, as: UTF8.self)
+                from: phoneSnapshot.packet, maxLength: 96, turn: turn, letterSet: .centralEuropean)!, as: UTF8.self)
+            assertEqual(phonePacket, watchPacket, "both writers send the same saved instruction")
+            let prefix = "\(guidance.deviceIconID)|120|"
             if let verbatim = item.turn.verbatim {
                 for language in NavigationInstructionLanguageV1.allCases {
                     assertEqual(NavigationEngine.displayInstruction(turn, in: language), verbatim,
@@ -542,14 +578,9 @@ enum NavigationInstructionWriterTests {
                     assertEqual(NavigationInstructionWriterV1.sentence(for: turn, in: language), verbatim,
                                 "the Watch shows and the voice says it in \(language.rawValue)")
                 }
-                let prefix = "\(step.maneuver.deviceIconID)|120|"
-                let watchText = watchPacket.dropFirst(prefix.count)
-                assert(watchPacket.hasPrefix(prefix) && watchText.count > 10 && verbatim.hasPrefix(watchText),
-                       "the Watch sends it to the Bicino, cut to fit: \(watchPacket)")
-                let phoneText = phonePacket.dropFirst(prefix.count)
-                assert(phonePacket.hasPrefix(prefix) && !phoneText.isEmpty &&
-                       DeviceText.drawable(verbatim).hasPrefix(phoneText),
-                       "and so does the iPhone, spelled for its fonts: \(phonePacket)")
+                let expected = DeviceText.drawable(verbatim, letterSet: .centralEuropean)
+                assert(!expected.isEmpty, "a readable fallback is available")
+                assertEqual(watchPacket, prefix + expected, "a saved provider sentence is a single drawable field")
                 assertEqual(NavigationInstructionWriterV1.storedSentence(for: turn), item.saved,
                             "and a route saved again keeps the sentence")
                 continue
@@ -563,11 +594,22 @@ enum NavigationInstructionWriterTests {
                     assert(sentence.contains(street), "\(item.saved) keeps \(street) in \(language.rawValue): \(sentence)")
                 }
             }
-            let english = NavigationInstructionWriterV1.sentence(for: turn, in: .english)
-            assertEqual(watchPacket, "\(step.maneuver.deviceIconID)|120|\(english)", "the Watch sends English")
-            assertEqual(phonePacket, "\(step.maneuver.deviceIconID)|120|\(DeviceText.drawable(english))",
-                        "the iPhone sends English")
+            var action = turn
+            action.street = nil
+            let english = NavigationInstructionWriterV1.sentence(for: action, in: .english)
+            let street = turn.street.map { "\u{1F}" + DeviceText.drawable($0, letterSet: .centralEuropean) } ?? ""
+            assertEqual(watchPacket, prefix + english + street, "the action and street are distinct fields")
         }
+        let stop = NavigationRouteStepV1(id: 1, geometryStartIndex: 0, geometryEndIndex: 1,
+            turn: NavigationTurnV1(kind: .arriveAt, place: "Library"), maneuver: .straight, distanceMeters: 60)
+        assertEqual(stop.guidanceManeuver(for: stop.resolvedTurn), .straight, "a waypoint stays pass-through")
+        let rejoin = stop.with(maneuver: .sharpRight)
+        assertEqual(rejoin.guidanceManeuver(for: .init(kind: .rejoinRoute)), .sharpRight,
+                    "explicit detour guidance survives")
+        let raw = NavigationTurnV1(kind: .straight, verbatim: "Café\u{1f}Go\nПарк")
+        let safe = NavigationPacketBuilder.data(from: "1|20|ignored", maxLength: 32, turn: raw, letterSet: .centralEuropean)!
+        assertEqual(String(decoding: safe, as: UTF8.self), "1|20|Café Go Park",
+                    "a saved provider cannot insert a street separator or a line break")
         let roundabout = NavigationTurnReaderV1.turn(
             fromStored: "Im Kreisverkehr die zweite Ausfahrt nehmen auf Drove Road", maneuver: .straight)
         assertEqual(NavigationInstructionWriterV1.sentence(for: roundabout, in: .english),
@@ -680,18 +722,14 @@ enum NavigationInstructionWriterTests {
         assertEqual(NavigationEngine.displayInstruction(seventh, in: .english),
                     "At the roundabout, take the seventh exit onto Drove Road", "the seventh exit, whole")
         let walk = NavigationTurnV1(kind: .left, street: "Avenida Infante Dom Henrique", walkAfterMeters: 140)
-        let metric = NavigationInstructionWriterV1.displaySentence(for: walk, in: .german, usesMetricSystem: true)
-        let us = NavigationInstructionWriterV1.displaySentence(for: walk, in: .german, usesMetricSystem: false)
-        assertEqual(metric, "Links abbiegen auf Avenida Infante Dom Henrique. Fahrrad 140 m schieben",
-                    "with the walk, in metres")
-        assertEqual(us, "Links abbiegen auf Avenida Infante Dom Henrique. Fahrrad 450 ft schieben", "or in feet")
+        let distance = NavigationInstructionWriterV1.riderUsesMetricSystem ? "140 m" : "450 ft"
         assertEqual(NavigationEngine.displayInstruction(walk, in: .german),
-                    NavigationInstructionWriterV1.riderUsesMetricSystem ? metric : us, "in the rider's units")
+                    "Links abbiegen auf Avenida Infante Dom Henrique. Fahrrad \(distance) schieben", "with the walk")
         assertEqual(NavigationEngine.displayInstruction(NavigationTurnV1(kind: .straight, street: "Main Street"),
                                                         in: .english), "Main Street", "a plain continue: its street")
     }
 
-    /// The packet the phone writes to the Bicino, at the protocol's 96
+    /// The packet the phone writes to the Bicino, at 96
     /// bytes and at a short negotiated write length.
     static func testDevicePacketsKeepTheManeuver() {
         func packet(_ turn: NavigationTurnV1, maxLength: Int) -> String {
@@ -707,37 +745,33 @@ enum NavigationInstructionWriterTests {
         for (exit, word) in [(2, "second"), (7, "seventh")] {
             let turn = NavigationTurnV1(kind: .roundabout, street: longStreet, exit: exit)
             let full = packet(turn, maxLength: 96)
-            assert(full.hasPrefix("\(ManeuverV1.roundabout.deviceIconID)|120|At the roundabout, take the \(word) exit onto Av"),
+            assert(full.hasPrefix("\(ManeuverV1.roundabout.deviceIconID)|120|At the roundabout, take the \(word) exit\u{1F}Av"),
                    "exit \(exit) survives, the street is cut: \(full)")
-            assert(full.split(separator: "|")[2].utf8.count <= 63, "63 bytes of instruction")
+            assert(full.split(separator: "\u{1F}").count == 2, "two separate parts")
             let short = packet(turn, maxLength: 50)
-            assert(short.hasSuffix("At the roundabout, take the \(word) exit"),
-                   "a short write keeps the exit and drops the street: \(short)")
-        }
-        // The packet uses the rider's units; the sentence is checked in both.
-        func riderWalk(_ meters: Double) -> String {
-            NavigationInstructionWriterV1.riderUsesMetricSystem ? "\(Int(meters)) m" : "\(Int((meters * 3.280_839_895 / 50).rounded()) * 50) ft"
+            assert(short.contains("At the roundabout, take the \(word) exit"),
+                   "a short write keeps the exit ahead of the street: \(short)")
         }
         let walk = NavigationTurnV1(kind: .left, street: longStreet, walkAfterMeters: 140)
+        let metric = NavigationInstructionWriterV1.riderUsesMetricSystem
+        let walkDistance = metric ? "140 m" : "450 ft"
+        let shortDistance = metric ? "60 m" : "200 ft"
         let walkPacket = packet(walk, maxLength: 96)
-        assert(walkPacket.hasSuffix(". Walk your bike \(riderWalk(140))") && walkPacket.contains("Turn left onto Av"),
+        assert(walkPacket.contains("Turn left. Walk your bike \(walkDistance)\u{1F}Av"),
                "the walk notice outlasts the street: \(walkPacket)")
-        for (metric, length) in [(true, "140 m"), (false, "450 ft")] {
-            let sentence = NavigationInstructionWriterV1.deviceSentence(
-                for: walk, maximumBytes: 63, usesMetricSystem: metric, spelling: DeviceText.drawable)
-            assert(sentence.hasSuffix(". Walk your bike \(length)") && sentence.contains("Turn left onto Av"),
-                   "the walk notice outlasts the street in \(length): \(sentence)")
-        }
         let spelled = packet(NavigationTurnV1(kind: .right, street: "Straße des 17. Juni", walkAfterMeters: 60), maxLength: 96)
-        assert(spelled.hasSuffix("Turn right onto Strasse des 17. Juni. Walk your bike \(riderWalk(60))"),
+        assert(spelled.hasSuffix("Turn right. Walk your bike \(shortDistance)\u{1F}Strasse des 17. Juni"),
                "spelled for the Bicino's fonts: \(spelled)")
-        let fixed = NavigationPacketBuilder.data(from: "1|0|" + String(repeating: "x", count: 80), maxLength: 96)!
-        assertEqual(fixed.count, 4 + 63, "a fixed text is cut at 63 bytes")
+        let fixed = NavigationPacketBuilder.data(from: "1|0|" + String(repeating: "x", count: 130), maxLength: 256)!
+        assertEqual(fixed.count, 4 + 120, "a fixed text is cut at 120 bytes")
     }
 
     /// The Watch writes the same packet itself, within what its BLE write
     /// length leaves; a cut never splits a character.
     static func testWatchPacketsFitTheWriteLength() {
+        let current = WatchDeviceCapabilitiesV1(featureFlags: 0,
+            extendedFeatureFlags: RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature,
+            letterSet: .centralEuropean)
         func snapshot(_ turn: NavigationTurnV1) -> NavigationSnapshotV1 {
             NavigationSnapshotV1(
                 navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil, currentStepIndex: 0,
@@ -749,28 +783,48 @@ enum NavigationInstructionWriterTests {
         }
         for (exit, word) in [(2, "second"), (7, "seventh")] {
             let turn = NavigationTurnV1(kind: .roundabout, street: "Avenida Infante Dom Henrique Marginal", exit: exit)
-            let text = String(decoding: WatchRidePacketEncoderV1.maneuver(snapshot(turn)), as: UTF8.self)
-            assert(text.contains("take the \(word) exit onto Av"), "Watch exit \(exit): \(text)")
-            let short = WatchRidePacketEncoderV1.maneuver(snapshot(turn), maximumBytes: 48)
-            assert(short.count <= 48 && String(decoding: short, as: UTF8.self).hasSuffix("take the \(word) exit"),
+            let text = String(decoding: WatchRidePacketEncoderV1.maneuver(snapshot(turn), capabilities: current), as: UTF8.self)
+            assert(text.contains("take the \(word) exit\u{1F}Av"), "Watch exit \(exit): \(text)")
+            let short = WatchRidePacketEncoderV1.maneuver(snapshot(turn), capabilities: current, maximumBytes: 48)
+            assert(short.count <= 48 && String(decoding: short, as: UTF8.self).contains("take the \(word) exit"),
                    "a short write length keeps the exit")
         }
+        for language in RideBLEDeviceLanguageV1.allCases {
+            let data = Data("CAP2".utf8) + Data([1,0,0,0,0,3,4,0,64,0,0,7,5,1,127,0,language.rawValue,2])
+            let capabilities = WatchDeviceCapabilitiesV1.decode(data)!
+            let turn = NavigationTurnV1(kind: .roundabout, street: "Łódzka Straße", exit: 7)
+            let watch = WatchRidePacketEncoderV1.maneuver(snapshot(turn), capabilities: capabilities)
+            let phone = NavigationPacketBuilder.data(from: "\(turn.kind.maneuver.deviceIconID)|80|ignored",
+                maxLength: 256, turn: turn, letterSet: .centralEuropean, language: language)!
+            assertEqual(watch, phone, "phone and Watch use the same device language")
+            let locale = NavigationInstructionLanguageV1(rawValue: language.code)!
+            let action = NavigationInstructionWriterV1.sentence(for: .init(kind: .roundabout, exit: 7), in: locale)
+            assert(String(decoding: phone, as: UTF8.self).hasSuffix("|\(action)\u{1F}Łódzka Straße"),
+                   "template glyphs survive while the name keeps its accents in \(locale)")
+
+            let stay = NavigationTurnV1(kind: .keepRight, street: "Łódzka Straße", staysOnStreet: true)
+            let keep = WatchRidePacketEncoderV1.maneuver(snapshot(stay), capabilities: capabilities)
+            let mobile = NavigationPacketBuilder.data(from: "\(stay.kind.maneuver.deviceIconID)|80|ignored",
+                maxLength: 256, turn: stay, letterSet: .centralEuropean, language: language)!
+            assertEqual(keep, mobile, "the phone and Watch both keep the same road")
+            let prompt = NavigationInstructionWriterV1.sentence(
+                for: .init(kind: .keepRight, staysOnStreet: true), in: locale)
+            assert(String(decoding: keep, as: UTF8.self).hasSuffix("|\(prompt)\u{1F}Łódzka Straße"),
+                   "only the action and road qualifier precede the street in \(locale)")
+        }
+        let stay = NavigationTurnV1(kind: .keepRight, street: "Main Street", staysOnStreet: true)
+        let short = WatchRidePacketEncoderV1.maneuver(snapshot(stay), capabilities: current, maximumBytes: 15)
+        assert(String(decoding: short, as: UTF8.self).hasSuffix("|Keep right"),
+               "a short packet keeps the whole maneuver before the road qualifier")
         let chinese = NavigationTurnV1(kind: .left, street: "中山北路二段一百二十三号附近的自行车道入口", walkAfterMeters: 200)
         for limit in 20...96 {
-            let data = WatchRidePacketEncoderV1.maneuver(snapshot(chinese), maximumBytes: limit)
+            let data = WatchRidePacketEncoderV1.maneuver(snapshot(chinese), capabilities: current, maximumBytes: limit)
             assert(data.count <= limit, "within \(limit) bytes")
             assert(String(data: data, encoding: .utf8) != nil, "valid UTF-8 at \(limit) bytes")
         }
-        let roomy = String(decoding: WatchRidePacketEncoderV1.maneuver(snapshot(chinese), maximumBytes: 96), as: UTF8.self)
-        let riderWalk = NavigationInstructionWriterV1.walkNotice(meters: 200, in: .english)
-        assertEqual(riderWalk, NavigationInstructionWriterV1.riderUsesMetricSystem
-                        ? "Walk your bike 200 m" : "Walk your bike 650 ft", "the rider's units")
-        assert(roomy.hasSuffix(". " + riderWalk), "the walk notice outlasts the street: \(roomy)")
-        for (metric, length) in [(true, "200 m"), (false, "650 ft")] {
-            let sentence = NavigationInstructionWriterV1.deviceSentence(
-                for: chinese, maximumBytes: 63, usesMetricSystem: metric)
-            assert(sentence.hasSuffix(". Walk your bike \(length)"), "in \(length): \(sentence)")
-        }
+        let roomy = String(decoding: WatchRidePacketEncoderV1.maneuver(snapshot(chinese), capabilities: current, maximumBytes: 96), as: UTF8.self)
+        let distance = NavigationInstructionWriterV1.riderUsesMetricSystem ? "200 m" : "650 ft"
+        assert(roomy.contains(". Walk your bike \(distance)\u{1F}"), "the walk notice outlasts the street: \(roomy)")
     }
 
     /// Archives written by main's code (before this change) and by this

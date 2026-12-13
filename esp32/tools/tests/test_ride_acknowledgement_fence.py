@@ -308,12 +308,19 @@ static void statusBurst(bool competingControl) {
   assert(pendingDeviceTransferStatusChunks.beginStable(std::string(2106, 'x'), chunkBytes));
   assert(pendingDeviceTransferStatusChunks.chunkCount() == 17);
   pumpPendingDeviceTransferStatusChunks();
-  assert(notificationQueues.depth() == kDeferredNotificationCapacity - 1);
+  const uint8_t bulkLimit = NotificationQueues::limit(NotificationKind::Bulk);
+  assert(bulkLimit == kDeferredNotificationCapacity -
+                          ble_notification_dispatch_policy::kControlReplyReserve);
+  assert(notificationQueues.depth() == bulkLimit);
   // Even a producer that observed free space before another enqueue must yield.
   const uint8_t control = 42;
   assert(!enqueueDeferredNotification(mapTransferStatusCharacteristic, ownerLink(), &control, 1,
                                       NotificationKind::Bulk));
-  if (competingControl)
+  // One control reply (for example CAP2 with the active language) fits
+  // alongside the ride ACK. A second competing reply fills the reserve and
+  // defers the ACK until a slot drains.
+  const int competingReplies = competingControl ? 2 : 1;
+  for (int i = 0; i < competingReplies; ++i)
     assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
   notifyRideDeliveryAcknowledgement(acknowledgement(3));
   assert(notificationQueues.depth() == kDeferredNotificationCapacity);
@@ -326,19 +333,19 @@ static void statusBurst(bool competingControl) {
   for (int i = 0; i < 30 && notificationQueues.depth(); ++i) {
     auto packet = drainOne();
     if (packet.length == 1) {
-      assert(packet.payload[0] == control && status == 7);
+      assert(packet.payload[0] == control && status == bulkLimit);
       ++controls;
     } else if (std::memcmp(packet.payload, "DSTC", 4) == 0) {
       assert(packet.payload[5] == status);
       ++status;
     } else {
-      assert(packet.length == ride_delivery_protocol::ACK_SIZE && status == 7);
+      assert(packet.length == ride_delivery_protocol::ACK_SIZE && status == bulkLimit);
       ++replies;
     }
     pumpPendingDeviceTransferStatusChunks();
     resendPendingRideAcknowledgement();
   }
-  assert(status == 17 && replies == 1 && controls == int(competingControl));
+  assert(status == 17 && replies == 1 && controls == competingReplies);
   assert(!pendingRideAcknowledgement.pending && !pendingDeviceTransferStatusChunks.active());
   assert(!competingControl || lastRecordIs("resent"));
 }
@@ -509,7 +516,8 @@ int main() {
       assert(enqueueDeferredNotification(mapTransferStatusCharacteristic, watch,
                                          &control, 1, NotificationKind::Control));
     }
-    assert(deferredNotificationAvailableCapacity() == kDeferredNotificationCapacity - 1);
+    assert(deferredNotificationAvailableCapacity() ==
+           NotificationQueues::limit(NotificationKind::Bulk));
     assert(deferredNotificationAvailableCapacity(watch, NotificationKind::Control) == 0);
     notifyRideDeliveryAcknowledgement(acknowledgement(6));
     assert(pendingRideAcknowledgement.pending && lastRecordIs("queue_failed"));
