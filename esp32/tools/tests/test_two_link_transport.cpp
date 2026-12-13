@@ -56,7 +56,10 @@ static void radioAndTransport() {
   assert(queues.next(next) && next.recipient.session == 102);
   assert(send(first, Kind::Control, true));
   assert(registry.setSession(phone, Role::Unknown, 0, 10));
-  assert(queues.next(next) && registry.owns(next.recipient));
+  assert(!queues.available(registry.find(phone), Kind::Control));
+  assert(!send(registry.find(phone), Kind::Control));
+  assert(!send(first, Kind::Bulk));
+  assert(queues.next(next) && next.recipient.finalReceipt && registry.owns(next.recipient));
   registry.remove(phone);
   assert(advertising(registry, true, true, false) == Advertising::Slow);
   assert(registry.admit(0, 11, 100, true).valid());

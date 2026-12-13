@@ -2234,7 +2234,9 @@ static bool sendProtectedAuthLocked(const Link &target, const std::string &messa
 // Called only with the ownership mutex held. The session table and lease are
 // the authority. The registry is the small, key-free publication read by
 // transport and UI. Connection events never infer a role from the peer address.
-static bool publishWriterLocked(uint32_t now, bool released = false) {
+enum class WriterChange { None, Lease, Session };
+
+static WriterChange publishWriterLocked(uint32_t now, bool released = false) {
   // The lease fences commands, but retained sleep activity belongs to a
   // physical connection and its authenticated session. A quiet gap expires
   // the hold without losing the same rider's route on the next valid write.
@@ -2244,25 +2246,31 @@ static bool publishWriterLocked(uint32_t now, bool released = false) {
       generation, std::memory_order_acq_rel);
   const bool sessionEnded = activitySession.session &&
       deviceOwnership.sessionId(activitySession.link) != activitySession.session;
-  if (before == generation && !sessionEnded && !released) return false;
+  if (before == generation && !sessionEnded && !released) return WriterChange::None;
   const auto writer = deviceOwnership.rideWriter(now);
   const Recipient next{writer, writer.valid() ? deviceOwnership.sessionId(writer) : 0};
-  if (sessionEnded || released || (next.session && next != activitySession)) {
+  const bool resetSession =
+      sessionEnded || released || (next.session && next != activitySession);
+  if (resetSession) {
     resetRideSessionGeneration();
     activitySession = next;
   } else {
     advanceRidePayloadGeneration();
   }
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) { r.setWriter(writer); });
-  return true;
+  return resetSession ? WriterChange::Session : WriterChange::Lease;
 }
 
-static void writerChanged() {
+static void writerChanged(WriterChange change) {
+  if (change == WriterChange::None) return;
+  resetRideDeliveryTracking();
+  // A lease gap fences queued commands, but the same authenticated rider
+  // still owns the route, elevation, social markers and workout state.
+  if (change == WriterChange::Lease) return;
   clearAuthenticatedBleGpsRideObservation();
   social_riders::reset();
   route_elevation_runtime::reset();
   resetRouteReferenceTrackSession();
-  resetRideDeliveryTracking();
   workout_telemetry_runtime::beginAuthenticatedResynchronization();
 }
 
@@ -2326,7 +2334,7 @@ static bool decodeSessionPayload(
   if (!requiresFrame || takeover) payload = frame;
   const uint32_t now = millis();
   bool accepted = validFrame || takeover;
-  bool changed = false;
+  auto changed = WriterChange::None;
   const bool watch = deviceOwnership.isWatchRideSession(source);
   if (validFrame && requiresFrame && channel != Channel::Auth) {
     const auto policy = ble_session_policy::classify(channel, payload, watch);
@@ -2350,7 +2358,7 @@ static bool decodeSessionPayload(
   }
   if (accepted && wasScopedWatchSession) *wasScopedWatchSession = watch;
   xSemaphoreGive(deviceOwnershipMutex);
-  if (changed) writerChanged();
+  writerChanged(changed);
   if (!accepted) {
     bleDebugStats.updateWith([](BLEDebugStats &stats) {
       ++stats.rejectedUnauthenticatedCount;
@@ -3649,6 +3657,12 @@ static std::string ownerLinkCommand(const Link &source, const std::string &comma
 }
 
 static void handleAuthPayload(const Link &source, const std::string &frame) {
+  // Storage initialization failed. Never parse a command, open an ownership
+  // session or fall back to the legacy shared key on this diagnostic link.
+  if (!deviceOwnershipReady) {
+    notifyAuthResponse(source, "ERROR|ownership_unavailable");
+    return;
+  }
   std::string value;
   bool signedInTakeover = false;
   if (!decodeOwnershipHandshake(source, frame, value, signedInTakeover)) {
@@ -3698,7 +3712,7 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
     if (event == Event::Paired)
       withLinkRegistry(portMAX_DELAY, [&](Registry &r) { r.restartWindow(source, now); });
     publishSessionsLocked(now, deregistered);
-    const bool changed = publishWriterLocked(now, event == Event::LeaseReleased);
+    const auto changed = publishWriterLocked(now, event == Event::LeaseReleased);
     const auto current = lookupLink(source);
     const auto nextOwner = ownerLink();
     if (!ownershipResult.response.empty() && !deregistered) {
@@ -3718,7 +3732,7 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
     }
     xSemaphoreGive(deviceOwnershipMutex);
 
-    if (changed) writerChanged();
+    writerChanged(changed);
     if (priorOwner.session != nextOwner.session) {
       if (priorOwner.signedIn())
         endOwnerTransport(!nextOwner.signedIn());
@@ -3785,10 +3799,8 @@ static void handleAuthPayload(const Link &source, const std::string &frame) {
     stableDeviceId = deviceOwnership.deviceIdHex();
     xSemaphoreGive(deviceOwnershipMutex);
   }
-  if (!deviceOwnershipReady || !legacyAllowed) {
-    const std::string response =
-        (deviceOwnershipReady && claimed ? "OWNED|" : "ERROR|") +
-        (deviceOwnershipReady ? stableDeviceId : "ownership_unavailable");
+  if (!legacyAllowed) {
+    const std::string response = (claimed ? "OWNED|" : "ERROR|") + stableDeviceId;
     notifyAuthResponse(source, response);
     Serial.println("BLE: Rejected legacy shared-key authentication");
     return;
@@ -6788,7 +6800,7 @@ static void handleRouteGeometryPayload(const uint8_t *data, size_t len,
 static void handleGpsPayload(
     const uint8_t *data, size_t len, const char *source,
     const gps_input_freshness::ArrivalBatch &arrivals,
-    uint32_t payloadGeneration) {
+    uint32_t payloadGeneration, const Recipient &sender) {
   gps_position_protocol::Packet packet{};
   // While the board's own receiver holds a valid fix, the phone's position
   // still feeds ride automation and diagnostics but not the shared position
@@ -6802,7 +6814,7 @@ static void handleGpsPayload(
                   static_cast<unsigned>(len));
     return;
   }
-  if (!BICINO_EXPLICIT_LEASE || writerLink().signedIn()) {
+  if (!BICINO_EXPLICIT_LEASE || writerLink().owns(sender)) {
     gps_position_protocol::apply(packet, appliesToPosition, gps.gpsData);
     phoneRideTotalsStamp =
         phone_ride_totals::received(millis(), payloadGeneration);
@@ -7501,7 +7513,7 @@ static void processPendingMapInputs() {
       break;
     case PendingMapInputType::Gps:
       handleGpsPayload(input.data, input.length, source, input.gpsArrivals,
-                       input.payloadGeneration);
+                       input.payloadGeneration, input.source);
       break;
     case PendingMapInputType::Setting:
       handleMapSettingPayload(input.data, input.length, source);
@@ -7869,6 +7881,21 @@ public:
   explicit MyBLEServerCallbacks(BLENavigationServer *srv) : server(srv) {}
   // NimBLE-Arduino calls both overloads. Only the one with the descriptor
   // owns a lifecycle event.
+  static void resetRadioObservation() {
+#if BLE_RADIO_CHARACTERIZATION
+    radioRequestedConnectionProfile.store(
+        static_cast<uint8_t>(ble_radio_policy::ConnectionProfile::Unset),
+        std::memory_order_release);
+#endif
+    portENTER_CRITICAL(&radioDebugMux);
+#if BLE_RADIO_CHARACTERIZATION
+    radioDebugSnapshot.requestedConnectionProfile =
+        ble_radio_policy::ConnectionProfile::Unset;
+#endif
+    radioDebugSnapshot.connectionParametersValid = false;
+    portEXIT_CRITICAL(&radioDebugMux);
+  }
+
   void onConnect(NimBLEServer *) override {}
   void onDisconnect(NimBLEServer *) override {}
 
@@ -7877,12 +7904,13 @@ public:
     if (!desc || callbackLink(desc->conn_handle).connected) return;
     Link link;
     const uint32_t now = millis();
-    if (deviceOwnershipReady && !ownershipRestartRequested.load() &&
+    if (!ownershipRestartRequested.load() && deviceOwnershipMutex != nullptr &&
+        notificationTransportMutex != nullptr &&
         takeOwnershipMutex(pdMS_TO_TICKS(250), "link_open")) {
       withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
         link = r.admit(desc->conn_handle, now, peerKey(desc->peer_id_addr),
-                       twoLinkAvailable.load());
-        if (link.connected && !deviceOwnership.openLink(link)) {
+                       deviceOwnershipReady && twoLinkAvailable.load());
+        if (link.connected && deviceOwnershipReady && !deviceOwnership.openLink(link)) {
           r.remove(link);
           link = {};
         }
@@ -7893,6 +7921,7 @@ public:
       stack->disconnect(desc->conn_handle);
       return;
     }
+    if (!server->connected) resetRadioObservation();
     server->connected = true;
     recordConnectionParameters(*desc, now);
     bleDebugStats.update([now](BLEDebugStats &stats) {
@@ -7927,22 +7956,32 @@ public:
     // No new event can reuse the handle until this host callback returns.
     // Ownership never calls GAP or waits for a registry-held callback.
     xSemaphoreTake(deviceOwnershipMutex, portMAX_DELAY);
-    deviceOwnership.closeLink(link, now);
+    if (deviceOwnershipReady) deviceOwnership.closeLink(link, now);
     withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
       r.remove(link);
       server->connected = r.count() != 0;
     });
-    publishSessionsLocked(now);
-    const bool changed = publishWriterLocked(now);
+    auto changed = WriterChange::None;
+    if (deviceOwnershipReady) {
+      publishSessionsLocked(now);
+      changed = publishWriterLocked(now);
+    }
     xSemaphoreGive(deviceOwnershipMutex);
-    if (changed) writerChanged();
+    writerChanged(changed);
     if (link.role == LinkRole::Owner) {
       endOwnerTransport(link.localCause != 0);
       resetOwnerCapabilities();
     }
     apple_media::linkClosed(link);
     publishMedia();
-    if (!server->connected) pendingAuthNonce[0] = '\0';
+    if (!server->connected) {
+      pendingAuthNonce[0] = '\0';
+      resetRadioObservation();
+#if BLE_RADIO_CHARACTERIZATION
+      applyCharacterizationAdvertisingMode(
+          ble_radio_policy::AdvertisingMode::Fast, false);
+#endif
+    }
     bleDebugStats.update([this, now](BLEDebugStats &stats) {
       stats.connected = server->connected;
       ++stats.disconnectCount;
@@ -9359,7 +9398,7 @@ void BLENavigationServer::process() {
   bool deadlinePairingActive = false;
   if (deviceOwnershipReady) {
     bool pairingExpired = false;
-    bool expiredWriter = false;
+    auto expiredWriter = WriterChange::None;
     if (deviceOwnershipMutex != nullptr &&
         xSemaphoreTake(deviceOwnershipMutex, 0) == pdTRUE) {
       const bool wasPairing = deviceOwnership.hasPairingCode();
@@ -9371,7 +9410,7 @@ void BLENavigationServer::process() {
       deadlineStateRead = true;
       xSemaphoreGive(deviceOwnershipMutex);
     }
-    if (expiredWriter) writerChanged();
+    writerChanged(expiredWriter);
     if (pairingExpired) {
       queueOwnershipUiUpdate();
     }
@@ -9704,7 +9743,7 @@ bool BLENavigationServer::forgetOwner() {
   }
   forgetMusicPending.store(true);
   scheduleLinkPolicy();
-  writerChanged();
+  writerChanged(WriterChange::Session);
   resetOwnerCapabilities();
   // Physical owner recovery is an immediate authorization boundary. Revoke
   // the token before the scheduled restart rather than relying on that later
