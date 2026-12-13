@@ -972,6 +972,7 @@ struct NavigationProtocolTests {
         testRouteGeometryMath()
         testRouteGeometryTransmissionPolicy()
         testGuidanceDetourTrip()
+        testDetourHeadingAndSameIndexGeometryWindows()
         testGuidanceAcrossTurnAndReturn()
         testLiveGuidanceRejectsInvalidFixes()
         testNavigationEngineUsesRouteBearingForInvalidCourse()
@@ -7628,6 +7629,196 @@ struct NavigationProtocolTests {
             assertEqual(readUInt32LE(packet, offset: 26), UInt32(total.rounded()),
                         "both fix and heartbeat report the entire trip")
         }
+    }
+
+    @MainActor
+    static func testDetourHeadingAndSameIndexGeometryWindows() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+
+        func makeRoute(
+            _ points: [RouteCoordinateV1],
+            meters: Double,
+            provider: RouteProviderMetadataV1 = RouteProviderPolicyV1.importedGPX
+        ) -> NavigationRouteV1 {
+            NavigationRouteV1(
+                id: UUID(), revision: 1, provider: provider,
+                localeIdentifier: "en_US", transportType: .cycling,
+                source: RouteEndpointV1(coordinate: points[0], label: "Start"),
+                destination: RouteEndpointV1(coordinate: points.last!, label: "End"),
+                bounds: RouteBoundsV1.enclosing(points)!, distanceMeters: meters,
+                expectedTravelTimeSeconds: meters / 5, name: "Test", points: points,
+                steps: [NavigationRouteStepV1(id: 1, geometryStartIndex: 0, geometryEndIndex: points.count - 1,
+                                              instruction: "Arrive", maneuver: .arrive, distanceMeters: meters)],
+                normalizationVersion: 1
+            )
+        }
+        func firstPointLatitude(_ window: Data) -> Double {
+            Double(readInt32LE(window, offset: 0)) / 1_000_000
+        }
+        func ride(_ lat: Double, _ lon: Double, course: Double = 90, speed: Double = 5, stepSeconds: TimeInterval = 2) {
+            clock.advance(by: stepSeconds)
+            engine.processExternalLocation(CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                course: course, speed: speed, timestamp: clock.date
+            ))
+        }
+
+        // Saved route has a single eastbound segment (index 0 only, bearing ~90).
+        let saved = makeRoute([
+            RouteCoordinateV1(latitude: 0, longitude: 0),
+            RouteCoordinateV1(latitude: 0, longitude: 0.009)
+        ], meters: 1_002)
+        let archive = try! NavigationRouteArchiveV1.create(route: saved, purpose: .offlineNavigation)
+        var requests: [SavedRouteDetourRequestV1] = []
+        engine.onDetourRequest = { value, _ in requests.append(value) }
+        try! engine.startOfflineNavigation(archive: archive)
+        defer { engine.stopNavigation() }
+
+        for step in 0...20 { ride(0, Double(step) * 0.00009) }
+        for step in 1...12 where requests.isEmpty {
+            ride(min(0.0012, Double(step) * 0.0002), 0.0018 + Double(step) * 0.0001)
+        }
+        guard let firstRequest = requests.last else { fatalError("departure must request first detour") }
+        let target1 = firstRequest.target.coordinate
+
+        // Detour 1 has 4 points (segments 0, 1, 2): segments 1 and 2 are out of
+        // range of saved.points and head due south (~180 degrees). Each south
+        // leg is ~67 m so the segment-2 stop is unambiguously outside the 20 m
+        // projection ambiguity band of segment 1.
+        let leg1Points = [
+            firstRequest.origin,
+            RouteCoordinateV1(latitude: firstRequest.origin.latitude, longitude: target1.longitude),
+            RouteCoordinateV1(latitude: 0.0006, longitude: target1.longitude),
+            target1
+        ]
+        let leg1 = makeRoute(
+            leg1Points,
+            meters: NavigationGeometryV1.cumulativeDistances(for: leg1Points).last ?? 400,
+            provider: RouteProviderPolicyV1.valhallaDetour
+        )
+
+        let windowsBeforeDetour1 = manager.sentRouteGeometry.count
+        clock.advance(by: 0.5) // Within the 2 s rate-limit window, same segmentIndex 0.
+        engine.completeDetourRequest(id: firstRequest.id, outcome: .route(leg1))
+        assertEqual(manager.sentRouteGeometry.count, windowsBeforeDetour1 + 1,
+                    "entering a detour at segment 0 must send the detour window immediately")
+        assert(abs(firstPointLatitude(manager.sentRouteGeometry.last!) - firstRequest.origin.latitude) < 0.0001,
+               "detour-enter window must start on the detour leg")
+
+        // Follow detour 1 onto segment 2 (out of range of saved.points) and stop (course = -1).
+        ride(firstRequest.origin.latitude, target1.longitude, course: 90, speed: 5)
+        ride(0.0006, target1.longitude, course: 180, speed: 5)
+        ride(0.00025, target1.longitude, course: -1, speed: 0)
+        assertEqual(engine.lastDeviceCourseForTesting?.segmentIndex, 2,
+                    "detour projection advances to segment 2 beyond saved.points")
+        let leg1Bearing = engine.lastDeviceCourseForTesting?.routeBearing ?? -1
+        let leg1Heading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(abs(leg1Bearing - 180) < 1 && abs(leg1Heading - 180) < 1,
+               "invalid measured course during a detour falls back to the active detour segment bearing")
+        let leg1PacketHeading = readUInt16LE(manager.sentGPSPositions.last!, offset: 8)
+        assert((179...181).contains(leg1PacketHeading),
+               "device GPS packet carries the detour bearing when stopped")
+
+        // Leave detour 1 (off-detour > 50 m east of its southbound leg) so it
+        // exits back to the held saved route, then continue off-route to trigger
+        // replacement detour 2.
+        let windowsBeforeExit1 = manager.sentRouteGeometry.count
+        for step in 1...4 {
+            ride(0.0008, target1.longitude + 0.0006 + Double(step) * 0.0001, course: 90, speed: 5)
+        }
+        assert(engine.detourPhase != .following, "deviating off detour 1 exits the detour")
+        assert(manager.sentRouteGeometry.count > windowsBeforeExit1 &&
+               abs(firstPointLatitude(manager.sentRouteGeometry.last!)) < 0.0001,
+               "exiting a detour restores the saved route window")
+
+        var lastLon = target1.longitude + 0.0010
+        for _ in 1...12 where requests.count < 2 {
+            lastLon += 0.0001
+            ride(0.0008, lastLon, course: 90, speed: 5)
+        }
+        guard requests.count >= 2, let secondRequest = requests.last else {
+            fatalError("continuing off-route must request replacement detour")
+        }
+        let target2 = secondRequest.target.coordinate
+        let origin2 = secondRequest.origin
+        // Detour 2 starts on segment 0 heading due west (~270 degrees), distinct
+        // from saved (90) and detour 1 (180).
+        let leg2Points = [
+            origin2,
+            RouteCoordinateV1(latitude: origin2.latitude, longitude: origin2.longitude - 0.0004),
+            target2
+        ]
+        let leg2 = makeRoute(
+            leg2Points,
+            meters: NavigationGeometryV1.cumulativeDistances(for: leg2Points).last ?? 400,
+            provider: RouteProviderPolicyV1.valhallaDetour
+        )
+
+        let windowsBeforeDetour2 = manager.sentRouteGeometry.count
+        clock.advance(by: 0.5)
+        engine.completeDetourRequest(id: secondRequest.id, outcome: .route(leg2))
+        assertEqual(manager.sentRouteGeometry.count, windowsBeforeDetour2 + 1,
+                    "replacement detour at segment 0 must send its own window")
+        assert(abs(firstPointLatitude(manager.sentRouteGeometry.last!) - origin2.latitude) < 0.0001,
+               "replacement detour window starts on detour 2")
+
+        // Stopped on detour 2 segment 0 (due west, ~270 degrees).
+        ride(origin2.latitude, origin2.longitude - 0.00005, course: -1, speed: 0)
+        assertEqual(engine.lastDeviceCourseForTesting?.segmentIndex, 0,
+                    "detour 2 projection is on segment 0")
+        let leg2Heading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(abs(leg2Heading - 270) < 1,
+               "replacement detour fallback heading uses detour 2's westbound segment bearing")
+
+        // Confirmed forward rejoin onto saved route (both leg2 and saved are at segment 0).
+        let windowsBeforeRejoin = manager.sentRouteGeometry.count
+        for step in 0...3 {
+            ride(0, target2.longitude + Double(step) * 0.0001, course: 90, speed: 5, stepSeconds: 0.5)
+        }
+        assertEqual(engine.detourPhase, .onRoute, "forward fixes on saved route confirm rejoin")
+        assert(manager.sentRouteGeometry.count > windowsBeforeRejoin &&
+               abs(firstPointLatitude(manager.sentRouteGeometry.last!)) < 0.0001,
+               "rejoining saved route at segment 0 sends the saved route window even within 2 s")
+        ride(0, target2.longitude + 0.00035, course: -1, speed: 0)
+        let resumedHeading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(abs(resumedHeading - 90) < 1,
+               "after rejoin, invalid course falls back to the saved route's eastbound bearing")
+
+        // Online route replacement at the same segment index 0 within < 2 s.
+        engine.stopNavigation()
+        let eastRoute = TestRoute(instructions: "Continue east", coordinates: [
+            CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            CLLocationCoordinate2D(latitude: 0, longitude: 0.005)
+        ])
+        let northRoute = TestRoute(instructions: "Continue north", coordinates: [
+            CLLocationCoordinate2D(latitude: 0, longitude: 0.0005),
+            CLLocationCoordinate2D(latitude: 0.005, longitude: 0.0005)
+        ])
+        let startFix = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0.0005),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: -1, speed: 0, timestamp: clock.date
+        )
+        assert(engine.startNavigation(with: eastRoute, initialLocation: startFix), "online route starts")
+        let windowsBeforeReplace = manager.sentRouteGeometry.count
+        clock.advance(by: 0.5)
+        let replaceFix = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0.0005),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: -1, speed: 0, timestamp: clock.date
+        )
+        assert(engine.replaceRoute(with: northRoute, currentLocation: replaceFix), "online route replaces")
+        assertEqual(manager.sentRouteGeometry.count, windowsBeforeReplace + 1,
+                    "replacing an online route at segment 0 sends the new window immediately")
+        let replacedHeading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(replacedHeading < 1 || replacedHeading > 359,
+               "replaced online route uses the replacement route's northbound bearing")
     }
 
     @MainActor

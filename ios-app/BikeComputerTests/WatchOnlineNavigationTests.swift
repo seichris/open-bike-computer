@@ -10,6 +10,7 @@ enum WatchOnlineNavigationTests {
         try testWatchLocalPolicyAuthority()
         try testFavoriteRevisionReconciliation()
         try await testOfflinePolicyMakesNoRequest()
+        try await testExplicitOfflineIntentSurvivesPolicyAndNetworkChanges()
         try await testStaleStartAnywayRequestsFreshFixAndWaits()
         try await testAdvisoryNetworkAndPolicyGeneration()
         try await testSavedRouteDetourStopsWhenOnlineRoutingTurnsOff()
@@ -529,6 +530,278 @@ enum WatchOnlineNavigationTests {
         let retained = try offlineHarness.journal.load(now: Date())
         expect(offlineHarness.provider.requests.isEmpty && retained?.identity == WatchRouteIdentityV1(archive: archive),
                "enabling routing on a saved ride keeps the original route")
+    }
+
+    private static func testExplicitOfflineIntentSurvivesPolicyAndNetworkChanges()
+        async throws {
+        let clock = TestClock()
+        let harness = try Harness(network: .unavailable, now: { clock.now })
+        defer { harness.cleanup() }
+
+        let saved = route(
+            provider: RouteProviderPolicyV1.importedGPX,
+            id: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,
+            points: [
+                RouteCoordinateV1(latitude: 0, longitude: 0),
+                RouteCoordinateV1(latitude: 0, longitude: 0.009),
+            ],
+            distanceMeters: 1_002
+        )
+        let savedArchive = try NavigationRouteArchiveV1.create(
+            route: saved,
+            createdAt: clock.now,
+            purpose: .offlineNavigation
+        )
+        _ = try harness.library.install(
+            try savedArchive.encoded(purpose: .offlineNavigation, now: clock.now),
+            expectedIdentity: WatchRouteIdentityV1(archive: savedArchive)
+        )
+
+        let stravaReference = RouteSourceReferenceV1(
+            providerID: RouteProviderPolicyV1.strava.providerID,
+            externalRouteID: "123456",
+            canonicalURL: "https://www.strava.com/routes/123456"
+        )
+        let stravaPoints = [
+            RouteCoordinateV1(latitude: 0, longitude: 0),
+            RouteCoordinateV1(latitude: 0, longitude: 0.009),
+        ]
+        let stravaRoute = NavigationRouteV1(
+            id: UUID(uuidString: "22222222-3333-4444-5555-666666666666")!,
+            revision: 1,
+            provider: RouteProviderPolicyV1.strava,
+            sourceReference: stravaReference,
+            localeIdentifier: "en_US",
+            transportType: .cycling,
+            source: RouteEndpointV1(coordinate: stravaPoints[0], label: "Start"),
+            destination: RouteEndpointV1(coordinate: stravaPoints[1], label: "Finish"),
+            bounds: RouteBoundsV1.enclosing(stravaPoints)!,
+            distanceMeters: 1_002,
+            expectedTravelTimeSeconds: 200,
+            name: "Strava saved route",
+            points: stravaPoints,
+            steps: [NavigationRouteStepV1(
+                id: 1,
+                geometryStartIndex: 0,
+                geometryEndIndex: 1,
+                instruction: "Arrive",
+                maneuver: .arrive,
+                distanceMeters: 1_002
+            )],
+            normalizationVersion: 1
+        )
+        let stravaArchive = try NavigationRouteArchiveV1.create(
+            route: stravaRoute,
+            createdAt: clock.now,
+            deleteAfter: clock.now.addingTimeInterval(
+                RouteProviderPolicyV1.stravaRouteMaximumRetentionSeconds
+            ),
+            purpose: .offlineNavigation
+        )
+        _ = try harness.library.install(
+            try stravaArchive.encoded(purpose: .offlineNavigation, now: clock.now),
+            expectedIdentity: WatchRouteIdentityV1(archive: stravaArchive)
+        )
+
+        let detours = TestDetourProvider()
+        harness.manager.detourProviders = detours
+        harness.provider.outcomes = [
+            .success(reroutedRoute()),
+        ]
+
+        func fix(
+            _ latitude: Double,
+            _ longitude: Double,
+            course: Double = 90,
+            speed: Double = 5,
+            at timestamp: Date? = nil
+        ) -> CLLocation {
+            CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+                altitude: 0,
+                horizontalAccuracy: 5,
+                verticalAccuracy: 5,
+                course: course,
+                speed: speed,
+                timestamp: timestamp ?? clock.now
+            )
+        }
+
+        // 1. Saved GPX ride started via explicit startOffline while far from
+        // start: policy/network changes during awaitingStartConfirmation and
+        // stale startAnyway() waitingForLocation must not override offline intent.
+        harness.location.latestLocation = fix(0.004, 0)
+        harness.manager.startOffline(routeID: saved.id)
+        guard case .awaitingStartConfirmation = harness.manager.state else {
+            fatalError("far explicit offline start requires confirmation")
+        }
+        harness.settings.setUseWatchCellularConnection(true)
+        harness.network.send(.available)
+        await settle()
+        expect(
+            harness.manager.onlineStatus == .offlinePolicy,
+            "policy becoming onlineAllowed while awaitingStartConfirmation keeps explicit offline status"
+        )
+        clock.now.addTimeInterval(15)
+        harness.manager.startAnyway()
+        expect(
+            harness.manager.state == .waitingForLocation(routeID: saved.id) &&
+                harness.manager.isWaitingForFreshStartLocation,
+            "stale Start Anyway on explicit offline ride waits for a fresh fix"
+        )
+        harness.settings.setUseWatchCellularConnection(false)
+        harness.settings.setUseWatchCellularConnection(true)
+        harness.network.send(.unavailable)
+        harness.network.send(.available)
+        await settle()
+        expect(
+            harness.manager.onlineStatus == .offlinePolicy,
+            "policy/network toggles while waitingForLocation keep explicit offline status"
+        )
+        harness.location.emit(fix(0.004, 0))
+        await settle()
+        let savedJournal = try harness.journal.load(now: clock.now)
+        expect(
+            harness.manager.snapshot?.mode == .offline &&
+                harness.manager.onlineStatus == .offlinePolicy &&
+                savedJournal?.mode == .offline,
+            "explicit offline saved ride activates and checkpoints in offline mode despite onlineAllowed policy"
+        )
+
+        // 2. Saved Strava ride started via explicit startOffline with no cached
+        // fix (waitingForLocation): policy becoming onlineAllowed and network
+        // becoming available both while pending and after activation must keep
+        // the ride offline with no detour or provider requests.
+        _ = harness.manager.stopNavigation()
+        harness.settings.setUseWatchCellularConnection(false)
+        harness.network.send(.unavailable)
+        harness.location.latestLocation = nil
+        harness.manager.startOffline(routeID: stravaRoute.id)
+        expect(
+            harness.manager.state == .waitingForLocation(routeID: stravaRoute.id) &&
+                harness.manager.onlineStatus == .offlinePolicy,
+            "explicit offline Strava start begins pending in offline mode"
+        )
+        harness.settings.setUseWatchCellularConnection(true)
+        harness.network.send(.available)
+        await settle()
+        expect(
+            harness.manager.onlineStatus == .offlinePolicy,
+            "policy/network becoming online while pending in waitingForLocation keeps explicit offline intent"
+        )
+        clock.now.addTimeInterval(2)
+        harness.location.emit(fix(0, 0))
+        await settle()
+        let stravaJournal = try harness.journal.load(now: clock.now)
+        expect(
+            harness.manager.snapshot?.mode == .offline &&
+                harness.manager.onlineStatus == .offlinePolicy &&
+                !harness.manager.canRecalculateOnline &&
+                stravaJournal?.mode == .offline,
+            "explicit offline Strava ride activates offline with journal mode offline"
+        )
+        for step in 1...20 {
+            clock.now.addTimeInterval(2)
+            harness.location.emit(fix(0, Double(step) * 0.00009))
+        }
+        for step in 1...10 {
+            clock.now.addTimeInterval(2)
+            harness.location.emit(
+                fix(min(0.0006, Double(step) * 0.00012), 0.0018 + Double(step) * 0.0001, course: 45)
+            )
+        }
+        await settle()
+        expect(
+            detours.queries.isEmpty &&
+                harness.provider.requests.isEmpty &&
+                harness.manager.snapshot?.mode == .offline &&
+                harness.manager.detourPhase == .unavailable(.offline),
+            "explicit offline ride never requests online detours when off-route"
+        )
+        harness.settings.setUseWatchCellularConnection(false)
+        harness.settings.setUseWatchCellularConnection(true)
+        harness.network.send(.unavailable)
+        harness.network.send(.available)
+        harness.manager.recalculateOnlineRoute()
+        for step in 1...4 {
+            clock.now.addTimeInterval(2)
+            harness.location.emit(fix(0.0006, 0.0028 + Double(step) * 0.0002))
+        }
+        await settle()
+        expect(
+            detours.queries.isEmpty &&
+                harness.provider.requests.isEmpty &&
+                harness.manager.snapshot?.routeID == stravaRoute.id &&
+                harness.manager.snapshot?.mode == .offline &&
+                harness.manager.onlineStatus == .offlinePolicy &&
+                harness.manager.detourPhase == .unavailable(.offline),
+            "later settings and network changes never enable detours or reroutes on an explicit offline ride"
+        )
+
+        // 3. Contrast: stopping clears explicit offline intent, and a
+        // policy-selected startInstalledRoute that starts offline under
+        // offlineOnly reacts when policy later becomes onlineAllowed (both
+        // while waitingForLocation and while awaitingStartConfirmation).
+        _ = harness.manager.stopNavigation()
+        harness.settings.setUseWatchCellularConnection(false)
+        harness.network.send(.unavailable)
+        clock.now.addTimeInterval(2)
+        harness.location.latestLocation = fix(0.004, 0)
+        harness.manager.startInstalledRoute(routeID: saved.id)
+        guard case .awaitingStartConfirmation = harness.manager.state else {
+            fatalError("far policy-selected start requires confirmation")
+        }
+        expect(
+            harness.manager.onlineStatus == .offlinePolicy,
+            "policy-selected start starts offline while policy is offlineOnly"
+        )
+        harness.settings.setUseWatchCellularConnection(true)
+        await settle()
+        expect(
+            harness.manager.onlineStatus == .continuingCachedRoute,
+            "policy-selected pending start reacts to onlineAllowed while network is unavailable"
+        )
+        harness.network.send(.available)
+        await settle()
+        expect(
+            harness.manager.onlineStatus == .online,
+            "policy-selected pending start reacts when network becomes available"
+        )
+        harness.manager.startAnyway()
+        await settle()
+        expect(
+            harness.manager.snapshot?.mode == .online &&
+                harness.manager.onlineStatus == .online,
+            "policy-selected start activates in online mode after policy change"
+        )
+
+        // Policy-selected saved ride started under offlineOnly while
+        // waitingForLocation also enables detours when policy turns onlineAllowed.
+        _ = harness.manager.stopNavigation()
+        harness.settings.setUseWatchCellularConnection(false)
+        harness.network.send(.available)
+        clock.now.addTimeInterval(2)
+        harness.location.latestLocation = nil
+        harness.manager.startInstalledRoute(routeID: saved.id)
+        harness.settings.setUseWatchCellularConnection(true)
+        await settle()
+        clock.now.addTimeInterval(2)
+        harness.location.emit(fix(0, 0))
+        for step in 1...20 {
+            clock.now.addTimeInterval(2)
+            harness.location.emit(fix(0, Double(step) * 0.00009))
+        }
+        for step in 1...10 {
+            clock.now.addTimeInterval(2)
+            harness.location.emit(
+                fix(min(0.0006, Double(step) * 0.00012), 0.0018 + Double(step) * 0.0001, course: 45)
+            )
+        }
+        await settle()
+        expect(
+            detours.queries.count == 1 && harness.manager.detourPhase == .requesting,
+            "policy-selected saved ride reacts to onlineAllowed before activation and requests a bike detour"
+        )
     }
 
     private static func testStaleStartAnywayRequestsFreshFixAndWaits() async throws {
