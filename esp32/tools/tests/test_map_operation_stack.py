@@ -588,6 +588,33 @@ int main(int argc, char **argv) {
   assert(readCalls > 0 && maxReadRequest == 256);
   assert(readWholeFile(path) == second);
 
+  // Reopening an installed stream verifies the manifest separately from
+  // publication. Both the primary and backup must use metadata-size reads.
+  const std::string stream = root + "/VECTMAP/.maps/meta-test";
+  const auto receipt = map_transfer::sha256Hex(
+      reinterpret_cast<const uint8_t *>(first.data()), first.size());
+  const std::string marker =
+      R"({"sessionId":"meta-test","mapId":"test-map","protocolVersion":2,)"
+      R"("streamFormatVersion":1,"validationVersion":1,"fileCount":1,)"
+      R"("payloadBytes":1,"manifestReceipt":")" + receipt +
+      R"(","signedManifestReceipt":")" + std::string(64,'2') + "\"}";
+  assert(installer.publishMetadata(stream + "/.ready", marker));
+  assert(installer.publishMetadata(stream + "/.verified.sha256", receipt));
+  const auto manifest = stream + "/.manifest.json";
+  assert(installer.publishMetadata(manifest, first));
+  map_transfer::ReadyStreamMap ready;
+  for (int i = 0; i < 2; ++i) {
+    if (i) std::filesystem::rename(manifest, manifest + ".bak");
+    readCalls = maxReadRequest = 0;
+    recordIo = true;
+    assert(installer.readReadyStreamMap("meta-test", ready).ok);
+    recordIo = false;
+    assert(ready.manifestReceipt == receipt && readCalls >= 7 && maxReadRequest == 256);
+  }
+  assert(installer.publishMetadata(manifest + ".bak", second));
+  assert(!installer.readReadyStreamMap("meta-test", ready).ok);
+
+
   std::filesystem::remove_all(root + "/VECTMAP");
 }
 ''')

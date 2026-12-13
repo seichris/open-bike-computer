@@ -471,8 +471,9 @@ private:
   }
   bool dirExists(const std::string &path) const;
   bool fileSize(const std::string &path, uint64_t &size) const;
+  enum class HashSource { Metadata, Payload };
   bool fileSha256Hex(const std::string &path, std::string &hex,
-                     bool metadata = false) const;
+                     HashSource source) const;
   bool writeTextFile(const std::string &path, const std::string &text) const;
   bool readTextFile(const std::string &path, std::string &text,
                     size_t maxBytes) const;
