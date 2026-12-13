@@ -35,7 +35,9 @@ public final class CBService {
         uuid = CBUUID(string: id); self.characteristics = characteristics
     }
 }
+public enum CBPeripheralState { case disconnected, connecting, connected, disconnecting }
 public final class CBPeripheral {
+    public var state: CBPeripheralState = .disconnected
     public struct Write { public let data: Data; public let characteristic: CBCharacteristic; public let type: CBCharacteristicWriteType }
     public let identifier: UUID
     public weak var delegate: CBPeripheralDelegate?
