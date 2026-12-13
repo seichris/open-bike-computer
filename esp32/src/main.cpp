@@ -184,6 +184,7 @@ static uint32_t waveshareBootReleaseStartMs = 0;
 static uint32_t waveshareBootPressStartMs = 0;
 static uint32_t waveshareBootHeldMs = 0;
 static bool waveshareBootPhysicalHold = false;
+static bool waveshareBootRecoveryEarned = false;
 static bool waveshareBootDebouncingRelease = false;
 static ownership_button_policy::FreshPowerButtonGate
     wavesharePowerPairingGate;
@@ -250,7 +251,8 @@ static bool processWaveshareBootButton() {
     waveshareBootHeldMs = 0;
     waveshareBootDebouncingRelease = false;
     waveshareBootPhysicalHold = pressed && !remotePress;
-    waveshareBootPressStartMs = millis();
+    waveshareBootRecoveryEarned = false;
+    waveshareBootPressStartMs = now;
     waveshareBootHandledPairingConfirmation =
         ownership_button_policy::handleShortPress(
             [] { return bleNavServer.confirmOwnershipPairing(); },
@@ -270,14 +272,20 @@ static bool processWaveshareBootButton() {
   }
 
   // Recovery needs a physical low sampled through the threshold. A fresh
-  // falling edge can reveal a release missed while the UI was busy. Never
-  // count time spent high, stalled after release, or synthesizing a press.
+  // falling edge can reveal a release missed while the UI was busy. Once a
+  // physical hold earns recovery, preserve that latch across release bounce
+  // without crediting released or synthetic time.
   if (physicalLatchedPress || (pressed && waveshareBootDebouncingRelease)) {
-    waveshareBootPressStartMs = millis();
-    waveshareBootHeldMs = 0;
     waveshareBootDebouncingRelease = false;
-  } else if (pressed && waveshareBootPhysicalHold) {
+    if (!waveshareBootRecoveryEarned) {
+      waveshareBootPressStartMs = now;
+      waveshareBootHeldMs = 0;
+    }
+  } else if (pressed && waveshareBootPhysicalHold &&
+             !waveshareBootRecoveryEarned) {
     waveshareBootHeldMs = now - waveshareBootPressStartMs;
+    waveshareBootRecoveryEarned = ownership_button_policy::shouldRecoverOwner(
+        waveshareBootHeldMs, waveshareBootHandledPairingConfirmation);
   }
   if (pressed) return true;
 
@@ -293,10 +301,17 @@ static bool processWaveshareBootButton() {
 
   waveshareBootWaitingForRelease = false;
   const uint32_t pressDurationMs = waveshareBootHeldMs;
+  const bool recoverOwner =
+      waveshareBootRecoveryEarned &&
+      ownership_button_policy::shouldRecoverOwner(
+          pressDurationMs, waveshareBootHandledPairingConfirmation);
+  waveshareBootHeldMs = 0;
+  waveshareBootPhysicalHold = false;
+  waveshareBootRecoveryEarned = false;
+  waveshareBootDebouncingRelease = false;
   log_i("Waveshare BOOT released after %lu ms",
         static_cast<unsigned long>(pressDurationMs));
-  if (ownership_button_policy::shouldRecoverOwner(
-          pressDurationMs, waveshareBootHandledPairingConfirmation)) {
+  if (recoverOwner) {
     if (bleNavServer.forgetOwner()) {
       log_i("Waveshare BOOT long press cleared the registered iPhone");
     } else {
@@ -352,6 +367,7 @@ static void armOwnershipPairingAfterRenderedComparison() {
   waveshareBootPressStartMs = 0;
   waveshareBootHeldMs = 0;
   waveshareBootPhysicalHold = false;
+  waveshareBootRecoveryEarned = false;
   waveshareBootDebouncingRelease = false;
   if (!board::startup::discardStalePairingInput()) {
     return;
