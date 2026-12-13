@@ -11,6 +11,11 @@ translators, a ``format`` when the text is a printf format, and either the
 languages built into the firmware; every entry needs a translation for each
 of them in ``translations`` unless it is ``englishOnly``.
 
+The file's ``instructionTemplates`` section holds the sentence forms the
+iPhone and Watch write turn instructions and spoken directions from, in every
+app language. They are not compiled into the firmware: the phone writes the
+sentence and sends it (docs/firmware-localization-plan.md, section 4).
+
 Outputs (run from anywhere; ``--check`` fails when an output is stale):
 
 - ``esp32/lib/i18n/device_strings.generated.hpp``: ``i18n::Text`` and
@@ -18,6 +23,9 @@ Outputs (run from anywhere; ``--check`` fails when an output is stale):
   ``i18n::tr()`` in ``esp32/lib/i18n/i18n.hpp``.
 - ``esp32/i18n/generated/glyphs.json``: for each Montserrat size, the
   characters the strings drawn at that size need.
+- ``ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift``:
+  the instruction templates as a Swift table, shared by the iPhone and the
+  Watch (read through ``NavigationInstructionWriterV1``).
 
 See docs/device-strings.md for how to add or change device text.
 """
@@ -38,6 +46,8 @@ import generate_montserrat_fonts as montserrat  # noqa: E402
 SOURCE = ESP32_ROOT / "i18n" / "device-strings.json"
 HEADER_OUTPUT = ESP32_ROOT / "lib" / "i18n" / "device_strings.generated.hpp"
 GLYPHS_OUTPUT = ESP32_ROOT / "i18n" / "generated" / "glyphs.json"
+SWIFT_TEMPLATES_OUTPUT = (ESP32_ROOT.parent / "ios-app" / "BikeComputer" / "RideShared"
+                          / "InstructionTemplates.generated.swift")
 GENERATOR = "esp32/tools/generate_device_strings.py"
 
 # Languages the firmware may carry, in the order of the app's catalog. The
@@ -216,6 +226,93 @@ def validate(document: dict) -> None:
     unused = sorted(set(labels) - used_labels)
     if unused:
         raise StringTableError(f"labels no string uses: {unused}")
+    validate_instruction_templates(document)
+
+
+# Instruction templates: `{name}` placeholders, filled by the app's writer.
+TEMPLATE_PLACEHOLDER = re.compile(r"\{([a-z]+)\}")
+EXIT_ORDINAL_COUNT = 10
+# north, northeast, east, southeast, south, southwest, west, northwest
+COMPASS_HEADING_COUNT = 8
+
+
+def template_placeholders(text: str) -> list[str]:
+    """The placeholder names of a template in order; braces must form placeholders."""
+    if "%" in text:
+        raise StringTableError(f"{text!r}: templates use {{name}} placeholders, not printf")
+    names = TEMPLATE_PLACEHOLDER.findall(text)
+    if TEMPLATE_PLACEHOLDER.sub("", text).count("{") or TEMPLATE_PLACEHOLDER.sub("", text).count("}"):
+        raise StringTableError(f"{text!r}: a brace outside a {{name}} placeholder")
+    return names
+
+
+def instruction_templates(document: dict) -> dict:
+    section = document.get("instructionTemplates")
+    if not isinstance(section, dict):
+        raise StringTableError("instructionTemplates must be an object")
+    return section
+
+
+def template_text(template: dict, language: str) -> str:
+    return template["en"] if language == "en" else template["translations"][language]
+
+
+def validate_instruction_templates(document: dict) -> None:
+    section = instruction_templates(document)
+    languages = section.get("languages")
+    # Every app language: the phone and Watch show and speak instructions in
+    # the app's language whatever the firmware carries.
+    if not isinstance(languages, list) or languages[:1] != ["en"] or \
+            sorted(languages) != sorted(LANGUAGE_IDENTIFIERS):
+        raise StringTableError(f"instructionTemplates.languages must be en first, then {sorted(LANGUAGE_IDENTIFIERS)}")
+    if not section.get("note"):
+        raise StringTableError("instructionTemplates needs a note")
+    templates = section.get("templates")
+    if not isinstance(templates, list) or not templates:
+        raise StringTableError("instructionTemplates.templates must be a nonempty list")
+    names = [template.get("name", "") for template in templates]
+    for name in names:
+        if not NAME_PATTERN.match(name):
+            raise StringTableError(f"template name {name!r} is not UpperCamelCase")
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise StringTableError(f"duplicate template names: {duplicates}")
+    for template in templates:
+        name = template["name"]
+        if not template.get("en") or not template.get("note"):
+            raise StringTableError(f"template {name}: English text and a note are required")
+        translations = template.get("translations")
+        if not isinstance(translations, dict) or set(translations) != set(languages[1:]):
+            raise StringTableError(f"template {name}: translations must be exactly {languages[1:]}")
+        english = template_placeholders(template["en"])
+        if len(set(english)) != len(english):
+            raise StringTableError(f"template {name}: a placeholder appears twice")
+        for language in languages:
+            text = template_text(template, language)
+            if not isinstance(text, str) or not text or text != text.strip():
+                raise StringTableError(f"template {name}: {language} is empty or has outer spaces")
+            # Named placeholders may move within the sentence; each appears once.
+            if sorted(template_placeholders(text)) != sorted(english):
+                raise StringTableError(
+                    f"template {name}: {language} placeholders {template_placeholders(text)} "
+                    f"differ from English {english}")
+    ordinals = section.get("exitOrdinals")
+    if not isinstance(ordinals, dict) or set(ordinals) != set(languages):
+        raise StringTableError("instructionTemplates.exitOrdinals needs every language")
+    for language, words in ordinals.items():
+        if not isinstance(words, list) or len(words) != EXIT_ORDINAL_COUNT or \
+                any(not isinstance(word, str) or not word or word != word.strip() or "{" in word
+                    for word in words):
+            raise StringTableError(f"exitOrdinals.{language} must be {EXIT_ORDINAL_COUNT} nonempty words")
+    headings = section.get("compassHeadings")
+    if not isinstance(headings, dict) or set(headings) != set(languages):
+        raise StringTableError("instructionTemplates.compassHeadings needs every language")
+    for language, words in headings.items():
+        if not isinstance(words, list) or len(words) != COMPASS_HEADING_COUNT or \
+                any(not isinstance(word, str) or not word or word != word.strip() or "{" in word
+                    for word in words) or len(set(words)) != len(words):
+            raise StringTableError(
+                f"compassHeadings.{language} must be {COMPASS_HEADING_COUNT} distinct nonempty words")
 
 
 def substitute(document: dict, value, language: str):
@@ -369,8 +466,104 @@ def render_glyphs(document: dict) -> str:
     return json.dumps(content, indent=2, ensure_ascii=False) + "\n"
 
 
+SWIFT_KEYWORDS = frozenset({
+    "associatedtype", "break", "case", "catch", "class", "continue", "default", "defer", "deinit",
+    "do", "else", "enum", "extension", "fallthrough", "false", "fileprivate", "for", "func", "guard",
+    "if", "import", "in", "init", "inout", "internal", "is", "let", "nil", "operator", "private",
+    "protocol", "public", "repeat", "rethrows", "return", "self", "static", "struct", "subscript",
+    "super", "switch", "throw", "throws", "true", "try", "typealias", "var", "where", "while",
+})
+
+
+def swift_identifier(name: str) -> str:
+    """UpperCamelCase JSON name -> lowerCamelCase Swift case ("UTurnOnto" -> "uTurnOnto")."""
+    identifier = name[0].lower() + name[1:]
+    return f"`{identifier}`" if identifier in SWIFT_KEYWORDS else identifier
+
+
+def swift_string(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    if any(ord(character) < 0x20 for character in escaped):
+        raise StringTableError(f"{text!r}: control characters are not allowed in templates")
+    return '"' + escaped + '"'
+
+
+SWIFT_LANGUAGE_CASES = {code: swift_identifier(identifier) for code, identifier in LANGUAGE_IDENTIFIERS.items()}
+
+
+def render_swift_templates(document: dict) -> str:
+    section = instruction_templates(document)
+    languages = section["languages"]
+    templates = section["templates"]
+    lines = [
+        f"// Generated by {GENERATOR} from esp32/i18n/device-strings.json. Do not edit.",
+        "// Turn instruction and spoken-direction templates; see docs/device-strings.md.",
+        "",
+        "/// A language turn instructions and spoken directions can be written in.",
+        "nonisolated enum NavigationInstructionLanguageV1: String, CaseIterable, Codable, Hashable, Sendable {",
+    ]
+    lines += [f'    case {SWIFT_LANGUAGE_CASES[code]} = "{code}"' for code in languages]
+    lines += [
+        "}",
+        "",
+        "/// One sentence form. `NavigationInstructionWriterV1` fills its `{name}`",
+        "/// placeholders; the note for translators is in device-strings.json.",
+        "nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable, Sendable {",
+    ]
+    lines += [f'    case {swift_identifier(t["name"])} = "{t["name"]}"' for t in templates]
+    lines += ["", "    /// The placeholders the template fills, in English order.",
+              "    var placeholders: [String] {", "        switch self {"]
+    by_placeholders: dict[tuple, list[str]] = {}
+    for template in templates:
+        key = tuple(template_placeholders(template["en"]))
+        by_placeholders.setdefault(key, []).append(swift_identifier(template["name"]))
+    for key, cases in sorted(by_placeholders.items()):
+        lines.append("        case " + ",\n             ".join("." + case for case in cases) + ":")
+        lines.append("            return [" + ", ".join(f'"{name}"' for name in key) + "]")
+    lines += ["        }", "    }", "}", "",
+              "nonisolated enum NavigationInstructionTemplatesV1 {",
+              "    static func text(",
+              "        _ template: NavigationInstructionTemplateV1,",
+              "        in language: NavigationInstructionLanguageV1",
+              "    ) -> String {",
+              "        switch language {"]
+    lines += [f"        case .{SWIFT_LANGUAGE_CASES[code]}: return {SWIFT_LANGUAGE_CASES[code]}(template)"
+              for code in languages]
+    lines += ["        }", "    }", "",
+              f"    /// The word for roundabout exit 1 to {EXIT_ORDINAL_COUNT} that `RoundaboutTakeExit` names.",
+              "    static func exitOrdinal(_ exit: Int, in language: NavigationInstructionLanguageV1) -> String? {",
+              f"        guard (1...{EXIT_ORDINAL_COUNT}).contains(exit) else {{ return nil }}",
+              "        let words: [String]",
+              "        switch language {"]
+    for code in languages:
+        words = ", ".join(swift_string(word) for word in section["exitOrdinals"][code])
+        lines.append(f"        case .{SWIFT_LANGUAGE_CASES[code]}: words = [{words}]")
+    lines += ["        }", "        return words[exit - 1]", "    }", "",
+              "    /// The word for a compass heading that `DepartHeading` and `WalkHeading` name.",
+              "    static func compassHeading(",
+              "        _ heading: NavigationCompassHeadingV1,",
+              "        in language: NavigationInstructionLanguageV1",
+              "    ) -> String {",
+              "        let words: [String]",
+              "        switch language {"]
+    for code in languages:
+        words = ", ".join(swift_string(word) for word in section["compassHeadings"][code])
+        lines.append(f"        case .{SWIFT_LANGUAGE_CASES[code]}: words = [{words}]")
+    lines += ["        }", "        return words[heading.rawValue]", "    }"]
+    for code in languages:
+        lines += ["", f"    private static func {SWIFT_LANGUAGE_CASES[code]}(",
+                  "        _ template: NavigationInstructionTemplateV1", "    ) -> String {",
+                  "        switch template {"]
+        lines += [f"        case .{swift_identifier(t['name'])}: return {swift_string(template_text(t, code))}"
+                  for t in templates]
+        lines += ["        }", "    }"]
+    lines += ["}", ""]
+    return "\n".join(lines)
+
+
 def outputs(document: dict) -> list[tuple[Path, str]]:
-    return [(HEADER_OUTPUT, render_header(document)), (GLYPHS_OUTPUT, render_glyphs(document))]
+    return [(HEADER_OUTPUT, render_header(document)), (GLYPHS_OUTPUT, render_glyphs(document)),
+            (SWIFT_TEMPLATES_OUTPUT, render_swift_templates(document))]
 
 
 def update(path: Path, content: str, check: bool) -> bool:

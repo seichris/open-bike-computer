@@ -83,9 +83,10 @@ nonisolated struct SavedRouteStretchV1: Codable, Equatable, Sendable {
     }
 }
 
-/// The words for a route's walks and ferries: the sentence added to the
-/// instruction where a walk begins, and the line under a plan's headline
-/// and on a saved route's card.
+/// The words for a route's walks and ferries: the line under a plan's
+/// headline and on a saved route's card. The walk notice in a turn
+/// instruction is written from the instruction templates
+/// (`NavigationInstructionWriterV1.walkNotice`).
 /// Lengths read in the rider's units, like the headline: metres and
 /// kilometres, or feet and miles on an iPhone set to miles.
 nonisolated enum RouteStretchFormat {
@@ -98,29 +99,7 @@ nonisolated enum RouteStretchFormat {
         usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
         locale: Locale = .current
     ) -> String {
-        func number(_ value: Double, fractionDigits: Int = 0) -> String {
-            value.formatted(.number.precision(.fractionLength(fractionDigits)).locale(locale))
-        }
-        if usesMetricSystem {
-            // To the nearest 10 m, as a rider reads a short distance.
-            return meters < 995
-                ? "\(number((meters / 10).rounded() * 10)) m"
-                : "\(number(meters / 1_000, fractionDigits: 1)) km"
-        }
-        let feet = meters * feetPerMeter
-        return feet < 975
-            ? "\(number((feet / 50).rounded() * 50)) ft"
-            : "\(number(meters / metersPerMile, fractionDigits: 1)) mi"
-    }
-
-    /// "Walk your bike 200 m." Kept short: the bike computer shows 63 bytes
-    /// of an instruction, and this follows the turn it belongs to.
-    static func walkNotice(
-        meters: Double,
-        usesMetricSystem: Bool = RouteClimbV1.riderUsesMetricSystem,
-        locale: Locale = .current
-    ) -> String {
-        "Walk your bike \(length(meters, usesMetricSystem: usesMetricSystem, locale: locale))."
+        NavigationInstructionWriterV1.length(meters, usesMetricSystem: usesMetricSystem, locale: locale)
     }
 
     /// "Includes 400 m on foot and a 1.8 km ferry.", or nil for a route
