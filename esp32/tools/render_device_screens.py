@@ -106,11 +106,14 @@ HARNESS_SOURCES = (
     "tools/device_screen_render/scenes_misc.cpp",
     "tools/device_screen_render/scenes_self_check.cpp",
 )
-# Library folders the firmware's build puts on the include path (PlatformIO's
-# library finder), relative to esp32/. lib/maps/src is left out on purpose: its
-# maps.hpp is replaced by the harness's include/maps.hpp.
+# Project include and library folders the firmware's build puts on the include
+# path (PlatformIO's include/ and library finder), relative to esp32/. The
+# harness's include/ stays first so its host stand-ins (such as hal.hpp) take
+# precedence. lib/maps/src is left out on purpose: its maps.hpp is replaced by
+# the harness's include/maps.hpp.
 INCLUDE_FOLDERS = (
     "tools/device_screen_render/include",
+    "include",
     "lib/gui/src",
     "lib/images/src",
     "lib/ble_navigation",
@@ -196,13 +199,13 @@ static inline void *heap_caps_aligned_alloc(size_t alignment, size_t size, unsig
 
 
 def mirror(destination: Path) -> None:
-    """esp32/lib and the harness, as real folders of file links, with the
-    harness's shadow headers in place of the files they stand in for."""
+    """esp32/include, esp32/lib and the harness, as real folders of file links,
+    with the harness's shadow headers in place of the files they stand in for."""
     shadow = HARNESS / "shadow"
-    for top in ("lib", "tools/device_screen_render"):
+    for top in ("include", "lib", "tools/device_screen_render"):
         source_root = ESP32_ROOT / top
         for directory, folders, files in os.walk(source_root):
-            folders[:] = sorted(f for f in folders if f != "shadow")
+            folders[:] = sorted(f for f in folders if Path(directory, f) != shadow)
             relative = Path(directory).relative_to(ESP32_ROOT)
             (destination / relative).mkdir(parents=True, exist_ok=True)
             for name in files:

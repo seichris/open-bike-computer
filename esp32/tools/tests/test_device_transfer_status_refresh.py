@@ -98,6 +98,15 @@ static std::atomic<uint16_t> activePeerMtu{185};
 static constexpr uint16_t BLE_HS_CONN_HANDLE_NONE = 0xffff;
 static uint16_t activeConnHandle = 1;
 static bool bleSessionAuthenticated = true;
+struct Recipient { uint64_t session = 0; };
+static Recipient pendingDeviceTransferStatusRecipient;
+struct TestLink {
+  Recipient recipient() const { return {1}; }
+  bool owns(Recipient r) const { return signedIn() && r.session == 1; }
+  uint16_t mtu;
+  bool signedIn() const { return activeConnHandle != BLE_HS_CONN_HANDLE_NONE; }
+};
+static TestLink ownerLink() { return {activePeerMtu.load()}; }
 static ble_transfer::PendingRequest pendingTransferControl;
 static std::string currentBody;
 static std::deque<std::string> transport;
@@ -113,14 +122,28 @@ enum class WakeReason { Ble };
 void notify(WakeReason) {}
 }
 static std::string genericTransferStatusJson() { return currentBody; }
-static uint8_t deferredNotificationAvailableCapacity() { return capacity - transport.size(); }
-static bool notifyAuthenticatedNavigation(NimBLECharacteristic *, const uint8_t *data, size_t size) {
+enum class NotificationKind { Control, Bulk };
+static size_t queueLimit(NotificationKind kind) {
+  return kind == NotificationKind::Bulk
+             ? capacity - ble_notification_dispatch_policy::kControlReplyReserve
+             : capacity;
+}
+static uint8_t deferredNotificationAvailableCapacity(
+    NotificationKind kind = NotificationKind::Bulk) {
+  const size_t limit = queueLimit(kind);
+  return transport.size() < limit ? static_cast<uint8_t>(limit - transport.size()) : 0;
+}
+static bool notifyAuthenticatedNavigation(NimBLECharacteristic *, const uint8_t *data,
+                                          size_t size, NotificationKind kind, Recipient recipient) {
+  assert(ownerLink().owns(recipient));
   if (size + 22U + 3U > activePeerMtu.load() || size + 22U > kDeferredNotificationBytes)
     ++oversizedProtectionAttempts;
   if (!bleSessionAuthenticated || activeConnHandle == BLE_HS_CONN_HANDLE_NONE ||
-      transport.size() == capacity || size + 22 > activePeerMtu.load() - 3U ||
+      transport.size() >= queueLimit(kind) || size + 22 > activePeerMtu.load() - 3U ||
       size + 22 > kDeferredNotificationBytes) return false;
   const std::string frame(reinterpret_cast<const char *>(data), size);
+  if (frame.substr(0, 4) == "DSTS" || frame.substr(0, 4) == "DSTC")
+    assert(kind == NotificationKind::Bulk);
   if (frame.substr(0, 4) == "DSTC" && rejectNextChunk) {
     rejectNextChunk = false;
     return false;
@@ -198,7 +221,8 @@ int main() {
     assert(pendingDeviceTransferStatusChunks.nextIndex() == sent);
     for (auto reply : {"CAP2", "RAK1"}) {
       assert(notifyAuthenticatedNavigation(
-          &characteristic, reinterpret_cast<const uint8_t *>(reply), 4));
+          &characteristic, reinterpret_cast<const uint8_t *>(reply), 4,
+          NotificationKind::Control, ownerLink().recipient()));
       pumpPendingDeviceTransferStatusChunks();
       assert(pendingDeviceTransferStatusChunks.nextIndex() == sent);
     }

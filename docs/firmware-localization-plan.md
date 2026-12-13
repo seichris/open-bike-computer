@@ -460,15 +460,15 @@ one. This is app-only and does not depend on the firmware.
 
 `docs/ble-protocol.md` is the source of truth, and
 `protocol/ride-ble-contract-v1.json` generates the constants for both sides.
-Step 2's Bluetooth part took the numbers below: client version `41`, extended
-bit `12`, CAP2 record `7`, map setting `42`, separator byte `0x1F`. Firmware
+Step 2's Bluetooth part took the numbers below: client version `43`, extended
+bit `14`, CAP2 record `7`, map setting `42`, separator byte `0x1F`. Firmware
 stores the language in the existing `mapSettings` NVS namespace (there is no
 `lib/settings`); the language API is in `lib/i18n/i18n.hpp` (see
 `docs/device-strings.md`, "The active language").
 
 | Change | What | Firmware | iPhone and Watch |
 | --- | --- | --- | --- |
-| Capability | Client version `41`, CAP2 extended bit `12`, `device_language_v1`: the record, the setting and the two-part instructions below, all in step 2. | `ride_ble_protocol.generated.hpp`, `device_capabilities_protocol.hpp`, `ble_navigation.cpp` | `RideBLEProtocol.generated.swift`, `BLEManager.swift`; the Watch reads the same record |
+| Capability | Client version `43`, CAP2 extended bit `14`, `device_language_v1`: the record, the setting and the two-part instructions below, all in step 2. | `ride_ble_protocol.generated.hpp`, `device_capabilities_protocol.hpp`, `ble_navigation.cpp` | `RideBLEProtocol.generated.swift`, `BLEManager.swift`; the Watch reads the same record |
 | What the device has | A new CAP2 record (type `7`): the languages in this image as a bit set, the active language, the letter set its fonts hold (`0` ASCII as today, `1` Western European, `2` Central European), | `ble_navigation.cpp`, new `lib/i18n` | `NavigationProtocol.swift` (`DeviceText.drawable` takes the letter set), device settings screen |
 | Set the language | Map setting `42` on `2A73`: one number per language, `0` English. Stored in NVS. Sent after negotiation and when the app's language or the override changes. Reset to `0` when the owner is removed. | `map_setting_packet.hpp`, `lib/settings`, `device_ownership.cpp` (reset only) | `BLEManager.swift`, settings model |
 | Instructions | Action and street as two parts, each up to 120 bytes, in the device's language | `ble_navigation.cpp`, `navScr.cpp`, `mapGuidanceLayout.hpp`, `mapGuidanceOverlay.cpp` | `NavigationProtocol.swift` (`NavigationPacketBuilder`), `RideShared/MapKitStepLanguage.swift`, `RouteInstructionLanguage.swift`, `NavigationRouteContract.swift`, `WatchNavigationManager.swift` |
@@ -483,7 +483,7 @@ is one).
 
 **No compatibility path.** The app from step 2 on speaks only the new form
 and keeps no writer for today's one-part English packet. A Bicino whose
-firmware does not advertise bit `12` is asked to update through the app's
+firmware does not advertise bit `14` is asked to update through the app's
 existing firmware-update flow before it navigates; the firmware and the app
 of each step are released together. The minimum client version is recorded
 in `docs/ble-protocol.md` as usual.
@@ -640,7 +640,7 @@ production image.
 | Step | Delivers | Size | Board check | Rides on |
 | --- | --- | --- | --- | --- |
 | **1. String table, English only** | Every device string moved into the string file and looked up by name. The generator, the tests of section 7, the measuring test and the render check with its English baseline (`esp32/i18n/renders/baseline-en.json`, 348 frames) exist, for English. Text-bearing parts moved out of `mainScr.cpp`. | About +5 KB (estimate) | None beyond the release's usual start-up check. The render baseline was captured after the string table, so it shows the table's English, not a before-and-after comparison of the move. | Any firmware release. No app change. |
-| **2. Letters, language plumbing and instructions** | Starts from the English render baseline: the new letters must leave every English frame identical unless a change is intended and the baseline is updated in the same pull request. The 211 Western and Central European letters in all fonts. Capability bit `12`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75, 2.06 and the 1.75 GNSS variant, each its own gate: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens; a one-part packet still drawn whole. E-paper: names on its panel. A spoken ride on a phone per language. | A route-service deploy, then firmware for every shipped target after its gate, then the app (section 5, "Release order and recovery"). The app asks older firmware to update. |
+| **2. Letters, language plumbing and instructions** | Starts from the English render baseline: the new letters must leave every English frame identical unless a change is intended and the baseline is updated in the same pull request. The 211 Western and Central European letters in all fonts. Capability bit `14`, the device record, the language setting (English the only language in the image). The app's template writer for all seven languages, English included; action and street sent as two parts of up to 120 bytes; device status texts chosen by state; speech in the app's language. The route service returns `street` and `exit`. Names keep their marks. | +225,618 bytes of letters (measured), about +2 KB of code (estimate) | 1.75, 2.06 and the 1.75 GNSS variant, each its own gate: sample names at every font size; a simulated route on the Navigation and Map + Navigation screens; a one-part packet still drawn whole. E-paper: names on its panel. A spoken ride on a phone per language. | A route-service deploy, then firmware for every shipped target after its gate, then the app (section 5, "Release order and recovery"). The app asks older firmware to update. |
 | **3. German, French, Spanish, Italian** | The device's own screens in four languages. The app's "Bicino language" choice, each language's dates and decimal comma, layout fixes, the Ride Stats preview per language. | About +20 KB (estimate) | 1.75 and 2.06: one pass through every screen in the longest language, plus the screens the measuring test flagged, in each language. GNSS: start-up and one screen. E-paper: its own strings. | One firmware release and one app release. |
 | **4. Chinese, both variants** | The device's screens and instruction wording in Traditional and Simplified Chinese from fonts in the image, with 16 px as the smallest Chinese size. Street and place names in Latin letters. | About +250 KB (estimate) | 1.75 and 2.06: every screen, with attention to 16 px text and line breaks. A ride with moving numbers for frame time. Not e-paper. | One firmware release and one app release. |
 
@@ -671,9 +671,9 @@ gate.
   with their titles. A language change has to rebuild them or wait for a
   restart. I did not check whether the rebuild that a screen-layout change
   already triggers can be reused.
-- **Protocol numbers.** Client version `41`, bit `12`, record `7` and setting
-  `42` are free on `main` today. The Music and two-link branches are open and
-  may take some first.
+- **Protocol numbers.** Explicit leases took client version `41`/bit `12` and
+  the Music pairing lifecycle took client version `42`/bit `13`; device
+  language uses client version `43`, bit `14`, record `7` and setting `42`.
 - **A Bicino that misses the update.** With no compatibility path, a board
   whose firmware predates step 2 gets no turn instructions until it is
   updated. The app's update flow has to make that one tap. Recovery is a

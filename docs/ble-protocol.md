@@ -383,9 +383,62 @@ Watch must then send protected `LEASE_CLAIM`. `LEASE_RENEW` and
 `LEASE_RELEASE` gives it up. The holder identity includes the full controller
 ID, a fresh non-zero authentication-session ID, and role. Every accepted ride
 write refreshes the lease. Disconnect, revocation, or timeout releases it.
-Owner sessions claim during authentication and may reclaim an expired lease on
+In released firmware, owner sessions claim during authentication and may reclaim an expired lease on
 their first ride write for compatibility with iPhone versions predating the
 lease commands. A scoped Watch never receives that compatibility bypass.
+
+#### Experimental explicit leases and Music
+
+These extensions are gated by the build and the client version. Keep the
+[physical acceptance gates](plans/two-link-ble-plan.md) open until measured.
+They reuse the existing authenticated channels and add no characteristic.
+
+| Client version | CAP2 extended bit | Meaning |
+| --- | --- | --- |
+| 41+ | 12 | Explicit owner leases and protected `SESSION_END` |
+| 42+ | 13 | Music pairing lifecycle on a compatible board |
+
+In this profile sign-in creates a control session. A new owner sends `CAPS`
+with its client version first. The owner mode becomes explicit on that
+request. Its ride queue waits for a valid reply and `LEASE_OK`. Old owners
+can take a free, unreserved lease with their first ride write. Position
+alone moves the map only when no other writer or reservation exists. In
+extended position packets an absent distance, elapsed time and Route Left
+are each encoded as little-endian `0xffffffff`. Only a writer supplies
+ride totals. Watch sessions always require a claim.
+
+The phone claims on ride demand, renews while leading and releases when
+drained. On unexpected Watch loss the reservation lasts a provisional 120 s.
+A new Watch attempt can reclaim it. An ordinary owner claim receives
+`ERROR|lease_reserved`. Only a rider choosing Continue on iPhone authorizes
+`LEASE_CLAIM|handback`. A live writer still wins with `ERROR|lease_busy`.
+A Watch receives `ERROR|owner_busy` during an incompatible owner operation.
+Settings remain available while yielded. Disruptive changes return
+`ERROR|ride_active`. `SESSION_END` releases only the caller and allows
+an independently encrypted media connection to remain.
+
+Each owner session reads a protected `LINK_STATUS|<nonce>` and repeats it
+before accepting a Watch prepare. A nonce is 1–16 lowercase hexadecimal
+characters. A prepare uses a leading `f` to request fast advertising.
+The protected reply is
+`LINK_STATUS|<nonce>|<connectedYield>|<bond>|<encrypted>|<watchLeads>`.
+Flags use 0 or 1. Bond states are `none`, `stored`, `encrypted`, `retiring`.
+A fresh positive status and a compatible Watch request allow connected
+yield. The phone stays silent for ride, position and renewal until release.
+A stale reply or timeout falls back to ending the session. Legacy peers use
+CoreBluetooth cancellation. WatchConnectivity carries optional
+`supportsConnectedYield` and `connectedYield` booleans, so older versions
+can omit both.
+
+Only a rider-initiated Pair opens the Music pairing window. `BOND_RETIRE`
+stops Music and keeps keys through restarts. The rider forgets the matching
+entry in iOS Bluetooth settings. `BOND_ERASE` removes keys only after
+encryption has ended. `BOND_CANCEL` resumes normal operation. Successful
+changes reply using the same status layout with `bond` in place of a nonce.
+A still-encrypted or failed change returns `ERROR|bond_encrypted` or
+`ERROR|bond_change_failed`.
+
+#### Watch selection and reconciliation
 
 The iPhone publishes the active ownership-v2 DeviceID to Watch in a versioned
 `applicationContext` field. Watch filters its device-local Keychain credentials
@@ -1241,7 +1294,7 @@ Current setting IDs:
 | `12` | Device brightness | Whole-number percent. Firmware clamps the signed value to `5...100`, saves the normalized value in NVS, and applies it from the display task. First boot defaults to `100`; the saved value is restored across reboot and display sleep/wake. |
 | `13` | Enabled main screens mask | bit 0 Map, bit 1 Navigation, bit 2 Ride Stats, bit 3 Map + Navigation, bit 4 Battery Status; optional bit 5 World Radio, bit 6 Elevation and bit 7 Nearby only in qualifying firmware. Invalid or empty masks fall back to the five ordinary screens, not the opt-in screens. Existing four-screen configurations enable Battery Status once during migration, after which it remains user-toggleable. |
 | `14` | Default main screen | `0` Map, `1` Navigation, `2` Ride Stats, `3` Map + Navigation, `4` Battery Status; optional `5` World Radio, `6` Elevation and `7` Nearby. Invalid or disabled defaults prefer Map + Navigation, then the first enabled fallback screen. |
-| `15` | Disconnected sleep timeout | seconds before deep sleep while not connected to the app: `60`, `120`, `300`, `600`; `0` disables automatic disconnected sleep. An unclaimed device waiting to be added applies a minimum 600-second registration grace period; `0` still disables automatic disconnected sleep. |
+| `15` | Automatic sleep timeout | Idle seconds before deep sleep. Values are `60`, `120` (default), `300`, `600` and `0` (Never). Unclaimed devices get at least 600 seconds unless set to Never. A connection alone no longer prevents sleep. Older firmware counts only disconnected time. See [whole-device sleep](firmware-power-management.md#automatic-sleep). |
 | `16` | Map + Navigation minimum polygon size | `0...50` |
 | `17` | Map + Navigation detail level | `0` low, `1` medium, `2` high |
 | `18` | Map + Navigation route line width | `2...48` |
@@ -1267,7 +1320,7 @@ Current setting IDs:
 | `38` | Display inactivity timeouts | Atomic `Int32LE` pair: low 16 bits are seconds before dimming and high 16 bits are seconds before panel off. Defaults are `15` and `45`. Firmware accepts dim `5...600`, off `10...3600`, and requires off to be at least five seconds later than dim. The pair is persisted as one NVS value. |
 | `39` | Friend marker size | Percent of the normal friend marker, clamped to `100...300`; defaults to `100` and is persisted as `friendScale`. One global value for every map screen (Map, Map + Navigation and terrain/topographic Map instances); portraits, initials, distances and grouped counts scale together around the rider. The iPhone offers `100`, `125`, `150`, `200`, `250` and `300`, uses the same value for its own map, and sends it only after extended capability bit `1`. |
 | `40` | Map + Navigation battery saving | See the CAP2 TLV type `6` description below: `0` keeps the rider arrow fixed over a moving map, `1` moves the arrow over a map held between redraws. |
-| `42` | Device language | The language the device draws its own text in, one `LanguageId`: `0` English, `1` German, `2` Spanish, `3` French, `4` Italian, `5` Simplified Chinese, `6` Traditional Chinese (`device_language.languages` in the contract; numbers never change, new languages are appended). An unknown value, or a language this image has no table for, is English. Firmware stores the language it applied as `language` in the `mapSettings` namespace (written only when it changes), applies it at boot before the first screen, and sets it back to English when the owner is removed. iOS sends it to firmware with extended bit `12` after capability negotiation and again when the app's language or the rider's Bicino language choice changes; the Bicino language picker stores an override per paired device. The default follows the app. Unsupported choices resolve to English. A change refreshes live labels and the stored destination status on the UI task. |
+| `42` | Device language | The language the device draws its own text in, one `LanguageId`: `0` English, `1` German, `2` Spanish, `3` French, `4` Italian, `5` Simplified Chinese, `6` Traditional Chinese (`device_language.languages` in the contract; numbers never change, new languages are appended). An unknown value, or a language this image has no table for, is English. Firmware stores the language it applied as `language` in the `mapSettings` namespace (written only when it changes), applies it at boot before the first screen, and sets it back to English when the owner is removed. iOS sends it to firmware with extended bit `14` after capability negotiation and again when the app's language or the rider's Bicino language choice changes; the Bicino language picker stores an override per paired device. The default follows the app. Unsupported choices resolve to English. A change refreshes live labels and the stored destination status on the UI task. |
 | `41` | Local time | The phone's local wall-clock rule for the Clock screen, as one `Int32LE`: bits 0-15 are the signed UTC offset in minutes (`-720...840`, daylight saving included) and bit 16 selects a 12-hour face; any other bit set, or an offset outside the range, is rejected. Persisted as `localTime` so the face is right before the phone reconnects; the RTC and system clock stay UTC. iOS sends it after capability negotiation to firmware that advertises screen type `10`, and again when the phone's time zone, daylight-saving offset or 12/24-hour style changes. Firmware without the Clock screen ignores it and stores nothing. A device that stays disconnected across a daylight-saving change is one hour off until the next connection. |
 
 iOS resends a state setting whose acknowledged write fails at the ATT layer:
@@ -1860,23 +1913,26 @@ extended bits `8` and `9`, fine hillshade and 3D Terrain on Map + Navigation
 (see the terrain notes below). Version `39` requests extended bit `10`, the
 Map + Navigation Show Street Name setting, and version `40` extended bit `11`,
 its Turn Panel Size; firmware with screen configuration advertises both.
-Version `41` requires extended bit `12`, the device language (see
+Version `41` requests extended bit `12`, explicit owner leases, and version
+`42` extended bit `13`, the Music pairing lifecycle (see
+[Experimental explicit leases and Music](#experimental-explicit-leases-and-music)).
+Version `43` requires extended bit `14`, the device language (see
 [Device language](#device-language)).
-The current iPhone client negotiates version `41`; older direct Watch clients
+The current iPhone client negotiates version `43`; older direct Watch clients
 remain valid at version `23`. Bit `23` remains the
 renderer replay capability and must never be interpreted as World Radio.
 
 ### Device language
 
-Extended bit `12`, `device_language_v1`, covers three parts that ship
+Extended bit `14`, `device_language_v1`, covers three parts that ship
 together: CAP2 TLV type `7` below, map setting `42` (see
 [Map Settings](#map-settings-2a73)) and the two-part turn instruction (see
 [Navigation instruction](#navigation-instruction)). Every firmware with it
-sends bit `12` and TLV `7` to every CAP2 client (client version `10` and
+sends bit `14` and TLV `7` to every CAP2 client (client version `10` and
 later), like TLV `6`: a client that does not know them skips them, and the
 Watch reads the letter set at its own client version and, like the iPhone,
-sends turns only to firmware with bit `12`. An iPhone app at client
-version `41` or later does not navigate a Bicino without bit `12`: it sends no
+sends turns only to firmware with bit `14`. An iPhone app at client
+version `43` or later does not navigate a Bicino without bit `14`: it sends no
 turns, shows "Update your Bicino's firmware to see turn directions on it." when
 navigation starts, and offers the update through the usual firmware-update
 check. The navigation clear still goes out.
@@ -1890,7 +1946,7 @@ TLV `7` is five bytes:
 | 3 | Active `LanguageId` (the setting-42 numbers), always one of the available languages |
 | 4 | Letter set its fonts hold: `0` ASCII, `1` Western European, `2` Central European |
 
-Bit `12` without TLV `7`, or TLV `7` without bit `12`, rejects the capability
+Bit `14` without TLV `7`, or TLV `7` without bit `14`, rejects the capability
 response, as does a record without English or with an active language that is
 not available. A letter set this app does not know is read as the largest it
 knows: each set holds every letter of the sets before it. The firmware's
@@ -1936,7 +1992,7 @@ Extended bit `4` requires exactly one TLV type `4`, length `8`:
 | 2 | UInt8 bitmask | bit 0 physical buttons, bit 1 touch |
 | 3–4 | UInt16LE | Logical display width |
 | 5–6 | UInt16LE | Logical display height |
-| 7 | UInt8 bitmask | bit 0 brightness, 1 display rotation, 2 tap-to-cycle, 3 continuous camera, 4 disconnected sleep |
+| 7 | UInt8 bitmask | bit 0 brightness, 1 display rotation, 2 tap-to-cycle, 3 continuous camera, 4 automatic sleep (setting 15, including older disconnect-only firmware) |
 
 The 3.97 board sends kind `2`, buttons `1`, dimensions `480 × 800`, settings
 `0`. AMOLED boards send kind `1`, buttons/touch `3`, their existing dimensions,
@@ -2370,7 +2426,7 @@ unsupported background start fails instead of pretending the route is pending:
 ```
 
 State `1` is calculating, `2` started, `3` failed, and `4` stale. Messages are
-at most 64 UTF-8 bytes. Firmware with the device language (extended bit `12`)
+at most 64 UTF-8 bytes. Firmware with the device language (extended bit `14`)
 ignores the message: it shows its own sentence for the state in its own
 language (`Starting navigation...`, `Navigation started`, `Could not start
 navigation`, `Destination list changed`) and stores the status as that text's
@@ -2555,10 +2611,12 @@ to `min(128, MTU - 32)` bytes. Chunking requires an MTU above 32. The app
 reassembles chunks by transfer id and accepts both forms.
 
 Map, device, screen and renderer snapshots pause when two or fewer slots
-remain in the eight-entry notification queue. This leaves room for a
+remain in the eight-entry per-link notification queue. This leaves room for a
 capability reply (`CAP2`, including the active language) and a ride
-acknowledgement. Each producer resumes at its next unsent chunk as the queue
-drains. Frames stay in authentication sequence order.
+acknowledgement (`RAK1`). Each producer resumes at its next unsent chunk as
+the queue drains. All frames stay in FIFO order so protected sequence numbers
+remain ordered. Other control replies can still occupy the reserved slots;
+see the [acknowledgement retry diagnostics](diagnostics-v2.md) for that case.
 
 Generic device-transfer status uses the equivalent `DSTS{...}` direct response
 or `DSTC` chunk header. Firmware keeps an incomplete `DSTC` snapshot on the

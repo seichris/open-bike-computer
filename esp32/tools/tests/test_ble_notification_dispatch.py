@@ -99,7 +99,7 @@ class BLENotificationDispatchTests(unittest.TestCase):
             ),
         ):
             self.assertNotIn("getPeerMTU", producer)
-            self.assertIn("activePeerMtu.load", producer)
+            self.assertIn("ownerLink().mtu", producer)
             self.assertIn("fitsAuthenticatedNotification(", producer)
             self.assertIn("peerMtu, kDeferredNotificationBytes", producer)
 
@@ -139,106 +139,58 @@ class BLENotificationDispatchTests(unittest.TestCase):
         self.assertIn("deferredNotificationEventScheduled.store(false", init)
 
     def test_deregistration_keeps_the_link_for_its_receipt(self):
-        # UNPAIRED2 is a deferred notification on the link that UNPAIR
-        # invalidates. process() used to schedule it and request the local
-        # disconnect in the same pass; the controller then dropped the unsent
-        # receipt and the phone reported a failed deregistration.
-        auth = function_body(
-            BLE_SOURCE, "static void handleAuthPayload(const std::string &frame) {"
-        )
-        compact = "".join(auth.split())
-        self.assertIn(
-            "requestOwnershipDisconnect("
-            "ble_disconnect_diagnostics::LocalCause::OwnershipInvalidated,"
-            "ownership_disconnect_policy::holdMs("
-            "ownershipResult.event==device_ownership::Event::Unpaired,"
-            "firmware_maintenance::active()));",
-            compact,
-        )
-        self.assertNotIn("ownershipDisconnectPending = true", auth)
-        self.assertLess(
-            auth.index("notifyAuthResponse(ownershipResult.response)"),
-            auth.index("requestOwnershipDisconnect("),
-        )
-
-        # The link is older than the unauthenticated-client window by the
-        # time it is deregistered. That deadline must not end the held link:
-        # the request is armed before the session is marked unauthenticated,
-        # and both deadline checks stand down while a request is pending.
-        invalidated = auth[
-            auth.index("if (bleSessionAuthenticated && !ownershipSessionAuthenticated) {"):
-        ]
-        self.assertLess(
-            invalidated.index("requestOwnershipDisconnect("),
-            invalidated.index("bleSessionAuthenticated = false;"),
-        )
-        process_source = "".join(
-            function_body(BLE_SOURCE, "void BLENavigationServer::process()").split()
-        )
-        self.assertEqual(
-            process_source.count(
-                "!unauthTimeoutDisconnectRequested&&"
-                "ownership_disconnect_policy::unauthenticatedDeadlineApplies("
-                "ownershipDisconnectPending)&&"
-                "ble_connection_policy::unauthenticatedDeadlinePassed("
-            ),
-            2,
-        )
-        self.assertEqual(
-            process_source.count("ble_connection_policy::unauthenticatedDeadlinePassed("),
-            2,
-        )
-
-        # Only the request helper arms the disconnect, and a request that is
-        # already pending keeps its deadline.
-        self.assertEqual(BLE_SOURCE.count("ownershipDisconnectPending = true"), 1)
-        request = function_body(BLE_SOURCE, "static void requestOwnershipDisconnect(")
-        self.assertLess(
-            request.index("ownership_disconnect_policy::acceptsRequest("),
-            request.index("ownershipDisconnectHoldMs.store("),
-        )
-        self.assertLess(
-            request.index("ownershipDisconnectRequestedMs.store("),
-            request.index("ownershipDisconnectPending = true"),
-        )
-        self.assertLess(
-            request.index("ownershipDisconnectHoldMs.store("),
-            request.index("ownershipDisconnectPending = true"),
-        )
-        self.assertIn("noteLocalDisconnectCause(cause)", request)
-
-        # Both process() branches (maintenance and normal) wait for the hold,
-        # and the restart after a deregistration uses the same delay.
-        process = function_body(BLE_SOURCE, "void BLENavigationServer::process()")
-        self.assertNotIn("connected && ownershipDisconnectPending", process)
-        self.assertEqual(
-            process.count("if (connected && ownershipDisconnectDue(millis())) {"), 2
-        )
+        owner = (Path(__file__).resolve().parents[2] / "lib" /
+                 "ble_navigation" / "device_ownership.cpp").read_text()
+        unpair = owner[owner.index('if (parts[0] == "UNPAIR"'):]
+        self.assertLess(unpair.index("protectAuthenticatedPayload("),
+                        unpair.index("receiptSink_(link, protectedResponse)"))
+        self.assertLess(unpair.index("receiptSink_(link, protectedResponse)"),
+                        unpair.index("clearOwnerStorage(false, true)"))
+        self.assertIn("notifyAuthResponse(lookupLink(key), receipt, true)", BLE_SOURCE)
+        publish = function_body(BLE_SOURCE, "static void publishSessionsLocked(")
+        self.assertIn("ownership_disconnect_policy::holdMs(", publish)
+        self.assertIn("slot.closeAt = now + hold", publish)
+        self.assertIn("deregistered || (ended && !s.media)", publish)
+        process = function_body(BLE_SOURCE, "void BLENavigationServer::process() {")
+        self.assertEqual(process.count("superviseLinks(deadlineStateRead"), 2)
         self.assertIn("ownership_disconnect_policy::restartDue(", process)
-        due = function_body(BLE_SOURCE, "static bool ownershipDisconnectDue(")
-        self.assertIn("ownership_disconnect_policy::due(", due)
+        supervisor = function_body(BLE_SOURCE, "static void superviseLinks(")
+        self.assertLess(supervisor.index("if (slot.closing)"),
+                        supervisor.index("unauthenticatedDeadlinePassed("))
+        self.assertIn("slot.signedIn() || slot.media", supervisor)
+        drop = function_body(BLE_SOURCE, "static void applyLinkPolicy(")
+        self.assertIn("now - link.closeAt", drop)
+        self.assertLess(drop.index("ble_link_snapshot::Scope::Session"),
+                        drop.index("server->disconnect(link.handle)"))
+        # Revoke transfer authorization on the owner boundary even while
+        # the caller link remains available to deliver the sealed receipt.
+        auth = function_body(BLE_SOURCE, "static void handleAuthPayload(")
+        self.assertLess(auth.index("endOwnerTransport(!nextOwner.signedIn())"),
+                        auth.index("ownershipRestartRequested.store(true)"))
+        end = function_body(BLE_SOURCE, "static void endOwnerTransport(bool requested) {")
+        self.assertIn("clearAuthenticatedBleSession()", end)
+        self.assertIn("DisableOnBleDisconnect", end)
 
-        # The link outlives the command, so transfer authorization ends with
-        # the deregistration itself, before the restart is scheduled.
-        unpaired = auth[auth.index("case device_ownership::Event::Unpaired:"):]
-        unpaired = unpaired[: unpaired.index("case device_ownership::Event::None:")]
-        self.assertLess(
-            unpaired.index("deviceTransferHttp.clearAuthenticatedBleSession()"),
-            unpaired.index("ownershipRestartRequested = true"),
-        )
-        self.assertLess(
-            unpaired.index("ble_transfer::Action::DisableOnBleDisconnect"),
-            unpaired.index("ownershipRestartRequested = true"),
-        )
+    def test_session_and_cccd_checked_on_recipient_before_transport(self):
+        send = function_body(BLE_SOURCE, "sendWireNotification(NimBLECharacteristic *characteristic")
+        self.assertIn("target.subscriptions & subscription", send)
+        self.assertLess(send.index("lookupLink(recipient.link).owns(recipient)"),
+                        send.index("ble_gatts_notify_custom("))
+        self.assertNotIn("getSubscribedCount()", send)
+        self.assertNotIn("characteristic->setValue(", send)
+        self.assertEqual(BLE_SOURCE.count(
+            "void onWrite(NimBLECharacteristic *pChar, ble_gap_conn_desc *desc) override"), 8)
+        self.assertEqual(BLE_SOURCE.count(
+            "const Link source = callbackLink(desc->conn_handle)"), 8)
 
     def test_host_callback_refreshes_peer_mtu_before_deferring_work(self):
-        callback = function_body(BLE_SOURCE, "ScopedNimbleCallback() {")
+        callback = function_body(BLE_SOURCE, "explicit ScopedNimbleCallback(ble_gap_conn_desc *desc) {")
         self.assertIn("NimBLEDevice::getServer()", callback)
         self.assertIn("server->getPeerMTU(connectionHandle)", callback)
-        self.assertIn("activePeerMtu.store(peerMtu", callback)
+        self.assertIn("s.mtu = peerMtu", callback)
         self.assertLess(
             callback.index("server->getPeerMTU(connectionHandle)"),
-            callback.index("activePeerMtu.store(peerMtu"),
+            callback.index("s.mtu = peerMtu"),
         )
 
     def test_host_liveness_probes_cover_callbacks_and_transport(self):
@@ -247,10 +199,10 @@ class BLENotificationDispatchTests(unittest.TestCase):
         # heartbeat stall names the site that held the host task and a slow
         # callback is recorded with its site.
         for signature in (
-            "  void onWrite(NimBLECharacteristic *pChar) override {",
+            "  void onWrite(NimBLECharacteristic *pChar, ble_gap_conn_desc *desc) override {",
             "  void onWrite(NimBLECharacteristic *) override {",
-            "  void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {",
-            "                    ble_gap_conn_desc *desc) override {",
+            "  void onConnect(NimBLEServer *stack, ble_gap_conn_desc *desc) override {",
+            "  void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {",
         ):
             start = 0
             found = 0

@@ -149,7 +149,12 @@ int main() {
   static_assert(ride_ble_protocol_generated::EXTENDED_FRIEND_MARKER_SCALE_V1_MINIMUM_CLIENT_VERSION == 31);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_FEATURE == 4);
   static_assert(ride_ble_protocol_generated::EXTENDED_ROUTE_ELEVATION_V1_MINIMUM_CLIENT_VERSION == 32);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 41);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 43);
+  static_assert(device_capabilities_protocol::EXPLICIT_LEASE_CLIENT_VERSION == 41);
+  static_assert(device_capabilities_protocol::TWO_LINK_CLIENT_VERSION == 42);
+  static_assert(ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_FEATURE == 4096);
+  static_assert(ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE == 8192);
+  static_assert(ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE == 16384);
   // The Map + Navigation street-name setting is extended bit 10 and rides on
   // screen configuration; both boards draw the street line.
   static_assert(ride_ble_protocol_generated::EXTENDED_MAP_NAVIGATION_STREET_NAME_FEATURE == 1024);
@@ -431,22 +436,27 @@ int main() {
              nullptr, 0,
              ride_ble_protocol_generated::EXTENDED_POSITION_SOURCE_METADATA_FEATURE,
              nullptr, phoneOnly) == 0);
-  // Device language (CAP2 record 7, extended bit 12, client version 41):
+  // Device language (CAP2 record 7, extended bit 14, client version 43):
   // version, u16le available languages, active LanguageId, letter set. It
   // follows every other record, and every CAP2 client receives it.
   static_assert(ride_ble_protocol_generated::DEVICE_LANGUAGE_TLV_TYPE == 7);
   static_assert(ride_ble_protocol_generated::DEVICE_LANGUAGE_SETTING_ID == 42);
   static_assert(ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE ==
-                (1UL << 12));
+                (1UL << 14));
   static_assert(ride_ble_protocol_generated::
-                    EXTENDED_DEVICE_LANGUAGE_V1_MINIMUM_CLIENT_VERSION == 41);
-  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 41);
+                    EXTENDED_DEVICE_LANGUAGE_V1_MINIMUM_CLIENT_VERSION == 43);
+  static_assert(ride_ble_protocol_generated::CURRENT_CLIENT_VERSION == 43);
+  static_assert((ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE &
+                 (ride_ble_protocol_generated::EXTENDED_EXPLICIT_LEASE_FEATURE |
+                  ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE)) == 0);
   static_assert(device_capabilities_protocol::DEVICE_LANGUAGE_TLV_BYTES == 7);
   static_assert(device_capabilities_protocol::CAP2_MAX_BYTES == 59);
   assert(!device_capabilities_protocol::supportsDeviceLanguage(9));
   assert(device_capabilities_protocol::supportsDeviceLanguage(10));
   assert(device_capabilities_protocol::supportsDeviceLanguage(27));
   assert(device_capabilities_protocol::supportsDeviceLanguage(41));
+  assert(device_capabilities_protocol::supportsDeviceLanguage(42));
+  assert(device_capabilities_protocol::supportsDeviceLanguage(43));
   uint8_t language[5]{};
   // English and French in the image, French active, Central European letters.
   assert(device_capabilities_protocol::encodeDeviceLanguageRecord(
@@ -486,7 +496,7 @@ int main() {
         nullptr, nullptr, &saving, englishOnly);
     assert(withLanguage == withoutLanguage + 7);
     // Extended word, then Battery Saving, then the language record last.
-    assert(response[9] == 3 && response[12] == 0x10);
+    assert(response[9] == 3 && response[12] == 0x40);
     assert(response[15] == 6 && response[17] == 1);
     assert(response[18] == 7 && response[19] == 5 && response[20] == 1 &&
            response[21] == 1 && response[22] == 0 && response[23] == 0 &&

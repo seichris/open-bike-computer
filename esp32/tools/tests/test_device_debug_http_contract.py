@@ -485,8 +485,8 @@ class DeviceDebugHttpContractTests(unittest.TestCase):
 
     def test_disconnect_and_owner_recovery_revoke_debug_sessions(self):
         disconnect = BLE[
-            BLE.index("void disconnectActive()") :
-            BLE.index("class MyNavCharacteristicCallbacks")
+            BLE.index("static void endOwnerTransport(bool requested) {") :
+            BLE.index("static void resetOwnerCapabilities() {")
         ]
         owner_reset = BLE[
             BLE.index("bool BLENavigationServer::forgetOwner()") :

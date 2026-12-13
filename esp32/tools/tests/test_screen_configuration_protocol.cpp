@@ -416,13 +416,21 @@ static void testClockProfileGate() {
 // Music is a version-only configurable screen that only development
 // touch-panel profiles draw: it needs the bonded link and the GATT client.
 static void testMusicProfileGate() {
+  Document withMusic{}, plain{};
+  withMusic.instanceCount = 1;
+  withMusic.instances[0].type = ScreenType::Music;
+  const MusicEdit old{false, false}, bonded{true, true}, retired{true, false};
+  assert(old.allows(plain, plain));
+  assert(!old.allows(plain, withMusic));
+  assert(!old.allows(withMusic, plain));
+  assert(bonded.allows(withMusic, withMusic));
+  assert(!bonded.allows(withMusic, plain));
+  assert(retired.allows(withMusic, plain));
   static_assert(static_cast<uint8_t>(ScreenType::Music) == 11);
-#if defined(BLE_DEV_RANDOM_IDENTITY) || \
-    !(defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS)
-  static_assert(!MUSIC_SCREEN_ENABLED);
-#else
-  static_assert(MUSIC_SCREEN_ENABLED);
-#endif
+  static_assert(MUSIC_SCREEN_ENABLED == bool(BICINO_TWO_LINK));
+  uint8_t legacy[2 + CAPABILITIES_TLV_VALUE_BYTES]{};
+  assert(encodeCapabilitiesTLV(legacy, sizeof(legacy), false) == sizeof(legacy));
+  assert(!(wire_bytes::readU32(legacy + 6) & screenTypeBit(ScreenType::Music)));
   assert(isSupportedScreenType(ScreenType::Music) == MUSIC_SCREEN_ENABLED);
   uint8_t tlv[2 + CAPABILITIES_TLV_VALUE_BYTES]{};
   assert(encodeCapabilitiesTLV(tlv, sizeof(tlv)) == sizeof(tlv));

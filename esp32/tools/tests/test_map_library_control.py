@@ -50,7 +50,7 @@ namespace operation = device_transfer::durable_operation;
 // The fields of map_stream_install.hpp's snapshot that the resolver reads; the
 // real header needs mbedTLS. The stream session's Failed snapshot itself is
 // exercised in test_map_stream_install.cpp.
-enum class MapStreamInstallState{Idle,Receiving,Failed};
+enum class MapStreamInstallState{Idle,Receiving,Finalizing,Failed};
 struct MapStreamInstallSnapshot{
   MapStreamInstallState state=MapStreamInstallState::Idle;
   std::string sessionId,mapId,manifestReceipt,signedManifestReceipt,errorCode;
@@ -130,7 +130,9 @@ struct Installer {
   }
 };
 struct Activation {
+  struct Snapshot { bool running=false; };
   bool running=false,throwBegin=false;
+  Snapshot snapshot()const{return {running};}
   bool acceptsUploads()const{return !running;}
   void finish(ActivationStatus,std::string,std::string,std::string){running=false;}
   void begin(const std::string&,int){running=true;if(throwBegin){throwBegin=false;throw std::bad_alloc();}}
@@ -146,7 +148,8 @@ struct Owner {bool issued=false;int result=ESP_ERR_TIMEOUT;int dispatches=0;
     return result;
   }
 };
-struct Recovery {bool pending()const{return false;}};
+struct Recovery {bool active=false;bool pending()const{return active;}};
+struct DeferredActivation {bool active=false;bool pending()const{return active;}};
 class MapTransferHttpServer {
 public:
   struct StateGuard {StateGuard(const MapTransferHttpServer&){}};
@@ -170,7 +173,8 @@ public:
   bool libraryAutomaticBlockKnown_=false,streamStorageAvailable_=true,operationTaskSubmitted_=false;
   size_t libraryPageOffset_=0;
   int32_t libraryLatitudeE7_=0,libraryLongitudeE7_=0;
-  std::string operationQuery_;Recovery commitRecovery_;
+  std::string operationQuery_;Recovery commitRecovery_;DeferredActivation deferredActivation_;
+  MapStreamInstallSnapshot streamInstallState_;bool streamStatusActive_=false;
   std::function<bool(void(*)(void*),void*,bool)> storageControlSubmit_;
   bool (*firstViewYield_)()=nullptr;
   bool (*inventoryYield_)()=nullptr;
@@ -199,6 +203,7 @@ public:
   bool setEnabled(bool);
   void setLastError(const std::string&,const std::string&){}
   void beginShutdown();
+  bool hasActiveSleepHoldWork() const;
   void discardIdleLibraryRefreshLocked(const char*);
   bool libraryRetryPending();
   void scheduleLibraryRetry(uint32_t);
@@ -229,6 +234,7 @@ public:
         fixture += between(source, 'std::string MapTransferHttpServer::mapLibraryJson(', 'void MapTransferHttpServer::considerAutomaticMap(')
         fixture += between(source, 'bool MapTransferHttpServer::setEnabled(', 'void MapTransferHttpServer::setLastError(')
         fixture += between(source, 'void MapTransferHttpServer::discardIdleLibraryRefreshLocked(', 'bool MapTransferHttpServer::shutdownQuiescent(')
+        fixture += between(source, 'bool MapTransferHttpServer::hasActiveSleepHoldWork(', 'bool MapTransferHttpServer::requestMapLibrary(')
         fixture += between(source, 'bool MapTransferHttpServer::requestMapLibrary(', 'bool MapTransferHttpServer::requestMapLibraryPage(')
         fixture += between(source, 'void MapTransferHttpServer::considerAutomaticMap(', 'void MapTransferHttpServer::libraryTask(')
         fixture += between(source, 'void MapTransferHttpServer::libraryTask(', 'void MapTransferHttpServer::executeLibraryTask()')
@@ -691,6 +697,39 @@ int main(){using namespace map_transfer;
     refreshing.installer_.settleResult={false,"stream_settle_previous",""};
     refreshing.libraryAction_="refresh";refreshing.executeLibraryTask();
     assert(refreshing.installer_.calls=="SL"&&refreshing.libraryKnown_&&refreshing.libraryError_.empty());
+  }
+
+  {
+    // Sleep-hold classification: user map-library mutations and rollbacks hold
+    // off idle sleep; routine refreshes, coverage suggestions, and MOPS/MSTS
+    // status queries do not.
+    reset();MapTransferHttpServer hold;liveHome(hold);
+    assert(!hold.hasActiveSleepHoldWork());
+    hold.libraryAction_="refresh";
+    assert(!hold.hasActiveSleepHoldWork());
+    hold.libraryAction_="suggest";
+    assert(!hold.hasActiveSleepHoldWork());
+    hold.libraryAction_.clear();
+    hold.operationQuery_=std::string(32,'f');
+    assert(!hold.hasActiveSleepHoldWork());
+    hold.operationQuery_.clear();
+    assert(hold.requestMapLibrary("select","city",std::string(64,'b')));
+    assert(hold.hasActiveSleepHoldWork());
+    hold.executeLibraryTask();
+    // Stays held across the handoff until the renderer acknowledges the switch.
+    assert(hold.libraryAction_.empty()&&hold.pendingRendererAcknowledgement_);
+    assert(hold.hasActiveSleepHoldWork());
+    hold.pendingMapRootTaken_=true;
+    hold.acknowledgeActivatedMapRoot(city().root,true);
+    assert(hold.libraryAction_=="refresh"&&!hold.hasActiveSleepHoldWork());
+    assert(hold.requestMapLibrary("remove","home",std::string(64,'b')));
+    assert(hold.hasActiveSleepHoldWork());
+    hold.libraryAction_.clear();
+    assert(!hold.hasActiveSleepHoldWork());
+    hold.rollbackKind_=MapTransferHttpServer::RollbackKind::Runtime;
+    assert(hold.hasActiveSleepHoldWork());
+    hold.rollbackKind_=MapTransferHttpServer::RollbackKind::None;
+    assert(!hold.hasActiveSleepHoldWork());
   }
 
   MapTransferHttpServer maximum;

@@ -1,4 +1,7 @@
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 
@@ -49,10 +52,11 @@ class DeviceTransferTLSContractTests(unittest.TestCase):
         self.assertIn("pendingDeviceTransferStatusChunks.advance()", pump)
         self.assertNotIn("delay(2)", notify)
 
-        deferred_handler = BLE_SOURCE[
-            BLE_SOURCE.index("static void deferredNotificationEventHandler(") :
-            BLE_SOURCE.index("static void notifyAuthResponse(")
-        ]
+        # The sender and the deferred handler both have forward declarations.
+        start = BLE_SOURCE.index(
+            "static void deferredNotificationEventHandler(struct ble_npl_event *event) {"
+        )
+        deferred_handler = BLE_SOURCE[start:BLE_SOURCE.index("\n}", start)]
         self.assertIn(
             "pendingDeviceTransferStatusContinuation.load(", deferred_handler
         )
@@ -357,6 +361,152 @@ class DeviceTransferTLSContractTests(unittest.TestCase):
         self.assertIn("config.ap.authmode = WIFI_AUTH_WPA2_PSK", runtime)
         self.assertIn("passwordLength < 8", runtime)
         self.assertIn('std::string("https://")', HTTP_SOURCE)
+
+    def test_ble_reconnect_extends_active_transfer_link_grace_within_cap(self):
+        on_connect_start = BLE_SOURCE.index(
+            "void onConnect(NimBLEServer *stack, ble_gap_conn_desc *desc) override {"
+        )
+        on_connect = BLE_SOURCE[
+            on_connect_start : BLE_SOURCE.index("void onMTUChange(", on_connect_start)
+        ]
+        self.assertLess(
+            on_connect.index("if (!link.connected)"),
+            on_connect.index("extendTransferLinkGraceForConnect("),
+        )
+        self.assertLess(
+            on_connect.index("extendTransferLinkGraceForConnect("),
+            on_connect.index("refreshLinkAdvertising()"),
+        )
+
+        begin_marker = "// BEGIN transfer link grace connect extension"
+        end_marker = "// END transfer link grace connect extension"
+        first = BLE_SOURCE.index(begin_marker)
+        connect_extension = BLE_SOURCE[
+            first : BLE_SOURCE.index(end_marker, first) + len(end_marker)
+        ]
+        compiler = shutil.which("c++")
+        self.assertIsNotNone(compiler, "a host C++ compiler is required")
+        fixture = r'''
+#include <cassert>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ble_navigation/ble_link_snapshot.hpp"
+#include "device_transfer/transfer_link_grace_policy.hpp"
+
+using Link = ble_link_snapshot::Link;
+using LinkRole = ble_link_snapshot::Role;
+static ble_link_snapshot::Registry links;
+static Link ownerLink() { return links.byRole(LinkRole::Owner); }
+static std::vector<std::pair<std::string, uint32_t>> graceRecords;
+static void recordTransferLinkGrace(const char *phase, uint32_t durationMs) {
+  graceRecords.emplace_back(phase, durationMs);
+}
+
+struct TransferServerStub {
+  bool graceActive = false;
+  uint32_t lossMs = 0;
+  uint32_t deadlineMs = 0;
+  int extendCalls = 0;
+
+  void startGrace(uint32_t nowMs) {
+    graceActive = true;
+    lossMs = nowMs;
+    deadlineMs = nowMs + transfer_link_grace_policy::graceMs;
+  }
+
+  uint32_t extendBleLinkGraceForLink(uint32_t nowMs) {
+    ++extendCalls;
+    uint32_t remainingMs = 0;
+    if (graceActive &&
+        !transfer_link_grace_policy::graceExpired(nowMs, deadlineMs)) {
+      deadlineMs = transfer_link_grace_policy::extendedDeadlineMs(
+          nowMs, lossMs, deadlineMs);
+      remainingMs = transfer_link_grace_policy::isAfter(deadlineMs, nowMs)
+                        ? deadlineMs - nowMs
+                        : 0;
+    }
+    return remainingMs;
+  }
+} deviceTransferHttp;
+''' + connect_extension + r'''
+int main() {
+  // Inactive grace: arriving link is a clean no-op with no diagnostic record.
+  extendTransferLinkGraceForConnect(1000);
+  assert(graceRecords.empty());
+
+  // Single-link supervision loss at t=1000: slow reconnects extend past 15 s
+  // up to the 45 s cap, recording each extension.
+  deviceTransferHttp.startGrace(1000);
+  assert(deviceTransferHttp.deadlineMs == 16000);
+  extendTransferLinkGraceForConnect(11000);
+  assert(deviceTransferHttp.deadlineMs == 26000);
+  assert(graceRecords.size() == 1 && graceRecords.back().first == "extended" &&
+         graceRecords.back().second == 15000);
+  extendTransferLinkGraceForConnect(23000);
+  assert(deviceTransferHttp.deadlineMs == 38000);
+  assert(graceRecords.size() == 2 && graceRecords.back().second == 15000);
+  extendTransferLinkGraceForConnect(35000);
+  assert(deviceTransferHttp.deadlineMs == 46000);
+  assert(graceRecords.size() == 3 && graceRecords.back().second == 11000);
+
+  // An arriving link at or after expiry never revives the window.
+  extendTransferLinkGraceForConnect(46000);
+  extendTransferLinkGraceForConnect(47000);
+  assert(deviceTransferHttp.deadlineMs == 46000);
+  assert(graceRecords.size() == 3);
+
+  // Two-link interaction: Watch connected while Owner is disconnected still
+  // allows Owner's arriving reconnect link to extend grace.
+  links = {};
+  graceRecords.clear();
+  deviceTransferHttp = {};
+  const auto watch = links.admit(2, 100, 200, true);
+  assert(links.setSession(watch, LinkRole::Watch, 50, 101));
+  deviceTransferHttp.startGrace(2000);
+  extendTransferLinkGraceForConnect(12000);
+  assert(deviceTransferHttp.deadlineMs == 27000);
+  assert(graceRecords.size() == 1 && graceRecords.back().first == "extended");
+
+  // Once an authenticated Owner is present, a second link arriving must not
+  // extend transfer link grace.
+  const auto owner = links.admit(1, 13000, 100, true);
+  assert(links.setSession(owner, LinkRole::Owner, 51, 13001));
+  const int callsBeforeOwnerPresent = deviceTransferHttp.extendCalls;
+  extendTransferLinkGraceForConnect(20000);
+  assert(deviceTransferHttp.extendCalls == callsBeforeOwnerPresent);
+  assert(deviceTransferHttp.deadlineMs == 27000);
+  assert(graceRecords.size() == 1);
+  return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="transfer-link-grace-") as directory:
+            unit = Path(directory) / "grace_connect.cpp"
+            binary = Path(directory) / "grace_connect"
+            unit.write_text(fixture, encoding="utf-8")
+            subprocess.run(
+                [
+                    compiler,
+                    "-std=c++17",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fsanitize=address,undefined",
+                    "-fno-sanitize-recover=all",
+                    "-I",
+                    str(ROOT / "lib"),
+                    str(unit),
+                    "-o",
+                    str(binary),
+                ],
+                check=True,
+            )
+            result = subprocess.run(
+                [str(binary)], capture_output=True, text=True, timeout=30
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

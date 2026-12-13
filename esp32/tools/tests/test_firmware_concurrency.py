@@ -57,12 +57,16 @@ void xSemaphoreGive(void *) {}
 uint32_t millis() { return 100; }
 namespace ui_scheduler { enum class WakeReason { Ble }; unsigned wakes=0;
 void notify(WakeReason) { ++wakes; } }
+#include "ble_navigation/ble_link_snapshot.hpp"
+ble_link_snapshot::Registry links;
+ble_link_snapshot::Link lookupLink(ble_link_snapshot::Key k) { return links.find(k); }
 enum class PendingMapInputType { Route, Gps, Setting };
 struct PendingMapInput {
   bool pending=false, fallback=false;
   uint8_t *data=nullptr;
   unsigned length=0, payloadGeneration=1, gpsArrivals=0;
   PendingMapInputType type=PendingMapInputType::Route;
+  ble_link_snapshot::Recipient source = links.current().recipient();
 };
 struct PendingRouteRideDelivery {
   bool pending=false;
@@ -78,7 +82,7 @@ PendingRouteRideDelivery pendingRouteRideDelivery;
 std::atomic<unsigned> pendingMapInputCount{0}, ridePayloadGeneration{1};
 bool deviceOwnershipReady=false;
 void *deviceOwnershipMutex=nullptr;
-struct { unsigned authenticatedRideLeaseGeneration(unsigned) { return 0; } } deviceOwnership;
+struct { unsigned rideLeaseGeneration(unsigned) { return 0; } } deviceOwnership;
 namespace ride_delivery_protocol { bool leaseMatches(unsigned a,unsigned b) { return a==b; } }
 void noteRideDeliveryMember(unsigned,unsigned,unsigned) {}
 unsigned routeCalls=0, gpsCalls=0;
@@ -101,6 +105,9 @@ void handleMapSettingPayload(const uint8_t *data,size_t,const char *) {
 }
 ''' + drain + r'''
 int main() {
+  const auto handle = links.admit(1, 0, 101, true);
+  assert(links.setSession(handle, ble_link_snapshot::Role::Owner, 456, 1));
+  pendingRouteInput.source = pendingGpsInput.source = links.current().recipient();
   enqueue(1); enqueue(250,true);
   pendingRouteInput.pending=true; pendingGpsInput.pending=true;
   pendingGpsInput.type=PendingMapInputType::Gps;
@@ -121,6 +128,12 @@ int main() {
   for (unsigned tick=0; tick<256 && pendingMapInputCount; ++tick) {
     applied.clear(); processPendingMapInputs(); assert(applied.size()<=4);
   }
+  // A replacement session on the same physical link cannot inherit settings.
+  applied.clear();
+  enqueue(42);
+  assert(links.setSession(handle, ble_link_snapshot::Role::Owner, 457, 2));
+  processPendingMapInputs();
+  assert(applied.empty());
   assert(pendingMapInputCount==0);
 }
 ''')

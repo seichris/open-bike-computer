@@ -11874,12 +11874,20 @@ extension NavigationProtocolTests {
         assertEqual(DeviceBLEProtocol.rendererBenchmarkSampleCapabilityMask, 1 << 23, "CAP2 bit 23 advertises atomic renderer replay samples")
         assertEqual(DeviceBLEProtocol.watchGPSMotionEvidenceV1CapabilityMask, 1 << 25, "CAP2 bit 25 advertises Watch GPS motion evidence")
         assertEqual(DeviceBLEProtocol.rendererBenchmarkWindowPrefix, "RBW1", "ordinary renderer windows stay firmware-compatible")
-        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 41,
-                    "capability version negotiates the device language after the Map + Navigation turn panel size")
-        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature, 1 << 12,
-                    "extended bit 12 advertises the device language")
-        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1MinimumClientVersion, 41,
-                    "the device language requires the version 41 client")
+        assertEqual(DeviceBLEProtocol.deviceCapabilitiesVersion, 43,
+                    "capability version negotiates the device language after explicit leases and Music lifecycle")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedExplicitLeaseFeature, 1 << 12,
+                    "extended bit 12 advertises explicit owner leases")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedExplicitLeaseMinimumClientVersion, 41,
+                    "explicit leases require the version 41 client")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMusicLifecycleFeature, 1 << 13,
+                    "extended bit 13 advertises the Music pairing lifecycle")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedMusicLifecycleMinimumClientVersion, 42,
+                    "the Music pairing lifecycle requires the version 42 client")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature, 1 << 14,
+                    "extended bit 14 advertises the device language")
+        assertEqual(RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1MinimumClientVersion, 43,
+                    "the device language requires the version 43 client")
         assertEqual(RideBLEGeneratedProtocolV1.deviceLanguageTLVType, 7, "the language record is CAP2 type 7")
         assertEqual(RideBLEGeneratedProtocolV1.deviceLanguageSettingID, 42, "the language is map setting 42")
         assertEqual(RideBLEGeneratedProtocolV1.extendedMapNavigationStreetNameFeature, 1 << 10,

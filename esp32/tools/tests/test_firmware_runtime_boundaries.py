@@ -75,6 +75,262 @@ int main() {
 }
 ''')
 
+    def test_owner_lease_reclaim_preserves_same_session_ride_activity(self):
+        generation = section("lib/ble_navigation/ble_navigation.cpp",
+                             "static void advanceRidePayloadGeneration()",
+                             "\n// Native route/GPS timing only;")
+        publish = section("lib/ble_navigation/ble_navigation.cpp",
+                          "static bool publishWriterLocked(",
+                          "\nstatic void writerChanged()")
+        self.run_cpp(r'''
+#include "ble_navigation/ride_controller_lease.hpp"
+#include "ble_navigation/ble_link_snapshot.hpp"
+#include <atomic>
+#include <cassert>
+using namespace ble_link_snapshot;
+using namespace ride_controller_lease;
+Registry links;
+constexpr int portMAX_DELAY = 1;
+template<class F> void withLinkRegistry(int, F fn) { fn(links); }
+struct {
+  Key link{1, 11};
+  uint64_t session = 42;
+  RideControllerLease lease{15000};
+  uint32_t rideLeaseGeneration(uint32_t now) {
+    return lease.isActive(now) ? lease.generation() : 0;
+  }
+  Key rideWriter(uint32_t now) { return lease.isActive(now) ? link : Key{}; }
+  uint64_t sessionId(Key key) const { return key == link ? session : 0; }
+} deviceOwnership;
+std::atomic<uint32_t> ridePayloadGeneration{1}, rideDeliveryLeaseGenerationSnapshot{0};
+struct BLEDebugStats {
+  int gpsSource = 0;
+  bool currentRoute = false, currentManeuver = false, currentWorkout = false;
+  void clearRideActivity() { *this = {}; }
+  template<class F> void updateWith(F fn) { fn(*this); }
+} bleDebugStats;
+''' + generation + publish + r'''
+int main() {
+  auto &owner = deviceOwnership;
+  ControllerIdentity rider{{0x1111, 0x2222}, 42, ControllerRole::Owner};
+  owner.lease.claim(rider, 100);
+  assert(publishWriterLocked(100));
+  bleDebugStats = {5, true, true, true};
+  assert(!publishWriterLocked(500)); // unrelated link event
+  assert(bleDebugStats.gpsSource == 5);
+  assert(publishWriterLocked(15101));
+  assert(!rideDeliveryLeaseGenerationSnapshot && !bleDebugStats.gpsSource);
+  owner.lease.claim(rider, 16000);
+  assert(publishWriterLocked(16000));
+  assert(rideDeliveryLeaseGenerationSnapshot && bleDebugStats.currentRoute &&
+         bleDebugStats.currentManeuver && bleDebugStats.currentWorkout);
+  assert(owner.lease.release(rider));
+  assert(publishWriterLocked(16100, true));
+  assert(!bleDebugStats.currentRoute && !bleDebugStats.currentManeuver &&
+         !bleDebugStats.currentWorkout);
+  owner.lease.claim(rider, 17000);
+  assert(publishWriterLocked(17000));
+  bleDebugStats.currentRoute = true;
+  assert(publishWriterLocked(33000));
+  ++owner.link.generation; // handle reused while the lease is already expired
+  assert(publishWriterLocked(33001) && !bleDebugStats.currentRoute);
+  owner.lease.claim(rider, 34000);
+  assert(publishWriterLocked(34000));
+  bleDebugStats.currentWorkout = true;
+  ++owner.session; // re-authentication on the same connection
+  assert(publishWriterLocked(34001) && !bleDebugStats.currentWorkout);
+}
+''')
+
+    def test_idle_shutdown_drains_ble_inputs_and_protects_maintenance_and_transfers(self):
+        idle_fn = section("src/main.cpp", "static void processIdleShutdown()",
+                          "\n// Builds the LVGL interface:")
+        admission = section("lib/ble_navigation/ble_navigation.cpp",
+                            "uint32_t BLENavigationServer::drainPendingInputsForShutdownCheck()",
+                            "bool BLENavigationServer::rideLeaseMayHoldSleep()")
+        self.run_cpp(r'''
+#include "ble_navigation/disconnected_shutdown_policy.hpp"
+#include "firmware_maintenance/firmware_maintenance.hpp"
+#include <cassert>
+#include <cstdint>
+#include <functional>
+namespace board::power { constexpr bool qualifiedPowerControl = true; }
+namespace pwr_key_wake { constexpr bool kBuildEnabled = false; }
+struct SerialStub {
+  void println(const char *) {}
+  void flush() {}
+  template<class... T> void printf(const char *, T...) {}
+} Serial;
+uint32_t clockMs = 0;
+uint32_t millis() { return clockMs; }
+namespace screen_configuration {
+uint32_t changes = 0;
+uint32_t contentChangeCount() { return changes; }
+}
+struct DisplayTimeouts { uint16_t dimAfterSeconds = 15, displayOffAfterSeconds = 45; };
+struct {
+  DisplayTimeouts timeouts{};
+  uint8_t brightness = 80;
+  bool autoOff = true;
+  DisplayTimeouts displayInactivityTimeouts() const { return timeouts; }
+  uint8_t savedBrightnessPercent() const { return brightness; }
+  bool automaticDisplayOffEnabled() const { return autoOff; }
+} displayPowerManager;
+struct {
+  uint16_t friendMarkerScalePercent = 100;
+  uint8_t tapToSwitchScreens = 0;
+  uint32_t disconnectedSleepTimeoutSeconds = 120;
+} mapRenderSettings;
+bool navBatterySaving = false;
+bool mapNavigationBatterySavingEnabled() { return navBatterySaving; }
+bool riderInputPending = false;
+namespace apple_media {
+enum class LinkState { Idle, Pairing };
+LinkState state = LinkState::Idle;
+LinkState linkState() { return state; }
+}
+namespace firmware_maintenance {
+Stage currentStage = Stage::Normal;
+Stage stage() { return currentStage; }
+}
+enum class PendingMapRendererActivationSource { None, Transfer };
+struct {
+  PendingMapRendererActivationSource source = PendingMapRendererActivationSource::None;
+} pendingMapRendererActivation;
+struct {
+  bool enabled = false;
+  bool commit = false;
+  bool isSessionEnabled() const { return enabled; }
+  bool commitInProgress() const { return commit; }
+} deviceTransferHttp;
+struct {
+  bool sleepHoldWork = false;
+  bool hasActiveSleepHoldWork() const { return sleepHoldWork; }
+} mapTransferHttp;
+struct BLEDebugStats {
+  bool connected = true;
+  bool authenticated = true;
+  bool currentRoute = false;
+  bool currentManeuver = false;
+  bool currentWorkout = false;
+  GpsSampleTiming gpsSource{};
+};
+#include <atomic>
+std::atomic<uint32_t> completedBleWrites{0}, shutdownWritesInFlight{0};
+std::atomic<bool> shutdownWritesClosed{false};
+bool pending = false;
+bool hasPendingInboundBleInput() { return pending; }
+int idleAdmissionMux, drains;
+void portENTER_CRITICAL(int *) {}
+void portEXIT_CRITICAL(int *) {}
+void beginShutdownBleReplyDrain() { ++drains; }
+struct BLENavigationServer {
+  BLEDebugStats stats{};
+  bool pairing = false;
+  bool claimed = true;
+  bool leaseLive = true;
+  bool diagnosticsStarting = false;
+  bool ownershipRestart = false;
+  int drainCalls = 0;
+  std::function<void()> onDrain;
+  bool tryCommitIdleShutdown(uint32_t);
+  uint32_t drainPendingInputsForShutdownCheck();
+  void process() {
+    pending = false;
+    ++drainCalls;
+    if (onDrain) {
+      auto fn = onDrain;
+      onDrain = nullptr;
+      fn();
+    }
+  }
+  bool hasOwnershipPairingCode() const { return pairing; }
+  bool isOwnershipClaimed() const { return claimed; }
+  bool rideLeaseMayHoldSleep() const { return leaseLive; }
+  bool isDiagnosticsSessionStartInProgress() const { return diagnosticsStarting; }
+  bool isOwnershipRestartPending() const { return ownershipRestart; }
+  BLEDebugStats getDebugStats() const { return stats; }
+} bleNavServer;
+disconnected_shutdown_policy::MotionHold currentGnssMotionHold() { return {}; }
+struct {
+  int shutdownCalls = 0;
+  void deviceShutdown() { ++shutdownCalls; }
+} power;
+''' + admission + idle_fn + r'''
+int main() {
+  // Start countdown at t = 0 with a connected idle phone.
+  clockMs = 0;
+  pending = true;
+  processIdleShutdown();
+  assert(bleNavServer.drainCalls == 1 && power.shutdownCalls == 0);
+
+  // Just before ShutdownDue at t = 120000, a queued BLE DTRN prepare|firmware
+  // command is drained before ShutdownDue commits and holds sleep via RebootPending.
+  clockMs = 120000;
+  pending = true;
+  bleNavServer.onDrain = [] {
+    firmware_maintenance::currentStage = firmware_maintenance::Stage::RebootPending;
+  };
+  processIdleShutdown();
+  assert(bleNavServer.drainCalls == 2 && power.shutdownCalls == 0);
+
+  // Release RebootPending, restart countdown, then test async diagnostics start.
+  firmware_maintenance::currentStage = firmware_maintenance::Stage::Normal;
+  clockMs = 121000;
+  processIdleShutdown();
+  assert(power.shutdownCalls == 0);
+  clockMs = 241000;
+  pending = true;
+  bleNavServer.onDrain = [] { bleNavServer.diagnosticsStarting = true; };
+  processIdleShutdown();
+  assert(power.shutdownCalls == 0);
+
+  // Release diagnostics start, restart countdown, then test map library/rollback work.
+  bleNavServer.diagnosticsStarting = false;
+  clockMs = 242000;
+  processIdleShutdown();
+  clockMs = 362000;
+  pending = true;
+  bleNavServer.onDrain = [] { mapTransferHttp.sleepHoldWork = true; };
+  processIdleShutdown();
+  assert(power.shutdownCalls == 0);
+
+  // Release map work, restart countdown, then test queued Route arriving at deadline.
+  mapTransferHttp.sleepHoldWork = false;
+  clockMs = 363000;
+  processIdleShutdown();
+  clockMs = 483000;
+  pending = true;
+  bleNavServer.onDrain = [] { bleNavServer.stats.currentRoute = true; };
+  processIdleShutdown();
+  assert(power.shutdownCalls == 0);
+
+  // Clear route, restart countdown, then verify routine idle traffic (no holds)
+  // commits ShutdownDue at the deadline.
+  bleNavServer.stats.currentRoute = false;
+  clockMs = 484000;
+  processIdleShutdown();
+  clockMs = 603999;
+  processIdleShutdown();
+  assert(power.shutdownCalls == 0);
+  clockMs = 604000;
+  // Inputs racing the final sample invalidate it without restarting the timeout.
+  pending = true;
+  assert(!bleNavServer.tryCommitIdleShutdown(0));
+  pending = false;
+  shutdownWritesInFlight = 1;
+  processIdleShutdown();
+  ++completedBleWrites;
+  shutdownWritesInFlight = 0;
+  assert(!bleNavServer.tryCommitIdleShutdown(0));
+  assert(!shutdownWritesClosed && power.shutdownCalls == 0 && drains == 0);
+  ++clockMs;
+  processIdleShutdown();
+  assert(shutdownWritesClosed && power.shutdownCalls == 1 && drains == 1);
+  assert(!bleNavServer.tryCommitIdleShutdown(1));
+}
+''')
+
     def test_route_rejection_has_no_map_side_effects(self):
         handler = section("lib/ble_navigation/ble_navigation.cpp",
                           "static void handleRouteGeometryPayload(",
@@ -96,9 +352,13 @@ void noteBlePacket(BlePacketClass) {}
 namespace map_render_policy { enum class Reason { Route }; }
 void requestMapRender(map_render_policy::Reason) {}
 void clearCurrentNavigationData() {}
-struct BLEDebugStats { uint32_t routePacketCount=0, lastRoutePacketMs=0; };
+struct BLEDebugStats {
+  uint32_t routePacketCount=0, lastRoutePacketMs=0;
+  bool currentRoute = false;
+};
 struct Stats {
-  template<class F> void updateWith(F f) { BLEDebugStats state; f(state); }
+  BLEDebugStats state;
+  template<class F> void updateWith(F f) { f(state); }
 } bleDebugStats;
 uint32_t millis() { return 1000; }
 uint32_t lastRouteHash = 0;
@@ -135,13 +395,17 @@ int main() {
   handleRouteGeometryPayload(bytes, sizeof(points), "native");
   assert(gps.gpsData.latitude == 10 && gps.gpsData.longitude == 20);
   assert(mapEntryCalls == 0 && lastRouteLen == 0);
+  assert(!bleDebugStats.state.currentRoute);
   routeOverlay.accept = true;
   handleRouteGeometryPayload(bytes, sizeof(points), "fallback");
   assert(gps.gpsData.latitude == 30 && gps.gpsData.longitude == 40);
   assert(mapEntryCalls == 1 && lastRouteLen == sizeof(points));
+  assert(bleDebugStats.state.currentRoute);
+  bleDebugStats.state.currentRoute = false; // New controller session.
   // Re-pairing may require map entry even when route content is unchanged.
   handleRouteGeometryPayload(bytes, sizeof(points), "fallback");
   assert(mapEntryCalls == 2 && routeOverlay.parseCalls == 2);
+  assert(bleDebugStats.state.currentRoute);
   // These distinct WGS-84 routes have equal length and the same base-31 hash.
   uint8_t colliding[12] = {0, 31};
   handleRouteGeometryPayload(colliding, sizeof(colliding), "native");
@@ -156,6 +420,7 @@ int main() {
   assert(routeReferenceTrack.clearCalls == 0);
   handleRouteGeometryPayload(nullptr, 0, "native");
   assert(routeReferenceTrack.clearCalls == 1);
+  assert(!bleDebugStats.state.currentRoute);
 }
 ''')
 

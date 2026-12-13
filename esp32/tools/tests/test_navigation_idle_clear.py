@@ -67,11 +67,16 @@ struct CriticalSection {};
 template <typename T, typename Lock> class Snapshot {
 public:
   T read() const { return value_; }
+  template <typename F> void update(F fn) { fn(value_); }
+  template <typename F> void updateWith(F fn) { fn(value_); }
   void publish(const T &next) { value_ = next; }
 private:
   T value_{};
 };
 }
+struct BLEDebugStats { bool currentManeuver = false; };
+static runtime_ownership::Snapshot<BLEDebugStats,
+                                   runtime_ownership::CriticalSection> bleDebugStats;
 static runtime_ownership::Snapshot<NavigationData,
                                    runtime_ownership::CriticalSection> currentNavData;
 ''' + constants + "\n" + "\n".join((
@@ -81,25 +86,25 @@ static runtime_ownership::Snapshot<NavigationData,
         )) + r'''
 int main() {
   parseNavigationData("3|120|Turn left onto Main Street");
-  assert(hasCurrentNavigationData());
+  assert(hasCurrentNavigationData() && bleDebugStats.read().currentManeuver);
   // Route member first, then the idle maneuver.
   clearCurrentNavigationData();
   parseNavigationData("1|0|Navigation idle");
-  assert(!hasCurrentNavigationData());
+  assert(!hasCurrentNavigationData() && !bleDebugStats.read().currentManeuver);
   // The idle maneuver first, then the deferred route member.
   parseNavigationData("3|120|Turn left onto Main Street");
   parseNavigationData("1|0|Navigation idle");
   clearCurrentNavigationData();
-  assert(!hasCurrentNavigationData());
+  assert(!hasCurrentNavigationData() && !bleDebugStats.read().currentManeuver);
   // The idle maneuver alone also ends a live maneuver.
   parseNavigationData("3|120|Turn left onto Main Street");
   parseNavigationData("1|0|Navigation idle");
-  assert(!hasCurrentNavigationData());
+  assert(!hasCurrentNavigationData() && !bleDebugStats.read().currentManeuver);
   // Only the exact canonical packet clears: a real 0 m maneuver stays live.
   parseNavigationData("5|0|Arrived at destination");
-  assert(hasCurrentNavigationData());
+  assert(hasCurrentNavigationData() && bleDebugStats.read().currentManeuver);
   parseNavigationData("1|0|Navigation idle ahead");
-  assert(hasCurrentNavigationData());
+  assert(hasCurrentNavigationData() && bleDebugStats.read().currentManeuver);
 
   // The action and the street arrive as two parts (0x1F between them).
   parseNavigationData(std::string("3|120|Turn left\x1FMain Street"));
@@ -114,7 +119,7 @@ int main() {
   assert(parts.street[0] == '\0');
   // A street-only packet still counts as live guidance.
   parseNavigationData(std::string("3|0|\x1F" "Main Street"));
-  assert(hasCurrentNavigationData());
+  assert(hasCurrentNavigationData() && bleDebugStats.read().currentManeuver);
   // Each part keeps at most 120 bytes and never half a letter: 59 "ä" are
   // 118 bytes, and the 60th would end at byte 120 but the 61st would not.
   std::string long_street;

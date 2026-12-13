@@ -15,6 +15,8 @@ workout_telemetry::ApplyResult ingestFrame(const uint8_t *bytes,
 workout_telemetry::Snapshot snapshot(uint32_t nowMs);
 
 bool isWorkoutActive();
+// Excludes the previous controller's snapshot during resynchronization.
+bool isCurrentWorkoutActive();
 
 void beginAuthenticatedResynchronization();
 
