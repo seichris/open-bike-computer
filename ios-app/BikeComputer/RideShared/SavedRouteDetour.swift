@@ -67,10 +67,13 @@ nonisolated struct SavedRouteDetourPolicyV1: Equatable, Sendable {
 /// The saved route as distances along its geometry, with its planned stops.
 /// Distances use the same unscaled haversine axis as `NavigationRuntimeV1`.
 nonisolated struct SavedRouteGeometryV1: Equatable {
-    /// Create a Route marks each intermediate stop with this instruction on a
-    /// straight step (`MultiStopRouteStitcher.arrivalInstruction`, pinned by
-    /// a test). Named GPX points are cues ("Continue to …"), not stops.
-    static let stopInstructionPrefix = "Arrive at "
+    /// Create a Route marks each intermediate stop with an `arriveAt` step
+    /// that keeps going straight (`MultiStopRouteStitcher`). Named GPX
+    /// points are cues (`continueTo`), not stops. Every app version stores
+    /// a stop as "Arrive at …".
+    static func isStop(_ step: NavigationRouteStepV1) -> Bool {
+        step.maneuver == .straight && step.resolvedTurn.kind.isStopArrival
+    }
 
     let route: NavigationRouteV1
     let cumulative: [Double]
@@ -80,9 +83,7 @@ nonisolated struct SavedRouteGeometryV1: Equatable {
     init(route: NavigationRouteV1) {
         self.route = route
         cumulative = NavigationGeometryV1.cumulativeDistances(for: route.points)
-        let stops = route.steps.dropLast().filter {
-            $0.maneuver == .straight && $0.instruction.hasPrefix(Self.stopInstructionPrefix)
-        }
+        let stops = route.steps.dropLast().filter(Self.isStop)
         let cumulative = self.cumulative
         stopDistances = stops.map { cumulative[$0.geometryEndIndex] }.sorted()
     }
@@ -99,11 +100,9 @@ nonisolated struct SavedRouteGeometryV1: Equatable {
     }
 
     func stopLabel(at distance: Double) -> String? {
-        guard let step = route.steps.dropLast().first(where: {
-            abs(cumulative[$0.geometryEndIndex] - distance) < 0.5 &&
-                $0.instruction.hasPrefix(Self.stopInstructionPrefix)
-        }) else { return nil }
-        return String(step.instruction.dropFirst(Self.stopInstructionPrefix.count))
+        route.steps.dropLast().first(where: {
+            abs(cumulative[$0.geometryEndIndex] - distance) < 0.5 && Self.isStop($0)
+        }).flatMap { NavigationInstructionWriterV1.stopName($0.resolvedTurn, in: .app) }
     }
 
     /// Index of the segment that contains `distance`.
@@ -848,7 +847,10 @@ nonisolated struct SavedRouteDetourEngineV1 {
 
 /// Final shaping of a detour route shared by every provider.
 nonisolated enum SavedRouteDetourRouteV1 {
-    static let rejoinInstruction = "Rejoin saved route"
+    /// The English sentence of the rejoin step (`NavigationTurnKindV1.rejoinRoute`).
+    static var rejoinInstruction: String {
+        NavigationInstructionWriterV1.sentence(for: NavigationTurnV1(kind: .rejoinRoute), in: .english)
+    }
     static let destinationLabel = "Saved route"
 
     /// Replaces the provider's arrival with a rejoin step whose turn follows
@@ -876,7 +878,7 @@ nonisolated enum SavedRouteDetourRouteV1 {
             id: last.id,
             geometryStartIndex: last.geometryStartIndex,
             geometryEndIndex: last.geometryEndIndex,
-            instruction: rejoinInstruction,
+            turn: NavigationTurnV1(kind: .rejoinRoute),
             maneuver: maneuver,
             distanceMeters: last.distanceMeters
         )
@@ -885,10 +887,7 @@ nonisolated enum SavedRouteDetourRouteV1 {
         // Never let an intermediate provider arrival end navigation either.
         steps = steps.map { step in
             guard step.maneuver == .arrive, step.id != last.id else { return step }
-            return NavigationRouteStepV1(
-                id: step.id, geometryStartIndex: step.geometryStartIndex, geometryEndIndex: step.geometryEndIndex,
-                instruction: step.instruction, maneuver: .straight, distanceMeters: step.distanceMeters
-            )
+            return step.with(maneuver: .straight)
         }
         return NavigationRouteV1(
             id: route.id,
