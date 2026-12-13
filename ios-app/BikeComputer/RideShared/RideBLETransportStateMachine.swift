@@ -403,6 +403,7 @@ struct PhoneRideLeaseV1: Equatable, Sendable {
     var maySendPosition: Bool { !watchLeads && (phase == .idle || maySendRide) }
     var negotiated: Bool { phase != .disconnected && phase != .negotiating }
     var waitingForReply: Bool { awaiting != nil }
+    var hasPendingHandback: Bool { requestedHandback }
 
     mutating func disconnected() {
         // A handback is a one-shot decision. Never reconstruct one on launch.
@@ -440,7 +441,17 @@ struct PhoneRideLeaseV1: Equatable, Sendable {
         guard watchLeads else { return }
         watchLeads = false
         if phase == .yielded { phase = .idle }
-        reclaimAfterRelease = true
+        reclaimAfterRelease = explicitLease
+    }
+
+    /// Clears a transient observed yield (e.g. a fresh LINK_STATUS reporting
+    /// watchLeads == false) or an expired handoff without forcing an idle
+    /// reclaim. Active ride demand still claims normally on the next turn.
+    mutating func clearYield() {
+        guard watchLeads else { return }
+        watchLeads = false
+        reclaimAfterRelease = false
+        if phase == .yielded { phase = .idle }
     }
 
     /// Only invoked by the rider's explicit Continue on iPhone action.
@@ -457,6 +468,8 @@ struct PhoneRideLeaseV1: Equatable, Sendable {
             command = explicitLease ? .handback : .claim
             handbackPending = true
             phase = .claiming
+        } else if !explicitLease {
+            return nil
         } else if watchLeads {
             guard phase == .leading else { return nil }
             command = .release
@@ -496,6 +509,9 @@ struct PhoneRideLeaseV1: Equatable, Sendable {
             // A grant racing a prepare is released immediately. It must not
             // reopen the writer, even for one flush.
             if handbackPending { watchLeads = false }
+            if phase != .leading && !wantsRide {
+                drainBeforeRelease = true
+            }
             phase = .leading
             lastGrant = now
         case "LEASE_RELEASED" where sent == .release, "ERROR|lease_not_held" where sent == .release:

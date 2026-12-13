@@ -111,6 +111,72 @@ enum RideSharedTests {
         phone.yield()
         expect(phone.receive("LEASE_OK", now: 902) == .accepted && !phone.maySendRide,
                "New Watch prepare wins over delayed handback")
+
+        // Non-explicit shipping firmware never runs demand/heartbeat/release lifecycle.
+        var shipping = PhoneRideLeaseV1()
+        shipping.authenticated(yielded: false)
+        shipping.capabilities(explicit: false)
+        shipping.setDemand(true)
+        expect(shipping.next(now: 1, pendingRide: true) == nil,
+               "Non-explicit shipping firmware never emits demand LEASE_CLAIM")
+        shipping.setDemand(false)
+        expect(shipping.next(now: 2, pendingRide: false) == nil,
+               "Non-explicit shipping firmware never emits idle LEASE_RELEASE")
+        shipping.disconnected()
+        shipping.authenticated(yielded: true)
+        shipping.capabilities(explicit: false)
+        shipping.continueOnPhone()
+        expect(shipping.hasPendingHandback && shipping.next(now: 3, pendingRide: false) == .claim,
+               "Scoped-Watch non-explicit handback uses ordinary LEASE_CLAIM")
+        expect(shipping.receive("LEASE_OK", now: 4) == .accepted && !shipping.watchLeads && shipping.maySendRide,
+               "Non-explicit handback claim clears yield on LEASE_OK")
+        expect(shipping.next(now: 20, pendingRide: false) == nil,
+               "Non-explicit firmware emits neither heartbeats nor LEASE_RELEASE after handback")
+        shipping.disconnected()
+        shipping.authenticated(yielded: true)
+        shipping.capabilities(explicit: false)
+        shipping.exactWatchRelease()
+        expect(!shipping.watchLeads && shipping.phase == .idle &&
+               shipping.next(now: 21, pendingRide: false) == nil,
+               "Non-explicit exact release returns to idle without queueing LEASE_CLAIM")
+
+        // clearYield clears transient observed leadership without forcing an idle claim.
+        var observed = PhoneRideLeaseV1()
+        observed.authenticated(yielded: false)
+        observed.capabilities(explicit: true)
+        observed.yield()
+        expect(observed.phase == .yielded && !observed.maySendPosition,
+               "Observed Watch leadership yields idle phone")
+        observed.clearYield()
+        expect(!observed.watchLeads && observed.phase == .idle && observed.maySendPosition &&
+               observed.next(now: 10, pendingRide: false) == nil,
+               "clearYield restores idle map position without sending an idle LEASE_CLAIM")
+        observed.setDemand(true)
+        expect(observed.next(now: 11, pendingRide: false) == .claim,
+               "Active demand after clearYield sends ordinary LEASE_CLAIM")
+
+        // Transient idle write (e.g. idle Ride Automation configuration) gets one drain turn
+        // before releasing, while a racing Watch yield still releases immediately.
+        var transient = PhoneRideLeaseV1()
+        transient.authenticated(yielded: false)
+        transient.capabilities(explicit: true)
+        expect(transient.next(now: 100, pendingRide: true) == .claim,
+               "Pending ride control while idle claims a transient lease")
+        expect(transient.receive("LEASE_OK", now: 101) == .accepted && transient.maySendRide,
+               "Transient lease becomes leading")
+        expect(transient.next(now: 102, pendingRide: false) == nil,
+               "Transient lease keeps one drain turn before releasing")
+        expect(transient.next(now: 103, pendingRide: false) == .release &&
+               transient.receive("LEASE_RELEASED", now: 104) == .accepted &&
+               transient.phase == .idle,
+               "Transient lease releases back to idle after drain turn")
+        expect(transient.next(now: 110, pendingRide: true) == .claim,
+               "Second transient write claims normally")
+        transient.yield()
+        expect(transient.receive("LEASE_OK", now: 111) == .accepted && !transient.maySendRide &&
+               transient.next(now: 111, pendingRide: false) == .release,
+               "Racing Watch yield bypasses drain turn and releases immediately")
+
         let status = BicinoLinkStatusV1("LINK_STATUS|f12|1|stored|0|0")
         expect(WatchHandoffFlowV1.choose(explicit: true, watchSupportsConnected: true,
                                          freshStatus: status) == .connected &&
