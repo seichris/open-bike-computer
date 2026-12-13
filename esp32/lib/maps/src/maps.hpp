@@ -24,6 +24,7 @@
 #include "../../utils/src/mapDragPreview.hpp"
 #include "../../utils/src/mapRasterWindow.hpp"
 #include "lvgl.h"
+#include "../../gui/src/mapAvailabilityMessage.hpp"
 #include "mapBuildingBlock.hpp"
 #include "mapBuildingCoverage.hpp"
 #include "mapPoiBlock.hpp"
@@ -774,7 +775,8 @@ private:
   static const uint16_t tileHeight = 466;        // Tile 9x9 Height Size
   static const uint16_t tileWidth = 466;         // Tile 9x9 Width Size
   uint16_t wptPosX, wptPosY; // Waypoint position on screen map
-  lv_obj_t *positionOverlay = nullptr; // Shared rider arrow and friend layer
+  lv_obj_t *positionOverlay = nullptr; // Map notice, rider arrow and friend layer
+  map_availability::Message mapMessage;
   lv_obj_t *canvasArrow;     // Canvas for Navigation Arrow in map
   lv_obj_t *canvasForeground; // Viewport labels/route above rolling map cells
   lv_obj_t *canvasMapTemp;   // Full map canvas (not showed)
@@ -794,7 +796,6 @@ private:
   bool isCoordInBounds(double lat, double lon, tileBounds bound);
   void coords2map(double lat, double lon, tileBounds bound, uint16_t *pixelX,
                   uint16_t *pixelY);
-  void showNoMap(lv_obj_t *canvas, bool sdPresent);
   void resetPinchPresentationVisuals();
 
   struct PinchZoomOutBackdrop {

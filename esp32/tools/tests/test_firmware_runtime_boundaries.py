@@ -1041,6 +1041,7 @@ int main() {
         panel = (ROOT / path).read_text()
         self.assertEqual(panel.count("beginTouchAttempt(interruptPending,"), 2)
         self.assertEqual(panel.count("    confirmTouchRelease();"), 3)
+        ft_sample = section(path, "  uint8_t points = data[0] & 0x0F;", "  uint16_t rawX =")
         state = section(path, "bool touchPressed = false;", "#if AUTOMATIC_LIGHT_SLEEP")
         gate = section(path, "waveshare_board::touch::TouchFrame getTouchFrameSnapshot()",
                        "#ifdef WAVESHARE_AMOLED_206")
@@ -1058,6 +1059,17 @@ uint8_t touchCoordinateRotation() { return 0; }
 using MultiTouchSuppressionPolicy = bool (*)();
 bool hasUnattemptedTouchInterrupt();
 ''' + state + gate + pinch + r'''
+namespace waveshare_board::touch {
+constexpr uint32_t ACTIVE_FAILURE_GRACE_MS = 600, ACTIVE_READ_INTERVAL_MS = 25;
+}
+uint32_t lastValidTouchMs = 0, touchBackoffUntilMs = 0;
+void setTouchPressed(bool pressed) { touchPressed = pressed; }
+void ftSample(uint32_t now, uint8_t count) {
+  uint8_t data[] = {count};
+''' + ft_sample + r'''
+  lastValidTouchMs = now;
+  setTouchPressed(true);
+}
 int main() {
   using namespace map_pinch_zoom;
   setMultiTouchSuppressionPolicy([]{return true;});
@@ -1095,15 +1107,20 @@ int main() {
   beginTouchAttempt(true, false, 105);
   attemptedTouchInterruptGeneration = touchInterruptGeneration;
   touchReadWindow.arm(105, 700);
-  publishTouchFrame({}, 105); // Failed first read, not a hardware release.
-  beginTouchAttempt(false, false, 355);
-  publishTouchFrame(frame, 355);
-  assert(isPrimaryTouchSuppressed() && !getTouchFrameSnapshot().count);
-  confirmTouchRelease();
-  publishTouchFrame({}, 385);
-  publishTouchFrame(frame, 410);
-  assert(!isPrimaryTouchSuppressed());
-  publishTouchFrame({}, 450);
+  beginTouchAttempt(false, false, 355); // Failed first read, no release.
+  ftSample(355, 1);
+  assert(touchPressed && isPrimaryTouchSuppressed());
+  ftSample(380, 0);  // An empty sample in a held FT3168 wake contact.
+  assert(touchPressed && isPrimaryTouchSuppressed() && touchBackoffUntilMs == 405);
+  ftSample(405, 1);
+  assert(touchPressed && isPrimaryTouchSuppressed());
+  ftSample(1004, 0);
+  assert(touchPressed && isPrimaryTouchSuppressed());
+  ftSample(1005, 0);
+  assert(!touchPressed && !isPrimaryTouchSuppressed());
+  ftSample(1030, 1);
+  assert(touchPressed && !isPrimaryTouchSuppressed());
+  setTouchPressed(false);
 
   // A late decoded contact while dimmed must not reach either reader.
   Controller pinch;

@@ -251,6 +251,7 @@ class BikeComputerCoordinator: ObservableObject {
 
     // Alerts
     @Published var alert = AlertState()
+    @Published var navigationFirmwarePrompt: NavigationFirmwarePrompt?
 
     // MARK: - Private State
 
@@ -360,6 +361,33 @@ class BikeComputerCoordinator: ObservableObject {
 
         bleManager.$signalStrength
             .assign(to: &$signalStrength)
+
+        // The rider can start on the phone before authentication or CAP2.
+        // Dismissal sticks for this ride and connection until eligibility
+        // changes. Neither this prompt nor its shortcut starts an install.
+        Publishers.CombineLatest4(
+            navEngine.$isNavigating, bleManager.$isNavigationReady,
+            bleManager.$hasReceivedDeviceCapabilities, bleManager.$supportsDeviceLanguage
+        )
+        .combineLatest(bleManager.$connectedDeviceID)
+        .map { status, id in
+            let (navigating, ready, received, supported) = status
+            return NavigationFirmwarePrompt(
+                deviceID: id, navigating: navigating, ready: ready,
+                receivedCapabilities: received, supportsDeviceLanguage: supported)
+        }
+        .removeDuplicates()
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] prompt in
+            guard let self else { return }
+            if let prompt {
+                guard self.navEngine.isNavigating, self.bleManager.navigationRequiresFirmwareUpdate,
+                      prompt.isConnected(to: self.bleManager.connectedDeviceID,
+                                         ready: self.bleManager.isNavigationReady) else { return }
+            }
+            self.navigationFirmwarePrompt = prompt
+        }
+        .store(in: &cancellables)
 
         // Bind navigation engine state
         navEngine.$isNavigating
@@ -1322,7 +1350,8 @@ class BikeComputerCoordinator: ObservableObject {
         let nextGeneration = nextDestinationCatalogGeneration
         let build = DeviceDestinationCatalogBuilder.build(
             favorites: destinationStore.favoriteDestinations,
-            generation: nextGeneration
+            generation: nextGeneration,
+            letterSet: bleManager.deviceLetterSet
         )
         guard DeviceDestinationCatalogSyncPolicy.shouldPublish(
             force: force,
@@ -1517,7 +1546,8 @@ class BikeComputerCoordinator: ObservableObject {
         }
         let currentBuild = DeviceDestinationCatalogBuilder.build(
             favorites: destinationStore.favoriteDestinations,
-            generation: generation
+            generation: generation,
+            letterSet: bleManager.deviceLetterSet
         )
         guard currentBuild.sourceFingerprint == fingerprint else { return nil }
         return destination

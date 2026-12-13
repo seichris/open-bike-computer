@@ -9,6 +9,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 BLE_SOURCE = (ROOT / "lib" / "ble_navigation" / "ble_navigation.cpp").read_text(
     encoding="utf-8")
+BLE_HEADER = (ROOT / "lib" / "ble_navigation" / "ble_navigation.hpp").read_text(
+    encoding="utf-8")
+BLE_LIBRARY = ROOT / "lib" / "ble_navigation"
 
 
 def function(source: str, signature: str) -> str:
@@ -32,6 +35,8 @@ class NavigationIdleClearTests(unittest.TestCase):
         # while the maneuver member applies on the host task, so the clear must
         # hold in either order. Stored as live guidance, the idle maneuver made
         # course-up Map + Navigation defer every frame while stationary.
+        navigation_data = re.search(r"^struct NavigationData \{.*?^\};$",
+                                    BLE_HEADER, re.M | re.S).group(0)
         constants = "\n".join(re.findall(
             r"^static constexpr char kNavigationIdlePacket\[\] = \"[^\"]*\";$",
             BLE_SOURCE, re.M))
@@ -41,6 +46,7 @@ class NavigationIdleClearTests(unittest.TestCase):
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include "navigation_instruction_packet.hpp"
 #define FIRMWARE_DIAGNOSTICS 0
 static uint32_t millis() { return 0; }
 struct SerialStub {
@@ -55,11 +61,7 @@ namespace ride_diagnostics {
 enum class Level { Info, Warning };
 static bool record(Level, const char *, const char *, const char *) { return true; }
 }
-struct NavigationData {
-  uint8_t iconID;
-  uint16_t distance;
-  char instruction[64];
-};
+@NAVIGATION_DATA@
 namespace runtime_ownership {
 struct CriticalSection {};
 template <typename T, typename Lock> class Snapshot {
@@ -103,13 +105,75 @@ int main() {
   assert(hasCurrentNavigationData() && bleDebugStats.read().currentManeuver);
   parseNavigationData("1|0|Navigation idle ahead");
   assert(hasCurrentNavigationData() && bleDebugStats.read().currentManeuver);
+
+  // The action and the street arrive as two parts (0x1F between them).
+  parseNavigationData(std::string("3|120|Turn left\x1FMain Street"));
+  NavigationData parts = currentNavData.read();
+  assert(parts.iconID == 3 && parts.distance == 120);
+  assert(std::strcmp(parts.action, "Turn left") == 0);
+  assert(std::strcmp(parts.street, "Main Street") == 0);
+  // No separator: the whole text is the action, drawn as it came.
+  parseNavigationData("2|80|Turn left onto Main Street");
+  parts = currentNavData.read();
+  assert(std::strcmp(parts.action, "Turn left onto Main Street") == 0);
+  assert(parts.street[0] == '\0');
+  // A street-only packet still counts as live guidance.
+  parseNavigationData(std::string("3|0|\x1F" "Main Street"));
+  assert(hasCurrentNavigationData() && bleDebugStats.read().currentManeuver);
+  // Each part keeps at most 120 bytes and never half a letter: 59 "ä" are
+  // 118 bytes, and the 60th would end at byte 120 but the 61st would not.
+  std::string long_street;
+  for (int i = 0; i < 61; ++i) long_street += "\xC3\xA4";
+  parseNavigationData("3|10|Turn right\x1F" + long_street);
+  parts = currentNavData.read();
+  assert(std::strlen(parts.street) == 120);
+  std::string long_action = "x" + long_street;
+  parseNavigationData("3|10|" + long_action + "\x1FStreet");
+  parts = currentNavData.read();
+  assert(std::strlen(parts.action) == 119);
+  assert((static_cast<unsigned char>(parts.action[118]) & 0xC0) == 0x80);
+  assert(std::strcmp(parts.street, "Street") == 0);
+  // A second separator or a line break ends the part it is in.
+  parseNavigationData(std::string("3|10|Keep left\x1F" "A 100\x1F" "extra"));
+  parts = currentNavData.read();
+  assert(std::strcmp(parts.street, "A 100") == 0);
+  parseNavigationData(std::string("3|10|Keep\nleft"));
+  parts = currentNavData.read();
+  assert(std::strcmp(parts.action, "Keep") == 0);
+  // Distinct roundabout exits stay distinct.
+  parseNavigationData(std::string("6|50|Take the 2nd exit\x1F" "Ring Road"));
+  const NavigationData second = currentNavData.read();
+  parseNavigationData(std::string("6|50|Take the 3rd exit\x1F" "Ring Road"));
+  const NavigationData third = currentNavData.read();
+  assert(std::strcmp(second.action, third.action) != 0);
+
+  // The Navigation screen draws the street on its own line, with no word
+  // between: "Turn left onto Main Street" was "Turn left\nonto\nMain Street".
+  char lines[2 * navigation_instruction_packet::kPartBytes + 2];
+  navigation_instruction_packet::lines("Turn left", "Main Street", lines,
+                                       sizeof(lines));
+  assert(std::strcmp(lines, "Turn left\nMain Street") == 0);
+  navigation_instruction_packet::lines("Turn left onto Main Street", "", lines,
+                                       sizeof(lines));
+  assert(std::strcmp(lines, "Turn left onto Main Street") == 0);
+  navigation_instruction_packet::lines("", "Main Street", lines, sizeof(lines));
+  assert(std::strcmp(lines, "Main Street") == 0);
+  navigation_instruction_packet::lines(nullptr, nullptr, lines, sizeof(lines));
+  assert(lines[0] == '\0');
+  // Two full parts and the line break fit the screen's buffer.
+  const std::string fullAction(120, 'a'), fullStreet(120, 'b');
+  navigation_instruction_packet::lines(fullAction.c_str(), fullStreet.c_str(),
+                                       lines, sizeof(lines));
+  assert(std::strlen(lines) == 241);
 }
 '''
         with tempfile.TemporaryDirectory(prefix="navigation-idle-clear-") as temporary:
             path = Path(temporary)
-            (path / "test.cpp").write_text(fixture, encoding="utf-8")
-            subprocess.run([shutil.which("c++"), "-std=c++17", str(path / "test.cpp"),
-                            "-o", str(path / "test")], check=True)
+            (path / "test.cpp").write_text(
+                fixture.replace("@NAVIGATION_DATA@", navigation_data), encoding="utf-8")
+            subprocess.run([shutil.which("c++"), "-std=c++17", "-I", str(BLE_LIBRARY),
+                            str(path / "test.cpp"), "-o", str(path / "test")],
+                           check=True)
             subprocess.run([str(path / "test")], check=True)
 
 

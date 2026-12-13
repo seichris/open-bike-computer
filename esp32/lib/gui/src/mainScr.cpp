@@ -44,7 +44,7 @@
 #include <type_traits>
 #include "../../panel/panelSelect.hpp"
 #include "../../utils/src/mapPinchZoom.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 // #include "../../compass/compass.hpp"
 
 using i18n::Text;
@@ -143,7 +143,8 @@ uint64_t navigationSignature() {
   uint64_t hash = FNV_OFFSET;
   hashScalar(hash, navigation.iconID);
   hashScalar(hash, navigation.distance);
-  hashText(hash, navigation.instruction, sizeof(navigation.instruction));
+  hashText(hash, navigation.action, sizeof(navigation.action));
+  hashText(hash, navigation.street, sizeof(navigation.street));
   if (activeTile == NAV) {
     const DestinationCatalogSnapshot catalog = getDestinationCatalogSnapshot();
     const DestinationPickerStatusSnapshot status =
@@ -801,7 +802,7 @@ static void setNavigationDistanceLabel(lv_obj_t *label,
   char text[24];
   if (distanceMeters >= 1000) {
     const uint16_t deciKilometers = (distanceMeters + 50U) / 100U;
-    snprintf(text, sizeof(text), "%u.%u km", deciKilometers / 10U,
+    snprintf(text, sizeof(text), "%u%c%u km", deciKilometers / 10U, i18n::decimalPoint(),
              deciKilometers % 10U);
   } else {
     snprintf(text, sizeof(text), "%u m", distanceMeters);
@@ -916,7 +917,7 @@ static void updateMapGuidanceOverlay() {
 
   const bool hasNavigationData = hasCurrentNavigationData();
   if (navigation_content_mode::hidesMapGuidanceOverlay(hasNavigationData)) {
-    setMapGuidanceStreet(mapGuidanceParts(), "", 0);
+    setMapGuidanceStreet(mapGuidanceParts(), "", "", 0);
     setImageAngleIfChanged(mapGuidanceArrow, 0);
     setLabelTextIfChanged(mapGuidanceDistance, "--");
     setHiddenIfChanged(mapGuidanceOverlay, true);
@@ -925,7 +926,8 @@ static void updateMapGuidanceOverlay() {
 
   NavigationData navData = getCurrentNavigationData();
   const int16_t arrowAngle = navigationArrowAngle(navData.iconID);
-  setMapGuidanceStreet(mapGuidanceParts(), navData.instruction, arrowAngle);
+  setMapGuidanceStreet(mapGuidanceParts(), navData.action, navData.street,
+                       arrowAngle);
   setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);
   setNavigationDistanceLabel(mapGuidanceDistance, navData.distance);
   if (activeTile == MAP_GUIDANCE && !mapTileTransition.pending && mapTile &&
@@ -1145,6 +1147,21 @@ void updateMainScreen(lv_timer_t *t) {
   }
 
   const uint32_t nowMs = millis();
+  // BLE publishes the language atomically. Invalidate drawing on the UI
+  // task, including stationary rides with no new samples or navigation.
+  static auto drawnLanguage = i18n::Language::English;
+  if (const auto language = i18n::activeLanguage(); language != drawnLanguage) {
+    drawnLanguage = language;
+    if (mapMemoryNotice)
+      lv_label_set_text_static(mapMemoryNotice, tr(Text::MapMemoryLow));
+    uiChangeTracker.mark(ui_update_policy::Source::Navigation);
+    uiChangeTracker.mark(ui_update_policy::Source::Workout);
+    uiChangeTracker.mark(ui_update_policy::Source::DeviceBattery);
+    if constexpr (screen_configuration_protocol::CLOCK_FACE_ENABLED)
+      if (activeTile == CLOCK) updateClockPage(true);
+    if constexpr (screen_configuration_protocol::MUSIC_SCREEN_ENABLED)
+      if (activeTile == MUSIC) updateMusicPage(true);
+  }
   (void)uiChangeTracker.observe(captureSourceSignatures(nowMs));
   const bool navigationOverlayChanged = prepareVisibleMapUpdate(nowMs);
 #if MAP_POIS_RUNTIME_ENABLED
@@ -1624,8 +1641,9 @@ void updateNavEvent(lv_event_t *event) {
   setHiddenIfChanged(arrowNav, false);
 
   NavigationData navData = getCurrentNavigationData();
-  char formattedInstruction[160];
-  formatNavigationInstruction(navData.instruction, formattedInstruction,
+  char formattedInstruction[sizeof(navData.action) + sizeof(navData.street)];
+  formatNavigationInstruction(navData.action, navData.street,
+                              formattedInstruction,
                               sizeof(formattedInstruction));
   setNavigationInstruction(formattedInstruction);
   setNavigationDistanceLabel(distNav, navData.distance);

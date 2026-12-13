@@ -421,7 +421,10 @@ void worldRadioScr(lv_obj_t *screen,
 
   lv_obj_t *cycleButton = makeButton(screenRoot, 54, 42,
                                         i18n::tr(i18n::Text::WorldRadioNext), cycleEvent);
-  lv_obj_align(cycleButton, LV_ALIGN_TOP_LEFT, 18, 12);
+  if (TFT_WIDTH == TFT_HEIGHT)
+    lv_obj_align(cycleButton, LV_ALIGN_TOP_MID, 0, 12);
+  else
+    lv_obj_align(cycleButton, LV_ALIGN_TOP_LEFT, 18, 12);
 
   stationLabel = lv_label_create(screenRoot);
   styleMetadataLabel(stationLabel);

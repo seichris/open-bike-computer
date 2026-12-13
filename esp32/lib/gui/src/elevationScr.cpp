@@ -1,7 +1,7 @@
 #include "elevationScr.hpp"
 
 #include "elevationPresentation.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include "../../route_elevation/route_elevation_runtime.hpp"
 #include "../../tft/tft.hpp"
@@ -26,6 +26,8 @@ constexpr uint8_t ESTIMATED_OPA = 150;
 struct Metric {
   lv_obj_t *title = nullptr;
   lv_obj_t *value = nullptr;
+  int width = 0;
+  const lv_font_t *largest = nullptr;
 };
 
 ElevationScreenCallbacks screenCallbacks{};
@@ -79,6 +81,8 @@ lv_obj_t *makeLabel(lv_obj_t *parent, const lv_font_t *font, uint32_t color, con
 
 Metric makeMetric(lv_obj_t *parent, const ep::Rect &rect, const char *title, const lv_font_t *valueFont) {
   Metric metric;
+  metric.width = rect.width;
+  metric.largest = valueFont;
   metric.title = makeLabel(parent, &lv_font_montserrat_18, TITLE_COLOR, {rect.x, rect.y, rect.width, 22}, title);
   metric.value = makeLabel(parent, valueFont, VALUE_COLOR, {rect.x, rect.y + 22, rect.width, rect.height - 22},
                            "--");
@@ -171,6 +175,20 @@ void placeMarker(int32_t marker, bool onRoute) {
   setHidden(markerDot, false);
 }
 
+void setValue(const Metric &metric, const char *text) {
+  if (std::strcmp(lv_label_get_text(metric.value), text) == 0) return;
+  for (const auto *font : {metric.largest, &lv_font_montserrat_38,
+                          &lv_font_montserrat_32, &lv_font_montserrat_24,
+                          &lv_font_montserrat_18, &lv_font_montserrat_14}) {
+    if (font->line_height <= metric.largest->line_height &&
+        lv_text_get_width(text, std::strlen(text), font, 0) <= metric.width) {
+      lv_obj_set_style_text_font(metric.value, font, 0);
+      break;
+    }
+  }
+  lv_label_set_text(metric.value, text);
+}
+
 void renderValues(bool ready) {
   char text[32];
   const rep::Progress &progress = current.progress;
@@ -178,34 +196,45 @@ void renderValues(bool ready) {
   if (ready && onRoute && (progress.flags & rep::PROGRESS_ELEVATION_VALID) != 0) {
     ep::formatMeters(text, sizeof(text), progress.elevationM,
                      (progress.flags & rep::PROGRESS_ELEVATION_ESTIMATED) != 0, false);
-    setText(routeElevation.value, text);
+    setValue(routeElevation, text);
   } else {
-    setText(routeElevation.value, "--");
+    setValue(routeElevation, "--");
   }
   if (ready && onRoute && (progress.flags & rep::PROGRESS_GRADE_VALID) != 0) {
     ep::formatGrade(text, sizeof(text), progress.gradeDeciPercent,
                     (progress.flags & rep::PROGRESS_GRADE_ESTIMATED) != 0);
-    setText(routeGrade.value, text);
+    setValue(routeGrade, text);
   } else {
-    setText(routeGrade.value, "--");
+    setValue(routeGrade, "--");
   }
   if (ready && (current.profile.flags & rep::BODY_FLAG_ASCENT_VALID) != 0) {
     ep::formatMeters(text, sizeof(text), static_cast<int32_t>(current.profile.totalAscentM), false,
                      (current.profile.flags & rep::BODY_FLAG_STATS_COMPLETE) == 0);
-    setText(totalAscent.value, text);
+    setValue(totalAscent, text);
   } else {
-    setText(totalAscent.value, "--");
+    setValue(totalAscent, "--");
   }
   if (ready && current.hasProgress && (progress.flags & rep::PROGRESS_ASCENT_REMAINING_VALID) != 0) {
     ep::formatMeters(text, sizeof(text), progress.ascentRemainingM, false,
                      (progress.flags & rep::PROGRESS_ASCENT_REMAINING_LOWER_BOUND) != 0);
-    setText(ascentRemaining.value, text);
+    setValue(ascentRemaining, text);
   } else {
-    setText(ascentRemaining.value, "--");
+    setValue(ascentRemaining, "--");
   }
 }
 
 void render(bool force) {
+  static auto drawnLanguage = i18n::Language::English;
+  if (const auto language = i18n::activeLanguage(); language != drawnLanguage) {
+    drawnLanguage = language;
+    setText(routeElevation.title, i18n::tr(i18n::Text::ElevationRouteElevation));
+    setText(routeGrade.title, i18n::tr(i18n::Text::ElevationRouteGrade));
+    setText(totalAscent.title, i18n::tr(i18n::Text::ElevationTotalAscent));
+    setText(ascentRemaining.title, i18n::tr(i18n::Text::ElevationToClimb));
+    lv_obj_set_style_text_font(footer, i18n::chinese(language)
+                              ? &lv_font_montserrat_16 : &lv_font_montserrat_14, 0);
+    force = true;
+  }
   const bool connected = screenCallbacks.phoneConnected != nullptr && screenCallbacks.phoneConnected();
   const bool supported = screenCallbacks.profilesSupported != nullptr && screenCallbacks.profilesSupported();
   const bool changed = route_elevation_runtime::snapshotIfChanged(renderedRevision, current);
@@ -311,7 +340,7 @@ void elevationScr(lv_obj_t *screen, const ElevationScreenCallbacks &callbacks) {
                        {layout.message.x, layout.message.y, layout.message.width, 30}, "");
   detail = makeLabel(root, &lv_font_montserrat_18, TITLE_COLOR,
                      {layout.message.x, layout.message.y + 32, layout.message.width, 26}, "");
-  footer = makeLabel(root, &lv_font_montserrat_14, MUTED_COLOR, layout.footer, "");
+  footer = makeLabel(root, (i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14), MUTED_COLOR, layout.footer, "");
 
   renderedRevision = UINT32_MAX;
   chartValid = false;

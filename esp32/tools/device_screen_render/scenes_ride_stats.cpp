@@ -1,3 +1,4 @@
+#include "../../lib/i18n/i18n.hpp"
 // Ride Stats (rideTelemetryScr.cpp with rideStatsAmoled.cpp or
 // rideStatsEpaper.cpp): before a workout, a workout in each session state,
 // the phone's configured layout, and every ride-detection panel.
@@ -103,11 +104,13 @@ void detection(const char *state, UiPhase phase, UiError error = UiError::None) 
 
 RENDER_SCENE("ride-stats") {
   render_state::reset();
-  // The GPS fields Ride Stats reads, from a known state (phoneGps and
-  // phoneTotals set the ones each frame needs).
   gps.gpsData = {};
   gps.presentationSample = {};
+  // First pairing changes the language after creating the English screen.
+  const auto selected = i18n::activeLanguageId();
+  i18n::setActiveLanguage(i18n::LanguageId::English);
   createRideStatsTile();
+  i18n::setActiveLanguage(selected);
 
   // Before a workout: the Start Workout button and the phone's ride totals.
   phoneGps(true);

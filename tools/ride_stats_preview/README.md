@@ -61,3 +61,12 @@ ride telemetry. Widget positions update immediately when the user reorders.
 The circular shape, true glyphs, label order, title sizes, heart, zone strip,
 unit text and pair sizing come from the firmware. Canvas scales the composed
 native-resolution result uniformly; it never independently shrinks text.
+
+## Languages
+
+The generator runs the same executable once per firmware language with the
+shipped compressed fonts. English keeps the original asset names. Other
+languages append the device language code, for example
+`RideStatsPreview-fr.dataset` and `RideStatsPreviewAtlas-fr.imageset`.
+The device editor follows the selected device language. The introduction
+uses the app language. The preview caches one decoded spec and atlas.

@@ -745,16 +745,16 @@ void readTouch() {
 
   uint8_t points = data[0] & 0x0F;
   if (points == 0) {
-    if (consumingWakeTouch) {
-      confirmTouchRelease();
-      setTouchPressed(false);
-      return;
-    }
+    // A transient zero can occur mid-contact. Keep a wake press hidden
+    // until the same release boundary used by ordinary FT3168 presses.
     if (touchPressed && now - lastValidTouchMs <
                             waveshare_board::touch::ACTIVE_FAILURE_GRACE_MS) {
       touchBackoffUntilMs =
           now + waveshare_board::touch::ACTIVE_READ_INTERVAL_MS;
       return;
+    }
+    if (consumingWakeTouch) {
+      confirmTouchRelease();
     }
     setTouchPressed(false);
     return;

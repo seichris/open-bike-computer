@@ -34,7 +34,7 @@ PREPARATION_TYPES = 'WatchControllerContractError WatchDirectRidePreparationOper
 
 def declaration(text: str, name: str) -> str:
     # These selected declarations have balanced braces, including interpolations.
-    match = re.search(r'^(?:struct|enum) ' + re.escape(name) + r'\b[^{}]*\{', text, re.M)
+    match = re.search(r'^(?:nonisolated )?(?:struct|enum) ' + re.escape(name) + r'\b[^{}]*\{', text, re.M)
     if match is None:
         raise ValueError(f'Production declaration is missing: {name}')
     depth = 1
@@ -77,7 +77,9 @@ def main() -> int:
                             '-emit-module-path', str(build / f'{name}.swiftmodule'),
                             '-o', str(build / f'lib{name}{extension}')], check=True)
         pure = build / 'ProductionContracts.swift'
-        pure.write_text('import Foundation\ntypealias WatchAuthenticatedBLEChannelV1 = RideBLEGeneratedProtectedChannelV1\n' +
+        language = declaration((shared / 'DeviceLanguage.swift').read_text(), 'DeviceLanguageRecordV1') \
+            if 'DeviceLanguageRecordV1' in contract.read_text() else ''
+        pure.write_text('import Foundation\n' + language + '\n' + 'typealias WatchAuthenticatedBLEChannelV1 = RideBLEGeneratedProtectedChannelV1\n' +
                         '\n\n'.join(declaration(contract.read_text(), name) for name in types) + '\n\n' +
                         '\n\n'.join(declaration(preparation.read_text(), name) for name in PREPARATION_TYPES))
         fixture = build / 'WatchDeviceLink.swift'

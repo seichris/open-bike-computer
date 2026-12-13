@@ -5,7 +5,7 @@
 // are shown exactly as the phone computed them from the canonical profile.
 
 #include "../../route_elevation/route_elevation_protocol.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include <array>
 #include <cstddef>
@@ -238,8 +238,8 @@ inline void formatMeters(char *buffer, std::size_t size, int32_t value, bool est
 
 inline void formatGrade(char *buffer, std::size_t size, int16_t deciPercent, bool estimated) {
   const int32_t magnitude = deciPercent < 0 ? -deciPercent : deciPercent;
-  std::snprintf(buffer, size, "%s%s%ld.%ld%%", estimated ? "~" : "", deciPercent < 0 ? "-" : "",
-                static_cast<long>(magnitude / 10), static_cast<long>(magnitude % 10));
+  std::snprintf(buffer, size, "%s%s%ld%c%ld%%", estimated ? "~" : "", deciPercent < 0 ? "-" : "",
+                static_cast<long>(magnitude / 10), i18n::decimalPoint(), static_cast<long>(magnitude % 10));
 }
 
 inline void footerText(char *buffer, std::size_t size, const rep::Profile &profile) {

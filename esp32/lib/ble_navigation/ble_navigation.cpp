@@ -50,6 +50,7 @@ extern Power power;
 #include "map_setting_redraw_policy.hpp"
 #include "map_profile_persistence.hpp"
 #include "device_capabilities_protocol.hpp"
+#include "device_language_setting.hpp"
 #include "deferred_notification_dispatch_policy.hpp"
 #include "scoped_watch_payload_policy.hpp"
 #include "map_transfer_status_chunk_session.hpp"
@@ -1254,7 +1255,7 @@ NavigationData getCurrentNavigationData() { return currentNavData.read(); }
 
 bool hasCurrentNavigationData() {
   const auto data = currentNavData.read();
-  return data.distance > 0 || data.instruction[0] != '\0';
+  return data.distance > 0 || data.action[0] != '\0' || data.street[0] != '\0';
 }
 
 // UI task only: written by handleGpsPayload(), read by the Ride Stats
@@ -1291,17 +1292,14 @@ DestinationPickerStatusSnapshot getDestinationPickerStatusSnapshot() {
 
 static void setDestinationPickerStatus(DestinationPickerStatusCode code,
                                        uint32_t generation, uint16_t token,
-                                       const char *message) {
+                                       i18n::Text message) {
   const uint32_t nowMs = millis();
   portENTER_CRITICAL(&destinationPickerMux);
   destinationPickerStatus.code = code;
   destinationPickerStatus.generation = generation;
   destinationPickerStatus.token = token;
   destinationPickerStatus.revision++;
-  strncpy(destinationPickerStatus.message, message == nullptr ? "" : message,
-          sizeof(destinationPickerStatus.message) - 1);
-  destinationPickerStatus.message[sizeof(destinationPickerStatus.message) - 1] =
-      '\0';
+  destinationPickerStatus.message = message;
   destinationStatusUpdatedMs = nowMs;
   portEXIT_CRITICAL(&destinationPickerMux);
   ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
@@ -1321,7 +1319,7 @@ static bool beginDestinationRequest(uint32_t nowMs) {
 
 static bool applyDestinationResponseIfPending(
     DestinationPickerStatusCode code, uint32_t generation, uint16_t token,
-    const char *message) {
+    i18n::Text message) {
   const uint32_t nowMs = millis();
   portENTER_CRITICAL(&destinationPickerMux);
   const bool matches = destinationRequestPending &&
@@ -1330,10 +1328,7 @@ static bool applyDestinationResponseIfPending(
   if (matches) {
     destinationPickerStatus.code = code;
     destinationPickerStatus.revision++;
-    strncpy(destinationPickerStatus.message, message == nullptr ? "" : message,
-            sizeof(destinationPickerStatus.message) - 1);
-    destinationPickerStatus
-        .message[sizeof(destinationPickerStatus.message) - 1] = '\0';
+    destinationPickerStatus.message = message;
     destinationStatusUpdatedMs = nowMs;
     if (code != DestinationPickerStatusCode::Calculating) {
       destinationRequestPending = false;
@@ -1411,19 +1406,19 @@ currentRequestSessionRole() {
 bool requestDestinationRoute(uint32_t generation, uint16_t token) {
   if (!destinationCatalogContains(generation, token)) {
     setDestinationPickerStatus(DestinationPickerStatusCode::Stale, generation,
-                               token, i18n::tr(i18n::Text::NavigationDestinationListChanged));
+                               token, i18n::Text::NavigationDestinationListChanged);
     return false;
   }
   if (!bleNavServer.isConnected() || !bleSessionAuthenticated ||
       mapTransferStatusCharacteristic == nullptr) {
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed, generation,
-                               token, i18n::tr(i18n::Text::NavigationOpenApp));
+                               token, i18n::Text::NavigationOpenApp);
     return false;
   }
   if (currentRequestSessionRole() !=
       scoped_watch_payload_policy::RequestSessionRole::Owner) {
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed, generation,
-                               token, i18n::tr(i18n::Text::NavigationOpenIphone));
+                               token, i18n::Text::NavigationOpenIphone);
     return false;
   }
   if (!beginDestinationRequest(millis())) {
@@ -1434,12 +1429,12 @@ bool requestDestinationRoute(uint32_t generation, uint16_t token) {
   destination_picker_protocol::writeUInt32LE(generation, request + 4);
   destination_picker_protocol::writeUInt16LE(token, request + 8);
   setDestinationPickerStatus(DestinationPickerStatusCode::Calculating,
-                             generation, token, i18n::tr(i18n::Text::NavigationStarting));
+                             generation, token, i18n::Text::NavigationStarting);
   if (!notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, request,
                                      sizeof(request))) {
     finishDestinationRequestIfPending();
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed, generation,
-                               token, i18n::tr(i18n::Text::NavigationNotificationFailed));
+                               token, i18n::Text::NavigationNotificationFailed);
     return false;
   }
   Serial.printf("BLE Destination: requested generation=%lu token=%u\n",
@@ -2162,9 +2157,12 @@ static void parseNavigationData(const std::string &data) {
     return;
   }
 
-  // Format: "IconID|Distance|Instruction"
-  int firstPipe = data.find('|');
-  int secondPipe = data.find('|', firstPipe + 1);
+  // Format: "IconID|Distance|Action", with "<0x1F>Street" after the action
+  // when the turn names its street (navigation_instruction_packet.hpp).
+  const size_t firstPipe = data.find('|');
+  const size_t secondPipe =
+      firstPipe == std::string::npos ? std::string::npos
+                                     : data.find('|', firstPipe + 1);
 
   if (firstPipe == std::string::npos || secondPipe == std::string::npos) {
     Serial.println("BLE: Invalid navigation data format");
@@ -2176,13 +2174,13 @@ static void parseNavigationData(const std::string &data) {
   next.distance =
       atoi(data.substr(firstPipe + 1, secondPipe - firstPipe - 1).c_str());
 
-  std::string instruction = data.substr(secondPipe + 1);
-  strncpy(next.instruction, instruction.c_str(),
-          sizeof(next.instruction) - 1);
-  next.instruction[sizeof(next.instruction) - 1] = '\0';
+  const std::string instruction = data.substr(secondPipe + 1);
+  navigation_instruction_packet::split(instruction.data(), instruction.size(),
+                                       next.action, next.street);
   currentNavData.publish(next);
   bleDebugStats.update([&](BLEDebugStats &stats) {
-    stats.currentManeuver = next.distance > 0 || next.instruction[0] != '\0';
+    stats.currentManeuver =
+        next.distance > 0 || next.action[0] != '\0' || next.street[0] != '\0';
   });
 
   static std::string lastDiagnosticInstruction;
@@ -2203,8 +2201,8 @@ static void parseNavigationData(const std::string &data) {
   }
 
 #if FIRMWARE_DIAGNOSTICS
-  Serial.printf("BLE Nav: Icon=%d, Dist=%dm, Instr=%s\n", next.iconID,
-                next.distance, next.instruction);
+  Serial.printf("BLE Nav: Icon=%d, Dist=%dm, Action=%s, Street=%s\n",
+                next.iconID, next.distance, next.action, next.street);
 #endif
   ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
 }
@@ -2982,7 +2980,8 @@ static void pumpScreenConfigurationNotifications() {
     return;
   }
   if (!outgoingScreenConfiguration.active ||
-      deferredNotificationAvailableCapacity() == 0)
+      !ble_notification_dispatch_policy::canQueueChunk(
+          deferredNotificationAvailableCapacity(NotificationKind::Control)))
     return;
   const std::size_t offset =
       outgoingScreenConfiguration.nextChunk *
@@ -4700,15 +4699,17 @@ static void notifyMapTransferStatus(NimBLECharacteristic *pChar) {
 
   static map_transfer_status_protocol::ChunkSession chunkSession;
   const std::string body = mapTransferStatusJson();
-  const std::string legacy = "MSTS" + body;
   const uint16_t peerMtu = ownerLink().mtu;
-  if (peerMtu >= 25 && legacy.size() <= peerMtu - 25 &&
-      notifyAuthenticatedNavigation(
-          pChar, reinterpret_cast<const uint8_t *>(legacy.data()),
-          legacy.size(), NotificationKind::Bulk, recipient)) {
-    Serial.printf("BLE Map Transfer: status notified (%u bytes, MTU %u)\n",
-                  (unsigned)legacy.size(), (unsigned)peerMtu);
-    return;
+  if (map_transfer_status_protocol::fitsAuthenticatedNotification(
+          body.size() + 4U, peerMtu, kDeferredNotificationBytes)) {
+    const std::string legacy = "MSTS" + body;
+    if (notifyAuthenticatedNavigation(
+            pChar, reinterpret_cast<const uint8_t *>(legacy.data()),
+            legacy.size(), NotificationKind::Bulk, recipient)) {
+      Serial.printf("BLE Map Transfer: status notified (%u bytes, MTU %u)\n",
+                    (unsigned)legacy.size(), (unsigned)peerMtu);
+      return;
+    }
   }
   const size_t chunkBytes =
       map_transfer_status_protocol::chunkPayloadBytes(peerMtu);
@@ -4755,6 +4756,11 @@ static void pumpPendingMapTransferStatusChunks() {
   const uint8_t available = deferredNotificationAvailableCapacity();
   for (uint8_t slot = 0;
        slot < available && pendingMapTransferStatusChunks.active(); ++slot) {
+    // The initial count bounds this pass. A callback can claim a slot
+    // between chunks, so check again before protecting each new frame.
+    if (!ble_notification_dispatch_policy::canQueueChunk(
+            deferredNotificationAvailableCapacity(NotificationKind::Control)))
+      return;
     const std::string frame = pendingMapTransferStatusChunks.nextFrame();
     if (frame.empty() ||
         !notifyAuthenticatedNavigation(
@@ -4868,6 +4874,9 @@ static void sendPendingDeviceTransferStatusChunks() {
   for (uint8_t slot = 0;
        slot < available && pendingDeviceTransferStatusChunks.active();
        ++slot) {
+    if (!ble_notification_dispatch_policy::canQueueChunk(
+            deferredNotificationAvailableCapacity(NotificationKind::Control)))
+      return;
     const std::string frame =
         pendingDeviceTransferStatusChunks.nextFrame("DSTC");
     if (frame.empty() ||
@@ -4939,9 +4948,9 @@ static void notifyRendererDiagnosticsStatus(NimBLECharacteristic *pChar) {
     return;
   }
   const uint16_t peerMtu = ownerLink().mtu;
-  if (peerMtu >= 25 &&
-      body.size() + renderer_diagnostics_ble_protocol::PREFIX_BYTES <=
-          peerMtu - 25) {
+  if (map_transfer_status_protocol::fitsAuthenticatedNotification(
+          body.size() + renderer_diagnostics_ble_protocol::PREFIX_BYTES,
+          peerMtu, kDeferredNotificationBytes)) {
     const std::string direct =
         std::string(
             renderer_diagnostics_ble_protocol::METRICS_RESPONSE_PREFIX) +
@@ -5002,6 +5011,9 @@ static void pumpPendingRendererDiagnosticsChunks() {
   const uint8_t available = deferredNotificationAvailableCapacity();
   for (uint8_t slot = 0;
        slot < available && pendingRendererDiagnosticsChunks.active(); ++slot) {
+    if (!ble_notification_dispatch_policy::canQueueChunk(
+            deferredNotificationAvailableCapacity(NotificationKind::Control)))
+      return;
     const std::string frame = pendingRendererDiagnosticsChunks.nextFrame(
         renderer_diagnostics_ble_protocol::METRICS_CHUNK_PREFIX);
     if (frame.empty() ||
@@ -6002,6 +6014,22 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
     if (owner && BICINO_TWO_LINK && !firmware_maintenance::active() &&
         clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION)
       extendedFeatureFlags |= ride_ble_protocol_generated::EXTENDED_MUSIC_LIFECYCLE_FEATURE;
+    const bool includeLanguage =
+        device_capabilities_protocol::supportsDeviceLanguage(clientVersion);
+    uint8_t languageRecord[
+        ride_ble_protocol_generated::DEVICE_LANGUAGE_PAYLOAD_BYTES]{};
+    if (includeLanguage) {
+      const device_language_setting::Record language =
+          device_language_setting::currentRecord();
+      if (!device_capabilities_protocol::encodeDeviceLanguageRecord(
+              language.availableLanguages, language.activeLanguage,
+              language.letterSet, languageRecord, sizeof(languageRecord))) {
+        Serial.println("BLE Capabilities: language record encoding failed");
+        return;
+      }
+      extendedFeatureFlags |=
+          ride_ble_protocol_generated::EXTENDED_DEVICE_LANGUAGE_V1_FEATURE;
+    }
     if (board_traits::epaper) {
       // Last, so no feature computed above can reach the one-bit renderer.
       featureFlags &=
@@ -6017,7 +6045,8 @@ static void notifyDeviceCapabilities(NimBLECharacteristic *pChar,
         screenConfigurationTLVLength, extendedFeatureFlags,
         includeDisplay ? displayMetadata : nullptr,
         includePositionSource ? positionSourceMetadata : nullptr,
-        supportsNavigationMotion ? &batterySaving : nullptr);
+        supportsNavigationMotion ? &batterySaving : nullptr,
+        includeLanguage ? languageRecord : nullptr);
     if (responseSize == 0) {
       Serial.println("BLE Capabilities: CAP2 encoding failed");
       return;
@@ -6283,32 +6312,24 @@ static bool handleDestinationPickerPayload(const std::string &value,
     return true;
   }
 
-  std::string message = value.substr(11);
-  if (message.size() > destination_picker_protocol::MAX_LABEL_BYTES ||
-      !destination_picker_protocol::isValidUtf8(message.data(),
-                                                message.size())) {
-    Serial.println("BLE Destination: rejected oversized status message");
-    return true;
+  // The device shows its own sentence for the state, in its own language;
+  // the phone's message after byte 11 is ignored (docs/ble-protocol.md).
+  i18n::Text message = i18n::Text::NavigationCouldNotStart;
+  switch (code) {
+  case DestinationPickerStatusCode::Calculating:
+    message = i18n::Text::NavigationStarting;
+    break;
+  case DestinationPickerStatusCode::Started:
+    message = i18n::Text::NavigationStarted;
+    break;
+  case DestinationPickerStatusCode::Stale:
+    message = i18n::Text::NavigationDestinationListChanged;
+    break;
+  case DestinationPickerStatusCode::Failed:
+  default:
+    break;
   }
-  if (message.empty()) {
-    switch (code) {
-    case DestinationPickerStatusCode::Calculating:
-      message = i18n::tr(i18n::Text::NavigationStarting);
-      break;
-    case DestinationPickerStatusCode::Started:
-      message = i18n::tr(i18n::Text::NavigationStarted);
-      break;
-    case DestinationPickerStatusCode::Stale:
-      message = i18n::tr(i18n::Text::NavigationDestinationListChanged);
-      break;
-    case DestinationPickerStatusCode::Failed:
-    default:
-      message = i18n::tr(i18n::Text::NavigationCouldNotStart);
-      break;
-    }
-  }
-  if (!applyDestinationResponseIfPending(code, generation, token,
-                                         message.c_str())) {
+  if (!applyDestinationResponseIfPending(code, generation, token, message)) {
     Serial.println("BLE Destination: ignored status for inactive request");
     return true;
   }
@@ -7099,6 +7120,23 @@ static void handleMapSetting(uint8_t settingId, int32_t settingValue,
     Serial.printf("BLE Settings: friendMarkerScale = %u%%\n", unsigned(scale));
     break;
   }
+  case device_language_setting::SETTING_ID: {
+    // Unknown values and languages this image lacks are English. The phone
+    // re-sends it on every connection; only a change reaches flash.
+    if (device_language_setting::applyAndStore(settingValue)) {
+      // A stored destination status is a text key, drawn again in the new
+      // language. Screens built with their titles pick the language up when
+      // they are next built.
+      portENTER_CRITICAL(&destinationPickerMux);
+      destinationPickerStatus.revision++;
+      portEXIT_CRITICAL(&destinationPickerMux);
+      ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
+    }
+    Serial.printf("BLE Settings: language = %ld (active %u)\n",
+                  static_cast<long>(settingValue),
+                  static_cast<unsigned>(i18n::activeLanguageId()));
+    return;
+  }
   case local_time::SETTING_ID: {
     // Firmware without the Clock screen has no use for it and stores nothing.
     if constexpr (!screen_configuration_protocol::CLOCK_FACE_ENABLED)
@@ -7757,7 +7795,7 @@ static void endOwnerTransport(bool requested) {
     const auto status = getDestinationPickerStatusSnapshot();
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed,
                                status.generation, status.token,
-                               i18n::tr(i18n::Text::NavigationOpenApp));
+                               i18n::Text::NavigationOpenApp);
   }
 }
 
@@ -9557,12 +9595,13 @@ void BLENavigationServer::process() {
         getDestinationPickerStatusSnapshot();
     setDestinationPickerStatus(DestinationPickerStatusCode::Failed,
                                status.generation, status.token,
-                               i18n::tr(i18n::Text::NavigationOpenApp));
+                               i18n::Text::NavigationOpenApp);
   } else if (destinationStatusShouldExpire(nowMs)) {
     const DestinationPickerStatusSnapshot status =
         getDestinationPickerStatusSnapshot();
     setDestinationPickerStatus(DestinationPickerStatusCode::Idle,
-                               status.generation, status.token, "");
+                               status.generation, status.token,
+                               i18n::Text::NavigationStarting);
   }
 
   static uint32_t lastLog = 0;

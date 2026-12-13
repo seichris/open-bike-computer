@@ -98,33 +98,53 @@ struct OfflineMapJobRequest: Encodable, Equatable {
     private(set) var target: RendererTarget?
     let labels: LabelProfile?
 
-    static var preferredLabelLanguages: [String] {
+    /// The server stores up to three preferred spellings in priority order.
+    /// Each map keeps its own language list until the rider rebuilds it.
+    static func labelProfile(
+        for deviceLanguage: RideBLEDeviceLanguageV1?,
+        phoneLanguages: [String] = Locale.preferredLanguages
+    ) -> LabelProfile {
         var languages: [String] = []
-        for raw in Locale.preferredLanguages {
+        for raw in phoneLanguages {
             let tag = raw.replacingOccurrences(of: "_", with: "-")
-            let parts = tag.split(separator: "-").prefix(4)
-            guard let first = parts.first, (2...8).contains(first.count) else { continue }
-            let normalized = parts.enumerated().map { index, part -> String in
+            guard tag.range(of: #"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,3}\z"#,
+                            options: .regularExpression) != nil else { continue }
+            let normalized = tag.split(separator: "-").enumerated().map { index, part -> String in
                 if index == 0 { return part.lowercased() }
-                if part.count == 4 { return part.prefix(1).uppercased() + part.dropFirst().lowercased() }
-                if part.count == 2 { return part.uppercased() }
+                if part.count == 4 && part.allSatisfy(\.isLetter) {
+                    return part.prefix(1).uppercased() + part.dropFirst().lowercased()
+                }
+                if part.count == 2 && part.allSatisfy(\.isLetter) { return part.uppercased() }
                 return part.lowercased()
             }.joined(separator: "-")
-            guard normalized.utf8.count <= 35,
-                  normalized.utf8.allSatisfy({ $0 < 0x80 }) else { continue }
             if !languages.contains(normalized) { languages.append(normalized) }
-            if languages.count == 3 { break }
         }
-        if languages.isEmpty { languages = ["en"] }
-        return languages
+
+        if let deviceLanguage {
+            // The extractor checks the exact tag, then the base language.
+            // Keep a matching region for Latin languages. Use the explicit
+            // Chinese script so zh-Hant-TW cannot skip name:zh-Hant.
+            let preferred: String
+            switch deviceLanguage {
+            case .zhHans, .zhHant:
+                preferred = deviceLanguage.code
+            default:
+                preferred = languages.first {
+                    RideBLEDeviceLanguageV1(localization: $0) == deviceLanguage
+                } ?? deviceLanguage.code
+            }
+            languages.removeAll { $0 == preferred }
+            languages.insert(preferred, at: 0)
+        }
+        return LabelProfile(
+            profileVersion: 1,
+            preferredLanguages: languages.isEmpty ? ["en"] : Array(languages.prefix(3)),
+            internationalFallback: "en"
+        )
     }
 
     private static var defaultLabelProfile: LabelProfile {
-        return LabelProfile(
-            profileVersion: 1,
-            preferredLanguages: preferredLabelLanguages,
-            internationalFallback: "en"
-        )
+        labelProfile(for: nil)
     }
 
     // Renderer target 3 remains the standard new-map format. The development
@@ -187,7 +207,10 @@ struct OfflineMapJobRequest: Encodable, Equatable {
         )
     }
 
-    static func customBBox(_ bounds: OfflineMapBounds) -> OfflineMapJobRequest {
+    static func customBBox(
+        _ bounds: OfflineMapBounds,
+        labels: LabelProfile = defaultLabelProfile
+    ) -> OfflineMapJobRequest {
         OfflineMapJobRequest(
             mode: "custom_bbox",
             bbox: bounds.apiArray,
@@ -198,7 +221,7 @@ struct OfflineMapJobRequest: Encodable, Equatable {
             clientRequestId: nil,
             installOnDevice: nil,
             target: targetThree,
-            labels: defaultLabelProfile
+            labels: labels
         )
     }
 

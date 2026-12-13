@@ -330,7 +330,10 @@ constexpr ZoneStripLayout makeZoneStripLayout(const Rect &metric,
   constexpr int32_t heartSize = 14;
   constexpr int32_t contentPadding = 5;
   constexpr int32_t heartLabelGap = 3;
-  constexpr int32_t labelLineHeight = 17;
+  // The 16 px Chinese face needs an 18 px line and 43 px for the
+  // full label with a tabular digit, plus the two 2 px text insets.
+  constexpr int32_t labelLineHeight = 18;
+  constexpr int32_t minimumLabelWidth = 43 + 2 * 2;
   layout.heart = {
       active.x + contentPadding,
       active.y + (active.height - heartSize) / 2,
@@ -344,6 +347,11 @@ constexpr ZoneStripLayout makeZoneStripLayout(const Rect &metric,
           (layout.heart.right() + heartLabelGap),
       labelLineHeight,
   };
+  if (layout.label.width < minimumLabelWidth) {
+    // Reclaim one pixel on each side in the narrowest round slot.
+    --layout.label.x;
+    layout.label.width += 2;
+  }
   return layout;
 }
 

@@ -12,6 +12,7 @@ import UIKit
 private enum ContentSheetDestination: Identifiable, Equatable {
     case settings
     case savedMapsSettings
+    case navigationFirmwareUpdate(NavigationFirmwarePrompt)
     case socialLink
     case socialProfile
     case offlineRoutes
@@ -33,6 +34,7 @@ private enum ContentSheetDestination: Identifiable, Equatable {
         case .socialProfile: return "social-profile"
         case .settings: return "settings"
         case .savedMapsSettings: return "saved-maps-settings"
+        case .navigationFirmwareUpdate: return "navigation-firmware-update"
         case .offlineRoutes: return "offline-routes"
         case .savePlannedRoute(let draft): return "save-route:\(draft.id.uuidString)"
         case .saveCreatedRoute(let draft): return "save-created-route:\(draft.id.uuidString)"
@@ -504,6 +506,15 @@ struct ContentView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(30)
                 }
+            }
+            .navigationFirmwareWarning(
+                isPresented: navigationFirmwareAlert,
+                prompt: coordinator.navigationFirmwarePrompt
+            ) { prompt in
+                guard coordinator.isNavigating,
+                      prompt.reviewUpdate(on: coordinator.bleManager,
+                                          using: firmwareUpdateManager) else { return }
+                presentedSheet = .navigationFirmwareUpdate(prompt)
             }
             .alert("Navigation Error", isPresented: $coordinator.alert.isShowing) {
                 Button("OK", role: .cancel) { }
@@ -1078,6 +1089,11 @@ struct ContentView: View {
                     show: { selection in try showOfflineRouteFromLibrary(selection) }
                 ))
                 .presentationDetents([.large])
+                .presentationBackgroundInteraction(.disabled)
+        case .navigationFirmwareUpdate(let prompt):
+            NavigationFirmwareUpdateView(prompt: prompt, manager: firmwareUpdateManager)
+                .environmentObject(coordinator.bleManager)
+                .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.disabled)
         case .settings, .savedMapsSettings:
             SettingsView(
@@ -2089,6 +2105,22 @@ struct ContentView: View {
         }
         .frame(width: 52)
         .accessibilityElement(children: .contain)
+    }
+
+    // An older device may reconnect while another sheet is visible. Wait
+    // for that sheet to close instead of trying to present on top of it.
+    private var navigationFirmwareAlert: Binding<Bool> {
+        Binding(
+            get: {
+                coordinator.navigationFirmwarePrompt != nil &&
+                    !coordinator.alert.isShowing && presentedSheet == nil &&
+                    activeSheetDestination == nil && !isSheetDismissalInFlight &&
+                    queuedSheetAfterDismiss == nil
+            },
+            set: { shown in
+                if !shown { coordinator.navigationFirmwarePrompt = nil }
+            }
+        )
     }
 
     private var hasFirmwareUpdateAvailable: Bool {

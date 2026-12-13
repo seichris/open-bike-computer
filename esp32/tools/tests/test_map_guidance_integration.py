@@ -164,8 +164,8 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
             update,
         )
         self.assertIn(
-            "setMapGuidanceStreet(mapGuidanceParts(), navData.instruction, "
-            "arrowAngle);",
+            "setMapGuidanceStreet(mapGuidanceParts(), navData.action, "
+            "navData.street,\n                       arrowAngle);",
             update,
         )
         self.assertIn("setImageAngleIfChanged(mapGuidanceArrow, arrowAngle);",
@@ -985,14 +985,29 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         self.assertIn("mapStateKnown", ble_source)
         self.assertIn("mapView.hasPublishedMapFrame()", ble_source)
 
-        # The no-map canvas text comes from the device string table.
+    def test_missing_map_notice_refreshes_on_the_ui_task_above_the_route(self):
+        # Rendering the text into a cached base map leaves it in the previous
+        # language at rest, and the route drawn on top can cross the words.
+        publish = function_body(MAP_RENDERER_SOURCE, "bool Maps::publishReadyFrame")
+        overlay = function_body(MAP_RENDERER_SOURCE, "void Maps::updatePositionOverlay")
+        destroy = function_body(MAP_RENDERER_SOURCE, "void Maps::deleteMapScrSprites")
+        self.assertNotIn("showNoMap(", publish)
+        self.assertIn("mapMessage.update(positionOverlay", overlay)
+        self.assertIn("publishedMapFrame && !publishedMapFound", overlay)
+        self.assertIn("mapMessage = {}", destroy)
+        self.assertNotIn("generateVectorMap(", overlay)
+
+        # Both notices use the same component in the device and host render.
+        message = (ESP32_ROOT / "lib/gui/src/mapAvailabilityMessage.hpp").read_text()
+        self.assertIn("i18n::activeLanguage()", message)
+        self.assertIn("LV_OPA_COVER", message)
+        self.assertIn("LV_OBJ_FLAG_HIDDEN", message)
         strings = {
             entry["name"]: entry["en"]
             for entry in json.loads(
                 (ESP32_ROOT / "i18n" / "device-strings.json").read_text(
                     encoding="utf-8"))["strings"]
         }
-        show_no_map = function_body(MAP_RENDERER_SOURCE, "void Maps::showNoMap")
         for name, text in (
             ("MapNoMapForArea", "No map for this area"),
             ("MapDownloadHint", "Download a map\nin the Bicino app"),
@@ -1000,7 +1015,7 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
             # One line: a second line would sit under the rider position marker.
             ("MapInsertSdHint", "Insert a microSD card and restart"),
         ):
-            self.assertIn("i18n::Text::" + name, show_no_map)
+            self.assertIn("i18n::Text::" + name, message)
             self.assertEqual(strings[name], text)
 
     def test_initial_map_canvas_allocation_does_not_stop_control_worker(self):
