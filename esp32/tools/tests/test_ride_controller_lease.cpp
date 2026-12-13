@@ -24,6 +24,32 @@ int main() {
       iphoneId, 0x101, static_cast<ControllerRole>(0xff)};
   const ControllerIdentity invalid{};
 
+  {
+    RideControllerLease retry(1000);
+    retry.setReservationDuration(2000);
+    const ControllerIdentity reconnect{watchId, 0x303, ControllerRole::ScopedWatch};
+    assert(retry.claim(watch, 0xfffffff0) == ClaimResult::Granted);
+    assert(retry.reserved(984));
+    assert(retry.claim(iphone, 985) == ClaimResult::Reserved);
+    assert(retry.claim(sameValueWrongRole, 986) == ClaimResult::Reserved);
+    assert(retry.claim(reconnect, 987, false, true) == ClaimResult::Granted);
+    assert(!retry.release(watch));
+    assert(retry.claim(iphone, 988, true) == ClaimResult::Busy);
+    retry.lost(reconnect, 989);
+    assert(retry.claim(iphone, 990, true) == ClaimResult::Granted);
+    assert(retry.release(iphone));
+    assert(retry.claim(watch, 991) == ClaimResult::Granted);
+    assert(!retry.reserved(3991));
+    assert(retry.claim(watch, 3992) == ClaimResult::Granted);
+    assert(retry.reserved(4992) && retry.release(watch));
+    assert(!retry.reserved(4992));
+    assert(retry.claim(watch, 4993) == ClaimResult::Granted);
+    retry.lost(watch, 4994);
+    retry.revokeWatch(watchId);
+    assert(!retry.watchLeads(4995));
+    assert(retry.claim(watch, 4996, true) == ClaimResult::InvalidController);
+  }
+
   RideControllerLease lease(1000);
   assert(lease.claim(invalid, 10) == ClaimResult::InvalidController);
   assert(lease.claim(invalidRole, 10) == ClaimResult::InvalidController);

@@ -38,6 +38,17 @@ struct BikeComputersSettingsView: View {
     var body: some View {
         Form {
             bikeComputerSection
+            if bleManager.isConnected && bleManager.watchLeadsRide {
+                Section {
+                    Button("Continue on iPhone") { bleManager.continueOnPhone() }
+                }
+            }
+            if let error = bleManager.linkOperationError {
+                Section { Text(error).foregroundStyle(.orange) }
+            }
+            if bleManager.linkStatus?.bond == .retiring {
+                MusicRetirementSection()
+            }
             if let message = bleManager.rideRecoveryMessage {
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
@@ -59,15 +70,16 @@ struct BikeComputersSettingsView: View {
                     } else {
                         ForEach(bleManager.discoveredDevices) { device in
                             Button {
+                                guard let selection = bleManager.selectDiscoveredDeviceForPairing(
+                                    device
+                                ) else { return }
                                 presentedPairingCompletionGeneration =
                                     bleManager.completedPairingGeneration
-                                bleManager.selectDiscoveredDeviceForPairing(
-                                    device
-                                )
-                                selectedCandidate = device
+                                selectedCandidate = selection
                             } label: {
                                 DiscoveredBikeComputerRow(device: device)
                             }
+                            .accessibilityIdentifier("nearbyBicino.\(device.id.uuidString)")
                             .buttonStyle(.plain)
                             .disabled(bleManager.deviceOperationDeviceID != nil)
                         }
@@ -422,6 +434,19 @@ struct BikeComputerPairingFlow: View {
     var body: some View {
         NavigationView {
             Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Device \(candidate.shortIdentifier)")
+                            .font(.headline)
+                        Text(candidate.advertisedName)
+                        Text(candidate.registrationDescription)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("selectedBicino.\(candidate.id.uuidString)")
+                }
+
                 if let prompt = matchingPrompt {
                     if bleManager.isPairingConfirmationSubmitting {
                         Section {
@@ -618,6 +643,17 @@ private struct BikeComputerDetailView: View {
                         title: String(localized: "Status"),
                         value: bleManager.isConnected(to: device) ? String(localized: "Connected") : String(localized: "Disconnected")
                     )
+                }
+
+                if bleManager.bluetoothPairingLostDeviceID == device.deviceID,
+                   !bleManager.isConnected(to: device) {
+                    Section {
+                        Label(
+                            BLEBondLossPolicy.message,
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .foregroundStyle(.orange)
+                    }
                 }
 
                 if !device.isLegacy {
@@ -916,9 +952,9 @@ private struct BicinoHardwareSettingsSections: View {
                         comment: "Header of the Bicino's sleep settings: the device's power supply, not cycling power."
                     )
                 ),
-                footer: Text("This puts the entire device into deep sleep after its phone connection is lost. It is separate from the connected display timeout above.")
+                footer: Text("An idle Bicino can sleep even while connected. Rides and navigation keep it awake. Older firmware starts the timer only after disconnecting.")
             ) {
-                Picker("Disconnected Sleep After", selection: $bleManager.disconnectedSleepTimeout) {
+                Picker("Automatic Sleep After", selection: $bleManager.disconnectedSleepTimeout) {
                     ForEach(DisconnectedSleepTimeout.allCases) { timeout in
                         Text(timeout.title).tag(timeout)
                     }

@@ -13,6 +13,8 @@ enum class ClaimResult : uint8_t {
   Granted,
   Renewed,
   Busy,
+  Reserved,
+  OwnerBusy,
   InvalidController,
 };
 
@@ -49,12 +51,40 @@ public:
   explicit RideControllerLease(uint32_t timeoutMs = 15000)
       : timeoutMs_(timeoutMs == 0 ? 15000 : timeoutMs) {}
 
-  ClaimResult claim(const ControllerIdentity &controller, uint32_t nowMs) {
+  // A zero reservation keeps the released one-link policy. The experiment
+  // enables a bounded reservation explicitly. Never persist across reboot.
+  void setReservationDuration(uint32_t ms) {
+    reservationDurationMs_ = ms;
+    if (ms == 0) reservedFor_ = {};
+  }
+
+  bool reserved(uint32_t nowMs) {
+    expireIfNeeded(nowMs);
+    return reservedFor_.isValid();
+  }
+
+  bool watchLeads(uint32_t nowMs) {
+    return reserved(nowMs) ||
+           (active_ && holder_.role == ControllerRole::ScopedWatch);
+  }
+
+  ClaimResult claim(const ControllerIdentity &controller, uint32_t nowMs,
+                    bool handback = false, bool ownerBusy = false) {
     expireIfNeeded(nowMs);
     if (!controller.isValid())
       return ClaimResult::InvalidController;
 
+    if (handback && controller.role != ControllerRole::Owner)
+      return ClaimResult::InvalidController;
     if (!active_) {
+      if (reservedFor_.isValid()) {
+        if (!handback && (controller.role != ControllerRole::ScopedWatch ||
+                          !(controller.controllerId == reservedFor_)))
+          return ClaimResult::Reserved;
+      } else if (ownerBusy && controller.role == ControllerRole::ScopedWatch) {
+        return ClaimResult::OwnerBusy;
+      }
+      reservedFor_ = {};
       holder_ = controller;
       active_ = true;
       lastActivityMs_ = nowMs;
@@ -82,6 +112,14 @@ public:
   }
 
   bool release(const ControllerIdentity &controller) {
+    // A delayed explicit stop from the same authenticated Watch also
+    // clears its reservation, including after a transport reconnect.
+    if (!active_ && controller.isValid() &&
+        controller.role == ControllerRole::ScopedWatch &&
+        reservedFor_ == controller.controllerId) {
+      reservedFor_ = {};
+      return true;
+    }
     if (!active_ || !matches(controller))
       return false;
     clear();
@@ -93,12 +131,32 @@ public:
       clear();
   }
 
+  // Replacement, link loss and timeout preserve a Watch ride. An explicit
+  // release is a handoff and must not start a reservation.
+  void lost(const ControllerIdentity &controller, uint32_t nowMs) {
+    expireIfNeeded(nowMs);
+    if (!active_ || !matches(controller)) return;
+    reserveWatch(nowMs);
+    clear();
+  }
+
   void revoke(const ControllerId &controllerId) {
     if (active_ && holder_.controllerId == controllerId)
       clear();
+    if (reservedFor_ == controllerId) reservedFor_ = {};
   }
 
-  void reset() { clear(); }
+  void revokeWatch(const ControllerId &controllerId) {
+    if (active_ && holder_.role == ControllerRole::ScopedWatch &&
+        holder_.controllerId == controllerId)
+      clear();
+    if (reservedFor_ == controllerId) reservedFor_ = {};
+  }
+
+  void reset() {
+    clear();
+    reservedFor_ = {};
+  }
 
   bool isActive(uint32_t nowMs) {
     expireIfNeeded(nowMs);
@@ -119,12 +177,23 @@ private:
            holder_.role == controller.role;
   }
 
-  void expireIfNeeded(uint32_t nowMs) {
-    if (!active_)
+  void reserveWatch(uint32_t nowMs) {
+    if (holder_.role != ControllerRole::ScopedWatch || !reservationDurationMs_)
       return;
-    // Unsigned subtraction intentionally handles millis() wrap.
-    if (static_cast<uint32_t>(nowMs - lastActivityMs_) >= timeoutMs_)
+    reservedFor_ = holder_.controllerId;
+    reservedAtMs_ = nowMs;
+  }
+
+  void expireIfNeeded(uint32_t nowMs) {
+    // Start at the actual deadline. Lazy evaluation after a long pause
+    // must not grant an additional reservation to a departed Watch.
+    if (active_ && static_cast<uint32_t>(nowMs - lastActivityMs_) >= timeoutMs_) {
+      reserveWatch(lastActivityMs_ + timeoutMs_);
       clear();
+    }
+    if (reservedFor_.isValid() &&
+        static_cast<uint32_t>(nowMs - reservedAtMs_) >= reservationDurationMs_)
+      reservedFor_ = {};
   }
 
   void clear() {
@@ -139,6 +208,9 @@ private:
       ++generation_;
   }
 
+  ControllerId reservedFor_{};
+  uint32_t reservedAtMs_ = 0;
+  uint32_t reservationDurationMs_ = 0;
   uint32_t timeoutMs_ = 0;
   ControllerIdentity holder_{};
   uint32_t lastActivityMs_ = 0;

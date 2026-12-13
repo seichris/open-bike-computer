@@ -5,11 +5,19 @@
 // project-wide replacement below therefore remains authoritative for the rest
 // of each translation unit.
 #include <sdkconfig.h>
+#include "ble_profile.h"
+#if BICINO_TWO_LINK && !defined(BICINO_MEDIA_HOOKS)
+#error "Two-link builds require the pinned NimBLE media hooks"
+#endif
 
 #ifdef CONFIG_BT_NIMBLE_MAX_CONNECTIONS
 #undef CONFIG_BT_NIMBLE_MAX_CONNECTIONS
 #endif
+#if BICINO_TWO_LINK
+#define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 2
+#else
 #define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 1
+#endif
 
 // The device is a BLE peripheral and broadcaster only: it never scans for or
 // connects to other devices. Compiling the central and observer roles out of
@@ -32,23 +40,15 @@
 // screen_configuration_protocol::MUSIC_SCREEN_ENABLED) compile the four GATT
 // client procedures that needs. The central and observer roles stay out:
 // the device still never scans or initiates a connection.
-#if defined(FIRMWARE_DIAGNOSTICS) && FIRMWARE_DIAGNOSTICS && \
-    !defined(BLE_DEV_RANDOM_IDENTITY)
+#if BICINO_TWO_LINK
 #define APPLE_MEDIA_CLIENT_ENABLED 1
 #define MYNEWT_VAL_BLE_GATT_DISC_SVC_UUID (1)
 #define MYNEWT_VAL_BLE_GATT_DISC_ALL_CHRS (1)
 #define MYNEWT_VAL_BLE_GATT_DISC_ALL_DSCS (1)
 #define MYNEWT_VAL_BLE_GATT_WRITE (1)
-// These profiles keep bonds, and the stack stores one record for every
-// characteristic a bonded phone subscribes to: up to six here (five of the
-// navigation service and Service Changed). The generated limit of eight is
-// used up by the second phone, and the stack then deletes the oldest bond to
-// make room. Eight records for each of the three bonds keeps the bond limit
-// the only one a rider can reach.
-#ifdef CONFIG_BT_NIMBLE_MAX_CCCDS
-#undef CONFIG_BT_NIMBLE_MAX_CCCDS
-#endif
-#define CONFIG_BT_NIMBLE_MAX_CCCDS 24
+// Keep space for the old and replacement keys until the new owner record
+// is durable. music_bond::Store removes every non-current bond on commit
+// and on boot. The original eight CCCDs suffice for one authorized phone.
 #else
 #define APPLE_MEDIA_CLIENT_ENABLED 0
 #endif

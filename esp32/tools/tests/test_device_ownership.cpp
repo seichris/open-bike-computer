@@ -599,6 +599,117 @@ int main() {
   assert(preferences_test::stores["bleOwner"].count("wcAct") == 0);
   preferences_test::stores = committedControllerStore;
 
+  {
+    DeviceOwnership dual;
+    dual.configureLeaseProtocol(true, true, 120000);
+    assert(dual.begin());
+    const LinkKey phone = DeviceOwnership::testLink;
+    const LinkKey watch{2, 2};
+    assert(dual.openLink(watch));
+    assert(!dual.openLink({3, 3}));
+    assert(!dual.openLink({2, 4}));
+
+    const auto start = [&](LinkKey key, bool wrist) {
+      const auto &id = wrist ? watchControllerId : ownerHex;
+      const auto server = split(dual.handle(
+          (wrist ? "WATCH|" : "OWNER|") + id + "|" + clientNonce,
+          100, key).response);
+      assert(server.size() == 5);
+      return server[3];
+    };
+    const auto finish = [&](LinkKey key, bool wrist, const std::string &nonce,
+                            uint32_t now) {
+      const auto &id = wrist ? watchControllerId : ownerHex;
+      const auto fields = id + "|" + clientNonce + "|" + nonce;
+      const auto message = (wrist ? "watch-client1|" : "client2|") +
+                           stableId + "|" + fields;
+      return dual.handle((wrist ? "WATCH_PROOF|" : "PROOF|") + fields + "|" +
+                         proof(wrist ? watchControllerKey : firstMaterial.ownerKey,
+                               message), now, key).event;
+    };
+    const auto a = start(phone, false);
+    const auto b = start(watch, true);
+    assert(finish(watch, true, b, 101) == Event::Authenticated);
+    assert(dual.handle("LEASE_CLAIM", 102, watch, true).response ==
+           "ERROR|owner_busy");
+    assert(dual.handle("LEASE_CLAIM", 103, watch).response == "LEASE_OK");
+    const auto lease = dual.rideLeaseGeneration(104);
+    assert(lease && dual.rideWriter(104) == watch);
+    assert(finish(phone, false, a, 105) == Event::Authenticated);
+    assert(dual.rideLeaseGeneration(105) == lease);
+    assert(dual.isOwnerSession(phone) && dual.isWatchRideSession(watch));
+
+    const auto phoneKey = sessionKey(firstMaterial.ownerKey, "session2-write",
+        stableId + "|" + clientNonce + "|" + a);
+    const auto watchKey = sessionKey(watchControllerKey, "watch-session-write",
+        stableId + "|" + watchControllerId + "|" + clientNonce + "|" + b);
+    const auto channel = AuthenticatedChannel::Auth;
+    const auto frame = writeFrame(phoneKey, channel, 1, "GET_NAME");
+    assert(!dual.unwrapAuthenticatedPayload(channel, frame, command, watch));
+    assert(dual.unwrapAuthenticatedPayload(channel, frame, command, phone));
+    assert(!dual.unwrapAuthenticatedPayload(channel, frame, command, phone));
+    assert(dual.unwrapAuthenticatedPayload(channel,
+        writeFrame(watchKey, channel, 1, "LEASE_HEARTBEAT"), command, watch));
+    std::string sealed;
+    assert(dual.protectAuthenticatedPayload(channel, "LEASE_OK", sealed, watch));
+    const auto first = sealed;
+    assert(dual.protectAuthenticatedPayload(channel, "LEASE_OK", sealed, phone));
+    assert(first != sealed);
+
+    const auto oldSession = dual.sessionId(phone);
+    start(phone, false);
+    assert(finish(phone, false, a, 106) != Event::Authenticated);
+    assert(dual.sessionId(phone) == oldSession);
+    assert(finish(phone, true, start(phone, true), 107) != Event::Authenticated);
+    assert(dual.sessionId(phone) == oldSession);
+    assert(dual.rideWriter(108) == watch);
+    assert(dual.authorizeRideWrite(AuthenticatedChannel::Settings, 109, phone));
+    assert(!dual.authorizeRideWrite(AuthenticatedChannel::Settings, 109, watch));
+    assert(!dual.authorizeRideWrite(AuthenticatedChannel::ScreenConfiguration, 110, phone));
+    assert(!dual.authorizeRideWrite(AuthenticatedChannel::Gps, 110, phone,
+                                    WriteKind::MapPosition));
+    assert(!dual.authorizeRideWrite(AuthenticatedChannel::Workout, 110, phone));
+    assert(dual.handle("LEASE_CLAIM|handback", 111, phone).response ==
+           "ERROR|lease_busy");
+    assert(dual.handle("WCTRL_STAGE|" + watchControllerId + "|" +
+                       watchControllerKeyHex, 111, phone).response ==
+           "ERROR|ride_active");
+    dual.closeLink(watch, 112);
+    assert(!dual.sessionId(watch));
+    assert(dual.watchLeads(113));
+    assert(dual.handle("LEASE_CLAIM", 114, phone).response == "ERROR|lease_reserved");
+    assert(!dual.authorizeRideWrite(AuthenticatedChannel::Gps, 115, phone,
+                                    WriteKind::RidePosition));
+    const LinkKey next{2, 3};
+    assert(dual.openLink(next));
+    assert(finish(next, true, start(next, true), 116) == Event::Authenticated);
+    dual.closeLink(watch, 117);
+    assert(!dual.handle("LEASE_CLAIM", 118, watch).matched);
+    assert(dual.handle("LEASE_CLAIM", 119, next, true).response == "LEASE_OK");
+    assert(dual.rideLeaseGeneration(119) != lease);
+    assert(dual.handle("SESSION_END", 120, next).event == Event::SessionEnded);
+    assert(!dual.watchLeads(121));
+    assert(dual.authorizeRideWrite(AuthenticatedChannel::Gps, 122, phone,
+                                   WriteKind::MapPosition));
+    assert(!dual.rideLeaseGeneration(123));
+    assert(dual.authorizeRideWrite(AuthenticatedChannel::Gps, 124, phone,
+                                   WriteKind::RidePosition));
+    assert(dual.rideWriter(125) == phone);
+    dual.declareExplicitLease(phone);
+    assert(dual.handle("LEASE_RELEASE", 126, phone).event == Event::LeaseReleased);
+    assert(!dual.authorizeRideWrite(AuthenticatedChannel::Workout, 127, phone));
+    assert(dual.handle("LEASE_CLAIM", 128, phone).response == "LEASE_OK");
+    // A replacement on another link has no rights until its proof succeeds.
+    const auto last = start(next, false);
+    assert(dual.rideWriter(129) == phone);
+    assert(finish(next, false, last, 130) == Event::Authenticated);
+    assert(!dual.sessionId(phone) && dual.isOwnerSession(next));
+    assert(!dual.rideLeaseGeneration(131));
+    assert(!dual.unwrapAuthenticatedPayload(channel, frame, command, next));
+    assert(!dual.protectAuthenticatedPayload(channel, "GET_NAME", sealed, phone));
+    assert(dual.handle("SESSION_END", 132, next).event == Event::SessionEnded);
+  }
+
   DeviceOwnership watchDevice;
   assert(watchDevice.begin());
   assert(watchDevice.hasWatchController());

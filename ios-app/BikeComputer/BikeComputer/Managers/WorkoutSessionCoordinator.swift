@@ -94,6 +94,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
     let store = WorkoutMetricsStore()
     let watch: any WorkoutWatchRecording
     let watchAvailability: any WorkoutRecordingWatchAvailability
+    var onPhoneContinuation: (() -> Void)?
     @Published private(set) var record: WorkoutRecordingRecord?
     @Published private(set) var recoveryComplete = false
     @Published private(set) var notice: WorkoutRecordingNotice?
@@ -295,6 +296,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
                 record = started
                 followPhone()
                 synchronizeWatchPartFitnessCheck()
+                onPhoneContinuation?()
             } else {
                 restoreWatchAfterFailedHandoff(watchRecord, phoneMessage: phone.message)
             }
