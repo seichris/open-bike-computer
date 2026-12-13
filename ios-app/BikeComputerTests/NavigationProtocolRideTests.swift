@@ -2412,7 +2412,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: .disconnected,
             hasPendingATTWrite: false,
-            hasAuthenticatedSession: false
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "never-connected cancelled attempt confirmed disconnected by CoreBluetooth can settle")
         assert(BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
             isRecovering: true,
@@ -2422,7 +2424,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: nil,
             hasPendingATTWrite: false,
-            hasAuthenticatedSession: false
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "missing retrieved handle still accepts live disconnected state on never-connected attempt")
         for nonDisconnected in [CBPeripheralState.connecting, .connected, .disconnecting] {
             assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
@@ -2433,7 +2437,9 @@ extension NavigationProtocolTests {
                 peripheralState: nonDisconnected,
                 retrievedPeripheralState: .disconnected,
                 hasPendingATTWrite: false,
-                hasAuthenticatedSession: false
+                hasAuthenticatedSession: false,
+                originatedFromNeverConnectedAttempt: true,
+                hasCancellationDeadlineElapsed: true
             ), "mere timer expiry without disconnected peripheral state is never cancellation evidence")
             assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
                 isRecovering: true,
@@ -2443,7 +2449,9 @@ extension NavigationProtocolTests {
                 peripheralState: .disconnected,
                 retrievedPeripheralState: nonDisconnected,
                 hasPendingATTWrite: false,
-                hasAuthenticatedSession: false
+                hasAuthenticatedSession: false,
+                originatedFromNeverConnectedAttempt: true,
+                hasCancellationDeadlineElapsed: true
             ), "conflicting retrieved peripheral state fails closed")
         }
         assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
@@ -2454,7 +2462,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: .disconnected,
             hasPendingATTWrite: false,
-            hasAuthenticatedSession: false
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "an active connected link never bypasses real disconnect callbacks")
         assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
             isRecovering: true,
@@ -2464,7 +2474,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: .disconnected,
             hasPendingATTWrite: true,
-            hasAuthenticatedSession: false
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "pending ATT writes keep cancellation recovery fail-closed")
         assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
             isRecovering: true,
@@ -2474,7 +2486,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: .disconnected,
             hasPendingATTWrite: false,
-            hasAuthenticatedSession: true
+            hasAuthenticatedSession: true,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "an authenticated session keeps cancellation recovery fail-closed")
         assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
             isRecovering: false,
@@ -2484,7 +2498,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: .disconnected,
             hasPendingATTWrite: false,
-            hasAuthenticatedSession: false
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "non-recovering generations cannot settle through cancellation recovery")
         assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
             isRecovering: true,
@@ -2494,7 +2510,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: .disconnected,
             hasPendingATTWrite: false,
-            hasAuthenticatedSession: false
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "recovery requires an initiated cancellation")
         assert(!BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
             isRecovering: true,
@@ -2504,7 +2522,9 @@ extension NavigationProtocolTests {
             peripheralState: .disconnected,
             retrievedPeripheralState: .disconnected,
             hasPendingATTWrite: false,
-            hasAuthenticatedSession: false
+            hasAuthenticatedSession: false,
+            originatedFromNeverConnectedAttempt: true,
+            hasCancellationDeadlineElapsed: true
         ), "radio-off state is handled by the radio boundary")
         var pendingHandoff: UUID? = peripheralID
         assertEqual(

@@ -831,8 +831,11 @@ enum BLEConnectionPersistence {
     /// restored `.connecting` peripheral whose Bicino is asleep) by moving its
     /// state directly to `.disconnected` without delivering `didFailToConnect`
     /// or `didDisconnectPeripheral`. Settle without a delegate callback only
-    /// when this generation never connected (so no ATT write or callback can be
-    /// in flight) and CoreBluetooth itself reports `.disconnected`.
+    /// after the cancellation deadline has elapsed, when this recovering
+    /// generation explicitly originated from a never-connected `.connecting`
+    /// attempt (so no ATT write or callback can be in flight, and retired
+    /// restored `.connected`/`.disconnecting` links stay fenced), and
+    /// CoreBluetooth itself reports `.disconnected`.
     static func confirmsDisconnectedWithoutCallback(
         isRecovering: Bool,
         hasCancellationStarted: Bool,
@@ -841,10 +844,14 @@ enum BLEConnectionPersistence {
         peripheralState: CBPeripheralState,
         retrievedPeripheralState: CBPeripheralState?,
         hasPendingATTWrite: Bool,
-        hasAuthenticatedSession: Bool
+        hasAuthenticatedSession: Bool,
+        originatedFromNeverConnectedAttempt: Bool,
+        hasCancellationDeadlineElapsed: Bool
     ) -> Bool {
         guard isRecovering,
               hasCancellationStarted,
+              originatedFromNeverConnectedAttempt,
+              hasCancellationDeadlineElapsed,
               !isLinkConnected,
               isBluetoothPoweredOn,
               !hasPendingATTWrite,
