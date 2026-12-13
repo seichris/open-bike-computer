@@ -4651,9 +4651,11 @@ struct NavigationProtocolTests {
             coordinator.startSelectedRoute()
             assert(coordinator.isNavigating, "the ride runs on the phone")
             _ = waitForMainLoop(timeout: 0.2) { false }
-            assert(!coordinator.alert.isShowing, "no Bicino yet, so no update is asked for")
+            assert(coordinator.navigationFirmwarePrompt == nil, "no Bicino yet, so no update is asked for")
 
             let manager = coordinator.bleManager
+            let deviceID = "mid-ride-bicino"
+            manager.setConnectedDeviceIDForTesting(deviceID)
             manager.isConnected = true
             manager.isNavigationReady = true
             assert(manager.handleDeviceCapabilitiesNotification(
@@ -4661,13 +4663,15 @@ struct NavigationProtocolTests {
             ), "the Bicino's capabilities arrive mid-ride")
             if current {
                 _ = waitForMainLoop(timeout: 0.3) { false }
-                assert(!coordinator.alert.isShowing, "current firmware is not asked to update")
+                assert(coordinator.navigationFirmwarePrompt == nil, "current firmware is not asked to update")
             } else {
-                assert(waitForMainLoop(timeout: 1) { coordinator.alert.isShowing },
-                       "a Bicino without the device language is asked to update when it connects mid-ride")
-                assertEqual(coordinator.alert.message,
-                            String(localized: "Update your Bicino's firmware to see turn directions on it."),
-                            "the alert names the firmware update")
+                assert(waitForMainLoop(timeout: 1) {
+                    coordinator.navigationFirmwarePrompt?.deviceID == deviceID
+                }, "only the connected Bicino is asked to update when it connects mid-ride")
+                manager.setConnectedDeviceIDForTesting(nil)
+                assert(waitForMainLoop(timeout: 1) {
+                    coordinator.navigationFirmwarePrompt == nil
+                }, "the firmware shortcut disappears when its Bicino disconnects")
             }
             coordinator.stopNavigation()
         }
