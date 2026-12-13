@@ -745,6 +745,48 @@ extension NavigationProtocolTests {
             assertEqual(trusted.serviceDiscoveries, 0, "no plaintext handshake on a retained session")
             manager.clearConnectionStateForTesting()
         }
+        // A restored pending connect may stay in .disconnecting even after
+        // the device wakes. A new callback source must isolate the old one.
+        do {
+            let (manager, driver, old, trusted, _) = fixture(.connecting)
+            manager.setConnectionTimeoutForTesting(0.02)
+            manager.installRideRecoveryDeadlineForTesting(timeout: 0.04)
+            restore(manager, old, [trusted])
+            powerOn(manager, driver, old)
+            manager.setApplicationActive(true)
+            assert(waitForMainLoop(timeout: 1) {
+                old.cancellations == [trusted.identifier]
+            }, "cancel a stalled restored connect first")
+            trusted.state = .disconnecting
+            assert(waitForMainLoop(timeout: 1) {
+                manager.currentCentralForTesting !== old
+            }, "retire a never-connected callback source stuck disconnecting")
+            let fresh = manager.currentCentralForTesting
+            assert(old.delegate == nil && trusted.delegate == nil &&
+                   fresh.commands.isEmpty && fresh.droppedCommands.isEmpty,
+                   "old delegates detached and no commands before powered on")
+            trusted.central = fresh
+            trusted.state = .disconnected
+            fresh.knownPeripherals = [trusted]
+            powerOn(manager, driver, fresh)
+            advertise(manager, fresh, trusted)
+            assertEqual(fresh.connections, [trusted.identifier], "new manager connects once")
+            let generation = manager.rideConnectionGenerationForTesting
+            old.state = .poweredOff
+            manager.centralManagerDidUpdateState(old)
+            restore(manager, old, [trusted])
+            manager.centralManager(old, didFailToConnect: trusted, error: nil)
+            manager.centralManager(old, didDisconnectPeripheral: trusted, error: nil)
+            trusted.state = .connected
+            manager.centralManager(old, didConnect: trusted)
+            assert(manager.rideConnectionGenerationForTesting == generation &&
+                   manager.rideTransportPhase == .connecting &&
+                   trusted.serviceDiscoveries == 0 && trusted.writes.isEmpty,
+                   "late old callbacks cannot tear down or authenticate the replacement")
+            manager.centralManager(fresh, didConnect: trusted)
+            assertEqual(trusted.serviceDiscoveries, 1, "new callback starts discovery")
+            manager.clearConnectionStateForTesting()
+        }
         // Restored .connecting peripheral while board is asleep: foreground
         // timeout cancels it, CoreBluetooth transitions state to .disconnected
         // without delivering didFailToConnect/didDisconnectPeripheral, trusted
