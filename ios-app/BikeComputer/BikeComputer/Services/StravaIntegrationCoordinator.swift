@@ -130,7 +130,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         }
     }
 
-    private let cleanup = StravaDisconnectJournal()
+    private let cleanup: StravaDisconnectJournal
     private let client: StravaIntegrationClient
     private let routeLibrary: PhoneRouteLibrary
     private let authorizer: any StravaOAuthAuthorizing
@@ -161,12 +161,14 @@ final class StravaIntegrationCoordinator: ObservableObject {
         routeLibrary: PhoneRouteLibrary,
         callbackScheme: String,
         authorizer: (any StravaOAuthAuthorizing)? = nil,
+        cleanup: StravaDisconnectJournal? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.client = client
         self.routeLibrary = routeLibrary
         self.callbackScheme = callbackScheme
         self.authorizer = authorizer ?? SystemStravaOAuthAuthorizer()
+        self.cleanup = cleanup ?? StravaDisconnectJournal()
         self.now = now
     }
 
@@ -380,19 +382,27 @@ final class StravaIntegrationCoordinator: ObservableObject {
         let generation = nextTaskGeneration()
         task = Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                try await self.cleanup.retry {
+            let disposition = await self.cleanup.completePendingCleanup(
+                local: {
                     _ = try self.routeLibrary.purge(
                         providerID: RouteProviderPolicyV1.strava.providerID
                     )
-                } remote: { id in
+                },
+                remote: { id in
                     try await self.client.disconnect(authorizationID: id)
                 }
-            } catch {
-                self.errorMessage = String(localized: "Cleanup is incomplete. Check storage and your connection, then retry. Strava access is paused on this phone.")
+            )
+            guard self.isCurrentTask(generation), !Task.isCancelled else {
+                return
             }
             self.finishTask(generation)
             self.activity = .idle
+            switch disposition {
+            case .reloadAuthoritativeState:
+                self.refreshAndRevalidate()
+            case .remainPaused:
+                self.errorMessage = String(localized: "Cleanup is incomplete. Check storage and your connection, then retry. Strava access is paused on this phone.")
+            }
         }
     }
 
