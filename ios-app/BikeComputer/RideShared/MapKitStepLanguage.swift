@@ -14,29 +14,22 @@ import Foundation
 nonisolated enum MapKitStepLanguageV1 {
     static func normalized(
         _ steps: [NavigationRouteStepV1],
-        points: [RouteCoordinateV1]
+        points: [RouteCoordinateV1],
+        fallback: (name: String, distanceMeters: Double)? = nil
     ) -> [NavigationRouteStepV1] {
-        // A lone step is made from the route's name when MapKit gave no
-        // steps: the rider follows that road to the end. It is a name, even
-        // one with a maneuver's word in it ("Straight Road", "Rotary Way",
-        // "Keep Right Lane"); only English instruction syntax, a leading
-        // verb and then nothing or a lowercase word ("Continue", "Continue
-        // on Main Street"), is read as a step.
-        if steps.count == 1, let step = steps.first {
-            let text = step.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-            let words = text.split(separator: " ", maxSplits: 2)
-            let isSentence = NavigationTurnReaderV1.isEnglish(text) &&
-                (words.count == 1 || words[1].first?.isLowercase == true)
+        // A route name can itself be "Turn left". Only an empty set of
+        // provider steps needs a synthetic instruction from that name.
+        if steps.isEmpty, let fallback, points.count > 1 {
             return [NavigationRouteStepV1(
-                id: step.id,
-                geometryStartIndex: step.geometryStartIndex,
-                geometryEndIndex: step.geometryEndIndex,
-                turn: isSentence
-                    ? turn(from: text, isFirstStep: false, isLastStep: false, turnDegrees: nil)
-                    : NavigationTurnV1(kind: .straight, street: text),
-                distanceMeters: step.distanceMeters
+                id: 1,
+                geometryStartIndex: 0,
+                geometryEndIndex: points.count - 1,
+                turn: NavigationTurnV1(kind: .straight, street: fallback.name),
+                distanceMeters: fallback.distanceMeters
             )]
         }
+        // A single real instruction has neither a preceding leg nor a
+        // following leg. Keep the explicit arrival for a missing end line.
         let lastIndex = steps.count - 1
         return steps.enumerated().map { index, step in
             NavigationRouteStepV1(
@@ -45,16 +38,16 @@ nonisolated enum MapKitStepLanguageV1 {
                 geometryEndIndex: step.geometryEndIndex,
                 turn: turn(
                     from: step.instruction,
-                    isFirstStep: index == 0,
-                    isLastStep: index == lastIndex,
-                    turnDegrees: turnDegrees(at: step.geometryEndIndex, in: points)
+                    isFirstStep: lastIndex > 0 && index == 0,
+                    isLastStep: index == lastIndex && (lastIndex > 0 || step.maneuver == .arrive),
+                    turnDegrees: lastIndex > 0 ? turnDegrees(at: step.geometryEndIndex, in: points) : nil
                 ),
                 distanceMeters: step.distanceMeters
             )
         }
     }
 
-    /// One MapKit step's data. A route's last step is always the arrival.
+    /// One MapKit step's data. A multi-step route ends at the arrival.
     static func turn(
         from instruction: String,
         isFirstStep: Bool,
@@ -64,13 +57,11 @@ nonisolated enum MapKitStepLanguageV1 {
         let street = streetName(in: instruction)
         // The maneuver ignores only a real name: a rejected place such as
         // "el paso de peatones y realiza un cambio de sentido" carries the
-        // turn, and an English word in a name ("the Magic Roundabout",
-        // "Continue on Left Bank Road", "Keep right to stay on Rotary
-        // Drive") cannot decide it.
-        var wording = removing(street, from: instruction)
-        if NavigationTurnReaderV1.isEnglish(instruction) {
-            wording = NavigationTurnReaderV1.wording(inEnglish: wording)
-        }
+        // turn, and an English word in a name ("the Magic Roundabout")
+        // cannot decide it.
+        let english = NavigationTurnReaderV1.isEnglish(instruction)
+        let wording = english ? NavigationTurnReaderV1.wording(inEnglish: instruction)
+                              : removing(street, from: instruction)
         var kind: NavigationTurnKindV1
         if isLastStep {
             // "The destination is on your left", "目的地は右側".
@@ -101,7 +92,7 @@ nonisolated enum MapKitStepLanguageV1 {
         // Apple Maps' English is read like the route service's: the street
         // a continue is on, a heading, a sign's destination, a ferry's
         // destination, a merge, the street of a U-turn and a crossing.
-        if NavigationTurnReaderV1.isEnglish(instruction), !isLastStep {
+        if english, !isLastStep {
             var read = NavigationTurnReaderV1.providerTurn(fromEnglish: instruction, maneuver: kind.maneuver)
             if isFirstStep, read.kind == .straight { read.kind = .depart }
             return read
@@ -121,10 +112,7 @@ nonisolated enum MapKitStepLanguageV1 {
         isFirstStep: Bool
     ) -> NavigationTurnV1? {
         let street = streetName(in: instruction)
-        var wording = removing(street, from: instruction)
-        if NavigationTurnReaderV1.isEnglish(instruction) {
-            wording = NavigationTurnReaderV1.wording(inEnglish: wording)
-        }
+        let wording = removing(street, from: instruction)
         guard kind(fromWording: wording) != nil else { return nil }
         if street == nil, wording.dropFirst().contains(where: \.isUppercase) { return nil }
         return turn(from: instruction, isFirstStep: isFirstStep, isLastStep: maneuver == .arrive, turnDegrees: nil)
