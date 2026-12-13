@@ -161,6 +161,7 @@ void writeLabels(FILE *out) {
   std::vector<lv_obj_t *> order;
   collect(lv_screen_active(), order);
   collect(lv_layer_top(), order);
+  collect(lv_layer_sys(), order);
   std::vector<LabelRecord> labels;
   bool first = true;
   std::fputs("[", out);
@@ -297,6 +298,7 @@ void capture(const char *screen, const char *state) {
 #endif
   lv_obj_update_layout(lv_screen_active());
   lv_obj_update_layout(lv_layer_top());
+  lv_obj_update_layout(lv_layer_sys());
   lv_obj_invalidate(lv_screen_active());
   lv_refr_now(display);
   const std::string base =

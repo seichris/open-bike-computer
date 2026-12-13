@@ -16,7 +16,7 @@ firmware release. The behavior after both changes is described below.
   street. Route V1 archives retain the English sentence and original schema.
   See [device strings](device-strings.md) and the
   [BLE contract](ble-protocol.md#device-language).
-- The active host baseline covers 2,265 frames. The original 348 English
+- The active host baseline covers 2,467 frames. The original 348 English
   frames remain available for comparison.
 
 **Release evidence** — for each candidate, record each target’s binary size
@@ -558,10 +558,10 @@ exist and a third is the simulator.
    Step 1 captured 348 English frames in
    `esp32/i18n/renders/baseline-en.json`. The full-level
    `device-screens-render` check now compares each supported combination
-   with `esp32/i18n/renders/baseline.json`. There are 826 frames for each
-   AMOLED and 575 for e-paper, including the long navigation case. The
+   with `esp32/i18n/renders/baseline.json`. There are 931 frames for each
+   AMOLED (including 63 with Nearby) and 605 for e-paper. The
    screens covered, the ones the host cannot draw yet (the map itself, the
-   main screen's composition and notification bar, Nearby, World Radio, the
+   main screen's composition and notification bar, World Radio, the
    boot and update panels) with how each is covered instead, and the English
    violations recorded today are listed in
    [device strings](device-strings.md#screen-renders). Contact sheets are

@@ -42,7 +42,7 @@ DISPLAY_FILES = ("lib/social_riders/social_riders_view.cpp", "lib/maps/src/mapNe
 # function bodies are display code.
 DISPLAY_FUNCTIONS = {
     "src/main.cpp": ("static void updateMapActivationProgressOverlay",
-                     "static void prepareShutdownDeferredNotice"),
+                     "static void showShutdownDeferredNotice"),
     "lib/ble_navigation/ble_navigation.cpp": ("static bool handleDestinationPickerPayload",),
 }
 # Calls whose arguments are device text wherever they appear in these files.

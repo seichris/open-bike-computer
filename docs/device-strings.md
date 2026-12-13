@@ -242,14 +242,30 @@ and one outside its parent while ignoring an intentionally hidden label.
 | Pairing and waiting | welcome, pairing code, pairing confirmed, waiting for iPhone, connecting, getting location, low battery charging |
 | Ride Stats | idle (start workout, start on Apple Watch, unavailable, GPS stale, phone totals, navigating), each ride-detection step and error, workout starting, live, no heart rate, stale, paused, ending, ended, failed, and four phone-configured layouts |
 | Route Elevation (AMOLED) | no phone, app update needed, no route, loading, each unavailable reason, a profile before the start and while riding, with each quality footer |
+| Map operations | activation start, midpoint, completion and deferred shutdown after a language switch |
+| Nearby (POI-enabled AMOLED) | category picker, live search, partial coverage, group chooser, cached results, GPS loss, recovery, and empty results with partial or complete coverage |
 | Battery Status | both known, both charging, phone unknown, device unknown |
 | Friends | badges and a cluster at two sizes, no-map orientation (course up, north up) |
 | E-paper status line and key menu (e-paper) | each status line state, the screen and map menus, screen controls |
 
 E-paper frames get the firmware's own `epaper_ui` pass (status line, then
-black on white) before each capture. The current baseline contains 2,265
-frames. Each AMOLED renders 120 states in seven languages and e-paper
-renders 117 states in five languages.
+black on white) before each capture. The current baseline contains 2,467
+frames. Each AMOLED renders 133 states in seven languages and e-paper
+renders 121 states in five languages.
+
+The AMOLED harness enables the development-only Nearby UI. Its map worker
+returns two places in one group. The test switches languages while the
+search is running and again while the chooser is open. The same results
+must remain available without another request. Live POI index and viewport
+checks still run separately on a map card.
+
+Map activation shows the start, midpoint and end of the progress bar. The
+round screen keeps the entire bar inside the circle. Deferred shutdown
+uses a preallocated system-layer panel. The UI takes a fresh language
+snapshot before teardown, even when the device has stayed on another
+screen since the language changed. The fallback only reveals the panel.
+The render test starts the panel in another language and checks the
+switched text, including the 16 px Chinese font.
 
 A missing map or microSD card shows a notice above the route. Its opaque
 background keeps the line from crossing the text. The notice stays fixed on
@@ -270,9 +286,8 @@ Also listed in the baseline (`notRendered`).
 | --- | --- | --- |
 | The map tiles, actual route line, rider arrow, POI and street labels | the tile renderer reads the SD card and draws these into canvases. The host uses a test line for map notices and a black background for guidance and friends. | esp32sim with a preloaded microSD image and the per-board map check |
 | Main screen composition: tile order, swipes, indicator, transitions, the notification bar (`notifyBar.cpp`) | `mainScr.cpp` needs the whole runtime; the scenes call the same screen builders on a full-panel tile instead | esp32sim boot and navigation runs; the board check |
-| Nearby | only in `MAP_POIS_RUNTIME_ENABLED` images (remote-debug and POI qualification), drawn from the map's POI index | esp32sim with a map card; POI lifecycle qualification |
 | World Radio | developer image only, English only | esp32sim; the developer-image board check |
-| Boot, firmware update, map transfer and power-off panels | drawn from `src/main.cpp` and the update/transfer owners | esp32sim boot runs; the per-board update and transfer checks |
+| Boot, firmware update, map transfer and power-off panels outside map activation and deferred shutdown | drawn from `src/main.cpp` and the update/transfer owners | esp32sim boot runs; the per-board update and transfer checks |
 | E-paper 1-bit image | frames are LVGL's output after the black-on-white pass; the driver's 1-bit threshold and partial refresh are not applied | the e-paper board check |
 | 1.75 GNSS variant | same panel and screen code as the 1.75 | the `round466` frames |
 

@@ -1,10 +1,10 @@
-// Battery Status (batteryStatusScr.cpp) and the friends' badges drawn over
-// the map (social_riders_view.cpp).
+// Battery status, map activation, deferred shutdown and friends' badges.
 #include "render_core.hpp"
 #include "render_state.hpp"
 #include "../../lib/i18n/i18n.hpp"
 
 #include "../../lib/gui/src/batteryStatusScr.hpp"
+#include "../../lib/gui/src/mapOperationViews.hpp"
 #include "../../lib/social_riders/social_riders_view.hpp"
 
 #include <cstdio>
@@ -45,6 +45,43 @@ RENDER_SCENE("battery-status") {
     lv_obj_send_event(tile, LV_EVENT_VALUE_CHANGED, nullptr);
     render::capture("battery-status", item.state);
   }
+}
+
+RENDER_SCENE("map-activation") {
+  map_operation_views::ActivationProgress progress;
+  const auto selected = i18n::activeLanguageId();
+  // Start in another language and reuse the same panel after the change.
+  i18n::setActiveLanguage(selected == i18n::LanguageId::English
+                              ? i18n::LanguageId::German
+                              : i18n::LanguageId::English);
+  progress.update(true, 1, 1);
+  i18n::setActiveLanguage(selected);
+  progress.update(true, 1, 3);
+  render::capture("map-activation", "starting");
+  progress.update(true, 2, 50);
+  render::capture("map-activation", "halfway");
+  progress.update(false, 0, 0);
+  progress.update(true, 5, 100);
+  render::capture("map-activation", "complete");
+  lv_obj_delete(progress.panel);
+}
+
+RENDER_SCENE("shutdown") {
+  map_operation_views::DeferredShutdown notice;
+  const auto selected = i18n::activeLanguageId();
+  i18n::setActiveLanguage(selected == i18n::LanguageId::English
+                              ? i18n::LanguageId::German
+                              : i18n::LanguageId::English);
+  notice.prepare();
+  i18n::setActiveLanguage(selected);
+  notice.refreshLanguage();
+  lv_obj_add_flag(lv_screen_active(), LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(lv_layer_top(), LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(notice.panel, LV_OBJ_FLAG_HIDDEN);
+  render::capture("shutdown", "deferred");
+  lv_obj_delete(notice.panel);
+  lv_obj_clear_flag(lv_layer_top(), LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(lv_screen_active(), LV_OBJ_FLAG_HIDDEN);
 }
 
 RENDER_SCENE("friends") {
