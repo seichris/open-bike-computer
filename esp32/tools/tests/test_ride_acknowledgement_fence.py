@@ -127,12 +127,23 @@ static std::atomic<uint32_t> deferredNotificationDrops{0};
 static std::atomic<bool> screenConfigurationResetRequested{false};
 static bool screenActivationResultPending = false;
 static bool screenConfigurationAckPending = false;
+static std::atomic<bool> shutdownWritesClosed{false};
+static bool scheduleSetsEventScheduled = false;
 static int scheduleDeferredCalls = 0;
+static int processDiagnosticsCalls = 0;
+static int drainProbeCalls = 0;
+static int superviseAdvertisingCalls = 0;
+static void processCompletedDiagnosticsSessionStart() { ++processDiagnosticsCalls; }
+static void drainProbeRecords() { ++drainProbeCalls; }
+static void superviseAdvertising(bool) { ++superviseAdvertisingCalls; }
 static void scheduleDeferredNotificationEvent() {
   if (deferredNotificationEventReady.load(std::memory_order_acquire) &&
       deferredNotificationEventPending.load(std::memory_order_acquire) &&
       !deferredNotificationEventScheduled.load(std::memory_order_acquire)) {
     ++scheduleDeferredCalls;
+    if (scheduleSetsEventScheduled) {
+      deferredNotificationEventScheduled.store(true, std::memory_order_release);
+    }
   }
 }
 @QUEUE@
@@ -159,6 +170,10 @@ static void pumpScreenConfigurationControlReplies() {
 }
 @DEFERRED@
 @SHUTDOWN_QUIESCENCE@
+static void bleNavServerProcessHead() {
+  const bool connected = bleNavServer.connected;
+@PROCESS_SHUTDOWN_GUARD@
+}
 
 #include "ble_navigation/map_transfer_status_chunk_session.hpp"
 #include "ble_navigation/transfer_control_dispatch.hpp"
@@ -195,7 +210,12 @@ static void reset(uint32_t session, uint32_t lease) {
   screenConfigurationResetRequested = false;
   screenActivationResultPending = false;
   screenConfigurationAckPending = false;
+  shutdownWritesClosed = false;
+  scheduleSetsEventScheduled = false;
   scheduleDeferredCalls = 0;
+  processDiagnosticsCalls = 0;
+  drainProbeCalls = 0;
+  superviseAdvertisingCalls = 0;
   beginShutdownBleReplyDrain();
   ride_diagnostics::records.clear();
   pendingRideAcknowledgement = {};
@@ -444,6 +464,90 @@ int main() {
   assert(deferredNotificationCount == 1);
   drainOne();
   assert(pollShutdownBleReplyQuiescence(true));
+
+  // SLP-6 regression: BLENavigationServer::process() interleaved with
+  // pollShutdownBleReplyQuiescence(true) after drain timeout must not re-arm
+  // scheduleDeferredNotificationEvent() or resend pending ride ACKs once
+  // shutdownWritesClosed is set.
+  reset(16, 12);
+  now = 30000;
+  scheduleSetsEventScheduled = true;
+  shutdownWritesClosed = true;
+  assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(deferredNotificationEventScheduled.load(std::memory_order_acquire));
+  now += kShutdownBleReplyDrainTimeoutMs;
+  const int callsAtTimeout = scheduleDeferredCalls;
+  // In-flight host drain still holds quiescence without scheduling another.
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(scheduleDeferredCalls == callsAtTimeout);
+  // NimBLE finishes deferredNotificationEventHandler() after a Retry result:
+  // pending stays true, scheduled clears to false, WakeReason::Ble runs process().
+  deferredNotificationEventPending = true;
+  deferredNotificationEventScheduled = false;
+  bleNavServerProcessHead();
+  assert(processDiagnosticsCalls == 1 && drainProbeCalls == 1);
+  assert(superviseAdvertisingCalls == 0);
+  assert(scheduleDeferredCalls == callsAtTimeout);
+  assert(!deferredNotificationEventScheduled.load(std::memory_order_acquire));
+  // Next poll sees no scheduled host event, retires the queue, and succeeds.
+  assert(pollShutdownBleReplyQuiescence(true));
+  assert(deferredNotificationCount == 0);
+  assert(!deferredNotificationEventPending.load(std::memory_order_acquire));
+  assert(!deferredNotificationEventScheduled.load(std::memory_order_acquire));
+  assert(scheduleDeferredCalls == callsAtTimeout);
+
+  // During shutdown, BLENavigationServer::process() also does not invoke
+  // resendPendingRideAcknowledgement(); outside shutdown it still runs normally.
+  reset(17, 13);
+  pendOldAcknowledgement(13);
+  shutdownWritesClosed = true;
+  bleNavServerProcessHead();
+  assert(pendingRideAcknowledgement.pending && deferredNotificationCount == 0);
+  assert(superviseAdvertisingCalls == 0 && scheduleDeferredCalls == 0);
+  shutdownWritesClosed = false;
+  bleNavServerProcessHead();
+  assert(!pendingRideAcknowledgement.pending && deferredNotificationCount == 1);
+  assert(superviseAdvertisingCalls == 1 &&
+         deferredNotificationEventPending.load(std::memory_order_acquire));
+  bleNavServerProcessHead();
+  assert(scheduleDeferredCalls == 1);
+
+  // SLP-6 regression: disconnecting while a host drain event is in flight
+  // must wait without setting deferredNotificationEventPending or rescheduling,
+  // then retire the queue once the host event finishes.
+  reset(18, 14);
+  now = 40000;
+  scheduleSetsEventScheduled = true;
+  shutdownWritesClosed = true;
+  pendOldAcknowledgement(14);
+  assert(notifyAuthenticatedNavigation(mapTransferStatusCharacteristic, &control, 1));
+  screenConfigurationAckPending = true;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(deferredNotificationEventScheduled.load(std::memory_order_acquire));
+  // Peer disconnects while the host event is running (pending cleared at entry).
+  bleNavServer.connected = false;
+  activeConnHandle = BLE_HS_CONN_HANDLE_NONE;
+  bleSessionAuthenticated = false;
+  deferredNotificationEventPending = false;
+  const int callsBeforeDisconnectPoll = scheduleDeferredCalls;
+  assert(!pollShutdownBleReplyQuiescence(true));
+  assert(!pendingRideAcknowledgement.pending && !screenConfigurationAckPending);
+  assert(deferredNotificationCount > 0);
+  assert(!deferredNotificationEventPending.load(std::memory_order_acquire));
+  assert(scheduleDeferredCalls == callsBeforeDisconnectPoll);
+  // Host event finishes leaving pending=true; interleaved process() does not re-arm.
+  deferredNotificationEventPending = true;
+  deferredNotificationEventScheduled = false;
+  bleNavServerProcessHead();
+  assert(scheduleDeferredCalls == callsBeforeDisconnectPoll);
+  assert(!deferredNotificationEventScheduled.load(std::memory_order_acquire));
+  // Next poll retires the queue immediately and reports quiescence.
+  assert(pollShutdownBleReplyQuiescence(true));
+  assert(deferredNotificationCount == 0);
+  assert(!deferredNotificationEventPending.load(std::memory_order_acquire));
+  assert(!deferredNotificationEventScheduled.load(std::memory_order_acquire));
+  assert(scheduleDeferredCalls == callsBeforeDisconnectPoll);
   return 0;
 }
 '''
@@ -462,7 +566,9 @@ class RideAcknowledgementFenceTests(unittest.TestCase):
                    .replace("@DEFERRED@",
                             marked(text, "deferred ride acknowledgement"))
                    .replace("@SHUTDOWN_QUIESCENCE@",
-                            marked(text, "shutdown reply quiescence")))
+                            marked(text, "shutdown reply quiescence"))
+                   .replace("@PROCESS_SHUTDOWN_GUARD@",
+                            marked(text, "ble process shutdown guard")))
         compiler = shutil.which("c++")
         self.assertIsNotNone(compiler, "a host C++ compiler is required")
         with tempfile.TemporaryDirectory(prefix="ride-ack-fence-") as directory:
