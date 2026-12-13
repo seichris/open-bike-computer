@@ -135,6 +135,12 @@ enum MapKitStepLanguageTests {
     ]
 
     static func testEnglishStepsStayExactlyAsMapKitWroteThem() {
+        for side in ["left", "right"] {
+            assert(ManeuverV1.infer(from: "The destination is on your \(side)") == .arrive,
+                   "A destination-side announcement is an arrival")
+        }
+        assert(ManeuverV1.infer(from: "Continue onto The Destination Drive") == .straight,
+               "A street name cannot turn a continuation into an arrival")
         let mixed = normalize(["Continue on Wright Street", "Turn right onto Left Bank Road",
                                "Turn left onto Destination Drive", "Arrive at destination"])
         assertEqual(mixed.map { $0.maneuver }, [.straight, .right, .left, .arrive],

@@ -86,7 +86,9 @@ nonisolated enum ManeuverV1: String, Codable, CaseIterable, Equatable {
         if clause.contains("u-turn") || clause.contains("uturn") { return .uTurn }
         if clause.contains("roundabout") { return .roundabout }
         if clause.contains("arrive") || clause.contains("arrived") ||
-            clause.starts(with: ["your", "destination"]) || clause.starts(with: ["destination", "is"]) {
+            clause.starts(with: ["your", "destination"]) ||
+            clause.starts(with: ["the", "destination", "is"]) ||
+            clause.starts(with: ["destination", "is"]) {
             return .arrive
         }
         for (index, word) in clause.enumerated() where word == "left" || word == "right" {
