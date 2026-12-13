@@ -105,10 +105,12 @@ private final class FirmwareLink: SocialRelayLink {
     var staging: (slot: Int, hash: Data, bytes: Data)?
     var log: [(op: UInt8, slot: Int)] = []
     var onState: (() -> Void)?
+    var wireInitials: [Int: Data] = [:]
 
     func write(_ packet: Data) -> Bool {
         let op = packet[5], incoming = packet.uint32(6), slot = packet.count > 10 ? Int(packet[10]) : 255
         log.append((op, slot))
+        if op == 1 { wireInitials[slot] = packet.subdata(in: 29..<33) }
         var result: UInt8 = 0
         if op == 0 {
             if incoming != epoch { epoch = incoming; slots = Array(repeating: Slot(), count: 8); staging = nil }
@@ -398,7 +400,7 @@ enum SocialMaintenanceTests {
         link.engine = engine
         func rider(_ index: Int, age: Double = 0) -> SocialRelayRider {
             SocialRelayRider(id: "rider-\(index)", latitude: Double(index) * 0.01, longitude: 0, ageSeconds: age,
-                             accuracy: 5, course: nil, initials: "R\(index)",
+                             accuracy: 5, course: nil, initials: index == 1 ? "ŁÉü" : "R\(index)",
                              pixels: Data(repeating: UInt8(index), count: SocialRiderRelayEngine.portraitBytes))
         }
         let own = (latitude: 0.0, longitude: 0.0)
@@ -413,6 +415,8 @@ enum SocialMaintenanceTests {
         await engine.update(riders: (1...8).map { rider($0) }, own: own)
         check(link.operations(since: 0, 5).count == 8 && link.slots.allSatisfy(\.imageReady), "Eight portraits are committed once")
         let placement = engine.slots
+        check(link.wireInitials[placement.firstIndex(of: "rider-1")!] == Data("ŁÉ".utf8),
+              "Initials retain accents and fit four complete UTF-8 bytes")
 
         // A ninth, nearer rider replaces only the farthest rider's slot.
         var mark = link.log.count

@@ -106,6 +106,19 @@ int main() {
   assert(text(out, "00"));
   clock_face::formatDate(day, out, sizeof(out));
   assert(text(out, "Tue 8 Dec"));
+  using i18n::LanguageId;
+  assert(i18n::setActiveLanguage(LanguageId::German));
+  clock_face::formatDate(day, out, sizeof(out));
+  assert(text(out, "Di 8. Dez"));
+  if (board::languages::chinese) {
+    assert(i18n::setActiveLanguage(LanguageId::ChineseSimplified));
+    clock_face::formatDate(day, out, sizeof(out));
+    assert(text(out, "12月8日 周二"));
+    assert(i18n::setActiveLanguage(LanguageId::ChineseTraditional));
+    clock_face::formatDate(day, out, sizeof(out));
+    assert(text(out, "12月8日 週二"));
+  }
+  assert(i18n::setActiveLanguage(LanguageId::English));
   assert(text(clock_face::suffix(day), ""));
   clock_face::formatSunTime(day, true, out, sizeof(out));
   assert(out[0] == '0' && out[1] == '6' && out[2] == ':');

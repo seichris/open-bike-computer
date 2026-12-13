@@ -108,10 +108,6 @@ FIRMWARE_MANIFEST_PATHS = {
     "ios-app/BikeComputer/BikeComputer/Managers/FirmwareUpdateManager.swift",
 }
 RIDE_DIAGNOSTICS_TOOL_PATHS = {"tools/ride_diagnostics.py", "tools/bicino"}
-# esp32/tools/generate_device_strings.py writes this from esp32/i18n; the
-# firmware host tests (test_device_strings.py, the generator's --check) keep
-# it fresh, so an edit to it alone still runs them.
-DEVICE_STRINGS_GENERATED_PATHS = {"ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift"}
 SHARED_RIDE_BLE_CONTRACT_PATHS = {
     "protocol/ride-ble-contract-v1.json",
     "tools/generate_ride_ble_contract.py",
@@ -164,10 +160,7 @@ SHARED_ROUTE_ELEVATION_FIXTURE_PATHS = (
     "tools/generate_route_elevation_fixtures.py",
 )
 # Built by the backend's detour service and decoded by the Swift detour tests.
-SHARED_BICYCLE_DETOUR_FIXTURE_PATHS = ("protocol/fixtures/bicycle-detour-v1/",)
-# Route archives of main's and the current app code: the Swift host tests and
-# the backend's archive validator read them.
-SHARED_ROUTE_ARCHIVE_FIXTURE_PATHS = ("protocol/fixtures/route-archive-v1/",)
+SHARED_ROUTE_FIXTURE_PREFIXES = ("protocol/fixtures/bicycle-detour-v1/", "protocol/fixtures/route-archive-v1/")
 # The map server and the app read Strava's upload answers by the same table.
 SHARED_STRAVA_UPLOAD_OUTCOME_FIXTURE_PATHS = ("protocol/fixtures/strava-upload-outcomes-v1.json",)
 # RTK1 goldens: the Swift encoder and the firmware decoder assert the same bytes.
@@ -319,7 +312,10 @@ def _classify_known_paths(paths: Iterable[str], *, run_all=False, registry_compo
 
         if path.startswith("ios-app/") or path in IOS_CONTRACT_PATHS:
             selected["ios"] = True
-        if path in DEVICE_STRINGS_GENERATED_PATHS:
+
+        if path == "ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift":
+            # The device-string generator owns this Swift output. Keep all
+            # of its usual iOS consumers and run the freshness check as well.
             selected["firmware_host"] = True
 
         if path in FIRMWARE_MANIFEST_PATHS:
@@ -383,11 +379,7 @@ def _classify_known_paths(paths: Iterable[str], *, run_all=False, registry_compo
             selected["ios"] = True
             selected["map_backend"] = True
 
-        if path.startswith(SHARED_BICYCLE_DETOUR_FIXTURE_PATHS):
-            selected["ios"] = True
-            selected["map_backend"] = True
-
-        if path.startswith(SHARED_ROUTE_ARCHIVE_FIXTURE_PATHS):
+        if path.startswith(SHARED_ROUTE_FIXTURE_PREFIXES):
             selected["ios"] = True
             selected["map_backend"] = True
 

@@ -151,6 +151,16 @@ nonisolated enum NavigationTurnKindV1: String, CaseIterable, Hashable, Sendable 
         }
     }
 
+    /// A direction can keep the rider on a road whose course changes.
+    var canStayOnStreet: Bool {
+        switch self {
+        case .bearLeft, .bearRight, .left, .right, .sharpLeft, .sharpRight, .keepLeft, .keepRight, .uTurn, .merge:
+            true
+        default:
+            false
+        }
+    }
+
     /// A planned route's stop, passed straight through when it is not the end.
     var isStopArrival: Bool {
         self == .arriveAt || self == .arriveAtDroppedPin || self == .arriveAtCurrentLocation
@@ -199,9 +209,11 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
     static let exitRange = 1...10
 
     var kind: NavigationTurnKindV1
-    /// The street the step leads onto, as the route gives it ("/" joins a
-    /// street's names).
+    /// The street after this action ("/" joins a street's names).
     var street: String?
+    /// The route explicitly asks the rider to stay on the same road. Stored
+    /// in the English sentence alongside the other guidance details.
+    var staysOnStreet: Bool
     /// The roundabout exit to take, counted from the entry.
     var exit: Int?
     /// The stop or point `arriveAt` and `continueTo` name, where a ferry
@@ -226,6 +238,7 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
     init(
         kind: NavigationTurnKindV1,
         street: String? = nil,
+        staysOnStreet: Bool = false,
         exit: Int? = nil,
         place: String? = nil,
         heading: NavigationCompassHeadingV1? = nil,
@@ -237,6 +250,7 @@ nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
     ) {
         self.kind = kind
         self.street = Self.name(street)
+        self.staysOnStreet = kind.canStayOnStreet && staysOnStreet
         self.exit = exit.flatMap { Self.exitRange.contains($0) ? $0 : nil }
         self.place = Self.name(place)
         self.heading = heading
@@ -341,6 +355,19 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
             maneuver: maneuver ?? self.maneuver,
             distanceMeters: distanceMeters ?? self.distanceMeters
         )
+    }
+
+    /// Older Apple Maps steps could store a straight placeholder beside
+    /// a recognized local turn. Correct only that placeholder for guidance.
+    /// Keep deliberate arrows at stops and rejoins, and keep the V1 hash.
+    func guidanceManeuver(for turn: NavigationTurnV1) -> ManeuverV1 {
+        guard maneuver == .straight || maneuver == .unknown else { return maneuver }
+        switch turn.kind.maneuver {
+        case .slightLeft, .left, .sharpLeft, .slightRight, .right, .sharpRight, .uTurn:
+            return turn.kind.maneuver
+        default:
+            return maneuver
+        }
     }
 
     /// The step as data, read from its sentence (`NavigationTurnReaderV1

@@ -2,7 +2,7 @@
 
 #include "../../local_time/local_time.hpp"
 #include "../../local_time/solar_times.hpp"
-#include "../../i18n/i18n.hpp"
+#include "../../i18n/format.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -132,10 +132,13 @@ inline void formatDate(const Model &model, char *out, std::size_t size) {
     std::snprintf(out, size, "%s", i18n::tr(Text::ClockWaitingForTime));
     return;
   }
-  std::snprintf(out, size, i18n::tr(Text::ClockDate),
-                i18n::tr(weekdays[model.weekday]),
-                static_cast<unsigned>(model.day),
-                i18n::tr(months[model.month - 1]));
+  const auto language = i18n::activeLanguage();
+  const char *weekday = i18n::tr(weekdays[model.weekday], language);
+  const char *month = i18n::tr(months[model.month - 1], language);
+  const bool monthFirst = i18n::chinese(language);
+  std::snprintf(out, size, i18n::tr(Text::ClockDate, language),
+                monthFirst ? month : weekday, static_cast<unsigned>(model.day),
+                monthFirst ? weekday : month);
 }
 
 inline void formatSunTime(const Model &model, bool sunrise, char *out,

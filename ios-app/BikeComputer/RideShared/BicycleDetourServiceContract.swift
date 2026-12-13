@@ -266,6 +266,7 @@ nonisolated enum BicycleDetourServiceConversionV1 {
         return NavigationTurnV1(
             kind: kind,
             street: street,
+            staysOnStreet: read.staysOnStreet,
             exit: exit,
             // A ferry's destination; the crossing street a U-turn is made at.
             place: kind == .ferry || (kind == .uTurn && street == nil) ? read.place : nil,

@@ -8,11 +8,17 @@
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 #define LV_USE_LOG 0
 #define LV_USE_SNAPSHOT 1
-#define LV_FONT_MONTSERRAT_10 1
-#define LV_FONT_MONTSERRAT_12 1
-#define LV_FONT_MONTSERRAT_14 1
-#define LV_FONT_MONTSERRAT_18 1
-#define LV_FONT_MONTSERRAT_24 1
-#define LV_FONT_MONTSERRAT_32 1
-#define LV_FONT_MONTSERRAT_38 1
-#define LV_FONT_MONTSERRAT_48 1
+// Use the exact compressed subsets and line metrics shipped on the boards.
+#define LV_USE_FONT_COMPRESSED 1
+#define LV_FONT_MONTSERRAT_14 0
+#define LV_FONT_CUSTOM_DECLARE \
+  LV_FONT_DECLARE(lv_font_montserrat_8) \
+  LV_FONT_DECLARE(lv_font_montserrat_10) \
+  LV_FONT_DECLARE(lv_font_montserrat_12) \
+  LV_FONT_DECLARE(lv_font_montserrat_14) \
+  LV_FONT_DECLARE(lv_font_montserrat_16) \
+  LV_FONT_DECLARE(lv_font_montserrat_18) \
+  LV_FONT_DECLARE(lv_font_montserrat_24) \
+  LV_FONT_DECLARE(lv_font_montserrat_32) \
+  LV_FONT_DECLARE(lv_font_montserrat_38) \
+  LV_FONT_DECLARE(lv_font_montserrat_48)

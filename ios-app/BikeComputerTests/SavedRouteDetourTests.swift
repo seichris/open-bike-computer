@@ -876,7 +876,9 @@ private func testServiceContract() {
     // The service's street and exit fields are step data; the sentence is the app's.
     expect(route.steps[2].resolvedTurn == NavigationTurnV1(kind: .bearRight, street: "شارع الدرار") &&
            route.steps[2].instruction == "Bear right onto شارع الدرار", "the street field names the street")
-    expect(route.steps[3].resolvedTurn == NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار"), "Valhalla type 24 keeps left")
+    let fork = NavigationTurnV1(kind: .keepLeft, street: "شارع الدرار", staysOnStreet: true)
+    expect(route.steps[3].resolvedTurn == fork && route.steps[3].instruction == "Keep left to stay on شارع الدرار",
+           "Valhalla type 24 retains the same-road instruction alongside its street field")
     expect(route.steps[7].resolvedTurn.street == "شارع السطوة/D90", "a street's names stay joined by /")
     expect(route.steps.last?.resolvedTurn == NavigationTurnV1(kind: .arriveRight), "the destination side is data")
     // A maneuver without the fields (an older server, a route saved before

@@ -11400,6 +11400,46 @@
         }
       }
     },
+    "Bicino language" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino-Sprache"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma de Bicino"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langue de Bicino"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lingua di Bicino"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 语言"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bicino 語言"
+          }
+        }
+      }
+    },
     "Bicino link" : {
       "localizations" : {
         "de" : {
@@ -31097,42 +31137,42 @@
         }
       }
     },
-    "Follow Roads and Keep Upright are rendered on the device and apply immediately. Changing the iPhone language list may require updating map languages." : {
+    "Follow Roads and Keep Upright apply immediately. Changing the language on your Bicino or iPhone may require a map update." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„Straßen folgen“ und „Aufrecht halten“ werden auf dem Gerät dargestellt und gelten sofort. Wenn du die Sprachliste des iPhone änderst, müssen eventuell die Kartensprachen aktualisiert werden."
+            "value" : "„Straßen folgen“ und „Aufrecht halten“ gelten sofort. Wenn du die Sprache auf deinem Bicino oder iPhone änderst, musst du eventuell die Karte aktualisieren."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seguir las calles y Mantener vertical se representan en el dispositivo y se aplican de inmediato. Cambiar la lista de idiomas del iPhone puede requerir actualizar los idiomas del mapa."
+            "value" : "Seguir las calles y Mantener vertical se aplican de inmediato. Si cambias el idioma de tu Bicino o iPhone, es posible que debas actualizar el mapa."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Suivre les routes et Garder droit sont rendus sur l’appareil et s’appliquent immédiatement. Modifier la liste des langues de l’iPhone peut nécessiter la mise à jour des langues de la carte."
+            "value" : "Suivre les routes et Garder droit s’appliquent immédiatement. Si vous changez la langue de votre Bicino ou de votre iPhone, vous devrez peut-être mettre à jour la carte."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Segui le strade e Mantieni dritte vengono visualizzate sul dispositivo e si applicano subito. Modificare l’elenco delle lingue di iPhone può richiedere l’aggiornamento delle lingue della mappa."
+            "value" : "Segui le strade e Mantieni dritte si applicano subito. Se cambi la lingua di Bicino o di iPhone, potresti dover aggiornare la mappa."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“沿道路方向”和“保持正向”在设备上渲染并立即生效。更改 iPhone 语言列表后可能需要更新地图语言。"
+            "value" : "“沿道路方向”和“保持正向”立即生效。更改 Bicino 或 iPhone 的语言后，可能需要更新地图。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「沿道路方向」和「保持正向」在裝置上繪製並立即生效。更改 iPhone 語言列表後可能需要更新地圖語言。"
+            "value" : "「沿道路方向」和「保持正向」立即生效。更改 Bicino 或 iPhone 的語言後，可能需要更新地圖。"
           }
         }
       }
@@ -57651,6 +57691,46 @@
         }
       }
     },
+    "Same as app" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie in der App"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Igual que la app"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comme l’app"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come l’app"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与 App 相同"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與 App 相同"
+          }
+        }
+      }
+    },
     "Satellite" : {
       "localizations" : {
         "de" : {
@@ -77054,6 +77134,46 @@
         }
       }
     },
+    "Update this map to use your current language preferences for street names." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere diese Karte, um Straßennamen in deinen bevorzugten Sprachen anzuzeigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza este mapa para mostrar los nombres de las calles en tus idiomas preferidos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettez à jour cette carte pour afficher les noms de rue dans vos langues préférées."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna questa mappa per visualizzare i nomi delle strade nelle tue lingue preferite."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新此地图，即可按当前语言偏好显示街道名称。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新此地圖，即可依照目前的語言偏好顯示街道名稱。"
+          }
+        }
+      }
+    },
     "Update your Bicino's firmware before creating a topographic map." : {
       "localizations" : {
         "de" : {
@@ -77250,6 +77370,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請更新你的 Bicino 的韌體以顯示等高線。"
+          }
+        }
+      }
+    },
+    "Update your Bicino's firmware to see turn directions on it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere die Firmware deines Bicino, damit er die Abbiegehinweise anzeigt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actualiza el firmware de tu Bicino para ver en él las indicaciones de giro."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettez à jour le firmware de votre Bicino pour y voir les indications de direction."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna il firmware del tuo Bicino per vedere le indicazioni di svolta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新你的 Bicino 的固件，以在其上查看转弯提示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請更新你的 Bicino 的韌體，以在其上查看轉彎提示。"
           }
         }
       }
@@ -82502,46 +82662,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的團體騎行已準備就緒。由於無法產生路線預覽，邀請將使用標準連結。"
-          }
-        }
-      }
-    },
-    "Your iPhone language preferences changed after this map was built. Update the map to use the current language list." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Spracheinstellungen deines iPhone haben sich nach dem Erstellen dieser Karte geändert. Aktualisiere die Karte, um die aktuelle Sprachliste zu verwenden."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Las preferencias de idioma de tu iPhone cambiaron después de crear este mapa. Actualiza el mapa para usar la lista de idiomas actual."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les préférences de langue de votre iPhone ont changé après la création de cette carte. Mettez à jour la carte pour utiliser la liste de langues actuelle."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le preferenze di lingua del tuo iPhone sono cambiate dopo la creazione di questa mappa. Aggiorna la mappa per usare l’elenco di lingue attuale."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此地图生成后，你的 iPhone 语言偏好设置已更改。请更新地图以使用当前的语言列表。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此地圖產生後，你的 iPhone 語言偏好設定已變更。請更新地圖以使用目前的語言列表。"
           }
         }
       }

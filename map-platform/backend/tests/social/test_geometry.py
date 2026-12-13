@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+
 from map_platform.social.geometry import distance, route_progress, sanitize_track
 from map_platform.social.route_archive import validate_archive
 
@@ -43,17 +44,17 @@ class GeometryTest(unittest.TestCase):
                          '643bc165b37ae90cd785b174bcb26db6016f7c90cca19c8a5b41516bfc7ff8bf')
         self.assertNotEqual(route_fingerprint(points[:2]), expected)
 
-    def test_route_archives_of_every_app_version_validate(self):
-        # protocol/fixtures/route-archive-v1: archives written by main's app
-        # code before instruction templates and by the current app code.
+    def test_localized_steps_keep_the_strict_v1_format(self):
         fixtures = Path(__file__).resolve().parents[4] / 'protocol/fixtures/route-archive-v1'
         for writer in ('main', 'new'):
-            for name, library in (('imported-gpx.json', False), ('saved-route.json', True)):
-                with self.subTest(writer=writer, archive=name):
-                    archive = json.loads((fixtures / f'{writer}-{name}').read_text())
-                    validate_archive(archive, library=library)
-                    if not library:
+            for route in ('imported-gpx', 'saved-route'):
+                with self.subTest(writer=writer, route=route):
+                    archive = json.loads((fixtures / f'{writer}-{route}.json').read_text())
+                    if route == 'imported-gpx':
+                        validate_archive(archive, library=False)
+                    validate_archive(archive, library=True)
+                    archive['route']['steps'][0]['turn'] = {'kind': 'left'}
+                    with self.assertRaisesRegex(ValueError, 'route_step_fields'):
                         validate_archive(archive, library=True)
-
 
 if __name__ == '__main__': unittest.main()

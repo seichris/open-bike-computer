@@ -40,6 +40,8 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
     case keepLeftOnto = "KeepLeftOnto"
     case keepRight = "KeepRight"
     case keepRightOnto = "KeepRightOnto"
+    case stayOnStreet = "StayOnStreet"
+    case stayOnRoad = "StayOnRoad"
     case merge = "Merge"
     case mergeOnto = "MergeOnto"
     case roundaboutEnter = "RoundaboutEnter"
@@ -145,6 +147,10 @@ nonisolated enum NavigationInstructionTemplateV1: String, CaseIterable, Hashable
         case .departHeadingOnto,
              .walkHeadingOnto:
             return ["heading", "street"]
+        case .stayOnRoad:
+            return ["instruction"]
+        case .stayOnStreet:
+            return ["instruction", "street"]
         case .toward:
             return ["instruction", "toward"]
         case .distanceMeters,
@@ -260,6 +266,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .keepLeftOnto: return "Keep left onto {street}"
         case .keepRight: return "Keep right"
         case .keepRightOnto: return "Keep right onto {street}"
+        case .stayOnStreet: return "{instruction} to stay on {street}"
+        case .stayOnRoad: return "{instruction} to stay on this road"
         case .merge: return "Merge"
         case .mergeOnto: return "Merge onto {street}"
         case .roundaboutEnter: return "Enter the roundabout"
@@ -340,6 +348,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .keepLeftOnto: return "Links halten auf {street}"
         case .keepRight: return "Rechts halten"
         case .keepRightOnto: return "Rechts halten auf {street}"
+        case .stayOnStreet: return "{instruction}, um auf {street} zu bleiben"
+        case .stayOnRoad: return "{instruction}, um auf dieser Straße zu bleiben"
         case .merge: return "Einfädeln"
         case .mergeOnto: return "Einfädeln auf {street}"
         case .roundaboutEnter: return "In den Kreisverkehr einfahren"
@@ -420,6 +430,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .keepLeftOnto: return "Mantente a la izquierda por {street}"
         case .keepRight: return "Mantente a la derecha"
         case .keepRightOnto: return "Mantente a la derecha por {street}"
+        case .stayOnStreet: return "{instruction} para seguir por {street}"
+        case .stayOnRoad: return "{instruction} para seguir por esta vía"
         case .merge: return "Incorpórate"
         case .mergeOnto: return "Incorpórate a {street}"
         case .roundaboutEnter: return "Entra en la rotonda"
@@ -500,6 +512,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .keepLeftOnto: return "Restez à gauche sur {street}"
         case .keepRight: return "Restez à droite"
         case .keepRightOnto: return "Restez à droite sur {street}"
+        case .stayOnStreet: return "{instruction} pour rester sur {street}"
+        case .stayOnRoad: return "{instruction} pour rester sur cette route"
         case .merge: return "Insérez-vous"
         case .mergeOnto: return "Insérez-vous sur {street}"
         case .roundaboutEnter: return "Entrez dans le rond-point"
@@ -580,6 +594,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .keepLeftOnto: return "Mantieni la sinistra su {street}"
         case .keepRight: return "Mantieni la destra"
         case .keepRightOnto: return "Mantieni la destra su {street}"
+        case .stayOnStreet: return "{instruction} per rimanere su {street}"
+        case .stayOnRoad: return "{instruction} per rimanere su questa strada"
         case .merge: return "Immettiti"
         case .mergeOnto: return "Immettiti su {street}"
         case .roundaboutEnter: return "Entra nella rotonda"
@@ -660,6 +676,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .keepLeftOnto: return "靠左行驶进入{street}"
         case .keepRight: return "靠右行驶"
         case .keepRightOnto: return "靠右行驶进入{street}"
+        case .stayOnStreet: return "{instruction}，继续沿{street}行驶"
+        case .stayOnRoad: return "{instruction}，沿路继续前行"
         case .merge: return "并入"
         case .mergeOnto: return "并入{street}"
         case .roundaboutEnter: return "进入环岛"
@@ -740,6 +758,8 @@ nonisolated enum NavigationInstructionTemplatesV1 {
         case .keepLeftOnto: return "靠左行駛進入{street}"
         case .keepRight: return "靠右行駛"
         case .keepRightOnto: return "靠右行駛進入{street}"
+        case .stayOnStreet: return "{instruction}，繼續沿{street}前進"
+        case .stayOnRoad: return "{instruction}，沿路繼續前進"
         case .merge: return "併入"
         case .mergeOnto: return "併入{street}"
         case .roundaboutEnter: return "進入圓環"

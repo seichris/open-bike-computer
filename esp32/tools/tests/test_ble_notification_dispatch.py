@@ -100,6 +100,8 @@ class BLENotificationDispatchTests(unittest.TestCase):
         ):
             self.assertNotIn("getPeerMTU", producer)
             self.assertIn("ownerLink().mtu", producer)
+            self.assertIn("fitsAuthenticatedNotification(", producer)
+            self.assertIn("peerMtu, kDeferredNotificationBytes", producer)
 
     def test_arduino_loop_does_not_drain_deferred_transport(self):
         drain = function_body(
@@ -307,6 +309,21 @@ class BLENotificationDispatchTests(unittest.TestCase):
         self.assertIn("drainProbeRecords()", process)
         scope = BLE_SOURCE.split("class HostActivityScope {", 1)[1].split("\nclass ", 1)[0]
         self.assertIn("onNimbleHostTask()", scope)
+
+    def test_all_resumable_bursts_leave_room_for_control_replies(self):
+        for name in ("pumpPendingMapTransferStatusChunks",
+                     "pumpPendingDeviceTransferStatusChunks",
+                     "pumpPendingRendererDiagnosticsChunks",
+                     "pumpScreenConfigurationNotifications"):
+            with self.subTest(producer=name):
+                body = function_body(BLE_SOURCE, f"static void {name}() {{")
+                check = body.index("ble_notification_dispatch_policy::canQueueChunk(")
+                if name == "pumpScreenConfigurationNotifications":
+                    self.assertLess(body.index("screenConfigurationAckPending"), check)
+                    self.assertLess(check, body.index("encodeChunk("))
+                else:
+                    self.assertLess(body.index("for ("), check)
+                    self.assertLess(check, body.index(".nextFrame("))
 
     def test_chunked_map_status_resumes_after_each_host_drain(self):
         notify = function_body(

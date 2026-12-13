@@ -2,6 +2,7 @@
 
 #include "../../apple_media/apple_media_protocol.hpp"
 #include "../../i18n/i18n.hpp"
+#include "../../i18n/media_spellings.generated.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -61,48 +62,15 @@ template <std::size_t N> inline void copyText(char (&out)[N], const char *text) 
   std::snprintf(out, N, "%s", text == nullptr ? "" : text);
 }
 
-// What one Unicode code point becomes on the glass. The UI fonts carry ASCII
-// only, so accented Latin letters fold to their base letter and typographic
-// punctuation to its plain form. Anything else (Chinese, Arabic, Cyrillic,
-// emoji) has no glyph and is dropped.
-inline const char *displayForm(uint32_t codePoint, char single[2]) {
-  static constexpr char latin1[] = // U+00C0...U+00FF, '*' = no base letter
-      "AAAAAA*CEEEEIIIIDNOOOOO*OUUUUY**"
-      "aaaaaa*ceeeeiiiidnooooo*ouuuuy*y";
-  static constexpr char extendedA[] = // U+0100...U+017F
-      "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLl"
-      "NnNnNnnNnOoOoOo**RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
-  static_assert(sizeof(latin1) == 65 && sizeof(extendedA) == 129);
-  single[1] = '\0';
-  if (codePoint >= 0x20 && codePoint < 0x7F) {
-    single[0] = static_cast<char>(codePoint);
-    return single;
-  }
-  switch (codePoint) {
-  case 0x00A0: return " ";
-  case 0x00C6: return "AE";
-  case 0x00E6: return "ae";
-  case 0x00DE: return "Th";
-  case 0x00FE: return "th";
-  case 0x00DF: return "ss";
-  case 0x0152: return "OE";
-  case 0x0153: return "oe";
-  case 0x2018: case 0x2019: case 0x201A: case 0x2032: return "'";
-  case 0x201C: case 0x201D: case 0x201E: case 0x2033: return "\"";
-  case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014:
-  case 0x2015: case 0x2022: return "-";
-  case 0x2026: return "...";
-  default: break;
-  }
-  char folded = '*';
-  if (codePoint >= 0x00C0 && codePoint <= 0x00FF)
-    folded = latin1[codePoint - 0x00C0];
-  else if (codePoint >= 0x0100 && codePoint <= 0x017F)
-    folded = extendedA[codePoint - 0x0100];
-  if (folded == '*')
-    return "";
-  single[0] = folded;
-  return single;
+// AMS comes directly from iOS. Preserve supported UTF-8 sequences intact,
+// even when both initials and accents take more than one byte. Open-ended
+// names cannot use the closed Chinese subset for translated UI labels.
+inline bool supported(uint32_t cp) {
+  return (cp >= 0x20 && cp <= 0x7e) || (cp >= 0xc0 && cp <= 0x17f) ||
+         (cp >= 0x218 && cp <= 0x21b) || cp == 0xa1 || cp == 0xab ||
+         cp == 0xb0 || cp == 0xbb || cp == 0xbf || cp == 0x2010 ||
+         (cp >= 0x2012 && cp <= 0x2014) || (cp >= 0x2018 && cp <= 0x201a) ||
+         (cp >= 0x201c && cp <= 0x201e) || cp == 0x2022 || cp == 0x2026;
 }
 
 // Copies UTF-8 as text the fonts can draw; returns false when the source had
@@ -112,6 +80,7 @@ inline bool copyDisplayText(char (&out)[N], const char *utf8) {
   std::size_t written = 0;
   const auto *bytes = reinterpret_cast<const unsigned char *>(utf8);
   bool hadText = false;
+  bool afterHan = false;
   while (*bytes != 0) {
     uint32_t codePoint = *bytes;
     std::size_t size = 1;
@@ -142,15 +111,30 @@ inline bool copyDisplayText(char (&out)[N], const char *utf8) {
     }
     bytes += size;
     hadText = true;
-    char single[2];
-    for (const char *form = displayForm(codePoint, single); *form != '\0';
-         ++form) {
-      const bool space = *form == ' ';
-      if (space && (written == 0 || out[written - 1] == ' '))
-        continue; // dropped characters must not leave double spaces
-      if (written + 1 < N)
-        out[written++] = *form;
+    if ((size == 2 && codePoint < 0x80) || (size == 3 && codePoint < 0x800) ||
+        size == 4) continue;
+    if (codePoint == ' ' || codePoint == 0xA0 || codePoint == 0x3000 ||
+        codePoint == '\t' || codePoint == '\r' || codePoint == '\n') {
+      if (written > 0 && out[written - 1] != ' ' && written + 1 < N)
+        out[written++] = ' ';
+      afterHan = false;
+      continue;
     }
+    const bool han = codePoint >= 0x3400 && codePoint < 0xA000;
+    const char *text = reinterpret_cast<const char *>(bytes - size);
+    if (!supported(codePoint)) {
+      text = media_spelling::latin(codePoint);
+      size = std::strlen(text);
+      if (!size) continue;
+    }
+    // Keep consecutive syllables legible. Do not split one to fill a
+    // buffer, or leave a separator behind when the next unit cannot fit.
+    const bool separate = (han || afterHan) && written && out[written - 1] != ' ';
+    if (written + separate + size >= N) break;
+    if (separate) out[written++] = ' ';
+    std::memcpy(out + written, text, size);
+    written += size;
+    afterHan = han;
   }
   while (written > 0 && out[written - 1] == ' ')
     --written;
