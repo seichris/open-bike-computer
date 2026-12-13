@@ -258,6 +258,23 @@ deadline policy applies when an attempt moves between foreground and background.
 | Disconnecting | Wait for a real boundary under the five-second cancellation warning policy. |
 | Disconnected | Require a fresh advertisement before connecting. |
 
+When cancelling a pending attempt, the deadline alone never proves a disconnect.
+After the cancellation deadline, a never-connected attempt with no ATT writes
+or authenticated session may settle if the peripheral is disconnected and any
+retrieved handle agrees. A late connection revokes that eligibility. A previously
+connected or disconnecting restored link still needs a real teardown.
+
+An iPhone can hold an adopted pending request in `.disconnecting` indefinitely.
+If both handles report this state at the deadline, the app can retire the
+Bluetooth manager once for a restored attempt that never connected. This requires
+the same trusted target, automatic reconnect, and no pairing, device operation
+or Watch handoff. The old delegates detach and the app ignores their callbacks.
+The new manager waits for powered-on readiness, then uses normal trusted
+reconnection and owner authentication. During trusted scanning, a bounded
+periodic check also covers a bonded peer that iOS connects without an
+advertisement. It can only request a connection to the selected identifier.
+Discovery still requires a connection callback from the current manager.
+
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
    `SERVER2|<DeviceID>|<ClientNonce>|<ServerNonce>|<HMAC-SHA256(OwnerKey, "server2|<DeviceID>|<OwnerID>|<ClientNonce>|<ServerNonce>")>`.

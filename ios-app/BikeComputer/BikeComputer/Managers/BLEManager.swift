@@ -2069,9 +2069,18 @@ class BLEManager: NSObject, ObservableObject {
 #endif
     private var rideRecoveryCancellationTimer: Timer?
     private var rideRecoveryCancellationTimeout = RideBLERecoveryPolicyV1.cancellationTimeoutSeconds
+    private var restoredPendingConnectionGeneration: UInt64?
+    private var replacedStalledCentral = false
+    private var cancelledPendingConnectionGeneration: UInt64?
     private var navigationWriteStallRecoveryForTesting: (() -> Void)?
     private var connectionTimeoutTimer: Timer?
+    private var connectionTimeoutDuration: TimeInterval = 8.0
     private var systemHeldLinkTimer: Timer?
+    private var trustedReconnectScanStartedAtUptime: TimeInterval?
+    private var lastSystemHeldLinkCheckAtUptime: TimeInterval?
+#if HOST_TESTING
+    private var systemHeldLinkCheckIntervalForTesting: TimeInterval?
+#endif
     private var linkEndCancelToken: UUID?
     private var pendingScannedConnectionTimeoutTimer: Timer?
     private var authRetryTimer: Timer?
@@ -2283,14 +2292,7 @@ class BLEManager: NSObject, ObservableObject {
         // Load the active-device registry before CoreBluetooth can deliver a
         // restoration callback, so an old peripheral can never replace the
         // user's current Bike Computer during app launch.
-        centralManager = CBCentralManager(
-            delegate: self,
-            queue: nil,
-            options: [
-                CBCentralManagerOptionRestoreIdentifierKey:
-                    "BikeComputer.central.v2"
-            ]
-        )
+        centralManager = makeRestorableCentral()
 #endif
         log("BLE debug session started")
 #if DEBUG
@@ -2943,6 +2945,7 @@ class BLEManager: NSObject, ObservableObject {
         isScanning = false
         isDiscoveringDevices = false
         currentScanPurpose = .none
+        cancelSystemHeldLinkCheck()
         activeDiscoveryGeneration = nil
         unknownScanObservationGate.end()
         centralStateDescription = driver.isPoweredOn
@@ -2955,6 +2958,8 @@ class BLEManager: NSObject, ObservableObject {
         scanDriverForTesting.isPoweredOn = isPoweredOn
         handleCentralStateChange(isPoweredOn ? .poweredOn : .poweredOff)
     }
+
+    var currentCentralForTesting: CBCentralManager { centralManager }
 
     func installCentralManagerForTesting(_ central: CBCentralManager) {
         centralManager = central
@@ -3026,12 +3031,27 @@ class BLEManager: NSObject, ObservableObject {
 
     func setApplicationActive(_ isActive: Bool) {
         guard isApplicationActive != isActive else {
+            if isActive {
+                _ = reconcileCancelledPendingConnectionIfDisconnected(
+                    reason: "application activity reaffirmed"
+                )
+            }
             reconcileScanning(reason: "application activity reaffirmed")
+            if isActive {
+                checkOrScheduleSystemHeldLinkIfNeeded()
+            }
             return
         }
         isApplicationActive = isActive
+        if isActive {
+            _ = reconcileCancelledPendingConnectionIfDisconnected(
+                reason: "application became active"
+            )
+        }
         if isConnecting, pendingPairingSession == nil,
-           let peripheral = connectedPeripheral, peripheral.state == .connecting {
+           rideTransportStateMachine.phase == .connecting,
+           let peripheral = connectedPeripheral,
+           peripheral.state == .connecting || peripheral.state == .disconnected {
             updateConnectionTimeout(for: peripheral)
         }
         if isActive {
@@ -3098,6 +3118,9 @@ class BLEManager: NSObject, ObservableObject {
             reason: isActive ? "application became active" :
                 "application entered background"
         )
+        if isActive {
+            checkOrScheduleSystemHeldLinkIfNeeded()
+        }
     }
 
     func setOpportunisticDiscoveryEnabled(_ isEnabled: Bool) {
@@ -3349,21 +3372,70 @@ class BLEManager: NSObject, ObservableObject {
         )
         log("BLE scan started for \(purpose.logDescription): \(reason)")
         if case .trustedReconnect = purpose {
+            let now = ProcessInfo.processInfo.systemUptime
+            trustedReconnectScanStartedAtUptime = now
+            lastSystemHeldLinkCheckAtUptime = now
             scheduleSystemHeldLinkCheck()
+        } else {
+            cancelSystemHeldLinkCheck()
         }
     }
 
+    private func systemHeldLinkCheckDelay() -> TimeInterval {
+#if HOST_TESTING
+        if let override = systemHeldLinkCheckIntervalForTesting {
+            return override
+        }
+#endif
+        return BLESystemHeldLinkPolicy.checkDelay(
+            reconnectAttempts: reconnectAttempts
+        )
+    }
+
+    private func cancelSystemHeldLinkCheck() {
+        systemHeldLinkTimer?.invalidate()
+        systemHeldLinkTimer = nil
+        trustedReconnectScanStartedAtUptime = nil
+        lastSystemHeldLinkCheckAtUptime = nil
+    }
+
     /// `BLESystemHeldLinkPolicy`: a trusted reconnect that sees no
-    /// advertisement checks whether iOS itself still holds the link.
+    /// advertisement checks whether iOS itself still holds the link, and keeps
+    /// checking on a bounded cadence while the trusted reconnect scan remains
+    /// active so a sleeping bonded Bicino that later connects at the system
+    /// level is still adopted.
     private func scheduleSystemHeldLinkCheck() {
-        guard systemHeldLinkTimer == nil else { return }
+        guard systemHeldLinkTimer == nil,
+              isScanning,
+              isScanDriverPoweredOn,
+              !exclusiveWatchHandoff,
+              !hasActiveBLESession,
+              case .trustedReconnect = currentScanPurpose else { return }
+        let delay = systemHeldLinkCheckDelay()
         systemHeldLinkTimer = Timer.scheduledOnMainActor(
-            withTimeInterval: BLESystemHeldLinkPolicy.advertisementGrace,
+            withTimeInterval: delay,
             repeats: false
         ) { [weak self] _ in
             guard let self else { return }
             self.systemHeldLinkTimer = nil
             self.connectToSystemHeldLinkIfNeeded()
+        }
+    }
+
+    private func checkOrScheduleSystemHeldLinkIfNeeded() {
+        guard isScanning,
+              isScanDriverPoweredOn,
+              !exclusiveWatchHandoff,
+              !hasActiveBLESession,
+              case .trustedReconnect = currentScanPurpose else { return }
+        let referenceUptime = lastSystemHeldLinkCheckAtUptime ?? trustedReconnectScanStartedAtUptime
+        if let referenceUptime,
+           ProcessInfo.processInfo.systemUptime - referenceUptime >= systemHeldLinkCheckDelay() {
+            systemHeldLinkTimer?.invalidate()
+            systemHeldLinkTimer = nil
+            connectToSystemHeldLinkIfNeeded()
+        } else {
+            scheduleSystemHeldLinkCheck()
         }
     }
 
@@ -3395,28 +3467,45 @@ class BLEManager: NSObject, ObservableObject {
     private func connectToSystemHeldLinkIfNeeded() {
         guard !exclusiveWatchHandoff,
               isScanDriverPoweredOn,
-              case .trustedReconnect = currentScanPurpose else { return }
-#if !HOST_TESTING
-        let held = centralManager.retrieveConnectedPeripherals(withServices: [serviceUUID])
+              isScanning,
+              !hasActiveBLESession,
+              rideTransportStateMachine.phase == .idle,
+              case .trustedReconnect(let trustedIdentifier) = currentScanPurpose,
+              resolvedScanPurpose() == .trustedReconnect(trustedIdentifier),
+              trustedIdentifier == lastConnectedPeripheralIdentifier,
+              !locallyForgottenPeripheralIdentifiers.contains(trustedIdentifier) else {
+            cancelSystemHeldLinkCheck()
+            return
+        }
+        lastSystemHeldLinkCheckAtUptime = ProcessInfo.processInfo.systemUptime
+#if !HOST_TESTING || BLUETOOTH_RESTORATION_ADAPTER_TESTING
+        guard let central = centralManager else { return }
+        let held = central.retrieveConnectedPeripherals(withServices: [serviceUUID])
         guard BLESystemHeldLinkPolicy.shouldConnect(
-            trustedIdentifier: lastConnectedPeripheralIdentifier,
+            trustedIdentifier: trustedIdentifier,
             systemConnectedIdentifiers: held.map(\.identifier),
             hasActiveSession: hasActiveBLESession,
             reconnectsAutomatically: autoReconnect
         ), let peripheral = held.first(where: {
-            $0.identifier == lastConnectedPeripheralIdentifier
-        }) else { return }
+            $0.identifier == trustedIdentifier
+        }) else {
+            scheduleSystemHeldLinkCheck()
+            return
+        }
         log("iOS still holds the link to \(peripheral.name ?? "the Bicino"); connecting so it ends the old session")
         if restoredSessionAwaitingAdvertisement == peripheral.identifier {
             restoredSessionAwaitingAdvertisement = nil
         }
         connectToPeripheral(peripheral)
+#else
+        scheduleSystemHeldLinkCheck()
 #endif
     }
 
     private func stopPhysicalScan(reason: String) {
         pendingScanStartWorkItem?.cancel()
         pendingScanStartWorkItem = nil
+        cancelSystemHeldLinkCheck()
         let hadPhysicalScan = isScanning ||
             isScanDriverScanning
         stopScanDriver()
@@ -3466,7 +3555,16 @@ class BLEManager: NSObject, ObservableObject {
         guard let peripheral = connectedPeripheral else { return }
         
         autoReconnect = false
+        pendingConnectionAfterDisconnect = nil
         stopMonitoringRSSI()
+        if reconcileCancelledPendingConnectionIfDisconnected(
+            reason: "explicit disconnect",
+            resumeAutomaticPolicy: false
+        ) {
+            log("Disconnecting from peripheral")
+            return
+        }
+        beginPendingConnectionCancellationRecovery()
         endLinkThenCancel(peripheral)
         log("Disconnecting from peripheral")
     }
@@ -3593,6 +3691,14 @@ class BLEManager: NSObject, ObservableObject {
         )
         if let peripheral = connectedPeripheral {
             stopMonitoringRSSI()
+            if reconcileCancelledPendingConnectionIfDisconnected(
+                reason: "Apple Watch direct ride handoff",
+                resumeAutomaticPolicy: false
+            ) {
+                log("Yielding BLE connection to Apple Watch direct ride")
+                return
+            }
+            beginPendingConnectionCancellationRecovery()
             endLinkThenCancel(peripheral)
             log("Yielding BLE connection to Apple Watch direct ride")
         }
@@ -3644,6 +3750,10 @@ class BLEManager: NSObject, ObservableObject {
         } else if watchLeadsRide && connectedDeviceID == deviceID {
             releaseObservedWatchLead(refreshStatus: true)
         }
+        _ = reconcileCancelledPendingConnectionIfDisconnected(
+            reason: "Apple Watch direct ride released",
+            resumeAutomaticPolicy: false
+        )
         if explicitDiscoveryRequested {
             resetReconnectionState()
             reconcileScanning(reason: "Apple Watch direct ride released")
@@ -3902,10 +4012,19 @@ class BLEManager: NSObject, ObservableObject {
         autoReconnect = true
         resetReconnectionState()
 
+        _ = reconcileCancelledPendingConnectionIfDisconnected(
+            reason: "manual reconnect",
+            resumeAutomaticPolicy: false
+        )
+
         if let peripheral = connectedPeripheral {
             log("Restarting connection to the active Bike Computer")
-            pendingConnectionAfterDisconnect = peripheral.identifier
+            if pendingConnectionAfterDisconnect == nil {
+                pendingConnectionAfterDisconnect =
+                    lastConnectedPeripheralIdentifier ?? peripheral.identifier
+            }
             stopMonitoringRSSI()
+            beginPendingConnectionCancellationRecovery()
             centralManager.cancelPeripheralConnection(peripheral)
             return
         }
@@ -4144,6 +4263,10 @@ class BLEManager: NSObject, ObservableObject {
             opportunisticCandidateExpiryTimer = nil
         }
         pendingPairingCandidate = candidate
+        _ = reconcileCancelledPendingConnectionIfDisconnected(
+            reason: "pairing started",
+            resumeAutomaticPolicy: false
+        )
         let requiresConnectedDeviceHandoff = ownershipLifecycle.beginPairing(
             candidateIdentifier: candidate.peripheralIdentifier,
             connectedIdentifier: connectedPeripheral?.identifier
@@ -4160,6 +4283,7 @@ class BLEManager: NSObject, ObservableObject {
         if requiresConnectedDeviceHandoff, let connectedPeripheral {
             pendingConnectionAfterDisconnect = candidate.peripheralIdentifier
             autoReconnect = false
+            beginPendingConnectionCancellationRecovery()
             centralManager.cancelPeripheralConnection(connectedPeripheral)
             return
         }
@@ -4241,11 +4365,19 @@ class BLEManager: NSObject, ObservableObject {
             isExplicitDiscoveryPausedForCandidate = false
             clearUnknownDiscoveryState()
         }
-        reconcileScanning(reason: "pairing cancelled")
         if let peripheral = connectedPeripheral,
            cancellation.shouldDisconnectPairingPeripheral {
+            if reconcileCancelledPendingConnectionIfDisconnected(
+                reason: "pairing cancelled",
+                resumeAutomaticPolicy: false
+            ) {
+                reconcileScanning(reason: "pairing cancelled")
+                return
+            }
+            beginPendingConnectionCancellationRecovery()
             centralManager.cancelPeripheralConnection(peripheral)
         }
+        reconcileScanning(reason: "pairing cancelled")
     }
 
     private func interruptPendingPairing(_ message: String) {
@@ -4375,9 +4507,15 @@ class BLEManager: NSObject, ObservableObject {
         deviceRegistry.activeDeviceID = device.deviceID
         refreshKnownDevices()
         autoReconnect = true
+        _ = reconcileCancelledPendingConnectionIfDisconnected(
+            reason: "device switch",
+            resumeAutomaticPolicy: false
+        )
         if let peripheral = connectedPeripheral {
             if peripheral.identifier == device.peripheralIdentifier, isConnected { return }
             pendingConnectionAfterDisconnect = device.peripheralIdentifier
+            stopMonitoringRSSI()
+            beginPendingConnectionCancellationRecovery()
             centralManager.cancelPeripheralConnection(peripheral)
             return
         }
@@ -4752,6 +4890,16 @@ class BLEManager: NSObject, ObservableObject {
             autoReconnect = successorIdentifier != nil
             invalidateAuthenticationForLocalForget()
             pendingConnectionAfterDisconnect = successorIdentifier
+            if reconcileCancelledPendingConnectionIfDisconnected(
+                reason: "local forget",
+                resumeAutomaticPolicy: false
+            ) {
+                if let successorIdentifier {
+                    connectDiscoveredPeripheral(identifier: successorIdentifier)
+                }
+                return
+            }
+            beginPendingConnectionCancellationRecovery()
             centralManager.cancelPeripheralConnection(peripheral)
         } else if wasActive, successorIdentifier != nil {
             autoReconnect = true
@@ -8128,6 +8276,11 @@ class BLEManager: NSObject, ObservableObject {
             log("Cannot reconnect: Bluetooth not powered on")
             return
         }
+        if reconcileCancelledPendingConnectionIfDisconnected(
+            reason: "reconnect requested"
+        ) {
+            return
+        }
         guard !hasActiveBLESession else {
             log("Skipping reconnect: connection already active")
             return
@@ -8135,6 +8288,7 @@ class BLEManager: NSObject, ObservableObject {
         if let identifier = restoredSessionAwaitingAdvertisement {
             if identifier == lastConnectedPeripheralIdentifier {
                 reconcileScanning(reason: "waiting for restored session teardown advertisement")
+                checkOrScheduleSystemHeldLinkIfNeeded()
                 return
             }
             restoredSessionAwaitingAdvertisement = nil
@@ -8151,6 +8305,7 @@ class BLEManager: NSObject, ObservableObject {
             // is open. A cached CoreBluetooth connect can remain pending even
             // after the Bike Computer is back in range.
             reconcileScanning(reason: "foreground trusted Bike Computer reconnect")
+            checkOrScheduleSystemHeldLinkIfNeeded()
             return
         }
 
@@ -8268,17 +8423,20 @@ class BLEManager: NSObject, ObservableObject {
 
     private func startConnectionTimeout(for peripheral: CBPeripheral) {
         connectionTimeoutTimer?.invalidate()
-        connectionTimeoutTimer = Timer.scheduledOnMainActor(withTimeInterval: 8.0, repeats: false) { [weak self, weak peripheral] _ in
-            guard let self,
-                  let peripheral,
+        let generation = rideTransportStateMachine.generation
+        connectionTimeoutTimer = Timer.scheduledOnMainActor(withTimeInterval: connectionTimeoutDuration, repeats: false) { [weak self, weak peripheral] _ in
+            guard let self else { return }
+            self.connectionTimeoutTimer = nil
+            guard let peripheral,
                   self.isConnecting,
+                  self.rideTransportStateMachine.generation == generation,
+                  self.rideTransportStateMachine.phase == .connecting,
+                  !self.rideTransportStateMachine.isLinkConnected,
                   self.connectedPeripheral?.identifier == peripheral.identifier else {
                 return
             }
 
-            _ = self.reduceRideTransport(.failed(generation: self.rideTransportStateMachine.generation,
-                                                reason: .connectionFailed))
-            self.armRideRecoveryCancellationDeadline()
+            self.beginPendingConnectionCancellationRecovery()
             self.log("BLE connection timed out")
             if self.pendingPairingSession != nil {
                 self.pairingError = String(localized: "Could not connect to that Bicino.")
@@ -8311,6 +8469,8 @@ class BLEManager: NSObject, ObservableObject {
                 generation: rideTransportStateMachine.generation
             ))
         }
+        cancelledPendingConnectionGeneration = nil
+        restoredPendingConnectionGeneration = nil
         isConnected = false
         isConnecting = false
         supportsDeviceSettings = false
@@ -8349,6 +8509,9 @@ class BLEManager: NSObject, ObservableObject {
         lastNavigationQueuePendingLogAt = .distantPast
         connectionTimeoutTimer?.invalidate()
         connectionTimeoutTimer = nil
+        if !isScanning {
+            cancelSystemHeldLinkCheck()
+        }
         authRetryTimer?.invalidate()
         authRetryTimer = nil
         authTimeoutTimer?.invalidate()
@@ -8643,6 +8806,7 @@ class BLEManager: NSObject, ObservableObject {
             rideRecoveryCancellationTimer?.invalidate()
             rideRecoveryCancellationTimer = nil
             rideRecoveryMessage = nil
+            cancelledPendingConnectionGeneration = nil
         }
         rideTransportPhase = rideTransportStateMachine.phase
         rideTransportFailureReason = rideTransportStateMachine.lastFailure
@@ -8664,6 +8828,24 @@ class BLEManager: NSObject, ObservableObject {
         return transition
     }
 
+    private func beginPendingConnectionCancellationRecovery() {
+        connectionTimeoutTimer?.invalidate()
+        connectionTimeoutTimer = nil
+        guard rideTransportStateMachine.phase == .connecting,
+              !rideTransportStateMachine.isLinkConnected else {
+            return
+        }
+        let generation = rideTransportStateMachine.generation
+        guard reduceRideTransport(.failed(
+            generation: generation,
+            reason: .connectionFailed
+        )) == .applied else {
+            return
+        }
+        cancelledPendingConnectionGeneration = generation
+        armRideRecoveryCancellationDeadline()
+    }
+
     private func armRideRecoveryCancellationDeadline() {
         let generation = rideTransportStateMachine.generation
         guard reduceRideTransport(.recoveryCancellationRequested(generation: generation)) == .applied else { return }
@@ -8675,12 +8857,178 @@ class BLEManager: NSObject, ObservableObject {
     }
 
     private func rideRecoveryCancellationExpired(generation: UInt64) {
-        guard reduceRideTransport(.recoveryCancellationTimedOut(generation: generation)) == .applied else { return }
+        guard rideTransportStateMachine.generation == generation,
+              rideTransportStateMachine.phase == .recovering,
+              rideTransportStateMachine.recoveryPhase == .cancelling else { return }
         rideRecoveryCancellationTimer = nil
+        if reconcileCancelledPendingConnectionIfDisconnected(
+            reason: "recovery cancellation deadline",
+            allowWhileCancelling: true
+        ) {
+            return
+        }
+        guard reduceRideTransport(.recoveryCancellationTimedOut(generation: generation)) == .applied else { return }
         rideRecoveryMessage = RideBLERecoveryPolicyV1.blockedMessage
         log("Ride recovery cancellation timed out; waiting for a real disconnect or radio boundary")
-        // A timeout does not prove disconnection. Keep the current connection
-        // fenced and do not reuse its unidentified ATT callbacks.
+        replaceStalledRestoredCentralIfNeeded(generation: generation)
+    }
+
+    private func makeRestorableCentral() -> CBCentralManager {
+        CBCentralManager(
+            delegate: self,
+            queue: nil,
+            options: [
+                CBCentralManagerOptionRestoreIdentifierKey:
+                    "BikeComputer.central.v2"
+            ]
+        )
+    }
+
+    // CoreBluetooth can strand a restored connect in .disconnecting indefinitely.
+    // The cancellation warning alone is not evidence of disconnection. Retire
+    // the entire callback source only for this never-connected generation.
+    // Keep connected sessions, outstanding ATT work and handoffs fenced.
+    private func replaceStalledRestoredCentralIfNeeded(generation: UInt64) {
+        guard !replacedStalledCentral,
+              generation == restoredPendingConnectionGeneration,
+              generation == cancelledPendingConnectionGeneration,
+              generation == rideTransportStateMachine.generation,
+              rideTransportStateMachine.recoveryPhase == .cancellationTimedOut,
+              !rideTransportStateMachine.isLinkConnected,
+              pendingATTWrite == nil, authenticatedWriteSession == nil,
+              pendingBluetoothRestoration == nil, pendingPairingSession == nil,
+              deviceOperationDeviceID == nil, !exclusiveWatchHandoff,
+              !explicitDiscoveryRequested, !suppressNextReconnect, autoReconnect,
+              pendingScannedConnectionIdentifier == nil,
+              let peripheral = connectedPeripheral,
+              peripheral.identifier == lastConnectedPeripheralIdentifier,
+              !locallyForgottenPeripheralIdentifiers.contains(peripheral.identifier),
+              pendingConnectionAfterDisconnect == nil ||
+                  pendingConnectionAfterDisconnect == peripheral.identifier,
+              centralManager.state == .poweredOn, peripheral.state == .disconnecting,
+              centralManager.retrievePeripherals(withIdentifiers: [peripheral.identifier])
+                  .first?.state == .disconnecting else { return }
+
+        replacedStalledCentral = true
+        log("Replacing stalled Bluetooth manager after restored pending cancellation")
+        peripheral.delegate = nil
+        centralManager.delegate = nil
+        pendingConnectionAfterDisconnect = nil
+        clearConnectionState()
+        // Release the previous restoration registration before creating its
+        // successor. Only the new manager's poweredOn callback may start scans.
+        centralManager = nil
+        centralManager = makeRestorableCentral()
+    }
+
+    @discardableResult
+    private func reconcileCancelledPendingConnectionIfDisconnected(
+        reason: String,
+        resumeAutomaticPolicy: Bool = true,
+        allowWhileCancelling: Bool = false
+    ) -> Bool {
+        guard pendingBluetoothRestoration == nil,
+              let peripheral = connectedPeripheral else { return false }
+        let isBluetoothPoweredOn = centralManager?.state == .poweredOn
+        let retrievedState = isBluetoothPoweredOn
+            ? centralManager?.retrievePeripherals(
+                withIdentifiers: [peripheral.identifier]
+            ).first?.state
+            : nil
+        let recoveryPhase = rideTransportStateMachine.recoveryPhase
+        let hasCancellationDeadlineElapsed = allowWhileCancelling
+            ? recoveryPhase == .cancelling
+            : recoveryPhase == .cancellationTimedOut
+        guard BLEConnectionPersistence.confirmsDisconnectedWithoutCallback(
+            isRecovering: rideTransportStateMachine.phase == .recovering,
+            hasCancellationStarted:
+                recoveryPhase == .cancelling ||
+                recoveryPhase == .cancellationTimedOut,
+            isLinkConnected: rideTransportStateMachine.isLinkConnected,
+            isBluetoothPoweredOn: isBluetoothPoweredOn,
+            peripheralState: peripheral.state,
+            retrievedPeripheralState: retrievedState,
+            hasPendingATTWrite: pendingATTWrite != nil,
+            hasAuthenticatedSession: authenticatedWriteSession != nil,
+            originatedFromNeverConnectedAttempt:
+                cancelledPendingConnectionGeneration ==
+                rideTransportStateMachine.generation,
+            hasCancellationDeadlineElapsed: hasCancellationDeadlineElapsed
+        ) else {
+            return false
+        }
+
+        let peripheralID = peripheral.identifier
+        let generation = rideTransportStateMachine.generation
+        let pendingHandoff = BLEPendingHandoffPolicy.consume(
+            &pendingConnectionAfterDisconnect
+        )
+        let shouldSuppressReconnect = suppressNextReconnect
+        let hadPairingSession = pendingPairingSession != nil
+
+        locallyForgottenPeripheralIdentifiers.remove(peripheralID)
+        log("Cancelled pending BLE connection confirmed disconnected by CoreBluetooth (\(reason)); resuming recovery")
+        diagnosticsRecorder?.record(
+            level: .info,
+            category: .ble,
+            event: "transport_disconnected",
+            fields: [
+                "connectionState": "disconnected",
+                "reason": "cancelled_pending_disconnected",
+                "generation": String(generation),
+            ]
+        )
+        clearConnectionState()
+
+        guard resumeAutomaticPolicy else {
+            if shouldSuppressReconnect {
+                suppressNextReconnect = false
+            }
+            return true
+        }
+
+        if let nextIdentifier = pendingHandoff {
+            if restoredSessionAwaitingAdvertisement == nextIdentifier {
+                reconcileScanning(
+                    reason: "cancelled restored connection awaits bike advertisement"
+                )
+                return true
+            }
+            connectDiscoveredPeripheral(identifier: nextIdentifier)
+            return true
+        }
+
+        if resumeExplicitDiscoveryAfterTransportEnded(
+            reason: "cancelled pending connection returned to explicit discovery"
+        ) {
+            return true
+        }
+
+        if shouldSuppressReconnect {
+            suppressNextReconnect = false
+            if hadPairingSession && pairingError == nil {
+                pairingError = String(localized: "Could not connect to that Bicino.")
+            }
+            log("Suppressing reconnect after cancelled pending connection")
+            return true
+        }
+
+        if hadPairingSession {
+            if pairingError == nil {
+                pairingError = String(localized: "Could not connect to that Bicino.")
+            }
+            return true
+        }
+
+        if exclusiveWatchHandoff {
+            stopPhysicalScan(reason: "Apple Watch direct ride owns BLE")
+            return true
+        }
+
+        if autoReconnect {
+            scheduleReconnectWithBackoff()
+        }
+        return true
     }
 
     private func clearDebugEvents() {
@@ -8816,6 +9164,14 @@ class BLEManager: NSObject, ObservableObject {
 
     func installRideRecoveryDeadlineForTesting(timeout: TimeInterval) {
         rideRecoveryCancellationTimeout = timeout
+    }
+
+    func setConnectionTimeoutForTesting(_ timeout: TimeInterval) {
+        connectionTimeoutDuration = timeout
+    }
+
+    func setSystemHeldLinkCheckIntervalForTesting(_ interval: TimeInterval?) {
+        systemHeldLinkCheckIntervalForTesting = interval
     }
 
     func retireRideRecoveryForTesting() -> () -> Void {
@@ -11389,6 +11745,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         _ central: CBCentralManager,
         willRestoreState dict: [String: Any]
     ) {
+        guard central === centralManager else { return }
         let restored = dict[CBCentralManagerRestoredStatePeripheralsKey]
             as? [CBPeripheral] ?? []
         restoreBluetoothWhenReady(
@@ -11487,8 +11844,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             log("Retiring restored link before establishing a fresh secure session")
             retireRestoredConnection(restored)
         case .connecting:
-            // The pending OS attempt now belongs to the adopted generation and
-            // keeps the same persistence policy as a fresh trusted connect.
+            restoredPendingConnectionGeneration = rideTransportStateMachine.generation
             updateConnectionTimeout(for: restored)
         case .disconnected:
             restoredSessionAwaitingAdvertisement = restored.identifier
@@ -11511,6 +11867,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
     }
     
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard central === centralManager else { return }
         handleCentralStateChange(central.state)
     }
 
@@ -11539,6 +11896,11 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             centralStateDescription = "powered on"
             log("Bluetooth powered on")
             resumePendingBluetoothRestoration()
+            if reconcileCancelledPendingConnectionIfDisconnected(
+                reason: "Bluetooth powered on"
+            ) {
+                return
+            }
             // Attempt to reconnect to last device, or start scanning
             if exclusiveWatchHandoff {
                 stopPhysicalScan(
@@ -11607,6 +11969,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
                        didDiscover peripheral: CBPeripheral,
                        advertisementData: [String : Any],
                        rssi RSSI: NSNumber) {
+        guard central === centralManager else { return }
         guard isScanning, central.isScanning else {
             log("Ignoring discovery callback after scan stop")
             return
@@ -11699,6 +12062,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
     }
     
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard central === centralManager else { return }
         if pendingBluetoothRestoration != nil,
            pendingRestoredPeripheralIdentifiers.contains(peripheral.identifier) {
             // A restored pending connection may complete before readiness is
@@ -11706,6 +12070,9 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             // merely because adoption has intentionally been deferred.
             log("Deferring restored connection callback until Bluetooth is powered on")
             return
+        }
+        if connectedPeripheral?.identifier == peripheral.identifier {
+            cancelledPendingConnectionGeneration = nil
         }
         guard BLELocalForgetPolicy.acceptsCallback(
             peripheralIdentifier: peripheral.identifier,
@@ -11723,6 +12090,11 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
         }
         guard !exclusiveWatchHandoff else {
             log("Cancelling a late iPhone connection during Watch-direct handoff")
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
+        if rideTransportStateMachine.phase == .recovering {
+            log("Cancelling a late connection callback on a recovering generation")
             central.cancelPeripheralConnection(peripheral)
             return
         }
@@ -11766,6 +12138,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, 
                        didDisconnectPeripheral peripheral: CBPeripheral, 
                        error: Error?) {
+        guard central === centralManager else { return }
         guard connectedPeripheral?.identifier == peripheral.identifier else {
             log("Ignoring disconnect callback for a non-current Bike Computer")
             return
@@ -11938,6 +12311,7 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, 
                        didFailToConnect peripheral: CBPeripheral, 
                        error: Error?) {
+        guard central === centralManager else { return }
         guard connectedPeripheral?.identifier == peripheral.identifier else {
             log("Ignoring connection failure for a non-current Bike Computer")
             return

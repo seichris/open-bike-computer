@@ -328,6 +328,25 @@ enum RideSharedTests {
                     transport.leaseGeneration == nil,
                 "\(role.rawValue) discards connection-scoped authority on disconnect"
             )
+            expect(
+                transport.reduce(.beginConnection) == .applied &&
+                    transport.generation == 3 &&
+                    transport.phase == .connecting &&
+                    !transport.isLinkConnected &&
+                    transport.reduce(.failed(generation: 3, reason: .connectionFailed)) == .applied &&
+                    transport.phase == .recovering &&
+                    !transport.isLinkConnected &&
+                    transport.reduce(.recoveryCancellationRequested(generation: 3)) == .applied &&
+                    transport.recoveryPhase == .cancelling &&
+                    transport.reduce(.recoveryCancellationTimedOut(generation: 3)) == .applied &&
+                    transport.recoveryPhase == .cancellationTimedOut &&
+                    !transport.isLinkConnected &&
+                    transport.reduce(.disconnected(generation: 3)) == .applied &&
+                    transport.generation == 4 &&
+                    transport.phase == .idle &&
+                    transport.recoveryPhase == nil,
+                "\(role.rawValue) keeps never-connected recovery distinct from connected links and advances generation on disconnect"
+            )
         }
 
         var stopping = RideBLETransportStateMachineV1(role: .scopedWatch)
