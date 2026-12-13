@@ -535,6 +535,16 @@ struct NavigationRuntimeV1 {
         let originalStep = currentStepIndex
         let travel = [lastProcessedSample?.coordinate ?? sample.coordinate, sample.coordinate]
         let distances = NavigationGeometryV1.cumulativeDistances(for: travel)
+        let crossingTolerance = min(
+            50,
+            max(
+                20,
+                max(
+                    lastProcessedSample?.horizontalAccuracyMeters ?? 0,
+                    sample.horizontalAccuracyMeters
+                )
+            )
+        )
         var lastCrossing = 0.0
 
         while currentStepIndex < route.steps.count - 1 {
@@ -555,7 +565,7 @@ struct NavigationRuntimeV1 {
             for vertex in first...step.geometryEndIndex {
                 guard let crossing = NavigationGeometryV1.projections(
                     of: route.points[vertex], onto: travel, cumulativeDistances: distances
-                ).first, crossing.crossTrackDistanceMeters <= 20,
+                ).first, crossing.crossTrackDistanceMeters <= crossingTolerance,
                    crossing.distanceAlongRouteMeters + 0.5 >= lastCrossing else {
                     if currentStepIndex == originalStep, near { currentStepIndex += 1 }
                     return

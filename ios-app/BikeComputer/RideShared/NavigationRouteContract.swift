@@ -81,14 +81,15 @@ nonisolated enum ManeuverV1: String, Codable, CaseIterable, Equatable {
     static func infer(from instruction: String) -> ManeuverV1 {
         // Only the action supplies a direction. Street names can themselves
         // contain whole instructions ("Left Bank", "Destination Drive").
-        let words = instruction.lowercased().split { !$0.isLetter && $0 != "-" }
-        let clause = words.prefix { !["onto", "on", "toward", "towards", "into"].contains($0) }
+        let clause = actionWords(in: instruction)
         if clause.contains("u-turn") || clause.contains("uturn") { return .uTurn }
         if clause.contains("roundabout") { return .roundabout }
         if clause.contains("arrive") || clause.contains("arrived") ||
             clause.starts(with: ["your", "destination"]) ||
             clause.starts(with: ["the", "destination", "is"]) ||
-            clause.starts(with: ["destination", "is"]) {
+            clause.starts(with: ["the", "destination", "will"]) ||
+            clause.starts(with: ["destination", "is"]) ||
+            clause.starts(with: ["destination", "will"]) {
             return .arrive
         }
         for (index, word) in clause.enumerated() where word == "left" || word == "right" {
@@ -99,6 +100,44 @@ nonisolated enum ManeuverV1: String, Codable, CaseIterable, Equatable {
             return modifier == "slight" ? .slightRight : modifier == "sharp" ? .sharpRight : .right
         }
         return .straight
+    }
+
+    private static func actionWords(in instruction: String) -> [Substring] {
+        let streetPrepositions: Set<Substring> = ["onto", "on", "toward", "towards", "into"]
+        let sideBoundaries: Set<Substring> = ["onto", "toward", "towards", "into", "to", "for", "at"]
+        var result: [Substring] = []
+
+        for segment in instruction.lowercased().split(separator: ",") {
+            let words = segment.split { !$0.isLetter && $0 != "-" }
+            var index = 0
+            var truncated = false
+            while index < words.count {
+                let word = words[index]
+                if word == "on",
+                   index + 2 < words.count,
+                   (words[index + 1] == "the" || words[index + 1] == "your"),
+                   (words[index + 2] == "left" || words[index + 2] == "right"),
+                   (index + 3 == words.count || sideBoundaries.contains(words[index + 3])) {
+                    result.append(contentsOf: words[index...(index + 2)])
+                    index += 3
+                    continue
+                }
+                if streetPrepositions.contains(word) {
+                    truncated = true
+                    break
+                }
+                result.append(word)
+                index += 1
+            }
+            // Once an action has introduced a street or heading tail, later
+            // comma-separated items belong to that tail ("toward A, Left Bank").
+            // A leading street phrase ("On Main St, turn left") leaves no
+            // action words before its comma, so the following clause still counts.
+            if truncated, !result.isEmpty {
+                break
+            }
+        }
+        return result
     }
 }
 

@@ -57,6 +57,7 @@ enum WatchOnlineRoutingStatusV1: Equatable {
 protocol WatchNavigationLocationProviding: AnyObject {
     var latestLocation: CLLocation? { get }
     func requestAuthorizationIfNeeded()
+    func requestFreshLocation()
     func setNavigationConsumer(
         active: Bool,
         handler: (@MainActor ([CLLocation]) -> Void)?
@@ -128,6 +129,13 @@ final class WatchNavigationManager: ObservableObject {
             pendingRecord != nil || pendingFavorite != nil || snapshot != nil
     }
 
+    var isWaitingForFreshStartLocation: Bool {
+        if case .waitingForLocation = state {
+            return pendingStartConfirmed
+        }
+        return false
+    }
+
     private let routeLibrary: WatchRouteLibrary
     private let locationService: WatchNavigationLocationProviding
     private let deviceLink: WatchNavigationDeviceLinking
@@ -140,6 +148,7 @@ final class WatchNavigationManager: ObservableObject {
     private var runtime = NavigationRuntimeV1()
     private var pendingRecord: InstalledNavigationRouteV1?
     private var pendingMode: NavigationModeV1 = .offline
+    private var pendingStartConfirmed = false
     private var pendingFavorite: SyncedCoordinateFavoriteV1?
     private var activeRecord: InstalledNavigationRouteV1?
     private var activeDestination: RouteEndpointV1?
@@ -314,12 +323,26 @@ final class WatchNavigationManager: ObservableObject {
 
     func startAnyway() {
         guard case .awaitingStartConfirmation = state,
-              let pendingRecord,
-              let lastLocation, isUsableRoutingLocation(lastLocation) else { return }
-        activate(
-            pendingRecord,
-            initialLocation: lastLocation
-        )
+              let pendingRecord else { return }
+        if let lastLocation, isUsableRoutingLocation(lastLocation) {
+            activate(
+                pendingRecord,
+                initialLocation: lastLocation
+            )
+            return
+        }
+        // Preserve the 10 s live-fix limit while keeping the rider's
+        // confirmation: move into the waiting state and request a fresh fix
+        // so stationary Watch riders are not stuck on an unresponsive button.
+        pendingStartConfirmed = true
+        state = .waitingForLocation(routeID: pendingRecord.archive.routeID)
+        beginLocationDemand()
+        if let location = locationService.latestLocation {
+            receive([location])
+        }
+        if case .waitingForLocation = state {
+            locationService.requestFreshLocation()
+        }
     }
 
     @discardableResult
@@ -344,6 +367,7 @@ final class WatchNavigationManager: ObservableObject {
         snapshot = nil
         lastLocation = nil
         pendingRecord = nil
+        pendingStartConfirmed = false
         pendingFavorite = nil
         activeRecord = nil
         activeDestination = nil
@@ -377,6 +401,7 @@ final class WatchNavigationManager: ObservableObject {
         snapshot = nil
         lastLocation = nil
         pendingRecord = nil
+        pendingStartConfirmed = false
         pendingFavorite = nil
         activeRecord = nil
         activeDestination = nil
@@ -632,7 +657,7 @@ final class WatchNavigationManager: ObservableObject {
                 mode: pendingMode,
                 initialLocation: initialLocation
             )
-            if assessment.requiresConfirmation {
+            if assessment.requiresConfirmation && !pendingStartConfirmed {
                 state = .awaitingStartConfirmation(
                     routeID: record.archive.routeID,
                     distanceMeters: assessment.distanceToRouteStartMeters
@@ -644,6 +669,7 @@ final class WatchNavigationManager: ObservableObject {
                 initialLocation: initialLocation
             )
         } catch {
+            pendingStartConfirmed = false
             state = .unavailable(String(localized: "Route not installed on this Watch"))
         }
     }
@@ -667,6 +693,7 @@ final class WatchNavigationManager: ObservableObject {
             activeDestination = record.archive.route.destination
             routeAttribution = record.archive.route.provider.attribution
             pendingRecord = nil
+            pendingStartConfirmed = false
             configureDetour(mode: pendingMode)
             startedAt = now()
             guard let snapshot = runtime.snapshot else {
@@ -679,9 +706,11 @@ final class WatchNavigationManager: ObservableObject {
             )
         } catch WatchRouteLibraryError.nearExpiry {
             if didActivate { routeLibrary.deactivate(identity) }
+            pendingStartConfirmed = false
             state = .unavailable(String(localized: "Route expires soon — reload on iPhone"))
         } catch {
             if didActivate { routeLibrary.deactivate(identity) }
+            pendingStartConfirmed = false
             state = .unavailable(String(localized: "Navigation unavailable"))
         }
     }

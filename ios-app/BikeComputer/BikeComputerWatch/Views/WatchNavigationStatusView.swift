@@ -11,8 +11,19 @@ struct WatchNavigationStatusView: View {
         case .idle:
             EmptyView()
         case .waitingForLocation:
-            Label("Preparing offline route…", systemImage: "location")
-                .font(.caption2)
+            VStack(spacing: 5) {
+                if navigationManager.isWaitingForFreshStartLocation {
+                    Label("Waiting for Watch GPS…", systemImage: "location")
+                        .font(.caption2)
+                    Button(farStartCancelTitle) {
+                        navigationManager.stopNavigation()
+                    }
+                    .font(.caption2)
+                } else {
+                    Label("Preparing offline route…", systemImage: "location")
+                        .font(.caption2)
+                }
+            }
         case .waitingForOnlineLocation:
             Label("Waiting for Watch GPS…", systemImage: "location")
                 .font(.caption2)

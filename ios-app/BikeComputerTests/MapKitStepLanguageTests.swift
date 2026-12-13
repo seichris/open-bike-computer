@@ -138,9 +138,41 @@ enum MapKitStepLanguageTests {
         for side in ["left", "right"] {
             assert(ManeuverV1.infer(from: "The destination is on your \(side)") == .arrive,
                    "A destination-side announcement is an arrival")
+            assert(ManeuverV1.infer(from: "The destination will be on the \(side)") == .arrive,
+                   "Future-tense destination announcement is an arrival")
+            assert(ManeuverV1.infer(from: "Destination will be on the \(side)") == .arrive,
+                   "Short future-tense destination announcement is an arrival")
+            assert(ManeuverV1.infer(from: "Your destination will be on the \(side)") == .arrive,
+                   "Possessive future-tense destination announcement is an arrival")
         }
+        assertEqual(ManeuverV1.infer(from: "Take the exit on the left"), .left,
+                    "exit direction after 'on' is preserved")
+        assertEqual(ManeuverV1.infer(from: "Take the ramp on the right"), .right,
+                    "ramp direction after 'on' is preserved")
+        assertEqual(ManeuverV1.infer(from: "Take exit 2 on the right onto Oak St"), .right,
+                    "numbered exit direction after 'on' is preserved before street name")
+        assertEqual(ManeuverV1.infer(from: "Take exit 2 on the left onto Right Ave"), .left,
+                    "street name after 'onto' cannot override exit side")
+        assertEqual(ManeuverV1.infer(from: "On Main St, turn left"), .left,
+                    "leading street phrase does not hide the turn action")
+        assertEqual(ManeuverV1.infer(from: "On Right Bank Road, turn left"), .left,
+                    "leading street name cannot supply the maneuver")
+        assertEqual(ManeuverV1.infer(from: "Continue on The Left Bank"), .straight,
+                    "street name starting with 'The Left' cannot supply a turn")
+        assertEqual(ManeuverV1.infer(from: "Head north on The Right Way"), .straight,
+                    "street name starting with 'The Right' cannot supply a turn")
+        assertEqual(ManeuverV1.infer(from: "Continue toward Marlborough, Left Bank"), .straight,
+                    "comma-separated heading tail cannot supply a turn")
         assert(ManeuverV1.infer(from: "Continue onto The Destination Drive") == .straight,
                "A street name cannot turn a continuation into an arrival")
+        let futureArrival = normalize(["Continue on Main St", "The destination will be on the left"])
+        assertEqual(futureArrival.map(\.maneuver), [.straight, .arrive],
+                    "terminal future-tense arrival stays an arrival in normalized English steps")
+        assertEqual(futureArrival.last?.instruction, "The destination will be on the left",
+                    "terminal English future-tense arrival keeps its wording")
+        let nonTerminalFutureArrival = normalize(["The destination will be on the left", "Arrive at destination"])
+        assert(nonTerminalFutureArrival.first?.maneuver != .arrive,
+               "non-terminal future-tense destination text cannot finish navigation early")
         let mixed = normalize(["Continue on Wright Street", "Turn right onto Left Bank Road",
                                "Turn left onto Destination Drive", "Arrive at destination"])
         assertEqual(mixed.map { $0.maneuver }, [.straight, .right, .left, .arrive],

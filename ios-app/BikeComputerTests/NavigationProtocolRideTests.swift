@@ -9759,7 +9759,8 @@ extension NavigationProtocolTests {
         manager.isConnected = true
         manager.isNavigationReady = true
 
-        let engine = NavigationEngine()
+        let clock = TestClock()
+        let engine = NavigationEngine(now: clock.now)
         engine.setBLEManager(manager)
 
         let idleLocation = CLLocation(
@@ -9769,10 +9770,11 @@ extension NavigationProtocolTests {
             verticalAccuracy: 5,
             course: 90,
             speed: 5,
-            timestamp: Date()
+            timestamp: clock.now()
         )
         engine.processExternalLocation(idleLocation)
 
+        clock.advance(by: 3)
         let updatedIdleLocation = CLLocation(
             coordinate: CLLocationCoordinate2D(latitude: 37.0001, longitude: -122.0001),
             altitude: 43,
@@ -9780,7 +9782,7 @@ extension NavigationProtocolTests {
             verticalAccuracy: 5,
             course: 95,
             speed: 6,
-            timestamp: Date()
+            timestamp: clock.now()
         )
         engine.processExternalLocation(updatedIdleLocation)
 
