@@ -120,20 +120,24 @@
           "route-elevation-1",
           "bluetooth-restoration-corebluetooth-double",
           "saved-route-detour-1",
-          "saved-route-detour-acceptance"
+          "saved-route-detour-acceptance",
+          "route-archive-compatibility"
         ],
         "inputPrefixes": [
           "ios-app/tests/contour-companion-host/",
           "ios-app/tests/durable-download-host/",
           "ios-app/tests/map-upload-binding-host/",
           "ios-app/tests/saved-route-detour-acceptance/",
-          "protocol/fixtures/bicycle-detour-v1/"
+          "ios-app/tests/route-archive-compatibility/",
+          "protocol/fixtures/bicycle-detour-v1/",
+          "protocol/fixtures/route-archive-v1/"
         ],
         "inputs": [
           "ios-app/BikeComputerTests/DeviceMapOperationTests.swift",
           "ios-app/BikeComputerTests/DeviceOperationCoordinatorTests.swift",
           "map-platform/backend/tests/fixtures/map_contour_companion_v1.txt",
           "ios-app/scripts/run-saved-route-detour-tests.sh",
+          "ios-app/scripts/check-route-archive-compatibility.py",
           "ios-app/BikeComputer/BikeComputer/Views/SpokenDirectionsSettingsSection.swift"
         ]
       }
@@ -828,10 +832,20 @@
       "name": "BLE disconnect diagnostics host tests",
       "component": "firmware_host",
       "cwd": "esp32",
-      "command": "g++ -std=c++17 -Wall -Wextra -Werror \\\n  tools/tests/test_ble_disconnect_diagnostics.cpp \\\n  -o ${TMPDIR}/test_ble_disconnect_diagnostics\n${TMPDIR}/test_ble_disconnect_diagnostics\ng++ -std=c++17 -Wall -Wextra -Werror \\\n  tools/tests/test_ble_advertising_recovery_policy.cpp \\\n  -o ${TMPDIR}/test_ble_advertising_recovery_policy\n${TMPDIR}/test_ble_advertising_recovery_policy\ng++ -std=c++17 -Wall -Wextra -Werror \\\n  tools/tests/test_ownership_disconnect_policy.cpp \\\n  -o ${TMPDIR}/test_ownership_disconnect_policy\n${TMPDIR}/test_ownership_disconnect_policy",
+      "command": "g++ -std=c++17 -Wall -Wextra -Werror \\\n  tools/tests/test_ble_disconnect_diagnostics.cpp \\\n  -o ${TMPDIR}/test_ble_disconnect_diagnostics\n${TMPDIR}/test_ble_disconnect_diagnostics\ng++ -std=c++17 -Wall -Wextra -Werror \\\n  tools/tests/test_ble_advertising_recovery_policy.cpp \\\n  -o ${TMPDIR}/test_ble_advertising_recovery_policy\n${TMPDIR}/test_ble_advertising_recovery_policy\ng++ -std=c++17 -Wall -Wextra -Werror \\\n  tools/tests/test_ownership_disconnect_policy.cpp \\\n  -o ${TMPDIR}/test_ownership_disconnect_policy\n${TMPDIR}/test_ownership_disconnect_policy\ng++ -std=c++17 -Wall -Wextra -Werror \\\n  tools/tests/test_ble_link_snapshot.cpp \\\n  -o ${TMPDIR}/test_ble_link_snapshot\n${TMPDIR}/test_ble_link_snapshot\ng++ -std=c++17 -Wall -Wextra -Werror -Ilib/ble_navigation -Ilib/apple_media $(pkg-config --cflags mbedcrypto) tools/tests/test_two_link_transport.cpp -o ${TMPDIR}/test_two_link_transport\n${TMPDIR}/test_two_link_transport",
       "tools": [
         "python3",
-        "g++"
+        "g++",
+        "pkg-config"
+      ],
+      "probes": [
+        {
+          "command": [
+            "pkg-config",
+            "--exists",
+            "mbedcrypto"
+          ]
+        }
       ]
     },
     {

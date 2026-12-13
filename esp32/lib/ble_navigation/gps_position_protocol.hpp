@@ -99,12 +99,12 @@ inline bool decode(const uint8_t *bytes, std::size_t length, Packet &packet) {
         static_cast<int16_t>(readUInt16LE(bytes, 16));
   }
   if (length >= 22) {
-    decoded.hasDistance = true;
     decoded.distanceMeters = readUInt32LE(bytes, 18);
+    decoded.hasDistance = decoded.distanceMeters != UINT32_MAX;
   }
   if (length >= 26) {
-    decoded.hasElapsed = true;
     decoded.elapsedSeconds = readUInt32LE(bytes, 22);
+    decoded.hasElapsed = decoded.elapsedSeconds != UINT32_MAX;
   }
   if (length >= 30) {
     const uint32_t remaining = readUInt32LE(bytes, 26);

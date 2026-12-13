@@ -39,7 +39,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, ObservableObject,
 
     var onRouteAcknowledgement: ((WatchRouteSyncMessageV1) -> Void)?
     var onDirectRidePreparationRequest:
-        ((WatchDirectRidePreparationRequestV1) ->
+        ((WatchDirectRidePreparationRequestV1) async ->
             WatchDirectRidePreparationResponseV1)?
     weak var diagnosticsRecorder: RideDiagnosticsRecorder?
 
@@ -959,7 +959,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, ObservableObject,
         if let payload = userInfo[
             WatchDirectRidePreparationRequestV1.userInfoPayloadKey
         ] as? Data {
-            _ = receiveDirectRidePreparationRequest(payload)
+            Task { _ = await self.receiveDirectRidePreparationRequest(payload) }
             return
         }
         guard let message = WatchRouteSyncMessageV1(propertyList: userInfo),
@@ -972,7 +972,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, ObservableObject,
 
     fileprivate func receiveDirectRidePreparationRequest(
         _ data: Data
-    ) -> Data {
+    ) async -> Data {
         let request: WatchDirectRidePreparationRequestV1
         do {
             request = try WatchDirectRidePreparationRequestV1.decode(data)
@@ -983,7 +983,7 @@ final class PhoneWatchConnectivityCoordinator: NSObject, ObservableObject,
                 errorCode: "invalid_request"
             ).encoded()) ?? Data()
         }
-        let response = onDirectRidePreparationRequest?(request) ??
+        let response = await onDirectRidePreparationRequest?(request) ??
             WatchDirectRidePreparationResponseV1(
                 requestID: request.requestID,
                 accepted: false,
@@ -1080,7 +1080,7 @@ extension PhoneWatchConnectivityCoordinator: WCSessionDelegate {
                 return
             }
             replyHandler(
-                self.receiveDirectRidePreparationRequest(messageData)
+                await self.receiveDirectRidePreparationRequest(messageData)
             )
         }
     }

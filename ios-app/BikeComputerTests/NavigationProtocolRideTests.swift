@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import CoreLocation
 import CoreBluetooth
 import CryptoKit
@@ -2454,6 +2455,54 @@ extension NavigationProtocolTests {
             hadPendingTransport: true,
             hasSuccessor: true
         ), "forgetting with a successor keeps reconnection available")
+        assert(BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "CBErrorDomain",
+            code: 14
+        )), "a Bicino that lost its bond asks the rider to forget it")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "CBErrorDomain",
+            code: 6
+        )), "an ordinary link loss (connection timeout) is not a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(NSError(
+            domain: "HostTransport",
+            code: 14
+        )), "only CoreBluetooth reports a lost bond")
+        assert(!BLEBondLossPolicy.indicatesLostBond(nil))
+        let heldBicino = UUID()
+        assert(BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID(), heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "a Bicino iOS keeps connected is reached through that link")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [UUID()],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "another connected accessory is never adopted")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: true,
+            reconnectsAutomatically: true
+        ), "a session in progress is left alone")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: heldBicino,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: false
+        ), "no reconnect after the rider disconnected")
+        assert(!BLESystemHeldLinkPolicy.shouldConnect(
+            trustedIdentifier: nil,
+            systemConnectedIdentifiers: [heldBicino],
+            hasActiveSession: false,
+            reconnectsAutomatically: true
+        ), "nothing to adopt without a saved Bicino")
+        assert(BLELinkEndPolicy.command == "SESSION_END",
+               "the firmware's ownership command name")
+        assert(BLELinkEndPolicy.cancelDelay > 0 && BLELinkEndPolicy.cancelDelay <= 2,
+               "the Bicino gets time to end the link before the app cancels it")
         let serviceChangeWindow = BLEServiceChangePolicy.repeatWindow
         assertEqual(
             BLEServiceChangePolicy.action(
@@ -3192,23 +3241,15 @@ extension NavigationProtocolTests {
             "Core Bluetooth's RSSI sentinel is not displayed as a real dBm value"
         )
         let initialNearbyObservation = Date(timeIntervalSince1970: 1_000)
-        var nearbyOrderStabilizer = BLEExplicitDiscoveryOrderStabilizer()
         var stableNearbyDevices: [DiscoveredBikeComputerDevice] = []
         var initiallyWeaker = weaker
+        initiallyWeaker.isClaimed = true
         initiallyWeaker.lastSeenAt = initialNearbyObservation
         var initiallyStronger = candidate
         initiallyStronger.lastSeenAt =
             initialNearbyObservation.addingTimeInterval(0.1)
-        nearbyOrderStabilizer.merge(
-            initiallyWeaker,
-            into: &stableNearbyDevices,
-            now: initiallyWeaker.lastSeenAt
-        )
-        nearbyOrderStabilizer.merge(
-            initiallyStronger,
-            into: &stableNearbyDevices,
-            now: initiallyStronger.lastSeenAt
-        )
+        BLEExplicitDiscoveryPolicy.merge(initiallyWeaker, into: &stableNearbyDevices)
+        BLEExplicitDiscoveryPolicy.merge(initiallyStronger, into: &stableNearbyDevices)
         assertEqual(
             stableNearbyDevices.map(\.peripheralIdentifier),
             [initiallyWeaker.peripheralIdentifier,
@@ -3218,31 +3259,44 @@ extension NavigationProtocolTests {
         initiallyWeaker.rssi = -80
         initiallyWeaker.lastSeenAt =
             initialNearbyObservation.addingTimeInterval(1)
-        nearbyOrderStabilizer.merge(
-            initiallyWeaker,
-            into: &stableNearbyDevices,
-            now: initiallyWeaker.lastSeenAt
-        )
+        BLEExplicitDiscoveryPolicy.merge(initiallyWeaker, into: &stableNearbyDevices)
         assertEqual(
             stableNearbyDevices.map(\.peripheralIdentifier),
             [initiallyWeaker.peripheralIdentifier,
              initiallyStronger.peripheralIdentifier],
-            "RSSI updates preserve Nearby row order during the stability window"
+            "RSSI updates preserve Nearby row order while discovery is active"
         )
-        initiallyStronger.lastSeenAt = initialNearbyObservation.addingTimeInterval(
-            BLEExplicitDiscoveryOrderStabilizer.minimumReorderInterval
-        )
-        nearbyOrderStabilizer.merge(
-            initiallyStronger,
-            into: &stableNearbyDevices,
-            now: initiallyStronger.lastSeenAt
-        )
+        let tapTime = initialNearbyObservation.addingTimeInterval(5.528)
+        let tappedRow = stableNearbyDevices[1]
+        initiallyStronger.lastSeenAt = tapTime
+        BLEExplicitDiscoveryPolicy.merge(initiallyStronger, into: &stableNearbyDevices)
         assertEqual(
             stableNearbyDevices.map(\.peripheralIdentifier),
-            [initiallyStronger.peripheralIdentifier,
-             initiallyWeaker.peripheralIdentifier],
-            "Nearby rows refresh by signal strength after five stable seconds"
+            [initiallyWeaker.peripheralIdentifier, initiallyStronger.peripheralIdentifier],
+            "same-name Nearby rows stay in place beyond the former five-second sort"
         )
+        assertEqual(stableNearbyDevices[0].rssi, -80, "signal values still refresh")
+        assertEqual(
+            BLEExplicitDiscoveryPolicy.selection(for: tappedRow, in: stableNearbyDevices, now: tapTime),
+            initiallyStronger,
+            "a delayed selection returns the latest observation of the same board"
+        )
+        let expired = tapTime.addingTimeInterval(BLEDiscoveryFreshnessPolicy.maximumAge + 1)
+        assert(BLEExplicitDiscoveryPolicy.selection(
+            for: tappedRow, in: stableNearbyDevices, now: expired
+        ) == nil, "an expired candidate cannot open pairing")
+        assert(BLEExplicitDiscoveryPolicy.selection(
+            for: tappedRow, in: [initiallyWeaker], now: tapTime
+        ) == nil, "a different board cannot replace a vanished candidate")
+        var changed = initiallyStronger
+        changed.identitySuffix = "ABCD158D"
+        assert(BLEExplicitDiscoveryPolicy.selection(
+            for: tappedRow, in: [changed], now: tapTime
+        ) == nil, "the same short code cannot hide a different advertised identity")
+        assertEqual(initiallyWeaker.registrationDescription, "Registered", "claimed device")
+        assertEqual(tappedRow.registrationDescription, "Not registered", "unclaimed device")
+        changed.isClaimed = nil
+        assertEqual(changed.registrationDescription, "Registration unknown", "legacy device")
         assertEqual(
             BLEOpportunisticCandidatePolicy.strongest(
                 from: [
@@ -3883,6 +3937,617 @@ extension NavigationProtocolTests {
     }
 
     static func testBLEManagerRequiresNavigationReadinessForWrites() {
+        do {
+            let owner = BLEManager()
+            owner.isConnected = true
+            owner.isNavigationReady = true
+            var wire: [Data] = []
+            var commands: [String] = []
+            owner.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true }, write: { wire.append($0) }
+            ))
+            owner.installOwnerSessionForTesting { commands.append($0) }
+            let caps = Data("CAPS".utf8) + Data([DeviceBLEProtocol.deviceCapabilitiesVersion])
+            assertEqual(wire, [caps], "Capabilities go first at sign-in")
+            owner.setPhoneNavigationActive(true)
+            _ = owner.sendNavigationData("2|120|Turn left")
+            assert(wire == [caps] && commands.isEmpty, "No ride or claim before a capability answer")
+            _ = owner.requestDeviceCapabilities()
+            assert(wire == [caps, caps], "Held priority ride cannot starve capability recovery")
+            owner.finishOwnerNegotiationForTesting()
+            assert(commands.first?.hasPrefix("LINK_STATUS|") == true &&
+                   commands.last == "LEASE_CLAIM" && wire == [caps, caps], "Claim waits for fresh capabilities")
+            owner.injectLeaseResponseForTesting("LEASE_OK")
+            assertEqual(wire.last, Data("2|120|Turn left".utf8), "Grant releases pending ride")
+            owner.clearConnectionStateForTesting()
+            owner.isConnected = true
+            owner.isNavigationReady = true
+            owner.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true }, write: { wire.append($0) }
+            ))
+            commands.removeAll()
+            owner.installOwnerSessionForTesting(yielded: true) { commands.append($0) }
+            owner.finishOwnerNegotiationForTesting()
+            let before = wire
+            _ = owner.sendNavigationData("2|120|Turn left")
+            _ = owner.sendGPSPosition(lat: 25, lon: 55)
+            assert(wire == before && !commands.contains(where: { $0.hasPrefix("LEASE_") }),
+                   "Restored connected yield sends neither position nor ride nor renewal")
+            owner.continueOnPhone()
+            assert(commands.last == "LEASE_CLAIM|handback", "Explicit handback uses a distinct command")
+            owner.injectLeaseResponseForTesting("ERROR|lease_busy")
+            let refused = commands
+            owner.setPhoneRecording(true)
+            assert(owner.watchLeadsRide && refused == commands, "Live Watch refusal cannot cause an automatic retry")
+            owner.clearConnectionStateForTesting()
+        }
+
+        // F9: Shipping non-explicit scoped-Watch CAP2 (BICINO_EXPLICIT_LEASE=0,
+        // SCOPED_WATCH_CONTROLLER_FEATURE=1, RIDE_AUTOMATION=1) restores idle
+        // Ride Automation and never triggers LEASE_CLAIM / LEASE_RELEASE churn.
+        do {
+            let deviceID = String(repeating: "c", count: 32)
+            let shipping = BLEManager()
+            let defaults = UserDefaults.standard
+            defaults.removeObject(forKey: "ble.watchLead.v1." + deviceID)
+            defer {
+                shipping.clearConnectionStateForTesting()
+                defaults.removeObject(forKey: "ble.watchLead.v1." + deviceID)
+            }
+            var wire: [Data] = []
+            var commands: [String] = []
+            var automationSupportedValues: [Bool] = []
+            let cancellable = shipping.rideAutomationSupportPublisher.sink {
+                automationSupportedValues.append($0)
+            }
+            defer { cancellable.cancel() }
+
+            shipping.setConnectedDeviceIDForTesting(deviceID)
+            shipping.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { wire.append($0) }
+            ))
+            shipping.authenticateOwnerSessionForTesting { commands.append($0) }
+            let shippingFlags = DeviceBLEProtocol.scopedWatchControllerCapabilityMask |
+                DeviceBLEProtocol.rideAutomationCapabilityMask
+            let shippingCAP2 = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([
+                1,
+                UInt8(shippingFlags & 0xFF),
+                UInt8((shippingFlags >> 8) & 0xFF),
+                UInt8((shippingFlags >> 16) & 0xFF),
+                UInt8((shippingFlags >> 24) & 0xFF),
+            ])
+            assert(shipping.handleDeviceCapabilitiesNotification(shippingCAP2),
+                   "Shipping CAP2 with scoped Watch and ride automation is accepted")
+            assert(shipping.supportsScopedWatchController && shipping.supportsRideAutomation,
+                   "Shipping CAP2 sets scoped Watch and ride automation capabilities")
+            assertEqual(shipping.rideTransportPhase, .ready,
+                        "Non-explicit shipping firmware becomes ready right after CAP2 while idle")
+            assertEqual(automationSupportedValues.last, true,
+                        "Idle rideAutomationSupportPublisher turns true on shipping firmware")
+            assert(!commands.contains(where: { $0.hasPrefix("LEASE_") || $0.hasPrefix("LINK_STATUS|") }),
+                   "Non-explicit shipping firmware sends no lease or link-status commands at sign-in")
+
+            let resyncFrame = RideAutomationFrame(
+                kind: .resynchronize,
+                rideGeneration: 7,
+                profileVersion: 1,
+                watermarkOrConfigGeneration: 0,
+                startMode: .ask,
+                autoPauseEnabled: true,
+                alertMode: 0
+            )
+            let configFrame = RideAutomationFrame(
+                kind: .configuration,
+                rideGeneration: 7,
+                profileVersion: 1,
+                watermarkOrConfigGeneration: 2,
+                startMode: .ask,
+                autoPauseEnabled: true,
+                alertMode: 0
+            )
+            let beforeAutomation = wire.count
+            assert(shipping.sendRideAutomationFrame(resyncFrame),
+                   "Idle .resynchronize succeeds on shipping non-explicit firmware")
+            assert(shipping.sendRideAutomationFrame(configFrame),
+                   "Idle .configuration succeeds on shipping non-explicit firmware")
+            assertEqual(wire.count, beforeAutomation + 2,
+                        "Idle ride automation frames flush immediately on shipping firmware")
+
+            // Starting and ending a ride must never emit LEASE_CLAIM or LEASE_RELEASE,
+            // and post-ride idle GPS must keep writing without lease churn.
+            shipping.setPhoneNavigationActive(true)
+            shipping.setPhoneRecording(true)
+            assert(shipping.sendNavigationData("2|120|Turn left"),
+                   "Navigation writes succeed on shipping firmware")
+            shipping.setPhoneNavigationActive(false)
+            shipping.setPhoneRecording(false)
+            assertEqual(shipping.rideTransportPhase, .ready,
+                        "Ending a ride on shipping firmware stays ready without LEASE_RELEASE")
+            let beforePostRideGPS = wire.count
+            assert(shipping.sendGPSPosition(lat: 1.305, lon: 103.855),
+                   "Post-ride idle GPS writes cleanly on shipping firmware")
+            assertEqual(wire.count, beforePostRideGPS + 1,
+                        "Post-ride idle GPS flushes immediately")
+            assert(!commands.contains(where: { $0.hasPrefix("LEASE_") }),
+                   "Shipping non-explicit firmware never sends LEASE_CLAIM, LEASE_HEARTBEAT, or LEASE_RELEASE")
+        }
+
+        // F9 (explicit-lease firmware): idle .resynchronize must not claim a lease,
+        // while idle .configuration claims a transient lease so Ask-to-Start settings
+        // can sync before a ride starts (and yields cleanly if Watch is live).
+        do {
+            let deviceID = String(repeating: "d", count: 32)
+            let explicit = BLEManager()
+            defer { explicit.clearConnectionStateForTesting() }
+            var wire: [Data] = []
+            var commands: [String] = []
+            var automationSupportedValues: [Bool] = []
+            let cancellable = explicit.rideAutomationSupportPublisher.sink {
+                automationSupportedValues.append($0)
+            }
+            defer { cancellable.cancel() }
+
+            explicit.setConnectedDeviceIDForTesting(deviceID)
+            explicit.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { wire.append($0) }
+            ))
+            explicit.authenticateOwnerSessionForTesting { commands.append($0) }
+            let baseFlags = DeviceBLEProtocol.scopedWatchControllerCapabilityMask |
+                DeviceBLEProtocol.rideAutomationCapabilityMask
+            let extFlags = RideBLEGeneratedProtocolV1.extendedExplicitLeaseFeature
+            let explicitCAP2 = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([
+                1,
+                UInt8(baseFlags & 0xFF),
+                UInt8((baseFlags >> 8) & 0xFF),
+                UInt8((baseFlags >> 16) & 0xFF),
+                UInt8((baseFlags >> 24) & 0xFF),
+                RideBLEGeneratedProtocolV1.extendedFeatureTLVType,
+                4,
+                UInt8(extFlags & 0xFF),
+                UInt8((extFlags >> 8) & 0xFF),
+                UInt8((extFlags >> 16) & 0xFF),
+                UInt8((extFlags >> 24) & 0xFF),
+            ])
+            assert(explicit.handleDeviceCapabilitiesNotification(explicitCAP2),
+                   "Explicit-lease CAP2 with ride automation is accepted")
+            assertEqual(explicit.rideTransportPhase, .negotiating,
+                        "Idle explicit-lease phone stays negotiating with no lease")
+            assertEqual(automationSupportedValues.last, false,
+                        "Idle explicit-lease phone does not start periodic resync loop")
+
+            let resyncFrame = RideAutomationFrame(
+                kind: .resynchronize,
+                rideGeneration: 9,
+                profileVersion: 1,
+                watermarkOrConfigGeneration: 0,
+                startMode: .ask,
+                autoPauseEnabled: true,
+                alertMode: 0
+            )
+            let configFrame = RideAutomationFrame(
+                kind: .configuration,
+                rideGeneration: 9,
+                profileVersion: 1,
+                watermarkOrConfigGeneration: 3,
+                startMode: .ask,
+                autoPauseEnabled: true,
+                alertMode: 0
+            )
+            assert(!explicit.sendRideAutomationFrame(resyncFrame),
+                   "Routine idle .resynchronize does not claim an explicit lease")
+            assert(!commands.contains("LEASE_CLAIM"),
+                   "Blocked .resynchronize emits no LEASE_CLAIM")
+
+            let beforeConfig = wire.count
+            assert(explicit.sendRideAutomationFrame(configFrame),
+                   "Idle .configuration queues on explicit-lease firmware")
+            assertEqual(commands.last, "LEASE_CLAIM",
+                        "Idle .configuration triggers ordinary LEASE_CLAIM")
+            assertEqual(wire.count, beforeConfig,
+                        "Idle .configuration waits for LEASE_OK before flushing")
+            explicit.injectLeaseResponseForTesting("LEASE_OK")
+            assertEqual(explicit.rideTransportPhase, .ready,
+                        "LEASE_OK advances transport to ready")
+            assertEqual(automationSupportedValues.last, true,
+                        "rideAutomationSupportPublisher activates once transient lease is granted")
+            assertEqual(wire.count, beforeConfig + 1,
+                        "LEASE_OK flushes the queued idle .configuration frame")
+
+            // If a live Watch refuses idle .configuration's LEASE_CLAIM, yield transiently
+            // and discard the queued configuration without fighting Watch.
+            explicit.clearConnectionStateForTesting()
+            commands.removeAll()
+            explicit.setConnectedDeviceIDForTesting(deviceID)
+            explicit.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { wire.append($0) }
+            ))
+            explicit.authenticateOwnerSessionForTesting { commands.append($0) }
+            assert(explicit.handleDeviceCapabilitiesNotification(explicitCAP2),
+                   "Second explicit-lease CAP2 is accepted")
+            let wireBeforeBusyConfig = wire.count
+            assert(explicit.sendRideAutomationFrame(configFrame),
+                   "Idle .configuration queues before observing live Watch")
+            assertEqual(commands.last, "LEASE_CLAIM",
+                        "Idle .configuration issues ordinary LEASE_CLAIM")
+            explicit.injectLeaseResponseForTesting("ERROR|lease_busy")
+            assert(explicit.watchLeadsRide && wire.count == wireBeforeBusyConfig,
+                   "Live Watch refusal discards queued .configuration and yields transiently")
+            assert(!explicit.sendRideAutomationFrame(configFrame),
+                   "Yielded phone drops subsequent .configuration frames without retrying")
+        }
+
+        // F10: Distinguish transient observed Watch leadership from a real persisted
+        // connected-Watch handoff; exercise fresh/late LINK_STATUS, launch/reconnect,
+        // autonomous Watch ride -> reservation expiry -> fresh phone ride, exact
+        // release/handback, expiry, exclusive handoff release, and legacy handback.
+        do {
+            let deviceID = String(repeating: "e", count: 32)
+            let knownDevice = KnownBikeComputerDevice(
+                deviceID: deviceID,
+                peripheralIdentifier: UUID(),
+                name: "Bicino F10",
+                lastConnectedAt: Date(),
+                isLegacy: false
+            )
+            let defaults = UserDefaults.standard
+            let legacyKey = "ble.watchLead.v1." + deviceID
+            let cleanupDefaults = {
+                defaults.removeObject(forKey: legacyKey)
+                defaults.removeObject(forKey: "ble.connectedWatchYield.v1")
+                defaults.removeObject(forKey: "ble.watchDirectRidePreparedDeviceID.v1")
+                defaults.removeObject(forKey: "ble.watchDirectRidePreparationID.v1")
+                defaults.removeObject(forKey: "ble.watchDirectRidePreviousAutoReconnect.v1")
+                defaults.removeObject(forKey: "ble.watchDirectRidePreparationExpiresAt.v1")
+            }
+            cleanupDefaults()
+            defer { cleanupDefaults() }
+
+            func statusNonce(from commands: [String]) -> String {
+                guard let cmd = commands.last(where: { $0.hasPrefix("LINK_STATUS|") }) else {
+                    assertionFailure("Expected LINK_STATUS command")
+                    return ""
+                }
+                return String(cmd.dropFirst("LINK_STATUS|".count))
+            }
+
+            // 1. Autonomous Watch ride -> transient observation + stale vs fresh LINK_STATUS
+            //    -> reservation expiry -> fresh reconnect/launch writes navigation.
+            let phone1 = BLEManager()
+            var wire1: [Data] = []
+            var cmds1: [String] = []
+            phone1.setConnectedDeviceIDForTesting(deviceID)
+            phone1.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { wire1.append($0) }
+            ))
+            phone1.authenticateOwnerSessionForTesting { cmds1.append($0) }
+            phone1.finishOwnerNegotiationForTesting(explicit: true)
+            let startupNonce = statusNonce(from: cmds1)
+            // Watch is running autonomously; phone tries to start navigation and gets lease_reserved.
+            phone1.setPhoneNavigationActive(true)
+            assertEqual(cmds1.last, "LEASE_CLAIM",
+                        "Phone sends ordinary LEASE_CLAIM when starting navigation")
+            phone1.injectLeaseResponseForTesting("ERROR|lease_reserved")
+            assert(phone1.watchLeadsRide,
+                   "ERROR|lease_reserved yields phone transiently")
+            assert(!defaults.bool(forKey: legacyKey),
+                   "Transient Watch leadership must not persist ble.watchLead.v1.<id>")
+
+            // Late/stale LINK_STATUS (issued BEFORE the refusal) with watchLeads=0 MUST NOT clear yield.
+            phone1.injectLeaseResponseForTesting("LINK_STATUS|\(startupNonce)|1|stored|0|0")
+            assert(phone1.watchLeadsRide,
+                   "Stale LINK_STATUS issued before lease_reserved cannot clear watchLeadsRide")
+
+            // Unmatched/timed-out LINK_STATUS with watchLeads=0 MUST NOT clear yield.
+            phone1.injectLeaseResponseForTesting("LINK_STATUS|deadbeef|1|stored|0|0")
+            assert(phone1.watchLeadsRide,
+                   "Unmatched late LINK_STATUS cannot clear watchLeadsRide")
+
+            // Fresh LINK_STATUS issued AFTER refusal with watchLeads=1 keeps phone yielded.
+            phone1.refreshLinkStatus()
+            let busyNonce = statusNonce(from: cmds1)
+            // Poll again before the first reply arrives. Its newer answer must
+            // still be applied even when the earlier answer observes a busy Watch.
+            phone1.refreshLinkStatus()
+            let freeNonce = statusNonce(from: cmds1)
+            phone1.injectLeaseResponseForTesting("LINK_STATUS|\(busyNonce)|1|stored|0|1")
+            assert(phone1.watchLeadsRide && !defaults.bool(forKey: legacyKey),
+                   "Fresh LINK_STATUS watchLeads=1 keeps transient yield without persisting")
+
+            // Autonomous Watch ride ends and reservation expires; fresh LINK_STATUS watchLeads=0
+            // clears transient yield and lets active phone navigation claim normally.
+            phone1.injectLeaseResponseForTesting("LINK_STATUS|\(freeNonce)|1|stored|0|0")
+            assert(!phone1.watchLeadsRide,
+                   "Fresh LINK_STATUS watchLeads=0 clears transient yield when no Watch handoff is active")
+            assertEqual(cmds1.last, "LEASE_CLAIM",
+                        "Clearing transient yield with active phone navigation sends ordinary LEASE_CLAIM")
+            assert(phone1.sendNavigationData("2|90|Turn right"),
+                   "Navigation write queues after yield clears")
+            phone1.injectLeaseResponseForTesting("LEASE_OK")
+            assertEqual(wire1.last, Data("2|90|Turn right".utf8),
+                        "Navigation write flushes once LEASE_OK arrives")
+
+            // Re-yield transiently (simulating autonomous Watch ride), also plant a legacy
+            // pre-fix UserDefaults key, then verify fresh launch/reconnect is NOT stranded.
+            phone1.refreshLinkStatus()
+            let secondBusyNonce = statusNonce(from: cmds1)
+            phone1.setPhoneNavigationActive(false)
+            phone1.clearConnectionStateForTesting()
+            defaults.set(true, forKey: legacyKey)
+
+            let relaunched = BLEManager()
+            var wire2: [Data] = []
+            var cmds2: [String] = []
+            relaunched.setConnectedDeviceIDForTesting(deviceID)
+            relaunched.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { wire2.append($0) }
+            ))
+            relaunched.authenticateOwnerSessionForTesting { cmds2.append($0) }
+            assert(!relaunched.watchLeadsRide && !defaults.bool(forKey: legacyKey),
+                   "Fresh reconnect clears stale legacy ble.watchLead.v1.<id> and starts un-yielded")
+            relaunched.finishOwnerNegotiationForTesting(explicit: true)
+            let freshReconnectNonce = statusNonce(from: cmds2)
+            assert(freshReconnectNonce != secondBusyNonce)
+            relaunched.injectLeaseResponseForTesting("LINK_STATUS|\(freshReconnectNonce)|1|stored|0|0")
+            relaunched.setPhoneNavigationActive(true)
+            assert(relaunched.sendNavigationData("3|60|Keep left"),
+                   "Navigation write succeeds on fresh reconnect after autonomous Watch ride")
+            assertEqual(cmds2.last, "LEASE_CLAIM",
+                        "Fresh reconnect uses ordinary LEASE_CLAIM")
+            relaunched.injectLeaseResponseForTesting("LEASE_OK")
+            assertEqual(wire2.last, Data("3|60|Keep left".utf8),
+                        "Fresh reconnect flushes navigation write after LEASE_OK")
+
+            // Reconnect while an autonomous Watch ride is STILL live: ordinary LEASE_CLAIM
+            // is refused without fighting Watch or sending handback.
+            relaunched.clearConnectionStateForTesting()
+            cmds2.removeAll()
+            relaunched.setConnectedDeviceIDForTesting(deviceID)
+            relaunched.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { wire2.append($0) }
+            ))
+            relaunched.authenticateOwnerSessionForTesting { cmds2.append($0) }
+            relaunched.finishOwnerNegotiationForTesting(explicit: true)
+            assertEqual(cmds2.last, "LEASE_CLAIM",
+                        "Reconnect with active phone demand sends ordinary LEASE_CLAIM, never handback")
+            relaunched.injectLeaseResponseForTesting("ERROR|lease_busy")
+            let afterRefusal = cmds2
+            relaunched.setPhoneRecording(true)
+            assert(relaunched.watchLeadsRide && cmds2 == afterRefusal,
+                   "Reconnect during live Watch ride yields without retrying or fighting Watch")
+            relaunched.clearConnectionStateForTesting()
+
+            // 2. Real persisted connected-Watch handoff survives app launch, resists
+            //    LINK_STATUS watchLeads=0 while active, and clears on exact release,
+            //    explicit handback LEASE_OK, and preparation expiry.
+            let handoffOwner = BLEManager()
+            _ = handoffOwner.installOwnedDeviceForTesting(
+                knownDevice,
+                ownerKey: Data(repeating: 0x42, count: 32)
+            )
+            defer { handoffOwner.forgetLocally(device: knownDevice) }
+            var handoffCmds: [String] = []
+            handoffOwner.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { _ in }
+            ))
+            handoffOwner.authenticateOwnerSessionForTesting { handoffCmds.append($0) }
+            handoffOwner.finishOwnerNegotiationForTesting(explicit: true)
+            let prepID = UUID()
+            let prepareRequest = try! WatchDirectRidePreparationRequestV1(
+                preparationID: prepID,
+                operation: .prepare,
+                deviceID: deviceID,
+                supportsConnectedYield: true
+            )
+            let prepareResponse = handoffOwner.handleWatchDirectRidePreparationRequest(
+                prepareRequest,
+                flow: .connected,
+                phoneNavigationActive: false
+            )
+            assert(prepareResponse.accepted && prepareResponse.connectedYield == true &&
+                   handoffOwner.watchLeadsRide,
+                   "Connected Watch prepare enters persisted yield")
+            handoffOwner.clearConnectionStateForTesting()
+
+            // Simulate app relaunch with persisted connected-Watch handoff.
+            let restoredOwner = BLEManager()
+            var restoredWire: [Data] = []
+            var restoredCmds: [String] = []
+            restoredOwner.setConnectedDeviceIDForTesting(deviceID)
+            restoredOwner.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { restoredWire.append($0) }
+            ))
+            restoredOwner.authenticateOwnerSessionForTesting { restoredCmds.append($0) }
+            assert(restoredOwner.watchLeadsRide,
+                   "Persisted connected-Watch handoff survives app relaunch")
+            restoredOwner.finishOwnerNegotiationForTesting(explicit: true)
+            let restoredStatusNonce = statusNonce(from: restoredCmds)
+            restoredOwner.injectLeaseResponseForTesting("LINK_STATUS|\(restoredStatusNonce)|1|stored|0|0")
+            assert(restoredOwner.watchLeadsRide,
+                   "Fresh LINK_STATUS watchLeads=0 must not cancel an active connected-Watch handoff")
+            assert(!restoredCmds.contains(where: { $0.hasPrefix("LEASE_") }),
+                   "Restored connected-Watch handoff sends no automatic LEASE_CLAIM")
+
+            // Exact Watch release clears persisted handoff and sends ordinary LEASE_CLAIM.
+            let exactReleaseRequest = try! WatchDirectRidePreparationRequestV1(
+                preparationID: prepID,
+                operation: .release,
+                deviceID: deviceID
+            )
+            let exactReleaseResponse = restoredOwner.handleWatchDirectRidePreparationRequest(
+                exactReleaseRequest,
+                phoneNavigationActive: false
+            )
+            assert(exactReleaseResponse.accepted && !restoredOwner.watchLeadsRide,
+                   "Exact Watch release clears persisted connected handoff")
+            assertEqual(restoredCmds.last, "LEASE_CLAIM",
+                        "Exact Watch release issues ordinary LEASE_CLAIM")
+            restoredOwner.injectLeaseResponseForTesting("LEASE_OK")
+
+            // Explicit continueOnPhone() on a persisted connected-Watch handoff:
+            // stays yielded + persisted on ERROR|lease_busy, clears on LEASE_OK.
+            let handbackPrepID = UUID()
+            assert(restoredOwner.handleWatchDirectRidePreparationRequest(
+                try! WatchDirectRidePreparationRequestV1(
+                    preparationID: handbackPrepID,
+                    operation: .prepare,
+                    deviceID: deviceID,
+                    supportsConnectedYield: true
+                ),
+                flow: .connected,
+                phoneNavigationActive: false
+            ).connectedYield == true, "Connected prepare for handback test accepted")
+            restoredOwner.injectLeaseResponseForTesting("LEASE_RELEASED")
+            restoredOwner.continueOnPhone()
+            assertEqual(restoredCmds.last, "LEASE_CLAIM|handback",
+                        "Continue on iPhone sends LEASE_CLAIM|handback on explicit firmware")
+            restoredOwner.injectLeaseResponseForTesting("ERROR|lease_busy")
+            assert(restoredOwner.watchLeadsRide &&
+                   defaults.bool(forKey: "ble.connectedWatchYield.v1") &&
+                   restoredOwner.watchDirectRideReconciliationRequestForTesting?.preparationID == handbackPrepID &&
+                   restoredOwner.watchDirectRideReconciliationRequestForTesting?.purpose == .phoneNavigation,
+                   "Live Watch refusal retains persisted handoff and requests Watch reconciliation")
+            restoredOwner.continueOnPhone()
+            assertEqual(restoredCmds.last, "LEASE_CLAIM|handback",
+                        "Second explicit Continue on iPhone retries handback")
+            restoredOwner.injectLeaseResponseForTesting("LEASE_OK")
+            assert(!restoredOwner.watchLeadsRide &&
+                   !defaults.bool(forKey: "ble.connectedWatchYield.v1") &&
+                   defaults.string(forKey: "ble.watchDirectRidePreparedDeviceID.v1") == nil,
+                   "Accepted handback LEASE_OK clears persisted connected-Watch handoff")
+
+            // Connected-Watch handoff expiry clears persisted handoff + yield without idle claim
+            // and refreshes link status.
+            let expiryPrepID = UUID()
+            let expiryPrepare = try! WatchDirectRidePreparationRequestV1(
+                preparationID: expiryPrepID,
+                operation: .prepare,
+                deviceID: deviceID,
+                supportsConnectedYield: true
+            )
+            assert(restoredOwner.handleWatchDirectRidePreparationRequest(
+                expiryPrepare,
+                flow: .connected,
+                phoneNavigationActive: false
+            ).connectedYield == true, "Second connected prepare accepted")
+            restoredOwner.injectLeaseResponseForTesting("LEASE_RELEASED")
+            let countBeforeExpiry = restoredCmds.count
+            restoredOwner.expireWatchDirectRidePreparationForTesting()
+            assert(!restoredOwner.watchLeadsRide &&
+                   !defaults.bool(forKey: "ble.connectedWatchYield.v1") &&
+                   defaults.string(forKey: "ble.watchDirectRidePreparedDeviceID.v1") == nil,
+                   "Connected-Watch preparation expiry clears persisted handoff and yield")
+            let expiryCmds = Array(restoredCmds.dropFirst(countBeforeExpiry))
+            assert(expiryCmds.contains(where: { $0.hasPrefix("LINK_STATUS|") }) &&
+                   !expiryCmds.contains(where: { $0.hasPrefix("LEASE_") }),
+                   "Idle preparation expiry refreshes LINK_STATUS without forcing an idle LEASE_CLAIM")
+
+            // Exclusive (disconnect) Watch handoff release also clears any legacy watchLead key.
+            let exclusivePrepID = UUID()
+            defaults.set(true, forKey: legacyKey)
+            assert(restoredOwner.handleWatchDirectRidePreparationRequest(
+                try! WatchDirectRidePreparationRequestV1(
+                    preparationID: exclusivePrepID,
+                    operation: .prepare,
+                    deviceID: deviceID
+                ),
+                flow: .disconnect,
+                phoneNavigationActive: false
+            ).accepted, "Exclusive disconnect prepare accepted")
+            assert(restoredOwner.handleWatchDirectRidePreparationRequest(
+                try! WatchDirectRidePreparationRequestV1(
+                    preparationID: exclusivePrepID,
+                    operation: .release,
+                    deviceID: deviceID
+                ),
+                phoneNavigationActive: false
+            ).accepted, "Exclusive disconnect release accepted")
+            assert(!defaults.bool(forKey: legacyKey),
+                   "Exclusive handoff release clears any legacy ble.watchLead.v1.<id>")
+            restoredOwner.clearConnectionStateForTesting()
+
+            // 3. Pre-Watch firmware (!explicit, !supportsScopedWatchController): continueOnPhone()
+            //    locally clears yield without sending an unknown LEASE_CLAIM command.
+            let legacy = BLEManager()
+            var legacyWire: [Data] = []
+            var legacyCmds: [String] = []
+            legacy.isConnected = true
+            legacy.isNavigationReady = true
+            legacy.setConnectedDeviceIDForTesting(deviceID)
+            legacy.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { legacyWire.append($0) }
+            ))
+            legacy.installOwnerSessionForTesting(yielded: true) { legacyCmds.append($0) }
+            legacy.finishOwnerNegotiationForTesting(explicit: false)
+            legacy.continueOnPhone()
+            assert(!legacy.watchLeadsRide && legacyCmds.isEmpty,
+                   "Pre-Watch continueOnPhone clears yield locally without sending LEASE_CLAIM")
+            assert(legacy.sendNavigationData("2|50|Arrive"),
+                   "Pre-Watch firmware writes navigation immediately after continueOnPhone")
+            assertEqual(legacyWire.last, Data("2|50|Arrive".utf8),
+                        "Pre-Watch navigation packet flushes after continueOnPhone")
+            legacy.clearConnectionStateForTesting()
+
+            // 4. Scoped-Watch non-explicit firmware (!explicit, supportsScopedWatchController):
+            //    continueOnPhone() sends ordinary LEASE_CLAIM (not handback), restores ready
+            //    on LEASE_OK, and never sends LEASE_RELEASE afterward.
+            let scopedLegacy = BLEManager()
+            var scopedWire: [Data] = []
+            var scopedCmds: [String] = []
+            scopedLegacy.isConnected = true
+            scopedLegacy.setConnectedDeviceIDForTesting(deviceID)
+            scopedLegacy.installNavigationWriteEndpoint(NavigationWriteEndpoint(
+                maximumWriteLength: NavigationPacketBuilder.protocolMaxBytes,
+                canSend: { true },
+                write: { scopedWire.append($0) }
+            ))
+            scopedLegacy.installOwnerSessionForTesting(yielded: true) { scopedCmds.append($0) }
+            let scopedFlags = DeviceBLEProtocol.scopedWatchControllerCapabilityMask
+            let scopedCAP2 = Data(DeviceBLEProtocol.deviceCapabilitiesV2Prefix.utf8) + Data([
+                1,
+                UInt8(scopedFlags & 0xFF),
+                UInt8((scopedFlags >> 8) & 0xFF),
+                UInt8((scopedFlags >> 16) & 0xFF),
+                UInt8((scopedFlags >> 24) & 0xFF),
+            ])
+            assert(scopedLegacy.handleDeviceCapabilitiesNotification(scopedCAP2),
+                   "Scoped-Watch non-explicit CAP2 is accepted")
+            scopedLegacy.continueOnPhone()
+            assertEqual(scopedCmds.last, "LEASE_CLAIM",
+                        "Scoped-Watch non-explicit continueOnPhone sends ordinary LEASE_CLAIM")
+            scopedLegacy.injectLeaseResponseForTesting("LEASE_OK")
+            assert(!scopedLegacy.watchLeadsRide,
+                   "Scoped-Watch non-explicit LEASE_OK clears yield")
+            assert(scopedLegacy.sendNavigationData("2|40|Finish"),
+                   "Scoped-Watch non-explicit firmware writes navigation after handback")
+            assertEqual(scopedWire.last, Data("2|40|Finish".utf8),
+                        "Scoped-Watch non-explicit navigation packet flushes after handback")
+            scopedLegacy.setPhoneNavigationActive(true)
+            scopedLegacy.setPhoneNavigationActive(false)
+            assert(!scopedCmds.contains("LEASE_RELEASE"),
+                   "Scoped-Watch non-explicit firmware never sends LEASE_RELEASE after handback")
+            scopedLegacy.clearConnectionStateForTesting()
+        }
+
         let manager = BLEManager()
         manager.isConnected = true
 
@@ -10299,10 +10964,12 @@ extension NavigationProtocolTests {
             currentLocation: latest
         )
 
-        assertEqual(engine.currentInstruction, "Continue", "replacement skips an already-passed first maneuver")
+        // MapKit's last step is the arrival, whatever its wording.
+        assertEqual(engine.currentInstruction, "Arrive at the destination",
+                    "replacement skips an already-passed first maneuver")
         assertEqual(
             manager.sentPackets.last,
-            "\(NavigationIconID.straight)|\(engine.distanceToManeuver)|Continue",
+            "\(ManeuverV1.arrive.deviceIconID)|\(engine.distanceToManeuver)|Arrive at the destination",
             "replacement maneuver is sent to the BLE device"
         )
         assert(

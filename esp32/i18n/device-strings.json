@@ -4170,5 +4170,1126 @@
       },
       "translations": {}
     }
-  ]
+  ],
+  "instructionTemplates": {
+    "languages": [
+      "en",
+      "de",
+      "es",
+      "fr",
+      "it",
+      "zh-Hans",
+      "zh-Hant"
+    ],
+    "note": "Turn instructions and spoken directions the iPhone and Watch write themselves, in the reader's language, from route steps kept as data (docs/firmware-localization-plan.md section 4). Not compiled into the firmware: generate_device_strings.py writes them as ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift. Placeholders are {name}; a translation uses exactly the English one's. Text sent to the Bicino uses plain ASCII punctuation (no typographic quotes).",
+    "exitOrdinals": {
+      "en": [
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "sixth",
+        "seventh",
+        "eighth",
+        "ninth",
+        "tenth"
+      ],
+      "de": [
+        "erste",
+        "zweite",
+        "dritte",
+        "vierte",
+        "fünfte",
+        "sechste",
+        "siebte",
+        "achte",
+        "neunte",
+        "zehnte"
+      ],
+      "es": [
+        "primera",
+        "segunda",
+        "tercera",
+        "cuarta",
+        "quinta",
+        "sexta",
+        "séptima",
+        "octava",
+        "novena",
+        "décima"
+      ],
+      "fr": [
+        "première",
+        "deuxième",
+        "troisième",
+        "quatrième",
+        "cinquième",
+        "sixième",
+        "septième",
+        "huitième",
+        "neuvième",
+        "dixième"
+      ],
+      "it": [
+        "prima",
+        "seconda",
+        "terza",
+        "quarta",
+        "quinta",
+        "sesta",
+        "settima",
+        "ottava",
+        "nona",
+        "decima"
+      ],
+      "zh-Hans": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10"
+      ],
+      "zh-Hant": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10"
+      ]
+    },
+    "compassHeadings": {
+      "en": [
+        "north",
+        "northeast",
+        "east",
+        "southeast",
+        "south",
+        "southwest",
+        "west",
+        "northwest"
+      ],
+      "de": [
+        "Norden",
+        "Nordosten",
+        "Osten",
+        "Südosten",
+        "Süden",
+        "Südwesten",
+        "Westen",
+        "Nordwesten"
+      ],
+      "es": [
+        "norte",
+        "noreste",
+        "este",
+        "sureste",
+        "sur",
+        "suroeste",
+        "oeste",
+        "noroeste"
+      ],
+      "fr": [
+        "nord",
+        "nord-est",
+        "est",
+        "sud-est",
+        "sud",
+        "sud-ouest",
+        "ouest",
+        "nord-ouest"
+      ],
+      "it": [
+        "nord",
+        "nord-est",
+        "est",
+        "sud-est",
+        "sud",
+        "sud-ovest",
+        "ovest",
+        "nord-ovest"
+      ],
+      "zh-Hans": [
+        "北",
+        "东北",
+        "东",
+        "东南",
+        "南",
+        "西南",
+        "西",
+        "西北"
+      ],
+      "zh-Hant": [
+        "北",
+        "東北",
+        "東",
+        "東南",
+        "南",
+        "西南",
+        "西",
+        "西北"
+      ]
+    },
+    "templates": [
+      {
+        "name": "Depart",
+        "en": "Start",
+        "note": "First step of a route, the rider sets off. No street known.",
+        "translations": {
+          "de": "Losfahren",
+          "es": "Inicia la ruta",
+          "fr": "Départ",
+          "it": "Parti",
+          "zh-Hans": "出发",
+          "zh-Hant": "出發"
+        }
+      },
+      {
+        "name": "DepartHeading",
+        "en": "Head {heading}",
+        "note": "First step of a route, the rider sets off in a compass direction. No street known. {heading} is a compass direction from compassHeadings (north, southeast).",
+        "translations": {
+          "de": "Nach {heading} losfahren",
+          "es": "Inicia la ruta hacia el {heading}",
+          "fr": "Départ vers le {heading}",
+          "it": "Parti verso {heading}",
+          "zh-Hans": "向{heading}出发",
+          "zh-Hant": "向{heading}出發"
+        }
+      },
+      {
+        "name": "DepartHeadingOnto",
+        "en": "Head {heading} on {street}",
+        "note": "First step of a route, the rider sets off along {street} in a compass direction. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Auf {street} nach {heading} losfahren",
+          "es": "Inicia la ruta hacia el {heading} por {street}",
+          "fr": "Départ vers le {heading} sur {street}",
+          "it": "Parti verso {heading} su {street}",
+          "zh-Hans": "沿{street}向{heading}出发",
+          "zh-Hant": "沿{street}向{heading}出發"
+        }
+      },
+      {
+        "name": "DepartOnto",
+        "en": "Start on {street}",
+        "note": "First step of a route, the rider sets off along {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Losfahren auf {street}",
+          "es": "Inicia en {street}",
+          "fr": "Départ sur {street}",
+          "it": "Parti da {street}",
+          "zh-Hans": "从{street}出发",
+          "zh-Hant": "從{street}出發"
+        }
+      },
+      {
+        "name": "Continue",
+        "en": "Continue",
+        "note": "Go on straight ahead; no street known.",
+        "translations": {
+          "de": "Weiter",
+          "es": "Continúa",
+          "fr": "Continuez",
+          "it": "Continua",
+          "zh-Hans": "继续前行",
+          "zh-Hant": "繼續前進"
+        }
+      },
+      {
+        "name": "ContinueOnto",
+        "en": "Continue onto {street}",
+        "note": "Go on straight ahead along {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Weiter auf {street}",
+          "es": "Continúa por {street}",
+          "fr": "Continuez sur {street}",
+          "it": "Continua su {street}",
+          "zh-Hans": "继续前行进入{street}",
+          "zh-Hant": "繼續往{street}前進"
+        }
+      },
+      {
+        "name": "BearLeft",
+        "en": "Bear left",
+        "note": "A slight left turn (about 20 to 50 degrees).",
+        "translations": {
+          "de": "Halb links abbiegen",
+          "es": "Gira ligeramente a la izquierda",
+          "fr": "Tournez légèrement à gauche",
+          "it": "Gira leggermente a sinistra",
+          "zh-Hans": "稍向左转",
+          "zh-Hant": "稍向左轉"
+        }
+      },
+      {
+        "name": "BearLeftOnto",
+        "en": "Bear left onto {street}",
+        "note": "A slight left turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Halb links abbiegen auf {street}",
+          "es": "Gira ligeramente a la izquierda por {street}",
+          "fr": "Tournez légèrement à gauche sur {street}",
+          "it": "Gira leggermente a sinistra su {street}",
+          "zh-Hans": "稍向左转进入{street}",
+          "zh-Hant": "稍向左轉進入{street}"
+        }
+      },
+      {
+        "name": "BearRight",
+        "en": "Bear right",
+        "note": "A slight right turn (about 20 to 50 degrees).",
+        "translations": {
+          "de": "Halb rechts abbiegen",
+          "es": "Gira ligeramente a la derecha",
+          "fr": "Tournez légèrement à droite",
+          "it": "Gira leggermente a destra",
+          "zh-Hans": "稍向右转",
+          "zh-Hant": "稍向右轉"
+        }
+      },
+      {
+        "name": "BearRightOnto",
+        "en": "Bear right onto {street}",
+        "note": "A slight right turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Halb rechts abbiegen auf {street}",
+          "es": "Gira ligeramente a la derecha por {street}",
+          "fr": "Tournez légèrement à droite sur {street}",
+          "it": "Gira leggermente a destra su {street}",
+          "zh-Hans": "稍向右转进入{street}",
+          "zh-Hant": "稍向右轉進入{street}"
+        }
+      },
+      {
+        "name": "TurnLeft",
+        "en": "Turn left",
+        "note": "An ordinary left turn.",
+        "translations": {
+          "de": "Links abbiegen",
+          "es": "Gira a la izquierda",
+          "fr": "Tournez à gauche",
+          "it": "Gira a sinistra",
+          "zh-Hans": "左转",
+          "zh-Hant": "左轉"
+        }
+      },
+      {
+        "name": "TurnLeftOnto",
+        "en": "Turn left onto {street}",
+        "note": "An ordinary left turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Links abbiegen auf {street}",
+          "es": "Gira a la izquierda por {street}",
+          "fr": "Tournez à gauche sur {street}",
+          "it": "Gira a sinistra su {street}",
+          "zh-Hans": "左转进入{street}",
+          "zh-Hant": "左轉進入{street}"
+        }
+      },
+      {
+        "name": "TurnRight",
+        "en": "Turn right",
+        "note": "An ordinary right turn.",
+        "translations": {
+          "de": "Rechts abbiegen",
+          "es": "Gira a la derecha",
+          "fr": "Tournez à droite",
+          "it": "Gira a destra",
+          "zh-Hans": "右转",
+          "zh-Hant": "右轉"
+        }
+      },
+      {
+        "name": "TurnRightOnto",
+        "en": "Turn right onto {street}",
+        "note": "An ordinary right turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Rechts abbiegen auf {street}",
+          "es": "Gira a la derecha por {street}",
+          "fr": "Tournez à droite sur {street}",
+          "it": "Gira a destra su {street}",
+          "zh-Hans": "右转进入{street}",
+          "zh-Hant": "右轉進入{street}"
+        }
+      },
+      {
+        "name": "SharpLeft",
+        "en": "Turn sharp left",
+        "note": "A sharp left turn, back almost the way the rider came.",
+        "translations": {
+          "de": "Scharf links abbiegen",
+          "es": "Gira bruscamente a la izquierda",
+          "fr": "Tournez fortement à gauche",
+          "it": "Gira tutto a sinistra",
+          "zh-Hans": "向左急转",
+          "zh-Hant": "向左急轉"
+        }
+      },
+      {
+        "name": "SharpLeftOnto",
+        "en": "Turn sharp left onto {street}",
+        "note": "A sharp left turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Scharf links abbiegen auf {street}",
+          "es": "Gira bruscamente a la izquierda por {street}",
+          "fr": "Tournez fortement à gauche sur {street}",
+          "it": "Gira tutto a sinistra su {street}",
+          "zh-Hans": "向左急转进入{street}",
+          "zh-Hant": "向左急轉進入{street}"
+        }
+      },
+      {
+        "name": "SharpRight",
+        "en": "Turn sharp right",
+        "note": "A sharp right turn, back almost the way the rider came.",
+        "translations": {
+          "de": "Scharf rechts abbiegen",
+          "es": "Gira bruscamente a la derecha",
+          "fr": "Tournez fortement à droite",
+          "it": "Gira tutto a destra",
+          "zh-Hans": "向右急转",
+          "zh-Hant": "向右急轉"
+        }
+      },
+      {
+        "name": "SharpRightOnto",
+        "en": "Turn sharp right onto {street}",
+        "note": "A sharp right turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Scharf rechts abbiegen auf {street}",
+          "es": "Gira bruscamente a la derecha por {street}",
+          "fr": "Tournez fortement à droite sur {street}",
+          "it": "Gira tutto a destra su {street}",
+          "zh-Hans": "向右急转进入{street}",
+          "zh-Hant": "向右急轉進入{street}"
+        }
+      },
+      {
+        "name": "UTurn",
+        "en": "Make a U-turn",
+        "note": "Turn around and ride back the way the rider came.",
+        "translations": {
+          "de": "Wenden",
+          "es": "Cambia de sentido",
+          "fr": "Faites demi-tour",
+          "it": "Fai inversione a U",
+          "zh-Hans": "掉头",
+          "zh-Hant": "迴轉"
+        }
+      },
+      {
+        "name": "UTurnOnto",
+        "en": "Make a U-turn onto {street}",
+        "note": "Turn around onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Wenden auf {street}",
+          "es": "Cambia de sentido por {street}",
+          "fr": "Faites demi-tour sur {street}",
+          "it": "Fai inversione a U su {street}",
+          "zh-Hans": "掉头进入{street}",
+          "zh-Hant": "迴轉進入{street}"
+        }
+      },
+      {
+        "name": "UTurnAt",
+        "en": "Make a U-turn at {place}",
+        "note": "Turn around at {place}, the crossing street or landmark where the rider turns back; the rider stays on the same road. {place} is a name as the route gives it (Chinese keeps Latin names as given).",
+        "translations": {
+          "de": "Bei {place} wenden",
+          "es": "Cambia de sentido en {place}",
+          "fr": "Faites demi-tour à {place}",
+          "it": "Fai inversione a U a {place}",
+          "zh-Hans": "在{place}掉头",
+          "zh-Hant": "在{place}迴轉"
+        }
+      },
+      {
+        "name": "KeepLeft",
+        "en": "Keep left",
+        "note": "At a fork, stay on the left branch.",
+        "translations": {
+          "de": "Links halten",
+          "es": "Mantente a la izquierda",
+          "fr": "Restez à gauche",
+          "it": "Mantieni la sinistra",
+          "zh-Hans": "靠左行驶",
+          "zh-Hant": "靠左行駛"
+        }
+      },
+      {
+        "name": "KeepLeftOnto",
+        "en": "Keep left onto {street}",
+        "note": "At a fork, stay on the left branch, which is {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Links halten auf {street}",
+          "es": "Mantente a la izquierda por {street}",
+          "fr": "Restez à gauche sur {street}",
+          "it": "Mantieni la sinistra su {street}",
+          "zh-Hans": "靠左行驶进入{street}",
+          "zh-Hant": "靠左行駛進入{street}"
+        }
+      },
+      {
+        "name": "KeepRight",
+        "en": "Keep right",
+        "note": "At a fork, stay on the right branch.",
+        "translations": {
+          "de": "Rechts halten",
+          "es": "Mantente a la derecha",
+          "fr": "Restez à droite",
+          "it": "Mantieni la destra",
+          "zh-Hans": "靠右行驶",
+          "zh-Hant": "靠右行駛"
+        }
+      },
+      {
+        "name": "KeepRightOnto",
+        "en": "Keep right onto {street}",
+        "note": "At a fork, stay on the right branch, which is {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Rechts halten auf {street}",
+          "es": "Mantente a la derecha por {street}",
+          "fr": "Restez à droite sur {street}",
+          "it": "Mantieni la destra su {street}",
+          "zh-Hans": "靠右行驶进入{street}",
+          "zh-Hant": "靠右行駛進入{street}"
+        }
+      },
+      {
+        "name": "Merge",
+        "en": "Merge",
+        "note": "Join a larger road from a side road or a slip road.",
+        "translations": {
+          "de": "Einfädeln",
+          "es": "Incorpórate",
+          "fr": "Insérez-vous",
+          "it": "Immettiti",
+          "zh-Hans": "并入",
+          "zh-Hant": "併入"
+        }
+      },
+      {
+        "name": "MergeOnto",
+        "en": "Merge onto {street}",
+        "note": "Join {street} from a side road or a slip road. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Einfädeln auf {street}",
+          "es": "Incorpórate a {street}",
+          "fr": "Insérez-vous sur {street}",
+          "it": "Immettiti su {street}",
+          "zh-Hans": "并入{street}",
+          "zh-Hant": "併入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutEnter",
+        "en": "Enter the roundabout",
+        "note": "Ride into a roundabout; the exit is not known.",
+        "translations": {
+          "de": "In den Kreisverkehr einfahren",
+          "es": "Entra en la rotonda",
+          "fr": "Entrez dans le rond-point",
+          "it": "Entra nella rotonda",
+          "zh-Hans": "进入环岛",
+          "zh-Hant": "進入圓環"
+        }
+      },
+      {
+        "name": "RoundaboutEnterOnto",
+        "en": "At the roundabout, exit onto {street}",
+        "note": "Ride through a roundabout and leave it onto {street}; the exit number is not known. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr auf {street} ausfahren",
+          "es": "En la rotonda, sal por {street}",
+          "fr": "Au rond-point, sortez sur {street}",
+          "it": "Alla rotonda, esci su {street}",
+          "zh-Hans": "在环岛处驶出，进入{street}",
+          "zh-Hant": "在圓環駛出，進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutTakeExit",
+        "en": "At the roundabout, take the {exit} exit",
+        "note": "Ride into a roundabout and leave it by the numbered exit. {exit} is the ordinal word from exitOrdinals of the same language (second, zweite, segunda, deuxième, seconda; 2 in Chinese).",
+        "translations": {
+          "de": "Im Kreisverkehr die {exit} Ausfahrt nehmen",
+          "es": "En la rotonda, toma la {exit} salida",
+          "fr": "Au rond-point, prenez la {exit} sortie",
+          "it": "Alla rotonda, prendi la {exit} uscita",
+          "zh-Hans": "在环岛处，从第{exit}个出口驶出",
+          "zh-Hant": "在圓環，從第{exit}個出口駛出"
+        }
+      },
+      {
+        "name": "RoundaboutTakeExitOnto",
+        "en": "At the roundabout, take the {exit} exit onto {street}",
+        "note": "Ride into a roundabout and leave it by the numbered exit onto {street}. {exit} is the ordinal word from exitOrdinals of the same language. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Im Kreisverkehr die {exit} Ausfahrt auf {street} nehmen",
+          "es": "En la rotonda, toma la {exit} salida por {street}",
+          "fr": "Au rond-point, prenez la {exit} sortie sur {street}",
+          "it": "Alla rotonda, prendi la {exit} uscita su {street}",
+          "zh-Hans": "在环岛处，从第{exit}个出口驶出，进入{street}",
+          "zh-Hant": "在圓環，從第{exit}個出口駛出，進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutStraight",
+        "en": "At the roundabout, continue straight",
+        "note": "Apple Maps wording for a roundabout passed straight across, exit number unknown.",
+        "translations": {
+          "de": "Am Kreisverkehr weiter geradeaus",
+          "es": "En la rotonda, sigue recto",
+          "fr": "Au rond-point, continuez tout droit",
+          "it": "Alla rotonda, prosegui dritto",
+          "zh-Hans": "在环岛处，继续直行",
+          "zh-Hant": "在圓環，繼續直行"
+        }
+      },
+      {
+        "name": "RoundaboutStraightOnto",
+        "en": "At the roundabout, continue straight onto {street}",
+        "note": "A roundabout passed straight across onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr weiter geradeaus auf {street}",
+          "es": "En la rotonda, sigue recto por {street}",
+          "fr": "Au rond-point, continuez tout droit sur {street}",
+          "it": "Alla rotonda, prosegui dritto su {street}",
+          "zh-Hans": "在环岛处，继续直行进入{street}",
+          "zh-Hant": "在圓環，繼續直行進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutLeft",
+        "en": "At the roundabout, turn left",
+        "note": "Apple Maps wording for a roundabout left towards the left, exit number unknown.",
+        "translations": {
+          "de": "Am Kreisverkehr links abbiegen",
+          "es": "En la rotonda, gira a la izquierda",
+          "fr": "Au rond-point, tournez à gauche",
+          "it": "Alla rotonda, gira a sinistra",
+          "zh-Hans": "在环岛处，左转",
+          "zh-Hant": "在圓環，左轉"
+        }
+      },
+      {
+        "name": "RoundaboutLeftOnto",
+        "en": "At the roundabout, turn left onto {street}",
+        "note": "A roundabout left towards the left onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr links abbiegen auf {street}",
+          "es": "En la rotonda, gira a la izquierda por {street}",
+          "fr": "Au rond-point, tournez à gauche sur {street}",
+          "it": "Alla rotonda, gira a sinistra su {street}",
+          "zh-Hans": "在环岛处，左转进入{street}",
+          "zh-Hant": "在圓環，左轉進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutRight",
+        "en": "At the roundabout, turn right",
+        "note": "Apple Maps wording for a roundabout left towards the right, exit number unknown.",
+        "translations": {
+          "de": "Am Kreisverkehr rechts abbiegen",
+          "es": "En la rotonda, gira a la derecha",
+          "fr": "Au rond-point, tournez à droite",
+          "it": "Alla rotonda, gira a destra",
+          "zh-Hans": "在环岛处，右转",
+          "zh-Hant": "在圓環，右轉"
+        }
+      },
+      {
+        "name": "RoundaboutRightOnto",
+        "en": "At the roundabout, turn right onto {street}",
+        "note": "A roundabout left towards the right onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr rechts abbiegen auf {street}",
+          "es": "En la rotonda, gira a la derecha por {street}",
+          "fr": "Au rond-point, tournez à droite sur {street}",
+          "it": "Alla rotonda, gira a destra su {street}",
+          "zh-Hans": "在环岛处，右转进入{street}",
+          "zh-Hant": "在圓環，右轉進入{street}"
+        }
+      },
+      {
+        "name": "ExitRoundabout",
+        "en": "Exit the roundabout",
+        "note": "The rider is in a roundabout and leaves it now.",
+        "translations": {
+          "de": "Kreisverkehr verlassen",
+          "es": "Sal de la rotonda",
+          "fr": "Sortez du rond-point",
+          "it": "Esci dalla rotonda",
+          "zh-Hans": "驶出环岛",
+          "zh-Hant": "駛出圓環"
+        }
+      },
+      {
+        "name": "ExitRoundaboutOnto",
+        "en": "Exit the roundabout onto {street}",
+        "note": "The rider is in a roundabout and leaves it onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Kreisverkehr verlassen auf {street}",
+          "es": "Sal de la rotonda por {street}",
+          "fr": "Sortez du rond-point sur {street}",
+          "it": "Esci dalla rotonda su {street}",
+          "zh-Hans": "驶出环岛，进入{street}",
+          "zh-Hant": "駛出圓環，進入{street}"
+        }
+      },
+      {
+        "name": "Ferry",
+        "en": "Take the ferry",
+        "note": "The route continues on a ferry; the rider boards it with the bike.",
+        "translations": {
+          "de": "Fähre nehmen",
+          "es": "Toma el ferry",
+          "fr": "Prenez le ferry",
+          "it": "Prendi il traghetto",
+          "zh-Hans": "乘坐轮渡",
+          "zh-Hant": "搭乘渡輪"
+        }
+      },
+      {
+        "name": "FerryTo",
+        "en": "Take the ferry to {place}",
+        "note": "The route continues on a ferry; {place} is where the ferry goes, as the map gives it.",
+        "translations": {
+          "de": "Fähre nach {place} nehmen",
+          "es": "Toma el ferry a {place}",
+          "fr": "Prenez le ferry pour {place}",
+          "it": "Prendi il traghetto per {place}",
+          "zh-Hans": "乘坐轮渡前往{place}",
+          "zh-Hant": "搭乘渡輪前往{place}"
+        }
+      },
+      {
+        "name": "Walk",
+        "en": "Walk your bike",
+        "note": "A step the rider walks, pushing the bike (after a ferry, or where riding is not allowed). No street or direction known.",
+        "translations": {
+          "de": "Fahrrad schieben",
+          "es": "Camina con la bici",
+          "fr": "Poussez votre vélo",
+          "it": "Porta la bici a mano",
+          "zh-Hans": "推车步行",
+          "zh-Hant": "牽車步行"
+        }
+      },
+      {
+        "name": "WalkOnto",
+        "en": "Walk your bike on {street}",
+        "note": "A step the rider walks along {street}, pushing the bike. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Fahrrad auf {street} schieben",
+          "es": "Camina con la bici por {street}",
+          "fr": "Poussez votre vélo sur {street}",
+          "it": "Porta la bici a mano su {street}",
+          "zh-Hans": "沿{street}推车步行",
+          "zh-Hant": "沿{street}牽車步行"
+        }
+      },
+      {
+        "name": "WalkHeading",
+        "en": "Walk your bike {heading}",
+        "note": "A step the rider walks in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast).",
+        "translations": {
+          "de": "Fahrrad nach {heading} schieben",
+          "es": "Camina con la bici hacia el {heading}",
+          "fr": "Poussez votre vélo vers le {heading}",
+          "it": "Porta la bici a mano verso {heading}",
+          "zh-Hans": "向{heading}推车步行",
+          "zh-Hant": "向{heading}牽車步行"
+        }
+      },
+      {
+        "name": "WalkHeadingOnto",
+        "en": "Walk your bike {heading} on {street}",
+        "note": "A step the rider walks along {street} in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Fahrrad auf {street} nach {heading} schieben",
+          "es": "Camina con la bici hacia el {heading} por {street}",
+          "fr": "Poussez votre vélo vers le {heading} sur {street}",
+          "it": "Porta la bici a mano verso {heading} su {street}",
+          "zh-Hans": "沿{street}向{heading}推车步行",
+          "zh-Hant": "沿{street}向{heading}牽車步行"
+        }
+      },
+      {
+        "name": "FerryOnto",
+        "en": "Take the ferry ({street})",
+        "note": "The route continues on a ferry; {street} is the ferry line's name as the route gives it.",
+        "translations": {
+          "de": "Fähre nehmen ({street})",
+          "es": "Toma el ferry ({street})",
+          "fr": "Prenez le ferry ({street})",
+          "it": "Prendi il traghetto ({street})",
+          "zh-Hans": "乘坐轮渡（{street}）",
+          "zh-Hant": "搭乘渡輪（{street}）"
+        }
+      },
+      {
+        "name": "Arrive",
+        "en": "Arrive at the destination",
+        "note": "The last step of a route: the rider reaches the destination.",
+        "translations": {
+          "de": "Ankunft am Ziel",
+          "es": "Llegada al destino",
+          "fr": "Arrivée à destination",
+          "it": "Arrivo a destinazione",
+          "zh-Hans": "到达目的地",
+          "zh-Hant": "抵達目的地"
+        }
+      },
+      {
+        "name": "ArriveLeft",
+        "en": "Your destination is on the left",
+        "note": "The last step of a route, when the destination is on the left side of the street.",
+        "translations": {
+          "de": "Dein Ziel befindet sich links",
+          "es": "Tu destino está a la izquierda",
+          "fr": "Votre destination est à gauche",
+          "it": "La destinazione è sulla sinistra",
+          "zh-Hans": "目的地在左侧",
+          "zh-Hant": "目的地在左側"
+        }
+      },
+      {
+        "name": "ArriveRight",
+        "en": "Your destination is on the right",
+        "note": "The last step of a route, when the destination is on the right side of the street.",
+        "translations": {
+          "de": "Dein Ziel befindet sich rechts",
+          "es": "Tu destino está a la derecha",
+          "fr": "Votre destination est à droite",
+          "it": "La destinazione è sulla destra",
+          "zh-Hans": "目的地在右侧",
+          "zh-Hant": "目的地在右側"
+        }
+      },
+      {
+        "name": "ArriveAt",
+        "en": "Arrive at {place}",
+        "note": "Reaching a named stop of a planned route, or the named end of an imported route. {place} is the stop's name as the rider or the map gives it.",
+        "translations": {
+          "de": "Ankunft: {place}",
+          "es": "Llegada a {place}",
+          "fr": "Arrivée à {place}",
+          "it": "Arrivo a {place}",
+          "zh-Hans": "到达{place}",
+          "zh-Hant": "抵達{place}"
+        }
+      },
+      {
+        "name": "ContinueTo",
+        "en": "Continue to {place}",
+        "note": "An imported route's named point (a cue, not a stop). {place} is the point's name from the file.",
+        "translations": {
+          "de": "Weiter zu {place}",
+          "es": "Continúa hasta {place}",
+          "fr": "Continuez jusqu'à {place}",
+          "it": "Prosegui fino a {place}",
+          "zh-Hans": "继续前往{place}",
+          "zh-Hant": "繼續前往{place}"
+        }
+      },
+      {
+        "name": "FollowGPXRoute",
+        "en": "Follow imported GPX route",
+        "note": "A stretch of an imported GPX route without a named point; the file has no turn instructions.",
+        "translations": {
+          "de": "Der importierten GPX-Route folgen",
+          "es": "Sigue la ruta GPX importada",
+          "fr": "Suivez l'itinéraire GPX importé",
+          "it": "Segui il percorso GPX importato",
+          "zh-Hans": "沿导入的 GPX 路线骑行",
+          "zh-Hant": "沿匯入的 GPX 路線騎行"
+        }
+      },
+      {
+        "name": "FollowStravaRoute",
+        "en": "Follow Strava route",
+        "note": "A stretch of a Strava route without a named point; Strava gives no turn instructions.",
+        "translations": {
+          "de": "Der Strava-Route folgen",
+          "es": "Sigue la ruta de Strava",
+          "fr": "Suivez l'itinéraire Strava",
+          "it": "Segui il percorso Strava",
+          "zh-Hans": "沿 Strava 路线骑行",
+          "zh-Hant": "沿 Strava 路線騎行"
+        }
+      },
+      {
+        "name": "PlaceDroppedPin",
+        "en": "Dropped Pin",
+        "note": "The name of a route stop the rider set by dropping a pin on the map, used as {place} in ArriveAt. Use the app's own word for a dropped pin.",
+        "translations": {
+          "de": "Markierung",
+          "es": "Marcador",
+          "fr": "Épingle",
+          "it": "Segnaposto",
+          "zh-Hans": "已放置的大头针",
+          "zh-Hant": "已放置的大頭針"
+        }
+      },
+      {
+        "name": "PlaceCurrentLocation",
+        "en": "Current Location",
+        "note": "The name of a route stop at the rider's location when the route was planned, used as {place} in ArriveAt. Use the app's own words.",
+        "translations": {
+          "de": "Aktueller Ort",
+          "es": "Ubicación actual",
+          "fr": "Position actuelle",
+          "it": "Posizione attuale",
+          "zh-Hans": "当前位置",
+          "zh-Hant": "目前位置"
+        }
+      },
+      {
+        "name": "RejoinRoute",
+        "en": "Rejoin saved route",
+        "note": "The last step of a bike detour: the rider is back where the detour meets the saved route.",
+        "translations": {
+          "de": "Zurück zur gespeicherten Route",
+          "es": "Vuelve a la ruta guardada",
+          "fr": "Rejoignez l'itinéraire enregistré",
+          "it": "Torna al percorso salvato",
+          "zh-Hans": "返回已存路线",
+          "zh-Hant": "返回已儲存路線"
+        }
+      },
+      {
+        "name": "OffRoute",
+        "en": "Off route — return to saved route",
+        "note": "Shown instead of the next turn while the rider is off a saved route.",
+        "translations": {
+          "de": "Abseits der Route – zurück zur gespeicherten Route",
+          "es": "Fuera de ruta: vuelve a la ruta guardada",
+          "fr": "Hors itinéraire : rejoignez l'itinéraire enregistré",
+          "it": "Fuori percorso: torna al percorso salvato",
+          "zh-Hans": "已偏离路线，请返回已存路线",
+          "zh-Hant": "已偏離路線，請返回已儲存路線"
+        }
+      },
+      {
+        "name": "Toward",
+        "en": "{instruction} toward {toward}",
+        "note": "An instruction with the place or road it heads for, from the road signs. {instruction} is a whole instruction such as \"Bear right onto Main Street\"; {toward} is a place or road name as the route gives it.",
+        "translations": {
+          "de": "{instruction}, Richtung {toward}",
+          "es": "{instruction} hacia {toward}",
+          "fr": "{instruction} vers {toward}",
+          "it": "{instruction} verso {toward}",
+          "zh-Hans": "{instruction}，朝{toward}方向",
+          "zh-Hant": "{instruction}，朝{toward}方向"
+        }
+      },
+      {
+        "name": "UseCrosswalk",
+        "en": "Use the crosswalk",
+        "note": "Said before a turn the rider makes by crossing the road at a pedestrian crossing.",
+        "translations": {
+          "de": "Fußgängerüberweg benutzen",
+          "es": "Usa el paso de peatones",
+          "fr": "Utilisez le passage piéton",
+          "it": "Usa le strisce pedonali",
+          "zh-Hans": "走人行横道",
+          "zh-Hant": "走行人穿越道"
+        }
+      },
+      {
+        "name": "WalkNotice",
+        "en": "Walk your bike {distance}",
+        "note": "Added after a turn where the route continues on foot, pushing the bike (a path or steps where riding is not allowed). {distance} is a length with its unit: 200 m, 1.2 km, 650 ft, 0.5 mi.",
+        "translations": {
+          "de": "Fahrrad {distance} schieben",
+          "es": "Camina con la bici {distance}",
+          "fr": "Poussez votre vélo sur {distance}",
+          "it": "Porta la bici a mano per {distance}",
+          "zh-Hans": "推车步行 {distance}",
+          "zh-Hant": "牽車步行 {distance}"
+        }
+      },
+      {
+        "name": "Sentences",
+        "en": "{first}. {second}",
+        "note": "Joins two instructions into one text, such as a turn and the walk notice after it. Keep the language's sentence punctuation.",
+        "translations": {
+          "de": "{first}. {second}",
+          "es": "{first}. {second}",
+          "fr": "{first}. {second}",
+          "it": "{first}. {second}",
+          "zh-Hans": "{first}。{second}",
+          "zh-Hant": "{first}。{second}"
+        }
+      },
+      {
+        "name": "SpeechIn",
+        "en": "In {distance}, {instruction}",
+        "note": "Spoken only: an alert before the turn. {distance} is a spoken length from the Distance templates; {instruction} is the turn's sentence, ending with a full stop, its first letter lowercased where that is right.",
+        "translations": {
+          "de": "In {distance} {instruction}",
+          "es": "En {distance}, {instruction}",
+          "fr": "Dans {distance}, {instruction}",
+          "it": "Tra {distance}, {instruction}",
+          "zh-Hans": "{distance}后，{instruction}",
+          "zh-Hant": "{distance}後，{instruction}"
+        }
+      },
+      {
+        "name": "SpeechDestinationIn",
+        "en": "Your destination is in {distance}.",
+        "note": "Spoken only: alert before the arrival. {distance} is a spoken length from the Distance templates.",
+        "translations": {
+          "de": "In {distance} erreichst du dein Ziel.",
+          "es": "Tu destino está a {distance}.",
+          "fr": "Vous arriverez à destination dans {distance}.",
+          "it": "La destinazione è tra {distance}.",
+          "zh-Hans": "{distance}后到达目的地。",
+          "zh-Hant": "{distance}後抵達目的地。"
+        }
+      },
+      {
+        "name": "SpeechArrived",
+        "en": "You have arrived.",
+        "note": "Spoken only: the rider has reached the destination.",
+        "translations": {
+          "de": "Du bist angekommen.",
+          "es": "Has llegado.",
+          "fr": "Vous êtes arrivé.",
+          "it": "Sei arrivato.",
+          "zh-Hans": "已到达目的地。",
+          "zh-Hant": "已抵達目的地。"
+        }
+      },
+      {
+        "name": "SpeechRerouting",
+        "en": "Rerouting.",
+        "note": "Spoken only: a new route replaced the one being followed.",
+        "translations": {
+          "de": "Route wird neu berechnet.",
+          "es": "Recalculando la ruta.",
+          "fr": "Recalcul de l'itinéraire.",
+          "it": "Ricalcolo del percorso.",
+          "zh-Hans": "正在重新规划路线。",
+          "zh-Hant": "正在重新規劃路線。"
+        }
+      },
+      {
+        "name": "SpeechBackOnRoute",
+        "en": "Back on route.",
+        "note": "Spoken only: a bike detour ended back on the saved route.",
+        "translations": {
+          "de": "Wieder auf der Route.",
+          "es": "De nuevo en la ruta.",
+          "fr": "De retour sur l'itinéraire.",
+          "it": "Di nuovo sul percorso.",
+          "zh-Hans": "已回到路线。",
+          "zh-Hant": "已回到路線。"
+        }
+      },
+      {
+        "name": "SpeechOffRoute",
+        "en": "Off route. Return to the saved route.",
+        "note": "Spoken only, once: the rider left a saved route, which does not reroute.",
+        "translations": {
+          "de": "Abseits der Route. Kehre zur gespeicherten Route zurück.",
+          "es": "Fuera de ruta. Vuelve a la ruta guardada.",
+          "fr": "Hors itinéraire. Rejoignez l'itinéraire enregistré.",
+          "it": "Fuori percorso. Torna al percorso salvato.",
+          "zh-Hans": "已偏离路线。请返回已存路线。",
+          "zh-Hant": "已偏離路線。請返回已儲存路線。"
+        }
+      },
+      {
+        "name": "DistanceMeters",
+        "en": "{number} meters",
+        "note": "Spoken length in metres, always 10 or more. In German it follows \"in\" (dative).",
+        "translations": {
+          "de": "{number} Metern",
+          "es": "{number} metros",
+          "fr": "{number} mètres",
+          "it": "{number} metri",
+          "zh-Hans": "{number}米",
+          "zh-Hant": "{number}公尺"
+        }
+      },
+      {
+        "name": "DistanceKilometer",
+        "en": "1 kilometer",
+        "note": "Spoken length of exactly one kilometre. In German it follows \"in\" (dative).",
+        "translations": {
+          "de": "einem Kilometer",
+          "es": "1 kilómetro",
+          "fr": "1 kilomètre",
+          "it": "1 chilometro",
+          "zh-Hans": "1公里",
+          "zh-Hant": "1公里"
+        }
+      },
+      {
+        "name": "DistanceKilometers",
+        "en": "{number} kilometers",
+        "note": "Spoken length in kilometres other than exactly one, such as 1.5 or 12. In German it follows \"in\".",
+        "translations": {
+          "de": "{number} Kilometern",
+          "es": "{number} kilómetros",
+          "fr": "{number} kilomètres",
+          "it": "{number} chilometri",
+          "zh-Hans": "{number}公里",
+          "zh-Hant": "{number}公里"
+        }
+      },
+      {
+        "name": "DistanceFeet",
+        "en": "{number} feet",
+        "note": "Spoken length in feet, always 50 or more.",
+        "translations": {
+          "de": "{number} Fuß",
+          "es": "{number} pies",
+          "fr": "{number} pieds",
+          "it": "{number} piedi",
+          "zh-Hans": "{number}英尺",
+          "zh-Hant": "{number}英尺"
+        }
+      },
+      {
+        "name": "DistanceMile",
+        "en": "1 mile",
+        "note": "Spoken length of exactly one mile. In German it follows \"in\" (dative).",
+        "translations": {
+          "de": "einer Meile",
+          "es": "1 milla",
+          "fr": "1 mile",
+          "it": "1 miglio",
+          "zh-Hans": "1英里",
+          "zh-Hant": "1英里"
+        }
+      },
+      {
+        "name": "DistanceMiles",
+        "en": "{number} miles",
+        "note": "Spoken length in miles other than exactly one, such as 0.2 or 12.",
+        "translations": {
+          "de": "{number} Meilen",
+          "es": "{number} millas",
+          "fr": "{number} miles",
+          "it": "{number} miglia",
+          "zh-Hans": "{number}英里",
+          "zh-Hant": "{number}英里"
+        }
+      }
+    ]
+  }
 }

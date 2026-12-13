@@ -413,6 +413,7 @@ int main() {
             subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
                             "-I", str(ROOT / "lib/ride_diagnostics"),
                             "-I", str(ROOT / "lib/device_transfer"),
+                            "-I", str(ROOT / "lib/ble_navigation"),
                             str(source), "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
 

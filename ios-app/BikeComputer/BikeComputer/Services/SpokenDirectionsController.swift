@@ -22,12 +22,13 @@ final class SpokenDirectionsController {
     init(
         speaker: (any SpokenDirectionsSpeaking)? = nil,
         usesMetricSystem: Bool = Locale.current.measurementSystem == .metric,
+        language: NavigationInstructionLanguageV1 = .app,
         isEnabled: @escaping () -> Bool = { SpokenDirectionsPreference.isEnabled() },
         observesPreferenceChanges: Bool = true
     ) {
         self.speaker = speaker ?? Self.systemSpeaker()
         self.isEnabled = isEnabled
-        planner = SpokenDirectionsPlannerV1(usesMetricSystem: usesMetricSystem)
+        planner = SpokenDirectionsPlannerV1(usesMetricSystem: usesMetricSystem, language: language)
         guard observesPreferenceChanges else { return }
         preferenceObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
@@ -168,14 +169,14 @@ final class SystemSpokenDirectionsSpeaker: NSObject, SpokenDirectionsSpeaking, A
         releaseSessionIfIdle()
     }
 
-    /// Spoken directions are English in every app language (see
-    /// `RouteInstructionLanguage`): an English voice in the rider's regional
-    /// variant when there is one, matching the phrasing and the route text.
+    /// Spoken directions are in the app's language, as the planner writes
+    /// them: a voice of that language, in the rider's regional variant when
+    /// the system voice is one.
     private static var voice: AVSpeechSynthesisVoice? {
-        let appLanguage = "en"
-        let current = AVSpeechSynthesisVoice.currentLanguageCode()
-        let code = current.hasPrefix(appLanguage) ? current : appLanguage
-        return AVSpeechSynthesisVoice(language: code) ?? AVSpeechSynthesisVoice(language: "en-US")
+        let language = NavigationInstructionLanguageV1.app
+        let code = language.speechVoiceLanguage(systemVoiceLanguage: AVSpeechSynthesisVoice.currentLanguageCode())
+        return AVSpeechSynthesisVoice(language: code) ??
+            AVSpeechSynthesisVoice(language: language.speechVoiceLanguage(systemVoiceLanguage: ""))
     }
 
     private func activeSynthesizer() -> AVSpeechSynthesizer {

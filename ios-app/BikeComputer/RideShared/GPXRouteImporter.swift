@@ -66,10 +66,11 @@ enum GPXRouteImportSourceV1: Equatable {
         }
     }
 
-    var followInstruction: String {
+    /// The step kind for a stretch without a named point.
+    var followKind: NavigationTurnKindV1 {
         switch self {
-        case .local: "Follow imported GPX route"
-        case .strava: "Follow Strava route"
+        case .local: .followGPXRoute
+        case .strava: .followStravaRoute
         }
     }
 }
@@ -210,7 +211,7 @@ enum GPXRouteImporterV1 {
                 points: pointsWithNames,
                 cumulativeDistances: cumulative,
                 destinationName: destinationName,
-                followInstruction: importSource.followInstruction
+                followKind: importSource.followKind
             ),
             normalizationVersion: 1
         )
@@ -234,7 +235,7 @@ enum GPXRouteImporterV1 {
         points: [GPXPoint],
         cumulativeDistances: [Double],
         destinationName: String,
-        followInstruction: String
+        followKind: NavigationTurnKindV1
     ) -> [NavigationRouteStepV1] {
         let lastIndex = points.count - 1
         let namedIntermediateIndices = points.indices.dropFirst().dropLast()
@@ -250,25 +251,21 @@ enum GPXRouteImporterV1 {
         var startIndex = 0
         for endIndex in boundaries {
             let isFinal = endIndex == lastIndex
-            let pointName = points[endIndex].name
-            let instruction: String
-            let maneuver: ManeuverV1
+            let pointName = points[endIndex].name.flatMap(NavigationTurnV1.name)
+            let turn: NavigationTurnV1
             if isFinal {
-                instruction = "Arrive at \(destinationName)"
-                maneuver = .arrive
-            } else if let pointName, !pointName.isEmpty {
-                instruction = "Continue to \(pointName)"
-                maneuver = .straight
+                turn = NavigationTurnV1(kind: .arriveAt, place: destinationName)
+            } else if let pointName {
+                turn = NavigationTurnV1(kind: .continueTo, place: pointName)
             } else {
-                instruction = followInstruction
-                maneuver = .straight
+                turn = NavigationTurnV1(kind: followKind)
             }
             result.append(NavigationRouteStepV1(
                 id: UInt32(result.count + 1),
                 geometryStartIndex: startIndex,
                 geometryEndIndex: endIndex,
-                instruction: instruction,
-                maneuver: maneuver,
+                turn: turn,
+                maneuver: isFinal ? .arrive : .straight,
                 distanceMeters: max(
                     cumulativeDistances[endIndex] -
                         cumulativeDistances[startIndex],
