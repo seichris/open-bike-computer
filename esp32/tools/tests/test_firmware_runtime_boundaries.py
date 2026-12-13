@@ -525,6 +525,44 @@ int main() {
   sample(20000, false); sample(20100, false);
   pairing = true;
   sample(0, true, true); sample(8100, true); sample(8200, false); sample(8300, false);
+  sample(0, true, true); sample(8100, true); sample(8105, false, true); sample(8160, false);
+  assert(recoveries == 0);
+  pairing = false;
+  // Confirmed 8s physical hold survives both release-bounce sequences.
+  for (uint32_t start : {0U, UINT32_MAX - 5000}) {
+    recoveries = 0;
+    sample(start, true, true);
+    sample(start + 8000, true);
+    sample(start + 8005, false, true);
+    sample(start + 8050, false);
+    assert(recoveries == 0);
+    sample(start + 8060, false);
+    assert(recoveries == 1);
+
+    recoveries = 0;
+    sample(start, true, true);
+    sample(start + 8000, true);
+    sample(start + 8005, false);
+    sample(start + 8010, true, true);
+    sample(start + 8012, true);
+    sample(start + 8015, false);
+    sample(start + 8060, false);
+    assert(recoveries == 0);
+    sample(start + 8070, false);
+    assert(recoveries == 1);
+
+    // Earned recovery latch must not leak into a subsequent short press.
+    sample(start + 8100, true, true);
+    sample(start + 8120, false);
+    sample(start + 8180, false);
+    assert(recoveries == 1);
+  }
+  // Unconfirmed hold must not earn recovery on release bounce or missed release.
+  recoveries = 0;
+  sample(0, true, true); sample(7999, true); sample(8005, false, true); sample(8060, false);
+  sample(0, true, true); sample(7990, true); sample(7995, false);
+  sample(8000, true, true); sample(8005, true); sample(8010, false); sample(8070, false);
+  sample(0, true, true); sample(8000, true, true); sample(8010, false); sample(8070, false);
   assert(recoveries == 0);
 }
 ''')
