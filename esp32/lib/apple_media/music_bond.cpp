@@ -18,6 +18,7 @@ int __wrap_ble_store_write_peer_sec(const ble_store_value_sec *) { return BLE_HS
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <nvs.h>
 #include <nimble/porting/nimble/include/nimble/nimble_port.h>
 #include <cstring>
 #endif
@@ -27,7 +28,8 @@ namespace music_bond {
 namespace {
 
 constexpr const char *kOwnerNamespace = "bleOwner";
-constexpr const char *kRecordKey = "amsBondV1";
+constexpr const char *kRecordKeyV1 = "amsBondV1";
+constexpr const char *kRecordKeyV2 = "amsBondV2";
 
 uint64_t addressKey(const ble_addr_t &address) {
   uint64_t value = uint64_t(address.type & 1U) << 48;
@@ -35,73 +37,110 @@ uint64_t addressKey(const ble_addr_t &address) {
   return value;
 }
 
-Owner readOwner() {
-  Owner result{};
-  Preferences p;
-  if (p.begin(kOwnerNamespace, true)) {
-    if (p.getBytes("ownerId", result.data(), result.size()) != result.size())
-      result = {};
-    p.end();
-  }
-  return result;
+// A failed read is never proof that a record is absent. Only an explicit
+// not-found result may start migration or indicate an unclaimed device.
+template <size_t N>
+LoadStatus readBlob(const char *key, std::array<uint8_t, N> &out) {
+  nvs_handle_t handle{};
+  if (nvs_open(kOwnerNamespace, NVS_READWRITE, &handle) != ESP_OK)
+    return LoadStatus::Error;
+  size_t size = N;
+  const auto rc = nvs_get_blob(handle, key, out.data(), &size);
+  nvs_close(handle);
+  if (rc == ESP_ERR_NVS_NOT_FOUND) return LoadStatus::NotFound;
+  return rc == ESP_OK && size == N ? LoadStatus::Found : LoadStatus::Error;
+}
+
+bool readOwner(Owner &out) {
+  out = {};
+  const auto status = readBlob("ownerId", out);
+  if (status != LoadStatus::Found) out = {};
+  return status != LoadStatus::Error;
 }
 
 struct Store {
-  // Store the state, owner ID and normalized identity address together. No
-  // session material or Bluetooth keys are duplicated outside NimBLE.
-  using Bytes = std::array<uint8_t, 24>;
-  bool load(Record &out) {
-    Preferences p;
-    if (!p.begin(kOwnerNamespace, false)) return false;
-    Bytes bytes{};
-    const bool ok = !p.isKey(kRecordKey) ||
-        (p.getBytesLength(kRecordKey) == bytes.size() &&
-         p.getBytes(kRecordKey, bytes.data(), bytes.size()) == bytes.size());
-    p.end();
-    if (!ok) return false;
-    out.state = static_cast<State>(bytes[0]);
-    std::memcpy(out.owner.data(), bytes.data() + 1, out.owner.size());
-    out.peer = 0;
-    for (size_t i = 0; i < 7; ++i) out.peer |= uint64_t(bytes[17 + i]) << (8 * i);
-    return true;
+  // Store the state, owner ID, active peer and any preserved pre-record legacy
+  // peers in one versioned NVS record. No session material or Bluetooth keys
+  // are duplicated outside NimBLE.
+  LoadStatus load(Record &out) {
+    out = {};
+    std::array<uint8_t, kRecordV2Size> bytes{};
+    const auto v2 = readBlob(kRecordKeyV2, bytes);
+    if (v2 == LoadStatus::Found)
+      return decodeV2(bytes.data(), bytes.size(), out) ? v2 : LoadStatus::Error;
+    if (v2 != LoadStatus::NotFound) return v2;
+
+    std::array<uint8_t, kRecordV1Size> old{};
+    const auto v1 = readBlob(kRecordKeyV1, old);
+    if (v1 != LoadStatus::Found) return v1;
+    return decodeV1(old.data(), old.size(), out) ? LoadStatus::FoundV1
+                                                 : LoadStatus::Error;
   }
 
   bool save(const Record &record) {
+    std::array<uint8_t, kRecordV2Size> bytes{};
+    if (!encodeV2(record, bytes)) return false;
     Preferences p;
     if (!p.begin(kOwnerNamespace, false)) return false;
-    bool ok = true;
-    if (record.state == State::None) {
-      ok = !p.isKey(kRecordKey) || p.remove(kRecordKey);
-    } else {
-      Bytes bytes{};
-      bytes[0] = static_cast<uint8_t>(record.state);
-      std::memcpy(bytes.data() + 1, record.owner.data(), record.owner.size());
-      for (size_t i = 0; i < 7; ++i)
-        bytes[17 + i] = static_cast<uint8_t>(record.peer >> (8 * i));
-      ok = p.putBytes(kRecordKey, bytes.data(), bytes.size()) == bytes.size();
-    }
+    const bool ok =
+        p.putBytes(kRecordKeyV2, bytes.data(), bytes.size()) == bytes.size();
+    if (ok && p.isKey(kRecordKeyV1)) (void)p.remove(kRecordKeyV1);
     p.end();
     return ok;
   }
 
-  bool hasKeys(uint64_t peer) {
+  bool readKeys(uint64_t peer, bool &present) {
+    present = false;
+    if (!validPeer(peer)) return false;
     ble_store_key_sec key{};
     key.peer_addr.type = static_cast<uint8_t>(peer >> 48);
     for (size_t i = 0; i < 6; ++i)
       key.peer_addr.val[i] = static_cast<uint8_t>(peer >> (8 * i));
     ble_store_value_sec entry{};
-    return (ble_store_read_our_sec(&key, &entry) == 0 && entry.ltk_present) ||
-           (ble_store_read_peer_sec(&key, &entry) == 0 && entry.ltk_present);
+    const int local = ble_store_read_our_sec(&key, &entry);
+    if (local != 0 && local != BLE_HS_ENOENT) return false;
+    present = local == 0 && entry.ltk_present;
+    if (present) return true;
+    const int remote = ble_store_read_peer_sec(&key, &entry);
+    if (remote != 0 && remote != BLE_HS_ENOENT) return false;
+    present = remote == 0 && entry.ltk_present;
+    return true;
   }
 
-  bool keepOnly(uint64_t peer) {
+  bool hasKeys(uint64_t peer) {
+    bool present = false;
+    return readKeys(peer, present) && present;
+  }
+
+  bool listBondedPeers(PeerSet &out) {
+    out = {};
+    static_assert(MYNEWT_VAL(BLE_STORE_MAX_BONDS) <= kMaxLegacyPeers,
+                  "kMaxLegacyPeers must cover BLE_STORE_MAX_BONDS");
     ble_addr_t entries[MYNEWT_VAL(BLE_STORE_MAX_BONDS)]{};
     int count = 0;
     if (ble_store_util_bonded_peers(entries, &count, MYNEWT_VAL(BLE_STORE_MAX_BONDS)))
       return false;
-    for (int i = 0; i < count; ++i)
-      if (addressKey(entries[i]) != peer && ble_store_util_delete_peer(&entries[i]))
+    if (count < 0 || count > MYNEWT_VAL(BLE_STORE_MAX_BONDS)) return false;
+    for (int i = 0; i < count; ++i) {
+      const uint64_t key = addressKey(entries[i]);
+      bool present = false;
+      if (!readKeys(key, present)) return false;
+      if (present && !out.add(key)) return false;
+    }
+    return true;
+  }
+
+  bool keepOnly(const PeerSet &keep) {
+    ble_addr_t entries[MYNEWT_VAL(BLE_STORE_MAX_BONDS)]{};
+    int count = 0;
+    if (ble_store_util_bonded_peers(entries, &count, MYNEWT_VAL(BLE_STORE_MAX_BONDS)))
+      return false;
+    if (count < 0 || count > MYNEWT_VAL(BLE_STORE_MAX_BONDS)) return false;
+    for (int i = 0; i < count; ++i) {
+      const uint64_t key = addressKey(entries[i]);
+      if (!keep.contains(key) && ble_store_util_delete_peer(&entries[i]))
         return false;
+    }
     return true;
   }
 };
@@ -133,22 +172,40 @@ void finish(ble_npl_event *) {
     state.connBonded = desc.sec_state.bonded != 0;
     state.identity = addressKey(desc.peer_id_addr);
   }
+  Owner currentOwner{};
+  if (!readOwner(currentOwner)) currentOwner = {};
   const auto result =
-      admission.finish(store, link, state, readOwner(), millis());
+      admission.finish(store, link, state, currentOwner, millis());
   allowBonding(false);
   if (result.current && commitProof) commitProof(link, result.accepted);
 }
 } // namespace
 
-void configure(Resolve resolve, Commit commit, bool maintenance) {
+void configure(Resolve resolve, Commit commit, bool maintenance,
+               bool ownershipReady) {
   resolveLink = resolve;
   commitProof = commit;
   ble_npl_event_init(&finishEvent, finish, nullptr);
   allowBonding(false);
-  admission.configure(store, readOwner(), maintenance);
+  Owner currentOwner{};
+  if (!ownershipReady || !readOwner(currentOwner)) {
+    admission.disable();
+    return;
+  }
+  admission.configure(store, currentOwner, maintenance);
 }
 
+bool canPair(const Link &owner) { return admission.canPair(owner); }
+
 bool request(const Link &owner, bool watchLeads) {
+  if (admission.state() == State::Legacy && owner.encrypted) {
+    Owner currentOwner{};
+    if (!readOwner(currentOwner)) return false;
+    if (!admission.promoteLegacy(store, owner, currentOwner, watchLeads))
+      return false;
+    if (commitProof) commitProof(owner, true);
+    return true;
+  }
   if (!admission.begin(owner, watchLeads, millis())) return false;
   allowBonding(true);
   if (ble_gap_security_initiate(owner.handle) == 0) return true;
@@ -159,6 +216,10 @@ bool request(const Link &owner, bool watchLeads) {
 void cancel() {
   allowBonding(false);
   admission.cancel();
+}
+
+void linkClosed(ble_link_snapshot::Key link) {
+  if (admission.linkClosed(link)) allowBonding(false);
 }
 
 void expire(const Link &owner) {
@@ -230,10 +291,12 @@ extern "C" int __wrap_ble_store_write_peer_sec(const ble_store_value_sec *value)
       BLE_HS_EAUTHEN, [&] { return __real_ble_store_write_peer_sec(value); });
 }
 #else
-void configure(Resolve, Commit, bool) {}
+void configure(Resolve, Commit, bool, bool) {}
+bool canPair(const Link &) { return false; }
 bool request(const Link &, bool) { return false; }
 void expire(const Link &) {}
 void cancel() {}
+void linkClosed(ble_link_snapshot::Key) {}
 Proof observe(const Link &, bool, uint64_t) { return Proof::None; }
 State state() { return State::None; }
 bool pairing() { return false; }

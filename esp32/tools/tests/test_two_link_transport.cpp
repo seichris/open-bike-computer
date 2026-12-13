@@ -1,8 +1,13 @@
+#include "ble_connection_policy.hpp"
 #include "ble_link_outbox.hpp"
 #include "ble_session_policy.hpp"
 #include "music_bond_policy.hpp"
+#include <algorithm>
 #include <cassert>
+#include <cstring>
+#include <initializer_list>
 #include <iostream>
+#include <vector>
 
 using namespace ble_link_snapshot;
 
@@ -103,23 +108,180 @@ static void classification() {
 }
 
 struct TestStore {
-  music_bond::Record stored{};
-  uint64_t keys = 0;
+  bool hasV2 = false;
+  std::vector<uint8_t> v2Bytes;
+  bool hasV1 = false;
+  std::vector<uint8_t> v1Bytes;
+  std::vector<uint64_t> keyPeers;
+  bool failLoad = false;
+  bool failList = false;
+  bool failKeyRead = false;
   bool failSave = false;
   bool failErase = false;
-  bool hasKeys(uint64_t peer) const { return keys == peer; }
-  bool keepOnly(uint64_t peer) {
-    if (failErase) return false;
-    if (keys != peer) keys = 0;
+  int failSaveAfter = -1;
+
+  bool readKeys(uint64_t peer, bool &present) const {
+    if (failKeyRead) return false;
+    present = hasKeys(peer);
     return true;
   }
+
+  bool hasKeys(uint64_t peer) const {
+    if (!music_bond::validPeer(peer)) return false;
+    return std::find(keyPeers.begin(), keyPeers.end(), peer) != keyPeers.end();
+  }
+
+  void addKey(uint64_t peer) {
+    if (!hasKeys(peer)) keyPeers.push_back(peer);
+  }
+
+  void setKeys(std::initializer_list<uint64_t> peers) {
+    keyPeers.assign(peers.begin(), peers.end());
+  }
+
+  void writeV1(music_bond::State state, const music_bond::Owner &owner,
+               uint64_t peer) {
+    v1Bytes.assign(music_bond::kRecordV1Size, 0);
+    v1Bytes[0] = static_cast<uint8_t>(state);
+    std::memcpy(v1Bytes.data() + 1, owner.data(), owner.size());
+    music_bond::writePeer7(v1Bytes.data() + 17, peer);
+    hasV1 = true;
+  }
+
+  void writeV2(const music_bond::Record &record) {
+    std::array<uint8_t, music_bond::kRecordV2Size> encoded{};
+    assert(music_bond::encodeV2(record, encoded));
+    v2Bytes.assign(encoded.begin(), encoded.end());
+    hasV2 = true;
+  }
+
+  music_bond::Record decodedV2() const {
+    assert(hasV2);
+    music_bond::Record record{};
+    assert(music_bond::decodeV2(v2Bytes.data(), v2Bytes.size(), record));
+    return record;
+  }
+
+  bool listBondedPeers(music_bond::PeerSet &out) {
+    out = {};
+    if (failList) return false;
+    for (uint64_t p : keyPeers) {
+      if (!music_bond::validPeer(p) || !hasKeys(p)) continue;
+      if (!out.add(p)) return false;
+    }
+    return true;
+  }
+
+  bool keepOnly(const music_bond::PeerSet &keep) {
+    if (failErase) return false;
+    keyPeers.erase(
+        std::remove_if(keyPeers.begin(), keyPeers.end(),
+                       [&](uint64_t p) { return !keep.contains(p); }),
+        keyPeers.end());
+    return true;
+  }
+
   bool save(const music_bond::Record &record) {
     if (failSave) return false;
-    stored = record;
+    if (failSaveAfter == 0) return false;
+    if (failSaveAfter > 0) --failSaveAfter;
+    std::array<uint8_t, music_bond::kRecordV2Size> encoded{};
+    if (!music_bond::encodeV2(record, encoded)) return false;
+    v2Bytes.assign(encoded.begin(), encoded.end());
+    hasV2 = true;
+    hasV1 = false;
+    v1Bytes.clear();
     return true;
   }
-  bool load(music_bond::Record &out) { out = stored; return true; }
+
+  music_bond::LoadStatus load(music_bond::Record &out) {
+    out = {};
+    if (failLoad) return music_bond::LoadStatus::Error;
+    if (hasV2) {
+      return music_bond::decodeV2(v2Bytes.data(), v2Bytes.size(), out)
+                 ? music_bond::LoadStatus::Found
+                 : music_bond::LoadStatus::Error;
+    }
+    if (hasV1) {
+      return music_bond::decodeV1(v1Bytes.data(), v1Bytes.size(), out)
+                 ? music_bond::LoadStatus::FoundV1
+                 : music_bond::LoadStatus::Error;
+    }
+    return music_bond::LoadStatus::NotFound;
+  }
 };
+
+static void bondCodec() {
+  using namespace music_bond;
+  const Owner owner{1, 2, 3, 4};
+  const uint64_t p1 = 0x100000000001ULL;
+  const uint64_t p2 = 0x100000000002ULL;
+  const uint64_t p3 = 0x100000000003ULL;
+  std::array<uint8_t, kRecordV2Size> bytes{};
+  Record decoded{};
+
+  // Round-trip all valid states.
+  PeerSet three{};
+  assert(three.add(p1) && three.add(p2) && three.add(p3));
+  assert(!three.add(0x100000000004ULL));
+  Record retiring = Record::active(owner, p1);
+  retiring.state = State::Retiring;
+  Record legacyRetiring = Record::legacy(owner, three);
+  legacyRetiring.state = State::LegacyRetiring;
+  const Record validRecords[] = {
+      Record::none(),
+      Record::erasing(),
+      Record::active(owner, p1),
+      retiring,
+      Record::legacy(owner, PeerSet::single(p1)),
+      legacyRetiring,
+  };
+  for (const auto &record : validRecords) {
+    assert(encodeV2(record, bytes));
+    assert(decodeV2(bytes.data(), bytes.size(), decoded));
+    assert(decoded.state == record.state && decoded.owner == record.owner &&
+           decoded.peer == record.peer &&
+           decoded.legacyPeers == record.legacyPeers);
+  }
+
+  // Reject malformed V2 encodings.
+  assert(encodeV2(Record::legacy(owner, PeerSet::single(p1)), bytes));
+  assert(!decodeV2(bytes.data(), bytes.size() - 1, decoded));
+  auto bad = bytes;
+  bad[0] = 1; // wrong version
+  assert(!decodeV2(bad.data(), bad.size(), decoded));
+  bad = bytes;
+  bad[1] = 6; // unknown state
+  assert(!decodeV2(bad.data(), bad.size(), decoded));
+  bad = bytes;
+  bad[25] = 4; // legacyCount > kMaxLegacyPeers
+  assert(!decodeV2(bad.data(), bad.size(), decoded));
+  bad = bytes;
+  bad[25] = 2; // duplicate legacy peer
+  writePeer7(bad.data() + 33, p1);
+  assert(!decodeV2(bad.data(), bad.size(), decoded));
+  bad = bytes;
+  bad[32] = 0x02; // bit 49 set on peer
+  assert(!decodeV2(bad.data(), bad.size(), decoded));
+  bad = bytes;
+  bad[33] = 0x01; // nonzero trailing legacy slot
+  assert(!decodeV2(bad.data(), bad.size(), decoded));
+  bad = bytes;
+  writePeer7(bad.data() + 18, p2); // Legacy with nonzero active peer
+  assert(!decodeV2(bad.data(), bad.size(), decoded));
+
+  // Reject malformed V1 encodings.
+  std::array<uint8_t, kRecordV1Size> v1{};
+  v1[0] = static_cast<uint8_t>(State::Active);
+  std::memcpy(v1.data() + 1, owner.data(), owner.size());
+  writePeer7(v1.data() + 17, p1);
+  assert(decodeV1(v1.data(), v1.size(), decoded));
+  assert(decoded.state == State::Active && decoded.owner == owner &&
+         decoded.peer == p1);
+  assert(!decodeV1(v1.data(), v1.size() - 1, decoded));
+  v1[0] = static_cast<uint8_t>(State::Legacy);
+  assert(!decodeV1(v1.data(), v1.size(), decoded));
+}
 
 static void bondLifecycle() {
   using namespace music_bond;
@@ -134,11 +296,12 @@ static void bondLifecycle() {
   auto phone = registry.find(link);
   auto other = registry.find(watch);
   assert(lifecycle.restore(store, owner));
+  assert(store.hasV2 && store.decodedV2().state == State::None);
   assert(!lifecycle.begin(other, false, false, 1));
   assert(!lifecycle.begin(phone, true, false, 1));
   assert(!lifecycle.begin(phone, false, true, 1));
   assert(lifecycle.begin(phone, false, false, 1));
-  store.keys = 111;
+  store.setKeys({111});
   other.encrypted = true;
   assert(!lifecycle.complete(store, other, owner, 111, 2));
   assert(!lifecycle.complete(store, phone, owner, 111, 3));
@@ -147,19 +310,37 @@ static void bondLifecycle() {
   ++phone.session;
   assert(!lifecycle.complete(store, phone, owner, 111, 4));
   phone.session = session;
-  assert(!lifecycle.complete(store, phone, owner, 111, Window::durationMs+1));
+  assert(!lifecycle.complete(store, phone, owner, 111, Window::durationMs + 1));
   lifecycle.close();
+  // Save failure in complete() fails closed before touching keys.
+  store.failSave = true;
+  assert(lifecycle.begin(phone, false, false, 1));
+  assert(!lifecycle.complete(store, phone, owner, 111, 5));
+  assert(!lifecycle.proven(111, true, true) &&
+         store.decodedV2().state == State::None);
+  store.failSave = false;
+  // Save precedes keepOnly in complete(): an erase error leaves Active durable
+  // on flash and in RAM so the next boot reconciles cleanly without losing keys.
+  store.addKey(112);
   store.failErase = true;
   assert(lifecycle.begin(phone, false, false, 1));
   assert(!lifecycle.complete(store, phone, owner, 111, 5));
-  assert(!lifecycle.proven(111, true, true) && store.stored.state == State::None);
+  assert(store.decodedV2().state == State::Active &&
+         lifecycle.state() == State::Active && store.hasKeys(111));
   store.failErase = false;
-  assert(lifecycle.begin(phone, false, false, 0xfffffff0));
-  assert(lifecycle.complete(store, phone, owner, 111, 5));
   const auto boot = [&] {
     lifecycle = {};
     assert(lifecycle.restore(store, owner));
   };
+  boot();
+  assert(lifecycle.state() == State::Active && store.hasKeys(111) &&
+         !store.hasKeys(112));
+  // Fresh complete across millis() wraparound.
+  store.writeV2(Record::none());
+  boot();
+  store.setKeys({111});
+  assert(lifecycle.begin(phone, false, false, 0xfffffff0));
+  assert(lifecycle.complete(store, phone, owner, 111, 5));
   boot();
   assert(lifecycle.state() == State::Active);
   assert(!lifecycle.proven(111, false, true));
@@ -181,18 +362,28 @@ static void bondLifecycle() {
   boot();
   assert(lifecycle.state() == State::Active);
   assert(lifecycle.change(store, Action::Retire, false) == Result::Ok);
+  // Interrupted Erase: Erasing is saved before keepOnly; erase failure leaves
+  // Erasing on flash and reboot completes the wipe to None.
   store.failErase = true;
   assert(lifecycle.change(store, Action::Erase, false) == Result::StorageError);
+  assert(store.decodedV2().state == State::Erasing &&
+         lifecycle.state() == State::Erasing);
+  assert(lifecycle.change(store, Action::Cancel, false) == Result::Denied);
   store.failErase = false;
+  // Retry Erase when save(None) fails after keys are wiped: reboot finishes.
   store.failSave = true;
   assert(lifecycle.change(store, Action::Erase, false) == Result::StorageError);
+  assert(store.keyPeers.empty() && store.decodedV2().state == State::Erasing);
   store.failSave = false;
   boot();
-  assert(!store.keys && lifecycle.state() == State::None);
-  store.stored = {State::Active, Owner{2}, 112};
-  store.keys = 112;
+  assert(store.keyPeers.empty() && lifecycle.state() == State::None &&
+         store.decodedV2().state == State::None);
+  // Owner mismatch wipes keys and stores explicit None.
+  store.writeV2(Record::active(Owner{2}, 112));
+  store.setKeys({112});
   boot();
-  assert(!store.keys && lifecycle.state() == State::None);
+  assert(store.keyPeers.empty() && lifecycle.state() == State::None &&
+         store.decodedV2().state == State::None);
 }
 
 static void bondAdmission() {
@@ -276,7 +467,7 @@ static void bondAdmission() {
   // NimBLE persists our_sec then peer_sec with the resolved identity address.
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
     ++writeCalls;
-    store.keys = kIdentityPeer;
+    store.addKey(kIdentityPeer);
     return 0;
   }) == 0);
   // One-shot: a second our_sec write is denied.
@@ -310,7 +501,8 @@ static void bondAdmission() {
   assert(admission.state() == State::Active);
   assert(admission.peer() == kIdentityPeer);
   assert(completedLink.encrypted && completedLink.peerKey == kIdentityPeer);
-  assert(store.stored.state == State::Active && store.stored.peer == kIdentityPeer);
+  assert(store.decodedV2().state == State::Active &&
+         store.decodedV2().peer == kIdentityPeer);
 
   // Reconnect restore (status=0, restore=1, bonded=1) proves the stored bond
   // without authorizing new key writes.
@@ -334,15 +526,16 @@ static void bondAdmission() {
   const auto noWrites = admission.finish(
       store, noWritesLink, {true, true, true, kIdentityPeer}, owner, 302);
   assert(noWrites.current && !noWrites.accepted && noWritesLink.encrypted);
-  assert(admission.state() == State::Active && store.keys == kIdentityPeer);
+  assert(admission.state() == State::Active && store.hasKeys(kIdentityPeer));
 
-  // Store write error fails closed and cleans up the unapproved peer's keys.
+  // Store write error fails closed and cleans up the unapproved peer's keys
+  // while preserving the active bond's keys.
   assert(admission.begin(phone, false, 400));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
   assert(admission.observe(store, phone, true, kRpaPeer, 401) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kOtherPeer, true, kAuthErr, [&] {
-    store.keys = kOtherPeer;
+    store.addKey(kOtherPeer);
     return 0;
   }) == 0);
   assert(admission.writePeerSec(kOtherPeer, true, kAuthErr, [] { return 1; }) == 1);
@@ -350,16 +543,17 @@ static void bondAdmission() {
   const auto writeErr = admission.finish(
       store, writeErrLink, {true, true, true, kOtherPeer}, owner, 402);
   assert(writeErr.current && !writeErr.accepted);
-  assert(store.keys == 0 && admission.state() == State::Active);
+  assert(!store.hasKeys(kOtherPeer) && store.hasKeys(kIdentityPeer) &&
+         admission.state() == State::Active);
 
-  // Resolved identity mismatch at finish fails closed and wipes unauthorized keys.
-  store.keys = kIdentityPeer;
+  // Resolved identity mismatch at finish fails closed and wipes unauthorized keys
+  // while preserving the active bond's keys.
   assert(admission.begin(phone, false, 500));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
   assert(admission.observe(store, phone, true, kRpaPeer, 501) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kOtherPeer, true, kAuthErr, [&] {
-    store.keys = kOtherPeer;
+    store.addKey(kOtherPeer);
     return 0;
   }) == 0);
   assert(admission.writePeerSec(kOtherPeer, true, kAuthErr, [] { return 0; }) == 0);
@@ -367,10 +561,11 @@ static void bondAdmission() {
   const auto wrongId = admission.finish(
       store, wrongIdLink, {true, true, true, kIdentityPeer}, owner, 502);
   assert(wrongId.current && !wrongId.accepted);
-  assert(store.keys == 0);
+  assert(!store.hasKeys(kOtherPeer) && store.hasKeys(kIdentityPeer));
 
   // forget() while finishEvent is queued still lets finish() report current=true,
   // accepted=false so the caller disconnects the link, and leaves no keys stored.
+  store.keyPeers.clear();
   assert(admission.configure(store, owner, false));
   assert(admission.state() == State::None);
   assert(admission.begin(phone, false, 600));
@@ -378,7 +573,7 @@ static void bondAdmission() {
   assert(admission.observe(store, phone, true, kRpaPeer, 601) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
-    store.keys = kIdentityPeer;
+    store.addKey(kIdentityPeer);
     return 0;
   }) == 0);
   assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [] { return 0; }) == 0);
@@ -387,7 +582,7 @@ static void bondAdmission() {
   const auto forgotten = admission.finish(
       store, forgottenLink, {true, true, true, kIdentityPeer}, owner, 602);
   assert(forgotten.current && !forgotten.accepted);
-  assert(store.keys == 0 && admission.state() == State::None);
+  assert(store.keyPeers.empty() && admission.state() == State::None);
 
   // Same-link session takeover between ENC_CHANGE and finish() fails closed:
   // keys are wiped, bond stays inactive, and current=true + encrypted=true
@@ -397,7 +592,7 @@ static void bondAdmission() {
   assert(admission.observe(store, phone, true, kRpaPeer, 701) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
-    store.keys = kIdentityPeer;
+    store.addKey(kIdentityPeer);
     return 0;
   }) == 0);
   assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [] { return 0; }) == 0);
@@ -408,7 +603,7 @@ static void bondAdmission() {
       store, takeoverLink, {true, true, true, kIdentityPeer}, owner, 702);
   assert(takeover.current && !takeover.accepted);
   assert(takeoverLink.encrypted);
-  assert(store.keys == 0 && admission.state() == State::None);
+  assert(store.keyPeers.empty() && admission.state() == State::None);
   assert(!admission.pending() && !admission.pairing());
 
   // A new physical generation on the same handle must never be marked current
@@ -418,7 +613,7 @@ static void bondAdmission() {
   assert(admission.observe(store, phone, true, kRpaPeer, 801) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
-    store.keys = kIdentityPeer;
+    store.addKey(kIdentityPeer);
     return 0;
   }) == 0);
   assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [] { return 0; }) == 0);
@@ -429,14 +624,484 @@ static void bondAdmission() {
       store, newGenLink, {true, true, true, kIdentityPeer}, owner, 802);
   assert(!staleGen.current && !staleGen.accepted);
   assert(!newGenLink.encrypted);
-  assert(store.keys == 0 && admission.state() == State::None);
+  assert(store.keyPeers.empty() && admission.state() == State::None);
   assert(!admission.pending() && !admission.pairing());
+}
+
+static void bondUpgradeAndRecovery() {
+  using namespace music_bond;
+  constexpr int kAuthErr = 5;
+  const Owner owner{9, 8, 7, 6};
+  const Owner otherOwner{4, 3, 2, 1};
+  constexpr uint64_t kPeer1 = 0x100000000011ULL;
+  constexpr uint64_t kPeer2 = 0x100000000022ULL;
+  constexpr uint64_t kPeer3 = 0x100000000033ULL;
+  constexpr uint64_t kUnknownPeer = 0x100000000044ULL;
+  constexpr uint64_t kFreshPeer = 0x100000000055ULL;
+
+  // On a transient NimBLE lookup error, neither an established record nor
+  // quarantined upgrade keys can be treated as missing and purged.
+  for (const auto &record : {Record::active(owner, kPeer1),
+                             Record::legacy(owner, PeerSet::single(kPeer1))}) {
+    TestStore store;
+    store.setKeys({kPeer1});
+    assert(store.save(record));
+    store.failKeyRead = true;
+    Admission admission;
+    assert(!admission.configure(store, owner, false));
+    assert(!admission.enabled() && store.hasKeys(kPeer1));
+    assert(store.decodedV2().state == record.state);
+    store.failKeyRead = false;
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == record.state);
+  }
+
+  // 1. Storage errors and corrupt records fail closed without erasing keys.
+  {
+    TestStore store;
+    store.setKeys({kPeer1});
+    Admission admission;
+
+    store.failLoad = true;
+    assert(!admission.configure(store, owner, false));
+    assert(!admission.enabled() && admission.state() == State::None);
+    assert(store.hasKeys(kPeer1));
+    store.failLoad = false;
+
+    store.failList = true;
+    assert(!admission.configure(store, owner, false));
+    assert(!admission.enabled() && store.hasKeys(kPeer1));
+    store.failList = false;
+
+    store.failSave = true;
+    assert(!admission.configure(store, owner, false));
+    assert(!admission.enabled() && !store.hasV2 && store.hasKeys(kPeer1));
+    store.failSave = false;
+
+    // Corrupt V2 blob fails closed without erasing keys.
+    store.hasV2 = true;
+    store.v2Bytes = {0xff, 0x01};
+    assert(!admission.configure(store, owner, false));
+    assert(!admission.enabled() && store.hasKeys(kPeer1));
+    store.hasV2 = false;
+    store.v2Bytes.clear();
+
+    // Corrupt V1 blob fails closed without erasing keys.
+    store.hasV1 = true;
+    store.v1Bytes = {0x99, 0x00};
+    assert(!admission.configure(store, owner, false));
+    assert(!admission.enabled() && store.hasKeys(kPeer1));
+    store.hasV1 = false;
+    store.v1Bytes.clear();
+
+    // Unclaimed board with pre-record bonds wipes them and stores explicit None.
+    assert(admission.configure(store, Owner{}, false));
+    assert(admission.state() == State::None && store.keyPeers.empty() &&
+           store.hasV2 && store.decodedV2().state == State::None);
+  }
+
+  // 2. V1 -> V2 migration preserves Active and Retiring, and wipes mismatched owner.
+  {
+    TestStore store;
+    store.writeV1(State::Active, owner, kPeer1);
+    store.setKeys({kPeer1, kUnknownPeer});
+    Admission admission;
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Active && admission.peer() == kPeer1);
+    assert(store.hasV2 && !store.hasV1 && store.decodedV2().state == State::Active);
+    assert(store.hasKeys(kPeer1) && !store.hasKeys(kUnknownPeer));
+
+    store.hasV2 = false;
+    store.v2Bytes.clear();
+    store.writeV1(State::Retiring, owner, kPeer1);
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Retiring && store.hasV2 && !store.hasV1);
+
+    store.hasV2 = false;
+    store.v2Bytes.clear();
+    store.writeV1(State::Active, otherOwner, kPeer1);
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::None && store.keyPeers.empty() &&
+           store.hasV2 && !store.hasV1 && store.decodedV2().state == State::None);
+  }
+
+  // 3. First-boot upgrade with 1 historical peer: transport-only LegacyRestored,
+  //    no unauthorized media/writer/pairing, unknown deadline enforced, and
+  //    explicit single-peer user Pair promotion on the same authenticated owner.
+  {
+    TestStore store;
+    store.setKeys({kPeer1});
+    Admission admission;
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Legacy);
+    assert(admission.legacyPeers().count == 1 &&
+           admission.legacyPeers().contains(kPeer1));
+    assert(store.hasKeys(kPeer1) && store.hasV2 &&
+           store.decodedV2().state == State::Legacy);
+
+    Registry registry;
+    const uint32_t connectMs = 1000;
+    const auto linkKey = registry.admit(1, connectMs, kPeer1, true);
+    auto link = registry.find(linkKey);
+
+    // Restored encryption for the recorded legacy peer returns LegacyRestored,
+    // never Restored and never authorizes key writes.
+    admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 100) ==
+           Proof::LegacyRestored);
+    admission.exitEncEvent();
+    int writes = 0;
+    assert(admission.writeOurSec(kPeer1, true, kAuthErr, [&] {
+      ++writes;
+      return 0;
+    }) == kAuthErr);
+    assert(writes == 0);
+
+    // Apply transport-only flags as ble_navigation does: media stays false,
+    // writer stays empty, and unauthenticated deadline still fires after 12 s.
+    registry.update(link, [&](Link &s) {
+      s.peerKey = kPeer1;
+      s.encrypted = true;
+      s.bondProven = false;
+      s.legacyBond = true;
+      s.media = false;
+    });
+    link = registry.find(linkKey);
+    assert(!registry.media().connected);
+    assert(!registry.writer().connected);
+    assert(!link.signedIn() && !link.media && link.windowStartMs == connectMs);
+    assert(!ble_connection_policy::unauthenticatedDeadlinePassed(
+        connectMs + ble_connection_policy::unauthenticatedLimitMs,
+        link.windowStartMs, false));
+    assert(ble_connection_policy::unauthenticatedDeadlinePassed(
+        connectMs + ble_connection_policy::unauthenticatedLimitMs + 1,
+        link.windowStartMs, false));
+    // Advertising still admits a second link because unsigned LegacyRestored
+    // does not own the device or hold media.
+    assert(ble_session_policy::advertising(registry, true, false, false) ==
+           ble_session_policy::Advertising::Slow);
+
+    // Unproven/fresh encryption or unknown peer in Legacy is rejected.
+    admission.enterEncEvent({link.handle, 0, false, false, true, true, true});
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 200) ==
+           Proof::Reject);
+    admission.exitEncEvent();
+    admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, link, true, kUnknownPeer, connectMs + 200) ==
+           Proof::Reject);
+    admission.exitEncEvent();
+    // Non-bonded encryption also rejects.
+    admission.enterEncEvent({link.handle, 0, true, true, true, true, false});
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 200) ==
+           Proof::Reject);
+    admission.exitEncEvent();
+
+    // Re-establish live LegacyRestored proof on link.
+    admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 250) ==
+           Proof::LegacyRestored);
+    admission.exitEncEvent();
+
+    // Promotion requires signed-in live Owner, not unsigned client or Watch.
+    assert(!admission.canPair(link));
+    assert(!admission.promoteLegacy(store, link, owner, false));
+
+    const auto watchKey = registry.admit(2, connectMs + 300, kPeer1, true);
+    registry.setSession(watchKey, Role::Watch, 99, connectMs + 301);
+    auto watchLink = registry.find(watchKey);
+    watchLink.encrypted = true;
+    watchLink.legacyBond = true;
+    assert(!admission.canPair(watchLink));
+    assert(!admission.promoteLegacy(store, watchLink, owner, false));
+    registry.remove(watchKey);
+
+    // Sign in as authenticated Owner on that same link.
+    registry.setSession(linkKey, Role::Owner, 42, connectMs + 400);
+    auto ownerLink = registry.find(linkKey);
+    assert(admission.canPair(ownerLink));
+    // Watch-leading or wrong owner cannot promote.
+    assert(!admission.promoteLegacy(store, ownerLink, owner, true));
+    assert(!admission.promoteLegacy(store, ownerLink, otherOwner, false));
+    // Different link generation with spoofed legacyBond cannot promote.
+    auto forged = ownerLink;
+    forged.generation += 1;
+    assert(!admission.canPair(forged));
+    assert(!admission.promoteLegacy(store, forged, owner, false));
+
+    // Storage failure during promotion fails closed without losing legacy key.
+    store.failSave = true;
+    assert(!admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(admission.state() == State::Legacy && store.hasKeys(kPeer1));
+    store.failSave = false;
+
+    // Retire -> Cancel returns to Legacy (never Active), blocking promotion while retiring.
+    assert(admission.change(store, Action::Retire, true) == Result::Ok);
+    assert(admission.state() == State::LegacyRetiring);
+    assert(!admission.canPair(ownerLink));
+    assert(!admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(admission.change(store, Action::Erase, true) == Result::Encrypted);
+    assert(admission.change(store, Action::Cancel, true) == Result::Ok);
+    assert(admission.state() == State::Legacy);
+
+    // Explicit user Pair on that same live authenticated owner promotes to Active.
+    assert(admission.canPair(ownerLink));
+    assert(admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(admission.state() == State::Active && admission.peer() == kPeer1);
+    assert(store.decodedV2().state == State::Active &&
+           store.decodedV2().peer == kPeer1 && store.hasKeys(kPeer1));
+
+    // Reboot retains Active and proves Restored on reconnect.
+    Admission rebooted;
+    assert(rebooted.configure(store, owner, false));
+    assert(rebooted.state() == State::Active && rebooted.peer() == kPeer1);
+    rebooted.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(rebooted.observe(store, ownerLink, true, kPeer1, 2000) ==
+           Proof::Restored);
+    rebooted.exitEncEvent();
+  }
+
+  // 4. Single legacy peer when owner forgot on iOS (unencrypted): fresh Pair works,
+  //    and failed finish() / save failure preserves legacy peer instead of wiping it.
+  {
+    TestStore store;
+    store.setKeys({kPeer1});
+    Admission admission;
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Legacy);
+
+    Registry registry;
+    const auto linkKey = registry.admit(1, 0, kFreshPeer, true);
+    registry.setSession(linkKey, Role::Owner, 50, 1);
+    auto ownerLink = registry.find(linkKey);
+    assert(!ownerLink.encrypted && admission.canPair(ownerLink));
+
+    // Failed fresh pairing preserves kPeer1 and removes unapproved kFreshPeer.
+    assert(admission.begin(ownerLink, false, 10));
+    admission.enterEncEvent({ownerLink.handle, 0, false, false, true, true, true});
+    assert(admission.observe(store, ownerLink, true, kFreshPeer, 11) ==
+           Proof::AwaitKeys);
+    admission.exitEncEvent();
+    assert(admission.writeOurSec(kFreshPeer, true, kAuthErr, [&] {
+      store.addKey(kFreshPeer);
+      return 0;
+    }) == 0);
+    assert(admission.writePeerSec(kFreshPeer, true, kAuthErr, [] { return 1; }) ==
+           1);
+    auto failedLink = ownerLink;
+    const auto failed = admission.finish(
+        store, failedLink, {true, true, true, kFreshPeer}, owner, 12);
+    assert(failed.current && !failed.accepted);
+    assert(admission.state() == State::Legacy && store.hasKeys(kPeer1) &&
+           !store.hasKeys(kFreshPeer));
+
+    // Save error during complete() preserves Legacy and cleans up unapproved key.
+    assert(admission.begin(ownerLink, false, 20));
+    admission.enterEncEvent({ownerLink.handle, 0, false, false, true, true, true});
+    assert(admission.observe(store, ownerLink, true, kFreshPeer, 21) ==
+           Proof::AwaitKeys);
+    admission.exitEncEvent();
+    assert(admission.writeOurSec(kFreshPeer, true, kAuthErr, [&] {
+      store.addKey(kFreshPeer);
+      return 0;
+    }) == 0);
+    assert(admission.writePeerSec(kFreshPeer, true, kAuthErr, [] { return 0; }) ==
+           0);
+    store.failSave = true;
+    auto saveErrLink = ownerLink;
+    const auto saveErr = admission.finish(
+        store, saveErrLink, {true, true, true, kFreshPeer}, owner, 22);
+    store.failSave = false;
+    assert(saveErr.current && !saveErr.accepted);
+    assert(admission.state() == State::Legacy && store.hasKeys(kPeer1) &&
+           !store.hasKeys(kFreshPeer));
+
+    // Successful fresh pairing transitions Legacy -> Active and drops old kPeer1.
+    assert(admission.begin(ownerLink, false, 30));
+    admission.enterEncEvent({ownerLink.handle, 0, false, false, true, true, true});
+    assert(admission.observe(store, ownerLink, true, kFreshPeer, 31) ==
+           Proof::AwaitKeys);
+    admission.exitEncEvent();
+    assert(admission.writeOurSec(kFreshPeer, true, kAuthErr, [&] {
+      store.addKey(kFreshPeer);
+      return 0;
+    }) == 0);
+    assert(admission.writePeerSec(kFreshPeer, true, kAuthErr, [] { return 0; }) ==
+           0);
+    auto okLink = ownerLink;
+    const auto ok = admission.finish(
+        store, okLink, {true, true, true, kFreshPeer}, owner, 32);
+    assert(ok.current && ok.accepted);
+    assert(admission.state() == State::Active && admission.peer() == kFreshPeer);
+    assert(store.hasKeys(kFreshPeer) && !store.hasKeys(kPeer1));
+  }
+
+  // 5. Multiple historical peers (2 and 3) are handled conservatively:
+  //    preserved on boot, transport-only, no direct promotion or implicit Pair,
+  //    retired -> erased -> fresh Pair, and maintenance boot still keeps transport.
+  for (int count : {2, 3}) {
+    TestStore store;
+    if (count == 2)
+      store.setKeys({kPeer1, kPeer2});
+    else
+      store.setKeys({kPeer1, kPeer2, kPeer3});
+
+    // Maintenance boot in Legacy keeps keys and LegacyRestored transport while
+    // disabling pairing and lifecycle mutations.
+    Admission maint;
+    assert(!maint.configure(store, owner, true));
+    assert(!maint.enabled() && maint.state() == State::Legacy);
+    assert(maint.legacyPeers().count == static_cast<uint8_t>(count));
+    Registry registry;
+    const auto linkKey = registry.admit(1, 0, kPeer2, true);
+    registry.setSession(linkKey, Role::Owner, 60, 1);
+    auto ownerLink = registry.find(linkKey);
+    maint.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(maint.observe(store, ownerLink, true, kPeer2, 2) ==
+           Proof::LegacyRestored);
+    maint.exitEncEvent();
+    assert(!maint.canPair(ownerLink));
+    assert(maint.change(store, Action::Retire, true) == Result::Denied);
+
+    // Normal boot preserves all historical peers conservatively.
+    Admission admission;
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Legacy);
+    assert(admission.legacyPeers().count == static_cast<uint8_t>(count));
+    admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, ownerLink, true, kPeer2, 10) ==
+           Proof::LegacyRestored);
+    admission.exitEncEvent();
+    ownerLink.encrypted = true;
+    ownerLink.legacyBond = true;
+    ownerLink.peerKey = kPeer2;
+    assert(!admission.canPair(ownerLink));
+    assert(!admission.promoteLegacy(store, ownerLink, owner, false));
+    assert(!admission.begin(ownerLink, false, 11));
+    // Even unencrypted, multi-peer Legacy refuses direct Pair until retired/erased.
+    auto unenc = ownerLink;
+    unenc.encrypted = false;
+    unenc.legacyBond = false;
+    assert(!admission.canPair(unenc));
+    assert(!admission.begin(unenc, false, 12));
+
+    // Retire -> reboot -> Cancel -> Legacy (never Active) -> Retire -> Erase.
+    assert(admission.change(store, Action::Retire, true) == Result::Ok);
+    assert(admission.state() == State::LegacyRetiring);
+    Admission afterRetireReboot;
+    assert(afterRetireReboot.configure(store, owner, false));
+    assert(afterRetireReboot.state() == State::LegacyRetiring);
+    // LegacyRestored still works in LegacyRetiring so Erase stays blocked while encrypted.
+    afterRetireReboot.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(afterRetireReboot.observe(store, ownerLink, true, kPeer1, 20) ==
+           Proof::LegacyRestored);
+    afterRetireReboot.exitEncEvent();
+    assert(afterRetireReboot.change(store, Action::Erase, true) ==
+           Result::Encrypted);
+    assert(afterRetireReboot.change(store, Action::Cancel, true) == Result::Ok);
+    assert(afterRetireReboot.state() == State::Legacy);
+    assert(afterRetireReboot.change(store, Action::Retire, false) == Result::Ok);
+
+    // Interrupted Erase (failErase, then failSave on None) never resurrects keys.
+    store.failErase = true;
+    assert(afterRetireReboot.change(store, Action::Erase, false) ==
+           Result::StorageError);
+    assert(store.decodedV2().state == State::Erasing);
+    store.failErase = false;
+    store.failSave = true;
+    assert(afterRetireReboot.change(store, Action::Erase, false) ==
+           Result::StorageError);
+    assert(store.keyPeers.empty() && store.decodedV2().state == State::Erasing);
+    store.failSave = false;
+
+    Admission afterEraseReboot;
+    assert(afterEraseReboot.configure(store, owner, false));
+    assert(afterEraseReboot.state() == State::None && store.keyPeers.empty() &&
+           store.decodedV2().state == State::None);
+    // Stray NimBLE key after explicit None is wiped on boot, never resurrected.
+    store.addKey(kPeer1);
+    assert(afterEraseReboot.configure(store, owner, false));
+    assert(afterEraseReboot.state() == State::None && store.keyPeers.empty());
+  }
+
+  // 6. Unclaim / forget() (including interrupted writes) must not resurrect keys.
+  {
+    TestStore store;
+    store.setKeys({kPeer1, kPeer2});
+    Admission admission;
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Legacy);
+
+    // Interrupted forget() after save(Erasing) before keepOnly().
+    store.failErase = true;
+    admission.forget(store);
+    assert(store.decodedV2().state == State::Erasing && store.hasKeys(kPeer1));
+    store.failErase = false;
+
+    // Reboot even with the same owner finishes wiping keys -> None.
+    Admission rebooted;
+    assert(rebooted.configure(store, owner, false));
+    assert(rebooted.state() == State::None && store.keyPeers.empty() &&
+           store.decodedV2().state == State::None);
+
+    // Interrupted forget() after keepOnly() before save(None).
+    store.hasV2 = false;
+    store.v2Bytes.clear();
+    store.setKeys({kPeer1});
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Legacy);
+    store.failSaveAfter = 1; // save(Erasing) succeeds, save(None) fails
+    admission.forget(store);
+    assert(store.keyPeers.empty() && store.decodedV2().state == State::Erasing);
+    store.failSaveAfter = -1;
+    assert(rebooted.configure(store, owner, false));
+    assert(rebooted.state() == State::None && store.decodedV2().state == State::None);
+
+    // Owner cleared in NVS before forget() ran: reboot sees owner mismatch and wipes.
+    store.hasV2 = false;
+    store.v2Bytes.clear();
+    store.setKeys({kPeer1});
+    assert(admission.configure(store, owner, false));
+    assert(admission.state() == State::Legacy);
+    assert(rebooted.configure(store, Owner{}, false));
+    assert(rebooted.state() == State::None && store.keyPeers.empty() &&
+           store.decodedV2().state == State::None);
+  }
+
+  // 7. linkClosed() clears legacy proof and cancels an open pairing window.
+  {
+    TestStore store;
+    store.setKeys({kPeer1});
+    Admission admission;
+    assert(admission.configure(store, owner, false));
+    Registry registry;
+    const auto linkKey = registry.admit(1, 0, kPeer1, true);
+    registry.setSession(linkKey, Role::Owner, 70, 1);
+    auto ownerLink = registry.find(linkKey);
+    admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
+    assert(admission.observe(store, ownerLink, true, kPeer1, 2) ==
+           Proof::LegacyRestored);
+    admission.exitEncEvent();
+    ownerLink.encrypted = true;
+    ownerLink.legacyBond = true;
+    assert(admission.canPair(ownerLink));
+    // Stale generation cannot clear live proof.
+    auto staleKey = linkKey;
+    staleKey.generation += 99;
+    assert(!admission.linkClosed(staleKey));
+    assert(admission.canPair(ownerLink));
+    // Closing the actual link clears the proof.
+    assert(!admission.linkClosed(linkKey));
+    assert(!admission.canPair(ownerLink));
+    assert(!admission.promoteLegacy(store, ownerLink, owner, false));
+  }
 }
 
 int main() {
   radioAndTransport();
   classification();
+  bondCodec();
   bondLifecycle();
   bondAdmission();
+  bondUpgradeAndRecovery();
   std::cout << "Two-link transport and bond lifecycle checks passed\n";
 }

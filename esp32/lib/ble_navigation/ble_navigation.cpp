@@ -3531,7 +3531,8 @@ static bool ownerOperationBusy() {
 }
 
 // Host task only. An active bond can carry media even with no app session.
-// A retiring one proves encryption for the erase check but carries no media.
+// A retiring or legacy bond proves encryption for the erase check but carries
+// no media.
 static void publishMedia() {
   if (!BICINO_TWO_LINK) return;
   const auto owner = ownerLink();
@@ -3550,34 +3551,51 @@ static void publishMedia() {
   pairingWindowOpen.store(music_bond::pairing());
   const bool pairable = !firmware_maintenance::active() && owner.signedIn() &&
       owner.clientVersion >= device_capabilities_protocol::TWO_LINK_CLIENT_VERSION &&
-      music_bond::state() != music_bond::State::Retiring;
+      music_bond::canPair(owner);
   apple_media::updateLinks(media, pairable, music_bond::pairing());
 }
 
-static void acceptMediaProof(const Link &link, bool accepted) {
+static void applyMediaProof(const Link &link, music_bond::Proof proof) {
+  const bool proven = proof == music_bond::Proof::Restored;
+  const bool legacy = proof == music_bond::Proof::LegacyRestored;
   Link replace;
   withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
-    if (!r.find(link).connected) return;
+    const auto existing = r.find(link);
+    if (!existing.connected) return;
     for (const auto &slot : r.slots()) {
-      if (slot.connected && slot != link && accepted && slot.bondProven) {
+      if (slot.connected && slot != link && proven &&
+          (slot.bondProven || slot.legacyBond)) {
         replace = slot;
-        r.update(slot, [](Link &s) { s.media = false; });
+        r.update(slot, [](Link &s) {
+          s.media = false;
+          s.bondProven = false;
+          s.legacyBond = false;
+        });
       }
     }
+    const bool hadMedia = existing.bondProven || existing.media;
     r.update(link, [&](Link &slot) {
       slot.peerKey = link.peerKey;
       slot.encrypted = link.encrypted;
-      slot.bondProven = accepted;
+      slot.bondProven = proven;
+      slot.legacyBond = legacy;
+      if (!proven) slot.media = false;
     });
-    if (!accepted) r.restartWindow(link, millis());
+    if (!proven && hadMedia) r.restartWindow(link, millis());
   });
   if (replace.connected)
     requestOwnershipDisconnect(replace, ble_disconnect_diagnostics::LocalCause::OwnershipLost);
-  if (link.encrypted && !accepted)
+  if (link.encrypted && !proven && !legacy)
     requestOwnershipDisconnect(link, ble_disconnect_diagnostics::LocalCause::OwnershipLost);
   publishMedia();
   advertisingChanged.store(true);
   ui_scheduler::notify(ui_scheduler::WakeReason::Ble);
+}
+
+static void acceptMediaProof(const Link &link, bool accepted) {
+  applyMediaProof(link, accepted ? music_bond::Proof::Restored
+                                 : (link.encrypted ? music_bond::Proof::Reject
+                                                   : music_bond::Proof::None));
 }
 
 static void updateLinkSecurity(ble_gap_event *event) {
@@ -3596,7 +3614,7 @@ static void updateLinkSecurity(ble_gap_event *event) {
   }
   const auto proof = music_bond::observe(link, link.encrypted, link.peerKey);
   if (proof == music_bond::Proof::AwaitKeys) return;
-  acceptMediaProof(link, proof == music_bond::Proof::Restored);
+  applyMediaProof(link, proof);
 }
 
 static void serviceMediaPolicy() {
@@ -3634,10 +3652,15 @@ static std::string ownerLinkCommand(const Link &source, const std::string &comma
       command.find_first_not_of("0123456789abcdef", 12) != std::string::npos))
     return "ERROR|bad_request";
   bool anyEncrypted = false;
+  bool sourceEncrypted = false;
   bool couldAdmit = false;
   withLinkRegistry(portMAX_DELAY, [&](const Registry &r) {
-    for (const auto &s : r.slots())
-      anyEncrypted |= s.connected && s.encrypted && s.bondProven;
+    for (const auto &s : r.slots()) {
+      const bool enc =
+          s.connected && s.encrypted && (s.bondProven || s.legacyBond);
+      anyEncrypted |= enc;
+      if (s == source) sourceEncrypted = enc;
+    }
     couldAdmit = twoLinkAvailable.load() &&
         (r.count() < ble_link_snapshot::kMaxLinks || r.byRole(LinkRole::Watch).connected);
   });
@@ -3654,13 +3677,15 @@ static std::string ownerLinkCommand(const Link &source, const std::string &comma
     publishMedia();
   }
   const auto state = music_bond::state();
+  const bool reportEncrypted = state != State::None && anyEncrypted;
   const char *name = state == State::None ? "none" :
-      state == State::Retiring ? "retiring" :
-      source.bondProven && source.encrypted ? "encrypted" : "stored";
+      (state == State::Retiring || state == State::LegacyRetiring ||
+       state == State::Erasing) ? "retiring" :
+      sourceEncrypted ? "encrypted" : "stored";
   if (status && couldAdmit && command.size() > 13 && command[12] == 'f')
     fastRecoveryStartedMs.store(now ? now : 1);
   return std::string("LINK_STATUS|") + (status ? command.substr(12) : "bond") +
-         (couldAdmit ? "|1|" : "|0|") + name + (anyEncrypted ? "|1" : "|0") +
+         (couldAdmit ? "|1|" : "|0|") + name + (reportEncrypted ? "|1" : "|0") +
          (watchLeads ? "|1" : "|0");
 }
 
@@ -8029,6 +8054,7 @@ public:
       endOwnerTransport(link.localCause != 0);
       resetOwnerCapabilities();
     }
+    music_bond::linkClosed(link);
     apple_media::linkClosed(link);
     publishMedia();
     if (!server->connected) {
@@ -9154,7 +9180,8 @@ void BLENavigationServer::init(const char *deviceName) {
   pServer = NimBLEDevice::createServer();
   pServer->advertiseOnDisconnect(false);
   ble_npl_event_init(&linkPolicyEvent, applyLinkPolicy, nullptr);
-  music_bond::configure(callbackLink, acceptMediaProof, maintenanceBoot);
+  music_bond::configure(callbackLink, acceptMediaProof, maintenanceBoot,
+                        deviceOwnershipReady);
   apple_media::configurePairRequest(requestMusicPairing);
   pServer->setCallbacks(new MyBLEServerCallbacks(this));
 
