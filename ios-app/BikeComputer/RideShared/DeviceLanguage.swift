@@ -88,6 +88,27 @@ nonisolated enum DeviceLanguageNavigationGateV1 {
     }
 }
 
+/// Only the connected device that triggered a navigation warning may use
+/// its shortcut. Keep the firmware screen scoped to that device even if
+/// the phone reconnects to another Bicino while the warning is open.
+nonisolated struct NavigationFirmwarePrompt: Equatable, Sendable {
+    let deviceID: String
+
+    init?(deviceID: String?, navigating: Bool, ready: Bool,
+          receivedCapabilities: Bool, supportsDeviceLanguage: Bool) {
+        guard let deviceID, !deviceID.isEmpty, navigating, ready,
+              DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(
+                hasReceivedCapabilities: receivedCapabilities,
+                supportsDeviceLanguage: supportsDeviceLanguage
+              ) else { return nil }
+        self.deviceID = deviceID
+    }
+
+    func isConnected(to connectedDeviceID: String?, ready: Bool) -> Bool {
+        ready && deviceID == connectedDeviceID
+    }
+}
+
 /// Each paired device has its own choice. Do not migrate one rider's
 /// preference to a second bike or restore it after the bike was forgotten.
 nonisolated struct DeviceLanguagePreferences {

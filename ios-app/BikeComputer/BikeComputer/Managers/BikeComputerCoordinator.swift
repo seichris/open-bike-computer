@@ -251,6 +251,7 @@ class BikeComputerCoordinator: ObservableObject {
 
     // Alerts
     @Published var alert = AlertState()
+    @Published var navigationFirmwarePrompt: NavigationFirmwarePrompt?
 
     // MARK: - Private State
 
@@ -361,24 +362,30 @@ class BikeComputerCoordinator: ObservableObject {
         bleManager.$signalStrength
             .assign(to: &$signalStrength)
 
-        // Negotiation may complete after a ride has already started.
-        // Offer the update once when both conditions become true.
+        // The rider can start on the phone before authentication or CAP2.
+        // Dismissal sticks for this ride and connection until eligibility
+        // changes. Neither this prompt nor its shortcut starts an install.
         Publishers.CombineLatest4(
             navEngine.$isNavigating, bleManager.$isNavigationReady,
             bleManager.$hasReceivedDeviceCapabilities, bleManager.$supportsDeviceLanguage
         )
-        .map { navigating, ready, received, supported in
-            navigating && ready && DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(
-                hasReceivedCapabilities: received, supportsDeviceLanguage: supported)
+        .combineLatest(bleManager.$connectedDeviceID)
+        .map { status, id in
+            let (navigating, ready, received, supported) = status
+            return NavigationFirmwarePrompt(
+                deviceID: id, navigating: navigating, ready: ready,
+                receivedCapabilities: received, supportsDeviceLanguage: supported)
         }
         .removeDuplicates()
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] needsUpdate in
-            guard let self, needsUpdate, self.bleManager.navigationRequiresFirmwareUpdate,
-                  self.navEngine.isNavigating, self.bleManager.isNavigationReady else { return }
-            self.alert.message = String(localized: "Update your Bicino's firmware to see turn directions on it.")
-            self.alert.isShowing = true
-            self.runAutomaticFirmwareUpdateCheck(attempt: 0)
+        .sink { [weak self] prompt in
+            guard let self else { return }
+            if let prompt {
+                guard self.navEngine.isNavigating, self.bleManager.navigationRequiresFirmwareUpdate,
+                      prompt.isConnected(to: self.bleManager.connectedDeviceID,
+                                         ready: self.bleManager.isNavigationReady) else { return }
+            }
+            self.navigationFirmwarePrompt = prompt
         }
         .store(in: &cancellables)
 

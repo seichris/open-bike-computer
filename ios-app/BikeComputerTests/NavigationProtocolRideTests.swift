@@ -8328,6 +8328,21 @@ extension NavigationProtocolTests {
         assert(DeviceLanguageRecordV1(payload: Data([1, 0x01, 0x00, 3, 0])) == nil,
                "the active language is one of the available ones")
 
+        func prompt(_ id: String? = "A", navigating: Bool = true, ready: Bool = true,
+                    received: Bool = true, supported: Bool = false) -> NavigationFirmwarePrompt? {
+            NavigationFirmwarePrompt(deviceID: id, navigating: navigating, ready: ready,
+                                     receivedCapabilities: received, supportsDeviceLanguage: supported)
+        }
+        assert(prompt(nil) == nil && prompt("") == nil)
+        assert(prompt(navigating: false) == nil && prompt(ready: false) == nil)
+        assert(prompt(received: false) == nil && prompt(supported: true) == nil)
+        let update = prompt()!
+        assert(update == prompt("A") && update != prompt("B"))
+        assert(update.isConnected(to: "A", ready: true))
+        assert(!update.isConnected(to: "A", ready: false))
+        assert(!update.isConnected(to: nil, ready: true))
+        assert(!update.isConnected(to: "B", ready: true))
+
         assert(!DeviceLanguageNavigationGateV1.requiresFirmwareUpdate(hasReceivedCapabilities: false,
                                                                      supportsDeviceLanguage: false),
                "no update is asked for before the capabilities arrive")
@@ -8386,6 +8401,8 @@ extension NavigationProtocolTests {
 
         assert(manager.handleDeviceCapabilitiesNotification(header), "capabilities without the language are accepted")
         assert(!manager.supportsDeviceLanguage, "the language needs extended bit 12")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: nil),
+                    "an older board leaves the phone's map languages alone")
         assert(manager.navigationRequiresFirmwareUpdate, "older firmware is asked to update before it navigates")
         assert(!manager.sendNavigationData("2|120|Turn left onto Main Street"),
                "no turn reaches firmware without the device language")
@@ -8415,6 +8432,8 @@ extension NavigationProtocolTests {
         assertEqual(languagePackets().count, 3, "the rider's own choice reaches the device")
         assertEqual(readInt32LE(languagePackets()[2], offset: 5), 4, "Italian is language 4")
         assertEqual(manager.deviceLanguagePickerSelection, .it, "the picker shows the supported override")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: .it),
+                    "new maps prioritize the override")
         manager.deviceLanguageOverride = nil
         assertEqual(readInt32LE(languagePackets().last!, offset: 5), 0, "without a choice the app's language returns")
         assert(manager.deviceLanguagePickerSelection == nil, "an unsupported app language still follows the app")
@@ -8425,9 +8444,13 @@ extension NavigationProtocolTests {
         manager.deviceLanguageOverride = .fr
         assertEqual(manager.deviceLanguageOverride, .fr, "the saved choice is retained")
         assertEqual(manager.deviceLanguagePickerSelection, .en, "the picker shows the actual override fallback")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: .en),
+                    "new map labels use the same fallback as the device")
         assertEqual(manager.deviceLanguageRecord?.activeLanguage, .en, "the bike uses English for unsupported French")
         manager.deviceLanguageOverride = nil
         assert(manager.deviceLanguagePickerSelection == nil, "clearing a stale override selects follow-app")
+        assertEqual(manager.offlineMapLabelProfile, OfflineMapJobRequest.labelProfile(for: .de),
+                    "resetting the choice restores the app language for maps")
         assertEqual(readInt32LE(languagePackets().last!, offset: 5), 1, "clearing a stale override restores German")
         appLanguage = .fr
         NotificationCenter.default.post(name: NSLocale.currentLocaleDidChangeNotification, object: nil)

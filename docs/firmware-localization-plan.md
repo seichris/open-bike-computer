@@ -719,9 +719,9 @@ gate.
   failing. Not yet measured on hardware.
 - How full FFat is on real devices, and how full the LVGL pool runs. Neither
   is measured anywhere.
-- How the "preferred" language of a map's street labels is chosen. It should
-  follow the same language as the device once this lands; I did not read
-  that path.
+- Resolved for new maps. The [street-name profile](device-strings.md#street-names-on-offline-maps)
+  puts the negotiated device language first. Changing the language leaves
+  installed maps intact until the rider chooses to update them.
 
 ## How the numbers were measured
 

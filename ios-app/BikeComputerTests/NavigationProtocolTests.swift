@@ -1115,6 +1115,7 @@ struct NavigationProtocolTests {
         await testOfflineMapCatalogShareAndLinkContracts()
         await testOfflineMapCapabilitiesContract()
         await testOfflineMapClientRejectsUnsupportedRendererWithoutDowngrade()
+        testStreetLabelLanguagePriority()
         testStreetLabelMapContract()
         testBikeMapStreamGoldenVector()
         testBikeMapPOIIndexValidation()
@@ -10524,6 +10525,41 @@ struct NavigationProtocolTests {
             ),
             "renderer target 4 is refused before transfer without contour support"
         )
+    }
+
+    static func testStreetLabelLanguagePriority() {
+        func profile(_ language: RideBLEDeviceLanguageV1?, _ phone: [String]) -> OfflineMapJobRequest.LabelProfile {
+            OfflineMapJobRequest.labelProfile(for: language, phoneLanguages: phone)
+        }
+        let phone = ["en_us", "en-US", "it", "de-AT", "fr-CA"]
+        assertEqual(profile(nil, phone).preferredLanguages, ["en-US", "it", "de-AT"],
+                    "a map without a negotiated device keeps the phone's language order")
+        assertEqual(profile(nil, ["1a", "en--UK", "broken tag", "fr-123456789", ""]).preferredLanguages, ["en"],
+                    "invalid label tags cannot make the map job invalid")
+        assertEqual(profile(.de, phone).preferredLanguages, ["de-AT", "en-US", "it"],
+                    "promote a matching regional spelling without duplicating it")
+        assertEqual(profile(.fr, phone).preferredLanguages, ["fr-CA", "en-US", "it"],
+                    "select the matching region before limiting the request to three languages")
+        assertEqual(profile(.es, phone).preferredLanguages, ["es", "en-US", "it"],
+                    "a device override can add a language missing on the phone")
+        assertEqual(profile(.it, []).preferredLanguages, ["it"], "the international fallback is separate")
+        assertEqual(profile(.zhHans, ["zh-Hant", "en"]).preferredLanguages, ["zh-Hans", "zh-Hant", "en"],
+                    "the Chinese scripts are distinct")
+        let traditional = profile(.zhHant, ["zh_Hant_TW", "zh-Hans", "en"])
+        assertEqual(traditional.preferredLanguages, ["zh-Hant", "zh-Hant-TW", "zh-Hans"],
+                    "look up the exact Chinese script before falling back to a region or base")
+        let bounds = OfflineMapBounds(center: CLLocationCoordinate2D(latitude: 35, longitude: 136), sideLengthKm: 5)
+        let base = OfflineMapJobRequest.customBBox(bounds, labels: traditional)
+        for request in [base, base.withTopography(true, terrain: true), base.withMapPois(true)] {
+            let submission = request.forDevice(firmwareVersion: "1.0.0")
+                .identified(clientInstallationId: "test", clientRequestId: "language", installOnDevice: true)
+            assertEqual(submission.labels, traditional, "the job retains the selected languages through negotiation")
+            let encoded = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(submission)) as! [String: Any]
+            let labels = encoded["labels"] as! [String: Any]
+            assertEqual(labels["preferredLanguages"] as? [String], traditional.preferredLanguages,
+                        "the ordered list reaches the map job")
+            assertEqual(labels["internationalFallback"] as? String, "en", "preserve the international fallback")
+        }
     }
 
     static func testStreetLabelMapContract() {

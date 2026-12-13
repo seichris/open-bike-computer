@@ -98,6 +98,22 @@ tools/dev-env python3 tools/generate_ride_stats_preview.py --lvgl-source /path/t
    for Chinese. Names use the advertised Latin repertoire.
 5. Review and regenerate the screen baseline as described below.
 
+## Street names on offline maps
+
+When a connected Bicino reports its languages, new map jobs put the
+Bicino’s selected language first, including the English fallback if needed.
+The phone keeps a matching regional spelling such as fr-CA. For Chinese it
+requests zh-Hans or zh-Hant explicitly so the extractor can find that script
+before falling back to a generic Chinese name. Other iPhone preferences fill
+the remaining places in order, up to three languages. Without a language
+record, the phone uses its own list. English remains the international fallback.
+
+Each map stores the available spellings and glyphs when it is built. Changing
+the Bicino language leaves existing maps intact. To change the street names
+on the active map, use the map language update in Settings. Local, Preferred
+and Local + Preferred choose among the installed spellings independently
+on Map and Map + Navigation. Availability depends on the source map data.
+
 ## Song and artist names
 
 Apple Media Service sends title, artist and album directly to the firmware.
@@ -187,6 +203,13 @@ A shallow checkout fetches that exact commit when needed. Refreshing fixtures
 only writes `new-*.json` after both readers pass and the original writer
 reproduces the archived bytes. The archive schema is unchanged. The device
 language protocol still requires the firmware rollout before the companion.
+
+When navigation starts on an older Bicino, the iPhone waits for a
+capability reply before displaying **Check for Firmware Update**. Tapping
+it opens the regular update and storage migration controls for that
+Bicino. The rider confirms installation separately. Dismissing the
+warning keeps navigation on the phone. If another device connects,
+the original shortcut cannot install an update on the new device.
 
 ## Tests
 
