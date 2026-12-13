@@ -670,7 +670,7 @@
         "centerX": 233,
         "confidence": "derived",
         "assumption": "lines = content height / 16; only the notice is shown",
-        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+        "source": "mapOperationViews.hpp DeferredShutdown: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14) or 16 px for Chinese; y for the 3-line English text, centerY fixed"
       },
       "rect410x502": {
         "font": 14,
@@ -682,7 +682,7 @@
         "centerX": 205,
         "confidence": "derived",
         "assumption": "lines = content height / 16; only the notice is shown",
-        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+        "source": "mapOperationViews.hpp DeferredShutdown: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14) or 16 px for Chinese; y for the 3-line English text, centerY fixed"
       },
       "epaper480x800": {
         "font": 14,
@@ -694,20 +694,20 @@
         "centerX": 240,
         "confidence": "derived",
         "assumption": "lines = content height / 16; only the notice is shown",
-        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+        "source": "mapOperationViews.hpp DeferredShutdown: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14) or 16 px for Chinese; y for the 3-line English text, centerY fixed"
       }
     },
     "MapUploadProgress": {
       "round466": {
         "font": 24,
-        "x": 32,
-        "y": 336,
-        "width": 402,
+        "x": 48,
+        "y": 227,
+        "width": 370,
         "lines": 2,
         "align": "center",
         "centerX": 233,
         "confidence": "exact",
-        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+        "source": "mapOperationViews.hpp: panel (W-64)x120 on lv_layer_top, CENTER +40, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
       },
       "rect410x502": {
         "font": 24,
@@ -718,7 +718,7 @@
         "align": "center",
         "centerX": 205,
         "confidence": "exact",
-        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+        "source": "mapOperationViews.hpp: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
       },
       "epaper480x800": {
         "font": 24,
@@ -729,7 +729,7 @@
         "align": "center",
         "centerX": 240,
         "confidence": "exact",
-        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+        "source": "mapOperationViews.hpp: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
       }
     },
     "MusicNeedsTouchScreen": {
@@ -1010,7 +1010,7 @@
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
@@ -1020,7 +1020,7 @@
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryGasStations": {
@@ -1032,17 +1032,17 @@
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
         "x": 261,
         "y": 217,
-        "width": 106,
+        "width": 120,
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryRestaurants": {
@@ -1054,17 +1054,17 @@
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
         "x": 261,
         "y": 121,
-        "width": 106,
+        "width": 120,
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryShops": {
@@ -1076,17 +1076,17 @@
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
-        "x": 89,
+        "x": 75,
         "y": 134,
-        "width": 106,
+        "width": 120,
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryToilets": {
@@ -1098,17 +1098,17 @@
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
-        "x": 89,
+        "x": 75,
         "y": 217,
-        "width": 106,
+        "width": 120,
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyChooseCategories": {
@@ -1139,72 +1139,72 @@
       "round466": {
         "font": 14,
         "x": 209,
-        "y": 368,
+        "y": 363,
         "width": 48,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "exact",
-        "source": "close button mainScr.cpp:2081-2088: lv_btn 80x34 BOTTOM_MID -7 in the chooser; label (14) centred; width = button content (pad_hor 16), button 80 is the clip"
+        "source": "nearbyScr.cpp nearbyMarkerTap: centred label in an 80x34 button at BOTTOM_MID -7, 16 px horizontal button padding."
       },
       "rect410x502": {
         "font": 14,
         "x": 181,
-        "y": 404,
+        "y": 423,
         "width": 48,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "exact",
-        "source": "close button mainScr.cpp:2081-2088: lv_btn 80x34 BOTTOM_MID -7; label (14) centred; width = button content"
+        "source": "nearbyScr.cpp nearbyMarkerTap: centred label in an 80x34 button at BOTTOM_MID -7, 16 px horizontal button padding."
       }
     },
     "NearbyChooserRow": {
       "round466": {
         "font": 14,
         "x": 101,
-        "y": 109,
-        "width": 260,
+        "y": 115,
+        "width": 262,
         "lines": 1,
         "align": "center",
-        "centerX": 231,
+        "centerX": 232,
         "confidence": "exact",
-        "source": "chooser row mainScr.cpp:2049-2079: list (chooser width-20) at TOP_MID +34, rows lv_btn (list width-8)x37 at (2,row*42); label \"%s  %s\" (name + two spaces + distance) content-sized, centred, no font (14); width = row button content (292-32); y for row 0"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 300 px list at TOP_MID +34, 294x37 rows at (2, row*42), centred label with 16 px horizontal button padding. First visible row."
       },
       "rect410x502": {
         "font": 14,
         "x": 73,
-        "y": 109,
-        "width": 260,
+        "y": 92,
+        "width": 262,
         "lines": 1,
         "align": "center",
-        "centerX": 203,
+        "centerX": 204,
         "confidence": "exact",
-        "source": "chooser row mainScr.cpp:2049-2079: list (chooser width-20) at TOP_MID +34, rows lv_btn (list width-8)x37 at (2,row*42); label \"%s  %s\" (name + two spaces + distance) content-sized, centred, no font (14); width = row button content (292-32); y for row 0"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 300 px list at TOP_MID +34, 294x37 rows at (2, row*42), centred label with 16 px horizontal button padding. First visible row."
       }
     },
     "NearbyChooserTitle": {
       "round466": {
         "font": 14,
-        "x": 91,
-        "y": 73,
-        "width": 284,
+        "x": 83,
+        "y": 79,
+        "width": 300,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "exact",
-        "source": "chooser heading mainScr.cpp:2044-2048: chooser card min(W-70,320) x min(H-95,430) centred (mainScr.cpp:2243-2246), theme card pad 16 + border 2; heading content-sized (no font -> 14), TOP_MID +8; width = chooser content width"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 320 px chooser with 10 px horizontal padding, title at TOP_MID +8."
       },
       "rect410x502": {
         "font": 14,
-        "x": 63,
-        "y": 73,
-        "width": 284,
+        "x": 55,
+        "y": 56,
+        "width": 300,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "exact",
-        "source": "chooser heading mainScr.cpp:2044-2048: chooser card 320x407 centred, theme card pad 16 + border 2; heading content-sized (14), TOP_MID +8; width = chooser content width"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 320 px chooser with 10 px horizontal padding, title at TOP_MID +8."
       }
     },
     "NearbySearchFurther": {

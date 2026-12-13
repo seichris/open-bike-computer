@@ -111,7 +111,7 @@ void showGuidance(const Instruction *instruction) {
 void favourites(std::initializer_list<const char *> names) {
   static uint32_t revision = 0;
   auto &catalog = render_state::destinations;
-  catalog = {};
+  catalog = DestinationCatalogSnapshot{};
   catalog.generation = 7;
   catalog.revision = ++revision;
   for (const char *name : names) {

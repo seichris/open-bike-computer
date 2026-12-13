@@ -52,7 +52,7 @@ void reset() {
   ble.connected = true;
   ble.authenticated = true;
   ownershipPairingCode = false;
-  destinations = {};
+  destinations = DestinationCatalogSnapshot{};
   destinationStatus = {};
   batteryPercent = 76;
   batteryCharging = false;

@@ -261,7 +261,9 @@ int main() {
         # matches in the searched coverage. Mixed groups retain their badge.
         source = NEARBY_SCREEN.read_text()
         service = fragment(source, "void serviceNearbyScreen(uint32_t nowMs) {")
-        self.assertIn("nearby.selectedMask, categories, count", service)
+        self.assertIn("nearbyShowResults();", service)
+        self.assertIn("nearby.selectedMask, categories, count",
+                      fragment(source, "static void nearbyShowResults()"))
         markers = fragment(source, "void refreshNearbyMarkers(uint32_t nowMs) {")
         self.assertIn("const bool mixed = placed.category == 0;", markers)
         self.assertIn("mixed ? LV_OPA_COVER : LV_OPA_TRANSP", markers)
@@ -290,9 +292,11 @@ struct Result {
 } replacement;
 struct {
   void *status=nullptr;
+  Text statusMessage=Text::NearbyFinding;
   double radiusM=10000;
   uint32_t selectedMask=(1U<<1U)|(1U<<2U), querySequence=1;
   bool haveResults=true;
+  Result result;
 } nearby;
 std::string displayed;
 void lv_label_set_text(void *,const char *text) {displayed=text;}
@@ -310,7 +314,10 @@ void lv_label_set_text_fmt(void *,const char *format,...) {
 }
 '''
         fixture += fragment(source, "static unsigned nearbyRadiusKm() {")
-        fixture += "\nvoid refreshStatus() {\n"
+        fixture += fragment(source, "static void nearbySetStatus(")
+        fixture += fragment(source, "static void nearbyShowResults()")
+        fixture += fragment(source, "static void nearbyRefreshStatus()")
+        fixture += "\nvoid refreshStatus() {\nnearby.result=replacement;\n"
         fixture += fragment(source, "switch (replacement.status)")
         fixture += r'''
 }
@@ -330,6 +337,21 @@ int main() {
   assert(displayed=="No matching places within 10 km in this map");
   nearby.radiusM=25000; refreshStatus();
   assert(displayed=="No matching places within 25 km in this map");
+  // Simulate the worker reusing its buffer while a status is on screen.
+  replacement.count=3; replacement.coverageComplete=false;
+  i18n::setActiveLanguage(i18n::LanguageId::German);
+  nearbyRefreshStatus();
+  char expected[256];
+  snprintf(expected,sizeof(expected),tr(Text::NearbyNoMatchesComplete),25U);
+  assert(displayed==expected);
+  nearbySetStatus(Text::NearbyFinding);
+  i18n::setActiveLanguage(i18n::LanguageId::English);
+  nearbyRefreshStatus();
+  assert(displayed==tr(Text::NearbyFinding));
+  replacement.status=map_nearby_storage::Status::Cancelled; refreshStatus();
+  i18n::setActiveLanguage(i18n::LanguageId::German);
+  nearbyRefreshStatus();
+  assert(displayed==tr(Text::NearbyInterruptedStale));
 }
 '''
         self.run_fixture(fixture)
@@ -362,6 +384,7 @@ struct Nearby {
   double radiusM=10000;
   map_nearby_query::Position lastQueryPosition;
   void *status=nullptr;
+  Text statusMessage=Text::NearbyFinding;
 } nearby;
 const char *lastStatus=nullptr;
 void lv_label_set_text(void *, const char *text) { lastStatus=text; }
@@ -379,6 +402,7 @@ struct View {
 } mapView;
 '''
         fixture += fragment(source, "static bool nearbyFreshPosition(")
+        fixture += "\n" + fragment(source, "static void nearbySetStatus(")
         fixture += "\n" + fragment(source, "static void nearbyStartSearch(")
         fixture += "\n" + fragment(source, "static bool nearbyRefreshPosition(")
         fixture += "\nvoid retrySearch(uint32_t nowMs) {\n"
@@ -634,6 +658,7 @@ struct Nearby {
   bool querying=true, haveResults=false;
   uint32_t querySequence=42, lastQueryMs=0;
   void *status=nullptr;
+  Text statusMessage=Text::NearbyFinding;
 } nearby;
 void lv_label_set_text(void *, const char *) {}
 struct View {
@@ -646,7 +671,9 @@ struct View {
         # its actual production body too, rather than substituting a policy mock.
         if "bool nearbySearchIsCurrent(" in header:
             fixture += fragment(header, "bool nearbySearchIsCurrent(")
-        fixture += "\n} mapView;\nvoid retry(uint32_t nowMs) {\n"
+        fixture += "\n} mapView;\n"
+        fixture += fragment(source, "static void nearbySetStatus(")
+        fixture += "\nvoid retry(uint32_t nowMs) {\n"
         fixture += fragment(source, "  if (nearby.querying &&")
         fixture += r'''
 }

@@ -144,15 +144,6 @@ NOT_RENDERED: list[dict] = [
         "coveredBy": "esp32sim boot and navigation runs, and the per-board check",
     },
     {
-        "screen": "nearby",
-        "states": "all",
-        "reason": "nearbyScr.cpp exists only with MAP_POIS_RUNTIME_ENABLED "
-                  "(the *_REMOTE_DEBUG and POI qualification images) and draws "
-                  "from the map's POI index",
-        "coveredBy": "esp32sim with a map card and the POI lifecycle "
-                     "qualification; not in ordinary or production images",
-    },
-    {
         "screen": "world-radio",
         "states": "all",
         "reason": "developer image only (English only, not localized); it needs "
@@ -161,7 +152,7 @@ NOT_RENDERED: list[dict] = [
     },
     {
         "screen": "boot, firmware update, map transfer and power-off panels",
-        "states": "all",
+        "states": "except map activation progress and the deferred shutdown notice",
         "reason": "drawn from src/main.cpp and the update/transfer owners, which "
                   "depend on the boot sequence, OTA and the Wi-Fi server",
         "coveredBy": "esp32sim boot runs and the per-board update and map "
@@ -279,10 +270,16 @@ def build(lvgl: Path, directory: Path) -> dict[str, Path]:
     ]
     for panel, (board, _, _, _) in PANELS.items():
         sources = list(HARNESS_SOURCES) + list(COMMON_SOURCES) + fonts
+        definitions = board
+        if board != "WAVESHARE_EPAPER_397":
+            # These development images use the same AMOLED panels. The
+            # map index is simulated, the Nearby UI and callbacks are real.
+            definitions += " MAP_POIS_RUNTIME_ENABLED=1"
+            sources.append("tools/device_screen_render/scenes_nearby.cpp")
         joined = " ".join(f'"{tree / source}"' for source in sources)
         lines += [
             f"add_executable(render_{panel} {joined})",
-            f"target_compile_definitions(render_{panel} PRIVATE {board})",
+            f"target_compile_definitions(render_{panel} PRIVATE {definitions})",
             f'target_include_directories(render_{panel} PRIVATE "{directory}/config" '
             + " ".join(f'"{tree / folder}"' for folder in INCLUDE_FOLDERS)
             + f' "{lvgl}/src")',

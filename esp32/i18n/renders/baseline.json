@@ -31,7 +31,7 @@
    "round": false
   }
  },
- "frameCount": 2265,
+ "frameCount": 2467,
  "frames": [
   {
    "screen": "battery-status",
@@ -5467,6 +5467,462 @@
    "panel": "round466",
    "language": "zh-Hant",
    "sha256": "47106bd154484d450b06a9808a3903d3d0298ca908c559637cfd658c74b2251e",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "epaper480x800",
+   "language": "de",
+   "sha256": "d230a86e970b827eab218a53643ec39f4007c44f93c0b6194dddca13f76373b2",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "epaper480x800",
+   "language": "en",
+   "sha256": "f8ac0644081ebcec81eaf0d641c8ea998d60c1a394b3ff5f0233bb852caf2d7c",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "epaper480x800",
+   "language": "es",
+   "sha256": "8e2bd6881e15a7cdf9cff474b663b9e6d048810c7b93de56f45cebf7839a14e6",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "epaper480x800",
+   "language": "fr",
+   "sha256": "a84131cf6d9479e036143d6f98de2b8a3ed3bfb0619584fe9739935bf20b84e2",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "epaper480x800",
+   "language": "it",
+   "sha256": "2e7130bea586fdb983a779e7eb03e0767c6ba284083afff4a0dd3829ab1930b1",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "01ba7246000a72131ade1104a21f8b04004b539c2d09bbb01ca69a6cbd8717a9",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "9d38cdb7995ac37e4a3604cd97c1b5164a91731aa39d9c2148be6f99ff8cb528",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "63bc7256b049bce9b176766fd7db171b58563851373f578f95c95c798ef149fb",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "3e9813a0f3763f5eff12382191c1ed15113f27305316889fca9cab12e0caf63b",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "c4d2fe9f6ff3bf2ea4c214d258b111af7c9a9d3e08163a540f13d4b45b75a56a",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "8a67f5299da5729217ec5dba0d8dd9e1329c2a4eb747d69debcbdb473b97db26",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "d064cb770a5e7a73c29047b278e40f16334d9f63edfec3e0e50185c7df2c0d7d",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "ab72fb12c126eb828a8819fafdadc1068f91408f81ca1ad7c6838d66775b08f3",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "e2f7da0e07066e8d1721f63d0abb2aaa23d1e3239a280b7c12d4ad83d10f5b0a",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "3794b9eb5c128536f5d1685f16f8112953ac6ec44e96c84308a98324c9a697a5",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "c82dc1ce4866a13c62c9fd11e5cb26e9b10a455d31ca207fbeeed1696d2852fd",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "6f24e784618a60031f233d7171de3f13dfb965895b4d60c77bde1a46aa5d8d12",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "e88188912d1e56dcf64b8a2c59c523d0f58b3667b40eb8307ca7c197755cbdc5",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "complete",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "8820465835db91e69aa2ba8845027385eab4d2a92d58e6b6a19040ab32b807cf",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "epaper480x800",
+   "language": "de",
+   "sha256": "f48ad7edc4cf91439b7da1c11b3fd4cff6343b925e294050bcb097de86008219",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "epaper480x800",
+   "language": "en",
+   "sha256": "91d3367775dc309da22bb0a92bd611b1d7768d5b9af518b74e27ee0f05fe3eec",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "epaper480x800",
+   "language": "es",
+   "sha256": "8ad160e43afc01125c906bf062bc0de6022ecbf0d8a6a7d4bc090b09d4998ae7",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "epaper480x800",
+   "language": "fr",
+   "sha256": "301df2ffd6ef9522f896b9235726dfcf976094d95ab2608f1e184142cacee07d",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "epaper480x800",
+   "language": "it",
+   "sha256": "159198670992a76b23d376bcd990b877857cb3d299dcbd25940a1d7219329bd9",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "55b7a456ecd8bfc270aab4c59cdc93b48ed909e05af55737c8c7461bdc23bc87",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "748a1b095ac9e46b06077e7f5fa091d49dcfb7282c7a25ad179213f438154997",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "007705c6e180bd6698a805472e85b03893b330e0eaafa4e99933a8b51950ba53",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "ee37fec31959105c61c5a082817c15d14f8dcd2b4022b56725aaac04361cafd1",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "0b261945b8dc6442736b88d8f2b8de07dabccc0d7da1ad656806f8b5fd4cc3c3",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "436585ecb4fc2d5f452d7cfb13e79bef6e2f19e21130f8f67cec68798484dd46",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "5942dbd9064d44478a600d30f210174cd6d76a138acfbfeba45b1d491db43774",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "8535ac8299302bf0429dc48073476b3f4379aaf0c31effeeb4e421a6683f87f0",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "b05d2ca935588ba78d9a542b683004e2af39c6696fecb7eefbd4345219c7fceb",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "3ef11904c2d73cb1c3413c70bd68f3667419814442475b8ccc48c99a37cf13ba",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "20e61162e5803ac700d89aaa1f1ba211ebced4c9181f75d0772976c3829ec14e",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "b45da7f34f562dc7f6db187288c7cc335d3f5e63ad3e5a67e98c05efbfa0c4b8",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "6a298cd6ca396fcb1356bcd6ac6d8ed0c57c65f7705208126aaa349ffde6ac88",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "halfway",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "8dd1f608271786dced3befeae78667ffaad7269d65c2f101e9e40fd761ee2bf8",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "epaper480x800",
+   "language": "de",
+   "sha256": "85692cd8bdf71b461c0627b3b8b6fea8f4d27788666dc0d0a9b08d7dc70f00e2",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "epaper480x800",
+   "language": "en",
+   "sha256": "33c246796f4ef89c76feae47566fe6bf838ddd3d52f2be080172cf191b7655f2",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "epaper480x800",
+   "language": "es",
+   "sha256": "bd2d2f77cbcefcae6717a0121de5e1f605b7bb1094e3fbf2ba601739036a35df",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "epaper480x800",
+   "language": "fr",
+   "sha256": "a9edcef003f4224ed81a3775bf5041fa44393933f9fdf2c2ff8498f2ff78ec2b",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "epaper480x800",
+   "language": "it",
+   "sha256": "566c583676decf5b426e6da78500e3f6eecc940434ffbf93ba79001a70f896c7",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "42bfc03ea5de91d7e5acc80df5c755d5f1e1488ba70d502ecd96001b5dd59b4a",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "277847d584db2eb165f91a37e9d51eb6d993bb9987754c2da77e8316414fc1f9",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "4a5d59457b1bcee8967dba645aa2126367a81732b84faf4dcfd727ad1857cf6a",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "49c89624101ab8b1e3a421d9a354c73eeb6ac874d403ff371049fb77d4f30abe",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "d75138833d1a2c5412583fb7787b28ad36c8f621b66d5398962b8547ade3f643",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "c4d28a5b90ffce19e3641dee611caae3661f94e7198ce315ce2608dbeaa14b60",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "8ff418396b232dabbd49ddae830a0e495fd62c968a566c2845945a746d6c840c",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "3601653da77b4397411baaa5dc03fa7fcac635a3e17f6458215a0e873300590f",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "4754e08fdb48429dfe3405540636f0b56775addf08b841d3fb0edbae81d671ca",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "f85240b728eb868578c341aea068416b4ff57670e8bdde337360f18a0ae18bba",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "690093d7c466890ed109aae0eb689f11ce8a5ed0d8b5e6d9d7e618009a10cdc2",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "c407fcffb5ffcd893bcddf774e39d2ac3636748511abf3a88c70ae92d3d0fa3d",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "0fb5087d9d005912e46ef7a852df49614f52bb6fc27f10fa51f2a2b1b5cba770",
+   "violations": []
+  },
+  {
+   "screen": "map-activation",
+   "state": "starting",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "bd7d7f46e11399128ffc58337817ffafdabcdac77015607c69c37e28c04e70b7",
    "violations": []
   },
   {
@@ -12256,6 +12712,1014 @@
    "violations": []
   },
   {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "e157fe2aaf64856f169be979fb8b084c4299697635c45291b03a2f8407159c3d",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "1f1c8f96cde8a8919a2909106343f1819b540a0ed61315fbc77443265351bb37",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "ac414ac2d7e4499b78594940cf3da8bfafa0fd4e016769d53d861dd0eacb725c",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "95befc398c11f6f5a6a593548564447aa71678b503c7caad1b52d1778a659905",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "d99211986d20e69018a57d1418d8d960db15f1f2091cf9d976343001889d6931",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "b6644b77c059b20aa639d2a1e770e00c96142474bf974d139b3d6ed6b3e0d643",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "764a2c00fd40b42f2f7556aa57880579daab0446919b49260d12aba8f8831952",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "f4c0a2ac3240c4ebbe4f2256dd5abe07022f45c60233396200ef351b12cd89ed",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "0ef0f81473ceda98869397f3e97f4f6688b526a8196e818be5fe59b9774c40fb",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "c075162fc1eb3208cc6e15b72753275b6cc5f9c96b6149a32794365c0872487d",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "b00de90e84a5aff236e38626abcf732f9010e72ceb846b5790adae1bff52a1d0",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "e5eeade1dcef49071f9d2d08914fc9cf5fe257a9d09cf1c21d126e2991ced05b",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "faaabd0f31ced07264aa810c3c72f92e25489260c3cc1c39d1b99666b59e7898",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "cached",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "1cb16b54273d54d425c8630c28a555aeaa94973c168b0e33485144a8910e59fd",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "aaf2580309db32bd5608c59f2293a3f942dc785f2deab212f8c4a048306c5803",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "4ca806f041d0e9ce1aa6972744ec4cbf94722978bd1d1700fbf46b55a650d094",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "703a2838253ae9f25cfaf2cace02928f82e8963ae26625eb8a8b3f166bdce7d3",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "efbc53bf9d7f08a50aafda4413dadb8185a5d503cdc51b6a6f675f30146aa116",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "55693f5a83076f07ed919c7b94592d2236e1a57b531e0f2fea27e8758eead2d0",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "95e97193c0690bdfaa817713dab46f7c672f7c0107f8526bc643a47bf59b2a07",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "3722b0842eec7fa38d0210d181e03f2dc25d4bbbd8be092c858b498acf779c8c",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "b533161db2af3c4243b305e9acc9da32f549627c3a461141be4efba03a7fbe35",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "6c859d9a4fa5b53c9e016ca9765fd8eca094fbe5651ef441c7d79144d7ad4122",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "2b28e61036d77477b2625b659aa1739f41b409fec5cc7134ace85a91f4bcf811",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "97337b0177c78e7f3ecee0ea7f23eeecdca95000b622b90bfcf7244802be6944",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "e15b28aed8341002f0c471cf177141d442ceca047e2daac6f44af56bbda33f10",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "91fb1b3dc884c799a36712cd5d157fe944f464c01f6fa702663a0e14599cf347",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "chooser",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "dd6f615b68ae6b7d9b037f6412c8c0a2787d1b56025da63a96573b17ddbb4944",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "741ea8aa292efec79fcbfb956957f673fee194a35f1d41040c470499c4b29772",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "0ffe44aea1da282a302b1738189214bc215b988502a9467e3b82bd0c4d3567f4",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "f61775758e71c79a7b05ff7834d11deb6bbaf72d5d7b69d0c20b4b8cf8f34b78",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "4dc9d0a25c59a7a2d192350eafe2d888ca57fd6ab8724f6e0f408c2204ef29d1",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "e9cb4dbcdf5b026b2007de1ccf2c7f3d28c19cd256bc86b51fbb3982a2d845a1",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "c6ae0abd44cfaa44d63a478836f4f8f772170704dfb66d2c815f537e43c9b2d3",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "eee4866f407fa1aa1b01e2e300d78b678f6e6865b3bbd7a079f22cb058bfb628",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "dc1b471e80bb228f84478feeb09b3d057633a7ccf00ffe29c0d99a615d791e6e",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "d86cc2c9acff7d5f7189316e55e2892d6c574ba3a578b0e70eb56a323f937f8a",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "f52d9a7f7a626a18308c656ea308c814acf7a8cfbd998a5caf79ea57aad2847c",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "e646441c5ceef8efe40ce254147109dc2b6c3bed0cb655c1956ccc47a5781a31",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "697b62590d91ac4ea77f3b48c839a2691142e53522842bbeb1da294d06503a8a",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "7d1261a552982ff7c91f71ec550c689b80e3f2981c343c8062abbc95828d7c7c",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-complete",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "684390f121467ceaf2bf549db617bde11753844401eaa931092085f493edc800",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "c61e45a40bb43962a3db003a0a62f6b7c3208935e1b22b3f2c2f80f3cdbd1000",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "27a09c514b2abc0bcefba571aa50ebb4462d37754f88b8c1aac5f2de61e8cd55",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "2b126f8b136efce94300f8225bc14748fabee2cbc0c01c6fcc289b499cfc251d",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "29c27456f555c1438004d30456298fa652d158ea159d259fb3ef8cea6424740f",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "f66203ba2879bec11a9c6b154e5eabe7b1ec4206b4dbee51259ab0a68db3d9a3",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "80cfe81f847a754bfab9272b3f0c35e069b602331344fde650e6243364bdf951",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "7fedf8a71b969857d947e95b136712a4bb0614d406e3cd47e9f555638801c700",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "f003672721d74f2f30e5a5bcb5a3197247511b827cb2876dd59eb181882593ba",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "4dfc127d28eb32eba2db04d31b892f8a6076f620c490e12588c5b18c0da1e84e",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "a83e546a365842865c16ccd51b5b54c193e625a8f2f29242269e0e4aeebe744f",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "dc74e800c8fe7eaf8acc6e163abc42739044d7eef45b1bcae882d59edc2579ed",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "0e3deef2a8676a9aab4bcc6bfc116289907e3ed7f0b326088dfba466c0f70e47",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "4dcc8b2779e6080fd5a898457bee75987382c7cb8eaf71b6fd7d205312ee22a4",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "empty-partial",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "b618900425287f51e6ad33f7ed727db0265d15ea0a9ee9e75e5cfc0913c20fb0",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "e157fe2aaf64856f169be979fb8b084c4299697635c45291b03a2f8407159c3d",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "1f1c8f96cde8a8919a2909106343f1819b540a0ed61315fbc77443265351bb37",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "ac414ac2d7e4499b78594940cf3da8bfafa0fd4e016769d53d861dd0eacb725c",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "95befc398c11f6f5a6a593548564447aa71678b503c7caad1b52d1778a659905",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "d99211986d20e69018a57d1418d8d960db15f1f2091cf9d976343001889d6931",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "b6644b77c059b20aa639d2a1e770e00c96142474bf974d139b3d6ed6b3e0d643",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "764a2c00fd40b42f2f7556aa57880579daab0446919b49260d12aba8f8831952",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "f4c0a2ac3240c4ebbe4f2256dd5abe07022f45c60233396200ef351b12cd89ed",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "0ef0f81473ceda98869397f3e97f4f6688b526a8196e818be5fe59b9774c40fb",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "c075162fc1eb3208cc6e15b72753275b6cc5f9c96b6149a32794365c0872487d",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "b00de90e84a5aff236e38626abcf732f9010e72ceb846b5790adae1bff52a1d0",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "e5eeade1dcef49071f9d2d08914fc9cf5fe257a9d09cf1c21d126e2991ced05b",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "faaabd0f31ced07264aa810c3c72f92e25489260c3cc1c39d1b99666b59e7898",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "partial",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "1cb16b54273d54d425c8630c28a555aeaa94973c168b0e33485144a8910e59fd",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "f6ba10bb4eb073f01aea50291b3684c3e9d09a523e26606e6c5055badc64e8b5",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "e8f14313356c0e805e461022947524d4cb1d883dee619a290f59e0ea7ab1975e",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "8ff33c3086c1cc0282a8001c1965784daae29fe6e335a8abe4b4e20be8e1c896",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "a836e178530842abd9c7ae70009cf78db6f53319fe9b6422701be85747679296",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "81d2480074efc5cfbbeac6156da51d547321f9c204dfe85e79cc703d0a695001",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "b15a02b73b19247921f47d6a0a546b86e82e03069c9c125c082534ceea8ef575",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "8d5fb283b794a92a1afe430bd5724513442c049532890b62aeeb647dfaafded6",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "22c3aec5bdbc134f1907c5ef8ab71e6636251e22bc1fc0bb0438d97b91ecc247",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "7b61f97154839f113b35006b74bb2be034013e16be5dfc2cba66e9cd070d5172",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "9adeb822e64ae20aaba4615f3293e1274a5b1099ed5f00ce53d9468175f673be",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "ff11ed51904e893c599157c0dd6733ce41e03280cfcce8f0f78ce1f4aae73591",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "ac554f4afe6b4f12de372eb8476d3d36dcae3ea103383e2516ec8e438e78c656",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "cf373577035c0d1e03da8d41e602e8c04586069ffa116b3bb71a7adb81c68dfd",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "picker",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "f55a662da57fbce3e9eee8d41e2c00a8af2a03afd35fc535f4f3a226c197046d",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "de4cf6ef1b2e4c7f6ac0a6a84c011b6b85f9f3c938591ba642424a4ed6df0622",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "e5263dacc52d2a00468af8aebce45418f33d9ac558db1b5a952bd947357829e4",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "00f0e45e3f7621460d791efb14aab0629ef621788ee00f831e6666c6a24d77a7",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "c7b3653596922176189294a39afa73b0337f0cd2e588e6086f783fbb90eab4d6",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "3a274a141cedbc09ff930907952b82561cdf5e076f50fecafdc5fe5114b5dea4",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "dcf4bf7e3b6ed3b012e269191a9fcda316340369819da8d4282537a2098f98da",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "80253ce300d834088403f81cbdbca68256ea3d210737a6ed57bc83dd8656ced7",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "f50210115f6868bf531619a4ac20ed88d8dbb10a7f196217e176473d88461818",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "ba564b23165db2145be91e320c6b7bdcb8bf191027be06b09be56c5d1b3bef98",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "691d8ba5caa57013f95990a43381bcb59a299ada3024640960d9fd620d2d775b",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "a749ae2dabd58249e0c1b2001e23b874f4994e7bc638d5b1291d18aed345862e",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "6b9a42adfc83888d9e74377f167412f40cca2176563817cc8227eb17da07f7d1",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "6e9d94b60c9c9d671206cf1adafe9d8973cb0cf94a3befecb8ab73626fa10278",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "search",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "c4930b599aa9fa5318e79754075b2a5a0c963cb7172c8fc408edf87cf1bf4b42",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "9f68fd5173f99bcc4c0228a788577de971be8dac6fd1986d0ac16e12fa8e481d",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "60a2b4ea7f218d6c248c7448a347bd65efb72f54f9ab24625be265f9c23a03d7",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "db02bdabfc2e061ff5fcb41cc83b8bd5ad544f05d73ccc511df3c43e02efe5fe",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "7a1d83efa5d05907a4597228152984b24c0b0125bf999e599872057bdfc65fc0",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "937401a67f5996c9d7408b34c159148e1dfe5ff96a5dbb0f7651e2837f9d5bee",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "e30bf5abcc24e7b764c2ccbf530d61ddb75791d7dbb0b2acbb89cf312be6557b",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "868bc38965565c0e8954165c30bf0ede94b754da8de4549a7a2ff5af3463bf73",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "e6b47d1479a8481c7f5224d3d8423fc810860cdd98530d9abd05eb65bc74cceb",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "f36e7492cbce1b1366d6359508e955b7e9befff82bb9b5dd5455bdc87da04460",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "5e806da43b5feb9096a3bf4347c76b79953f96aa1c791894874f323ca4613192",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "64a06d4113d78b0042964268f1c85f2a52835010789cf330208e8de93f290122",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "161f348bfccf11db5d90480430f3efad9bf6ec975b008961ee8c9d28a39dc3e6",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "740bc0945cfb79e273a121e216367c69c57877e6d2604879ae8bf75c1fff8bb3",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "stale",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "02230856ac2ecee53c425c354bcf6a1c9f8521c0abba2cb24b39ed678b85ade1",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "8236aba8d3a7804ace3266b9b99a163fc2b0922085b8ce087a5011b48999aae6",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "c69e6d55e0b3e199fa253876d2ec5c0b7acc7e21cbbec8b9af4f6c2b928c3083",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "ff3d8927189df08247ce11d7900465f1e8de953e4f0384343f8929961115af43",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "b83296eb121894921402f92b7d89d185c3ccf7b59b7d1fdb1cff0f4fa361319b",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "de5bd5ff8ad09d422f576e416734ce984cc5afc8763df389bb4f500f937126dc",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "537d6fcde5c7eb82773df0ec3108bb19cd1010a9c1170037a286887a3d5b5b20",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "267c016af07a80f21accb2af8580da132319237183ae5892b1b8db794d251947",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "089b7893b2b649948fb3baa93f35b94105ee118ee9d9376fa1dfb45998eb94e9",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "548160ba5e4a806d17f132d7ca840dcefb49afa15ed40fc152fa6a462e0e27a7",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "0a907eb58571f90f77ffb28d04429bff0ea8970686545140d32887192495fd23",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "08890aefc274938315945724382d75b07336bb3be71ba560281e3a0c16ac42e4",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "08f93e216b9ba65b52236c1d0fd8c7d3ee3c3c1549c4ee0540c7eb26b7c908ad",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "6ce71c32ccdae9725a78b5efd23181f5bc0902865273dedc589377d1ea966766",
+   "violations": []
+  },
+  {
+   "screen": "nearby",
+   "state": "updating",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "53d5234e87836776af19529e4abb984a150ba3004e3f7ebdfbf500411261bdf6",
+   "violations": []
+  },
+  {
    "screen": "pairing",
    "state": "connecting",
    "panel": "epaper480x800",
@@ -18334,6 +19798,158 @@
    "language": "zh-Hant",
    "sha256": "b675e665aaa5dba2b2c5301eb89500b0b9945ed9f28dafc9efa19dae444f2e03",
    "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "epaper480x800",
+   "language": "de",
+   "sha256": "e23a4c470462f70484fa3c11516cf8e049aaefdd386141b38e4366402e57fd7e",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "epaper480x800",
+   "language": "en",
+   "sha256": "041900498e822994bcf40793ce8d45da94df46b2d5f0c5bb7130b6856d81583f",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "epaper480x800",
+   "language": "es",
+   "sha256": "e6870f6b6331b99fad8a00c04e3ca1630325d7f7f96be8df572756726e2c8b1a",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "epaper480x800",
+   "language": "fr",
+   "sha256": "32b60d9c5c90774b5a12faead117d8e6b3e40cb0a969f6213be6bba868b0c41d",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "epaper480x800",
+   "language": "it",
+   "sha256": "2f8e57aac5c582e50ea2c9dd7a2f4a1de8b1daa0f562b74ba715e74b4e2fc9ce",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "rect410x502",
+   "language": "de",
+   "sha256": "a27c2c7696ccfda67d440b0d02563b6deb358fc86fd41b822e83b9557f68fa64",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "rect410x502",
+   "language": "en",
+   "sha256": "0861d0d94aefda74a6c514e1f3883ed8e3f00080c63887aa198f23085d2bc7e9",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "rect410x502",
+   "language": "es",
+   "sha256": "c9d7618a08cd5b36f7be7f197066ebf0d4038ab9a2630de2d704bd21d9f4ed4d",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "rect410x502",
+   "language": "fr",
+   "sha256": "9041340647ab504f63d91a0fe7772b21cd4911a9399718648e45965c582d39f1",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "rect410x502",
+   "language": "it",
+   "sha256": "2285a12c7e41eb097944f40b532f39682bfdd54486c2acd563dd08cc2e27c944",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "rect410x502",
+   "language": "zh-Hans",
+   "sha256": "4b8cbd1e74accb19b41bb6486704d179c964d0581fc3471d57429deb8b6ca80a",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "rect410x502",
+   "language": "zh-Hant",
+   "sha256": "0760094346c90122e6e6598394763c64637802cb4a3f346bd35e0315512b8fad",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "round466",
+   "language": "de",
+   "sha256": "a9d1249adb82ed690a504b61895f3061bfdfe3bfc19a2d5689d49a8fe43a7df4",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "round466",
+   "language": "en",
+   "sha256": "f454fbd8a87a0220bdebb86ccfa1959e706ea0471a707339e0720c7b0b13528f",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "round466",
+   "language": "es",
+   "sha256": "dcdd01f8cfd25228bbb2842a89e862b1b8a8088c8b0f1b8e2350ebeb4ef8b3ff",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "round466",
+   "language": "fr",
+   "sha256": "8a3e53e9397ad7e8fb96cd05f947a3a839e3ee0453ede8906b7be8c59943bfc6",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "round466",
+   "language": "it",
+   "sha256": "f816bcc44212d237398f5442bfb570b6b9329b33190892a1e3b84a87632df8ac",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "round466",
+   "language": "zh-Hans",
+   "sha256": "d4d291546cf03c52b3f882aa2e896497696de2e281ace8271f5578cc6eb78e57",
+   "violations": []
+  },
+  {
+   "screen": "shutdown",
+   "state": "deferred",
+   "panel": "round466",
+   "language": "zh-Hant",
+   "sha256": "01f327aa77bb37aae38d419a8eab4a21f7a22534566f000335c5ef698af65f2b",
+   "violations": []
   }
  ],
  "notRendered": [
@@ -18350,12 +19966,6 @@
    "coveredBy": "esp32sim boot and navigation runs, and the per-board check"
   },
   {
-   "screen": "nearby",
-   "states": "all",
-   "reason": "nearbyScr.cpp exists only with MAP_POIS_RUNTIME_ENABLED (the *_REMOTE_DEBUG and POI qualification images) and draws from the map's POI index",
-   "coveredBy": "esp32sim with a map card and the POI lifecycle qualification; not in ordinary or production images"
-  },
-  {
    "screen": "world-radio",
    "states": "all",
    "reason": "developer image only (English only, not localized); it needs the globe renderer and the radio runtime",
@@ -18363,7 +19973,7 @@
   },
   {
    "screen": "boot, firmware update, map transfer and power-off panels",
-   "states": "all",
+   "states": "except map activation progress and the deferred shutdown notice",
    "reason": "drawn from src/main.cpp and the update/transfer owners, which depend on the boot sequence, OTA and the Wi-Fi server",
    "coveredBy": "esp32sim boot runs and the per-board update and map transfer checks"
   },

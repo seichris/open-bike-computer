@@ -20,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <new>
 
 #if MAP_POIS_RUNTIME_ENABLED
 
@@ -51,6 +52,7 @@ struct NearbyView {
   lv_obj_t *pickerStatus = nullptr;
   lv_obj_t *overlay = nullptr;
   lv_obj_t *status = nullptr;
+  Text statusMessage = Text::NearbyFinding;
   lv_obj_t *furtherButton = nullptr;
   lv_obj_t *chooser = nullptr;
   NearbyMarkerView markers[map_nearby_layout::kMaximumMarkers]{};
@@ -75,6 +77,15 @@ struct NearbyView {
 };
 static BICINO_TASK_DATA StartupConstructed<NearbyView> nearbyStorage;
 static NearbyView &nearby = nearbyStorage.value;
+
+// Reset in the existing backing storage. Assigning a value-initialized
+// NearbyView can put both result buffers and the marker layout on the
+// UI task's stack. Placement new calls the member initializers in place.
+template <typename T> static void nearbyReset(T &value) {
+  value.~T();
+  ::new (&value) T{};
+}
+
 // LVGL consumes these canvas pixels on its task; the display DMA buffer and
 // full-refresh strategy are unchanged.
 alignas(4) static BICINO_TASK_DATA std::array<std::array<uint8_t,
@@ -122,6 +133,11 @@ static void nearbyCategoryTap(lv_event_t *event) {
   nearbyPickerStatus();
 }
 
+static void nearbySetStatus(Text message) {
+  nearby.statusMessage = message;
+  lv_label_set_text(nearby.status, tr(message));
+}
+
 static void nearbyStartSearch(uint32_t nowMs) {
   if (!nearby.showingMap || nearby.selectedMask == 0) return;
   nearby.lastQueryMs = nowMs;
@@ -129,7 +145,7 @@ static void nearbyStartSearch(uint32_t nowMs) {
   if (!nearbyFreshPosition(nowMs, position)) {
     nearby.waitingForPosition = true;
     nearby.querying = false;
-    lv_label_set_text(nearby.status, tr(Text::NearbyWaitingForGps));
+    nearbySetStatus(Text::NearbyWaitingForGps);
     return;
   }
   nearby.waitingForPosition = false;
@@ -138,14 +154,13 @@ static void nearbyStartSearch(uint32_t nowMs) {
   if (sequence == 0) {
     nearby.querying = false;
     nearby.querySequence = 0; // keep the paced retry eligible without movement
-    lv_label_set_text(nearby.status, tr(Text::NearbySearchUnavailable));
+    nearbySetStatus(Text::NearbySearchUnavailable);
     return;
   }
   nearby.querySequence = sequence;
   nearby.lastQueryPosition = position;
   nearby.querying = true;
-  lv_label_set_text(nearby.status,
-      tr(nearby.haveResults ? Text::NearbyUpdating : Text::NearbyFinding));
+  nearbySetStatus(nearby.haveResults ? Text::NearbyUpdating : Text::NearbyFinding);
 }
 
 static void nearbyShowMapTap(lv_event_t *event) {
@@ -159,7 +174,7 @@ static void nearbyShowMapTap(lv_event_t *event) {
   nearby.radiusM = 10000.0;
   nearby.mapEpoch = mapView.currentMapEpoch();
   nearby.haveResults = false;
-  nearby.result = {};
+  nearbyReset(nearby.result);
   nearby.querySequence = 0;
   nearby.wasOnMap.fill(false);
   nearby.distanceKilometres.fill(false);
@@ -180,13 +195,19 @@ static void nearbySearchFurther(lv_event_t *event) {
   nearbyStartSearch(millis());
 }
 
+static void nearbyDismissChooser() {
+  lv_obj_add_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
+  if (nearby.showingMap)
+    lv_obj_clear_flag(nearby.overlay, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void nearbyFocusResult(uint8_t resultIndex) {
   if (resultIndex >= nearby.result.count) return;
   const auto &place = nearby.result.places[resultIndex];
   nearby.highlightedResult = resultIndex;
   mapView.centerOnCoordinate(place.position.latitude, place.position.longitude);
   requestMapRender(map_render_policy::Reason::Screen);
-  lv_obj_add_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
+  nearbyDismissChooser();
   nearby.lastLayoutMs = 0;
 }
 
@@ -198,7 +219,7 @@ static void nearbyChooserResultTap(lv_event_t *event) {
 
 static void nearbyCloseChooser(lv_event_t *event) {
   if (lv_event_get_code(event) == LV_EVENT_CLICKED)
-    lv_obj_add_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
+    nearbyDismissChooser();
 }
 
 static const char *nearbyCategoryName(uint8_t category) {
@@ -210,6 +231,10 @@ static const char *nearbyCategoryName(uint8_t category) {
   case 5: return tr(Text::NearbyPlaceBicycleService);
   default: return tr(Text::NearbyPlaceMixed);
   }
+}
+
+static int nearbyChooserHeight() {
+  return TFT_WIDTH == TFT_HEIGHT ? 324 : std::min<int>(TFT_HEIGHT - 95, 430);
 }
 
 static void nearbyMarkerTap(lv_event_t *event) {
@@ -234,8 +259,9 @@ static void nearbyMarkerTap(lv_event_t *event) {
   lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, 8);
   lv_obj_set_style_text_color(heading, lv_color_white(), 0);
   lv_obj_t *list = lv_obj_create(nearby.chooser);
-  lv_obj_set_size(list, lv_obj_get_width(nearby.chooser) - 20,
-                  lv_obj_get_height(nearby.chooser) - 85);
+  // The hidden chooser and its new list have no measured size yet.
+  // Resolve both against their parent during LVGL's layout pass.
+  lv_obj_set_size(list, lv_pct(100), nearbyChooserHeight() - 85);
   lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 34);
   lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(list, 0, 0);
@@ -247,7 +273,7 @@ static void nearbyMarkerTap(lv_event_t *event) {
   for (uint8_t member = 0; member < nearby.result.count; ++member) {
     if ((placement.members & (uint64_t{1} << member)) == 0) continue;
     lv_obj_t *button = lv_btn_create(list);
-    lv_obj_set_size(button, lv_obj_get_width(list) - 8, 37);
+    lv_obj_set_size(button, lv_pct(98), 37);
     lv_obj_set_pos(button, 2, row * 42);
     lv_obj_add_event_cb(button, nearbyChooserResultTap, LV_EVENT_CLICKED,
                         reinterpret_cast<void *>(uintptr_t(member + 1U)));
@@ -275,6 +301,7 @@ static void nearbyMarkerTap(lv_event_t *event) {
   if (i18n::chinese()) lv_obj_set_style_text_font(closeLabel, &lv_font_montserrat_16, 0);
   lv_label_set_text(closeLabel, tr(Text::NearbyChooserClose));
   lv_obj_center(closeLabel);
+  lv_obj_add_flag(nearby.overlay, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
   lv_obj_move_foreground(nearby.chooser);
 }
@@ -306,7 +333,7 @@ static constexpr Text categoryTitles[] = {
     Text::NearbyCategoryBicycleShops};
 
 void createNearbyScreen() {
-  nearby = {};
+  nearbyReset(nearby);
   nearby.language = i18n::activeLanguage();
   for (uint8_t category = 1; category <= 5; ++category) {
     auto *pixels = nearbyIconPixels[category - 1U].data();
@@ -316,14 +343,12 @@ void createNearbyScreen() {
   }
   const bool round = TFT_WIDTH == TFT_HEIGHT;
   const int16_t centerX = TFT_WIDTH / 2;
-  const int16_t tileWidth = round ? 178 : 164;
+  const int16_t tileWidth = 178;
   const int16_t gap = round ? 10 : 9;
   const int16_t tileHeight = 64;
   const int16_t leftX = centerX - gap / 2 - tileWidth;
   const int16_t rightX = centerX + gap / 2;
-  const int16_t rowY[3] = {round ? 94 : 112,
-                            round ? 173 : 195,
-                            round ? 252 : 278};
+  const int rowY[3] = {round ? 94 : 112, round ? 173 : 195, round ? 252 : 278};
   nearby.picker = lv_obj_create(mainScreen);
   lv_obj_remove_style_all(nearby.picker);
   lv_obj_set_size(nearby.picker, TFT_WIDTH, TFT_HEIGHT);
@@ -368,7 +393,8 @@ void createNearbyScreen() {
   lv_obj_add_event_cb(nearby.showButton, nearbyShowMapTap, LV_EVENT_CLICKED,
                       nullptr);
   lv_obj_t *showLabel = nearby.showLabel = lv_label_create(nearby.showButton);
-  if (i18n::chinese()) lv_obj_set_style_text_font(showLabel, &lv_font_montserrat_16, 0);
+  lv_obj_set_style_text_font(showLabel,
+      i18n::chinese() ? &lv_font_montserrat_16 : &lv_font_montserrat_14, 0);
   lv_label_set_text(showLabel, tr(Text::NearbyShowButton));
   lv_obj_center(showLabel);
   nearby.pickerStatus = lv_label_create(nearby.picker);
@@ -436,7 +462,11 @@ void createNearbyScreen() {
 
   nearby.chooser = lv_obj_create(mainScreen);
   lv_obj_set_size(nearby.chooser, std::min<int>(TFT_WIDTH - 70, 320),
-                  std::min<int>(TFT_HEIGHT - 95, 430));
+                  nearbyChooserHeight());
+  lv_obj_set_style_pad_hor(nearby.chooser, 10, 0);
+  lv_obj_set_style_pad_ver(nearby.chooser, 0, 0);
+  lv_obj_set_style_border_width(nearby.chooser, 0, 0);
+  lv_obj_clear_flag(nearby.chooser, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_center(nearby.chooser);
   lv_obj_set_style_bg_color(nearby.chooser, lv_color_hex(0x152630), 0);
   lv_obj_set_style_bg_opa(nearby.chooser, LV_OPA_COVER, 0);
@@ -586,9 +616,8 @@ static bool nearbyRefreshPosition(uint32_t nowMs,
   if (!nearbyFreshPosition(nowMs, position)) {
     nearby.waitingForPosition = true;
     if (!nearby.querying && (nearby.haveResults || nearby.querySequence == 0))
-      lv_label_set_text(nearby.status,
-          tr(nearby.haveResults ? Text::NearbyWaitingForGpsStale
-                                : Text::NearbyWaitingForGps));
+      nearbySetStatus(nearby.haveResults ? Text::NearbyWaitingForGpsStale
+                                         : Text::NearbyWaitingForGps);
     return false;
   }
   // A short source gap must not latch the stale warning forever when the
@@ -607,6 +636,48 @@ static unsigned nearbyRadiusKm() {
   return static_cast<unsigned>(nearby.radiusM / 1000.0 + 0.5);
 }
 
+// Language changes must leave an in-flight search and its retry timing
+// alone. Rebuild the summary from the result behind the visible markers,
+// never from the worker's scratch buffer for the next reply.
+static void nearbyShowResults() {
+  nearby.statusMessage = Text::NearbyResultsSummary;
+  const auto &result = nearby.result;
+  if (result.count == 0) {
+    if (result.coverageComplete)
+      lv_label_set_text_fmt(nearby.status,
+          tr(Text::NearbyNoMatchesComplete),
+          nearbyRadiusKm());
+    else
+      lv_label_set_text_fmt(nearby.status,
+          tr(Text::NearbyNoMatchesPartial),
+          nearbyRadiusKm());
+  } else {
+    // Each selected category has its own quota. Missing categories have
+    // no matches in the searched radius/downloaded coverage.
+    uint8_t categories[map_nearby_layout::kMaximumResults]{};
+    const size_t count = std::min<size_t>(
+        result.count, map_nearby_layout::kMaximumResults);
+    for (size_t index = 0; index < count; ++index)
+      categories[index] = result.places[index].category;
+    char absent[192];
+    const bool missing = map_nearby_layout::formatAbsentCategories(
+        nearby.selectedMask, categories, count, nearby.radiusM / 1000.0,
+        absent, sizeof(absent));
+    lv_label_set_text_fmt(nearby.status, tr(Text::NearbyResultsSummary),
+        result.count, nearbyRadiusKm(),
+        missing ? "\n" : "", missing ? absent : "",
+        result.coverageComplete ? "" :
+            tr(Text::NearbyPartialCoverage));
+  }
+}
+
+static void nearbyRefreshStatus() {
+  if (nearby.statusMessage == Text::NearbyResultsSummary)
+    nearbyShowResults();
+  else
+    nearbySetStatus(nearby.statusMessage);
+}
+
 void serviceNearbyScreen(uint32_t nowMs) {
   const auto language = i18n::activeLanguage();
   if (nearby.picker && language != nearby.language) {
@@ -620,9 +691,15 @@ void serviceNearbyScreen(uint32_t nowMs) {
     lv_label_set_text(nearby.showLabel, tr(Text::NearbyShowButton));
     lv_label_set_text(nearby.furtherLabel, tr(Text::NearbySearchFurther));
     nearbyPickerStatus();
-    lv_obj_add_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
-    if (activeTile == NEARBY && nearby.showingMap && !nearby.querying)
-      nearbyStartSearch(nowMs);
+    for (auto &marker : nearby.markers) {
+      lv_obj_set_style_text_font(marker.distance, caption, 0);
+      lv_obj_set_style_text_font(marker.count, caption, 0);
+    }
+    if (nearby.showingMap) {
+      nearbyDismissChooser();
+      nearbyRefreshStatus();
+      nearby.lastLayoutMs = 0; // Refresh localized distances on this tick.
+    }
   }
   if (activeTile != NEARBY || !nearby.showingMap) return;
   const uint32_t currentEpoch = mapView.currentMapEpoch();
@@ -632,16 +709,15 @@ void serviceNearbyScreen(uint32_t nowMs) {
     nearby.querying = false;
     nearby.querySequence = 0;
     nearby.haveResults = false;
-    nearby.result = {};
-    nearby.layout = {};
+    nearbyReset(nearby.result);
+    nearbyReset(nearby.layout);
     nearby.wasOnMap.fill(false);
     nearby.distanceKilometres.fill(false);
     nearby.highlightedResult = 255;
     nearby.lastLayoutMs = 0;
     for (auto &marker : nearby.markers)
       lv_obj_add_flag(marker.button, LV_OBJ_FLAG_HIDDEN);
-    if (nearby.chooser != nullptr)
-      lv_obj_add_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
+    nearbyDismissChooser();
     nearbyStartSearch(nowMs);
   }
   uint32_t sequence = 0;
@@ -650,8 +726,7 @@ void serviceNearbyScreen(uint32_t nowMs) {
       sequence == nearby.querySequence) {
     // Chooser rows refer to this result snapshot. Never let a row tap select
     // a different place after a fresh query reorders the result indices.
-    if (nearby.chooser != nullptr)
-      lv_obj_add_flag(nearby.chooser, LV_OBJ_FLAG_HIDDEN);
+    nearbyDismissChooser();
     nearby.querying = false;
     if (replacement.status == map_nearby_storage::Status::Ok) {
       std::array<bool, map_nearby_layout::kMaximumResults> nextUnits{};
@@ -679,57 +754,30 @@ void serviceNearbyScreen(uint32_t nowMs) {
       nearby.lastLayoutMs = 0;
     } else if (replacement.status != map_nearby_storage::Status::Cancelled) {
       nearby.haveResults = false;
-      nearby.result = {};
+      nearbyReset(nearby.result);
       for (auto &marker : nearby.markers)
         lv_obj_add_flag(marker.button, LV_OBJ_FLAG_HIDDEN);
     }
     switch (replacement.status) {
     case map_nearby_storage::Status::Ok:
-      if (replacement.count == 0) {
-        if (replacement.coverageComplete)
-          lv_label_set_text_fmt(nearby.status,
-              tr(Text::NearbyNoMatchesComplete),
-              nearbyRadiusKm());
-        else
-          lv_label_set_text_fmt(nearby.status,
-              tr(Text::NearbyNoMatchesPartial),
-              nearbyRadiusKm());
-      } else {
-        // Each selected category has its own quota. Missing categories have
-        // no matches in the searched radius/downloaded coverage.
-        uint8_t categories[map_nearby_layout::kMaximumResults]{};
-        const size_t count = std::min<size_t>(
-            replacement.count, map_nearby_layout::kMaximumResults);
-        for (size_t index = 0; index < count; ++index)
-          categories[index] = replacement.places[index].category;
-        char absent[192];
-        const bool missing = map_nearby_layout::formatAbsentCategories(
-            nearby.selectedMask, categories, count, nearby.radiusM / 1000.0,
-            absent, sizeof(absent));
-        lv_label_set_text_fmt(nearby.status, tr(Text::NearbyResultsSummary),
-            replacement.count, nearbyRadiusKm(),
-            missing ? "\n" : "", missing ? absent : "",
-            replacement.coverageComplete ? "" :
-                tr(Text::NearbyPartialCoverage));
-      }
+      nearbyShowResults();
       break;
     case map_nearby_storage::Status::Unavailable:
-      lv_label_set_text(nearby.status, tr(Text::NearbyMapUpdateRequired));
+      nearbySetStatus(Text::NearbyMapUpdateRequired);
       break;
     case map_nearby_storage::Status::Corrupt:
-      lv_label_set_text(nearby.status, tr(Text::NearbyPoiCorrupt));
+      nearbySetStatus(Text::NearbyPoiCorrupt);
       break;
     case map_nearby_storage::Status::ReadFailed:
-      lv_label_set_text(nearby.status, tr(Text::NearbyPoiReadFailed));
+      nearbySetStatus(Text::NearbyPoiReadFailed);
       break;
     case map_nearby_storage::Status::ResourceRejected:
-      lv_label_set_text(nearby.status, tr(Text::NearbyOutOfMemory));
+      nearbySetStatus(Text::NearbyOutOfMemory);
       break;
     case map_nearby_storage::Status::Cancelled:
       nearby.querySequence = 0;
-      lv_label_set_text(nearby.status,
-          tr(nearby.haveResults ? Text::NearbyInterruptedStale
-                                : Text::NearbyInterrupted));
+      nearbySetStatus(nearby.haveResults ? Text::NearbyInterruptedStale
+                                         : Text::NearbyInterrupted);
       break;
     }
   }
@@ -741,9 +789,8 @@ void serviceNearbyScreen(uint32_t nowMs) {
     nearby.querying = false;
     nearby.querySequence = 0;
     nearby.lastQueryMs = nowMs;
-    lv_label_set_text(nearby.status,
-        tr(nearby.haveResults ? Text::NearbyInterruptedStale
-                              : Text::NearbyInterrupted));
+    nearbySetStatus(nearby.haveResults ? Text::NearbyInterruptedStale
+                                       : Text::NearbyInterrupted);
   }
   const bool canExpand = nearby.radiusM < 25000.0 &&
       !nearby.querying && nearby.haveResults && nearby.result.count < map_nearby_query::resultLimit(nearby.selectedMask);
