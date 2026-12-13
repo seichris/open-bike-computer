@@ -210,13 +210,14 @@ def amoled_firmware_targets(paths, full_targets):
         return full_targets
     if all('206' in p for p in relevant):
         return board_firmware_targets(('206',))
-    # Common board/runtime/config changes qualify both families and every profile.
-    if any(not p.startswith('esp32/lib/') or p.startswith(('esp32/lib/panel/', 'esp32/lib/power/', 'esp32/lib/display/')) for p in relevant):
-        if all('206' in p for p in relevant):
-            boards = ('206',)
-        else:
-            boards = ('175', '206')
-        return board_firmware_targets(boards)
+    # Never let a second library edit drop a board that needs all its
+    # profiles. Experimental-only paths were separated by firmware_targets.
+    board_inputs = ('esp32/lib/board/', 'esp32/lib/board_startup/',
+                    'esp32/lib/waveshare_board/', 'esp32/lib/panel/',
+                    'esp32/lib/power/', 'esp32/lib/display/')
+    if any('206' in path or not path.startswith('esp32/lib/') or
+           path.startswith(board_inputs) for path in relevant):
+        return board_firmware_targets(('175', '206'))
     if len(relevant) != len(paths):
         # CI/runner inputs exercise the requested hardware family. Resolve
         # board/runtime changes first so a mixed diff cannot hide their board.

@@ -316,22 +316,22 @@ for an athlete consolidates their legacy Production grants without revoking
 access. Disconnecting removes the installation’s link. Production maintenance
 revokes the provider grant when its last link is gone.
 
-Publish the production controller with the dedicated workflow profile:
+Use the standard image promotion flow for current Strava changes. Review the
+control plane and any worker movement, complete the applicable worker gates,
+and verify CI and deployment health before enabling development forwarding.
 
-```sh
-gh workflow run map-platform-image.yml --ref main -f release_profile=production-strava-compatibility
-```
+The production-strava-compatibility overlay is historical. Promotion
+`8e205c606` recorded source `a41c1b395a803a8f929a71daa626be379459838b`
+over controller `08c8b4cce7425466cf9041fd9e995d5450514abf`. Later controllers
+include other changes. Publication of this profile is retired. Do not refresh
+its checksum manifest from current code or deploy this historical image.
 
-This overlays the Strava API and integration modules on the attested
-`08c8b4cce7425466cf9041fd9e995d5450514abf` production controller. Recheck that
-base against the live production controller before using the profile. The
-runtime build verifies every overlay file against the reviewed SHA-256 manifest
-in `strava-compatibility/overlay.sha256`. Review and update that manifest when
-intentionally changing the overlay. The validation stage also checks the exact
-runtime file delta and runs the Strava tests. Review a control-plane-only Compose-lock PR with the attested
-candidate and the existing worker and promotion scheduler pins. Wait for its
-CI Gate and verify deploy health before turning on development forwarding.
-Use the regular development image promotion for the other channel.
+For an offline audit, run `python3 map-platform/deploy/strava-compatibility/history.py`
+in a clone containing the recorded merge. Optional `--export NEW_DIRECTORY`
+extracts only the pinned recipe, tests and checked overlay. To reproduce the
+historical validation stage, use that directory as both the working directory
+and Docker context with `docker build --platform linux/amd64 --target validation -f map-platform/deploy/strava-compatibility/Dockerfile .`.
+This step requires access to the exact base digest.
 
 Deploy compatible production API and maintenance containers first, then the
 development API. Verify OAuth and route loading through the development app.

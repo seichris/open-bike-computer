@@ -2141,10 +2141,17 @@ final class DeviceTransferManager {
         throw FirmwareUpdateError.firmwareMaintenanceUnsupported
     }
 
+    enum FirmwarePreparationEvent {
+        case willSend
+        case notSent
+        case rebootPending(UInt32)
+    }
+
     func prepareFirmwareMaintenance(
         bleManager: BLEManager,
         expectedDeviceID: String,
         expectedConnectionEpoch: UInt64,
+        progress: @MainActor (FirmwarePreparationEvent) -> Void = { _ in },
         status: @escaping @MainActor (String) -> Void
     ) async throws -> UInt32 {
         func requireRequestedConnection() throws {
@@ -2163,8 +2170,12 @@ final class DeviceTransferManager {
             guard ownsConnection(bleManager) else {
                 throw DeviceOperationCoordinator.Failure.staleOwner
             }
+            guard !bleManager.firmwareMaintenanceActive, bleManager.firmwareMaintenanceStage == "normal" else {
+                throw DeviceOperationCoordinator.Failure.busy
+            }
             let result = try await performPrepareFirmwareMaintenance(
-                bleManager: bleManager, expectedDeviceID: expectedDeviceID, status: status)
+                bleManager: bleManager, expectedDeviceID: expectedDeviceID,
+                progress: progress, status: status)
             guard let lease = operationLease, bleManager.connectedDeviceID == lease.deviceID else {
                 throw DeviceOperationCoordinator.Failure.staleOwner
             }
@@ -2182,6 +2193,7 @@ final class DeviceTransferManager {
     private func performPrepareFirmwareMaintenance(
         bleManager: BLEManager,
         expectedDeviceID: String,
+        progress: @MainActor (FirmwarePreparationEvent) -> Void,
         status: @escaping @MainActor (String) -> Void
     ) async throws -> UInt32 {
         guard bleManager.isNavigationReady else {
@@ -2190,7 +2202,10 @@ final class DeviceTransferManager {
         let initialRevision = bleManager.deviceTransferStatusRevision
         let initialErrorSequence = bleManager.deviceTransferLastErrorSequence
         status(String(localized: "requesting firmware maintenance"))
+        let epoch = bleManager.transferConnectionEpoch
+        progress(.willSend)
         guard bleManager.requestFirmwareMaintenancePreparation() else {
+            progress(.notSent)
             throw FirmwareUpdateError.transferCommandNotSent
         }
 
@@ -2198,6 +2213,10 @@ final class DeviceTransferManager {
         var expectedCorrelation: UInt32?
         for attempt in 0..<DeviceTransferHandshakePolicy.attemptCount {
             if bleManager.deviceTransferStatusRevision != initialRevision {
+                guard bleManager.connectedDeviceID == expectedDeviceID,
+                      bleManager.transferConnectionEpoch == epoch else {
+                    throw FirmwareUpdateError.maintenanceReconnectFailed
+                }
                 if bleManager.firmwareMaintenanceStage == "reboot_pending" {
                     expectedCorrelation =
                         bleManager.firmwareMaintenanceCorrelation
@@ -2230,6 +2249,7 @@ final class DeviceTransferManager {
             throw FirmwareUpdateError.maintenanceReconnectFailed
         }
 
+        progress(.rebootPending(expectedCorrelation))
         status(String(localized: "waiting for firmware maintenance"))
         var sawDisconnect = !bleManager.isNavigationReady
         for attempt in 0..<120 {

@@ -13661,17 +13661,18 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
             firmwareBootNormalReady = false
             firmwareBootMaintenance = false
         }
+        // A fresh status revision must never inherit OTA authorization
+        // or layout from a previous packet that included firmware details.
+        let firmware = object["firmware"] as? [String: Any]
+        firmwareOTAEligible = firmware?["otaEligible"] as? Bool
+        firmwareOTAEligibilityCode = firmware?["eligibilityCode"] as? String
+        firmwareInactivePartition = firmware?["inactivePartition"] as? String
+        firmwareMaximumImageBytes = firmware?["maxImageBytes"] as? Int
+        firmwareRunningPartition = firmware?["runningPartition"] as? String
         deviceTransferStatusRevision &+= 1
 
-        if let firmware = object["firmware"] as? [String: Any] {
+        if let firmware {
             firmwareUpdateStatus = firmware["status"] as? String ?? (enabled ? "unknown" : "idle")
-            firmwareOTAEligible = firmware["otaEligible"] as? Bool
-            firmwareOTAEligibilityCode =
-                firmware["eligibilityCode"] as? String
-            firmwareInactivePartition =
-                firmware["inactivePartition"] as? String
-            firmwareMaximumImageBytes = firmware["maxImageBytes"] as? Int
-            firmwareRunningPartition = firmware["runningPartition"] as? String
             firmwareBuildProfile =
                 firmware["profile"] as? String ?? firmwareBuildProfile
             firmwareOTAState =

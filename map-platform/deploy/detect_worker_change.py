@@ -24,13 +24,10 @@ WORKER_CLASSIFICATION_ROOTS = WORKER_SOURCE_ROOTS + (
     # worker tree without changing a path under WORKER_SOURCE_ROOTS.
     ".dockerignore",
 )
-IMAGE_INPUT_ROOTS = (
+_IMAGE_ROOTS = (
     ".dockerignore",
     ".github/workflows/map-platform-image.yml",
     "map-platform/backend",
-    "tools/OSM_Extract/conf",
-    "tools/OSM_Extract/scripts",
-    "map-platform/config/map-compatibility-contract-v1.json",
     "map-platform/config/map-stream-hardware-gate.json",
     "map-platform/config/map-stream-rollout-approvals.json",
     "map-platform/config/map-stream-trust.json",
@@ -39,7 +36,12 @@ IMAGE_INPUT_ROOTS = (
     "map-platform/config/generation-profile-policy-v3.json",
     "map-platform/config/generation-profile-policy-v4.json",
     "map-platform/config/generation-profile-policy-v5.json",
-    "map-platform/config/topography-source-policy-v2.json",
+)
+# A producer identity change must both start a build and supersede an
+# in-flight proposal. Avoid redundant paths already covered by backend/**.
+IMAGE_INPUT_ROOTS = _IMAGE_ROOTS + tuple(
+    path for path in WORKER_CLASSIFICATION_ROOTS
+    if not any(path == root or path.startswith(root + "/") for root in _IMAGE_ROOTS)
 )
 # The Map Platform Image push paths must list exactly these roots (tested): a
 # run that finds a newer main commit touching one of them leaves the proposal

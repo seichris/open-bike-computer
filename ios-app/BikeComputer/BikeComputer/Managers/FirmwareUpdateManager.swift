@@ -245,6 +245,9 @@ nonisolated enum FirmwareDownload {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: 60)
         request.httpShouldHandleCookies = false
+        if expectedSHA256 == nil {
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        }
         let (bytes, response) = try await session.bytes(for: request, delegate: FirmwareHTTPSRedirectPolicy())
         defer { bytes.task.cancel() } // including headers, decode, oversize and cancellation errors
         if (response as? HTTPURLResponse)?.statusCode == 404 {
@@ -342,6 +345,60 @@ struct PendingFirmwareUpdate: Codable, Equatable {
     }
 }
 
+/// Display state for an active or unresolved firmware update transaction,
+/// kept separate from install-authorizing offers (`latestManifest` / `offeredTo`).
+struct FirmwareUpdateTransactionDisplay: Equatable {
+    enum Kind: Equatable {
+        case active
+        case pending
+    }
+
+    let kind: Kind
+    let deviceID: String?
+    let version: String?
+    let build: Int?
+    let statusMessage: String
+
+    var isBusy: Bool { kind == .active }
+
+    var versionSummary: String? {
+        guard let version, let build, !version.isEmpty, build > 0 else { return nil }
+        return "\(version) (\(build))"
+    }
+}
+
+/// Shared device-scoped presentation state for Settings and the navigation
+/// firmware update prompt. Keeps migration notices, active/pending
+/// transactions, bound offers, actionable errors, and fallback status
+/// decoupled and bound to the target device.
+struct FirmwareUpdateSectionPresentation: Equatable {
+    enum PrimaryContent: Equatable {
+        case none
+        case transaction(FirmwareUpdateTransactionDisplay)
+        case offer(FirmwareReleaseManifest)
+        case checkFallback(statusMessage: String?, isBusy: Bool)
+    }
+
+    let canPerformDeviceAction: Bool
+    let canForgetPendingUpdate: Bool
+    let storageMigrationNotice: FirmwareStorageMigrationNotice?
+    let layoutMigrationNotice: FirmwareLayoutMigrationNotice?
+    let errorMessage: String?
+    let primaryContent: PrimaryContent
+
+    /// Keeps the navigation prompt sheet mounted while the target device is
+    /// connected or owns the active/pending OTA transaction across reboots.
+    var showsPromptContent: Bool {
+        if canPerformDeviceAction {
+            return true
+        }
+        if case .transaction = primaryContent {
+            return true
+        }
+        return false
+    }
+}
+
 struct FirmwareStorageMigrationNotice: Codable, Equatable {
     let deviceID: String
     let target: String
@@ -405,7 +462,10 @@ enum FirmwareManifestSignatureVerifier {
 @MainActor
 final class FirmwareUpdateManager: ObservableObject {
     @Published var manifestBaseURLString: String {
-        didSet { defaults.set(manifestBaseURLString, forKey: Defaults.manifestBaseURLKey) }
+        didSet {
+            defaults.set(manifestBaseURLString, forKey: Defaults.manifestBaseURLKey)
+            if oldValue != manifestBaseURLString { clearOffer() }
+        }
     }
     @Published var allowDeveloperDowngrade: Bool {
         didSet { defaults.set(allowDeveloperDowngrade, forKey: Defaults.allowDowngradeKey) }
@@ -432,6 +492,7 @@ final class FirmwareUpdateManager: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var lastManifestURLString: String = ""
     @Published private(set) var isBusy = false
+    @Published private(set) var pendingUpdate: PendingFirmwareUpdate?
     @Published private(set) var storageMigrationNotice:
         FirmwareStorageMigrationNotice?
     @Published private(set) var isStorageMigrationAlertPresented = false
@@ -455,9 +516,57 @@ final class FirmwareUpdateManager: ObservableObject {
     private let defaults: UserDefaults
     private let session: URLSession
     private let deviceTransferManager = DeviceTransferManager()
-    private var lastSuccessfulAutomaticCheckDeviceKey: String?
+    private struct OfferContext: Equatable {
+        let deviceID: String
+        let epoch: UInt64
+        let origin: String
+        let target: String
+        let capacity: FirmwareSlotCapacity
+        let version: String
+        let build: Int
+        let gitSha: String
+        let profile: String?
+    }
+
+    private struct ActiveInstallTransaction: Equatable {
+        let deviceID: String
+        let version: String?
+        let build: Int?
+    }
+
+    private struct ReconciledPendingStatus: Equatable {
+        let target: String
+        let version: String
+        let build: Int
+        let startedAt: Date
+        let operationID: String?
+        let deviceID: String?
+        let message: String
+
+        func matches(_ pending: PendingFirmwareUpdate, connectedDeviceID: String?) -> Bool {
+            target == pending.target &&
+                version == pending.version &&
+                build == pending.build &&
+                startedAt == pending.startedAt &&
+                operationID == pending.operationID &&
+                (deviceID == nil || connectedDeviceID == nil || deviceID == connectedDeviceID)
+        }
+    }
+
+    // A status from before enqueue cannot settle a lost prepare. On
+    // relaunch the BLE revision starts at zero until a new status arrives.
+    private var prepareFence: (epoch: UInt64, revision: UInt64)?
+    private var offeredTo: OfferContext?
+    private var offeredChannel: String?
+    private var lastSuccessfulAutomaticCheckDeviceKey: OfferContext?
     private var selectedStorageMigrationDeviceID: String?
     private var alertedStorageMigrationDeviceIDs: Set<String> = []
+    @Published private var activeInstallTransaction: ActiveInstallTransaction?
+    @Published private var reconciledPendingStatus: ReconciledPendingStatus?
+    @Published private var lastNonNilDeviceID: String?
+    @Published private var errorDeviceID: String?
+    @Published private var statusDeviceID: String?
+    @Published private var busyDeviceID: String?
 
     init(defaults: UserDefaults = .standard, session: URLSession = .shared) {
         self.defaults = defaults
@@ -465,40 +574,338 @@ final class FirmwareUpdateManager: ObservableObject {
         self.manifestBaseURLString = defaults.string(forKey: Defaults.manifestBaseURLKey) ?? Defaults.defaultManifestBaseURL
         self.allowDeveloperDowngrade = defaults.bool(forKey: Defaults.allowDowngradeKey)
         if let pending = loadPendingUpdate() {
-            self.statusMessage = pending.status
+            self.pendingUpdate = pending
+            self.setStatus(pending.status, for: pending.deviceID)
         }
     }
 
-    func checkForUpdate(bleManager: BLEManager) {
+    private func setStatus(_ message: String, for deviceID: String?) {
+        statusMessage = message
+        statusDeviceID = message.isEmpty ? nil : deviceID
+    }
+
+    func offeredManifest(for bleManager: BLEManager) -> FirmwareReleaseManifest? {
+        guard let manifest = latestManifest,
+              let offeredTo,
+              offeredTo == context(bleManager) else {
+            return nil
+        }
+        return manifest
+    }
+
+    func storageMigrationNotice(for bleManager: BLEManager) -> FirmwareStorageMigrationNotice? {
+        guard let notice = storageMigrationNotice,
+              let connectedDeviceID = bleManager.connectedDeviceID,
+              notice.deviceID == connectedDeviceID else {
+            return nil
+        }
+        return notice
+    }
+
+    func layoutMigrationNotice(for bleManager: BLEManager) -> FirmwareLayoutMigrationNotice? {
+        guard let notice = layoutMigrationNotice,
+              let offeredTo,
+              offeredTo == context(bleManager) else {
+            return nil
+        }
+        return notice
+    }
+
+    func statusMessage(for bleManager: BLEManager) -> String? {
+        guard !statusMessage.isEmpty,
+              let connectedDeviceID = bleManager.connectedDeviceID,
+              statusDeviceID == connectedDeviceID else {
+            return nil
+        }
+        return statusMessage
+    }
+
+    func isBusy(for bleManager: BLEManager) -> Bool {
+        guard isBusy,
+              let connectedDeviceID = bleManager.connectedDeviceID else {
+            return false
+        }
+        return busyDeviceID == connectedDeviceID
+    }
+
+    func canPerformDeviceAction(
+        for bleManager: BLEManager,
+        prompt: NavigationFirmwarePrompt? = nil
+    ) -> Bool {
+        if let prompt {
+            return prompt.isConnected(
+                to: bleManager.connectedDeviceID,
+                ready: bleManager.isNavigationReady
+            )
+        }
+        return bleManager.isNavigationReady
+    }
+
+    func sectionPresentation(
+        for bleManager: BLEManager,
+        prompt: NavigationFirmwarePrompt? = nil
+    ) -> FirmwareUpdateSectionPresentation {
+        let canPerformDeviceAction = self.canPerformDeviceAction(
+            for: bleManager,
+            prompt: prompt
+        )
+
+        let scopedStorageNotice: FirmwareStorageMigrationNotice?
+        if let notice = storageMigrationNotice(for: bleManager),
+           prompt == nil || notice.deviceID == prompt?.deviceID {
+            scopedStorageNotice = notice
+        } else {
+            scopedStorageNotice = nil
+        }
+
+        let scopedLayoutNotice: FirmwareLayoutMigrationNotice? =
+            (prompt == nil || canPerformDeviceAction)
+                ? layoutMigrationNotice(for: bleManager)
+                : nil
+
+        let scopedTransaction: FirmwareUpdateTransactionDisplay?
+        if let transaction = transactionDisplay(for: bleManager) {
+            if let prompt {
+                if transaction.deviceID == prompt.deviceID ||
+                    (transaction.deviceID == nil && canPerformDeviceAction) {
+                    scopedTransaction = transaction
+                } else {
+                    scopedTransaction = nil
+                }
+            } else {
+                scopedTransaction = transaction
+            }
+        } else {
+            scopedTransaction = nil
+        }
+
+        let scopedError: String?
+        if let error = errorMessage(for: bleManager) {
+            if let prompt {
+                if canPerformDeviceAction ||
+                    (scopedTransaction?.deviceID == prompt.deviceID &&
+                     errorDeviceID == prompt.deviceID) {
+                    scopedError = error
+                } else {
+                    scopedError = nil
+                }
+            } else {
+                scopedError = error
+            }
+        } else {
+            scopedError = nil
+        }
+
+        let primaryContent: FirmwareUpdateSectionPresentation.PrimaryContent
+        if let transaction = scopedTransaction {
+            primaryContent = .transaction(transaction)
+        } else if canPerformDeviceAction,
+                  let manifest = offeredManifest(for: bleManager),
+                  isNewerUpdateAvailable(manifest, bleManager: bleManager) {
+            primaryContent = .offer(manifest)
+        } else if canPerformDeviceAction,
+                  scopedError != nil ||
+                    (prompt != nil &&
+                     scopedStorageNotice == nil &&
+                     scopedLayoutNotice == nil) {
+            primaryContent = .checkFallback(
+                statusMessage: scopedError == nil ? statusMessage(for: bleManager) : nil,
+                isBusy: scopedError == nil ? isBusy(for: bleManager) : false
+            )
+        } else {
+            primaryContent = .none
+        }
+
+        return FirmwareUpdateSectionPresentation(
+            canPerformDeviceAction: canPerformDeviceAction,
+            canForgetPendingUpdate: canForgetPendingUpdate(
+                bleManager: bleManager,
+                prompt: prompt
+            ),
+            storageMigrationNotice: scopedStorageNotice,
+            layoutMigrationNotice: scopedLayoutNotice,
+            errorMessage: scopedError,
+            primaryContent: primaryContent
+        )
+    }
+
+    func transactionDisplay(for bleManager: BLEManager) -> FirmwareUpdateTransactionDisplay? {
+        if let active = activeInstallTransaction {
+            guard matchesTransactionDevice(active.deviceID, bleManager: bleManager) else {
+                return nil
+            }
+            let message = statusMessage.isEmpty
+                ? String(localized: "preparing firmware update")
+                : statusMessage
+            return FirmwareUpdateTransactionDisplay(
+                kind: .active,
+                deviceID: active.deviceID,
+                version: active.version,
+                build: active.build,
+                statusMessage: message
+            )
+        }
+        guard let pending = loadPendingUpdate(),
+              !pending.isLocalPreparation,
+              Self.blocksNewInstall(pending),
+              matchesTransactionDevice(pending.deviceID, bleManager: bleManager) else {
+            return nil
+        }
+        let message: String
+        if let reconciled = reconciledPendingStatus,
+           reconciled.matches(pending, connectedDeviceID: bleManager.connectedDeviceID) {
+            message = reconciled.message
+        } else if !pending.status.isEmpty {
+            message = pending.status
+        } else {
+            message = String(localized: "firmware update status unresolved")
+        }
+        return FirmwareUpdateTransactionDisplay(
+            kind: .pending,
+            deviceID: pending.deviceID,
+            version: pending.version,
+            build: pending.build,
+            statusMessage: message
+        )
+    }
+
+    func errorMessage(for bleManager: BLEManager) -> String? {
+        guard let errorMessage else { return nil }
+        if let connectedDeviceID = bleManager.connectedDeviceID {
+            guard errorDeviceID == connectedDeviceID else { return nil }
+            return errorMessage
+        }
+        if let errorDeviceID,
+           let lastNonNilDeviceID,
+           lastNonNilDeviceID != errorDeviceID {
+            return nil
+        }
+        return errorMessage
+    }
+
+    private func matchesTransactionDevice(_ transactionDeviceID: String?, bleManager: BLEManager) -> Bool {
+        guard let transactionDeviceID else { return true }
+        if let connectedDeviceID = bleManager.connectedDeviceID {
+            return connectedDeviceID == transactionDeviceID
+        }
+        return lastNonNilDeviceID == nil || lastNonNilDeviceID == transactionDeviceID
+    }
+
+    private func recordPendingStatus(
+        _ message: String,
+        for pending: PendingFirmwareUpdate,
+        bleManager: BLEManager
+    ) {
+        setStatus(message, for: pending.deviceID ?? bleManager.connectedDeviceID)
+        reconciledPendingStatus = ReconciledPendingStatus(
+            target: pending.target,
+            version: pending.version,
+            build: pending.build,
+            startedAt: pending.startedAt,
+            operationID: pending.operationID,
+            deviceID: bleManager.connectedDeviceID,
+            message: message
+        )
+    }
+
+    private func clearOffer() {
+        latestManifest = nil
+        offeredTo = nil
+        offeredChannel = nil
+        layoutMigrationNotice = nil
+        lastSuccessfulAutomaticCheckDeviceKey = nil
+    }
+
+    private func context(_ ble: BLEManager) -> OfferContext? {
+        guard ble.isNavigationReady, let id = ble.connectedDeviceID else { return nil }
+        return OfferContext(deviceID: id, epoch: ble.transferConnectionEpoch,
+                            origin: manifestBaseURLString, target: ble.firmwareTarget,
+                            capacity: Self.deviceCapacity(ble), version: ble.firmwareVersion,
+                            build: ble.firmwareBuild, gitSha: ble.firmwareGitSha, profile: ble.firmwareBuildProfile)
+    }
+
+    // An offer is for display and confirmation only. Never start a download
+    // using a cached selection or publish a late response for another bike.
+    private func refreshOffer(_ ble: BLEManager) async throws -> FirmwareReleaseManifest {
+        clearOffer()
+        guard let initial = context(ble) else { throw FirmwareUpdateError.deviceNotReady }
+        if initial.target.isEmpty {
+            ble.requestDeviceTransferStatus()
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        guard let expected = context(ble), expected.deviceID == initial.deviceID,
+              expected.epoch == initial.epoch, expected.origin == initial.origin else {
+            throw FirmwareUpdateError.deviceNotReady
+        }
+        do {
+            let manifest = try await fetchLatestManifest(bleManager: ble)
+            guard context(ble) == expected else { throw FirmwareUpdateError.deviceNotReady }
+            offeredTo = expected
+            offeredChannel = lastManifestURLString
+            latestManifest = manifest
+            setStatus(availabilityMessage(for: manifest, bleManager: ble), for: expected.deviceID)
+            return manifest
+        } catch {
+            clearOffer()
+            throw error
+        }
+    }
+
+    func checkForUpdate(
+        bleManager: BLEManager,
+        prompt: NavigationFirmwarePrompt? = nil
+    ) {
+        guard canPerformDeviceAction(for: bleManager, prompt: prompt) else { return }
+        let requestedDeviceID = bleManager.connectedDeviceID
         Task {
-            await runBusy {
-                self.statusMessage = String(localized: "checking firmware manifest")
-                let manifest = try await self.fetchLatestManifest(bleManager: bleManager)
-                self.latestManifest = manifest
-                self.statusMessage = self.availabilityMessage(for: manifest, bleManager: bleManager)
+            guard self.canPerformDeviceAction(for: bleManager, prompt: prompt),
+                  bleManager.connectedDeviceID == requestedDeviceID else { return }
+            await runBusy(deviceID: requestedDeviceID) {
+                self.setStatus(
+                    String(localized: "checking firmware manifest"),
+                    for: requestedDeviceID
+                )
+                _ = try await self.refreshOffer(bleManager)
             }
         }
     }
 
     func checkForUpdateAutomatically(bleManager: BLEManager) {
-        guard !isBusy, bleManager.isNavigationReady else { return }
-        let deviceKey = automaticCheckDeviceKey(bleManager: bleManager)
-        guard !deviceKey.isEmpty,
-              deviceKey != lastSuccessfulAutomaticCheckDeviceKey else { return }
-
+        guard !isBusy, let key = context(bleManager), !key.target.isEmpty,
+              !key.version.isEmpty, key.build > 0, !key.gitSha.isEmpty,
+              key != lastSuccessfulAutomaticCheckDeviceKey else { return }
         Task {
+            guard !isBusy, context(bleManager) == key else { return }
+            busyDeviceID = key.deviceID
+            isBusy = true
+            defer {
+                isBusy = false
+                busyDeviceID = nil
+                reconcilePendingUpdate(bleManager: bleManager)
+                if context(bleManager) != key {
+                    checkForUpdateAutomatically(bleManager: bleManager)
+                }
+            }
             await runQuietly {
-                let manifest = try await self.fetchLatestManifest(bleManager: bleManager)
-                self.latestManifest = manifest
-                self.statusMessage = self.availabilityMessage(for: manifest, bleManager: bleManager)
+                _ = try await self.refreshOffer(bleManager)
                 self.errorMessage = nil
-                self.lastSuccessfulAutomaticCheckDeviceKey = deviceKey
+                self.errorDeviceID = nil
+                self.lastSuccessfulAutomaticCheckDeviceKey = key
             }
         }
     }
 
-    func installLatest(bleManager: BLEManager) {
+    func installLatest(
+        bleManager: BLEManager,
+        prompt: NavigationFirmwarePrompt? = nil
+    ) {
+        if let prompt, !canPerformDeviceAction(for: bleManager, prompt: prompt) {
+            return
+        }
         // Bind the user's intent before scheduling work or awaiting a download.
+        let confirmedManifest = latestManifest
+        let confirmedContext = offeredTo
+        let confirmedChannel = offeredChannel
         let requestedDeviceID = bleManager.connectedDeviceID
         let requestedEpoch = bleManager.transferConnectionEpoch
         let requestedConnectionReady = bleManager.isNavigationReady
@@ -506,10 +913,17 @@ final class FirmwareUpdateManager: ObservableObject {
         // install. Every other record keeps its stage untouched here.
         if !isBusy { _ = retireObsoleteRecord(bleManager: bleManager) }
         Task {
-            await runBusy {
+            await runBusy(deviceID: requestedDeviceID) {
                 guard requestedConnectionReady, let requestedDeviceID else {
                     throw FirmwareUpdateError.deviceNotReady
                 }
+                self.lastNonNilDeviceID = requestedDeviceID
+                self.activeInstallTransaction = ActiveInstallTransaction(
+                    deviceID: requestedDeviceID,
+                    version: confirmedManifest?.version,
+                    build: confirmedManifest?.build
+                )
+                defer { self.activeInstallTransaction = nil }
                 @MainActor func requireRequestedConnection() throws {
                     guard bleManager.isNavigationReady,
                           bleManager.connectedDeviceID == requestedDeviceID,
@@ -522,30 +936,47 @@ final class FirmwareUpdateManager: ObservableObject {
                     if pending.deviceID == nil {
                         throw FirmwareUpdateError.unfinishedUpdateWithoutBicino
                     }
-                    throw pending.deviceID == requestedDeviceID
-                        ? FirmwareUpdateError.unfinishedUpdateOnThisBicino
-                        : FirmwareUpdateError.unfinishedUpdateOnAnotherBicino
+                    if pending.deviceID == requestedDeviceID {
+                        // Request new evidence only. Never replay the old operation.
+                        self.refreshDeviceFirmwareStatus(bleManager: bleManager)
+                        throw FirmwareUpdateError.unfinishedUpdateOnThisBicino
+                    }
+                    throw FirmwareUpdateError.unfinishedUpdateOnAnotherBicino
                 }
-                let manifest: FirmwareReleaseManifest
-                if let latestManifest = self.latestManifest {
-                    manifest = latestManifest
-                } else {
-                    manifest = try await self.fetchLatestManifest(bleManager: bleManager)
+                self.setStatus(
+                    String(localized: "preparing firmware update"),
+                    for: requestedDeviceID
+                )
+                do {
+                    try await self.deviceTransferManager
+                        .requireFirmwareMaintenanceEligibility(bleManager: bleManager)
+                } catch {
+                    self.clearOffer()
+                    throw error
                 }
                 try requireRequestedConnection()
+                // DSTS selects the installed layout. Verify Pages again even
+                // when the immutable binary URL still works after a rollback.
+                let manifest = try await self.refreshOffer(bleManager)
+                try requireRequestedConnection()
+                guard confirmedContext == self.offeredTo, confirmedManifest == manifest,
+                      confirmedChannel == self.offeredChannel else {
+                    // The refreshed offer needs its own explicit confirmation.
+                    return
+                }
+                self.activeInstallTransaction = ActiveInstallTransaction(
+                    deviceID: requestedDeviceID,
+                    version: manifest.version,
+                    build: manifest.build
+                )
                 try self.validateInstall(manifest, bleManager: bleManager)
-                try await self.deviceTransferManager
-                    .requireFirmwareMaintenanceEligibility(
-                        bleManager: bleManager
-                    )
-                try requireRequestedConnection()
-                // The eligibility check just refreshed DSTS: compare against
-                // the installed table before downloading or writing anything.
                 try Self.requireImageFits(manifest, capacity: Self.deviceCapacity(bleManager))
                 bleManager.beginFirmwareMaintenanceReconnect()
                 defer { bleManager.endFirmwareMaintenanceReconnect() }
-                self.latestManifest = manifest
-                self.statusMessage = String(localized: "downloading firmware")
+                self.setStatus(
+                    String(localized: "downloading firmware"),
+                    for: requestedDeviceID
+                )
                 self.persistPendingUpdate(manifest: manifest, deviceID: requestedDeviceID,
                                           status: self.statusMessage)
                 self.downloadProgress = 0
@@ -553,26 +984,40 @@ final class FirmwareUpdateManager: ObservableObject {
                 let image = try await self.downloadFirmware(manifest: manifest)
                 try requireRequestedConnection()
                 self.downloadProgress = 1
+                guard self.offeredTo == confirmedContext, self.context(bleManager) == confirmedContext else {
+                    throw FirmwareUpdateError.deviceNotReady
+                }
                 try self.verify(image: image, manifest: manifest)
                 self.updatePending(
                     status: String(localized: "firmware image verified"),
                     stage: .imageVerified
                 )
 
-                self.statusMessage = String(localized: "restarting in firmware maintenance")
-                self.updatePending(
-                    status: self.statusMessage,
-                    stage: .maintenanceRequested
+                self.setStatus(
+                    String(localized: "restarting in firmware maintenance"),
+                    for: requestedDeviceID
                 )
-                let maintenanceCorrelation = try await self.deviceTransferManager.prepareFirmwareMaintenance(
+                _ = try await self.deviceTransferManager.prepareFirmwareMaintenance(
                     bleManager: bleManager,
                     expectedDeviceID: requestedDeviceID,
-                    expectedConnectionEpoch: requestedEpoch
+                    expectedConnectionEpoch: requestedEpoch,
+                    progress: { event in
+                        // Lease acquisition and cleanup cannot have sent prepare.
+                        // Persist remote intent just before the synchronous enqueue.
+                        switch event {
+                        case .willSend:
+                            self.prepareFence = (requestedEpoch, bleManager.deviceTransferStatusRevision)
+                            self.updatePending(status: self.statusMessage, stage: .maintenanceRequested)
+                        case .notSent:
+                            self.clearPendingUpdate()
+                        case .rebootPending(let correlation):
+                            self.updatePendingMaintenanceCorrelation(correlation)
+                        }
+                    }
                 ) { message in
-                    self.statusMessage = message
+                    self.setStatus(message, for: requestedDeviceID)
                     self.updatePendingStatus(message)
                 }
-                self.updatePendingMaintenanceCorrelation(maintenanceCorrelation)
                 self.updatePending(
                     status: String(localized: "firmware maintenance ready"),
                     stage: .maintenanceReady
@@ -582,7 +1027,7 @@ final class FirmwareUpdateManager: ObservableObject {
                 let transferSession = try await self.deviceTransferManager.enterFirmwareTransfer(
                     bleManager: bleManager
                 ) { message in
-                    self.statusMessage = message
+                    self.setStatus(message, for: requestedDeviceID)
                 }
                 defer {
                     if !finalized {
@@ -618,7 +1063,10 @@ final class FirmwareUpdateManager: ObservableObject {
                     sessionToken: transferSession.sessionToken ?? "",
                     session: deviceSession
                 )
-                self.statusMessage = String(localized: "preparing device update")
+                self.setStatus(
+                    String(localized: "preparing device update"),
+                    for: transferDeviceID
+                )
                 self.updatePendingStatus(self.statusMessage)
                 let initialDeviceStatus = try await client.status()
                 try requireTransferOwner()
@@ -641,11 +1089,9 @@ final class FirmwareUpdateManager: ObservableObject {
                     guard let revision = operation?.admissionRevision, let epoch = operation?.admissionEpoch,
                           epoch.count == 32,
                           ["unavailable", "acknowledged"].contains(operation?.result ?? ""),
-                          var pending = self.loadPendingUpdate(), let id = pending.operationID else {
+                          let pending = self.loadPendingUpdate(), let id = pending.operationID else {
                         throw FirmwareUpdateError.serverError(String(localized: "The device has an unresolved firmware operation"))
                     }
-                    pending.requiresOperationReceipt = true
-                    self.savePendingUpdate(pending)
                     let begun = try await client.begin(manifest: manifest,
                         allowDowngrade: self.allowDeveloperDowngrade, operationID: id, admissionRevision: revision, admissionEpoch: epoch)
                     try requireTransferOwner()
@@ -656,7 +1102,10 @@ final class FirmwareUpdateManager: ObservableObject {
                     try requireTransferOwner()
                     self.deviceStatus = begun
                 }
-                self.statusMessage = String(localized: "uploading firmware")
+                self.setStatus(
+                    String(localized: "uploading firmware"),
+                    for: transferDeviceID
+                )
                 self.updatePending(
                     status: self.statusMessage,
                     stage: .uploading
@@ -668,10 +1117,14 @@ final class FirmwareUpdateManager: ObservableObject {
                 }
                 try requireTransferOwner()
                 self.deviceStatus = uploaded
-                self.statusMessage = String(localized: "finalizing firmware")
+                self.setStatus(
+                    String(localized: "finalizing firmware"),
+                    for: transferDeviceID
+                )
                 self.updatePending(
                     status: self.statusMessage,
-                    stage: .finalizing
+                    stage: .finalizing,
+                    requiresOperationReceipt: operation?.protocolVersion == 1
                 )
                 // A lost finalize response is unknown: ownership may already
                 // have transferred to the device. Never send an exit/cancel.
@@ -681,7 +1134,10 @@ final class FirmwareUpdateManager: ObservableObject {
                     throw FirmwareUpdateError.postRebootVerificationFailed
                 }
                 self.deviceStatus = finalizedStatus
-                self.statusMessage = String(localized: "device rebooting")
+                self.setStatus(
+                    String(localized: "device rebooting"),
+                    for: transferDeviceID
+                )
                 self.updatePending(
                     status: self.statusMessage,
                     stage: .rebooting
@@ -689,24 +1145,52 @@ final class FirmwareUpdateManager: ObservableObject {
                 try await self.waitForPostRebootVerification(bleManager: bleManager,
                                                              manifest: manifest)
                 self.reconcileStorageMigrationStatus(bleManager: bleManager)
-                self.statusMessage = self.storageMigrationNotice == nil
-                    ? String(localized: "firmware update installed")
-                    : FirmwareStorageMigrationNotice.statusMessage
+                self.setStatus(
+                    self.storageMigrationNotice == nil
+                        ? String(localized: "firmware update installed")
+                        : FirmwareStorageMigrationNotice.statusMessage,
+                    for: transferDeviceID
+                )
                 self.clearPendingUpdate()
             }
         }
     }
 
-    func refreshDeviceFirmwareStatus(bleManager: BLEManager) {
+    func refreshDeviceFirmwareStatus(
+        bleManager: BLEManager,
+        refreshOfferIfResolved: Bool = false,
+        prompt: NavigationFirmwarePrompt? = nil
+    ) {
+        guard canPerformDeviceAction(for: bleManager, prompt: prompt) else { return }
+        let expectedDeviceID = prompt?.deviceID ?? bleManager.connectedDeviceID
         bleManager.requestDeviceTransferStatus()
         Task {
             try? await Task.sleep(nanoseconds: 600_000_000)
+            guard self.canPerformDeviceAction(for: bleManager, prompt: prompt) else { return }
+            if let expectedDeviceID, bleManager.connectedDeviceID != expectedDeviceID {
+                return
+            }
             self.reconcileStorageMigrationStatus(bleManager: bleManager)
             self.reconcilePendingUpdate(bleManager: bleManager)
+            if refreshOfferIfResolved, self.transactionDisplay(for: bleManager) == nil {
+                self.checkForUpdateAutomatically(bleManager: bleManager)
+            }
         }
     }
 
     func selectStorageMigrationDevice(_ deviceID: String?) {
+        if offeredTo?.deviceID != deviceID { clearOffer() }
+        if let deviceID {
+            lastNonNilDeviceID = deviceID
+            if errorDeviceID != deviceID {
+                errorMessage = nil
+                self.errorDeviceID = nil
+            }
+            if statusDeviceID != deviceID,
+               statusDeviceID == nil || activeInstallTransaction?.deviceID != statusDeviceID {
+                setStatus("", for: nil)
+            }
+        }
         if selectedStorageMigrationDeviceID != deviceID {
             isStorageMigrationAlertPresented = false
         }
@@ -720,7 +1204,7 @@ final class FirmwareUpdateManager: ObservableObject {
         }
         storageMigrationNotice = loadStorageMigrations()[deviceID]
         if storageMigrationNotice != nil {
-            statusMessage = FirmwareStorageMigrationNotice.statusMessage
+            setStatus(FirmwareStorageMigrationNotice.statusMessage, for: deviceID)
         } else {
             clearStorageMigrationStatusMessageIfNeeded()
         }
@@ -751,7 +1235,7 @@ final class FirmwareUpdateManager: ObservableObject {
             migrations[deviceID] = notice
             saveStorageMigrations(migrations)
             storageMigrationNotice = notice
-            statusMessage = FirmwareStorageMigrationNotice.statusMessage
+            setStatus(FirmwareStorageMigrationNotice.statusMessage, for: deviceID)
             if !alertedStorageMigrationDeviceIDs.contains(deviceID) {
                 alertedStorageMigrationDeviceIDs.insert(deviceID)
                 isStorageMigrationAlertPresented = true
@@ -773,7 +1257,7 @@ final class FirmwareUpdateManager: ObservableObject {
                 isStorageMigrationAlertPresented = false
             }
             if hadMigration {
-                statusMessage = FirmwareStorageMigrationNotice.completionStatus
+                setStatus(FirmwareStorageMigrationNotice.completionStatus, for: deviceID)
             }
             alertedStorageMigrationDeviceIDs.remove(deviceID)
             return
@@ -789,15 +1273,11 @@ final class FirmwareUpdateManager: ObservableObject {
     private func clearStorageMigrationStatusMessageIfNeeded() {
         if statusMessage == FirmwareStorageMigrationNotice.statusMessage ||
             statusMessage == FirmwareStorageMigrationNotice.completionStatus {
-            statusMessage = ""
+            setStatus("", for: nil)
         }
     }
 
     private func fetchLatestManifest(bleManager: BLEManager) async throws -> FirmwareReleaseManifest {
-        if bleManager.firmwareTarget.isEmpty {
-            bleManager.requestDeviceTransferStatus()
-            try await Task.sleep(nanoseconds: 500_000_000)
-        }
         guard !bleManager.firmwareTarget.isEmpty else {
             throw FirmwareUpdateError.missingFirmwareTarget
         }
@@ -961,30 +1441,31 @@ final class FirmwareUpdateManager: ObservableObject {
         if allowDeveloperDowngrade {
             return String(localized: "developer firmware install available")
         }
-        return String(localized: "firmware is current")
+        return String(localized: "No newer firmware is available")
     }
 
     private func isCurrentFirmware(_ manifest: FirmwareReleaseManifest, bleManager: BLEManager) -> Bool {
-        manifest.target == bleManager.firmwareTarget &&
-        manifest.version == bleManager.firmwareVersion &&
-        manifest.build == bleManager.firmwareBuild &&
-        FirmwareSourceIdentity.fullSHA(manifest.gitSha, target: manifest.target,
-                                       version: manifest.version, build: manifest.build) == bleManager.firmwareGitSha
+        matchesRelease(bleManager, target: manifest.target, version: manifest.version,
+                       build: manifest.build, sha: manifest.gitSha, confirmingOTA: false)
     }
 
-    private func automaticCheckDeviceKey(bleManager: BLEManager) -> String {
-        guard !bleManager.firmwareTarget.isEmpty,
-              !bleManager.firmwareVersion.isEmpty,
-              bleManager.firmwareBuild > 0,
-              !bleManager.firmwareGitSha.isEmpty else {
-            return ""
+    // A matching source commit alone cannot distinguish production from
+    // personal or USB validation builds. Only pre-94 records may omit fields.
+    private func matchesRelease(_ ble: BLEManager, target: String, version: String,
+                                build: Int, sha: String, confirmingOTA: Bool) -> Bool {
+        guard target == ble.firmwareTarget, version == ble.firmwareVersion,
+              build == ble.firmwareBuild,
+              FirmwareSourceIdentity.fullSHA(sha, target: target, version: version, build: build)
+                == ble.firmwareGitSha,
+              ble.firmwareBuildProfile == target + "_PRODUCTION" ||
+                (ble.firmwareBuildProfile == nil && build <= 93) else { return false }
+        if confirmingOTA && !Self.isBoardIdle(ble) { return false }
+        switch ble.firmwareOTAState {
+        case "valid": return true
+        case "untracked", "undefined": return !confirmingOTA
+        case nil: return build <= 93
+        default: return false
         }
-        return [
-            bleManager.firmwareTarget,
-            bleManager.firmwareVersion,
-            String(bleManager.firmwareBuild),
-            bleManager.firmwareGitSha
-        ].joined(separator: "|")
     }
 
     private func downloadFirmware(manifest: FirmwareReleaseManifest) async throws -> Data {
@@ -1020,88 +1501,161 @@ final class FirmwareUpdateManager: ObservableObject {
             }
             try await Task.sleep(nanoseconds: 1_000_000_000)
         }
-        updatePending(
-            status: String(localized: "firmware update status unresolved"),
-            stage: .unresolved
-        )
         throw FirmwareUpdateError.postRebootVerificationFailed
     }
 
     func reconcilePendingUpdate(bleManager: BLEManager) {
-        guard !isBusy, let pending = loadPendingUpdate() else { return }
+        guard !isBusy, let pending = loadPendingUpdate(), Self.blocksNewInstall(pending) else { return }
         if pending.isLocalPreparation {
             // No maintenance command was attempted at these durable stages.
             // Relaunch may discard the interrupted local download on any bike.
-            statusMessage = String(localized: "firmware update cancelled")
+            setStatus(String(localized: "firmware update cancelled"), for: pending.deviceID)
             clearPendingUpdate()
             return
         }
         if retireObsoleteRecord(bleManager: bleManager) { return }
         if let expectedDeviceID = pending.deviceID,
            bleManager.connectedDeviceID != expectedDeviceID {
-            statusMessage = String(localized: "firmware update status unresolved")
-            updatePending(status: statusMessage, stage: .unresolved)
+            if statusDeviceID == nil || statusDeviceID == expectedDeviceID {
+                setStatus(
+                    String(localized: "firmware update status unresolved"),
+                    for: expectedDeviceID
+                )
+            }
             return
         }
         guard bleManager.isNavigationReady else { return }
+        let pendingOwnerDeviceID = pending.deviceID ?? bleManager.connectedDeviceID
         if pending.requiresOperationReceipt == true {
             guard let result = bleManager.firmwareOperation,
                   result.matches(operationID: pending.operationID, image: pending.imageSHA256) else {
-                statusMessage = String(localized: "firmware update status unresolved")
-                updatePending(status: statusMessage, stage: .unresolved)
+                recordPendingStatus(
+                    String(localized: "firmware update status unresolved"),
+                    for: pending,
+                    bleManager: bleManager
+                )
                 return
             }
             if result.result == "failed" {
-                statusMessage = String(localized: "firmware update failed or rolled back")
+                setStatus(
+                    String(localized: "firmware update failed or rolled back"),
+                    for: pendingOwnerDeviceID
+                )
                 updatePending(status: statusMessage, stage: .failed)
                 retainResultForAcknowledgement()
                 return
             }
             guard result.result == "installed" else {
-                statusMessage = String(localized: "firmware update awaiting completion")
+                recordPendingStatus(
+                    String(localized: "firmware update awaiting completion"),
+                    for: pending,
+                    bleManager: bleManager
+                )
                 return
             }
         }
-        if bleManager.firmwareTarget == pending.target &&
-            bleManager.firmwareVersion == pending.version &&
-            bleManager.firmwareBuild == pending.build &&
-            bleManager.firmwareGitSha == FirmwareSourceIdentity.fullSHA(
-                pending.gitSha, target: pending.target,
-                version: pending.version, build: pending.build) &&
-            bleManager.firmwareBootNormalReady &&
-            !bleManager.firmwareBootMaintenance {
-            statusMessage = storageMigrationNotice == nil
-                ? String(localized: "firmware update installed")
-                : FirmwareStorageMigrationNotice.statusMessage
+        // Older clients flattened pre-send errors to unresolved. Those
+        // operation-bound records always saved correlation before begin.
+        let prepareOnly = pending.transactionStage == .maintenanceRequested ||
+            (pending.transactionStage == .unresolved && pending.operationID != nil &&
+             pending.imageSHA256 != nil && pending.maintenanceCorrelation == nil &&
+             pending.requiresOperationReceipt != true)
+        let idle = Self.isBoardIdle(bleManager) && bleManager.firmwareTarget == pending.target
+        if prepareOnly {
+            if bleManager.firmwareMaintenanceActive, let correlation = pending.maintenanceCorrelation,
+               correlation == bleManager.firmwareMaintenanceCorrelation {
+                recordPendingStatus(
+                    String(localized: "firmware update awaiting completion"),
+                    for: pending,
+                    bleManager: bleManager
+                )
+                return
+            }
+            guard idle, pending.deviceID != nil, pending.requiresOperationReceipt != true,
+                  bleManager.deviceTransferStatusRevision > 0,
+                  prepareFence?.epoch != bleManager.transferConnectionEpoch ||
+                    prepareFence?.revision != bleManager.deviceTransferStatusRevision else {
+                recordPendingStatus(
+                    String(localized: "firmware update status unresolved"),
+                    for: pending,
+                    bleManager: bleManager
+                )
+                return
+            }
+            setStatus(String(localized: "firmware update cancelled"), for: pendingOwnerDeviceID)
+            updatePending(status: statusMessage, stage: .cancelled)
+        } else if pending.transactionStage != .maintenanceReady, pending.transactionStage != .uploading,
+                  matchesRelease(bleManager, target: pending.target, version: pending.version,
+                                 build: pending.build, sha: pending.gitSha, confirmingOTA: true) {
+            setStatus(
+                storageMigrationNotice == nil
+                    ? String(localized: "firmware update installed")
+                    : FirmwareStorageMigrationNotice.statusMessage,
+                for: pendingOwnerDeviceID
+            )
             clearPendingUpdate()
-        } else if let error = bleManager.firmwareUpdateLastError {
-            statusMessage = String(localized: "firmware update failed: \(error)")
-            updatePending(status: statusMessage, stage: .failed)
         } else if bleManager.firmwareMaintenanceActive {
             if let correlation = pending.maintenanceCorrelation,
                correlation == bleManager.firmwareMaintenanceCorrelation {
-                statusMessage = String(localized: "firmware update awaiting completion")
-                updatePending(
-                    status: statusMessage,
-                    stage: .maintenanceReady
+                recordPendingStatus(
+                    String(localized: "firmware update awaiting completion"),
+                    for: pending,
+                    bleManager: bleManager
                 )
             } else {
-                statusMessage = String(localized: "firmware update status unresolved")
-                updatePending(status: statusMessage, stage: .unresolved)
+                recordPendingStatus(
+                    String(localized: "firmware update status unresolved"),
+                    for: pending,
+                    bleManager: bleManager
+                )
             }
-        } else if bleManager.firmwareBootNormalReady,
-                  pending.maintenanceCorrelation != nil {
+        } else if idle, let error = bleManager.firmwareUpdateLastError {
+            setStatus(
+                String(localized: "firmware update failed: \(error)"),
+                for: pendingOwnerDeviceID
+            )
+            updatePending(status: statusMessage, stage: .failed)
+            retainResultForAcknowledgement()
+        } else if idle, pending.maintenanceCorrelation != nil {
             switch pending.transactionStage {
-            case .finalizing, .rebooting, .unresolved:
-                statusMessage = String(localized: "firmware update rolled back")
+            case .rebooting where bleManager.firmwareBuild > 0 && bleManager.firmwareBuild < pending.build:
+                setStatus(
+                    String(localized: "firmware update rolled back"),
+                    for: pendingOwnerDeviceID
+                )
                 updatePending(status: statusMessage, stage: .rolledBack)
-            default:
-                statusMessage = String(localized: "firmware update cancelled")
+            case .maintenanceReady, .uploading:
+                setStatus(
+                    String(localized: "firmware update cancelled"),
+                    for: pendingOwnerDeviceID
+                )
                 updatePending(status: statusMessage, stage: .cancelled)
+            default:
+                // A lost finalize response does not prove boot selection.
+                // Leave a matching trial pending until its result is known.
+                if bleManager.firmwareBuild == pending.build,
+                   bleManager.firmwareBuildProfile == pending.target + "_PRODUCTION",
+                   !["valid", "untracked", "undefined"].contains(bleManager.firmwareOTAState ?? "") {
+                    recordPendingStatus(
+                        String(localized: "firmware update status unresolved"),
+                        for: pending,
+                        bleManager: bleManager
+                    )
+                    return
+                }
+                setStatus(
+                    String(localized: "firmware update failed or rolled back"),
+                    for: pendingOwnerDeviceID
+                )
+                updatePending(status: statusMessage, stage: .failed)
             }
+            retainResultForAcknowledgement()
         } else {
-            statusMessage = String(localized: "firmware update status unresolved")
-            updatePending(status: statusMessage, stage: .unresolved)
+            recordPendingStatus(
+                String(localized: "firmware update status unresolved"),
+                for: pending,
+                bleManager: bleManager
+            )
         }
     }
 
@@ -1120,7 +1674,9 @@ final class FirmwareUpdateManager: ObservableObject {
         bleManager.isNavigationReady &&
             bleManager.firmwareBootNormalReady &&
             !bleManager.firmwareBootMaintenance &&
-            !bleManager.firmwareMaintenanceActive
+            !bleManager.firmwareMaintenanceActive &&
+            bleManager.firmwareMaintenanceStage == "normal" &&
+            bleManager.deviceTransferMode.isEmpty
     }
 
     /// A blocking record is obsolete when the idle connected board runs a
@@ -1154,7 +1710,10 @@ final class FirmwareUpdateManager: ObservableObject {
         print("Firmware pending update retired: record for \(pending.target) " +
               "\(pending.version) (\(pending.build)) device=\(pending.deviceID ?? "none") " +
               "superseded by running build \(bleManager.firmwareBuild)")
-        statusMessage = String(localized: "earlier unfinished firmware update cleared")
+        setStatus(
+            String(localized: "earlier unfinished firmware update cleared"),
+            for: bleManager.connectedDeviceID
+        )
         clearPendingUpdate()
         return true
     }
@@ -1164,7 +1723,17 @@ final class FirmwareUpdateManager: ObservableObject {
     /// A record for the connected board stays with its device reconciliation.
     /// The connected board must be idle, and an unbound record must not carry
     /// operation evidence that could describe work on this very board.
-    func canForgetPendingUpdate(bleManager: BLEManager) -> Bool {
+    func canForgetPendingUpdate(
+        bleManager: BLEManager,
+        prompt: NavigationFirmwarePrompt? = nil
+    ) -> Bool {
+        if let prompt,
+           !prompt.isConnected(
+               to: bleManager.connectedDeviceID,
+               ready: bleManager.isNavigationReady
+           ) {
+            return false
+        }
         guard !isBusy,
               let connectedDeviceID = bleManager.connectedDeviceID,
               Self.isBoardIdle(bleManager),
@@ -1178,8 +1747,11 @@ final class FirmwareUpdateManager: ObservableObject {
         return deviceID != connectedDeviceID
     }
 
-    func forgetPendingUpdate(bleManager: BLEManager) {
-        guard canForgetPendingUpdate(bleManager: bleManager),
+    func forgetPendingUpdate(
+        bleManager: BLEManager,
+        prompt: NavigationFirmwarePrompt? = nil
+    ) {
+        guard canForgetPendingUpdate(bleManager: bleManager, prompt: prompt),
               let pending = loadPendingUpdate() else { return }
         print("Firmware pending update forgotten by rider: \(pending.target) " +
               "\(pending.version) (\(pending.build)) device=\(pending.deviceID ?? "none") " +
@@ -1187,7 +1759,11 @@ final class FirmwareUpdateManager: ObservableObject {
         // Receipt-bearing results stay retained per device for acknowledgement.
         clearPendingUpdate()
         errorMessage = nil
-        statusMessage = String(localized: "unfinished firmware update forgotten")
+        errorDeviceID = nil
+        setStatus(
+            String(localized: "unfinished firmware update forgotten"),
+            for: bleManager.connectedDeviceID
+        )
     }
 
     private func isDeviceRunning(_ manifest: FirmwareReleaseManifest,
@@ -1200,13 +1776,8 @@ final class FirmwareUpdateManager: ObservableObject {
                   receipt.matches(operationID: pending.operationID, image: pending.imageSHA256),
                   receipt.result == "installed" else { return false }
         }
-        return bleManager.firmwareBootNormalReady &&
-        !bleManager.firmwareBootMaintenance &&
-        bleManager.firmwareTarget == manifest.target &&
-        bleManager.firmwareVersion == manifest.version &&
-        bleManager.firmwareBuild == manifest.build &&
-        bleManager.firmwareGitSha == FirmwareSourceIdentity.fullSHA(
-            manifest.gitSha, target: manifest.target, version: manifest.version, build: manifest.build)
+        return matchesRelease(bleManager, target: manifest.target, version: manifest.version,
+                              build: manifest.build, sha: manifest.gitSha, confirmingOTA: true)
     }
 
     private func persistPendingUpdate(manifest: FirmwareReleaseManifest, deviceID: String, status: String) {
@@ -1234,9 +1805,13 @@ final class FirmwareUpdateManager: ObservableObject {
 
     private func updatePending(
         status: String,
-        stage: FirmwareUpdateTransactionStage
+        stage: FirmwareUpdateTransactionStage,
+        requiresOperationReceipt: Bool? = nil
     ) {
         guard var pending = loadPendingUpdate() else { return }
+        // The device can first persist a receipt at finalize. Save both
+        // together so interrupted uploads never wait for an impossible receipt.
+        if let requiresOperationReceipt { pending.requiresOperationReceipt = requiresOperationReceipt }
         pending.status = status
         pending.transactionStage = stage
         savePendingUpdate(pending)
@@ -1259,6 +1834,8 @@ final class FirmwareUpdateManager: ObservableObject {
         if let data = try? JSONEncoder().encode(pending) {
             defaults.set(data, forKey: Defaults.pendingUpdateKey)
         }
+        pendingUpdate = pending
+        reconciledPendingStatus = nil
     }
 
     private func retainResultForAcknowledgement() {
@@ -1283,6 +1860,8 @@ final class FirmwareUpdateManager: ObservableObject {
     private func clearPendingUpdate() {
         retainResultForAcknowledgement()
         defaults.removeObject(forKey: Defaults.pendingUpdateKey)
+        pendingUpdate = nil
+        reconciledPendingStatus = nil
     }
 
     private func loadStorageMigrations() ->
@@ -1307,38 +1886,61 @@ final class FirmwareUpdateManager: ObservableObject {
         }
     }
 
-    private func runBusy(_ operation: @MainActor @escaping () async throws -> Void) async {
+    private func runBusy(
+        deviceID: String? = nil,
+        _ operation: @MainActor @escaping () async throws -> Void
+    ) async {
         guard !isBusy else { return }
+        let priorOperationID = loadPendingUpdate()?.operationID
+        busyDeviceID = deviceID
         isBusy = true
+        defer {
+            isBusy = false
+            busyDeviceID = nil
+        }
         errorMessage = nil
+        errorDeviceID = nil
         do {
             try await operation()
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            statusMessage = errorMessage ?? String(localized: "firmware update failed")
+            errorDeviceID = deviceID
+            setStatus(
+                errorMessage ?? String(localized: "firmware update failed"),
+                for: deviceID
+            )
             if (error as? FirmwareUpdateError)?.isPendingRecordBlock == true {
                 // Refused before this attempt began: show why and leave the
                 // earlier record exactly as it was.
-            } else if let pending = loadPendingUpdate() {
+            } else if let pending = loadPendingUpdate(), pending.operationID != priorOperationID {
                 if pending.isLocalPreparation {
                     clearPendingUpdate()
                     if error is CancellationError {
                         errorMessage = nil
-                        statusMessage = String(localized: "firmware update cancelled")
+                        errorDeviceID = nil
+                        setStatus(
+                            String(localized: "firmware update cancelled"),
+                            for: deviceID
+                        )
                     }
                 } else {
                     switch pending.transactionStage {
-                    case .maintenanceRequested, .finalizing, .rebooting, .unresolved:
+                    case .maintenanceRequested, .maintenanceReady, .uploading, .finalizing, .rebooting, .unresolved:
                         errorMessage = nil
-                        statusMessage = String(localized: "firmware update status unresolved")
-                        updatePending(
-                            status: statusMessage,
-                            stage: .unresolved
+                        errorDeviceID = nil
+                        setStatus(
+                            String(localized: "firmware update status unresolved"),
+                            for: deviceID
                         )
+                        updatePendingStatus(statusMessage)
                     default:
                         if error is CancellationError {
                             errorMessage = nil
-                            statusMessage = String(localized: "firmware update cancelled")
+                            errorDeviceID = nil
+                            setStatus(
+                                String(localized: "firmware update cancelled"),
+                                for: deviceID
+                            )
                         }
                         updatePending(
                             status: statusMessage,
@@ -1348,7 +1950,6 @@ final class FirmwareUpdateManager: ObservableObject {
                 }
             }
         }
-        isBusy = false
     }
 
     private func runQuietly(_ operation: @MainActor @escaping () async throws -> Void) async {
@@ -1375,14 +1976,27 @@ final class FirmwareUpdateManager: ObservableObject {
     /// verify against the release key.
     var manifestPublicKeyForTesting: String?
 
-    func setVerifiedManifestForTesting(_ manifest: FirmwareReleaseManifest) {
-        latestManifest = manifest
-    }
-
     func fetchLatestManifestForTesting(bleManager: BLEManager) async throws -> FirmwareReleaseManifest {
         try await fetchLatestManifest(bleManager: bleManager)
     }
 #endif
+}
+
+extension NavigationFirmwarePrompt {
+    @MainActor
+    func reviewUpdate(on device: BLEManager, using manager: FirmwareUpdateManager) -> Bool {
+        guard device.navigationRequiresFirmwareUpdate,
+              isConnected(to: device.connectedDeviceID, ready: device.isNavigationReady)
+        else { return false }
+        let presentation = manager.sectionPresentation(for: device, prompt: self)
+        if !manager.isBusy,
+           presentation.storageMigrationNotice == nil,
+           presentation.layoutMigrationNotice == nil,
+           case .checkFallback = presentation.primaryContent {
+            manager.checkForUpdate(bleManager: device, prompt: self)
+        }
+        return true
+    }
 }
 
 struct FirmwareUpdateDeviceClient {
