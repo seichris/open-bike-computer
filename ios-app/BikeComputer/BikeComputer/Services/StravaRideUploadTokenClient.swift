@@ -18,10 +18,15 @@ private nonisolated struct StravaGrantEnvelope: Decodable {
 
 extension StravaIntegrationClient {
     func requestRideGrant(_ query: StravaGrantRequest) async throws -> StravaSendGrant {
-        let result: (value: StravaGrantEnvelope, receivedAt: Date) = try await decodedAnswer(
-            path: "/v1/integrations/strava/rides/send-requests", method: "POST",
-            body: JSONEncoder().encode(query)
-        )
+        let result: (value: StravaGrantEnvelope, receivedAt: Date)
+        do {
+            result = try await decodedAnswer(
+                path: "/v1/integrations/strava/rides/send-requests", method: "POST",
+                body: JSONEncoder().encode(query)
+            )
+        } catch let error as StravaIntegrationClientError {
+            throw StravaRideUploadTokenError(error)
+        }
         let reply = result.value
         guard reply.authorizationId == query.authorizationId,
               reply.answer != "needsRiderOK", reply.answer != "needsPermission"
@@ -39,10 +44,15 @@ extension StravaIntegrationClient {
     }
 
     func reportRideSend(_ report: StravaSendReport) async throws {
-        let result: (value: StravaGrantEnvelope, receivedAt: Date) = try await decodedAnswer(
-            path: "/v1/integrations/strava/rides/reports", method: "POST",
-            body: JSONEncoder().encode(report)
-        )
+        let result: (value: StravaGrantEnvelope, receivedAt: Date)
+        do {
+            result = try await decodedAnswer(
+                path: "/v1/integrations/strava/rides/reports", method: "POST",
+                body: JSONEncoder().encode(report)
+            )
+        } catch StravaIntegrationClientError.server(code: "strava_send_unknown", status: 404) {
+            throw StravaSendReportError.unknownSend
+        }
         // A different current authorization can acknowledge evidence.
         // Never import a claim or trigger another POST from this response.
         guard ["pending", "beingConfirmed", "beingSent", "alreadyOnStrava", "otherActivityOnStrava",
@@ -74,6 +84,10 @@ extension StravaIntegrationClient {
 extension StravaRideUploadTokenError {
     /// What a failed token request means for the ride waiting to be sent.
     init(_ error: Error) {
+        if let tokenError = error as? StravaRideUploadTokenError {
+            self = tokenError
+            return
+        }
         switch error as? StravaIntegrationClientError {
         case .notConnected, .scopeRequired, .activityScopeRequired,
              .activityUploadUnavailable:

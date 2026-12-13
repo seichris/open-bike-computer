@@ -295,7 +295,10 @@ class StravaRideService:
             # The authorization may have ended, or its token been replaced,
             # while this call read or refreshed it. Its rows are gone then, and
             # nothing may be created under it again.
-            link = self.store.linked_authorization(connection, channel, installation_id, current)
+            link = self.store.linked_authorization(
+                connection, channel, installation_id, current,
+                allow_owned=access.owned and not development,
+            )
             if link is None or link["grant_id"] != access.connection_id:
                 raise StravaIntegrationError("strava_not_connected", status_code=401)
             if token_record is not None:
@@ -541,6 +544,7 @@ class StravaRideService:
             ride = self._ride(connection, send["ride_id"])
             link = self.store.linked_authorization(
                 connection, channel, installation_id, send["authorization_id"],
+                allow_owned=access.owned and not development,
             )
             same_account = link is not None and link["grant_id"] == access.connection_id
             latest = connection.execute(
@@ -747,7 +751,11 @@ class StravaRideService:
         with self._immediate() as connection:
             self._close_expired_sends(connection, now=now)
             channel = integration._caller_channel(installation_id, development)
-            if self.store.linked_authorization(connection, channel, installation_id, current) is None:
+            link = self.store.linked_authorization(
+                connection, channel, installation_id, current,
+                allow_owned=access.owned and not development,
+            )
+            if link is None or link["grant_id"] != access.connection_id:
                 raise StravaIntegrationError("strava_not_connected", status_code=401)
             for query in queries:
                 ride = self._find_ride(

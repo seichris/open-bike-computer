@@ -32,7 +32,13 @@ nonisolated enum StravaRideUploadTransportError: Error, Equatable {
     case noAnswer
 }
 
-nonisolated struct StravaGrantRefusal: Error {
+/// Why a pending upload report could not be delivered to Bicino's server.
+nonisolated enum StravaSendReportError: Error, Equatable {
+    /// The server explicitly confirmed this send no longer exists.
+    case unknownSend
+}
+
+nonisolated struct StravaGrantRefusal: Error, Equatable {
     let answer: String
 }
 
@@ -142,14 +148,37 @@ nonisolated enum StravaRideUploadRunner {
         // A live worker still owns this mark. Only cold launch recovery
         // changes a crashed send to checkStrava before delivering "unclear".
         guard ledger.records[index].state != .sending else { return .waiting }
-        do { try await environment.report(report) }
-        catch { return .waiting }
-        ledger.records[index].pendingReport = nil
-        ledger.records[index].requestID = nil
-        if report.outcome == "neverStarted" || report.outcome == "tokenRefused" || report.outcome == "rateLimited" {
-            ledger.records[index].earlierSendStarted = false
+        let previous = ledger.records[index]
+        do {
+            try await environment.report(report)
+            ledger.records[index].pendingReport = nil
+            ledger.records[index].requestID = nil
+            if report.outcome == "neverStarted" || report.outcome == "tokenRefused" || report.outcome == "rateLimited" {
+                ledger.records[index].earlierSendStarted = false
+            }
+        } catch StravaSendReportError.unknownSend {
+            // The server explicitly confirmed this grant no longer exists.
+            // Drop only the unreportable receipt while preserving durable
+            // evidence, original authorization binding, and no-retry safety.
+            ledger.records[index].pendingReport = nil
+            ledger.records[index].requestID = nil
+            if [.pending, .waitingForRoute, .accepted].contains(ledger.records[index].state) {
+                ledger.records[index].state = .checkStrava
+                ledger.records[index].notBefore = nil
+                ledger.records[index].detail = "No answer from Strava. Check Strava before sending again."
+                ledger.records[index].updatedAt = environment.now()
+                if environment.currentAuthorization() != ledger.records[index].authorizationID {
+                    ledger.records[index].uploadID = nil
+                }
+            }
+        } catch {
+            return .waiting
         }
-        return save(&ledger, environment) ? nil : .storage
+        guard save(&ledger, environment) else {
+            ledger.records[index] = previous
+            return .storage
+        }
+        return nil
     }
 
     /// Moves every ride that may be worked on without the rider one step on,
@@ -297,6 +326,10 @@ nonisolated enum StravaRideUploadRunner {
                     return .waiting
                 }
                 return save(&ledger, environment) ? nil : .storage
+            }
+            catch StravaRideUploadTokenError.unavailable(let retry) {
+                postpone(wait(retry, otherwise: networkRetrySeconds), nil)
+                return .waiting
             }
             catch {
                 postpone(networkRetrySeconds, nil)

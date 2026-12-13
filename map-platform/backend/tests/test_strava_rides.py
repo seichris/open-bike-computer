@@ -13,6 +13,7 @@ from map_platform.strava_integrations import (
     StravaIntegrationError,
     StravaIntegrationService,
     StravaIntegrationStore,
+    StravaTokenBundle,
 )
 from map_platform.strava_rides import (
     STRAVA_GRANT_OPEN_SECONDS,
@@ -346,6 +347,110 @@ class StravaRideTests(unittest.TestCase):
         answer = rides.send_request(OTHER_PHONE, self.request(linked["id"], record=OTHER_RECORD))
         self.assertEqual(answer["answer"], "needsPermission")
         self.assertNotIn("accessToken", answer)
+
+    def test_legacy_owned_connection_preserves_states_and_denies_grants(self):
+        production = StravaIntegrationService(
+            config=replace(config(self.ring, activity_upload_mode="on"),
+                           deployment_channel="production", return_scheme="bikecomputer"),
+            store=self.store, client=self.client, clock=self.clock, development_open=True,
+        )
+        rides = StravaRideService(integration=production)
+        self.store.put_connection(
+            PHONE,
+            StravaTokenBundle(
+                athlete_id="44",
+                granted_scopes=tuple(FULL_SCOPES.split(",")),
+                access_token="token-owned",
+                refresh_token="refresh-owned",
+                expires_at=int(self.clock()) + 6 * 3600,
+            ),
+            connected_at=self.clock(),
+        )
+        self.assertTrue(self.store.allow_activity_upload("production", PHONE, PHONE))
+        status = production.connection_status(PHONE)
+        self.assertTrue(status["connected"])
+        self.assertFalse(status["authorization"]["signInConfirmed"])
+        authorization = status["authorization"]["id"]
+        other_auth = "auth_" + "z" * 32
+        queries = parse_ride_states(json.dumps({
+            "authorizationId": authorization,
+            "rides": [{
+                "workoutId": WORKOUT,
+                "startedAt": iso(self.clock() - DAY - 3600),
+                "endedAt": iso(self.clock() - DAY),
+            }],
+        }).encode(), now=self.clock())[1]
+
+        # Read states and permission semantics work on the owned production channel.
+        states = rides.ride_states(PHONE, authorization, queries)
+        self.assertEqual(states, {
+            "authorizationId": authorization,
+            "rides": [{"workoutId": WORKOUT, "answer": "unknown"}],
+        })
+        self.assertEqual(
+            rides.ride_states(PHONE, other_auth, queries),
+            {
+                "authorizationId": authorization,
+                "rides": [{"workoutId": WORKOUT, "answer": "needsRiderOK"}],
+            },
+        )
+        # Never issue a grant or token for a legacy owned connection, even with upload consent.
+        refused = rides.send_request(PHONE, self.request(authorization, rider_asked=True))
+        self.assertEqual(refused, {"answer": "needsPermission", "authorizationId": authorization})
+        self.assertNotIn("accessToken", refused)
+        self.assertEqual(self.ride_rows(), 0)
+        self.assertEqual(
+            rides.send_request(PHONE, self.request(other_auth)),
+            {"answer": "needsRiderOK", "authorizationId": authorization},
+        )
+
+        # Existing ride state under the owned authorization is still readable without granting.
+        unclear = rides.send_request(PHONE, self.request(authorization, earlier_send_started=True))
+        self.assertEqual(unclear["answer"], "couldNotConfirm")
+        self.assertNotIn("accessToken", unclear)
+        self.assertEqual(
+            rides.ride_states(PHONE, authorization, queries)["rides"][0]["answer"],
+            "couldNotConfirm",
+        )
+        still_refused = rides.send_request(PHONE, self.request(authorization, rider_asked=True))
+        self.assertEqual(still_refused["answer"], "needsPermission")
+        self.assertNotIn("accessToken", still_refused)
+
+        # Scoped to the right phone and channel.
+        for call in (
+            lambda: rides.ride_states(OTHER_PHONE, authorization, queries),
+            lambda: rides.send_request(OTHER_PHONE, self.request(authorization, record=OTHER_RECORD)),
+            lambda: rides.ride_states(PHONE, authorization, queries, development=True),
+            lambda: rides.send_request(PHONE, self.request(authorization), development=True),
+        ):
+            with self.assertRaises(StravaIntegrationError) as caught:
+                call()
+            self.assertEqual(caught.exception.status_code, 401)
+            self.assertEqual(caught.exception.code, "strava_not_connected")
+
+        with sqlite3.connect(self.store.path) as connection:
+            connection.row_factory = sqlite3.Row
+            self.assertIsNone(
+                self.store.linked_authorization(connection, "development", PHONE, authorization)
+            )
+            self.assertIsNone(
+                self.store.linked_authorization(connection, "production", OTHER_PHONE, authorization, allow_owned=True)
+            )
+
+        # Once the phone is linked on production, lookup never falls back to a stale owned row.
+        self.client.exchange_result = replace(
+            self.client.exchange_result, athlete_id="55", access_token="token-55",
+            expires_at=int(self.clock()) + 6 * 3600,
+        )
+        started = production.start_oauth(PHONE, purpose="connect")
+        state = parse_qs(urlparse(started.web_authorization_url).query)["state"][0]
+        returned = production.complete_oauth(state=state, code="code", scope=FULL_SCOPES, denied=False)
+        production.confirm_sign_in(PHONE, session_id=returned.session_id, confirmation=returned.confirmation)
+        with sqlite3.connect(self.store.path) as connection:
+            connection.row_factory = sqlite3.Row
+            self.assertIsNone(
+                self.store.linked_authorization(connection, "production", PHONE, authorization, allow_owned=True)
+            )
 
     def test_a_phone_not_given_private_routes_gets_no_token_that_carries_them(self):
         authorization = self.connect(PHONE, scope="read,activity:read,activity:write")

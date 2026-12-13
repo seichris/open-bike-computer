@@ -968,7 +968,12 @@ class StravaIntegrationStore:
 
     @staticmethod
     def linked_authorization(
-        connection: sqlite3.Connection, channel: str, installation_id: str, authorization_id: str,
+        connection: sqlite3.Connection,
+        channel: str,
+        installation_id: str,
+        authorization_id: str,
+        *,
+        allow_owned: bool = False,
     ) -> sqlite3.Row | None:
         """Check the phone and its grant in the same transaction as the ride."""
         for table in _LINK_TABLES:
@@ -984,6 +989,19 @@ class StravaIntegrationStore:
             ).fetchone()
             if link is not None:
                 return link if link["authorization_id"] == authorization_id else None
+        if allow_owned:
+            return connection.execute(
+                """
+                SELECT authorization_id, token_revision, installation_id AS grant_id,
+                       0 AS sign_in_confirmed, 0 AS allows_private_routes
+                FROM connections
+                WHERE installation_id = ? AND authorization_id = ? AND state = 'active'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM strava_installation_links WHERE grant_id = connections.installation_id
+                  )
+                """,
+                (installation_id, authorization_id),
+            ).fetchone()
         return None
 
     def use_connection_link_access(
