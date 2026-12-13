@@ -144,16 +144,25 @@ by the iPhone and Watch targets: `NavigationInstructionLanguageV1`,
 `NavigationInstructionWriterV1` (in `NavigationInstructionWriter.swift`) turns
 a step's data (`NavigationTurnV1`: kind, street, exit, place, heading, a
 sign's destination, a crossing and walk lengths) into a sentence. The iPhone
-and Watch show and speak the app's language. Their shared packet encoder
-renders the structured turn in the language reported by the device. Names
-use the advertised Latin letter set. The template wording uses the firmware
-fonts directly, including the Chinese glyphs generated for the turn labels.
-The action has priority over the separate street when a write is short.
-The app stores its override per paired Bicino and removes it on forget or
-deregistration. The default follows the app, falling back to English when
-the connected image lacks that language.
+and Watch show and speak the app's language, the whole sentence; the Bicino
+gets English from the same templates until the firmware reports a language of
+its own, fitted to the packet (the street and place give way before the
+maneuver, the exit and a walk notice). These texts are not in `glyphs.json`
+yet: that comes with the device language setting.
 
 ### How a route stores its steps
+
+When MapKit supplies no steps, both adapters pass the route name as a
+fallback. Even a name like "Turn left" is a road in that case. A single
+provider step keeps its maneuver in the language MapKit used. In "At Left
+Bank Road, turn right onto Main Street", the junction names the location
+and the command supplies the direction.
+
+Walk notices below 10 m use the nearest whole metre or foot, with a minimum
+of one displayed unit. A 4 m walk is saved as 4 m and shown as 13 ft in US
+units. Older "0 m" and "0 ft" notices lost their precise length and read as
+one of the original units. An invalid distance leaves the saved sentence
+intact. These rules leave the original archive bytes unchanged.
 
 A route step stores no data beside its English sentence: the step format, the
 route archive and its content hash are unchanged, so every app version, the
@@ -172,11 +181,15 @@ English is read as well as it can be, and Apple Maps' wording in another
 language, saved by an earlier app version, is read by `MapKitStepLanguageV1`.
 A saved sentence no reader understands, or one with a name the reader cannot
 place, is kept as it is (`NavigationTurnV1.verbatim`): the iPhone, the Watch,
-spoken directions and the Bicino show and say it as saved. `ios-app/scripts/check-route-archive-compatibility.py`
-builds `origin/main`'s and this tree's readers and checks each version's
-archives with both; `protocol/fixtures/route-archive-v1/` keeps the archives
-each version writes for the host tests. No rollout order is needed: there is
-no new field for an older reader or the server to accept.
+spoken directions and the Bicino show and say it as saved.
+
+The saved-route tests run `ios-app/scripts/check-route-archive-compatibility.py`
+against this tree and the commit in `protocol/fixtures/route-archive-v1/SOURCE`.
+Each reader must accept both versions of the GPX and saved-route archives.
+A shallow checkout fetches that exact commit when needed. Refreshing fixtures
+only writes `new-*.json` after both readers pass and the original writer
+reproduces the archived bytes. The archive schema is unchanged. This change
+keeps the existing single-field Bluetooth format.
 
 ## Tests
 

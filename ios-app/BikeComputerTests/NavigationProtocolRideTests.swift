@@ -10299,10 +10299,12 @@ extension NavigationProtocolTests {
             currentLocation: latest
         )
 
-        assertEqual(engine.currentInstruction, "Continue", "replacement skips an already-passed first maneuver")
+        // MapKit's last step is the arrival, whatever its wording.
+        assertEqual(engine.currentInstruction, "Arrive at the destination",
+                    "replacement skips an already-passed first maneuver")
         assertEqual(
             manager.sentPackets.last,
-            "\(NavigationIconID.straight)|\(engine.distanceToManeuver)|Continue",
+            "\(ManeuverV1.arrive.deviceIconID)|\(engine.distanceToManeuver)|Arrive at the destination",
             "replacement maneuver is sent to the BLE device"
         )
         assert(

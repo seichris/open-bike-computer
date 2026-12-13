@@ -15,4 +15,7 @@ python3 "${DEV_SWIFT_COMPILER}" saved-route-detour-1 -- \
 python3 "${DEV_SWIFT_COMPILER}" saved-route-detour-acceptance -- \
   -swift-version 6 -default-isolation MainActor -warnings-as-errors \
   -o "${OUT_DIR}/acceptance"
+# Rebuild the current writer and the exact pre-template reader recorded
+# in SOURCE. A shallow checkout may need to fetch that single commit.
+python3 ios-app/scripts/check-route-archive-compatibility.py --fetch-pinned
 "${OUT_DIR}/tests"
