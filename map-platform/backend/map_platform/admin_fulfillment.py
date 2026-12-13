@@ -11,7 +11,6 @@ from urllib.error import HTTPError
 from urllib.request import Request
 
 from .artifacts import ZIP_STORED_FORMAT
-from .building_storage_admission import DEFAULT_BUILDING_STORAGE_RESERVE_BYTES
 from .jobs import MapJobService
 from .limits import ACTIVE_STATUSES
 from .models import Bounds, JobStatus, MapJob, SourceRegion
@@ -232,10 +231,7 @@ class SourceOperations:
 
     def refresh(self, region: SourceRegion, revision: str) -> None:
         try:
-            self.cache.ensure(
-                region, force=True,
-                minimum_free_bytes=DEFAULT_BUILDING_STORAGE_RESERVE_BYTES,
-            )
+            self.cache.ensure(region, force=True)
         except (SourceCacheError, OSError, ValueError):
             logger.warning("Operator source update failed for %s", region.id, exc_info=True)
             with self.lock:

@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import os
 import tempfile
@@ -23,6 +24,53 @@ from map_platform.source_cache import (
 
 
 class SourceCacheTests(unittest.TestCase):
+    def test_default_reserve_applies_to_shadow_and_unknown_length_refresh(self):
+        from map_platform.pipeline import BuildingScopeError, MapBuildPipeline
+        with tempfile.TemporaryDirectory() as tmp:
+            region = SourceRegion("test", "test", "Test", "https://example.invalid/a",
+                                  Bounds(0, 0, 1, 1), "backend/data/source-pbf/a.pbf")
+            cache = SourceCache(tmp)
+            pipeline = MapBuildPipeline.__new__(MapBuildPipeline)
+            pipeline.source_cache = cache
+            pipeline.building_scope_mode = "shadow"
+            with patch.dict(os.environ, {"MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES": "100"}), \
+                    patch("map_platform.source_cache.shutil.disk_usage", return_value=SimpleNamespace(free=1)) as disk, \
+                    patch("map_platform.source_cache.urllib.request.urlopen") as fetch:
+                with self.assertRaisesRegex(BuildingScopeError, "storage admission"):
+                    pipeline._ensure_source_cached(SimpleNamespace(source_region=region))
+                fetch.assert_not_called()
+                disk.return_value.free = 104
+                fetch.return_value = io.BytesIO(b"good")
+                old = cache.ensure(region)
+                before = cache.metadata()
+                fetch.return_value = io.BytesIO(b"too large")
+                with self.assertRaises(SourceCacheStorageError):
+                    cache.refresh([region], force=True)
+                self.assertEqual(old.path.read_bytes(), b"good")
+                self.assertEqual(cache.metadata(), before)
+
+    def test_mutated_source_cannot_become_a_new_snapshot_via_mtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            region = SourceRegion("test", "test", "Test", "https://example.invalid/a",
+                                  Bounds(0, 0, 1, 1), "backend/data/source-pbf/a.pbf")
+            cache = SourceCache(tmp)
+            with patch("map_platform.source_cache.urllib.request.urlopen") as fetch:
+                fetch.return_value = io.BytesIO(b"good")
+                old = cache.ensure(region)
+                for data in (b"", b"oops"):
+                    old.path.write_bytes(data)
+                    with self.assertRaises(SourceCacheError), cache.verified_lease(region):
+                        self.fail("corrupt source leased")
+                    before = cache.metadata()
+                    fetch.return_value = io.BytesIO(b"")
+                    with self.assertRaises(SourceCacheError):
+                        cache.ensure(region)
+                    self.assertEqual(cache.metadata(), before)
+                    fetch.return_value = io.BytesIO(b"good")
+                    self.assertEqual(cache.ensure(region).sha256, old.sha256)
+                    self.assertEqual(fetch.call_args.args[0], region.url)
+                    self.assertEqual(old.path.read_bytes(), b"good")
+
     def test_invalid_revalidation_interval_fails_startup(self):
         for value in ("invalid", "-1", "inf"):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
