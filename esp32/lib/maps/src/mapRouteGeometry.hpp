@@ -86,14 +86,16 @@ size_t emitAnchored(map_transform::WorldPoint current, size_t count,
     ++emitted;
   }
 
+  auto previous = match.projected;
   for (size_t index = match.index + 1; index < count; ++index) {
     const auto next = pointAt(index);
-    const double deltaX = next.x - match.projected.x;
-    const double deltaY = next.y - match.projected.y;
+    const double deltaX = next.x - previous.x;
+    const double deltaY = next.y - previous.y;
     if (deltaX * deltaX + deltaY * deltaY <=
         kProjectionEqualitySquared)
       continue;
     emit(next);
+    previous = next;
     ++emitted;
   }
   return emitted;

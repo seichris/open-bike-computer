@@ -4,11 +4,11 @@ import sqlite3
 import unittest
 
 from map_platform.api import _StravaEventPathFilter
-from map_platform.strava_client import StravaActivityIdentity, StravaClientError
+from map_platform.strava_client import StravaActivityIdentity, StravaActivityPage, StravaClientError
 from map_platform.strava_events import StravaEventService, StravaWebhookConfig
 from map_platform.strava_integrations import StravaIntegrationError
 from test_strava_rides import DAY, OTHER_WORKOUT, PHONE, WORKOUT
-from test_strava_settling import DELETED, NO_LIMITS, READY, StravaSettlingTests
+from test_strava_settling import DELETED, NO_LIMITS, READY, StravaSettlingTests, duplicate
 
 SECRET = "s" * 40
 TOKEN = "t" * 40
@@ -143,6 +143,98 @@ class StravaEventTests(StravaSettlingTests):
         self.settle()
         answer = self.ask(PHONE, authorization, rider_asked=True)
         self.assertEqual(answer["claim"]["confirmedSecondsAgo"], 0)
+
+    def confirmed_duplicate(self):
+        authorization, _ = self.sent()
+        self.reads.statuses.append((200, duplicate("4242"), NO_LIMITS))
+        self.reads.activities["4242"] = (200, StravaActivityIdentity("4242", "bicino-" + WORKOUT + ".tcx", "123"))
+        self.at(60)
+        self.at(61)
+        self.assertEqual(self.state()["state"], "onStrava")
+        self.reads.calls.clear()
+        self.events.receive(event(aspect="delete", object_id=4242))
+        return authorization
+
+    def test_unavailable_creation_status_falls_back_to_current_activity(self):
+        self.sent()
+        self.reads.statuses.append((200, READY, NO_LIMITS))
+        self.at(60)
+        self.events.receive(event(aspect="delete"))
+        self.reads.statuses.append((404, b"{}", NO_LIMITS))
+        self.settle()
+        self.assertEqual(self.kinds(), ["status", "status", "activity"])
+        self.assertEqual(self.state()["state"], "deletedOnStrava")
+        with sqlite3.connect(self.store.path) as connection:
+            self.assertEqual(connection.execute("SELECT reads FROM strava_event_budget").fetchone(), (2,))
+
+    def test_a_legacy_claim_can_be_renewed_without_trusting_an_old_upload(self):
+        authorization, _ = self.sent()
+        self.reads.statuses.append((200, READY, NO_LIMITS))
+        self.at(60)
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute("UPDATE strava_rides SET confirmed_send_id = NULL")
+        self.reads.activities["31"] = (200, StravaActivityIdentity("31", "bicino-" + WORKOUT, "1"))
+        self.clock.value += 3600
+        self.events.request_looks(authorization)
+        self.settle()
+        self.assertEqual(self.kinds(), ["status", "activity"])
+        self.assertEqual(self.state()["activity_confirmed_at"], self.clock())
+
+    def test_delete_of_own_duplicate_uses_claimed_activity_and_retries(self):
+        authorization = self.confirmed_duplicate()
+        self.reads.statuses.append((200, duplicate("4242"), NO_LIMITS))
+        self.reads.activities["4242"] = (503, None)
+        self.settle()
+        self.assertTrue(self.queued())
+        self.clock.value += 301
+        self.reads.activities["4242"] = (404, None)
+        self.settle()
+        self.assertEqual(self.kinds(), ["activity", "activity"])
+        self.assertEqual(self.ask(PHONE, authorization)["answer"], "deletedOnStrava")
+        self.assertEqual(self.ask(PHONE, authorization, rider_asked=True)["answer"], "grant")
+
+    def test_delete_of_still_present_duplicate_renews_claim(self):
+        self.confirmed_duplicate()
+        self.clock.value += 10
+        self.settle()
+        self.assertEqual(self.kinds(), ["activity"])
+        self.assertEqual(self.state()["activity_confirmed_at"], self.clock())
+
+    def test_partial_visibility_is_not_proof_of_deletion(self):
+        self.confirmed_duplicate()
+        self.connect(PHONE, scope="read,activity:read,activity:write")
+        self.reads.activities["4242"] = (404, None)
+        self.settle()
+        self.assertEqual(self.kinds(), [])
+        self.assertEqual(self.state()["state"], "onStrava")
+
+    def test_a_list_match_ignores_the_unavailable_status_on_deletion(self):
+        self.sent()
+        self.reads.statuses.append((404, b'{"message":"Record Not Found"}', NO_LIMITS))
+        self.at(60)
+        self.reads.pages.append(StravaActivityPage(200, (
+            StravaActivityIdentity("78", "bicino-" + WORKOUT + ".tcx", None),
+        ), False, NO_LIMITS))
+        self.at(180)
+        self.assertEqual(self.state()["activity_id"], "78")
+        self.events.receive(event(aspect="delete", object_id=78))
+        self.settle()
+        self.assertEqual(self.kinds(), ["status", "list", "activity"])
+        self.assertEqual(self.state()["state"], "deletedOnStrava")
+
+    def test_an_in_flight_lookup_cannot_delete_a_different_claim(self):
+        self.confirmed_duplicate()
+        original = self.reads.activity_identity
+
+        def replace_claim(*args):
+            with sqlite3.connect(self.store.path) as connection:
+                connection.execute("UPDATE strava_rides SET activity_id = '900'")
+            return original(*args)
+
+        self.reads.activity_identity = replace_claim
+        self.reads.activities["4242"] = (404, None)
+        self.settle()
+        self.assertEqual(self.state()["activity_id"], "900")
 
     def test_a_delete_event_ends_a_claim_about_another_activity(self):
         authorization, _ = self.sent("duplicate", activity_id="4242")

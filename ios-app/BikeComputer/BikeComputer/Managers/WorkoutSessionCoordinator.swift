@@ -111,6 +111,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
     /// False while the ledger file could not be read (for example before
     /// first unlock). An unread ledger is never written over.
     private var handoffLedgerLoaded = false
+    private var handoffLedgerDirty = false
     private let phone: (any PhoneWorkoutRecording)?
     private var subscriptions = Set<AnyCancellable>()
     private var recoveryTask: Task<Void, Never>?
@@ -157,29 +158,74 @@ final class WorkoutSessionCoordinator: ObservableObject {
                 message: String(localized: "Bicino cannot read the recording owner. Unlock iPhone and retry recovery before starting a workout."))
         }
         store.recordingOwner = record?.owner ?? .watch
-        // Read before observing the Watch, so a continued session is
-        // recognized from the first presentation.
-        _ = loadHandoffLedgerIfNeeded()
-        installObservers()
         if let continuation = record?.continuation {
-            rememberHandoff(of: continuation.watch.sessionID, at: continuation.handoffAt)
+            self.handoffLedger = self.handoffLedger.inserting(continuation.watch.sessionID, at: continuation.handoffAt)
         }
+        // Read before observing the Watch, so a continued session is
+        // recognized from the first presentation. Wait for recovery when the
+        // owner record itself could not be read yet.
+        if !storageFailed {
+            _ = loadHandoffLedgerIfNeeded()
+        }
+        installObservers()
     }
 
     /// Reads the ledger once it is readable, keeping any session remembered
-    /// in this process meanwhile. Returns whether the ledger may be written.
+    /// in this process meanwhile. If the stored file is provably corrupt,
+    /// quarantines its original bytes and replaces it with the current
+    /// in-memory entries. Returns whether the ledger may be written.
     @discardableResult
     private func loadHandoffLedgerIfNeeded() -> Bool {
         guard !handoffLedgerLoaded else { return true }
-        guard let persisted = try? handoffPersistence.load() else { return false }
+        let persisted: WorkoutHandoffLedger
+        do {
+            persisted = try handoffPersistence.load()
+        } catch WorkoutHandoffLedgerStore.StoreError.corruptLedger {
+            return recoverCorruptHandoffLedger()
+        } catch {
+            return false
+        }
+        return adoptLoadedHandoffLedger(persisted)
+    }
+
+    private func adoptLoadedHandoffLedger(_ persisted: WorkoutHandoffLedger) -> Bool {
         var merged = persisted
         for entry in handoffLedger.entries where !merged.contains(entry.watchSessionID) {
             merged = merged.inserting(entry.watchSessionID, at: entry.handedOffAt)
         }
         handoffLedger = merged
         handoffLedgerLoaded = true
-        if merged != persisted { try? handoffPersistence.save(merged) }
+        handoffLedgerDirty = merged != persisted
+        _ = flushHandoffLedger()
         return true
+    }
+
+    private func recoverCorruptHandoffLedger() -> Bool {
+        do {
+            try handoffPersistence.recoverCorruptLedger(replacingWith: handoffLedger)
+            handoffLedgerLoaded = true
+            handoffLedgerDirty = false
+            store.diagnosticsRecorder?.record(level: .warning, category: .workout,
+                event: "handoff_ledger_corrupt_recovered", fields: [:], captureId: nil)
+            return true
+        } catch WorkoutHandoffLedgerStore.StoreError.stateChanged {
+            guard let persisted = try? handoffPersistence.load() else { return false }
+            return adoptLoadedHandoffLedger(persisted)
+        } catch {
+            store.diagnosticsRecorder?.record(level: .warning, category: .workout,
+                event: "handoff_ledger_recovery_failed", fields: [:], captureId: nil)
+            return false
+        }
+    }
+
+    private func flushHandoffLedger() -> Bool {
+        guard handoffLedgerLoaded else { return false }
+        guard handoffLedgerDirty else { return true }
+        do {
+            try handoffPersistence.save(handoffLedger)
+            handoffLedgerDirty = false
+            return true
+        } catch { return false }
     }
 
     /// Register callbacks only after every stored property has been initialized.
@@ -322,15 +368,23 @@ final class WorkoutSessionCoordinator: ObservableObject {
     }
 
     private func rememberHandoff(of watchSessionID: UUID, at date: Date) {
-        let readable = loadHandoffLedgerIfNeeded()
+        if !handoffLedgerLoaded {
+            if !handoffLedger.contains(watchSessionID) {
+                handoffLedger = handoffLedger.inserting(watchSessionID, at: date)
+            }
+            if loadHandoffLedgerIfNeeded(), handoffLedgerDirty {
+                // The current record still identifies the continued session; the
+                // ledger only matters after this ride is dismissed.
+                store.diagnosticsRecorder?.record(level: .warning, category: .workout,
+                    event: "handoff_ledger_write_failed", fields: [:], captureId: nil)
+            }
+            return
+        }
         guard !handoffLedger.contains(watchSessionID) else { return }
         let next = handoffLedger.inserting(watchSessionID, at: date)
         handoffLedger = next
-        // Until the file is readable, the entry lives in memory and is merged
-        // and saved on the next successful read.
-        guard readable else { return }
-        do { try handoffPersistence.save(next) }
-        catch {
+        handoffLedgerDirty = true
+        if !flushHandoffLedger() {
             // The current record still identifies the continued session; the
             // ledger only matters after this ride is dismissed.
             store.diagnosticsRecorder?.record(level: .warning, category: .workout,
@@ -339,12 +393,18 @@ final class WorkoutSessionCoordinator: ObservableObject {
     }
 
     private func forgetHandoff(of watchSessionID: UUID) {
+        if !handoffLedgerLoaded {
+            handoffLedger = handoffLedger.removing(watchSessionID)
+        }
         let readable = loadHandoffLedgerIfNeeded()
         guard handoffLedger.contains(watchSessionID) else { return }
         handoffLedger = handoffLedger.removing(watchSessionID)
         // A restored Watch record matches its own session, so a stale entry
         // that could not be removed never hides that ride.
-        if readable { try? handoffPersistence.save(handoffLedger) }
+        if readable {
+            handoffLedgerDirty = true
+            _ = flushHandoffLedger()
+        }
     }
 
     private func updateContinuation(_ next: WorkoutRideContinuation) {
@@ -418,7 +478,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
 
     private func watchPartFitnessCandidate() -> UUID? {
         guard recoveryComplete, !storageFailed, let record, record.owner == .iphone,
-              let continuation = record.continuation, !continuation.watch.savedInFitness,
+              record.startedAt != nil, let continuation = record.continuation, continuation.watch.fitnessReconciled != true,
               // A discarded Watch workout never reaches Fitness.
               continuation.watch.discardedOnWatch != true
         else { return nil }
@@ -468,7 +528,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
                 if let saved, saved.sessionID == sessionID {
                     updateContinuation(continuation.absorbing(
                         WorkoutRideContinuationMath.evidence(from: saved),
-                        phoneStartedAt: record?.startedAt
+                        phoneStartedAt: record?.startedAt, fromFitness: true
                     ))
                     if requestReadAccess { fitnessCheckMessage = nil }
                     return
@@ -585,6 +645,13 @@ final class WorkoutSessionCoordinator: ObservableObject {
                 let persisted = try persistence.load()
                 if record == nil { record = persisted }
                 storageFailed = false
+                if !handoffLedgerLoaded, let continuation = record?.continuation,
+                   !handoffLedger.contains(continuation.watch.sessionID) {
+                    handoffLedger = handoffLedger.inserting(
+                        continuation.watch.sessionID,
+                        at: continuation.handoffAt
+                    )
+                }
                 loadHandoffLedgerIfNeeded()
                 if let phone {
                     if record?.owner == .watch, record?.phase != .finished,
@@ -596,7 +663,7 @@ final class WorkoutSessionCoordinator: ObservableObject {
                         // or after the owner is finished or checked idle.
                         phoneRecoveryDeferredForWatch = true
                     } else {
-                        let reservation = record?.owner == .iphone && record?.startedAt == nil
+                        let reservation = record?.unstartedPhoneReservation == true
                             && record?.continuation != nil ? record : nil
                         try await phone.recover(expected: record)
                         primaryRecoveryRequiredForWatch = false
@@ -932,6 +999,13 @@ final class WorkoutSessionCoordinator: ObservableObject {
                 next = WorkoutRecordingRecord(owner: .watch, sessionID: id,
                     requestedAt: presentation.snapshot.startDate ?? Date())
             }
+            // An idle mirror at cold launch knows nothing about the previous
+            // finish. Only a terminal outcome (or an explicit idle check) resolves it.
+            if next.phase == .finishing,
+               (presentation.finalSnapshot ?? presentation.snapshot).terminalOutcome == nil {
+                publishWatch()
+                return
+            }
             next.startedAt = presentation.snapshot.startDate ?? next.startedAt
             switch presentation.sessionState {
             case .running: next.phase = .running
@@ -1006,11 +1080,17 @@ final class WorkoutSessionCoordinator: ObservableObject {
             message: String(localized: "Recording ownership could not be stored. Existing workouts are left untouched. Unlock iPhone and retry recovery before starting another."))
     }
 
+    var canResolveMissingWatchFinish: Bool {
+        guard let record, record.owner == .watch, record.phase == .finishing else { return false }
+        return watch.store.presentation.canReconcileFromFitness(sessionID: record.sessionID)
+            && !watch.store.presentation.isWorkoutActive
+    }
+
     /// Call after the rider checks Bicino on Apple Watch and confirms it is idle.
     /// A failed launch or an expired wait can leave the Watch session unknown.
     func confirmWatchIdleAndResolveUnconfirmedWorkout(sessionID: UUID, startOnIPhone: Bool) {
         guard let record, record.sessionID == sessionID,
-              record.owner == .watch, record.phase == .unresolved,
+              record.owner == .watch, record.phase == .unresolved || canResolveMissingWatchFinish,
               !startOnIPhone || phoneSupported,
               recoveryTask == nil, startTask == nil, !storageFailed,
               !watch.store.presentation.isWorkoutActive,
@@ -1077,6 +1157,16 @@ final class WorkoutSessionCoordinator: ObservableObject {
         }
         guard current.phase == .finished,
               current.owner != .watch || watch.store.canResetTerminalPresentation else { return false }
+        if let handoff = current.continuation {
+            // The owner is the last durable receipt while the ledger is dirty.
+            // Both Done and starting another ride pass through this barrier.
+            rememberHandoff(of: handoff.watch.sessionID, at: handoff.handoffAt)
+            guard handoffLedger.contains(handoff.watch.sessionID), flushHandoffLedger() else {
+                notice = WorkoutRecordingNotice(kind: .information,
+                    message: String(localized: "Could not store the Watch handoff. Unlock iPhone and try Done again."))
+                return false
+            }
+        }
         do { try persistence.clear(sessionID: current.sessionID) }
         catch { persistenceError(); return false }
         isResetting = true

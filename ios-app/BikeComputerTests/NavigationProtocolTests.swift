@@ -930,6 +930,7 @@ struct NavigationProtocolTests {
             print("Setting write retry regressions passed")
             return
         }
+        testGuidanceStreetNamesOnBothControllers()
         testRouteEndpointExtraction()
         testRouteRemainingDistance()
         testRouteDeviationDetection()
@@ -938,6 +939,7 @@ struct NavigationProtocolTests {
         testCoordinatorRequiresSelectionForSingleRoute()
         testCoordinatorAsksForFirmwareUpdateWhenBicinoConnectsMidRide()
         testCoordinatorNavigationReclaimsWatchDirectBicino()
+        testCoordinatorRejectsUnencodableRoute()
         testCoordinatorReroutesAndAppliesLatestRoute()
         testCoordinatorFallsBackToCarWhereCyclingIsUnavailable()
         testCoordinatorReroutesWhenProgressRejectsFarLocation()
@@ -970,6 +972,10 @@ struct NavigationProtocolTests {
         testNavigationCourseResolver()
         testRouteGeometryMath()
         testRouteGeometryTransmissionPolicy()
+        testGuidanceDetourTrip()
+        testDetourHeadingAndSameIndexGeometryWindows()
+        testGuidanceAcrossTurnAndReturn()
+        testLiveGuidanceRejectsInvalidFixes()
         testNavigationEngineUsesRouteBearingForInvalidCourse()
         testShanghaiNormalAndTestNavigationShareWGSDeviceSpace()
         testHongKongBorderStartKeepsGPSFix()
@@ -4293,6 +4299,31 @@ struct NavigationProtocolTests {
         }
     }
 
+    static func testGuidanceStreetNamesOnBothControllers() {
+        let points = [0.0, 0.0001, 0.001, 0.002, 0.003].map {
+            CLLocationCoordinate2D(latitude: 0, longitude: $0)
+        }
+        let instructions = ["Turn left onto Destination Drive", "Continue on Wright Street",
+                            "Turn right onto Left Bank Road", "Arrive at destination"]
+        let steps = instructions.enumerated().map { i, name in
+            TestRouteStep(instructions: name, coordinates: [points[i], points[i + 1]])
+        }
+        let route = TestRoute(steps: steps, coordinates: points)
+        let phone = try! MapKitRouteAdapter.route(from: route, fallbackSource: nil)
+        let watch = try! MapKitNavigationRouteAdapterV1.route(
+            from: route, source: phone.source.coordinate, sourceLabel: "A",
+            destinationLabel: "B", localeIdentifier: "en_US"
+        )
+        for candidate in [phone, watch] {
+            assertEqual(candidate.steps.map { $0.maneuver }, [.left, .straight, .right, .arrive],
+                        "the directive determines both controllers' arrows")
+        }
+        let engine = NavigationEngine()
+        engine.startNavigation(with: route, initialLocation: CLLocation(latitude: 0, longitude: 0))
+        assert(engine.isNavigating, "a short first turn on Destination Drive cannot end navigation")
+        engine.stopNavigation()
+    }
+
     static func testRouteEndpointExtraction() {
         let coordinates = [
             CLLocationCoordinate2D(latitude: 31.2304, longitude: 121.4737),
@@ -5099,16 +5130,58 @@ struct NavigationProtocolTests {
     }
 
     @MainActor
+    static func testCoordinatorRejectsUnencodableRoute() {
+        let factory = TestNavigationDirectionsFactory()
+        let suite = "NavigationRouteAcceptance.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = BikeComputerCoordinator(
+            destinationStore: SavedDestinationStore(defaults: defaults),
+            directionsFactory: factory.makeTask, startServices: false
+        )
+        let start = CLLocationCoordinate2D(latitude: 37, longitude: -122)
+        let end = CLLocationCoordinate2D(latitude: 37.004, longitude: -122)
+        let far = CLLocationCoordinate2D(latitude: 37.1, longitude: -122)
+        var outcome: NavigationStartOutcome?
+        func request() {
+            coordinator.startNavigation(
+                from: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: start))),
+                to: .mapItem(MKMapItem(placemark: MKPlacemark(coordinate: end))),
+                transportType: .walking,
+                completion: { outcome = $0 }
+            )
+        }
+        request()
+        factory.tasks[0].succeed(with: [TestRoute(instructions: "Continue", coordinates: [start, far])])
+        guard case .failed = outcome else { fatalError("rejected route reported success") }
+        assert(!coordinator.isNavigating && coordinator.currentRoute == nil &&
+               !coordinator.routeCalculation.isCalculating, "failed start commits no route")
+        request()
+        let good = TestRoute(instructions: "Continue", coordinates: [start, end])
+        factory.tasks[1].succeed(with: [good])
+        assert(outcome == .started && coordinator.currentRoute === good, "a subsequent valid route starts")
+        assert(waitForMainLoop(timeout: 2) { !coordinator.routeCalculation.isCalculating }, "ready to reroute")
+        let off = testLocation(latitude: 37.0003, longitude: -121.9995)
+        for _ in 0..<3 { coordinator.processNavigationLocationForTesting(freshNavigationFix(off)) }
+        assert(factory.tasks.count == 3, "reroute requested")
+        factory.tasks[2].succeed(with: [TestRoute(instructions: "Turn right", coordinates: [off.coordinate, far])])
+        assert(coordinator.currentRoute === good && coordinator.isNavigating,
+               "a rejected reroute preserves controller and runtime identity")
+    }
+
+    @MainActor
     static func testCoordinatorReroutesAndAppliesLatestRoute() {
         let suite = "CoordinatorRerouteTests.Apply.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
+        let clock = TestClock()
         let factory = TestNavigationDirectionsFactory()
         let coordinator = BikeComputerCoordinator(
             destinationStore: SavedDestinationStore(defaults: defaults),
             directionsFactory: factory.makeTask,
-            startServices: false
+            startServices: false,
+            now: clock.now
         )
 
         let sourceCoordinate = CLLocationCoordinate2D(latitude: 37.0000, longitude: -122.0000)
@@ -5135,7 +5208,10 @@ struct NavigationProtocolTests {
 
         let offRouteLocation = testLocation(latitude: 37.0003, longitude: -121.9995)
         for sampleIndex in 0..<3 {
-            coordinator.processNavigationLocationForTesting(freshNavigationFix(offRouteLocation))
+            clock.advance(by: 1)
+            coordinator.processNavigationLocationForTesting(
+                freshNavigationFix(offRouteLocation, at: clock.now())
+            )
             if sampleIndex < 2 {
                 assertEqual(
                     factory.tasks.count,
@@ -5168,7 +5244,11 @@ struct NavigationProtocolTests {
         let curveNorth = CLLocationCoordinate2D(latitude: 37.0009, longitude: -121.9995)
         let curveEast = CLLocationCoordinate2D(latitude: 37.0009, longitude: -121.9992)
         let firstManeuver = CLLocationCoordinate2D(latitude: 37.0003, longitude: -121.9992)
-        let replacementEnd = CLLocationCoordinate2D(latitude: 37.0003, longitude: -121.9998)
+        let returnPoint = CLLocationCoordinate2D(latitude: 37.0003, longitude: -121.9998)
+        // The rider returns near the request source while directions load.
+        // A real MapKit response still has a leg to the requested destination
+        // and a final arrival. Ending at the latest fix tests completion instead.
+        let lastLeg = CLLocationCoordinate2D(latitude: 37.0020, longitude: -121.9998)
         let replacementRoute = TestRoute(
             steps: [
                 TestRouteStep(
@@ -5185,8 +5265,13 @@ struct NavigationProtocolTests {
                     coordinates: [
                         firstManeuver,
                         offRouteLocation.coordinate,
-                        replacementEnd
+                        returnPoint,
+                        lastLeg
                     ]
+                ),
+                TestRouteStep(
+                    instructions: "Arrive at destination",
+                    coordinates: [lastLeg, destinationCoordinate]
                 )
             ],
             coordinates: [
@@ -5195,17 +5280,24 @@ struct NavigationProtocolTests {
                 curveEast,
                 firstManeuver,
                 offRouteLocation.coordinate,
-                replacementEnd
+                returnPoint,
+                lastLeg,
+                destinationCoordinate
             ]
         )
-        for coordinate in [curveNorth, curveEast, firstManeuver, replacementEnd] {
-            coordinator.processNavigationLocationForTesting(testLocation(
-                latitude: coordinate.latitude,
-                longitude: coordinate.longitude
+        for coordinate in [curveNorth, curveEast, firstManeuver, returnPoint] {
+            clock.advance(by: 2)
+            coordinator.processNavigationLocationForTesting(freshNavigationFix(
+                testLocation(
+                    latitude: coordinate.latitude,
+                    longitude: coordinate.longitude
+                ),
+                at: clock.now()
             ))
         }
         factory.tasks[1].succeed(with: [replacementRoute])
 
+        assert(coordinator.isNavigating, "passing a maneuver while rerouting does not end navigation")
         assert(coordinator.currentRoute === replacementRoute, "reroute response replaces the map route")
         assertEqual(
             coordinator.currentInstruction,
@@ -5215,7 +5307,10 @@ struct NavigationProtocolTests {
 
         let cooldownDeviation = testLocation(latitude: 37.0003, longitude: -121.9989)
         for _ in 0..<3 {
-            coordinator.processNavigationLocationForTesting(freshNavigationFix(cooldownDeviation))
+            clock.advance(by: 1)
+            coordinator.processNavigationLocationForTesting(
+                freshNavigationFix(cooldownDeviation, at: clock.now())
+            )
         }
         assertEqual(factory.tasks.count, 2, "cooldown suppresses an immediate repeated reroute")
     }
@@ -5226,11 +5321,13 @@ struct NavigationProtocolTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
+        let clock = TestClock()
         let factory = TestNavigationDirectionsFactory()
         let coordinator = BikeComputerCoordinator(
             destinationStore: SavedDestinationStore(defaults: defaults),
             directionsFactory: factory.makeTask,
-            startServices: false
+            startServices: false,
+            now: clock.now
         )
 
         let sourceCoordinate = CLLocationCoordinate2D(
@@ -5266,10 +5363,13 @@ struct NavigationProtocolTests {
             "initial route calculation should finish before far-location reroute evaluation"
         )
 
-        let farOffRouteLocation = testLocation(
-            latitude: 37.0040,
-            longitude: -121.9950,
-            horizontalAccuracy: 5
+        let farOffRouteLocation = freshNavigationFix(
+            testLocation(
+                latitude: 37.0040,
+                longitude: -121.9950,
+                horizontalAccuracy: 5
+            ),
+            at: clock.now()
         )
         let routeStart = CLLocation(
             latitude: sourceCoordinate.latitude,
@@ -5291,7 +5391,10 @@ struct NavigationProtocolTests {
         assertEqual(factory.tasks.count, 1, "stale, future and out-of-order fixes cannot trigger rerouting")
 
         for _ in 0..<3 {
-            coordinator.processNavigationLocationForTesting(freshNavigationFix(farOffRouteLocation))
+            clock.advance(by: 1)
+            coordinator.processNavigationLocationForTesting(
+                freshNavigationFix(farOffRouteLocation, at: clock.now())
+            )
         }
 
         assertEqual(
@@ -5317,9 +5420,9 @@ struct NavigationProtocolTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let now = Date(timeIntervalSinceReferenceDate: 800_300_000)
-        let store = WorkoutMetricsStore()
-        store.attachMirroredSession(at: now)
+        let clock = TestClock(Date(timeIntervalSinceReferenceDate: 800_300_000))
+        let store = WorkoutMetricsStore(now: clock.now)
+        store.attachMirroredSession(at: clock.now())
         _ = store.ingestBatch(
             [
                 WorkoutEnvelopeV1(
@@ -5327,14 +5430,14 @@ struct NavigationProtocolTests {
                     sessionID: UUID(),
                     sessionToken: 3,
                     sequence: 1,
-                    capturedAt: now,
+                    capturedAt: clock.now(),
                     snapshot: WorkoutSnapshotV1(
                         state: .running,
-                        startDate: now
+                        startDate: clock.now()
                     )
                 ),
             ],
-            receivedAt: now
+            receivedAt: clock.now()
         )
 
         let factory = TestNavigationDirectionsFactory()
@@ -5342,7 +5445,8 @@ struct NavigationProtocolTests {
             destinationStore: SavedDestinationStore(defaults: defaults),
             workoutMetricsStore: store,
             directionsFactory: factory.makeTask,
-            startServices: false
+            startServices: false,
+            now: clock.now
         )
         let sourceCoordinate = CLLocationCoordinate2D(
             latitude: 37.0,
@@ -5381,8 +5485,10 @@ struct NavigationProtocolTests {
             verticalAccuracy: 3,
             course: 0,
             speed: 6,
-            timestamp: Date()
+            timestamp: clock.now()
         )
+        coordinator.processNavigationLocationForTesting(firstFix)
+        clock.advance(by: 2)
         let secondFix = CLLocation(
             coordinate: CLLocationCoordinate2D(
                 latitude: 37.0001,
@@ -5393,9 +5499,8 @@ struct NavigationProtocolTests {
             verticalAccuracy: 3,
             course: 0,
             speed: 7,
-            timestamp: Date()
+            timestamp: clock.now()
         )
-        coordinator.processNavigationLocationForTesting(firstFix)
         coordinator.processNavigationLocationForTesting(secondFix)
         assertEqual(
             store.presentation.snapshot.currentSpeed?.source,
@@ -5431,7 +5536,8 @@ struct NavigationProtocolTests {
             transportType: RouteTransportTypes.cycling
         )
         factory.tasks[1].succeed(with: [route])
-        store.confirmSessionState(.ended, at: now.addingTimeInterval(60))
+        clock.advance(by: 60)
+        store.confirmSessionState(.ended, at: clock.now())
         assert(
             coordinator.isNavigating,
             "ending the workout must not stop navigation"
@@ -5949,8 +6055,11 @@ struct NavigationProtocolTests {
             waitForMainLoop(timeout: 2) { !staleCoordinator.routeCalculation.isCalculating },
             "stale-location test initial route calculation should finish"
         )
-        for sampleIndex in 0..<3 {
-            staleCoordinator.processNavigationLocationForTesting(freshNavigationFix(rerouteTrigger, at: staleClock.now().addingTimeInterval(Double(sampleIndex) * 0.000001)))
+        for _ in 0..<3 {
+            staleClock.advance(by: 1)
+            staleCoordinator.processNavigationLocationForTesting(
+                freshNavigationFix(rerouteTrigger, at: staleClock.now())
+            )
         }
         assertEqual(staleFactory.tasks.count, 2, "stale-location test creates a reroute request")
 
@@ -5962,12 +6071,17 @@ struct NavigationProtocolTests {
             ]
         )
         let movedAway = testLocation(latitude: 37.0009, longitude: -121.9985)
+        staleClock.advance(by: 1)
         staleCoordinator.processNavigationLocationForTesting(freshNavigationFix(
-            movedAway, at: staleClock.now().addingTimeInterval(0.01)))
-        staleCoordinator.processNavigationLocationForTesting(testLocation(
-            latitude: 37.0009,
-            longitude: -121.9995,
-            horizontalAccuracy: 80
+            movedAway, at: staleClock.now()))
+        staleClock.advance(by: 1)
+        staleCoordinator.processNavigationLocationForTesting(freshNavigationFix(
+            testLocation(
+                latitude: 37.0009,
+                longitude: -121.9995,
+                horizontalAccuracy: 80
+            ),
+            at: staleClock.now()
         ))
         staleFactory.tasks[1].succeed(with: [returnedRoute])
 
@@ -5975,8 +6089,11 @@ struct NavigationProtocolTests {
             staleCoordinator.currentRoute === initialRoute,
             "a response that misses the latest accurate fix is not applied"
         )
-        for sampleIndex in 0..<3 {
-            staleCoordinator.processNavigationLocationForTesting(freshNavigationFix(movedAway, at: staleClock.now().addingTimeInterval(Double(sampleIndex) * 0.000001)))
+        for _ in 0..<3 {
+            staleClock.advance(by: 1)
+            staleCoordinator.processNavigationLocationForTesting(
+                freshNavigationFix(movedAway, at: staleClock.now())
+            )
         }
         assertEqual(
             staleFactory.tasks.count,
@@ -5984,8 +6101,11 @@ struct NavigationProtocolTests {
             "discarding a stale response still respects the reroute cooldown"
         )
         staleClock.advance(by: 15)
-        for sampleIndex in 0..<3 {
-            staleCoordinator.processNavigationLocationForTesting(freshNavigationFix(movedAway, at: staleClock.now().addingTimeInterval(Double(sampleIndex) * 0.000001)))
+        for _ in 0..<3 {
+            staleClock.advance(by: 1)
+            staleCoordinator.processNavigationLocationForTesting(
+                freshNavigationFix(movedAway, at: staleClock.now())
+            )
         }
         assertEqual(staleFactory.tasks.count, 3, "stale rerouting resumes after 15 seconds")
         guard let retriedSource = staleFactory.tasks[2].request.source else {
@@ -6002,11 +6122,13 @@ struct NavigationProtocolTests {
         let accuracySuite = "CoordinatorRerouteTests.PoorAccuracy.\(UUID().uuidString)"
         let accuracyDefaults = UserDefaults(suiteName: accuracySuite)!
         defer { accuracyDefaults.removePersistentDomain(forName: accuracySuite) }
+        let accuracyClock = TestClock()
         let accuracyFactory = TestNavigationDirectionsFactory()
         let accuracyCoordinator = BikeComputerCoordinator(
             destinationStore: SavedDestinationStore(defaults: accuracyDefaults),
             directionsFactory: accuracyFactory.makeTask,
-            startServices: false
+            startServices: false,
+            now: accuracyClock.now
         )
         accuracyCoordinator.startNavigation(
             from: .mapItem(source),
@@ -6019,7 +6141,10 @@ struct NavigationProtocolTests {
             "poor-accuracy test initial route calculation should finish"
         )
         for _ in 0..<3 {
-            accuracyCoordinator.processNavigationLocationForTesting(freshNavigationFix(rerouteTrigger))
+            accuracyClock.advance(by: 1)
+            accuracyCoordinator.processNavigationLocationForTesting(
+                freshNavigationFix(rerouteTrigger, at: accuracyClock.now())
+            )
         }
         assertEqual(accuracyFactory.tasks.count, 2, "poor-accuracy test creates a reroute request")
 
@@ -6044,12 +6169,20 @@ struct NavigationProtocolTests {
                 CLLocationCoordinate2D(latitude: 37.0020, longitude: -121.9995)
             ]
         )
-        let latestAccurateFix = testLocation(latitude: 37.0009, longitude: -121.9995)
+        accuracyClock.advance(by: 1)
+        let latestAccurateFix = freshNavigationFix(
+            testLocation(latitude: 37.0009, longitude: -121.9995),
+            at: accuracyClock.now()
+        )
         accuracyCoordinator.processNavigationLocationForTesting(latestAccurateFix)
-        let poorFix = testLocation(
-            latitude: 37.0009,
-            longitude: -121.9985,
-            horizontalAccuracy: 80
+        accuracyClock.advance(by: 1)
+        let poorFix = freshNavigationFix(
+            testLocation(
+                latitude: 37.0009,
+                longitude: -121.9985,
+                horizontalAccuracy: 80
+            ),
+            at: accuracyClock.now()
         )
         accuracyCoordinator.processNavigationLocationForTesting(poorFix)
         accuracyFactory.tasks[1].succeed(with: [replacementRoute])
@@ -7509,6 +7642,336 @@ struct NavigationProtocolTests {
             ),
             "backtracking or a replacement route refreshes geometry"
         )
+    }
+
+    @MainActor
+    static func testGuidanceDetourTrip() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+        func route(_ points: [RouteCoordinateV1], meters: Double) -> NavigationRouteV1 {
+            NavigationRouteV1(
+                id: UUID(), revision: 1, provider: RouteProviderPolicyV1.importedGPX,
+                localeIdentifier: "en_US", transportType: .cycling,
+                source: RouteEndpointV1(coordinate: points[0], label: "Start"),
+                destination: RouteEndpointV1(coordinate: points.last!, label: "End"),
+                bounds: RouteBoundsV1.enclosing(points)!, distanceMeters: meters,
+                expectedTravelTimeSeconds: meters / 5, name: "Test", points: points,
+                steps: [NavigationRouteStepV1(id: 1, geometryStartIndex: 0, geometryEndIndex: points.count - 1,
+                                              instruction: "Arrive", maneuver: .arrive, distanceMeters: meters)],
+                normalizationVersion: 1
+            )
+        }
+        let saved = route([RouteCoordinateV1(latitude: 0, longitude: 0),
+                           RouteCoordinateV1(latitude: 0, longitude: 0.009)], meters: 1002)
+        let archive = try! NavigationRouteArchiveV1.create(route: saved, purpose: .offlineNavigation)
+        var request: SavedRouteDetourRequestV1?
+        engine.onDetourRequest = { value, _ in request = value }
+        let stale = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0.009),
+                               altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                               course: 90, speed: 5, timestamp: clock.date.addingTimeInterval(-20))
+        try! engine.startOfflineNavigation(archive: archive, initialLocation: stale)
+        assert(engine.isNavigating && engine.offlineSnapshotForTesting == nil,
+               "a stale cached offline start cannot arrive")
+        defer { engine.stopNavigation() }
+        func ride(_ lat: Double, _ lon: Double) {
+            clock.advance(by: 2)
+            engine.processExternalLocation(CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5, course: 90, speed: 5,
+                timestamp: clock.date
+            ))
+        }
+        for step in 0...20 { ride(0, Double(step) * 0.00009) }
+        for step in 1...10 {
+            ride(min(0.0006, Double(step) * 0.00012), 0.0018 + Double(step) * 0.0001)
+        }
+        guard let request else { fatalError("departure must request a detour") }
+        let leg = route([RouteCoordinateV1(latitude: 0.0006, longitude: 0.0028),
+                         request.target.coordinate], meters: 600)
+        engine.completeDetourRequest(id: request.id, outcome: .route(leg))
+        let total = 600 + 1002 * (1 - request.target.distanceAlongMeters /
+                                  NavigationGeometryV1.distance(from: saved.points[0], to: saved.points[1]))
+        ride(0.0006, 0.0028)
+        engine.refreshRideTelemetryForTesting()
+        assert(total > 1002 && abs((engine.routeRemainingDistance ?? 0) - total) < 1 &&
+               abs((engine.routeRemainingTime ?? 0) - total / 5) < 1,
+               "a long detour plus saved tail drives UI distance and ETA")
+        for packet in manager.sentGPSPositions.suffix(2) {
+            assertEqual(readUInt32LE(packet, offset: 26), UInt32(total.rounded()),
+                        "both fix and heartbeat report the entire trip")
+        }
+    }
+
+    @MainActor
+    static func testDetourHeadingAndSameIndexGeometryWindows() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+
+        func makeRoute(
+            _ points: [RouteCoordinateV1],
+            meters: Double,
+            provider: RouteProviderMetadataV1 = RouteProviderPolicyV1.importedGPX
+        ) -> NavigationRouteV1 {
+            NavigationRouteV1(
+                id: UUID(), revision: 1, provider: provider,
+                localeIdentifier: "en_US", transportType: .cycling,
+                source: RouteEndpointV1(coordinate: points[0], label: "Start"),
+                destination: RouteEndpointV1(coordinate: points.last!, label: "End"),
+                bounds: RouteBoundsV1.enclosing(points)!, distanceMeters: meters,
+                expectedTravelTimeSeconds: meters / 5, name: "Test", points: points,
+                steps: [NavigationRouteStepV1(id: 1, geometryStartIndex: 0, geometryEndIndex: points.count - 1,
+                                              instruction: "Arrive", maneuver: .arrive, distanceMeters: meters)],
+                normalizationVersion: 1
+            )
+        }
+        func firstPointLatitude(_ window: Data) -> Double {
+            Double(readInt32LE(window, offset: 0)) / 1_000_000
+        }
+        func ride(_ lat: Double, _ lon: Double, course: Double = 90, speed: Double = 5, stepSeconds: TimeInterval = 2) {
+            clock.advance(by: stepSeconds)
+            engine.processExternalLocation(CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                course: course, speed: speed, timestamp: clock.date
+            ))
+        }
+
+        // Saved route has a single eastbound segment (index 0 only, bearing ~90).
+        let saved = makeRoute([
+            RouteCoordinateV1(latitude: 0, longitude: 0),
+            RouteCoordinateV1(latitude: 0, longitude: 0.009)
+        ], meters: 1_002)
+        let archive = try! NavigationRouteArchiveV1.create(route: saved, purpose: .offlineNavigation)
+        var requests: [SavedRouteDetourRequestV1] = []
+        engine.onDetourRequest = { value, _ in requests.append(value) }
+        try! engine.startOfflineNavigation(archive: archive)
+        defer { engine.stopNavigation() }
+
+        for step in 0...20 { ride(0, Double(step) * 0.00009) }
+        for step in 1...12 where requests.isEmpty {
+            ride(min(0.0012, Double(step) * 0.0002), 0.0018 + Double(step) * 0.0001)
+        }
+        guard let firstRequest = requests.last else { fatalError("departure must request first detour") }
+        let target1 = firstRequest.target.coordinate
+
+        // Detour 1 has 4 points (segments 0, 1, 2): segments 1 and 2 are out of
+        // range of saved.points and head due south (~180 degrees). Each south
+        // leg is ~67 m so the segment-2 stop is unambiguously outside the 20 m
+        // projection ambiguity band of segment 1.
+        let leg1Points = [
+            firstRequest.origin,
+            RouteCoordinateV1(latitude: firstRequest.origin.latitude, longitude: target1.longitude),
+            RouteCoordinateV1(latitude: 0.0006, longitude: target1.longitude),
+            target1
+        ]
+        let leg1 = makeRoute(
+            leg1Points,
+            meters: NavigationGeometryV1.cumulativeDistances(for: leg1Points).last ?? 400,
+            provider: RouteProviderPolicyV1.valhallaDetour
+        )
+
+        let windowsBeforeDetour1 = manager.sentRouteGeometry.count
+        clock.advance(by: 0.5) // Within the 2 s rate-limit window, same segmentIndex 0.
+        engine.completeDetourRequest(id: firstRequest.id, outcome: .route(leg1))
+        assertEqual(manager.sentRouteGeometry.count, windowsBeforeDetour1 + 1,
+                    "entering a detour at segment 0 must send the detour window immediately")
+        assert(abs(firstPointLatitude(manager.sentRouteGeometry.last!) - firstRequest.origin.latitude) < 0.0001,
+               "detour-enter window must start on the detour leg")
+
+        // Follow detour 1 onto segment 2 (out of range of saved.points) and stop (course = -1).
+        ride(firstRequest.origin.latitude, target1.longitude, course: 90, speed: 5)
+        ride(0.0006, target1.longitude, course: 180, speed: 5)
+        ride(0.00025, target1.longitude, course: -1, speed: 0)
+        assertEqual(engine.lastDeviceCourseForTesting?.segmentIndex, 2,
+                    "detour projection advances to segment 2 beyond saved.points")
+        let leg1Bearing = engine.lastDeviceCourseForTesting?.routeBearing ?? -1
+        let leg1Heading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(abs(leg1Bearing - 180) < 1 && abs(leg1Heading - 180) < 1,
+               "invalid measured course during a detour falls back to the active detour segment bearing")
+        let leg1PacketHeading = readUInt16LE(manager.sentGPSPositions.last!, offset: 8)
+        assert((179...181).contains(leg1PacketHeading),
+               "device GPS packet carries the detour bearing when stopped")
+
+        // Leave detour 1 (off-detour > 50 m east of its southbound leg) so it
+        // exits back to the held saved route, then continue off-route to trigger
+        // replacement detour 2.
+        let windowsBeforeExit1 = manager.sentRouteGeometry.count
+        for step in 1...4 {
+            ride(0.0008, target1.longitude + 0.0006 + Double(step) * 0.0001, course: 90, speed: 5)
+        }
+        assert(engine.detourPhase != .following, "deviating off detour 1 exits the detour")
+        assert(manager.sentRouteGeometry.count > windowsBeforeExit1 &&
+               abs(firstPointLatitude(manager.sentRouteGeometry.last!)) < 0.0001,
+               "exiting a detour restores the saved route window")
+
+        var lastLon = target1.longitude + 0.0010
+        for _ in 1...12 where requests.count < 2 {
+            lastLon += 0.0001
+            ride(0.0008, lastLon, course: 90, speed: 5)
+        }
+        guard requests.count >= 2, let secondRequest = requests.last else {
+            fatalError("continuing off-route must request replacement detour")
+        }
+        let target2 = secondRequest.target.coordinate
+        let origin2 = secondRequest.origin
+        // Detour 2 starts on segment 0 heading due west (~270 degrees), distinct
+        // from saved (90) and detour 1 (180).
+        let leg2Points = [
+            origin2,
+            RouteCoordinateV1(latitude: origin2.latitude, longitude: origin2.longitude - 0.0004),
+            target2
+        ]
+        let leg2 = makeRoute(
+            leg2Points,
+            meters: NavigationGeometryV1.cumulativeDistances(for: leg2Points).last ?? 400,
+            provider: RouteProviderPolicyV1.valhallaDetour
+        )
+
+        let windowsBeforeDetour2 = manager.sentRouteGeometry.count
+        clock.advance(by: 0.5)
+        engine.completeDetourRequest(id: secondRequest.id, outcome: .route(leg2))
+        assertEqual(manager.sentRouteGeometry.count, windowsBeforeDetour2 + 1,
+                    "replacement detour at segment 0 must send its own window")
+        assert(abs(firstPointLatitude(manager.sentRouteGeometry.last!) - origin2.latitude) < 0.0001,
+               "replacement detour window starts on detour 2")
+
+        // Stopped on detour 2 segment 0 (due west, ~270 degrees).
+        ride(origin2.latitude, origin2.longitude - 0.00005, course: -1, speed: 0)
+        assertEqual(engine.lastDeviceCourseForTesting?.segmentIndex, 0,
+                    "detour 2 projection is on segment 0")
+        let leg2Heading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(abs(leg2Heading - 270) < 1,
+               "replacement detour fallback heading uses detour 2's westbound segment bearing")
+
+        // Confirmed forward rejoin onto saved route (both leg2 and saved are at segment 0).
+        let windowsBeforeRejoin = manager.sentRouteGeometry.count
+        for step in 0...3 {
+            ride(0, target2.longitude + Double(step) * 0.0001, course: 90, speed: 5, stepSeconds: 0.5)
+        }
+        assertEqual(engine.detourPhase, .onRoute, "forward fixes on saved route confirm rejoin")
+        assert(manager.sentRouteGeometry.count > windowsBeforeRejoin &&
+               abs(firstPointLatitude(manager.sentRouteGeometry.last!)) < 0.0001,
+               "rejoining saved route at segment 0 sends the saved route window even within 2 s")
+        ride(0, target2.longitude + 0.00035, course: -1, speed: 0)
+        let resumedHeading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(abs(resumedHeading - 90) < 1,
+               "after rejoin, invalid course falls back to the saved route's eastbound bearing")
+
+        // Online route replacement at the same segment index 0 within < 2 s.
+        engine.stopNavigation()
+        let eastRoute = TestRoute(instructions: "Continue east", coordinates: [
+            CLLocationCoordinate2D(latitude: 0, longitude: 0),
+            CLLocationCoordinate2D(latitude: 0, longitude: 0.005)
+        ])
+        let northRoute = TestRoute(instructions: "Continue north", coordinates: [
+            CLLocationCoordinate2D(latitude: 0, longitude: 0.0005),
+            CLLocationCoordinate2D(latitude: 0.005, longitude: 0.0005)
+        ])
+        let startFix = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0.0005),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: -1, speed: 0, timestamp: clock.date
+        )
+        assert(engine.startNavigation(with: eastRoute, initialLocation: startFix), "online route starts")
+        let windowsBeforeReplace = manager.sentRouteGeometry.count
+        clock.advance(by: 0.5)
+        let replaceFix = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0.0005),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: -1, speed: 0, timestamp: clock.date
+        )
+        assert(engine.replaceRoute(with: northRoute, currentLocation: replaceFix), "online route replaces")
+        assertEqual(manager.sentRouteGeometry.count, windowsBeforeReplace + 1,
+                    "replacing an online route at segment 0 sends the new window immediately")
+        let replacedHeading = engine.lastDeviceCourseForTesting?.heading ?? -1
+        assert(replacedHeading < 1 || replacedHeading > 359,
+               "replaced online route uses the replacement route's northbound bearing")
+    }
+
+    @MainActor
+    static func testGuidanceAcrossTurnAndReturn() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+        func fix(_ meters: Double) -> CLLocation {
+            CLLocation(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: meters / 111_195),
+                       altitude: 0, horizontalAccuracy: 3, verticalAccuracy: 3,
+                       course: -1, speed: 5, timestamp: clock.date)
+        }
+        func start(turn: Double, end: Double) {
+            let points = [fix(0).coordinate, fix(turn).coordinate, fix(end).coordinate]
+            let route = TestRoute(steps: [
+                TestRouteStep(instructions: "Turn left", coordinates: Array(points.prefix(2))),
+                TestRouteStep(instructions: "Continue", coordinates: Array(points.suffix(2)))
+            ], coordinates: points)
+            engine.startNavigation(with: route, initialLocation: fix(0))
+        }
+        var planner = SpokenDirectionsPlannerV1(usesMetricSystem: true, language: .english)
+        var nowTurns = 0
+        engine.onSpokenDirectionsEvent = { event in
+            if case .speak(let cue) = planner.handle(event), cue.kind == .now { nowTurns += 1 }
+        }
+        start(turn: 100, end: 500)
+        for meters in [65.0, 85, 86] {
+            clock.advance(by: 4)
+            engine.processExternalLocation(fix(meters))
+        }
+        assert(nowTurns == 1, "a gap from 35 to 15 meters announces the upcoming turn exactly once")
+        engine.stopNavigation()
+        start(turn: 200, end: 0)
+        for meters in [50.0, 100, 150, 200, 140, 100, 60] {
+            clock.advance(by: 4)
+            engine.processExternalLocation(fix(meters))
+        }
+        let heading = engine.lastDeviceCourseForTesting
+        assert(heading?.segmentIndex == 1 && abs((heading?.heading ?? 0) - 270) < 1,
+               "the accepted return pass determines fallback course")
+        guard let window = engine.extractSlidingWindowGeometry(currentLocation: fix(60)) else {
+            fatalError("missing return window")
+        }
+        assert(window.count == 12 && Int16(bitPattern: readUInt16LE(window, offset: 10)) < 0,
+               "the return window points west without an outbound leg")
+        engine.stopNavigation()
+    }
+
+    @MainActor
+    static func testLiveGuidanceRejectsInvalidFixes() {
+        let clock = TestClock(Date())
+        let engine = NavigationEngine(now: clock.now)
+        let manager = TestBLEManager()
+        manager.isConnected = true
+        manager.isNavigationReady = true
+        engine.setBLEManager(manager)
+        func fix(_ meters: Double, _ offset: Double, accuracy: Double = 3) -> CLLocation {
+            CLLocation(coordinate: CLLocationCoordinate2D(latitude: 0, longitude: meters / 111_195),
+                       altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 3,
+                       course: 90, speed: 5, timestamp: clock.date.addingTimeInterval(offset))
+        }
+        let route = TestRoute(instructions: "Arrive", coordinates: [fix(0, 0).coordinate, fix(1000, 0).coordinate])
+        engine.startNavigation(with: route, initialLocation: fix(0, -9))
+        assert(engine.processExternalLocation(fix(50, -3)), "first live fix accepted")
+        let count = manager.sentGPSPositions.count
+        for rejected in [fix(999, -5), fix(999, -3), fix(999, -12), fix(999, 3),
+                         fix(999, -1, accuracy: -1), fix(999, -1, accuracy: 101)] {
+            assert(!engine.processExternalLocation(rejected), "bad observation rejected")
+        }
+        assert(engine.isNavigating && manager.sentGPSPositions.count == count,
+               "reordered fixes cannot publish a pose or trigger arrival")
+        assert(engine.processExternalLocation(fix(50, -2)) && engine.processExternalLocation(fix(60, -1)),
+               "new captures at the same coordinate and subsequent progress are accepted")
+        assert((engine.routeRemainingDistance ?? 0) > 900, "monotonic distance was not poisoned")
+        engine.stopNavigation()
     }
 
     @MainActor

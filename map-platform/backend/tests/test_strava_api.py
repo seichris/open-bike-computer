@@ -377,8 +377,13 @@ class StravaAPITests(unittest.TestCase):
                 self.assertTrue(dev_status["authorization"]["signInConfirmed"])
                 self.assertEqual(dev_status["authorization"]["otherPhones"], 1)
                 before = len(self.transport.requests)
+                missing = development.delete(
+                    f"{prefix}/connection/bound", params=self.params, headers=self.headers
+                )
+                self.assertGreaterEqual(missing.status_code, 400)
                 disconnected = development.delete(
-                    f"{prefix}/connection", params=self.params, headers=self.headers
+                    f"{prefix}/connection/bound", params=self.params | {"authorizationId": known},
+                    headers=self.headers,
                 ).json()
                 self.assertEqual(
                     {key: disconnected[key] for key in (

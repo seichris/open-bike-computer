@@ -830,6 +830,14 @@ static StartupConstructed<NotificationQueues> deferredNotificationsStorage;
 static auto &notificationQueues = deferredNotificationsStorage.value;
 static portMUX_TYPE deferredNotificationMux = portMUX_INITIALIZER_UNLOCKED;
 // END deferred notification queue
+// Session transitions and sends run on the NimBLE host. Other producers hold
+// deviceOwnershipMutex through enqueue, including physical pairing approval.
+// Never take the ownership lock or call the host while holding the ring mux.
+static void retireLinkNotifications(LinkKey link) {
+  portENTER_CRITICAL(&deferredNotificationMux);
+  notificationQueues.retire(link);
+  portEXIT_CRITICAL(&deferredNotificationMux);
+}
 static struct ble_npl_event deferredNotificationEvent;
 static std::atomic<bool> deferredNotificationEventReady{false};
 static std::atomic<bool> deferredNotificationEventPending{false};
@@ -8034,6 +8042,7 @@ public:
       r.remove(link);
       server->connected = r.count() != 0;
     });
+    retireLinkNotifications(link);
     auto changed = WriterChange::None;
     if (deviceOwnershipReady) {
       publishSessionsLocked(now);
@@ -10008,26 +10017,22 @@ bool BLENavigationServer::isOwnershipClaimed() {
 }
 
 bool BLENavigationServer::confirmOwnershipPairing() {
-  Link pairingLink;
 #ifdef WAVESHARE_EPAPER_397
   if (!epaper::pairingPresented()) return false;
 #endif
   bool confirmed = false;
-  std::string stableDeviceId;
   if (deviceOwnershipReady && deviceOwnershipMutex != nullptr &&
       xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) == pdTRUE) {
     confirmed = deviceOwnership.confirmPairingOnDevice();
     if (confirmed) {
-      stableDeviceId = deviceOwnership.deviceIdHex();
-      pairingLink = representativeLink();
+      notifyAuthResponse(representativeLink(),
+                         "PAIR_READY|" + deviceOwnership.deviceIdHex());
     }
     xSemaphoreGive(deviceOwnershipMutex);
   }
   if (!confirmed) {
     return false;
   }
-  const std::string response = "PAIR_READY|" + stableDeviceId;
-  notifyAuthResponse(pairingLink, response);
   queueOwnershipUiUpdate();
   Serial.println("BLE: Ownership pairing confirmed with physical button press");
   return true;

@@ -248,7 +248,15 @@ the secure session. A cached or manual reconnect cannot bypass that advertisemen
 barrier. The trusted scan stays active in the background without a pairing timeout.
 The app does not send a plaintext
 handshake on the retained authenticated link or weaken firmware frame checks.
-Restored pending connections remain owned by CoreBluetooth until they connect.
+Restoration follows this table once Bluetooth is powered on. The same connection
+deadline policy applies when an attempt moves between foreground and background.
+
+| Restored state | iPhone action |
+| --- | --- |
+| Connected | Retire the old session, await disconnection, then require a fresh advertisement. |
+| Connecting | Adopt the system attempt. Interactive pairing and foreground trusted reconnects have an eight-second connection deadline. Background trusted reconnects stay pending. |
+| Disconnecting | Wait for a real boundary under the five-second cancellation warning policy. |
+| Disconnected | Require a fresh advertisement before connecting. |
 
 1. iOS writes `OWNER|<OwnerID>|<ClientNonce>`.
 2. ESP32 notifies
@@ -335,6 +343,13 @@ Enrollment is proof-before-commit:
    protected `WCTRL_STATUS` returns `WCTRL_STATUS|none` or
    `WCTRL_STATUS|<ControllerID>` so an interrupted Watch promotion can be
    repaired idempotently.
+
+Each iPhone enrollment phase has a 15-second deadline. A missing firmware
+stage, commit or revoke reply retires that connection and requires a fresh
+authenticated status check. A Watch proof or promotion timeout ends the
+operation locally. After two consecutive firmware timeouts on the same device,
+automatic enrollment waits for renewed Watch availability or a confirmed
+controller. An ATT response alone never establishes a committed controller.
 
 An owner revokes with protected `WCTRL_REVOKE|<ControllerID>`. Firmware removes
 the sole active-slot pointer first and returns
@@ -446,10 +461,20 @@ to that exact DeviceID; if the field has not arrived, only a single
 unambiguous credential may be used. Changing or clearing the iPhone selection
 disconnects any different direct session before another credential is tried.
 
-At the start of a Watch-direct ride, Watch sends a versioned preparation
-request over interactive WatchConnectivity. The request binds a random
-preparation ID, the selected DeviceID, and `prepare` or `release`. An idle
-iPhone disables reconnect and yields its BLE connection. Active iPhone
+With a matching active credential, Watch requests a direct ride over interactive
+WatchConnectivity. The request binds a random preparation ID, the selected
+DeviceID, and `prepare` or `release`. Each attempt has its own request ID. Only
+the outstanding attempt may change the handoff on reply, failure or timeout.
+Loss of eligibility releases the exact preparation even when terminal frames
+cannot drain. Live ride demand may resume when enrollment is available.
+
+Watch defers restoration until Bluetooth is powered on, adopts a matching
+pending connection and retires old connected sessions. On this single-link
+firmware a retained session must end before a fresh advertisement can start a
+new handshake. A failed cached connection also falls back to discovery.
+Only authenticated readiness updates the saved peripheral identifier.
+
+An idle iPhone disables reconnect and yields its BLE connection. Active iPhone
 navigation, map/device transfer, pairing, or ownership administration rejects
 the request. Release is also queued durably; iPhone resumes only when DeviceID
 and preparation ID both match, so a delayed release from an older ride cannot
@@ -474,8 +499,8 @@ no ride demand clears it. A preparation request that cannot be delivered, a
 failed reply or an unreachable iPhone suspends the hold so the ride is not
 stranded. A five-second response timeout only retries, a Watch session that is
 still activating waits for activation, and a reachability change asks at once.
-Before ride restoration a relaunched Watch keeps a link it already holds; iPhone
-may be answering for its own workout recovery. iPhone's next
+Before ride restoration a relaunched Watch keeps a newly authenticated link it
+already holds because iPhone may be answering for its own workout recovery. iPhone's next
 `phone_navigation_active` answer during the same handback restores the hold and
 returns a link won in the meantime. Outside a handback, a
 `phone_navigation_active` rejection never makes an established Watch link stop:
@@ -3499,21 +3524,24 @@ renderer ACK with failed receipt persistence cannot confer operation success.
 
 ## Companion delivery lifetime
 
-Fresh and CoreBluetooth-restored iPhone connections enter the same generation
-and authentication lifecycle. Connected restorations enter service discovery;
-connecting restorations retain the system attempt without a new deadline
-(only interactive pairing attempts time out); disconnecting restorations
-wait for the real callback with the existing bounded cancellation deadline.
+Fresh and CoreBluetooth-restored iPhone connections use the generation and
+deadline policy in [Owner session authentication](#owner-session-authentication).
+Only a fresh connection can start discovery and a new handshake.
 Neither an authentication callback nor elapsed time revives a retiring attempt.
 Rejected Watch phone preparation uses the same cancellation boundary.
 
-A critical application command owns all its members. Completion, failure,
-cancellation, and supersession invalidate every unsent member before external
-callbacks. iPhone retains an unconfirmed navigation-clear intent for the selected
-peripheral across reconnect, resends a complete group after capabilities, and
-settles it only on its matching application acknowledgement. New explicit route
-or maneuver state supersedes that intent. Legacy peers retain their documented
-best-effort empty-route behavior.
+A critical application command owns all its members. Before first dispatch,
+supersession invalidates every unsent member. After first dispatch, finish the
+group and its receipt or retire the transport before sending successor state.
+Repeated iPhone clears coalesce. New explicit route or maneuver state supersedes
+the logical clear intent, even while the started group drains ahead of it.
+
+iPhone retains an unconfirmed clear for the selected peripheral across reconnect
+and resends a complete group after capability negotiation. Only a matching
+application acknowledgement settles a capable peer’s clear. During capability
+silence the compatibility empty route is best effort and preserves the intent
+and same-device screen draft. A confirmed legacy reply permits best-effort
+settlement.
 
 HealthKit send completion and authoritative workout confirmation have independent
 deadlines. iPhone retires a missing framework completion after eight seconds and

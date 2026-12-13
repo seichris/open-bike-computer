@@ -131,11 +131,12 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
         }
         deviceLink.onDirectRidePreparationChange = {
             [weak connectivityCoordinator] operation, deviceID,
-                preparationID in
+                preparationID, requestID in
             connectivityCoordinator?.sendDirectRidePreparation(
                 operation: operation,
                 deviceID: deviceID,
-                preparationID: preparationID
+                preparationID: preparationID,
+                requestID: requestID
             ) ?? .transportUnavailable
         }
         deviceLink.onTransportDiagnostic = {

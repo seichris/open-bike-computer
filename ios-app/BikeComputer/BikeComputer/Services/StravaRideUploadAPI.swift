@@ -36,8 +36,12 @@ nonisolated enum StravaRideUploadAPI {
     enum Outcome: Equatable, Sendable {
         /// Strava has the file and is still working on it.
         case processing(uploadID: Int64)
-        /// The activity exists. Also the answer for a ride Strava already had.
         case finished(activityID: Int64?)
+        /// A duplicate may belong to a different recording. Only the
+        /// server can settle it against the canonical file.
+        case duplicate(activityID: Int64?)
+        case deleted
+        case unclear
         /// Strava will not take this file.
         case refused(String)
         /// The token was not accepted: the rider must allow uploads again.
@@ -78,7 +82,8 @@ nonisolated enum StravaRideUploadAPI {
         compressedFile: Data,
         workoutID: UUID,
         format: StravaRideFileFormat,
-        boundary: String
+        boundary: String,
+        canonicalID: String? = nil
     ) -> Data {
         var body = Data()
         func field(_ name: String, _ value: String) {
@@ -87,9 +92,10 @@ nonisolated enum StravaRideUploadAPI {
             body.append(Data("\(value)\r\n".utf8))
         }
         field("data_type", format.compressedDataType)
-        field("external_id", externalID(for: workoutID))
+        let identifier = canonicalID ?? externalID(for: workoutID)
+        field("external_id", identifier)
         field("sport_type", "Ride")
-        let fileName = "\(externalID(for: workoutID)).\(format.compressedDataType)"
+        let fileName = "\(identifier).\(format.compressedDataType)"
         body.append(Data("--\(boundary)\r\n".utf8))
         body.append(Data(
             "Content-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\n".utf8
@@ -115,17 +121,22 @@ nonisolated enum StravaRideUploadAPI {
         status: Int, retryAfter: String?, body: Data
     ) -> Outcome {
         let document = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let error = document?["error"] as? String ?? ""
+        let wording = document?["status"] as? String ?? ""
+        let details = (document?["errors"] as? [[String: Any]] ?? []).prefix(16)
+            .flatMap { [$0["code"] as? String, $0["field"] as? String] }.compactMap { $0 }
+        for text in [error, wording] + details {
+            if text.lowercased().contains("the created activity has been deleted.") { return .deleted }
+            if let duplicate = duplicateActivity(in: text) { return .duplicate(activityID: duplicate.id) }
+        }
+        if !error.isEmpty || (!(200..<300).contains(status) && !wording.isEmpty) { return .unclear }
         switch status {
-        case 200, 201:
+        case 200..<300:
             guard let document else { return .unavailable }
             if let activityID = integer(document["activity_id"]) {
                 return .finished(activityID: activityID)
             }
-            if let error = document["error"] as? String, !error.isEmpty {
-                if let duplicate = duplicateActivity(in: error) { return .finished(activityID: duplicate.id) }
-                return .refused(plainText(error))
-            }
-            guard let uploadID = integer(document["id"]) else { return .unavailable }
+            guard let uploadID = uploadIdentifier(document) else { return .unavailable }
             return .processing(uploadID: uploadID)
         case 401:
             return .unauthorized
@@ -134,9 +145,10 @@ nonisolated enum StravaRideUploadAPI {
             return .unauthorized
         case 429:
             return .rateLimited(retryAfterSeconds: seconds(inRetryAfter: retryAfter))
-        case 400, 404, 409, 413, 415, 422:
+        case 404: return .unclear
+        case 400, 409, 413, 415, 422:
             let text = (document?["error"] as? String) ?? (document?["message"] as? String) ?? ""
-            if let duplicate = duplicateActivity(in: text) { return .finished(activityID: duplicate.id) }
+            if let duplicate = duplicateActivity(in: text) { return .duplicate(activityID: duplicate.id) }
             return .refused(text.isEmpty ? "Strava did not accept the ride (\(status))." : plainText(text))
         default:
             return .unavailable
@@ -154,7 +166,7 @@ nonisolated enum StravaRideUploadAPI {
 
     /// Strava reports a ride it already has as an error such as
     /// "ride.tcx.gz duplicate of activity 21234316", sometimes with a link
-    /// to `/activities/21234316` instead. Either way the ride is on Strava.
+    /// to `/activities/21234316` instead. The named activity still needs verification.
     static func duplicateActivity(in error: String) -> (id: Int64?, found: Bool)? {
         guard let marker = error.range(of: "duplicate of", options: .caseInsensitive) else { return nil }
         let tail = error[marker.upperBound...]
@@ -166,12 +178,19 @@ nonisolated enum StravaRideUploadAPI {
         return (nil, true)
     }
 
+    static func uploadIdentifier(_ document: [String: Any]) -> Int64? {
+        if let raw = document["id_str"] as? String, let id = Int64(raw), id > 0, String(id) == raw {
+            return id
+        }
+        return integer(document["id"])
+    }
+
     private static func integer(_ value: Any?) -> Int64? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
             return nil
         }
-        let id = number.int64Value
-        return id > 0 ? id : nil
+        guard let id = Int64(number.stringValue), id > 0 else { return nil }
+        return id
     }
 
     /// Strava's messages may carry markup; the app shows text only.

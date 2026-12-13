@@ -258,7 +258,9 @@ class StravaRideSettler:
         if name == "rateLimited":
             raise _Stop
         if name == "onStrava":
-            return self._apply(item, lambda c, now: self._on_strava(c, item, outcome.activity_id, now))
+            return self._apply(
+                item, lambda c, now: self._on_strava(c, item, outcome.activity_id, now, by_status=True),
+            )
         if name == "deletedOnStrava":
             return self._apply(item, lambda c, now: self._deleted(c, item, now))
         if name == "duplicate":
@@ -462,9 +464,11 @@ class StravaRideSettler:
 
     def _on_strava(
         self, connection: sqlite3.Connection, item: _Work, activity_id: str | None, now: float,
+        *, by_status: bool = False,
     ) -> None:
         StravaRideService._set(
-            connection, item.ride_id, now, state="onStrava", reason=None,
+            connection, item.ride_id, now, confirmed_send_id=item.send_id if by_status else None,
+            state="onStrava", reason=None,
             activity_id=activity_id, activity_confirmed_at=now, duplicate_of=None,
             settled_at=now,
             strava_ids_given_at=self._ids_given_at(connection, item, now, activity_id),
@@ -557,7 +561,8 @@ class StravaRideSettler:
         """Strava refused the token on one of the server's reads: ask whether
         the connection stands. The ride's state stays unless it was revoked."""
         try:
-            self.rides._check_connection(record.installation_id, record.token_revision)
+            if record.authorization_id is not None:
+                self.rides._check_connection(record.installation_id, record.authorization_id, record.token_revision)
         except StravaIntegrationError:
             pass
 

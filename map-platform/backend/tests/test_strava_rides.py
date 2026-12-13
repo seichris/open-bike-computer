@@ -13,6 +13,7 @@ from map_platform.strava_integrations import (
     StravaIntegrationError,
     StravaIntegrationService,
     StravaIntegrationStore,
+    StravaTokenBundle,
 )
 from map_platform.strava_rides import (
     STRAVA_GRANT_OPEN_SECONDS,
@@ -184,16 +185,54 @@ class StravaRideTests(unittest.TestCase):
         again = self.ask(PHONE, authorization)
         self.assertEqual((again["answer"], again["attempt"]), ("grant", 2))
 
-    def test_a_grant_that_never_reached_its_record_is_given_again(self):
+    def test_existing_grant_survives_the_request_identity_migration(self):
+        authorization = self.connect(PHONE)
+        grant = self.ask(PHONE, authorization)
+        with sqlite3.connect(self.store.path) as connection:
+            connection.execute("DROP INDEX strava_send_request")
+            connection.execute("ALTER TABLE strava_ride_sends DROP COLUMN request_id")
+            connection.execute("ALTER TABLE strava_ride_sends DROP COLUMN origin_workout_id")
+            connection.execute("ALTER TABLE strava_rides DROP COLUMN confirmed_send_id")
+        StravaIntegrationStore(self.store.path, key_ring=self.ring, clock=self.clock)
+        self.assertEqual(self.ask(PHONE, authorization, request_id=WORKOUT)["answer"], "beingSent")
+        self.assertEqual(self.report(PHONE, grant, "onStrava", activity_id="5")["answer"], "alreadyOnStrava")
+
+    def test_an_open_grant_cannot_be_replaced_by_the_same_file(self):
         authorization = self.connect(PHONE)
         first = self.ask(PHONE, authorization)
-        # The same record asks again and shows no send started.
-        second = self.ask(PHONE, authorization)
-        self.assertEqual((second["answer"], second["attempt"]), ("grant", 2))
-        # The first grant is closed; reporting on it changes nothing.
-        self.assertEqual(self.report(PHONE, first, "onStrava", activity_id="5")["answer"], "beingSent")
-        # Another record of the same phone cannot take the grant over.
-        self.assertEqual(self.ask(PHONE, authorization, record=OTHER_RECORD)["answer"], "beingSent")
+        for args in ({}, {"record": OTHER_RECORD}, {"workout": OTHER_WORKOUT,
+                     "started_offset": 0.3, "ended_offset": -0.2}):
+            self.assertEqual(self.ask(PHONE, authorization, **args)["answer"], "beingSent")
+        self.assertEqual(self.ride_rows(), 1)
+        self.assertEqual(self.report(PHONE, first, "onStrava", activity_id="5")["answer"], "alreadyOnStrava")
+        self.assertEqual(self.ask(PHONE, authorization, workout=OTHER_WORKOUT)["answer"], "alreadyOnStrava")
+
+    def test_one_durable_request_replays_only_its_original_open_grant(self):
+        authorization = self.connect(PHONE)
+        request = self.request(authorization, request_id=WORKOUT)
+        first = self.rides.send_request(PHONE, request)
+        self.rides = StravaRideService(integration=self.integration)
+        self.assertEqual(self.rides.send_request(PHONE, request), first)
+        self.assertEqual(first["requestId"], WORKOUT)
+        with self.assertRaises(StravaIntegrationError):
+            self.rides.send_request(PHONE, replace(request, workout_id=OTHER_WORKOUT))
+        for change in ({"earlier_send_started": True}, {"request_id": OTHER_WORKOUT}):
+            self.assertEqual(self.rides.send_request(PHONE, replace(request, **change))["answer"], "beingSent")
+        self.report(PHONE, first, "neverStarted")
+        self.assertEqual(self.rides.send_request(PHONE, request)["answer"], "pending")
+        second = self.ask(PHONE, authorization, request_id=OTHER_WORKOUT)
+        self.assertEqual(second["attempt"], 2)
+        self.assertEqual(self.rides.send_request(PHONE, request)["answer"], "beingSent")
+
+    def test_a_success_superseded_by_a_legacy_server_survives_a_later_non_send(self):
+        authorization = self.connect(PHONE)
+        first = self.ask(PHONE, authorization)
+        # Model an old server inferring neverStarted from the second phone record entry.
+        self.report(PHONE, first, "neverStarted")
+        other = self.ask(PHONE, authorization, workout=OTHER_WORKOUT)
+        self.assertEqual(self.report(PHONE, first, "onStrava", activity_id="5")["answer"], "alreadyOnStrava")
+        self.assertEqual(self.report(PHONE, other, "neverStarted")["answer"], "alreadyOnStrava")
+        self.assertEqual(self.ask(PHONE, authorization)["answer"], "alreadyOnStrava")
 
     def test_a_send_the_server_never_saw_cannot_be_confirmed(self):
         authorization = self.connect(PHONE)
@@ -224,8 +263,47 @@ class StravaRideTests(unittest.TestCase):
         answer = self.ask(PHONE, other)
         self.assertEqual(answer, {"answer": "needsRiderOK", "authorizationId": authorization})
         self.assertEqual(self.ride_rows(), 0)
-        grant = self.ask(PHONE, other, rider_chose_account=True)
+        self.assertEqual(self.ask(PHONE, other, rider_chose_account=True), answer)
+        grant = self.ask(PHONE, authorization, rider_chose_account=True)
         self.assertEqual((grant["answer"], grant["authorizationId"]), ("grant", authorization))
+
+    def test_account_choice_expires_when_the_phone_switches(self):
+        authorization = self.connect(PHONE)
+        prepared = self.request(authorization, rider_chose_account=True)
+        self.connect(OTHER_PHONE)
+        self.clock.value += 1
+        changed = self.connect(PHONE, athlete="55")
+        self.assertEqual(self.rides.send_request(PHONE, prepared),
+                         {"answer": "needsRiderOK", "authorizationId": changed})
+        self.assertEqual(self.ride_rows(), 0)
+
+    def test_late_success_is_only_visible_to_the_original_athlete(self):
+        authorization = self.connect(PHONE)
+        self.connect(OTHER_PHONE)
+        first = self.ask(PHONE, authorization)
+        self.clock.value += 1
+        changed = self.connect(PHONE, athlete="55")
+        for _ in range(2):
+            self.assertEqual(self.report(PHONE, first, "onStrava", activity_id="88"),
+                             {"answer": "needsRiderOK"})
+        self.assertIn("claim", self.ask(OTHER_PHONE, authorization))
+        self.assertEqual(self.ask(PHONE, changed)["answer"], "grant")
+        self.integration.disconnect(OTHER_PHONE)
+        with self.assertRaises(StravaIntegrationError):
+            self.report(PHONE, first, "onStrava", activity_id="88")
+
+    def test_late_refusal_cannot_refresh_the_new_athlete(self):
+        authorization = self.connect(OTHER_PHONE)
+        self.clock.value += 1
+        self.connect(PHONE)
+        first = self.ask(PHONE, authorization)
+        self.clock.value += 1
+        self.connect(PHONE, athlete="55")
+        self.clock.value += 1
+        self.connect(PHONE, athlete="55")
+        before = self.client.refresh_count
+        self.assertEqual(self.report(PHONE, first, "tokenRefused"), {"answer": "needsRiderOK"})
+        self.assertEqual(self.client.refresh_count, before)
 
     def test_old_rides_go_out_only_when_the_rider_asks(self):
         authorization = self.connect(PHONE)
@@ -240,7 +318,7 @@ class StravaRideTests(unittest.TestCase):
             with self.subTest(flag=flag):
                 workout = WORKOUT[:-1] + ("3" if flag == "rider_asked" else "4")
                 self.assertEqual(
-                    self.ask(PHONE, authorization, workout=workout, ended_ago=91 * DAY + 3600,
+                    self.ask(PHONE, authorization, workout=workout, ended_ago=91 * DAY + 3600 + 10 * int(workout[-1]),
                              **{flag: True})["answer"],
                     "grant",
                 )
@@ -270,9 +348,115 @@ class StravaRideTests(unittest.TestCase):
         self.assertEqual(answer["answer"], "needsPermission")
         self.assertNotIn("accessToken", answer)
 
+    def test_legacy_owned_connection_preserves_states_and_denies_grants(self):
+        production = StravaIntegrationService(
+            config=replace(config(self.ring, activity_upload_mode="on"),
+                           deployment_channel="production", return_scheme="bikecomputer"),
+            store=self.store, client=self.client, clock=self.clock, development_open=True,
+        )
+        rides = StravaRideService(integration=production)
+        self.store.put_connection(
+            PHONE,
+            StravaTokenBundle(
+                athlete_id="44",
+                granted_scopes=tuple(FULL_SCOPES.split(",")),
+                access_token="token-owned",
+                refresh_token="refresh-owned",
+                expires_at=int(self.clock()) + 6 * 3600,
+            ),
+            connected_at=self.clock(),
+        )
+        self.assertTrue(self.store.allow_activity_upload("production", PHONE, PHONE))
+        status = production.connection_status(PHONE)
+        self.assertTrue(status["connected"])
+        self.assertFalse(status["authorization"]["signInConfirmed"])
+        authorization = status["authorization"]["id"]
+        other_auth = "auth_" + "z" * 32
+        queries = parse_ride_states(json.dumps({
+            "authorizationId": authorization,
+            "rides": [{
+                "workoutId": WORKOUT,
+                "startedAt": iso(self.clock() - DAY - 3600),
+                "endedAt": iso(self.clock() - DAY),
+            }],
+        }).encode(), now=self.clock())[1]
+
+        # Read states and permission semantics work on the owned production channel.
+        states = rides.ride_states(PHONE, authorization, queries)
+        self.assertEqual(states, {
+            "authorizationId": authorization,
+            "rides": [{"workoutId": WORKOUT, "answer": "unknown"}],
+        })
+        self.assertEqual(
+            rides.ride_states(PHONE, other_auth, queries),
+            {
+                "authorizationId": authorization,
+                "rides": [{"workoutId": WORKOUT, "answer": "needsRiderOK"}],
+            },
+        )
+        # Never issue a grant or token for a legacy owned connection, even with upload consent.
+        refused = rides.send_request(PHONE, self.request(authorization, rider_asked=True))
+        self.assertEqual(refused, {"answer": "needsPermission", "authorizationId": authorization})
+        self.assertNotIn("accessToken", refused)
+        self.assertEqual(self.ride_rows(), 0)
+        self.assertEqual(
+            rides.send_request(PHONE, self.request(other_auth)),
+            {"answer": "needsRiderOK", "authorizationId": authorization},
+        )
+
+        # Existing ride state under the owned authorization is still readable without granting.
+        unclear = rides.send_request(PHONE, self.request(authorization, earlier_send_started=True))
+        self.assertEqual(unclear["answer"], "couldNotConfirm")
+        self.assertNotIn("accessToken", unclear)
+        self.assertEqual(
+            rides.ride_states(PHONE, authorization, queries)["rides"][0]["answer"],
+            "couldNotConfirm",
+        )
+        still_refused = rides.send_request(PHONE, self.request(authorization, rider_asked=True))
+        self.assertEqual(still_refused["answer"], "needsPermission")
+        self.assertNotIn("accessToken", still_refused)
+
+        # Scoped to the right phone and channel.
+        for call in (
+            lambda: rides.ride_states(OTHER_PHONE, authorization, queries),
+            lambda: rides.send_request(OTHER_PHONE, self.request(authorization, record=OTHER_RECORD)),
+            lambda: rides.ride_states(PHONE, authorization, queries, development=True),
+            lambda: rides.send_request(PHONE, self.request(authorization), development=True),
+        ):
+            with self.assertRaises(StravaIntegrationError) as caught:
+                call()
+            self.assertEqual(caught.exception.status_code, 401)
+            self.assertEqual(caught.exception.code, "strava_not_connected")
+
+        with sqlite3.connect(self.store.path) as connection:
+            connection.row_factory = sqlite3.Row
+            self.assertIsNone(
+                self.store.linked_authorization(connection, "development", PHONE, authorization)
+            )
+            self.assertIsNone(
+                self.store.linked_authorization(connection, "production", OTHER_PHONE, authorization, allow_owned=True)
+            )
+
+        # Once the phone is linked on production, lookup never falls back to a stale owned row.
+        self.client.exchange_result = replace(
+            self.client.exchange_result, athlete_id="55", access_token="token-55",
+            expires_at=int(self.clock()) + 6 * 3600,
+        )
+        started = production.start_oauth(PHONE, purpose="connect")
+        state = parse_qs(urlparse(started.web_authorization_url).query)["state"][0]
+        returned = production.complete_oauth(state=state, code="code", scope=FULL_SCOPES, denied=False)
+        production.confirm_sign_in(PHONE, session_id=returned.session_id, confirmation=returned.confirmation)
+        with sqlite3.connect(self.store.path) as connection:
+            connection.row_factory = sqlite3.Row
+            self.assertIsNone(
+                self.store.linked_authorization(connection, "production", PHONE, authorization, allow_owned=True)
+            )
+
     def test_a_phone_not_given_private_routes_gets_no_token_that_carries_them(self):
         authorization = self.connect(PHONE, scope="read,activity:read,activity:write")
-        self.assertEqual(self.ask(PHONE, authorization)["answer"], "grant")
+        grant = self.ask(PHONE, authorization)
+        self.assertEqual(grant["answer"], "grant")
+        self.report(PHONE, grant, "neverStarted")
         # Another phone of the rider grants private routes: the shared token
         # now carries read_all, which this phone was never given.
         self.connect(OTHER_PHONE)
@@ -286,6 +470,14 @@ class StravaRideTests(unittest.TestCase):
 
     def test_an_authorization_that_ends_during_the_request_gets_nothing(self):
         authorization = self.connect(PHONE)
+        self.check_mid_request_unlink(authorization)
+
+    def test_a_phone_unlinked_during_token_lookup_gets_nothing(self):
+        authorization = self.connect(PHONE)
+        self.connect(OTHER_PHONE)
+        self.check_mid_request_unlink(authorization)
+
+    def check_mid_request_unlink(self, authorization):
         original = self.integration._usable_connection
 
         def ended_meanwhile(*args, **kwargs):
@@ -505,7 +697,7 @@ class StravaRideTests(unittest.TestCase):
         authorization = self.connect(PHONE)
         for index in range(2):
             workout = WORKOUT[:-1] + str(index)
-            self.assertEqual(self.ask(PHONE, authorization, workout=workout)["answer"], "grant")
+            self.assertEqual(self.ask(PHONE, authorization, workout=workout, ended_ago=DAY + 10 * (index + 1))["answer"], "grant")
         # A phone asking again and again for rides that never start gets no
         # more of the budget than its share.
         self.assertEqual(
@@ -558,11 +750,23 @@ class StravaRideParsingTests(unittest.TestCase):
         document.update(values)
         return json.dumps({key: value for key, value in document.items() if value is not None}).encode()
 
+    def test_swift_grant_uuid_fields_are_canonicalized_independently(self):
+        request = parse_send_request(
+            self.body(requestId=OTHER_WORKOUT.upper(), workoutId=WORKOUT.upper()),
+            now=self.now,
+        )
+        self.assertEqual(request.request_id, OTHER_WORKOUT)
+        self.assertEqual(request.workout_id, WORKOUT)
+
     def test_a_send_request_is_read_strictly(self):
         request = parse_send_request(self.body(riderAsked=True), now=self.now)
         self.assertEqual(request.workout_id, WORKOUT)
         self.assertEqual(request.ended_at - request.started_at, 3600.25)
         self.assertTrue(request.rider_asked)
+        self.assertIsNone(request.request_id)
+        self.assertEqual(parse_send_request(self.body(requestId=WORKOUT), now=self.now).request_id, WORKOUT)
+        with self.assertRaises(StravaIntegrationError):
+            parse_send_request(self.body(requestId="not-an-id"), now=self.now)
         self.assertFalse(request.earlier_send_started)
         for bad in (
             {"workoutId": "not-a-uuid"},

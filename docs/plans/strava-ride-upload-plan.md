@@ -444,8 +444,10 @@ current on that phone.
     authorization. **Don't send** leaves them "Not sent".
   - **Upload** and **Send again** on a single ride that is bound to another
     authorization ask the same way, for that ride.
-  - The request then carries the rider's answer. Without it the server
-    answers "needs the rider's OK".
+  - The request carries the ID of the authorization the rider chose.
+    The server checks this ID against the phone’s current link again when
+    granting. A mismatch always needs a new choice, even with
+    `riderChoseAccount`. The phone checks the ID again before posting.
 - A ride bound to another authorization shows nothing of Strava's on this
   phone. When the phone learns of the change it drops that ride's Strava
   numbers and link: a ride that was on Strava reads "Uploaded", one that was
@@ -478,7 +480,13 @@ current on that phone.
    confirmed", "couldn't confirm", "deleted on Strava", "needs the rider's
    OK", "too old to send unasked" or "wait until". Nothing leaves the phone
    without a grant.
-   - A grant belongs to the phone and record file that asked.
+   - A grant belongs to the phone, record file and original workout UUID.
+     The phone stores a fresh `requestId` UUID before asking and uses it
+     again if the answer is lost. An identical request can recover the same
+     open send ID and attempt under the same authorization and token revision,
+     until the phone marks the send started. A closed key cannot create a
+     second send. Older clients without request IDs wait for a report or
+     settlement if an open grant exists. Deploy the server first.
    - If the record shows an earlier send and the server has no row for the
      ride, the answer is "couldn't confirm". Only the rider's own request
      gets a grant then.
@@ -501,9 +509,9 @@ current on that phone.
    names. Strava's wording is not passed on.
    - "Never started": no byte of the file left. The connection failed first,
      background time ran out, the record could not be saved, or the grant
-     never reached the phone. The phone may also say this with its next
-     request for the ride. The server believes it only from the record file
-     the grant was given to: that file gets its "sending" mark before any
+     never reached the phone. Only an explicit report for that exact send
+     ID and record file can free the ride immediately. A later request is
+     never proof. The file gets its "sending" mark before any
      byte leaves, and a reinstalled or restored phone starts a new file
      (section 6), so it cannot say it. "Never started" frees the ride at
      once.

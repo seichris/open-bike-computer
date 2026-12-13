@@ -768,8 +768,14 @@ struct NavigationWriteQueue {
         removeMatching { $0.requiresRideLease || $0.writeClass == .gpsPosition }
     }
 
-    mutating func removePendingWrites(ofClass writeClass: NavigationWriteClass) {
-        removeMatching { $0.writeClass == writeClass }
+    mutating func removePendingWrites(
+        ofClass writeClass: NavigationWriteClass,
+        preservingCommands: Bool = false
+    ) {
+        removeMatching {
+            $0.writeClass == writeClass &&
+                (!preservingCommands || $0.applicationCommandID == nil)
+        }
     }
 
     private mutating func removeMatching(_ matches: (NavigationWrite) -> Bool) {

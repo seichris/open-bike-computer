@@ -181,7 +181,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
             guard var next = record, next.sessionID == requested.sessionID else {
                 throw RecorderError.identityMismatch
             }
-            next.startedAt = date
+            next.proposedStart = date
             try persist(next)
             startDate = date
             timestampGate = WorkoutRouteTimestampGate(workoutStart: date)
@@ -192,6 +192,14 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
             try await builder.beginCollection(at: date)
             guard self.session === session else { return }
             collectionStarted = true
+            if var confirmed = record, confirmed.sessionID == requested.sessionID {
+                confirmed.confirmStart(at: date)
+                // Once collection has started a bookkeeping failure must never
+                // run the setup-failure discard path.
+                record = confirmed
+                do { try persist(confirmed) }
+                catch { message = String(localized: "Workout continues, but recovery bookkeeping could not be updated. Keep Bicino running.") }
+            }
             startTimer()
             publish()
         } catch {
@@ -265,7 +273,7 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
             if let expected, expected.owner == .iphone {
                 // A reservation that never started has no iPhone session;
                 // the mirror is Apple Watch's. Anything else is ambiguous.
-                guard expected.startedAt == nil, expected.finishChoice == nil else {
+                guard expected.unstartedPhoneReservation else {
                     throw RecorderError.identityMismatch
                 }
                 try releaseUnstartedReservation(expected)
@@ -274,6 +282,11 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
         }
         guard let recovered else {
             guard let expected, expected.owner == .iphone else { return }
+            if expected.unstartedPhoneReservation {
+                // No active native session and no path to a HealthKit save.
+                try releaseUnstartedReservation(expected)
+                return
+            }
             record = expected
             store.beginLocalWorkout()
             startDate = expected.startedAt
@@ -306,11 +319,6 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
                 try complete(.save)
                 return
             }
-            if expected.startedAt == nil && expected.finishChoice == nil {
-                // No session was started and HealthKit confirms none is active.
-                try releaseUnstartedReservation(expected)
-                return
-            }
             adoptLifecycle(.ending)
             message = String(localized: "The iPhone recording could not be recovered. Its save status is unknown; check Apple Health. Bicino will not create a duplicate recording.")
             var unresolved = expected
@@ -331,7 +339,9 @@ final class PhoneWorkoutRecorder: NSObject, PhoneWorkoutRecording {
         var next = expected ?? WorkoutRecordingRecord(
             owner: .iphone, sessionID: id, requestedAt: recovered.startDate ?? Date()
         )
-        next.startedAt = recovered.startDate ?? next.startedAt
+        if let start = recovered.startDate ?? builder.startDate ?? next.startedAt ?? next.proposedStart {
+            next.confirmStart(at: start)
+        }
         try await attachRecoveredPrimarySession(recovered, builder: builder, record: next)
     }
 

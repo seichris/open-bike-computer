@@ -42,6 +42,17 @@ nonisolated struct StravaRideUploadRecord: Codable, Equatable, Identifiable, Sen
     /// When Strava took the file; its processing is waited for from then.
     var acceptedAt: Date?
 
+    // Legacy unbound records require a rider choice. Never bind on wake.
+    var authorizationID: String?
+    var requestID: UUID?
+    var riderAsked: Bool?
+    var choseAccount: Bool?
+    var earlierSendStarted: Bool?
+    /// Legacy accepted uploads without an authorization binding cannot be
+    /// polled or safely resent; they remain checkStrava for reconciliation only.
+    var reconciliationOnly: Bool?
+    var pendingReport: StravaSendReport?
+
     var id: UUID { workoutID }
 }
 
@@ -57,6 +68,7 @@ nonisolated struct StravaRideUploadCandidate: Equatable, Sendable {
 nonisolated struct StravaRideUploadSettings: Codable, Equatable, Sendable {
     /// Send finished rides without being asked.
     var automatic = false
+    var authorizationID: String?
     var minimumDistanceMeters: Double = 0
     var minimumDurationSeconds: TimeInterval = 0
     /// When the rider turned upload on. Earlier rides are never sent.
@@ -98,6 +110,8 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     static let forgottenMarginSeconds: TimeInterval = 1
 
     var schemaVersion = currentSchemaVersion
+    var recordID: UUID?
+    var revision: UUID?
     var records: [StravaRideUploadRecord] = []
     /// Rides that ended at or before this instant were known once and have
     /// been forgotten. Health still lists them, so without this line they
@@ -131,7 +145,8 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
                 endDate: candidate.endDate,
                 distanceMeters: candidate.distanceMeters,
                 state: .pending,
-                updatedAt: now
+                updatedAt: now,
+                authorizationID: settings.authorizationID
             )
             if let distance = candidate.distanceMeters, distance < settings.minimumDistanceMeters {
                 record.state = .skipped
@@ -158,7 +173,8 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     /// first. A ride with no answer from Strava is never among them.
     func automaticWork(now: Date) -> [StravaRideUploadRecord] {
         records.filter { record in
-            guard [.pending, .waitingForRoute, .accepted].contains(record.state) else { return false }
+            guard record.reconciliationOnly != true,
+                  [.pending, .waitingForRoute, .accepted].contains(record.state) else { return false }
             if let notBefore = record.notBefore, notBefore > now { return false }
             return true
         }.sorted { $0.endDate < $1.endDate }
@@ -170,15 +186,50 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
         return now.timeIntervalSince(record.endDate) >= Self.routeWaitSeconds
     }
 
+    /// Moves a legacy accepted upload with no authorization binding into
+    /// explicit reconciliation-only state so it is never polled or resent.
+    @discardableResult
+    mutating func settleUnboundAccepted(_ workoutID: UUID, now: Date) -> Bool {
+        guard let index = index(of: workoutID),
+              records[index].state == .accepted,
+              records[index].authorizationID == nil else { return false }
+        records[index].state = .checkStrava
+        records[index].reconciliationOnly = true
+        records[index].earlierSendStarted = true
+        records[index].uploadID = nil
+        records[index].requestID = nil
+        records[index].notBefore = nil
+        records[index].detail = "Strava accepted this ride before Bicino saved which account received it. Check Strava for the ride. Bicino won’t send it again."
+        records[index].updatedAt = now
+        return true
+    }
+
+    /// Called only for the specific destination shown to the rider.
+    mutating func chooseAccount(_ authorizationID: String, for workoutID: UUID, now: Date) -> Bool {
+        guard let index = index(of: workoutID),
+              records[index].pendingReport == nil,
+              records[index].reconciliationOnly != true,
+              requestByRider(workoutID, now: now) else { return false }
+        records[index].authorizationID = authorizationID
+        records[index].requestID = nil
+        records[index].choseAccount = true
+        records[index].activityID = nil
+        records[index].uploadID = nil
+        return true
+    }
+
     /// The rider asked for this ride to be sent (again). Returns false when
     /// there is nothing to do: the ride is unknown, done, or on its way.
     @discardableResult
     mutating func requestByRider(_ workoutID: UUID, now: Date) -> Bool {
-        guard let index = index(of: workoutID) else { return false }
+        guard let index = index(of: workoutID),
+              records[index].pendingReport == nil,
+              records[index].reconciliationOnly != true else { return false }
         switch records[index].state {
         case .done, .sending, .accepted:
             return false
         case .pending, .waitingForRoute, .checkStrava, .failed, .skipped:
+            records[index].riderAsked = true
             records[index].state = .pending
             records[index].detail = nil
             records[index].notBefore = nil
@@ -193,12 +244,14 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     mutating func apply(_ event: StravaRideUploadEvent, to workoutID: UUID, now: Date) {
         guard let index = index(of: workoutID) else { return }
         var record = records[index]
+        guard record.reconciliationOnly != true else { return }
         switch (event, record.state) {
         case (.routeMissing, .pending), (.routeMissing, .waitingForRoute):
             record.state = .waitingForRoute
             record.notBefore = now.addingTimeInterval(10 * 60)
         case (.sendStarted(let creator), .pending), (.sendStarted(let creator), .waitingForRoute):
             record.state = .sending
+            record.earlierSendStarted = true
             record.creator = creator
             record.attempts += 1
             record.detail = nil
@@ -229,7 +282,7 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
             record.activityID = activityID
             record.detail = nil
             record.notBefore = nil
-        case (.noAnswer, .sending):
+        case (.noAnswer, .sending), (.noAnswer, .accepted):
             record.state = .checkStrava
             record.detail = "No answer from Strava. Check Strava before sending again."
         case (.refused(let reason), .sending), (.refused(let reason), .accepted),
@@ -288,13 +341,13 @@ nonisolated struct StravaRideUploadLedger: Codable, Equatable, Sendable {
     private mutating func prune(now: Date) {
         let cutoff = now.addingTimeInterval(-Self.retentionSeconds)
         var dropped = Set(records.filter { record in
-            [.done, .skipped, .failed].contains(record.state) && record.endDate < cutoff
+            record.pendingReport == nil && [.done, .skipped, .failed].contains(record.state) && record.endDate < cutoff
         }.map(\.workoutID))
         let remaining = records.count - dropped.count
         if remaining > Self.maximumRecords {
             // Oldest settled rides go first; open ones are kept.
             let settled = records.filter {
-                !dropped.contains($0.workoutID) && [.done, .skipped].contains($0.state)
+                $0.pendingReport == nil && !dropped.contains($0.workoutID) && [.done, .skipped].contains($0.state)
             }.sorted { $0.endDate < $1.endDate }
             dropped.formUnion(settled.prefix(remaining - Self.maximumRecords).map(\.workoutID))
         }

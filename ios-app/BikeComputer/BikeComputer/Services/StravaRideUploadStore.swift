@@ -56,6 +56,24 @@ nonisolated struct StravaRideUploadStore: Sendable {
         )
     }
 
+    // All upload workers in this app share the same writer. A late grant
+    // cannot overwrite a newer sending mark, even after its worker finished.
+    private static let writer = NSLock()
+
+    func replaceLedger(_ ledger: StravaRideUploadLedger, expectedRevision: UUID?) -> Bool {
+        Self.writer.withLock {
+            do {
+                var state = try load()
+                guard state.ledger.revision == expectedRevision,
+                      state.ledger.recordID == nil || state.ledger.recordID == ledger.recordID,
+                      ledger.revision != nil, ledger.revision != expectedRevision else { return false }
+                state.ledger = ledger
+                try save(state)
+                return true
+            } catch { return false }
+        }
+    }
+
     func erase() throws {
         do {
             try FileManager.default.removeItem(at: fileURL)
