@@ -2800,7 +2800,8 @@ positions apply otherwise); `uptimeMs` is the device's uptime when the report
 was built. `gnssFitted` says whether the firmware carries an
 onboard receiver; for one, the object adds `module` (`lc76g`), `transport`
 (`uart` or `i2c`), `present` (the receiver answered its latest poll or opened
-its port), `locked` (checksum-valid sentences arrived), `fixValid`,
+its port), `readerStarted` (reader task created), `startFailures` (task
+creation failures since boot), `locked` (checksum-valid sentences arrived), `fixValid`,
 `satellites` (used in the fix), `fixes` (parser intervals delivered),
 `sentences` and `invalid` (checksum-valid and invalid sentence counts),
 `lastFixAgeMs` (present only after a valid fix) and `resetPulses`. The object

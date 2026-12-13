@@ -65,7 +65,15 @@ public:
   TaskHandle_t workerTask_ = httpWorker;
   bool workerStopped_ = false, cleanupComplete = false, locked = false;
   void lockState() { assert(!locked); locked = true; }
-  void unlockState() { assert(locked); locked = false; }
+  bool stoppedPublished = false;
+  void unlockState(bool report = true) {
+    assert(locked);
+    if (workerStopped_ && !stoppedPublished) {
+      assert(!report && current == httpWorker);
+      stoppedPublished = true;
+    }
+    locked = false;
+  }
   void runWorker() { cleanupComplete = true; }
   void observeResources(const char *) {}
   void signalStatusChanged() {}

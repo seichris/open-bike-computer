@@ -988,6 +988,7 @@ static void scheduleDeferredNotificationEvent();
 static void deferredNotificationEventHandler(struct ble_npl_event *event);
 static void pumpPendingMapTransferStatusChunks();
 static void pumpPendingDeviceTransferStatusChunks();
+static void resetPendingDeviceTransferStatusChunks();
 static void queueTransferControl(ble_transfer::Action action,
                                  uint8_t notifications);
 static void pumpPendingRendererDiagnosticsChunks();
@@ -1594,6 +1595,7 @@ struct PendingRouteRideDelivery {
     return value;
   }
 };
+static StaticSemaphore_t pendingMapInputMutexStorage;
 static SemaphoreHandle_t pendingMapInputMutex = nullptr;
 static PendingMapInput pendingRouteInput;
 static PendingRouteRideDelivery pendingRouteRideDelivery;
@@ -2822,6 +2824,9 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
           pdTRUE) {
     return AuthenticatedNotifyResult::Unavailable;
   }
+  struct ReleaseOwnership {
+    ~ReleaseOwnership() { xSemaphoreGive(deviceOwnershipMutex); }
+  } release;
   // The fence runs under the same lock that admits the notification, so a
   // session or lease replaced at any earlier moment is seen here.
   const Link link = target.link.valid() ? lookupLink(target.link)
@@ -2829,7 +2834,6 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   if (!link.signedIn() || link.closing || (target.link.valid() && !link.owns(target)) ||
       (expected.sessionGeneration != 0 && !link.writer) ||
       deviceOwnership.sessionId(link) != link.session) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Fenced;
   }
   if (expected.sessionGeneration != 0 &&
@@ -2837,13 +2841,11 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
           expected, {ridePayloadGeneration.load(std::memory_order_acquire),
                      deviceOwnership.authenticatedRideLeaseGeneration(millis(), link)},
           deviceOwnership.isSessionAuthenticated(link))) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Fenced;
   }
   // Avoid spending a sequence number if a concurrent reply took space.
   if (kind == NotificationKind::Bulk &&
       deferredNotificationAvailableCapacity(link, kind) == 0) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Unavailable;
   }
   std::string frame;
@@ -2851,7 +2853,6 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   const bool protectedPayload = deviceOwnership.protectAuthenticatedPayload(
       channel, payload, frame, link);
   if (!protectedPayload) {
-    xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Unavailable;
   }
   const uint8_t *frameData =
@@ -2861,7 +2862,6 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   // task. The event queue also serializes every outbound NimBLE call.
   const bool sent = enqueueDeferredNotification(
       characteristic, link, frameData, frame.size(), kind);
-  xSemaphoreGive(deviceOwnershipMutex);
   return sent ? AuthenticatedNotifyResult::Queued
               : AuthenticatedNotifyResult::Unavailable;
 }
@@ -4661,6 +4661,8 @@ static std::string genericTransferStatusJson() {
       status_json::appendStringField(body, "module", position_source::moduleName());
       status_json::appendStringField(body, "transport",
                                      position_source::transportName());
+      status_json::appendBoolField(body, "readerStarted", gnss.readerStarted);
+      status_json::appendUnsignedField(body, "startFailures", gnss.startFailures);
       status_json::appendBoolField(body, "present", gnss.portOpen);
       status_json::appendBoolField(body, "locked", gnss.probeLocked);
       status_json::appendBoolField(body, "fixValid", gnss.fixValid);
@@ -4876,7 +4878,7 @@ static void pumpPendingMapTransferStatusChunks() {
   }
 }
 
-static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
+static void sendGenericTransferStatus(NimBLECharacteristic *pChar) {
   const auto recipient = ownerLink().recipient();
   if (!recipient.session) return;
   if (pChar == nullptr) {
@@ -4933,7 +4935,21 @@ static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
 }
 
 // BEGIN device transfer status pump
-static void pumpPendingDeviceTransferStatusChunks() {
+static void resetPendingDeviceTransferStatusChunks() {
+  pendingDeviceTransferStatusChunks.discardStable();
+  pendingDeviceTransferStatusRefresh = false;
+  pendingDeviceTransferStatusContinuation.store(false,
+                                                std::memory_order_release);
+}
+
+static void rejectDeviceStatusAllocation() {
+  // Drop retained plaintext, including partial transfers. The next
+  // authorized request gets a new stream ID. Never spin on allocation.
+  resetPendingDeviceTransferStatusChunks();
+  Serial.println("BLE DSTS: insufficient memory, status dropped");
+}
+
+static void sendPendingDeviceTransferStatusChunks() {
   if (!pendingDeviceTransferStatusChunks.active()) {
     pendingDeviceTransferStatusContinuation.store(false,
                                                   std::memory_order_release);
@@ -4985,13 +5001,22 @@ static void pumpPendingDeviceTransferStatusChunks() {
     }
   }
 }
+
+static void pumpPendingDeviceTransferStatusChunks() {
+  try {
+    sendPendingDeviceTransferStatusChunks();
+  } catch (const std::bad_alloc &) {
+    rejectDeviceStatusAllocation();
+  }
+}
 // END device transfer status pump
 
-static void resetPendingDeviceTransferStatusChunks() {
-  pendingDeviceTransferStatusChunks.discardStable();
-  pendingDeviceTransferStatusRefresh = false;
-  pendingDeviceTransferStatusContinuation.store(false,
-                                                std::memory_order_release);
+static void notifyGenericTransferStatus(NimBLECharacteristic *pChar) {
+  try {
+    sendGenericTransferStatus(pChar);
+  } catch (const std::bad_alloc &) {
+    rejectDeviceStatusAllocation();
+  }
 }
 
 static void notifyRendererDiagnosticsStatus(NimBLECharacteristic *pChar) {
@@ -9111,7 +9136,7 @@ static void loadSettingsFromNVS() {
                     mapRenderSettings.disconnectedSleepTimeoutSeconds);
 }
 
-void BLENavigationServer::init(const char *deviceName) {
+void BLENavigationServer::init(const char *deviceName) try {
   if (initialized) {
     Serial.println("BLE: Already initialized");
     return;
@@ -9143,9 +9168,11 @@ void BLENavigationServer::init(const char *deviceName) {
     }
 
     if (pendingMapInputMutex == nullptr) {
-      pendingMapInputMutex = xSemaphoreCreateMutex();
+      pendingMapInputMutex = xSemaphoreCreateMutexStatic(
+          &pendingMapInputMutexStorage);
       if (pendingMapInputMutex == nullptr) {
         Serial.println("BLE: failed to create serialized map input mailbox");
+        return;
       }
     }
   }
@@ -9176,17 +9203,19 @@ void BLENavigationServer::init(const char *deviceName) {
         xSemaphoreCreateMutexStatic(&diagnosticsSessionMutexStorage);
   }
 
-  deviceOwnershipReady = deviceOwnershipMutex != nullptr &&
-                         notificationTransportMutex != nullptr &&
-                         xSemaphoreTake(deviceOwnershipMutex,
-                                        pdMS_TO_TICKS(250)) == pdTRUE;
   std::string effectiveDeviceName = deviceName;
   std::string stableDeviceId;
   bool ownershipClaimed = true;
   bool ownershipStateValid = false;
   music_bond::Owner initialMusicOwner{};
   std::vector<uint8_t> manufacturerData;
-  if (deviceOwnershipReady) {
+  if (!deviceOwnershipMutex || !linkRegistryMutex || !notificationTransportMutex ||
+      xSemaphoreTake(deviceOwnershipMutex, pdMS_TO_TICKS(250)) != pdTRUE)
+    return;
+  {
+    struct ReleaseOwnership {
+      ~ReleaseOwnership() { xSemaphoreGive(deviceOwnershipMutex); }
+    } release;
     deviceOwnership.configureLeaseProtocol(
         BICINO_EXPLICIT_LEASE, !maintenanceBoot, ble_session_policy::kWatchReservationMs);
     deviceOwnership.setReceiptSink([](LinkKey key, const std::string &receipt) {
@@ -9205,11 +9234,6 @@ void BLENavigationServer::init(const char *deviceName) {
     }
     ownershipStateValidSnapshot.store(ownershipStateValid,
                                       std::memory_order_release);
-    forgetMusicPending.store(false, std::memory_order_release);
-    disableMusicPending.store(false, std::memory_order_release);
-    xSemaphoreGive(deviceOwnershipMutex);
-  } else {
-    ownershipStateValidSnapshot.store(false, std::memory_order_release);
     forgetMusicPending.store(false, std::memory_order_release);
     disableMusicPending.store(false, std::memory_order_release);
   }
@@ -9252,6 +9276,7 @@ void BLENavigationServer::init(const char *deviceName) {
 
   // Create server
   pServer = NimBLEDevice::createServer();
+  if (!pServer) return;
   pServer->advertiseOnDisconnect(false);
   ble_npl_event_init(&linkPolicyEvent, applyLinkPolicy, nullptr);
   music_bond::configure(callbackLink, acceptMediaProof, readValidatedMusicOwner,
@@ -9262,12 +9287,15 @@ void BLENavigationServer::init(const char *deviceName) {
   // Create BikeComputer Navigation Service.
   NimBLEService *pService = pServer->createService(SERVICE_UUID);
 
+  if (!pService) return;
+
   // Create Navigation Instruction Characteristic (UUID 2A6E)
   pNavCharacteristic = pService->createCharacteristic(
       NAV_CHAR_UUID,
       NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
           NIMBLE_PROPERTY::NOTIFY // Added NOTIFY support just in case
   );
+  if (!pNavCharacteristic) return;
   mapTransferStatusCharacteristic = pNavCharacteristic;
   pNavCharacteristic->setCallbacks(new MyNavCharacteristicCallbacks());
 
@@ -9277,6 +9305,7 @@ void BLENavigationServer::init(const char *deviceName) {
       AUTH_CHAR_UUID,
       NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
           NIMBLE_PROPERTY::NOTIFY);
+  if (!pAuthCharacteristic) return;
   pAuthCharacteristic->setCallbacks(new MyAuthCharacteristicCallbacks());
   pAuthCharacteristic->setValue("LOCKED");
   authCharacteristic = pAuthCharacteristic;
@@ -9289,6 +9318,7 @@ void BLENavigationServer::init(const char *deviceName) {
       ROUTE_CHAR_UUID,
       NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
           NIMBLE_PROPERTY::NOTIFY);
+  if (!pRouteCharacteristic) return;
   if (maintenanceBoot) {
     pRouteCharacteristic->setCallbacks(
         new MyMaintenanceRejectedCharacteristicCallbacks());
@@ -9299,6 +9329,7 @@ void BLENavigationServer::init(const char *deviceName) {
   // Create GPS Position Characteristic (UUID 2A72)
   NimBLECharacteristic *pGPSCharacteristic = pService->createCharacteristic(
       GPS_CHAR_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  if (!pGPSCharacteristic) return;
   if (maintenanceBoot) {
     pGPSCharacteristic->setCallbacks(
         new MyMaintenanceRejectedCharacteristicCallbacks());
@@ -9313,6 +9344,7 @@ void BLENavigationServer::init(const char *deviceName) {
       pService->createCharacteristic(
           SETTINGS_CHAR_UUID,
           NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  if (!pSettingsCharacteristic) return;
   pSettingsCharacteristic->setCallbacks(new MySettingsCharacteristicCallbacks());
 
   if (!maintenanceBoot) {
@@ -9321,6 +9353,7 @@ void BLENavigationServer::init(const char *deviceName) {
     pWorkoutTelemetryCharacteristic = pService->createCharacteristic(
         WORKOUT_TELEMETRY_CHAR_UUID,
         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+    if (!pWorkoutTelemetryCharacteristic) return;
     pWorkoutTelemetryCharacteristic->setCallbacks(
         new MyWorkoutTelemetryCharacteristicCallbacks());
 
@@ -9328,6 +9361,7 @@ void BLENavigationServer::init(const char *deviceName) {
         RIDE_AUTOMATION_CHAR_UUID,
         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR |
             NIMBLE_PROPERTY::NOTIFY);
+    if (!pRideAutomationCharacteristic) return;
     pRideAutomationCharacteristic->setCallbacks(
         new MyRideAutomationCharacteristicCallbacks());
 
@@ -9335,6 +9369,7 @@ void BLENavigationServer::init(const char *deviceName) {
       pScreenConfigurationCharacteristic = pService->createCharacteristic(
           SCREEN_CONFIGURATION_CHAR_UUID,
           NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::NOTIFY);
+      if (!pScreenConfigurationCharacteristic) return;
       pScreenConfigurationCharacteristic->setCallbacks(
           new MyScreenConfigurationCharacteristicCallbacks());
       screenConfigurationCharacteristic = pScreenConfigurationCharacteristic;
@@ -9342,10 +9377,11 @@ void BLENavigationServer::init(const char *deviceName) {
   }
 
   // Start service
-  pService->start();
+  if (!pService->start()) return;
 
   // Start advertising
   NimBLEAdvertising *pAdvertising = NimBLEDevice::getAdvertising();
+  if (!pAdvertising) return;
   pAdvertising->addServiceUUID(SERVICE_UUID);
   if (deviceOwnershipReady) {
     pAdvertising->setName(effectiveDeviceName);
@@ -9363,7 +9399,7 @@ void BLENavigationServer::init(const char *deviceName) {
     pServer->start();
     apple_media::announceGattTableChange();
   }
-  pAdvertising->start();
+  if (!pAdvertising->start()) return;
 
   initialized = true;
   bleDebugStats.update([this](BLEDebugStats &stats) {
@@ -9373,6 +9409,11 @@ void BLENavigationServer::init(const char *deviceName) {
   });
   Serial.printf("BLE: Server started, advertising as '%s'\n",
                 effectiveDeviceName.c_str());
+} catch (const std::bad_alloc &) {
+  // The caller restarts through boot recovery. Never retry a partial GATT
+  // registration in place or confirm a pending OTA image.
+  initialized = false;
+  Serial.println("BLE: startup allocation failed");
 }
 
 static void superviseLinks(bool stateRead, bool pairing) {

@@ -40,7 +40,7 @@ public:
   double getLon();
   // Applies the parser's `fix` global and an interval's satellite count to
   // gpsData. Call it only from the task that owns gpsData (the main loop).
-  void getGPSData(const GpsSatelliteSnapshot &satellites);
+  void getGPSData(const GpsSatelliteSnapshot &satellites, uint32_t capturedAtMs);
 
   struct GPSDATA {
     uint8_t satellites;

@@ -620,9 +620,35 @@ static bool ensureMapScreenBuffer(size_t requiredSize) {
                          "screen");
 }
 
-static bool ensureMapTempBuffer(size_t requiredSize) {
-  return ensureMapBuffer(bufMapTemp, bufMapTempSize, requiredSize, "scratch");
-}
+// A reservation never changes a live canvas binding. Its destructor rolls
+// back each uncommitted replacement independently, including on worker failure.
+class MapSurfaceReservation {
+public:
+  MapSurfaceReservation(void *&slot, size_t &capacity, size_t bytes)
+      : slot_(slot), capacity_(capacity), bytes_(bytes) {}
+  MapSurfaceReservation(const MapSurfaceReservation &) = delete;
+  MapSurfaceReservation &operator=(const MapSurfaceReservation &) = delete;
+  ~MapSurfaceReservation() {
+    if (replacement_) heap_caps_free(replacement_);
+  }
+  bool reserve() {
+    if (slot_ && capacity_ >= bytes_) return true;
+    replacement_ = heap_caps_malloc(bytes_, MALLOC_CAP_SPIRAM);
+    return replacement_ != nullptr;
+  }
+  void commit() {
+    if (!replacement_) return;
+    if (slot_) heap_caps_free(slot_);
+    slot_ = replacement_;
+    capacity_ = bytes_;
+    replacement_ = nullptr;
+  }
+private:
+  void *&slot_;
+  size_t &capacity_;
+  size_t bytes_;
+  void *replacement_ = nullptr;
+};
 
 static size_t rgb565A8BufferSize(uint16_t width, uint16_t height) {
   const uint32_t stride =
@@ -1241,14 +1267,14 @@ BBox Maps::parseBbox(String str) {
  * @return MapBlock*
  */
 Maps::MapBlock *Maps::readMapBlock(String fileName) {
+  if (!fileName.length()) throw std::bad_alloc();
   ESP_LOGI(TAG, "readMapBlock: %s", fileName.c_str());
   char str[30];
   std::unique_ptr<MapBlock> blockOwner(new MapBlock());
   MapBlock *mblock = blockOwner.get();
   if (!mapFilesAvailable()) {
     // Same outcome as a missing block, without opening any file.
-    Maps::isMapFound = false;
-    mblock->inView = false;
+    mblock->readCode = map_probe_diagnostics::Code::BlockNotFound;
     return blockOwner.release();
   }
   const uint32_t blockStartMs = MAPIO_TIME_MS();
@@ -1278,8 +1304,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
     ESP_LOGE(TAG, "Failed to open file: %s", filePath.c_str());
     MAPIO_LOG("MAPIO: block-open ok=0 base=%s openMs=%lu\n", fileName.c_str(),
               (unsigned long)openMs);
-    Maps::isMapFound = false;
-    mblock->inView = false;
+    mblock->readCode = map_probe_diagnostics::Code::BlockNotFound;
     return blockOwner.release();
   } else {
     ESP_LOGI(TAG, "Loading %s (%s)", filePath.c_str(),
@@ -1293,7 +1318,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       MAPIO_LOG("MAPIO: block-stat ok=0 file=%s openMs=%lu statMs=%lu\n",
                 filePath.c_str(), (unsigned long)openMs,
                 (unsigned long)(MAPIO_TIME_MS() - statStartMs));
-      Maps::isMapFound = false;
       mblock->inView = false;
       return blockOwner.release();
     }
@@ -1303,7 +1327,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       ESP_LOGE(TAG, "Map block size is outside renderer limits: %u bytes",
                (unsigned)fileSize);
       ::close(fd);
-      Maps::isMapFound = false;
       mblock->inView = false;
       return blockOwner.release();
     }
@@ -1316,11 +1339,10 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
     std::unique_ptr<char, decltype(&free)> fileOwner(file, &free);
 
     if (!file) {
-      ESP_LOGE(TAG, "Failed to allocate memory for map file (%u bytes)",
-               fileSize);
-      Maps::isMapFound = false;
       ::close(fd);
-      return blockOwner.release();
+      ESP_LOGE(TAG, "Map file requires %u contiguous bytes",
+               (unsigned)(fileSize + 1));
+      throw std::bad_alloc();
     }
 
     constexpr size_t kDirectReadChunkBytes = 16 * 1024;
@@ -1362,8 +1384,8 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
     const uint32_t readMs = MAPIO_TIME_MS() - readStartMs;
 
     if (readInterrupted) {
+      mblock->readCode = map_probe_diagnostics::Code::Cancelled;
       fileOwner.reset();
-      Maps::isMapFound = false;
       return blockOwner.release();
     }
 
@@ -1376,13 +1398,11 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
                 (unsigned long)openMs, (unsigned long)statMs,
                 (unsigned long)readMs);
       fileOwner.reset();
-      Maps::isMapFound = false;
       return blockOwner.release();
     }
 
     if (shouldCancelMapRenderWork()) {
       fileOwner.reset();
-      Maps::isMapFound = false;
       return blockOwner.release();
     }
 
@@ -1397,6 +1417,8 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       const uint32_t parseStartMs = MAPIO_TIME_MS();
       blockOwner.reset(readMapBlockBinary(std::move(fileOwner), fileSize));
       mblock = blockOwner.get();
+      if (mblock->readCode != map_probe_diagnostics::Code::Ok)
+        return blockOwner.release();
 #if FIRMWARE_DIAGNOSTICS
       // Optional terrain rasters use separate bounded PSRAM allocations.
       // Terrain profile 1 maps contain only the coarse FME1 grid.
@@ -1437,8 +1459,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       }
 #endif
       if (shouldCancelMapRenderWork()) {
-        fileOwner.reset();
-        Maps::isMapFound = false;
+        mblock->readCode = map_probe_diagnostics::Code::Cancelled;
         return blockOwner.release();
       }
       const uint32_t parseGridMs = MAPIO_TIME_MS() - parseStartMs;
@@ -1451,7 +1472,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
                       (unsigned long)parseGridMs,
                       (unsigned long)(MAPIO_TIME_MS() - blockStartMs),
                       (unsigned)stagingBytes,
-                      Maps::isMapFound.load(std::memory_order_relaxed) ? 1U : 0U);
+                      mblock->readCode == map_probe_diagnostics::Code::Ok ? 1U : 0U);
       }
 #endif
       MAPIO_LOG("MAPIO: block ok=1 file=%s format=binary size=%u "
@@ -1472,7 +1493,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       if ((index & 0x0FFF) == 0 &&
           shouldCancelMapRenderWork()) {
         fileOwner.reset();
-        Maps::isMapFound = false;
         return blockOwner.release();
       }
       if (file[index] != '\r')
@@ -1486,12 +1506,10 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
             validationInterrupted)) {
       if (validationInterrupted) {
         fileOwner.reset();
-        Maps::isMapFound = false;
         return blockOwner.release();
       }
       ESP_LOGE(TAG, "Invalid or unsupported ASCII map block");
       fileOwner.reset();
-      Maps::isMapFound = false;
       mblock->inView = false;
       return blockOwner.release();
     }
@@ -1506,7 +1524,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
     if (strcmp(str, "Polygons") != 0) {
       ESP_LOGE(TAG, "Map error. Expected Polygons instead of: %s", str);
       fileOwner.reset();
-      Maps::isMapFound = false;
       return blockOwner.release();
     }
 
@@ -1517,7 +1534,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       if (count < 0) {
         // fd already closed after read()
         fileOwner.reset();
-        Maps::isMapFound = false;
         return blockOwner.release();
       }
     }
@@ -1529,7 +1545,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
     while (count > 0) {
       if (shouldCancelMapRenderWork()) {
         fileOwner.reset();
-        Maps::isMapFound = false;
         return blockOwner.release();
       }
       Maps::parseStrUntil(file, '\n', str); // color
@@ -1570,7 +1585,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
 
       if (!Maps::parseCoords(file, polygon.points)) {
         fileOwner.reset();
-        Maps::isMapFound = false;
         return blockOwner.release();
       }
       line++;
@@ -1591,7 +1605,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       while (count > 0) {
         if (shouldCancelMapRenderWork()) {
           fileOwner.reset();
-          Maps::isMapFound = false;
           return blockOwner.release();
         }
         Maps::parseStrUntil(file, '\n', str); // color
@@ -1629,7 +1642,6 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
           break;
         if (!Maps::parseCoords(file, polyline.points)) {
           fileOwner.reset();
-          Maps::isMapFound = false;
           return blockOwner.release();
         }
         line++;
@@ -1643,14 +1655,13 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
     if (!buildPolygonGrid(mblock)) {
       if (shouldCancelMapRenderWork()) {
         fileOwner.reset();
-        Maps::isMapFound = false;
         blockOwner.reset();
         return new MapBlock();
       }
-      ESP_LOGE(TAG, "Could not allocate bounded polygon grid");
-      throw std::bad_alloc();
+      ESP_LOGE(TAG, "Polygon grid exceeds format limit");
+      return new MapBlock();
     }
-    Maps::isMapFound = true;
+    mblock->readCode = map_probe_diagnostics::Code::Ok;
     const uint32_t gridMs = MAPIO_TIME_MS() - gridStartMs;
     MAPIO_LOG("MAPIO: block ok=1 file=%s format=ascii size=%u openMs=%lu "
               "statMs=%lu readMs=%lu parseMs=%lu gridMs=%lu totalMs=%lu "
@@ -1667,10 +1678,7 @@ Maps::MapBlock *Maps::readMapBlock(String fileName) {
       return blockOwner.release();
     } catch (const std::bad_alloc &) {
       ESP_LOGE(TAG, "PSRAM exhausted while decoding ASCII map block");
-      fileOwner.reset();
-      Maps::isMapFound = false;
-      blockOwner.reset();
-      return new MapBlock();
+      throw;
     }
   }
 }
@@ -1722,6 +1730,19 @@ Maps::GeometryView Maps::MapBlock::polylineAt(size_t index) const {
           line.color, line.width, line.maxZoom, line.typeId, &line};
 }
 
+// Lower bound for pressure diagnostics. Excludes optional layer indexes,
+// terrain and allocator overhead.
+size_t Maps::MapBlock::geometryBytes() const {
+  size_t bytes = retainedFileBytes +
+      (polygonOffsets.capacity() + polylineOffsets.capacity()) * sizeof(uint32_t) +
+      polygons.capacity() * sizeof(Polygon) + polylines.capacity() * sizeof(Polyline) +
+      polygonGrid.capacity() * sizeof(PolygonGridCell);
+  for (const auto &polygon : polygons) bytes += polygon.points.capacity() * sizeof(Point16);
+  for (const auto &line : polylines) bytes += line.points.capacity() * sizeof(Point16);
+  for (const auto &cell : polygonGrid) bytes += cell.capacity() * sizeof(uint16_t);
+  return bytes;
+}
+
 Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
   const uint32_t parseStartMs = MAPIO_TIME_MS();
   const auto *bytes = reinterpret_cast<const uint8_t *>(file.get());
@@ -1732,7 +1753,6 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
   if (!block) {
     if (!validationInterrupted)
       ESP_LOGE(TAG, "Invalid or unsupported binary map block");
-    Maps::isMapFound = false;
     return new MapBlock();
   }
 
@@ -1741,6 +1761,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
     blockOwner.reset(new MapBlock());
     MapBlock *mblock = blockOwner.get();
     mblock->binaryFile = std::move(file);
+    mblock->retainedFileBytes = fileSize + 1;
     const uint8_t version = block->version();
     mblock->formatVersion = version;
     size_t offset = 4;
@@ -1763,7 +1784,6 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
     const size_t polygonHeaderBytes = version >= 2 ? 12U : 11U;
     if (!indexGeometry(mblock->polygonOffsets, polygonHeaderBytes) ||
         !indexGeometry(mblock->polylineOffsets, polygonHeaderBytes + 1U)) {
-      Maps::isMapFound = false;
       return new MapBlock();
     }
     const uint16_t lineCount = block->polylineCount();
@@ -1772,25 +1792,21 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
       std::string labelError;
       if (!map_label_block::decode(*block, lineCount, mblock->labelData, &labelError)) {
         ESP_LOGE(TAG, "Could not decode FMB v3 labels: %s", labelError.c_str());
-        Maps::isMapFound = false;
         return new MapBlock();
       }
     }
     if (version >= 5 && !map_contour_block::decode(*block, mblock->contourData,
                                                    shouldCancelMapRenderWork)) {
-      Maps::isMapFound = false;
       return new MapBlock();
     }
     if (version >= 4 &&
         !mblock->buildingData.index(*block, shouldCancelMapRenderWork)) {
-      Maps::isMapFound = false;
       return new MapBlock();
     }
     if (version >= 6) {
       std::string poiError;
       if (!map_poi_block::decode(*block, mblock->poiData, &poiError)) {
         ESP_LOGE(TAG, "Could not decode FMB v6 POIs: %s", poiError.c_str());
-        Maps::isMapFound = false;
         return new MapBlock();
       }
     }
@@ -1799,13 +1815,12 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
     const uint32_t gridStartMs = MAPIO_TIME_MS();
     if (!buildPolygonGrid(mblock)) {
       if (shouldCancelMapRenderWork()) {
-        Maps::isMapFound = false;
         return new MapBlock();
       }
-      ESP_LOGE(TAG, "Could not allocate bounded polygon grid");
-      throw std::bad_alloc();
+      ESP_LOGE(TAG, "Polygon grid exceeds format limit");
+      return new MapBlock();
     }
-    Maps::isMapFound = true;
+    mblock->readCode = map_probe_diagnostics::Code::Ok;
     const uint32_t gridMs = MAPIO_TIME_MS() - gridStartMs;
 #if DEVICE_REMOTE_DEBUG
     if (onMapRenderWorkerTask()) {
@@ -1838,9 +1853,7 @@ Maps::MapBlock *Maps::readMapBlockBinary(MapFile file, size_t fileSize) {
     return blockOwner.release();
   } catch (const std::bad_alloc &) {
     ESP_LOGE(TAG, "PSRAM exhausted while decoding binary map block");
-    Maps::isMapFound = false;
-    blockOwner.reset();
-    return new MapBlock();
+    throw;
   }
 }
 
@@ -1903,7 +1916,7 @@ bool Maps::buildPolygonGrid(MapBlock *mblock) {
     return true;
   } catch (const std::bad_alloc &) {
     mblock->polygonGrid.clear();
-    return false;
+    throw;
   }
 }
 
@@ -2181,7 +2194,7 @@ bool Maps::drawStreetPreview(const RenderRequest &request, RenderResult &result,
  * @param memBlocks
  * @param bbox
  */
-bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
+bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) try {
   preparedScene.invalidate(); // The sole worker may now evict decoded blocks.
   ESP_LOGI(TAG, "getMapBlocks %i", millis());
   if (shouldCancelMapRenderWork()) {
@@ -2197,7 +2210,8 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
   }
 
   // 1. Identify all required block offsets for the current viewport
-  std::vector<Point32, PsramAllocator<Point32>> requiredOffsets;
+  std::array<Point32, MAPBLOCKS_MAX> requiredOffsets;
+  size_t requiredCount = 0;
   const int32_t minBlockX = bbox.min.x & (~MAPBLOCK_MASK);
   const int32_t maxBlockX = bbox.max.x & (~MAPBLOCK_MASK);
   const int32_t minBlockY = bbox.min.y & (~MAPBLOCK_MASK);
@@ -2206,7 +2220,7 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
        blockY += (1 << MAPBLOCK_SIZE_BITS)) {
     for (int64_t blockX = minBlockX; blockX <= maxBlockX;
          blockX += (1 << MAPBLOCK_SIZE_BITS)) {
-      if (requiredOffsets.size() >= MAPBLOCKS_MAX) {
+      if (requiredCount >= MAPBLOCKS_MAX) {
         ESP_LOGE(TAG,
                  "Viewport needs more than %u map blocks: bbox[(%d,%d),"
                  "(%d,%d)]",
@@ -2214,14 +2228,14 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
                  bbox.max.y);
         return false;
       }
-      requiredOffsets.emplace_back(static_cast<int32_t>(blockX),
-                                   static_cast<int32_t>(blockY));
+      requiredOffsets[requiredCount++] = Point32(blockX, blockY);
     }
   }
 
   // 2. Mark existing blocks as inView if they are in the required set
   for (MapBlock *memblock : memCache.blocks) {
-    for (const auto &req : requiredOffsets) {
+    for (size_t i = 0; i < requiredCount; ++i) {
+      const auto &req = requiredOffsets[i];
       if (memblock->offset.x == req.x && memblock->offset.y == req.y) {
         memblock->inView = true;
         break;
@@ -2229,8 +2243,32 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
     }
   }
 
+  auto evictUnused = [&](bool all) {
+    bool removed = false;
+    [[maybe_unused]] size_t releasedBytes = 0;
+    for (auto it = memCache.blocks.begin(); it != memCache.blocks.end();) {
+      if ((*it)->inView) {
+        ++it;
+        continue;
+      }
+      releasedBytes += (*it)->geometryBytes();
+      delete *it;
+      it = memCache.blocks.erase(it);
+      ++evictedBlocks;
+      removed = true;
+      if (!all) break;
+    }
+    cachedBlockCount.store(memCache.blocks.size(), std::memory_order_release);
+    if (all)
+      ESP_LOGW(TAG, "Map block retry releasedGeometry=%u largestPsram=%u",
+               (unsigned)releasedBytes,
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    return removed;
+  };
+
   // 3. Load missing blocks
-  for (const auto &req : requiredOffsets) {
+  for (size_t i = 0; i < requiredCount; ++i) {
+    const auto &req = requiredOffsets[i];
     if (shouldCancelMapRenderWork()) {
       return false;
     }
@@ -2250,47 +2288,28 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
 
     ESP_LOGI(TAG, "getMapBlocks loading missing: offset(%d, %d)", req.x, req.y);
 
-    // Block is not in memory => load from disk
-    const String fileName = mapBlockBasePath(req);
-
-    log_i("Attempting to load map file: %s", fileName.c_str());
-
-    // If cache is full, find a block that is NOT in view to evict
-    if (memCache.blocks.size() >= MAPBLOCKS_MAX) {
-      bool evicted = false;
-      for (auto it = memCache.blocks.begin(); it != memCache.blocks.end();
-           ++it) {
-        if (!(*it)->inView) {
-          ESP_LOGI(TAG, "Evicting block: offset(%d, %d)", (*it)->offset.x,
-                   (*it)->offset.y);
-          delete *it;
-          memCache.blocks.erase(it);
-          cachedBlockCount.store(memCache.blocks.size(),
-                                 std::memory_order_release);
-          evictedBlocks++;
-          evicted = true;
-          break;
-        }
-      }
-      // If all blocks are in view (should not happen if MAPBLOCKS_MAX >= 4),
-      // we still must evict something to load the new one.
-      if (!evicted) {
-        ESP_LOGW(TAG, "Cache full and all blocks inView! Evicting front.");
-        delete memCache.blocks.front();
-        memCache.blocks.erase(memCache.blocks.begin());
-        cachedBlockCount.store(memCache.blocks.size(),
-                               std::memory_order_release);
-        evictedBlocks++;
+    // Reserve capacity before transferring ownership. On pressure, release
+    // only off-screen geometry, even when below the count limit, and try
+    // once more. Failure escapes to the worker before aggregate publication.
+    std::unique_ptr<MapBlock> blockOwner;
+    for (unsigned attempt = 0; ; ++attempt) {
+      try {
+        if (memCache.blocks.size() >= MAPBLOCKS_MAX && !evictUnused(false))
+          return false;
+        memCache.blocks.reserve(MAPBLOCKS_MAX);
+        blockOwner.reset(readMapBlock(mapBlockBasePath(req)));
+        break;
+      } catch (const std::bad_alloc &) {
+        if (shouldCancelMapRenderWork()) return false;
+        if (attempt != 0) throw;
+        evictUnused(true);
       }
     }
-
-    std::unique_ptr<MapBlock> blockOwner(Maps::readMapBlock(fileName));
+    if (shouldCancelMapRenderWork()) return false;
     MapBlock *newBlock = blockOwner.get();
-    if (shouldCancelMapRenderWork()) {
-      Maps::isMapFound = false;
+    if (newBlock->readCode == map_probe_diagnostics::Code::Cancelled)
       return false;
-    }
-    if (Maps::isMapFound.load(std::memory_order_acquire)) {
+    if (newBlock->readCode == map_probe_diagnostics::Code::Ok) {
       newBlock->inView = true;
       newBlock->offset = req;
 #if FIRMWARE_DIAGNOSTICS
@@ -2318,10 +2337,7 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
     }
   }
 
-  // readMapBlock() reports the result of the most recent disk lookup through
-  // isMapFound. Recompute the aggregate state so a missing neighboring block,
-  // or an earlier interrupted load followed by cache-only hits, cannot hide
-  // valid map data that is already available for this viewport.
+  // Commit coverage only after the entire viewport was examined.
   bool hasVisibleMapBlock = false;
   for (const MapBlock *block : memCache.blocks) {
     if (block->inView) {
@@ -2335,12 +2351,23 @@ bool Maps::getMapBlocks(BBox &bbox, Maps::MemCache &memCache) {
   ESP_LOGI(TAG, "memCache size: %i %i", memCache.blocks.size(), millis());
   MAPIO_LOG("MAPIO: blocks required=%u cacheHit=%u loaded=%u evicted=%u "
             "cache=%u elapsedMs=%lu\n",
-            (unsigned)requiredOffsets.size(), (unsigned)cacheHits,
+            (unsigned)requiredCount, (unsigned)cacheHits,
             (unsigned)loadedBlocks, (unsigned)evictedBlocks,
             (unsigned)memCache.blocks.size(),
             (unsigned long)(MAPIO_TIME_MS() - blocksStartMs));
   logMapMemorySnapshot("block-cache");
   return true;
+} catch (const std::bad_alloc &) {
+  // Both the worker and the legacy rolling caller use false to abandon
+  // the back surface. Do not publish a missing/partial viewport.
+  blockRetrySinceMs_.store(millis(), std::memory_order_relaxed);
+  uint8_t failures =
+      blockMemoryPressureFailures_.load(std::memory_order_relaxed);
+  if (failures < 255U) ++failures;
+  blockMemoryPressureFailures_.store(failures, std::memory_order_release);
+  blockMemoryPressure_.store(true, std::memory_order_release);
+  ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: preserving prior frame");
+  return false;
 }
 
 bool Maps::admitContours(
@@ -5834,6 +5861,9 @@ bool Maps::cameraTurnMatchesRoute(const map_camera::CameraTurn &turn,
 }
 
 bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
+  if (blockMemoryPressure_.load(std::memory_order_acquire) &&
+      millis() - blockRetrySinceMs_.load(std::memory_order_relaxed) < 1000U)
+    return false;
   if (renderStateMutex == nullptr || renderWorkerTaskHandle == nullptr)
     return false;
   RenderRequest request = immutableRequest;
@@ -6472,6 +6502,12 @@ void Maps::renderWorkerLoop() {
       catch (const std::bad_alloc &) {
         preparedScene.invalidate();
         completed = false; // Existing failed-job path retains the visible front.
+        blockRetrySinceMs_.store(millis(), std::memory_order_relaxed);
+        uint8_t failures =
+            blockMemoryPressureFailures_.load(std::memory_order_relaxed);
+        if (failures < 255U) ++failures;
+        blockMemoryPressureFailures_.store(failures, std::memory_order_release);
+        blockMemoryPressure_.store(true, std::memory_order_release);
         ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: preserving prior frame");
       }
       result.durationMs = millis() - startMs;
@@ -7068,6 +7104,8 @@ bool Maps::publishReadyFrame(uint32_t nowMs) {
   hasVisibleProjection = true;
   viewPort = result.viewport;
   publishedMapFound = result.mapFound;
+  blockMemoryPressureFailures_.store(0, std::memory_order_release);
+  blockMemoryPressure_.store(false, std::memory_order_release);
   publishedMapFrame = true;
   framePublicationPending = true;
   if (!mapAvailabilityKnown || mapAvailabilityAvailable != result.mapFound) {
@@ -8188,8 +8226,12 @@ map_probe_diagnostics::Result
 Maps::activateVectorMapFolderOnStorageOwner(const std::string &folder) {
   const uint32_t startedMs = millis();
   map_font_asset::Asset validatedFont;
-  map_probe_diagnostics::Result result =
-      probeVectorMapFolderOnStorageOwner(folder, &validatedFont);
+  map_probe_diagnostics::Result result;
+  try {
+    result = probeVectorMapFolderOnStorageOwner(folder, &validatedFont);
+  } catch (const std::bad_alloc &) {
+    result.code = map_probe_diagnostics::Code::ResourceRejected;
+  }
   if (result.loaded()) {
     const bool reusable = validatedFont.isOpen();
     const uint32_t switchStartedMs = millis();
@@ -8320,6 +8362,8 @@ void Maps::finalizeVectorMapFolderSwitchOnUi() {
   invalidateRollingRasterWindow();
   publishedMapFound = false;
   publishedMapFrame = false;
+  blockMemoryPressureFailures_.store(0, std::memory_order_release);
+  blockMemoryPressure_.store(false, std::memory_order_release);
   visibleRenderResult.buildingCoverage.reset();
   visibleRenderResult.bakedRoute.reset();
   renderer_diagnostics::noteVisibleRouteMaskBytes(0);
@@ -8376,15 +8420,15 @@ Maps::probeVectorMapFolderOnStorageOwner(const std::string &folder,
   }
   result.visitedEntries = static_cast<uint32_t>(visited);
 
-  const bool previousMapFound = isMapFound.load();
-  isMapFound = false;
   const uint32_t blockStartedMs = millis();
   std::unique_ptr<MapBlock> blockOwner(readMapBlock(String(blockBase.c_str())));
   result.blockLoadMs = millis() - blockStartedMs;
   MapBlock *block = blockOwner.get();
-  loaded = block != nullptr && isMapFound.load();
+  if (!block) throw std::bad_alloc();
+  loaded = block->readCode == map_probe_diagnostics::Code::Ok;
   if (!loaded)
-    result.code = map_probe_diagnostics::Code::BlockInvalid;
+    result.code = shouldCancelMapRenderWork() ? map_probe_diagnostics::Code::Cancelled
+                                             : block->readCode;
   if (loaded && block->formatVersion >= 3) {
     result.formatVersion = block->formatVersion;
     map_font_asset::Asset candidateFont;
@@ -8414,7 +8458,6 @@ Maps::probeVectorMapFolderOnStorageOwner(const std::string &folder,
   } else if (loaded) {
     result.formatVersion = block->formatVersion;
   }
-  isMapFound = previousMapFound;
   if (loaded)
     result.code = map_probe_diagnostics::Code::Ok;
   result.elapsedMs = millis() - startedMs;
@@ -8773,10 +8816,13 @@ bool Maps::processPendingVectorMapActivation() {
     // Probe and root switch share one label-font validation; a failed switch
     // reports RootSwitchFailed and keeps the old root.
     probe = activateVectorMapFolderOnStorageOwner(request.folder);
+    if (probe.code == map_probe_diagnostics::Code::ResourceRejected &&
+        !shouldCancelMapRenderWork())
+      probe = activateVectorMapFolderOnStorageOwner(request.folder);
     loaded = probe.loaded();
   } catch (const std::bad_alloc &) {
     loaded = false;
-    probe.code = map_probe_diagnostics::Code::RootSwitchFailed;
+    probe.code = map_probe_diagnostics::Code::ResourceRejected;
     ESP_LOGE(TAG, "MAP_RESOURCE_REJECTED: activation");
   }
   gMapRenderControlOperation.store(false, std::memory_order_release);
@@ -8920,6 +8966,12 @@ void Maps::deleteMapScrSprites() {
  *
  */
 void Maps::createMapScrSprites() {
+  if (shutdownAdmissionClosed_.load(std::memory_order_acquire)) return;
+  const uint32_t now = millis();
+  if (now - surfaceAttemptMs_ < surfaceRetryMs_) return;
+  surfaceAttemptMs_ = now;
+  surfaceRetryMs_ = surfaceRetryMs_ == 0 ? 500U
+                    : surfaceRetryMs_ >= 8000U ? 16000U : surfaceRetryMs_ * 2U;
   ESP_LOGI(TAG, "createMapScrSprites start");
 
   const uint16_t viewportWidth = Maps::mapScrWidth;
@@ -8938,6 +8990,32 @@ void Maps::createMapScrSprites() {
       rgb565A8BufferSize(Maps::mapScrWidth, Maps::mapScrFull);
   const size_t persistentSurfaceBytes = frameBytes * 2U + foregroundBytes;
 
+  MapSurfaceReservation front(bufMapScreen, bufMapScreenSize, frameBytes);
+  MapSurfaceReservation back(bufMapTemp, bufMapTempSize, frameBytes);
+  MapSurfaceReservation foreground(bufMapForeground, bufMapForegroundSize,
+                                   foregroundBytes);
+  if (!front.reserve() || !back.reserve() || !foreground.reserve()) {
+    ESP_LOGE(TAG,
+             "Map render surfaces unavailable frame=%u foreground=%u total=%u",
+             (unsigned)frameBytes, (unsigned)foregroundBytes,
+             (unsigned)persistentSurfaceBytes);
+    return;
+  }
+
+  // These objects are still private to this LVGL turn. Deleting the overlay
+  // also deletes its arrow. No old surface has been detached at this point.
+  using Object = std::unique_ptr<lv_obj_t, decltype(&lv_obj_delete)>;
+  Object map(lv_canvas_create(mapTile), lv_obj_delete);
+  if (!map) return;
+  Object temp(lv_canvas_create(mapTile), lv_obj_delete);
+  if (!temp) return;
+  Object layer(lv_canvas_create(mapTile), lv_obj_delete);
+  if (!layer) return;
+  Object overlay(lv_obj_create(mapTile), lv_obj_delete);
+  if (!overlay) return;
+  lv_obj_t *arrow = lv_obj_create(overlay.get());
+  if (!arrow) return;
+
   // Recreating LVGL objects is safe while the worker writes the hidden raw
   // back surface: the addresses remain stable and the object stays hidden.
   // Quiesce only when a front/back allocation must actually move. This keeps
@@ -8953,19 +9031,21 @@ void Maps::createMapScrSprites() {
     ESP_LOGE(TAG, "Map screen creation deferred: render worker owns storage");
     return;
   }
+  // A new worker starts with no render request. Only this UI owner can
+  // submit its first job, after the complete set is bound below.
+  if (!startRenderWorker()) {
+    ESP_LOGE(TAG, "Map render worker unavailable");
+    return;
+  }
   if (canvasMap != nullptr || canvasMapTemp != nullptr ||
       canvasForeground != nullptr || canvasArrow != nullptr) {
     deleteMapScrSprites();
   }
 
-  if (!ensureMapScreenBuffer(frameBytes) || !ensureMapTempBuffer(frameBytes) ||
-      !ensureMapForegroundBuffer(Maps::mapScrWidth, Maps::mapScrFull)) {
-    ESP_LOGE(TAG,
-             "Map render surfaces unavailable frame=%u foreground=%u total=%u",
-             (unsigned)frameBytes, (unsigned)foregroundBytes,
-             (unsigned)persistentSurfaceBytes);
-    return;
-  }
+  front.commit();
+  back.commit();
+  foreground.commit();
+  surfaceRetryMs_ = 0;
   memset(bufMapForeground, 0, foregroundBytes);
   invalidateRollingRasterWindow();
   invalidatePinchZoomOutBackdrop();
@@ -8984,7 +9064,7 @@ void Maps::createMapScrSprites() {
   lastForegroundPresentationSignature = 0;
   ++projectionEpoch;
 
-  Maps::canvasMap = lv_canvas_create(mapTile);
+  Maps::canvasMap = map.release();
   lv_obj_add_flag(Maps::canvasMap, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(Maps::canvasMap, LV_OBJ_FLAG_EVENT_BUBBLE);
   lv_obj_add_flag(Maps::canvasMap, LV_OBJ_FLAG_HIDDEN);
@@ -8994,13 +9074,13 @@ void Maps::createMapScrSprites() {
 
   // This object is always hidden. Its raw storage is exclusively written by
   // the render worker; only the LVGL owner rebinds it after an atomic swap.
-  Maps::canvasMapTemp = lv_canvas_create(mapTile);
+  Maps::canvasMapTemp = temp.release();
   lv_obj_add_flag(Maps::canvasMapTemp, LV_OBJ_FLAG_HIDDEN);
   lv_canvas_set_buffer(Maps::canvasMapTemp, bufMapTemp, maximumRenderWidth,
                        initialRenderHeight, LV_COLOR_FORMAT_RGB565);
   lv_obj_center(Maps::canvasMapTemp);
 
-  Maps::canvasForeground = lv_canvas_create(mapTile);
+  Maps::canvasForeground = layer.release();
   lv_obj_add_flag(Maps::canvasForeground, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(Maps::canvasForeground, LV_OBJ_FLAG_EVENT_BUBBLE);
   lv_obj_add_flag(Maps::canvasForeground, LV_OBJ_FLAG_HIDDEN);
@@ -9010,13 +9090,13 @@ void Maps::createMapScrSprites() {
 
   // Move position markers together when the raster stack changes. The arrow
   // is the first child, so every friend badge stays above it.
-  positionOverlay = lv_obj_create(mapTile);
+  positionOverlay = overlay.release();
   lv_obj_remove_style_all(positionOverlay);
   lv_obj_set_size(positionOverlay, lv_pct(100), lv_pct(100));
   lv_obj_remove_flag(positionOverlay, static_cast<lv_obj_flag_t>(
       LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
   lv_obj_add_flag(positionOverlay, LV_OBJ_FLAG_EVENT_BUBBLE);
-  Maps::canvasArrow = lv_obj_create(positionOverlay);
+  Maps::canvasArrow = arrow;
   lv_obj_remove_style_all(Maps::canvasArrow);
   lv_obj_add_flag(Maps::canvasArrow, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(Maps::canvasArrow, LV_OBJ_FLAG_EVENT_BUBBLE);
@@ -9028,12 +9108,6 @@ void Maps::createMapScrSprites() {
   raiseMapLayer(Maps::canvasMapTemp);
   raiseMapLayer(Maps::canvasForeground);
   raiseMapLayer(positionOverlay);
-
-  if (!startRenderWorker()) {
-    ESP_LOGE(TAG, "Map render worker unavailable");
-    deleteMapScrSprites();
-    return;
-  }
 
   isPosMoved = true;
   redrawMap = true;

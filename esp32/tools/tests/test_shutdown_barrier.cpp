@@ -66,5 +66,84 @@ int main() {
   wrapped.request(UINT32_MAX - 20U);
   wrapped.poll(4980U, false, false, false, false, false);
   assert(wrapped.stage() == Stage::Deferred && !wrapped.permit());
+
+  // Startup-abort-only deferred-drain recovery: only Deferred(Drain) resumes,
+  // re-entering Renderer with a fresh budget so every remaining stage must ACK.
+  Barrier idle;
+  assert(!idle.resumeDeferredDrain(10U));
+  Barrier deferredDrain;
+  deferredDrain.request(0U);
+  assert(!deferredDrain.resumeDeferredDrain(1U));
+  deferredDrain.poll(5000U, false, false, false, false, false);
+  assert(deferredDrain.stage() == Stage::Deferred &&
+         deferredDrain.failedStage() == Stage::Drain);
+  assert(deferredDrain.resumeDeferredDrain(9000U));
+  assert(deferredDrain.stage() == Stage::Renderer &&
+         deferredDrain.failedStage() == Stage::Idle && !deferredDrain.permit());
+  deferredDrain.poll(9001U, true, true, true, true, false);
+  assert(deferredDrain.stage() == Stage::Diagnostics && !deferredDrain.permit());
+  deferredDrain.poll(9002U, true, true, true, true, false);
+  assert(deferredDrain.stage() == Stage::Storage && !deferredDrain.permit());
+  deferredDrain.poll(9003U, true, true, true, true, false);
+  assert(deferredDrain.permit());
+  assert(!deferredDrain.resumeDeferredDrain(9004U));
+
+  // A later-stage deferral after resuming from Drain remains terminal.
+  Barrier laterFail;
+  laterFail.request(0U);
+  laterFail.poll(5000U, false, false, false, false, false);
+  assert(laterFail.resumeDeferredDrain(7000U));
+  laterFail.poll(12000U, true, false, true, true, false);
+  assert(laterFail.stage() == Stage::Deferred &&
+         laterFail.failedStage() == Stage::Renderer && !laterFail.permit());
+  assert(!laterFail.resumeDeferredDrain(12001U));
+
+  // Bus-release recovery restart is authorized only once and only after every
+  // prior barrier stage reached Ready.
+  Barrier unreadyBusFail;
+  unreadyBusFail.request(0U);
+  unreadyBusFail.failBusRelease();
+  assert(unreadyBusFail.stage() == Stage::Deferred &&
+         unreadyBusFail.failedStage() == Stage::Bus && !unreadyBusFail.permit());
+  assert(!unreadyBusFail.takeBusReleaseRecoveryRestart());
+  assert(!unreadyBusFail.resumeDeferredDrain(1U));
+
+  Barrier readyBusFail;
+  readyBusFail.request(0U);
+  for (uint32_t t = 1U; t <= 4U; ++t)
+    readyBusFail.poll(t, true, true, true, true, false);
+  assert(readyBusFail.permit());
+  readyBusFail.failBusRelease();
+  assert(!readyBusFail.permit() && readyBusFail.stage() == Stage::Deferred &&
+         readyBusFail.failedStage() == Stage::Bus);
+  assert(!readyBusFail.resumeDeferredDrain(5U));
+  assert(readyBusFail.takeBusReleaseRecoveryRestart());
+  assert(!readyBusFail.takeBusReleaseRecoveryRestart()); // single-shot
+
+  // Retained bus-recovery restart budget prevents tight reboot loops across
+  // warm restarts, rejects corrupted RTC bytes, and resets on cold/clean boots.
+  shutdown_barrier::BusRecoveryState busState{};
+  assert(!shutdown_barrier::busRecoveryValid(busState));
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(shutdown_barrier::busRecoveryValid(busState) &&
+         busState.consecutiveRestarts == 1U);
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(busState.consecutiveRestarts ==
+         shutdown_barrier::kMaxConsecutiveBusRecoveryRestarts);
+  assert(!shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(busState.consecutiveRestarts ==
+         shutdown_barrier::kMaxConsecutiveBusRecoveryRestarts);
+  // Cold boot clears the consecutive restart budget.
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, false));
+  assert(busState.consecutiveRestarts == 1U);
+  // Corrupted RTC checksum reinitializes cleanly rather than reading garbage.
+  busState.checksum ^= 0x1U;
+  assert(!shutdown_barrier::busRecoveryValid(busState));
+  assert(shutdown_barrier::allowBusRecoveryRestart(busState, true));
+  assert(busState.consecutiveRestarts == 1U);
+  shutdown_barrier::resetBusRecoveryState(busState);
+  assert(shutdown_barrier::busRecoveryValid(busState) &&
+         busState.consecutiveRestarts == 0U);
+
   std::cout << "shutdown barrier sequencing/fault tests passed\n";
 }
