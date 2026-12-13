@@ -966,6 +966,44 @@ class StravaIntegrationStore:
                     return str(row[0]), bool(row[1])
         return None
 
+    @staticmethod
+    def linked_authorization(
+        connection: sqlite3.Connection,
+        channel: str,
+        installation_id: str,
+        authorization_id: str,
+        *,
+        allow_owned: bool = False,
+    ) -> sqlite3.Row | None:
+        """Check the phone and its grant in the same transaction as the ride."""
+        for table in _LINK_TABLES:
+            link = connection.execute(
+                f"""
+                SELECT c.authorization_id, c.token_revision, l.grant_id,
+                       l.sign_in_confirmed, l.allows_private_routes
+                FROM {table} l LEFT JOIN connections c
+                  ON l.grant_id = c.installation_id AND c.state = 'active'
+                WHERE l.deployment_channel = ? AND l.installation_id = ?
+                """,
+                (channel, installation_id),
+            ).fetchone()
+            if link is not None:
+                return link if link["authorization_id"] == authorization_id else None
+        if allow_owned:
+            return connection.execute(
+                """
+                SELECT authorization_id, token_revision, installation_id AS grant_id,
+                       0 AS sign_in_confirmed, 0 AS allows_private_routes
+                FROM connections
+                WHERE installation_id = ? AND authorization_id = ? AND state = 'active'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM strava_installation_links WHERE grant_id = connections.installation_id
+                  )
+                """,
+                (installation_id, authorization_id),
+            ).fetchone()
+        return None
+
     def use_connection_link_access(
         self, channel: str, installation_id: str,
     ) -> tuple[str, bool, bool, bool] | None:
@@ -1700,6 +1738,8 @@ class StravaIntegrationStore:
                 _create_ride_tables(connection)
                 # Where the server's reads of a send stand.
                 for column, definition in (
+                    ("request_id", "TEXT"),
+                    ("origin_workout_id", "TEXT"),
                     ("status_reads", "INTEGER NOT NULL DEFAULT 0"),
                     ("list_reads", "INTEGER NOT NULL DEFAULT 0"),
                     ("status_gone", "INTEGER NOT NULL DEFAULT 0 CHECK (status_gone IN (0, 1))"),
@@ -1710,6 +1750,13 @@ class StravaIntegrationStore:
                     ("upload_id_given_at", "REAL"),
                 ):
                     self._add_column_if_missing(connection, "strava_ride_sends", column, definition)
+                connection.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS strava_send_request
+                    ON strava_ride_sends(deployment_channel, installation_id, record_id, request_id)
+                    WHERE request_id IS NOT NULL
+                    """
+                )
                 # Sends from before the column: Strava gave their upload ID no
                 # later than the report, so their seven days start there.
                 connection.execute(
@@ -1720,6 +1767,7 @@ class StravaIntegrationStore:
                     """
                 )
                 _create_settle_tables(connection)
+                self._add_column_if_missing(connection, "strava_rides", "confirmed_send_id", "TEXT")
                 # When the rider's open rides section last asked to look again.
                 for column in ("look_requested_at", "looked_at"):
                     self._add_column_if_missing(connection, "strava_rides", column, "REAL")

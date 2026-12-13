@@ -76,7 +76,11 @@ start. Switching between a direct sensor and alternate GPS restarts the resume
 timer for the new source. Turning Auto-Pause off retires pending pause and
 resume requests and clears their accumulated evidence.
 
-Freshness gates the decision, not the span. The detector runs once a second
+Direct-sensor and GPS-plus-IMU duration candidates restart when consecutive
+detector ticks are over 1.5 seconds apart. This permits half a second of
+scheduling jitter while still requiring fresh evidence on each tick.
+
+For the Watch sample spans, freshness gates the decision, not the span. The detector runs once a second
 while samples arrive on their own clock, so the newest sample can age past
 three seconds before its successor is delivered. That sample stays in the
 candidate span for one further sample gap (six seconds in all), and a pause or

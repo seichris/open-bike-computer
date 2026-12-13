@@ -602,8 +602,14 @@ nonisolated enum WorkoutRideContinuationMath {
         guard snapshot.startDate != nil,
               let capturedAt = presentation.capturedAt ?? snapshot.elapsedTime?.capturedAt
         else { return nil }
+        // A terminal envelope may be published or replayed much later than
+        // the end of the workout. The Watch stamps wall time at the real end.
+        let end = snapshot.wallElapsedTime?.capturedAt
+        let terminalEnd = snapshot.terminalOutcome == .saved ? end.flatMap { date in
+            date >= (snapshot.startDate ?? date) && date <= capturedAt ? date : nil
+        } : nil
         return WatchEvidence(
-            capturedAt: capturedAt,
+            capturedAt: terminalEnd ?? capturedAt,
             movingTime: snapshot.elapsedTime?.value,
             distanceMeters: snapshot.cyclingDistance?.value,
             activeKilocalories: snapshot.activeEnergy?.value,

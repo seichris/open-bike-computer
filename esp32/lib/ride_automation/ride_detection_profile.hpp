@@ -47,6 +47,9 @@ struct RideDetectionProfile {
   float gpsImuAutomaticDisplacementMeters = 60.0F;
 #endif
 
+  // The detector runs once a second. Allow 500 ms scheduling jitter,
+  // but never credit a skipped tick as continuous fallback evidence.
+  uint32_t maximumFallbackTickGapMs = 1'500;
   uint32_t sensorPauseMs = 5'000;
   uint32_t gpsImuPauseMs = 10'000;
   uint32_t sensorResumeMs = 2'000;

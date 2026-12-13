@@ -111,7 +111,10 @@ private:
 // A continuous condition latch that remains correct across millis() wrap.
 class DurationLatch {
 public:
-  bool update(uint32_t nowMs, bool condition, uint32_t requiredMs) {
+  bool update(uint32_t nowMs, bool condition, uint32_t requiredMs,
+              uint32_t maximumGapMs = UINT32_MAX) {
+    if (active_ && elapsedMs(nowMs, lastUpdatedAtMs_) > maximumGapMs)
+      reset();
     if (!condition) {
       reset();
       return false;

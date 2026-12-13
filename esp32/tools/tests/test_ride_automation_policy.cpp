@@ -1008,6 +1008,8 @@ int main() {
          SensorCombination::SpeedOnly);
   assert(speedOnlyStop.lastMotionEvidenceState() ==
          MotionEvidenceState::WheelStopped);
+  for (uint32_t t = 1'000; t < 5'000; t += 1'000)
+    assert(!speedOnlyStop.update(t, wheel(0.0F, t), ConfirmedLifecycle::Running, ask));
   decision = speedOnlyStop.update(5'000, wheel(0.0F, 5'000),
                                   ConfirmedLifecycle::Running, ask);
   assert(decision.transition == Transition::Pause);
@@ -1311,6 +1313,25 @@ int main() {
   assert(!runSeconds(pauseDisabled, 0, 20, ConfirmedLifecycle::Running,
                      noAutoPause, 0.0F));
 
+  // Two fresh endpoints cannot establish continuity across skipped ticks.
+  for (const uint32_t start : {20'000U, UINT32_MAX - 500U}) {
+    RideAutomationPolicy stopped, moving, direct;
+    constexpr auto running = ConfirmedLifecycle::Running;
+    constexpr auto paused = ConfirmedLifecycle::AutomaticallyPaused;
+    for (const uint32_t delta : {0U, 11'000U}) {
+      const auto t = start + delta;
+      assert(!stopped.update(t, gpsImu(0.1F, 0.1F, 0, t, true), running, ask));
+      assert(!direct.update(t, wheel(0, t), running, ask));
+    }
+    for (const uint32_t delta : {0U, 5'000U, 6'500U, 7'900U}) {
+      const auto t = start + delta;
+      assert(!moving.update(t, gpsImu(3, 0.8F, 0, t), paused, ask));
+    }
+    const auto t = start + 9'000U;
+    assert(moving.update(t, gpsImu(3, 0.8F, 0, t), paused, ask).transition ==
+           Transition::Resume);
+  }
+
   // Direct-sensor pause requires one uninterrupted fresh interval. A dropout
   // resets, rather than freezes, the direct candidate.
   RideAutomationPolicy directDropout;
@@ -1526,6 +1547,10 @@ int main() {
   const uint32_t pauseStart = std::numeric_limits<uint32_t>::max() - 2'500;
   assert(!wrappedPause.update(pauseStart, wheel(0.0F, pauseStart),
                               ConfirmedLifecycle::Running, ask));
+  for (uint32_t delta = 1'000; delta < 5'000; delta += 1'000) {
+    const auto t = pauseStart + delta;
+    assert(!wrappedPause.update(t, wheel(0.0F, t), ConfirmedLifecycle::Running, ask));
+  }
   decision = wrappedPause.update(pauseStart + 5'000U,
                                  wheel(0.0F, pauseStart + 5'000U),
                                  ConfirmedLifecycle::Running, ask);
