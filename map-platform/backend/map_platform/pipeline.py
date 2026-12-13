@@ -6635,13 +6635,9 @@ class MapBuildPipeline:
         return cached
 
     def _ensure_source_cached(self, job: MapJob, *, cancellation_check=None):
-        minimum_free_bytes = (
-            self._configured_building_storage_bytes(
-                "MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES",
-                DEFAULT_BUILDING_STORAGE_RESERVE_BYTES,
-            )
-            if self.uses_chunked_preprocessing(job)
-            else None
+        minimum_free_bytes = self._configured_building_storage_bytes(
+            "MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES",
+            DEFAULT_BUILDING_STORAGE_RESERVE_BYTES,
         )
         try:
             return self.source_cache.ensure(

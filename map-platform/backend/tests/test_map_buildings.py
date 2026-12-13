@@ -197,7 +197,7 @@ class MapBuildingContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "preparation mode"):
                 MapBuildPipeline(PipelinePaths(root, root / "work", root / "packs"))
 
-    def test_cold_source_storage_preflight_is_limited_to_chunked_jobs(self):
+    def test_cold_source_storage_preflight_covers_all_modes_and_targets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             job = self._service(JobStore(root / "jobs")).create_job(
@@ -205,10 +205,7 @@ class MapBuildingContractTests(unittest.TestCase):
             )
             cached = SimpleNamespace(path=root / "source.pbf", sha256="a" * 64)
 
-            for mode, expected_reserve in (
-                ("selected", False),
-                ("chunked", True),
-            ):
+            for mode in ("legacy", "shadow", "selected", "chunked"):
                 with self.subTest(mode=mode):
                     pipeline = MapBuildPipeline(
                         PipelinePaths(root, root / "work", root / "packs"),
@@ -223,10 +220,7 @@ class MapBuildingContractTests(unittest.TestCase):
                     minimum_free_bytes = ensure.call_args.kwargs[
                         "minimum_free_bytes"
                     ]
-                    if expected_reserve:
-                        self.assertGreater(minimum_free_bytes, 0)
-                    else:
-                        self.assertIsNone(minimum_free_bytes)
+                    self.assertGreater(minimum_free_bytes, 0)
 
             target_two = deepcopy(job)
             target_two.request["target"]["rendererFormatVersion"] = 2
@@ -240,9 +234,7 @@ class MapBuildingContractTests(unittest.TestCase):
                 return_value=cached,
             ) as ensure:
                 allowlist_pipeline._ensure_source_cached(target_two)
-            self.assertIsNone(
-                ensure.call_args.kwargs["minimum_free_bytes"]
-            )
+            self.assertGreater(ensure.call_args.kwargs["minimum_free_bytes"], 0)
 
     def test_chunked_storage_admission_runs_before_preparation(self):
         with tempfile.TemporaryDirectory() as tmp:

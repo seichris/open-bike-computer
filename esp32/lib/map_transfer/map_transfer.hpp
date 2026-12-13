@@ -425,7 +425,11 @@ private:
                                 const std::string &destinationRoot) const;
   std::string manifestReceipt(const MapManifest &manifest) const;
   InstallStatus readInstalledManifest(const std::string &root,
-                                      MapManifest &manifest) const;
+                                      MapManifest &manifest,
+                                      const std::string *expectedReceipt = nullptr) const;
+  __attribute__((noinline)) bool streamPayloadMatches(
+      const std::string &root, const MapManifest &manifest,
+      const ActivationProgressCallback &onProgress = {}) const;
   InstallStatus readInstalledMapMetadata(const std::string &sessionId,
                                          InstalledMap &map, MapManifest &manifest) const;
   bool finishInstalledMapAvailability(InstalledMap &map, const MapManifest &manifest,

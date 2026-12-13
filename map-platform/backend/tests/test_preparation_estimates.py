@@ -69,6 +69,9 @@ def build_job(job_id: str = "estimate-job") -> MapJob:
             name="Shanghai",
             url="https://example.invalid/shanghai.osm.pbf",
             bounds=Bounds(120.8, 30.6, 122.2, 31.9),
+            preview_geometry={"type": "Polygon", "coordinates": [
+                [[120, 30], [123, 30], [123, 32], [120, 32], [120, 30]]
+            ]},
         ),
         created_at="2026-08-10T00:00:00Z",
         updated_at="2026-08-10T00:00:00Z",
@@ -912,6 +915,7 @@ class PreparationEstimateTests(unittest.TestCase):
 
             self.assertEqual(second.status, JobStatus.READY)
             self.assertEqual(second.attempts, 2)
+            self.assertNotEqual(first.worker_id, second.worker_id)
             self.assertEqual(second.preparation_estimate["attempt"], 2)
             self.assertEqual(Path(second.pack_path).read_bytes(), b"stable-map-bytes")
             summary = monitoring.summary(window_hours=24 * 365)

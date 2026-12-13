@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .limits import ACTIVE_STATUSES
 from .catalog import CatalogClient, publish_ready_job
 from .jobs import (
     ArtifactGarbageCollectionError,
@@ -178,8 +179,11 @@ class MapWorker:
             preferred_job_id = (
                 resumable_job_ids[0] if resumable_job_ids else None
             )
+        # Configured worker names can be reused after restart. Persist a
+        # different ownership token for every claim, including resumed quanta.
+        claim_id = f"{self.worker_id}-{uuid.uuid4().hex}"
         job = self.store.claim_next(
-            self.worker_id,
+            claim_id,
             interrupted_job_stale_seconds=self.interrupted_job_stale_seconds,
             preferred_job_id=preferred_job_id,
             resumable_job_ids=resumable_job_ids,
@@ -200,17 +204,17 @@ class MapWorker:
         if self.estimate_coordinator is not None:
             self.estimate_coordinator.publish(
                 job.job_id,
-                worker_id=self.worker_id,
+                worker_id=claim_id,
                 phase=JobStatus.VALIDATING.value,
                 force=True,
             )
 
         def update(status: JobStatus) -> None:
-            self.store.update_status_unless_cancelled(job.job_id, status, worker_id=self.worker_id)
+            self.store.update_status_unless_cancelled(job.job_id, status, worker_id=claim_id)
             if self.estimate_coordinator is not None:
                 self.estimate_coordinator.publish(
                     job.job_id,
-                    worker_id=self.worker_id,
+                    worker_id=claim_id,
                     phase=status.value,
                     force=True,
                 )
@@ -220,7 +224,7 @@ class MapWorker:
                 job.job_id,
                 completed,
                 total,
-                worker_id=self.worker_id,
+                worker_id=claim_id,
             )
 
         def update_phase_progress(progress: dict) -> None:
@@ -244,7 +248,7 @@ class MapWorker:
                 completed_blocks=progress.get("completedBlocks"),
                 total_blocks=progress.get("totalBlocks"),
                 indeterminate=progress["indeterminate"],
-                worker_id=self.worker_id,
+                worker_id=claim_id,
             )
             if self.estimate_coordinator is not None:
                 raw_evidence = progress.get("estimatorEvidence")
@@ -255,7 +259,7 @@ class MapWorker:
                 }
                 self.estimate_coordinator.publish(
                     job.job_id,
-                    worker_id=self.worker_id,
+                    worker_id=claim_id,
                     phase=progress["phase"],
                     evidence=evidence,
                     force=isinstance(raw_evidence, dict),
@@ -264,14 +268,14 @@ class MapWorker:
         def cancellation_requested() -> bool:
             current = self.store.get(job.job_id)
             return (
-                current.status == JobStatus.CANCELLED
-                or current.worker_id != self.worker_id
+                current.status not in ACTIVE_STATUSES
+                or current.worker_id != claim_id
             )
 
         try:
             with self.store.keep_worker_lease_alive(
                 job.job_id,
-                worker_id=self.worker_id,
+                worker_id=claim_id,
                 interval_seconds=self.heartbeat_interval_seconds,
                 on_heartbeat=self.on_heartbeat,
             ):
@@ -286,7 +290,7 @@ class MapWorker:
                         self.store.artifact_publication_lease(
                             job.job_id,
                             object_key,
-                            worker_id=self.worker_id,
+                            worker_id=claim_id,
                         )
                     )
                 if isinstance(self.pipeline, MapBuildPipeline):
@@ -296,7 +300,7 @@ class MapWorker:
                     if job.building_preprocessing_mode is not None:
                         self.store.freeze_building_preprocessing_mode_unless_cancelled(
                             job.job_id,
-                            worker_id=self.worker_id,
+                            worker_id=claim_id,
                             building_preprocessing_mode=(
                                 job.building_preprocessing_mode
                             ),
@@ -315,7 +319,7 @@ class MapWorker:
                 if job.building_preprocessing_inputs is not None:
                     self.store.freeze_building_preprocessing_inputs_unless_cancelled(
                         job.job_id,
-                        worker_id=self.worker_id,
+                        worker_id=claim_id,
                         building_preprocessing_inputs=(
                             job.building_preprocessing_inputs
                         ),
@@ -338,7 +342,7 @@ class MapWorker:
                         reuse_keys = confirmed
                         reserved = self.store.set_build_keys_unless_cancelled(
                             job.job_id,
-                            worker_id=self.worker_id,
+                            worker_id=claim_id,
                             build_cache_key=reuse_keys.exact,
                             build_compatibility_key=reuse_keys.compatibility,
                             building_preprocessing_inputs=(
@@ -358,14 +362,14 @@ class MapWorker:
                             if self.estimate_coordinator is not None:
                                 self.estimate_coordinator.publish(
                                     job.job_id,
-                                    worker_id=self.worker_id,
+                                    worker_id=claim_id,
                                     phase="reuse_exact",
                                     outcome_class="exact_reuse",
                                     force=True,
                                 )
                             finished = self.store.complete_exact_reuse(
                                 job.job_id,
-                                worker_id=self.worker_id,
+                                worker_id=claim_id,
                                 source_job_id=exact.job_id,
                                 build_cache_key=reuse_keys.exact,
                                 build_compatibility_key=reuse_keys.compatibility,
@@ -391,7 +395,7 @@ class MapWorker:
                         if self.estimate_coordinator is not None:
                             self.estimate_coordinator.publish(
                                 job.job_id,
-                                worker_id=self.worker_id,
+                                worker_id=claim_id,
                                 phase="reuse_resolved",
                                 outcome_class="full_build",
                                 force=True,
@@ -417,7 +421,7 @@ class MapWorker:
                                 if self.estimate_coordinator is not None:
                                     self.estimate_coordinator.publish(
                                         job.job_id,
-                                        worker_id=self.worker_id,
+                                        worker_id=claim_id,
                                         phase="reuse_subset",
                                         outcome_class="subset_reuse",
                                         force=True,
@@ -427,7 +431,7 @@ class MapWorker:
                             if self.pipeline.uses_chunked_preprocessing(job):
                                 build_result = self.pipeline.build_chunked(
                                     job,
-                                    worker_id=self.worker_id,
+                                    worker_id=claim_id,
                                     worker_capability=worker_capability,
                                     max_tasks_per_run=1,
                                     **build_kwargs,
@@ -438,7 +442,7 @@ class MapWorker:
                     if isinstance(self.pipeline, MapBuildPipeline) and self.pipeline.uses_chunked_preprocessing(job):
                         build_result = self.pipeline.build_chunked(
                             job,
-                            worker_id=self.worker_id,
+                            worker_id=claim_id,
                             worker_capability=worker_capability,
                             max_tasks_per_run=1,
                             **build_kwargs,
@@ -453,7 +457,7 @@ class MapWorker:
             ):
                 self.store.freeze_building_preprocessing_inputs_unless_cancelled(
                     job.job_id,
-                    worker_id=self.worker_id,
+                    worker_id=claim_id,
                     building_preprocessing_inputs=(
                         job.building_preprocessing_inputs
                     ),
@@ -468,7 +472,7 @@ class MapWorker:
             )
             finished = self.store.complete_job(
                 job.job_id,
-                worker_id=self.worker_id,
+                worker_id=claim_id,
                 map_id=map_id,
                 built_archive=archive_path,
                 published_archive=published_archive,
@@ -515,12 +519,12 @@ class MapWorker:
             ):
                 self.store.freeze_building_preprocessing_inputs_unless_cancelled(
                     job.job_id,
-                    worker_id=self.worker_id,
+                    worker_id=claim_id,
                     building_preprocessing_inputs=job.building_preprocessing_inputs,
                     building_preprocessing_runtime=job.building_preprocessing_runtime,
                 )
             yielded = self.store.yield_chunked_job(
-                job.job_id, worker_id=self.worker_id
+                job.job_id, worker_id=claim_id
             )
             return WorkerResult(
                 worker_id=self.worker_id,
@@ -540,7 +544,7 @@ class MapWorker:
                     try:
                         self.store.freeze_building_preprocessing_inputs_unless_cancelled(
                             job.job_id,
-                            worker_id=self.worker_id,
+                            worker_id=claim_id,
                             building_preprocessing_inputs=(
                                 job.building_preprocessing_inputs
                             ),
@@ -570,7 +574,7 @@ class MapWorker:
                     processed=True,
                     monitoring_event=monitoring_event,
                 )
-            if current.status == JobStatus.CANCELLED or current.worker_id != self.worker_id:
+            if current.status not in ACTIVE_STATUSES or current.worker_id != claim_id:
                 if (
                     current.status == JobStatus.CANCELLED
                     and isinstance(self.pipeline, MapBuildPipeline)
@@ -598,7 +602,7 @@ class MapWorker:
                 JobStatus.QUEUED if retrying else JobStatus.FAILED,
                 error=error_message,
                 error_code=error_code,
-                worker_id=self.worker_id,
+                worker_id=claim_id,
                 event="queued for retry" if retrying else error_message,
                 finished=not retrying,
             )
@@ -612,7 +616,7 @@ class MapWorker:
                 if self.estimate_coordinator is not None:
                     self.estimate_coordinator.publish_pending_retry(
                         job.job_id,
-                        worker_id=self.worker_id,
+                        worker_id=claim_id,
                     )
                     completed = self.store.get(job.job_id)
             elif isinstance(self.pipeline, MapBuildPipeline) and self.pipeline.artifact_store is not None:

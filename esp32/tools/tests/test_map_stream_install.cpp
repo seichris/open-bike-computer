@@ -474,7 +474,7 @@ void testDirectWriteCheckpointAndReady() {
   assert(installer.readActiveMapContentReceipt(identified, contentReceipt).ok);
   assert(identified.mapId == selected.mapId);
   assert(contentReceipt == selected.manifestReceipt);
-  assert(activationProgress.size() == 3);
+  assert(activationProgress.size() == kPayloads.size() + 3);
   assert(activationProgress.front().step == 3);
   assert(activationProgress.front().totalSteps == 3);
   assert(activationProgress.back().completed == 3);
@@ -2724,6 +2724,70 @@ void testPromotionUsesValidatedMarkerBackup() {
   }
 }
 
+void testDamagedPreparedPayloadNeverWinsSelection() {
+  namespace op = map_transfer::operation;
+  const auto fixture = readGoldenFixture();
+  for (bool modern : {false, true}) for (bool afterPointer : {false, true}) {
+    const auto root = tempRoot();
+    const std::string session = "candidate", device(32, 'a'), operation(32, '3');
+    const auto corpus = readFile("../map-platform/backend/tests/fixtures/map-compatibility-v1/"
+                                 "buildings-3d-v1-osm-golden-gate.production.bmap");
+    const auto stream = modern ? std::vector<uint8_t>(corpus.begin(), corpus.end())
+                               : decodeHex(fixture.at("stream_hex"));
+    const auto key = decodeHex(modern ?
+        "04d40147aebed5a952bd1ef2b640a8b0c0c34673c15ce6c8b8289816aa149d9593c"
+        "8183b68f89fb1d8222572f532ac1f905008f8c17da277497e58b03f50dd1f52"
+        : fixture.at("public_key_x963_hex"));
+    map_transfer::MapStreamTrustStore trust;
+    assert(trust.add(modern ? "map-compat-fixture-prod-1" : "map-test-2026-01",
+                     key.data(), key.size()));
+    MapTransferInstaller installer(root); installer.setOperationDeviceID(device);
+    prepareReadyRoot(root, "previous");
+    assert(installer.activateReadyStreamMap("previous").ok);
+    MapStreamReceiver receiver(trust, root, session, stream.size(), "9.0.0",
+                               1024 * 1024, {}, {}, {}, {}, operation);
+    assert(receiver.feed(stream.data(), stream.size()) && receiver.finish().ok);
+    map_transfer::Sha256Hasher hash; hash.update(stream.data(), stream.size());
+    op::Identity identity{device, operation, receiver.snapshot().manifestReceipt,
+        receiver.snapshot().signedManifestReceipt, hash.finalHex(), stream.size(),
+        session, receiver.snapshot().mapId};
+    map_transfer::MapOperationStorage disk(root); op::Store store(disk, device);
+    assert(store.restore() == op::Result::Ok && store.initializeAdmission(100) == op::Result::Ok);
+    assert(store.admit(identity, store.admissionRevision()) == op::Result::Ok);
+    assert(store.prepare(identity) == op::Result::Ok && store.accept(identity) == op::Result::Ok);
+    if (afterPointer) {
+      assert(installer.promotePreparedOperation(session, operation).ok);
+      assert(installer.activateReadyStreamMap(session).ok);
+    }
+    const auto folder = root + "/VECTMAP/.maps/" + session;
+    if (modern) {
+      const auto block = folder + "/-209+069/15_8.fmb";
+      auto bytes = readFile(block);
+      assert(bytes.size() == 121);
+      bytes[23] ^= 1; // Base coordinate, outside the extension CRC.
+      writeFile(block, bytes);
+    } else {
+      assert(std::filesystem::remove(folder + "/+0000+0000/0_0.fmb"));
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+      MapTransferInstaller boot(root); boot.setOperationDeviceID(device);
+      if (!afterPointer) {
+        assert(boot.promotePreparedOperation(session, operation).ok);
+        assert(boot.recoverPendingStreamActivation().code == "stream_payload_integrity");
+      } else {
+        assert(boot.recoverInterruptedActivation().ok);
+      }
+      ActiveMapSelection active;
+      assert(boot.readActiveMap(active).ok && active.sessionId == "previous");
+      op::Store restored(disk, device); op::Record receipt;
+      assert(restored.restore() == op::Result::Ok);
+      assert(restored.query(identity, receipt) == op::Result::Ok);
+      assert(receipt.phase != op::Phase::Installed);
+    }
+    std::filesystem::remove_all(root);
+  }
+}
+
 void testTransactionRecoveryKeepsCompletedReactivation() {
   namespace op = map_transfer::operation;
   const auto fixture = readGoldenFixture();
@@ -2812,6 +2876,7 @@ void testStartingNewStreamPrunesAbandonedPausedSessions() {
 
 int main() {
   testPromotionUsesValidatedMarkerBackup();
+  testDamagedPreparedPayloadNeverWinsSelection();
   testTransactionRecoveryKeepsCompletedReactivation();
   testMetadataPublicationRejectsSilentCorruption();
   testActivationSurvivesEverySinglePowerCut();

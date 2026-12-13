@@ -106,6 +106,45 @@ class QueueAdmissionTests(unittest.TestCase):
             [own, other, job("next", cost=999)],
         )
 
+    def test_retry_and_yield_keep_their_places_without_spending_operator_reserve(self):
+        for yielding in (True, False):
+            with self.subTest(yielding=yielding), tempfile.TemporaryDirectory() as tmp:
+                policy = QueueAdmissionPolicy(3, 2, 1)
+                store = JobStore(tmp, admission_policy=policy)
+                store.save(job("first", cost=1))
+                store.claim_next("owner")
+                store.save(job("second", cost=1))
+                with self.assertRaises(AdmissionCapacityError):
+                    policy.validate_create(job("third", cost=1), store.list())
+                if yielding:
+                    store.yield_chunked_job("first", worker_id="owner")
+                else:
+                    store.update_status_unless_cancelled("first", JobStatus.QUEUED, worker_id="owner")
+                policy.validate_create(job("operator", cost=1, partition="operator"), store.list())
+                with self.assertRaises(RuntimeError):
+                    store.heartbeat_unless_cancelled("first", worker_id="owner")
+
+    def test_exhausted_interrupted_attempt_cannot_publish_or_reopen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = JobStore(tmp, admission_policy=QueueAdmissionPolicy.from_environment("production"))
+            store.save(job("first", cost=1))
+            for worker in ("one", "two", "three"):
+                self.assertIsNotNone(store.claim_next(worker, interrupted_job_stale_seconds=0))
+            self.assertIsNone(store.claim_next("four", interrupted_job_stale_seconds=0))
+            archive = Path(tmp) / "late.zip"
+            archive.write_bytes(b"late")
+            with self.assertRaises(RuntimeError):
+                store.complete_job("first", worker_id="three", map_id="late",
+                                   built_archive=archive, published_archive=Path(tmp) / "published.zip")
+            with self.assertRaises(RuntimeError):
+                store.update_status_unless_cancelled("first", JobStatus.QUEUED, worker_id="three")
+            with self.assertRaises(RuntimeError):
+                store.update_progress_unless_cancelled("first", 1, 2, worker_id="three")
+            with self.assertRaises(RuntimeError), store.artifact_publication_lease("first", "key", worker_id="three"):
+                self.fail("stale publication admitted")
+            self.assertEqual(store.get("first").status, JobStatus.FAILED)
+            self.assertTrue(archive.exists())
+
     def test_one_running_job_and_dynamic_waiting_position(self):
         policy = QueueAdmissionPolicy(0, 0)
         with tempfile.TemporaryDirectory() as tmp:

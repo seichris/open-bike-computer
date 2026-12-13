@@ -20,8 +20,13 @@ contract and operating procedure.
   assertion binds the exact request body, installation, idempotency key,
   renderer/profile identity, and app build.
 - Source-region resolution from `map-platform/backend/config/source-regions.json`,
-  with a cached Geofabrik catalog fallback for any requested area covered by
-  Geofabrik.
+  requiring full polygon coverage for Geofabrik extracts. The three configured
+  Geofabrik regions pin their official offline `previewGeometry` polygons from
+  Geofabrik's `index-v1.json` so they resolve without network access even when
+  `MAP_PLATFORM_DYNAMIC_SOURCE_DISCOVERY=0` or the catalog is unreachable. Any
+  unpinned Geofabrik envelope still requires a matching catalog polygon.
+  Parsed catalog entries expire with the disk TTL. A failed fetch can use a
+  last-good disk snapshot for at most one additional cooldown interval.
 - File-backed job storage for local/Coolify deployment.
 - Worker wrapper for `osmium extract` plus `tools/OSM_Extract`.
 - Map-pack manifest generation with file hashes and OSM attribution.
@@ -471,7 +476,23 @@ holding a worker lease.
 The configured source PBF must exist under
 `map-platform/backend/data/source-pbf/` before a worker can run, or the worker
 will download it into the configured data root through the source cache.
-Static sources are stored in the source index; other areas are resolved from
+The backend uses the `previewGeometry` polygons in `config/source-regions.json`
+to check requests for Malaysia, Singapore and Brunei, Germany, and Taiwan.
+The polygons come from the [Geofabrik catalog](https://download.geofabrik.de/index-v1.json).
+`previewGeometryProvenance` records the catalog SHA-256 digest, feature IDs and
+source URLs. The refresh tool accepts the original download path and Geofabrik’s
+new path with a repeated region name. It preserves each configured source ID,
+URL and local path so cached snapshots and OSM.fr fallback rules still apply.
+
+After downloading the catalog, run the first command to refresh the polygons.
+The second command checks them against the local catalog without editing files.
+
+```sh
+python tools/refresh_source_region_polygons.py --catalog /path/to/index-v1.json
+python tools/refresh_source_region_polygons.py --catalog /path/to/index-v1.json --check
+```
+
+Other areas are resolved from
 the cached Geofabrik catalog at job creation time and persisted with the job
 before the worker downloads the matching PBF.
 `config/geofabrik-source-fallbacks.json` selects a larger, containing source
@@ -492,7 +513,12 @@ count, and exact SHA-256 in `source-cache.json`, retaining provenance by region
 and snapshot SHA after a newer PBF replaces the active file. An existing file
 without that provenance falls back to its modification time and is replaced
 atomically once it becomes due. Jobs continue to bind their work to the
-verified file SHA-256.
+verified file SHA-256. Empty files and changes to a tracked digest force an
+unconditional replacement, except when a new explicit checksum verifies the
+replacement. Every source download and refresh shares the volume reserve
+(`MAP_PLATFORM_BUILDING_STORAGE_RESERVE_BYTES`, default 1 GiB), including
+shadow and non-building jobs. Reclaim raw PBF space through the existing
+revision-checked, lease-aware cache deletion path.
 
 When an HTTP source declares `Content-Length`, the cache publishes it only
 after receiving exactly that many bytes. A premature EOF is resumed from the
@@ -700,10 +726,11 @@ Useful production environment variables:
   source-cache, maintenance, and downloaded-map inventory API routes. If unset,
   those routes are disabled; the normal worker loop and CLI maintenance remain
   available.
-- `MAP_PLATFORM_MAX_PENDING_JOBS`: maximum waiting jobs. Production defaults to
+- `MAP_PLATFORM_MAX_PENDING_JOBS`: maximum waiting jobs including a reserved
+  return place for each running job until completion. Production defaults to
   `12` (10 public places plus two reserved for operators). Development defaults
   to `20` waiting jobs, with no rolling cost budget.
-- `MAP_PLATFORM_MAX_PENDING_PER_INSTALLATION`: maximum waiting public jobs for
+- `MAP_PLATFORM_MAX_PENDING_PER_INSTALLATION`: maximum public jobs waiting or running for
   one installation, default `2` in production and unlimited in development.
 - `MAP_PLATFORM_OPERATOR_RESERVED_PENDING_JOBS`: production waiting places
   held for operator jobs, default `2`; development defaults to `0`.
@@ -768,7 +795,11 @@ Useful production environment variables:
 - `MAP_PLATFORM_MAINTENANCE_MAX_GC_ITEMS`: maximum content objects attempted
   per maintenance cycle, default `100`.
 - `MAP_PLATFORM_CATALOG_PUBLICATION_RETRY_BATCH`: maximum catalog publication
-  retries per maintenance cycle, default and hard maximum `4`.
+  retries per maintenance cycle, default and hard maximum `4`. A local
+  preflight failure alone cannot initiate publication after expiry. Pending
+  sends and ambiguous failures keep objects protected across expiry and retry
+  with the original publication ID. Local downloads remain expired. Resolve
+  channel or delivery policy conflicts before retrying an older publication.
 - `MAP_PLATFORM_CATALOG_RETENTION_BATCH`: maximum catalog retention objects per
   maintenance cycle, default and hard maximum `5`. Together the defaults use
   at most 15 catalog mutation calls per channel and leave half of the

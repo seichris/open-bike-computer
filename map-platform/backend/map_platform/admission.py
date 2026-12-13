@@ -85,7 +85,10 @@ class QueueAdmissionPolicy:
         )
 
     def validate_create(self, candidate: MapJob, jobs: Iterable[MapJob]) -> None:
-        waiting = [job for job in jobs if is_waiting(job)]
+        # A running parent can retry or yield at any time. Reserve its
+        # return place until completion, independent of queue position.
+        waiting = [job for job in jobs if job.status == JobStatus.QUEUED
+                   or job.status in _RUNNING_STATUSES]
         if self.max_pending_jobs and len(waiting) >= self.max_pending_jobs:
             raise AdmissionCapacityError(
                 "map queue is full", code="map_queue_full", status_code=429
