@@ -9,6 +9,11 @@ nonisolated struct StravaDisconnectReceipt: Codable, Equatable, Sendable {
     var serverDeleted: Bool?
 }
 
+nonisolated enum StravaDisconnectRetryDisposition: Equatable, Sendable {
+    case reloadAuthoritativeState
+    case remainPaused
+}
+
 /// Stores only Bicino's opaque authorization reference and cleanup progress.
 /// Never apply a deferred disconnect to whichever sign-in happens to be active.
 @MainActor
@@ -104,5 +109,18 @@ final class StravaDisconnectJournal {
             try persist(next)
         }
         if let failure { throw failure }
+    }
+
+    func completePendingCleanup(
+        local: () throws -> Void,
+        remote: (String) async throws -> StravaDisconnectReceipt
+    ) async -> StravaDisconnectRetryDisposition {
+        guard pending else { return .reloadAuthoritativeState }
+        do {
+            try await retry(local: local, remote: remote)
+            return pending ? .remainPaused : .reloadAuthoritativeState
+        } catch {
+            return .remainPaused
+        }
     }
 }

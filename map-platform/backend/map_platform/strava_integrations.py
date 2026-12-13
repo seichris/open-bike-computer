@@ -1273,6 +1273,26 @@ class StravaIntegrationStore:
                 (installation_id,),
             ).fetchone() is not None
 
+    def connection_authorization_id(
+        self,
+        installation_id: str,
+        *,
+        include_pending: bool = False,
+    ) -> str | None:
+        state_clause = "state IN ('active', 'pending_revocation')" if include_pending else "state = 'active'"
+        with self._transaction() as connection:
+            row = connection.execute(
+                f"""
+                SELECT authorization_id
+                FROM connections
+                WHERE installation_id = ? AND {state_clause}
+                """,
+                (installation_id,),
+            ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return str(row[0])
+
     def touch_connection(self, installation_id: str, *, now: float) -> None:
         with self._transaction() as connection:
             connection.execute(
@@ -2463,17 +2483,22 @@ class StravaIntegrationService:
         # Serialize comparison with unlink, including when the first reply was lost.
         with self.store.serialize_provider_mutations():
             grant, _ = self._connection_access(installation_id, development)
-            record = self.store.connection(grant, include_pending=True) if grant else None
-            if record is not None and record.authorization_id == authorization_id:
+            current_authorization_id = (
+                self.store.connection_authorization_id(grant, include_pending=True)
+                if grant
+                else None
+            )
+            if current_authorization_id is not None and current_authorization_id == authorization_id:
                 return self._disconnect(installation_id, development)
 
             channel = self._caller_channel(installation_id, development)
             ending = self.store.ending(authorization_id)
             prior = self.store.active_grant_for_authorization(authorization_id)
+            has_current = grant is not None and self.store.connection_exists(grant)
             outcome: dict[str, object] = {
                 "authorizationId": authorization_id,
                 "disconnected": True,  # Only the requested authorization.
-                "connectionChanged": record is not None,
+                "connectionChanged": has_current,
                 "revocationPending": ending is not None and ending.deleted_at is None,
                 "serverDeleted": ending is not None and ending.deleted_at is not None,
             }
@@ -2494,8 +2519,9 @@ class StravaIntegrationService:
         connection_id, _ = self._connection_access(installation_id, development)
         if connection_id is not None and connection_id != installation_id:
             channel = self._caller_channel(installation_id, development)
-            record = self._readable_connection(connection_id)
-            authorization_id = None if record is None else record.authorization_id
+            authorization_id = self.store.connection_authorization_id(
+                connection_id, include_pending=True,
+            )
             last = self.store.unlink_connection(channel, installation_id)
             if not last:
                 return {
@@ -2519,13 +2545,15 @@ class StravaIntegrationService:
             # Nothing is held for this phone. What became of an authorization
             # it knew is answered by the connection status.
             return {"disconnected": True, "revocationPending": False}
-        record = self._readable_connection(installation_id)
+        authorization_id = self.store.connection_authorization_id(
+            installation_id, include_pending=True,
+        )
         self.store.mark_pending_revocation(installation_id)
         deleted = self._revoke_and_delete(installation_id)
         return {
             "disconnected": True,
             "revocationPending": not deleted,
-            "authorizationId": None if record is None else record.authorization_id,
+            "authorizationId": authorization_id,
             "otherPhones": 0,
             "serverDeleted": deleted,
         }
