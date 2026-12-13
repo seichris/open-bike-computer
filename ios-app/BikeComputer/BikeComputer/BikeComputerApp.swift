@@ -207,6 +207,12 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         )
         .store(in: &cancellables)
         let routeLibrarySync = self.routeLibrarySync
+        routeLibrarySync.onBindingsChanged = { [weak routeLibrary] in
+            routeLibrary?.objectWillChange.send()
+        }
+        social.onAccountDeleted = { [weak routeLibrarySync] accountUID in
+            routeLibrarySync?.retireDeletedAccount(owner: accountUID)
+        }
         routeLibrary.canEditAccountRoute = { [weak routeLibrarySync] id in
             routeLibrarySync?.canEdit(id) == true
         }
@@ -537,7 +543,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     /// One account route library round when the signed-in server supports it.
     func syncAccountRouteLibrary() {
         guard social.capabilities.routeLibrary, social.session.state == .signedIn,
-              let owner = social.session.currentUID else { return }
+              let owner = social.session.verifiedAccountUID else { return }
         Task { [routeLibrarySync] in await routeLibrarySync.sync(owner: owner) }
     }
 
@@ -566,6 +572,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         DiagnosticsBrokerClient.shared.setActive(isActive)
         coordinator.setApplicationActive(isActive)
         if isActive {
+            if social.deletion.pending != nil {
+                Task { [social] in await social.recoverDeletion() }
+            }
             // SwiftUI can publish its phase before UIKit commits applicationState.
             DispatchQueue.main.async {
                 DiagnosticsCollectionCoordinator.shared.resumeIfPossible()
