@@ -80,8 +80,8 @@ int main() {
                              "static void advanceRidePayloadGeneration()",
                              "\n// Native route/GPS timing only;")
         publish = section("lib/ble_navigation/ble_navigation.cpp",
-                          "static bool publishWriterLocked(",
-                          "\nstatic void writerChanged()")
+                          "enum class WriterChange",
+                          "\nstatic void publishSessionsLocked(")
         self.run_cpp(r'''
 #include "ble_navigation/ride_controller_lease.hpp"
 #include "ble_navigation/ble_link_snapshot.hpp"
@@ -109,36 +109,50 @@ struct BLEDebugStats {
   void clearRideActivity() { *this = {}; }
   template<class F> void updateWith(F fn) { fn(*this); }
 } bleDebugStats;
+int resets = 0, fences = 0;
+void resetRideDeliveryTracking() { ++fences; }
+void clearAuthenticatedBleGpsRideObservation() { ++resets; }
+namespace social_riders { void reset() { ++resets; } }
+namespace route_elevation_runtime { void reset() { ++resets; } }
+void resetRouteReferenceTrackSession() { ++resets; }
+namespace workout_telemetry_runtime { void beginAuthenticatedResynchronization() { ++resets; } }
 ''' + generation + publish + r'''
+bool updateWriter(uint32_t now, bool release = false) {
+  auto change = publishWriterLocked(now, release);
+  writerChanged(change);
+  return change != WriterChange::None;
+}
 int main() {
   auto &owner = deviceOwnership;
   ControllerIdentity rider{{0x1111, 0x2222}, 42, ControllerRole::Owner};
   owner.lease.claim(rider, 100);
-  assert(publishWriterLocked(100));
+  assert(updateWriter(100));
   bleDebugStats = {5, true, true, true};
-  assert(!publishWriterLocked(500)); // unrelated link event
+  assert(!updateWriter(500)); // unrelated link event
   assert(bleDebugStats.gpsSource == 5);
-  assert(publishWriterLocked(15101));
+  assert(updateWriter(15101));
   assert(!rideDeliveryLeaseGenerationSnapshot && !bleDebugStats.gpsSource);
   owner.lease.claim(rider, 16000);
-  assert(publishWriterLocked(16000));
+  assert(updateWriter(16000));
+  assert(resets == 5 && fences == 3);
   assert(rideDeliveryLeaseGenerationSnapshot && bleDebugStats.currentRoute &&
          bleDebugStats.currentManeuver && bleDebugStats.currentWorkout);
   assert(owner.lease.release(rider));
-  assert(publishWriterLocked(16100, true));
+  assert(updateWriter(16100, true));
+  assert(resets == 10 && fences == 4);
   assert(!bleDebugStats.currentRoute && !bleDebugStats.currentManeuver &&
          !bleDebugStats.currentWorkout);
   owner.lease.claim(rider, 17000);
-  assert(publishWriterLocked(17000));
+  assert(updateWriter(17000));
   bleDebugStats.currentRoute = true;
-  assert(publishWriterLocked(33000));
+  assert(updateWriter(33000));
   ++owner.link.generation; // handle reused while the lease is already expired
-  assert(publishWriterLocked(33001) && !bleDebugStats.currentRoute);
+  assert(updateWriter(33001) && !bleDebugStats.currentRoute);
   owner.lease.claim(rider, 34000);
-  assert(publishWriterLocked(34000));
+  assert(updateWriter(34000));
   bleDebugStats.currentWorkout = true;
   ++owner.session; // re-authentication on the same connection
-  assert(publishWriterLocked(34001) && !bleDebugStats.currentWorkout);
+  assert(updateWriter(34001) && !bleDebugStats.currentWorkout);
 }
 ''')
 

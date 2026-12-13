@@ -40,6 +40,10 @@ public:
         !characteristic || !data || !mask || size == 0 || size > payloadBytes)
       return false;
     auto &q = queues_[link.slot];
+    // Revocation clears the session before the host drain runs. The sealed
+    // receipt belongs to this physical connection until sent or disconnected.
+    if (q.link == link && q.depth && q.frames[q.head].recipient.finalReceipt)
+      return false;
     if (q.link != link || q.session != link.session || receipt) {
       q.stats.drops += q.depth;
       q.head = q.depth = 0;
@@ -69,6 +73,8 @@ public:
   uint8_t available(const Link &link, Kind kind) const {
     if (!link.connected || link.slot >= Count || link.closing) return 0;
     const auto &q = queues_[link.slot];
+    if (q.link == link && q.depth && q.frames[q.head].recipient.finalReceipt)
+      return 0;
     if (q.link != link || q.session != link.session) return limit(kind);
     return q.depth < limit(kind) ? limit(kind) - q.depth : 0;
   }
