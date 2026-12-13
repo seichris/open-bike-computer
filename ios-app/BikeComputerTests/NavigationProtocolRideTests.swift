@@ -3937,6 +3937,7 @@ extension NavigationProtocolTests {
     }
 
     static func testBLEManagerRequiresNavigationReadinessForWrites() {
+        let clear = WatchRidePacketEncoderV1.navigationIdlePacket
         do {
             let owner = BLEManager()
             owner.isConnected = true
@@ -3951,15 +3952,21 @@ extension NavigationProtocolTests {
             let caps = Data("CAPS".utf8) + Data([DeviceBLEProtocol.deviceCapabilitiesVersion])
             assertEqual(wire, [caps], "Capabilities go first at sign-in")
             owner.setPhoneNavigationActive(true)
-            _ = owner.sendNavigationData("2|120|Turn left")
+            assert(!owner.sendNavigationData("2|120|Turn left"),
+                   "A turn cannot be encoded before the device reports its language")
+            // A clear is valid for every firmware and uses the same priority lane.
+            assert(owner.sendNavigationData(clear), "A pending clear queues before CAP2")
             assert(wire == [caps] && commands.isEmpty, "No ride or claim before a capability answer")
             _ = owner.requestDeviceCapabilities()
             assert(wire == [caps, caps], "Held priority ride cannot starve capability recovery")
             owner.finishOwnerNegotiationForTesting()
             assert(commands.first?.hasPrefix("LINK_STATUS|") == true &&
                    commands.last == "LEASE_CLAIM" && wire == [caps, caps], "Claim waits for fresh capabilities")
+            owner.configureDeviceLanguageForTesting()
             owner.injectLeaseResponseForTesting("LEASE_OK")
-            assertEqual(wire.last, Data("2|120|Turn left".utf8), "Grant releases pending ride")
+            assertEqual(wire, [caps, caps, Data(clear.utf8)], "Grant releases only the pending clear")
+            assert(owner.sendNavigationData("2|120|Turn left"), "A negotiated turn uses the granted lease")
+            assertEqual(wire.last, Data("2|120|Turn left".utf8), "The current turn reaches the writer")
             owner.clearConnectionStateForTesting()
             owner.isConnected = true
             owner.isNavigationReady = true
@@ -3970,6 +3977,8 @@ extension NavigationProtocolTests {
             commands.removeAll()
             owner.installOwnerSessionForTesting(yielded: true) { commands.append($0) }
             owner.finishOwnerNegotiationForTesting()
+            owner.configureDeviceLanguageForTesting()
+            assert(owner.navigationTurnsAllowed, "The restored yield test has a valid language")
             let before = wire
             _ = owner.sendNavigationData("2|120|Turn left")
             _ = owner.sendGPSPosition(lat: 25, lon: 55)
@@ -4019,6 +4028,9 @@ extension NavigationProtocolTests {
                 UInt8((shippingFlags >> 8) & 0xFF),
                 UInt8((shippingFlags >> 16) & 0xFF),
                 UInt8((shippingFlags >> 24) & 0xFF),
+                // Shipping firmware advertises the language bit without explicit leases.
+                3, 4, 0, 0x40, 0, 0,
+                7, 5, 1, 0x7F, 0, 0, 2,
             ])
             assert(shipping.handleDeviceCapabilitiesNotification(shippingCAP2),
                    "Shipping CAP2 with scoped Watch and ride automation is accepted")
@@ -4063,6 +4075,8 @@ extension NavigationProtocolTests {
             shipping.setPhoneRecording(true)
             assert(shipping.sendNavigationData("2|120|Turn left"),
                    "Navigation writes succeed on shipping firmware")
+            assertEqual(wire.last, Data("2|120|Turn left".utf8),
+                        "Shipping firmware gets a negotiated turn without a lease command")
             shipping.setPhoneNavigationActive(false)
             shipping.setPhoneRecording(false)
             assertEqual(shipping.rideTransportPhase, .ready,
@@ -4231,6 +4245,7 @@ extension NavigationProtocolTests {
             ))
             phone1.authenticateOwnerSessionForTesting { cmds1.append($0) }
             phone1.finishOwnerNegotiationForTesting(explicit: true)
+            phone1.configureDeviceLanguageForTesting()
             let startupNonce = statusNonce(from: cmds1)
             // Watch is running autonomously; phone tries to start navigation and gets lease_reserved.
             phone1.setPhoneNavigationActive(true)
@@ -4297,6 +4312,7 @@ extension NavigationProtocolTests {
             assert(!relaunched.watchLeadsRide && !defaults.bool(forKey: legacyKey),
                    "Fresh reconnect clears stale legacy ble.watchLead.v1.<id> and starts un-yielded")
             relaunched.finishOwnerNegotiationForTesting(explicit: true)
+            relaunched.configureDeviceLanguageForTesting()
             let freshReconnectNonce = statusNonce(from: cmds2)
             assert(freshReconnectNonce != secondBusyNonce)
             relaunched.injectLeaseResponseForTesting("LINK_STATUS|\(freshReconnectNonce)|1|stored|0|0")
@@ -4501,10 +4517,12 @@ extension NavigationProtocolTests {
             legacy.continueOnPhone()
             assert(!legacy.watchLeadsRide && legacyCmds.isEmpty,
                    "Pre-Watch continueOnPhone clears yield locally without sending LEASE_CLAIM")
-            assert(legacy.sendNavigationData("2|50|Arrive"),
-                   "Pre-Watch firmware writes navigation immediately after continueOnPhone")
-            assertEqual(legacyWire.last, Data("2|50|Arrive".utf8),
-                        "Pre-Watch navigation packet flushes after continueOnPhone")
+            let legacyBefore = legacyWire.count
+            assert(!legacy.sendNavigationData("2|50|Arrive"),
+                   "Handback does not add support for two-part turns to older firmware")
+            assertEqual(legacyWire.count, legacyBefore, "An unsupported turn stays off the wire")
+            assert(legacy.sendNavigationData(clear), "A legacy clear writes immediately after handback")
+            assertEqual(legacyWire.last, Data(clear.utf8), "The navigation clear reaches the legacy writer")
             legacy.clearConnectionStateForTesting()
 
             // 4. Scoped-Watch non-explicit firmware (!explicit, supportsScopedWatchController):
@@ -4537,10 +4555,12 @@ extension NavigationProtocolTests {
             scopedLegacy.injectLeaseResponseForTesting("LEASE_OK")
             assert(!scopedLegacy.watchLeadsRide,
                    "Scoped-Watch non-explicit LEASE_OK clears yield")
-            assert(scopedLegacy.sendNavigationData("2|40|Finish"),
-                   "Scoped-Watch non-explicit firmware writes navigation after handback")
-            assertEqual(scopedWire.last, Data("2|40|Finish".utf8),
-                        "Scoped-Watch non-explicit navigation packet flushes after handback")
+            let scopedLegacyBefore = scopedWire.count
+            assert(!scopedLegacy.sendNavigationData("2|40|Finish"),
+                   "Handback does not add support for two-part turns to older firmware")
+            assertEqual(scopedWire.count, scopedLegacyBefore, "An unsupported turn stays off the wire")
+            assert(scopedLegacy.sendNavigationData(clear), "A legacy clear writes immediately after handback")
+            assertEqual(scopedWire.last, Data(clear.utf8), "The navigation clear reaches the legacy writer")
             scopedLegacy.setPhoneNavigationActive(true)
             scopedLegacy.setPhoneNavigationActive(false)
             assert(!scopedCmds.contains("LEASE_RELEASE"),
