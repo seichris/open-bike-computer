@@ -87,5 +87,33 @@ int main() {
          static_cast<uint32_t>(lossNearWrap + graceMaxMs));
   assert(graceExpired(static_cast<uint32_t>(lossNearWrap + graceMaxMs),
                       static_cast<uint32_t>(lossNearWrap + graceMaxMs)));
+
+  // Extension eligibility requires an active, unexpired window with no
+  // authenticated owner already connected (protects two-link Watch connects).
+  assert(mayExtendForLink(true, false, 11000, 16000));
+  assert(!mayExtendForLink(false, false, 11000, 16000));
+  assert(!mayExtendForLink(true, true, 11000, 16000));
+  assert(!mayExtendForLink(true, false, 16000, 16000));
+  assert(!mayExtendForLink(true, false, 17000, 16000));
+
+  // Multi-reconnect recovery under load extends past 15 s up to the 45 s cap
+  // and still expires cleanly if the owner never authenticates.
+  const uint32_t lossAt = 5000;
+  uint32_t deadline = lossAt + graceMs; // 20000
+  assert(mayExtendForLink(true, false, lossAt + 10000, deadline));
+  deadline = extendedDeadlineMs(lossAt + 10000, lossAt, deadline);
+  assert(deadline == lossAt + 25000);
+  // Second slow reconnect at +23 s (past original 15 s window) still extends.
+  assert(mayExtendForLink(true, false, lossAt + 23000, deadline));
+  deadline = extendedDeadlineMs(lossAt + 23000, lossAt, deadline);
+  assert(deadline == lossAt + 38000);
+  // Third reconnect at +35 s hits the 45 s hard cap.
+  assert(mayExtendForLink(true, false, lossAt + 35000, deadline));
+  deadline = extendedDeadlineMs(lossAt + 35000, lossAt, deadline);
+  assert(deadline == lossAt + graceMaxMs);
+  // Once the 45 s cap is reached, another arriving link cannot extend or revive.
+  assert(!mayExtendForLink(true, false, lossAt + graceMaxMs, deadline));
+  assert(extendedDeadlineMs(lossAt + graceMaxMs, lossAt, deadline) == deadline);
+  assert(graceExpired(lossAt + graceMaxMs, deadline));
   return 0;
 }

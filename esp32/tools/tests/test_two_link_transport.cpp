@@ -189,9 +189,205 @@ static void bondLifecycle() {
   assert(!store.keys && lifecycle.state() == State::None);
 }
 
+static void bondAdmission() {
+  using namespace music_bond;
+  constexpr int kAuthErr = 5;
+  constexpr uint64_t kRpaPeer = 0x100000000001ULL;
+  constexpr uint64_t kIdentityPeer = 0x100000000002ULL;
+  constexpr uint64_t kOtherPeer = 0x100000000003ULL;
+
+  TestStore store;
+  const Owner owner{7};
+  Registry registry;
+  const auto ownerKey = registry.admit(1, 0, kRpaPeer, true);
+  registry.setSession(ownerKey, Role::Owner, 10, 0);
+  const auto watchKey = registry.admit(2, 0, kOtherPeer, true);
+  registry.setSession(watchKey, Role::Watch, 20, 0);
+  auto phone = registry.find(ownerKey);
+  auto watch = registry.find(watchKey);
+
+  Admission admission;
+  assert(admission.configure(store, owner, false));
+  assert(admission.state() == State::None);
+
+  // Store writes outside an authorized fresh pairing event are always denied.
+  int writeCalls = 0;
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  assert(writeCalls == 0);
+
+  // Closed window: NimBLE 1.4.3 (status=0, restore=0, bonded=0, desc.bonded=1) rejects.
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 100) == Proof::Reject);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  assert(writeCalls == 0);
+
+  // Open owner pairing window: non-bonding encryption (desc.bonded=0) still rejects,
+  // even if a caller erroneously passes bondedArg=true.
+  assert(admission.begin(phone, false, 100));
+  assert(admission.allowRepeatPairing(phone, 101));
+  assert(!admission.allowRepeatPairing(watch, 101));
+  admission.enterEncEvent({phone.handle, 0, false, true, true, true, false});
+  assert(admission.observe(store, phone, true, kRpaPeer, 102) == Proof::Reject);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  assert(writeCalls == 0);
+
+  // conn_find failure fails closed.
+  admission.enterEncEvent({phone.handle, 0, false, false, false, false, false});
+  assert(admission.observe(store, phone, true, kRpaPeer, 103) == Proof::Reject);
+  admission.exitEncEvent();
+
+  // Watch link cannot hijack an open owner pairing window, nor mismatched handle.
+  admission.enterEncEvent({watch.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, watch, true, kOtherPeer, 104) == Proof::Reject);
+  assert(admission.observe(store, phone, true, kRpaPeer, 104) == Proof::Reject);
+  admission.exitEncEvent();
+
+  // F7 regression: NimBLE-Arduino 1.4.3 fresh pairing calls ble_gap_enc_event
+  // with status=0, restore=0, bonded=0 while desc.sec_state.encrypted=1 and
+  // desc.sec_state.bonded=1, before resolving peer_id_addr and persisting keys.
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 105) == Proof::AwaitKeys);
+  admission.exitEncEvent();
+  assert(admission.pending());
+  assert(!admission.allowRepeatPairing(phone, 105));
+  assert(admission.change(store, Action::Retire, false) == Result::Denied);
+
+  // NimBLE persists our_sec then peer_sec with the resolved identity address.
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    store.keys = kIdentityPeer;
+    return 0;
+  }) == 0);
+  // One-shot: a second our_sec write is denied.
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  // Mismatched peer_sec identity is denied without invoking the store write.
+  Admission mismatch = admission;
+  assert(mismatch.writePeerSec(kOtherPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == 0);
+  // One-shot: a second peer_sec write is denied.
+  assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  assert(writeCalls == 2);
+
+  // Next host event resolves identity and commits the bond.
+  auto completedLink = phone;
+  const auto ok = admission.finish(
+      store, completedLink, {true, true, true, kIdentityPeer}, owner, 106);
+  assert(ok.current && ok.accepted);
+  assert(!admission.pending() && !admission.pairing());
+  assert(admission.state() == State::Active);
+  assert(admission.peer() == kIdentityPeer);
+  assert(completedLink.encrypted && completedLink.peerKey == kIdentityPeer);
+  assert(store.stored.state == State::Active && store.stored.peer == kIdentityPeer);
+
+  // Reconnect restore (status=0, restore=1, bonded=1) proves the stored bond
+  // without authorizing new key writes.
+  admission.enterEncEvent({phone.handle, 0, true, true, true, true, true});
+  assert(admission.observe(store, phone, true, kIdentityPeer, 200) == Proof::Restored);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    ++writeCalls;
+    return 0;
+  }) == kAuthErr);
+  assert(writeCalls == 2);
+
+  // Missing key writes (e.g., SM did not persist keys) fail closed in finish(),
+  // preserving the previously active bond's keys.
+  assert(admission.begin(phone, false, 300));
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 301) == Proof::AwaitKeys);
+  admission.exitEncEvent();
+  auto noWritesLink = phone;
+  noWritesLink.encrypted = false;
+  const auto noWrites = admission.finish(
+      store, noWritesLink, {true, true, true, kIdentityPeer}, owner, 302);
+  assert(noWrites.current && !noWrites.accepted && noWritesLink.encrypted);
+  assert(admission.state() == State::Active && store.keys == kIdentityPeer);
+
+  // Store write error fails closed and cleans up the unapproved peer's keys.
+  assert(admission.begin(phone, false, 400));
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 401) == Proof::AwaitKeys);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kOtherPeer, true, kAuthErr, [&] {
+    store.keys = kOtherPeer;
+    return 0;
+  }) == 0);
+  assert(admission.writePeerSec(kOtherPeer, true, kAuthErr, [] { return 1; }) == 1);
+  auto writeErrLink = phone;
+  const auto writeErr = admission.finish(
+      store, writeErrLink, {true, true, true, kOtherPeer}, owner, 402);
+  assert(writeErr.current && !writeErr.accepted);
+  assert(store.keys == 0 && admission.state() == State::Active);
+
+  // Resolved identity mismatch at finish fails closed and wipes unauthorized keys.
+  store.keys = kIdentityPeer;
+  assert(admission.begin(phone, false, 500));
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 501) == Proof::AwaitKeys);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kOtherPeer, true, kAuthErr, [&] {
+    store.keys = kOtherPeer;
+    return 0;
+  }) == 0);
+  assert(admission.writePeerSec(kOtherPeer, true, kAuthErr, [] { return 0; }) == 0);
+  auto wrongIdLink = phone;
+  const auto wrongId = admission.finish(
+      store, wrongIdLink, {true, true, true, kIdentityPeer}, owner, 502);
+  assert(wrongId.current && !wrongId.accepted);
+  assert(store.keys == 0);
+
+  // forget() while finishEvent is queued still lets finish() report current=true,
+  // accepted=false so the caller disconnects the link, and leaves no keys stored.
+  assert(admission.configure(store, owner, false));
+  assert(admission.state() == State::None);
+  assert(admission.begin(phone, false, 600));
+  admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
+  assert(admission.observe(store, phone, true, kRpaPeer, 601) == Proof::AwaitKeys);
+  admission.exitEncEvent();
+  assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
+    store.keys = kIdentityPeer;
+    return 0;
+  }) == 0);
+  assert(admission.writePeerSec(kIdentityPeer, true, kAuthErr, [] { return 0; }) == 0);
+  admission.forget(store);
+  auto forgottenLink = phone;
+  const auto forgotten = admission.finish(
+      store, forgottenLink, {true, true, true, kIdentityPeer}, owner, 602);
+  assert(forgotten.current && !forgotten.accepted);
+  assert(store.keys == 0 && admission.state() == State::None);
+}
+
 int main() {
   radioAndTransport();
   classification();
   bondLifecycle();
+  bondAdmission();
   std::cout << "Two-link transport and bond lifecycle checks passed\n";
 }

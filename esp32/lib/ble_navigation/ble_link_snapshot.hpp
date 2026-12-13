@@ -32,6 +32,12 @@ struct Recipient {
   // Zero is permitted for a pre-authentication response. A receipt is
   // already sealed for the former owner when deregistration clears its keys.
   bool finalReceipt = false;
+
+  constexpr bool operator==(Recipient b) const {
+    return link == b.link && session == b.session &&
+           finalReceipt == b.finalReceipt;
+  }
+  constexpr bool operator!=(Recipient b) const { return !(*this == b); }
 };
 
 struct Link : Key {
@@ -108,6 +114,11 @@ public:
       if (s.connected && !s.closing && s.role == role) return s;
     return {};
   }
+  Link writer() const {
+    for (const auto &s : slots_)
+      if (s.connected && !s.closing && s.signedIn() && s.writer) return s;
+    return {};
+  }
   Link media() const {
     for (const auto &s : slots_)
       if (s.connected && !s.closing && s.media && s.encrypted) return s;
@@ -146,8 +157,13 @@ public:
       s.windowStartMs = now;
       s.session = session;
       s.role = role;
+      s.writer = false;
       s.clientVersion = 0;
     });
+  }
+  void setWriter(Key key) {
+    for (auto &s : slots_)
+      if (s.connected) s.writer = s.signedIn() && !s.closing && s == key;
   }
   void restartWindow(Key key, uint32_t start) {
     update(key, [&](Link &s) {

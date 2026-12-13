@@ -135,6 +135,54 @@ void noLinkNeverMatches() {
   assert(stack.terminated.empty());
 }
 
+void writerSelectionAndSessionResetStayScopedToActiveLink() {
+  using ble_link_snapshot::Role;
+  Registry registry;
+
+  // Watch-only writer: owner slot is empty, writer is Watch.
+  const auto watchOnly = registry.admit(4, 100, 0xAA, false);
+  assert(watchOnly.valid());
+  assert(registry.setSession(watchOnly, Role::Watch, 501, 101));
+  registry.setWriter(watchOnly);
+  assert(!registry.byRole(Role::Owner).connected);
+  const Link activeWatch = registry.writer();
+  assert(activeWatch == watchOnly && activeWatch.role == Role::Watch &&
+         activeWatch.session == 501 && activeWatch.writer);
+
+  // Two-link handoff: Owner joins, Watch remains writer until explicit handoff.
+  registry.remove(watchOnly);
+  const auto phone = registry.admit(1, 200, 0xBB, true);
+  const auto watch = registry.admit(2, 201, 0xCC, true);
+  assert(registry.setSession(phone, Role::Owner, 601, 202));
+  assert(registry.setSession(watch, Role::Watch, 602, 203));
+  registry.setWriter(watch);
+  assert(registry.writer() == watch && !registry.byRole(Role::Owner).writer);
+  assert(registry.writer().recipient() != registry.byRole(Role::Owner).recipient());
+
+  // Handoff clears previous writer and assigns the new writer.
+  registry.setWriter(phone);
+  assert(registry.writer() == phone && !registry.find(watch).writer);
+
+  // Changing or clearing a session clears stale writer status immediately.
+  assert(registry.setSession(phone, Role::Owner, 603, 204));
+  assert(!registry.writer().connected && !registry.find(phone).writer);
+  registry.setWriter(phone);
+  assert(registry.writer() == phone);
+  assert(registry.setSession(phone, Role::Unknown, 0, 205));
+  assert(!registry.writer().connected);
+
+  // Unsigned-in or closing links cannot be selected as writer.
+  registry.setWriter(phone);
+  assert(!registry.writer().connected);
+  assert(registry.setSession(phone, Role::Owner, 604, 206));
+  registry.setWriter(phone);
+  assert(registry.writer() == phone);
+  assert(registry.update(phone, [](Link &slot) { slot.closing = true; }));
+  assert(!registry.writer().connected);
+  registry.setWriter(phone);
+  assert(!registry.writer().connected);
+}
+
 } // namespace
 
 int main() {
@@ -172,6 +220,7 @@ int main() {
   signInRetiresTheOldDeadline();
   lateDisconnectForAnOlderHandleKeepsTheCurrentLink();
   noLinkNeverMatches();
+  writerSelectionAndSessionResetStayScopedToActiveLink();
   std::puts("ble link snapshot tests passed");
   return 0;
 }

@@ -741,11 +741,7 @@ static Link ownerLink() {
   return readLink([](const Registry &r) { return r.byRole(LinkRole::Owner); });
 }
 static Link writerLink() {
-  return readLink([](const Registry &r) {
-    for (const auto &slot : r.slots())
-      if (slot.connected && slot.writer && !slot.closing) return slot;
-    return Link{};
-  });
+  return readLink([](const Registry &r) { return r.writer(); });
 }
 static Link representativeLink() {
   return readLink([](const Registry &r) {
@@ -2231,11 +2227,7 @@ static bool publishWriterLocked(uint32_t now) {
       generation, std::memory_order_acq_rel);
   if (before == generation) return false;
   const auto writer = deviceOwnership.rideWriter(now);
-  withLinkRegistry(portMAX_DELAY, [&](Registry &r) {
-    for (const auto &s : r.slots())
-      if (s.connected)
-        r.update(s, [&](Link &slot) { slot.writer = slot == writer; });
-  });
+  withLinkRegistry(portMAX_DELAY, [&](Registry &r) { r.setWriter(writer); });
   advanceRidePayloadGeneration();
   return true;
 }
@@ -2549,12 +2541,16 @@ static uint8_t deferredNotificationDepth() {
 }
 
 static uint8_t deferredNotificationAvailableCapacity(
-    NotificationKind kind = NotificationKind::Bulk) {
-  const Link owner = ownerLink();
+    const Link &target, NotificationKind kind = NotificationKind::Bulk) {
   portENTER_CRITICAL(&deferredNotificationMux);
-  const uint8_t available = notificationQueues.available(owner, kind);
+  const uint8_t available = notificationQueues.available(target, kind);
   portEXIT_CRITICAL(&deferredNotificationMux);
   return available;
+}
+
+static uint8_t deferredNotificationAvailableCapacity(
+    NotificationKind kind = NotificationKind::Bulk) {
+  return deferredNotificationAvailableCapacity(ownerLink(), kind);
 }
 // END deferred notification enqueue
 
@@ -2775,6 +2771,7 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   const Link link = target.link.valid() ? lookupLink(target.link)
       : expected.sessionGeneration ? writerLink() : ownerLink();
   if (!link.signedIn() || link.closing || (target.link.valid() && !link.owns(target)) ||
+      (expected.sessionGeneration != 0 && !link.writer) ||
       deviceOwnership.sessionId(link) != link.session) {
     xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Fenced;
@@ -2789,7 +2786,7 @@ static AuthenticatedNotifyResult notifyAuthenticatedPayloadResult(
   }
   // Avoid spending a sequence number if a concurrent reply took space.
   if (kind == NotificationKind::Bulk &&
-      deferredNotificationAvailableCapacity(kind) == 0) {
+      deferredNotificationAvailableCapacity(link, kind) == 0) {
     xSemaphoreGive(deviceOwnershipMutex);
     return AuthenticatedNotifyResult::Unavailable;
   }
@@ -3147,6 +3144,7 @@ static uint32_t currentAuthoritativeRideLeaseGeneration(
 struct PendingRideAcknowledgement {
   uint8_t payload[ride_delivery_protocol::ACK_SIZE]{};
   ride_command_admission::Authorization authorization{};
+  Recipient recipient{};
   uint8_t commandClass = 0;
   uint8_t attempts = 0;
   uint32_t pendingSince = 0;
@@ -3189,26 +3187,36 @@ static void notifyRideDeliveryAcknowledgement(
     Serial.println("BLE Ride Delivery: acknowledgement encoding failed");
     return;
   }
-  if (notifyAuthenticatedPayload(
-          mapTransferStatusCharacteristic, device_ownership::AuthenticatedChannel::Navigation,
-          payload, length, "ride delivery", {ridePayloadGeneration.load(std::memory_order_acquire),
-                                             acknowledgement.leaseGeneration}))
-    return;
-  Serial.println("BLE Ride Delivery: acknowledgement queue failed; the loop "
-                 "task resends it");
-  const uint8_t commandClass = static_cast<uint8_t>(acknowledgement.type);
-  // The session and lease this acknowledgement belongs to. The lease is the
-  // one the command was admitted or noted under. The session is read here,
-  // where the outcome is emitted: the host task for most commands, the loop
-  // task for route acknowledgements. A replacement before this read also moves
-  // the lease (a release makes it 0), so the resend fence still rejects it.
+  // The session, lease and writer link this acknowledgement belongs to. The
+  // lease is the one the command was admitted or noted under. The session and
+  // writer are read once here, where the outcome is emitted, so capacity checks
+  // and retries stay pinned to the same authorized recipient and an already
+  // fenced session never schedules retries.
+  const Link writer = writerLink();
   const ride_command_admission::Authorization authorization{
       ridePayloadGeneration.load(std::memory_order_acquire),
       acknowledgement.leaseGeneration};
+  if (!writer.signedIn() || authorization.sessionGeneration == 0 ||
+      authorization.leaseGeneration == 0) {
+    return;
+  }
+  const Recipient recipient = writer.recipient();
+  const AuthenticatedNotifyResult result = notifyAuthenticatedPayloadResult(
+      mapTransferStatusCharacteristic,
+      device_ownership::AuthenticatedChannel::Navigation, payload, length,
+      authorization, NotificationKind::Control, recipient);
+  if (result == AuthenticatedNotifyResult::Queued ||
+      result == AuthenticatedNotifyResult::Fenced) {
+    return;
+  }
+  Serial.println("BLE Ride Delivery: acknowledgement queue failed; the loop "
+                 "task resends it");
+  const uint8_t commandClass = static_cast<uint8_t>(acknowledgement.type);
   const uint32_t now = millis();
   portENTER_CRITICAL(&pendingRideAcknowledgementMux);
   std::memcpy(pendingRideAcknowledgement.payload, payload, length);
   pendingRideAcknowledgement.authorization = authorization;
+  pendingRideAcknowledgement.recipient = recipient;
   pendingRideAcknowledgement.commandClass = commandClass;
   pendingRideAcknowledgement.attempts = 0;
   pendingRideAcknowledgement.pendingSince = now;
@@ -3235,13 +3243,25 @@ static void resendPendingRideAcknowledgement() {
   auto result = AuthenticatedNotifyResult::Unavailable;
   uint8_t attempts = copy.attempts;
   if (!expired) {
-    if (deferredNotificationAvailableCapacity(NotificationKind::Control) == 0)
-      return;
-    result = notifyAuthenticatedPayloadResult(
-        mapTransferStatusCharacteristic,
-        device_ownership::AuthenticatedChannel::Navigation, copy.payload,
-        sizeof(copy.payload), copy.authorization);
-    ++attempts;
+    const Link recipientLink = lookupLink(copy.recipient.link);
+    const bool stillAuthorizedWriter =
+        recipientLink.owns(copy.recipient) && recipientLink.signedIn() &&
+        recipientLink.writer &&
+        copy.authorization.sessionGeneration ==
+            ridePayloadGeneration.load(std::memory_order_acquire);
+    if (!stillAuthorizedWriter) {
+      result = AuthenticatedNotifyResult::Fenced;
+    } else {
+      if (deferredNotificationAvailableCapacity(recipientLink,
+                                                NotificationKind::Control) == 0)
+        return;
+      result = notifyAuthenticatedPayloadResult(
+          mapTransferStatusCharacteristic,
+          device_ownership::AuthenticatedChannel::Navigation, copy.payload,
+          sizeof(copy.payload), copy.authorization, NotificationKind::Control,
+          copy.recipient);
+      ++attempts;
+    }
   }
   const bool finished = expired || result != AuthenticatedNotifyResult::Unavailable ||
                         attempts >= kRideAcknowledgementResends;
@@ -3250,6 +3270,7 @@ static void resendPendingRideAcknowledgement() {
   // A newer failure replaced the slot meanwhile: leave that one alone.
   current = pendingRideAcknowledgement.pending &&
             pendingRideAcknowledgement.pendingSince == copy.pendingSince &&
+            pendingRideAcknowledgement.recipient == copy.recipient &&
             pendingRideAcknowledgement.authorization.sessionGeneration ==
                 copy.authorization.sessionGeneration &&
             pendingRideAcknowledgement.authorization.leaseGeneration ==
@@ -5267,6 +5288,20 @@ static void rebindTransferAfterLinkGrace() {
     recordTransferLinkGrace("rebound", elapsedMs);
   }
 }
+
+// BEGIN transfer link grace connect extension
+static void extendTransferLinkGraceForConnect(uint32_t nowMs) {
+  if (ownerLink().signedIn())
+    return;
+  // A link appearing while a transfer's link-loss grace window is open
+  // moves its deadline (policy-bounded); the owner's reconnect under
+  // transfer load has been seen to need several links.
+  const uint32_t graceRemainingMs =
+      deviceTransferHttp.extendBleLinkGraceForLink(nowMs);
+  if (graceRemainingMs != 0)
+    recordTransferLinkGrace("extended", graceRemainingMs);
+}
+// END transfer link grace connect extension
 
 static void processPendingTransferControl() {
   if (pendingTransferControl.empty()) return;
@@ -7785,6 +7820,7 @@ public:
       stats.lastConnectMs = now;
     });
     ride_diagnostics::record(ride_diagnostics::Level::Info, "ble", "connected", "{}");
+    extendTransferLinkGraceForConnect(millis());
     queueOwnershipUiUpdate();
     refreshLinkAdvertising();
     ui_scheduler::notify(ui_scheduler::WakeReason::Ble);

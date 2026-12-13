@@ -66,7 +66,7 @@ static void *deviceOwnershipMutex = &ownershipLockToken;
 static void *notificationTransportMutex = &transportLockToken;
 static ble_link_snapshot::Registry links;
 static Link ownerLink() { return links.byRole(ble_link_snapshot::Role::Owner); }
-static Link writerLink() { return ownerLink(); }
+static Link writerLink() { return links.writer(); }
 static Link lookupLink(Key key) { return links.find(key); }
 static std::atomic<uint32_t> ridePayloadGeneration{5};
 static uint32_t currentLease = 3;
@@ -90,16 +90,24 @@ static bool isNimbleCallbackContext() { return false; }
 static uint32_t now = 1000;
 static uint32_t millis() { return now; }
 static uint32_t protectedSession, protectedLease;
+static Key protectedLink;
+static int protectCalls = 0;
 
 struct OwnershipStub {
   uint64_t sessionId(Key link) { return lookupLink(link).session; }
-  uint32_t authenticatedRideLeaseGeneration(uint32_t, Key) { return currentLease; }
-  bool isSessionAuthenticated(Key) { return bleSessionAuthenticated; }
+  uint32_t authenticatedRideLeaseGeneration(uint32_t, Key link) {
+    return lookupLink(link).writer ? currentLease : 0;
+  }
+  bool isSessionAuthenticated(Key link) {
+    return bleSessionAuthenticated && lookupLink(link).signedIn();
+  }
   bool protectAuthenticatedPayload(device_ownership::AuthenticatedChannel,
                                    const std::string &payload,
-                                   std::string &frame, Key) {
+                                   std::string &frame, Key link) {
     protectedSession = ridePayloadGeneration.load();
     protectedLease = currentLease;
+    protectedLink = link;
+    ++protectCalls;
     frame = payload;
     return true;
   }
@@ -162,29 +170,59 @@ static ride_delivery_protocol::Acknowledgement acknowledgement(uint32_t lease) {
   return value;
 }
 
-static void reset(uint32_t session, uint32_t lease) {
+static void resetCommon(uint32_t session, uint32_t lease) {
   ridePayloadGeneration = session;
   currentLease = lease;
   bleSessionAuthenticated = true;
   lockAvailable = true;
   lockAttempts = 0;
+  protectCalls = 0;
+  protectedLink = {};
   whileTakingLock = nullptr;
   links = {};
-  const auto ready = links.admit(1, 0, 100, true);
-  assert(links.setSession(ready, ble_link_snapshot::Role::Owner, session, 0));
   notificationQueues = {};
   deferredNotificationDrops = 0;
   ride_diagnostics::records.clear();
   pendingRideAcknowledgement = {};
 }
 
+static void reset(uint32_t session, uint32_t lease) {
+  resetCommon(session, lease);
+  const auto ready = links.admit(1, 0, 100, true);
+  assert(links.setSession(ready, ble_link_snapshot::Role::Owner, session, 0));
+  links.setWriter(ready);
+}
+
+static Link resetWatchOnly(uint32_t session, uint32_t lease) {
+  resetCommon(session, lease);
+  const auto watch = links.admit(2, 0, 200, false);
+  assert(links.setSession(watch, ble_link_snapshot::Role::Watch, session, 0));
+  links.setWriter(watch);
+  assert(!ownerLink().connected && writerLink() == watch);
+  return links.find(watch);
+}
+
+static void resetTwoLinkWatchWriter(uint32_t ownerSession, uint32_t watchSession,
+                                    uint32_t lease, Link &ownerOut, Link &watchOut) {
+  resetCommon(watchSession, lease);
+  const auto owner = links.admit(1, 0, 100, true);
+  assert(links.setSession(owner, ble_link_snapshot::Role::Owner, ownerSession, 0));
+  const auto watch = links.admit(2, 0, 200, true);
+  assert(links.setSession(watch, ble_link_snapshot::Role::Watch, watchSession, 0));
+  links.setWriter(watch);
+  ownerOut = links.find(owner);
+  watchOut = links.find(watch);
+  assert(ownerLink() == ownerOut && writerLink() == watchOut);
+}
+
 // The first notification fails (lock busy inside the NimBLE callback), so
 // the acknowledgement waits for the loop task.
 static void pendOldAcknowledgement(uint32_t lease) {
+  const uint8_t depthBefore = notificationQueues.depth();
   lockAvailable = false;
   notifyRideDeliveryAcknowledgement(acknowledgement(lease));
   lockAvailable = true;
-  assert(notificationQueues.depth() == 0);
+  assert(notificationQueues.depth() == depthBefore);
   assert(pendingRideAcknowledgement.pending);
 }
 
@@ -341,6 +379,158 @@ int main() {
   resendPendingRideAcknowledgement();
   assert(notificationQueues.depth() == 0 && !pendingRideAcknowledgement.pending);
   assert(lastRecordIs("fenced"));
+
+  // Watch-only writer (no owner connected, including single-link shipping
+  // profiles): pending ACK resends must check Watch's outbox, never the empty
+  // owner link, and deliver directly to Watch.
+  {
+    const Link watch = resetWatchOnly(20, 3);
+    assert(deferredNotificationAvailableCapacity() == 0);
+    assert(deferredNotificationAvailableCapacity(watch, NotificationKind::Control) ==
+           kDeferredNotificationCapacity);
+    pendOldAcknowledgement(3);
+    resendPendingRideAcknowledgement();
+    assert(!pendingRideAcknowledgement.pending && lastRecordIs("resent"));
+    assert(protectedLink == watch && notificationQueues.depth() == 1);
+    const auto delivered = drainOne();
+    assert(delivered.recipient == watch.recipient());
+    assert(delivered.length == ride_delivery_protocol::ACK_SIZE);
+
+    // Watch queue full: polling must wait without consuming attempts, then
+    // resend as soon as one Watch frame drains while ownerLink() stays empty.
+    const Link fullWatch = resetWatchOnly(21, 4);
+    for (int i = 0; i < kDeferredNotificationCapacity; ++i) {
+      assert(enqueueDeferredNotification(mapTransferStatusCharacteristic, fullWatch,
+                                         &control, 1, NotificationKind::Control));
+    }
+    notifyRideDeliveryAcknowledgement(acknowledgement(4));
+    assert(pendingRideAcknowledgement.pending && lastRecordIs("queue_failed"));
+    for (int i = 0; i < 10; ++i) resendPendingRideAcknowledgement();
+    assert(pendingRideAcknowledgement.pending && pendingRideAcknowledgement.attempts == 0);
+    assert(!ownerLink().connected && deferredNotificationAvailableCapacity() == 0);
+    drainOne();
+    resendPendingRideAcknowledgement();
+    assert(!pendingRideAcknowledgement.pending && lastRecordIs("resent"));
+    assert(protectedLink == fullWatch);
+    assert(notificationQueues.depth() == kDeferredNotificationCapacity);
+  }
+
+  // Two links active (Owner + Watch), Watch is the ride writer:
+  // 1) A full Owner outbox must not starve Watch ACK resends or Bulk sends.
+  // 2) An empty Owner outbox with a full Watch outbox must not burn Watch's
+  //    resend attempts or a Bulk sequence number.
+  {
+    Link owner, watch;
+    resetTwoLinkWatchWriter(100, 200, 5, owner, watch);
+    for (int i = 0; i < kDeferredNotificationCapacity; ++i) {
+      assert(enqueueDeferredNotification(mapTransferStatusCharacteristic, owner,
+                                         &control, 1, NotificationKind::Control));
+    }
+    assert(deferredNotificationAvailableCapacity() == 0);
+    assert(deferredNotificationAvailableCapacity(watch, NotificationKind::Control) ==
+           kDeferredNotificationCapacity);
+    pendOldAcknowledgement(5);
+    resendPendingRideAcknowledgement();
+    assert(!pendingRideAcknowledgement.pending && lastRecordIs("resent"));
+    assert(protectedLink == watch);
+    assert(notificationQueues.depth() == kDeferredNotificationCapacity + 1);
+
+    // Bulk admission for Watch must check Watch's queue, not Owner's full queue.
+    const uint8_t bulkByte = 7;
+    assert(notifyAuthenticatedPayloadResult(
+               mapTransferStatusCharacteristic,
+               device_ownership::AuthenticatedChannel::Navigation, &bulkByte, 1,
+               {}, NotificationKind::Bulk, watch.recipient()) ==
+           AuthenticatedNotifyResult::Queued);
+
+    // Reverse: Owner outbox empty, Watch outbox full.
+    resetTwoLinkWatchWriter(101, 201, 6, owner, watch);
+    for (int i = 0; i < kDeferredNotificationCapacity; ++i) {
+      assert(enqueueDeferredNotification(mapTransferStatusCharacteristic, watch,
+                                         &control, 1, NotificationKind::Control));
+    }
+    assert(deferredNotificationAvailableCapacity() == kDeferredNotificationCapacity - 1);
+    assert(deferredNotificationAvailableCapacity(watch, NotificationKind::Control) == 0);
+    notifyRideDeliveryAcknowledgement(acknowledgement(6));
+    assert(pendingRideAcknowledgement.pending && lastRecordIs("queue_failed"));
+    for (int i = 0; i < 10; ++i) resendPendingRideAcknowledgement();
+    assert(pendingRideAcknowledgement.pending && pendingRideAcknowledgement.attempts == 0);
+
+    // Bulk admission for Watch must fail before protecting a sequence number
+    // when Watch's Bulk queue is full, even though Owner's queue is empty.
+    const int beforeBulkProtect = protectCalls;
+    assert(notifyAuthenticatedPayloadResult(
+               mapTransferStatusCharacteristic,
+               device_ownership::AuthenticatedChannel::Navigation, &bulkByte, 1,
+               {}, NotificationKind::Bulk, watch.recipient()) ==
+           AuthenticatedNotifyResult::Unavailable);
+    assert(protectCalls == beforeBulkProtect);
+
+    // Draining one Watch frame lets the pending Watch ACK resend on attempt 1.
+    const auto drained = drainOne();
+    assert(drained.recipient == watch.recipient());
+    resendPendingRideAcknowledgement();
+    assert(!pendingRideAcknowledgement.pending && lastRecordIs("resent"));
+    assert(protectedLink == watch);
+  }
+
+  // Already-fenced initial ACKs must never pend or overwrite an active retry,
+  // and link loss, writer handoff, or same-handle reconnect must immediately
+  // fence a pending ACK instead of waiting for expiry or retargeting it.
+  {
+    Link owner, watch;
+    resetTwoLinkWatchWriter(110, 210, 7, owner, watch);
+    pendOldAcknowledgement(7);
+    const size_t recordsBeforeStale = ride_diagnostics::records.size();
+    // Stale lease ACK is immediately fenced and must not clobber the valid slot.
+    notifyRideDeliveryAcknowledgement(acknowledgement(6));
+    assert(pendingRideAcknowledgement.pending);
+    assert(pendingRideAcknowledgement.authorization.leaseGeneration == 7);
+    assert(ride_diagnostics::records.size() == recordsBeforeStale);
+
+    // Writer handoff from Watch to Owner immediately fences Watch's pending ACK
+    // and never delivers it to Owner.
+    links.setWriter(owner);
+    ridePayloadGeneration = 211;
+    currentLease = 8;
+    const int protectsBeforeHandoff = protectCalls;
+    resendPendingRideAcknowledgement();
+    assert(!pendingRideAcknowledgement.pending && lastRecordIs("fenced"));
+    assert(protectCalls == protectsBeforeHandoff && notificationQueues.depth() == 0);
+
+    // Watch disconnects while its outbox is full: fenced immediately, not starved
+    // until kRideAcknowledgementWaitMs.
+    const Link lostWatch = resetWatchOnly(220, 9);
+    for (int i = 0; i < kDeferredNotificationCapacity; ++i) {
+      assert(enqueueDeferredNotification(mapTransferStatusCharacteristic, lostWatch,
+                                         &control, 1, NotificationKind::Control));
+    }
+    notifyRideDeliveryAcknowledgement(acknowledgement(9));
+    assert(pendingRideAcknowledgement.pending);
+    assert(links.remove(lostWatch));
+    resendPendingRideAcknowledgement();
+    assert(!pendingRideAcknowledgement.pending && lastRecordIs("fenced"));
+
+    // Watch disconnects and a new Watch reconnects on the same handle (new
+    // generation/session): old Watch's pending ACK is fenced and never sent.
+    const Link oldWatch = resetWatchOnly(230, 10);
+    pendOldAcknowledgement(10);
+    assert(links.remove(oldWatch));
+    const auto newWatch = links.admit(oldWatch.handle, 50, 200, false);
+    assert(newWatch != oldWatch);
+    assert(links.setSession(newWatch, ble_link_snapshot::Role::Watch, 231, 51));
+    links.setWriter(newWatch);
+    const int protectsBeforeReconnect = protectCalls;
+    resendPendingRideAcknowledgement();
+    assert(!pendingRideAcknowledgement.pending && lastRecordIs("fenced"));
+    assert(protectCalls == protectsBeforeReconnect && notificationQueues.depth() == 0);
+
+    // No active writer at all: initial ACK never schedules retries.
+    resetWatchOnly(240, 11);
+    links.setWriter({});
+    notifyRideDeliveryAcknowledgement(acknowledgement(11));
+    assert(!pendingRideAcknowledgement.pending && ride_diagnostics::records.empty());
+  }
   return 0;
 }
 '''
