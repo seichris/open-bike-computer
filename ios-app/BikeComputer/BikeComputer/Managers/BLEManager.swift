@@ -2069,7 +2069,6 @@ class BLEManager: NSObject, ObservableObject {
 #endif
     private var rideRecoveryCancellationTimer: Timer?
     private var rideRecoveryCancellationTimeout = RideBLERecoveryPolicyV1.cancellationTimeoutSeconds
-    private var restoredPendingConnectionGeneration: UInt64?
     private var cancelledPendingConnectionGeneration: UInt64?
     private var navigationWriteStallRecoveryForTesting: (() -> Void)?
     private var connectionTimeoutTimer: Timer?
@@ -8356,10 +8355,6 @@ class BLEManager: NSObject, ObservableObject {
     private func updateConnectionTimeout(for peripheral: CBPeripheral) {
         connectionTimeoutTimer?.invalidate()
         connectionTimeoutTimer = nil
-        if restoredPendingConnectionGeneration == rideTransportStateMachine.generation,
-           pendingPairingSession == nil, peripheral.state == .connecting {
-            return
-        }
         let isForegroundTrustedReconnect = isApplicationActive && autoReconnect &&
             peripheral.identifier == lastConnectedPeripheralIdentifier
         guard BLEConnectionPersistence.shouldCancelTimedOutConnection(
@@ -8477,7 +8472,6 @@ class BLEManager: NSObject, ObservableObject {
                 generation: rideTransportStateMachine.generation
             ))
         }
-        restoredPendingConnectionGeneration = nil
         cancelledPendingConnectionGeneration = nil
         isConnected = false
         isConnecting = false
@@ -8878,8 +8872,27 @@ class BLEManager: NSObject, ObservableObject {
         guard reduceRideTransport(.recoveryCancellationTimedOut(generation: generation)) == .applied else { return }
         rideRecoveryMessage = RideBLERecoveryPolicyV1.blockedMessage
         log("Ride recovery cancellation timed out; waiting for a real disconnect or radio boundary")
-        // A timeout does not prove disconnection. Keep the current connection
-        // fenced and do not reuse its unidentified ATT callbacks.
+        checkPendingCancellation(generation: generation)
+    }
+
+    private func checkPendingCancellation(generation: UInt64) {
+        guard cancelledPendingConnectionGeneration == generation,
+              rideTransportStateMachine.generation == generation,
+              rideTransportStateMachine.recoveryPhase == .cancellationTimedOut,
+              let peripheral = connectedPeripheral, centralManager.state == .poweredOn else { return }
+        let systemLink = centralManager.retrieveConnectedPeripherals(withServices: [serviceUUID]).first {
+            $0.identifier == peripheral.identifier
+        }
+        let retrieved = centralManager.retrievePeripherals(withIdentifiers: [peripheral.identifier]).first
+        log("Pending cancellation state=\(peripheral.state.rawValue) retrieved=\(retrieved?.state.rawValue ?? -1) system=\(systemLink?.state.rawValue ?? -1) same=\(systemLink === peripheral) linked=\(rideTransportStateMachine.isLinkConnected) auth=\(authenticatedWriteSession != nil) att=\(pendingATTWrite != nil)")
+        if reconcileCancelledPendingConnectionIfDisconnected(reason: "deferred cancellation") {
+            return
+        }
+        rideRecoveryCancellationTimer = Timer.scheduledOnMainActor(
+            withTimeInterval: 5, repeats: false
+        ) { [weak self] _ in
+            self?.checkPendingCancellation(generation: generation)
+        }
     }
 
     @discardableResult
@@ -11804,11 +11817,6 @@ extension BLEManager: @preconcurrency CBCentralManagerDelegate {
             log("Retiring restored link before establishing a fresh secure session")
             retireRestoredConnection(restored)
         case .connecting:
-            // Cancelling this OS-owned request on the foreground timer can
-            // leave it without a terminal callback when a bonded bike wakes.
-            // Keep the original attempt. Only didConnect may start discovery.
-            restoredPendingConnectionGeneration = rideTransportStateMachine.generation
-            log("Keeping restored pending Bluetooth connection until the bike wakes")
             updateConnectionTimeout(for: restored)
         case .disconnected:
             restoredSessionAwaitingAdvertisement = restored.identifier

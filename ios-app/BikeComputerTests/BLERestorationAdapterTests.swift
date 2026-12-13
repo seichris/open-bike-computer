@@ -745,31 +745,7 @@ extension NavigationProtocolTests {
             assertEqual(trusted.serviceDiscoveries, 0, "no plaintext handshake on a retained session")
             manager.clearConnectionStateForTesting()
         }
-        // An OS-restored trusted attempt can outlive both foreground timers.
-        // Returning to the app must keep the same pending request until wake.
-        do {
-            let (manager, driver, central, trusted, _) = fixture(.connecting)
-            manager.setConnectionTimeoutForTesting(0.02)
-            manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
-            restore(manager, central, [trusted])
-            powerOn(manager, driver, central)
-            manager.setApplicationActive(true)
-            let generation = manager.rideConnectionGenerationForTesting
-            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            manager.setApplicationActive(false)
-            manager.setApplicationActive(true)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
-            assert(central.cancellations.isEmpty && central.connections.isEmpty &&
-                   !central.isScanning && trusted.serviceDiscoveries == 0 && trusted.writes.isEmpty,
-                   "leave the pending OS connection intact while asleep")
-            trusted.state = .connected
-            manager.centralManager(central, didConnect: trusted)
-            assert(manager.rideConnectionGenerationForTesting == generation &&
-                   trusted.serviceDiscoveries == 1 && manager.rideTransportPhase == .authenticating,
-                   "a later wake starts authentication on the original generation")
-            manager.clearConnectionStateForTesting()
-        }
-        // Fresh connection while board is asleep: foreground
+        // Restored .connecting peripheral while board is asleep: foreground
         // timeout cancels it, CoreBluetooth transitions state to .disconnected
         // without delivering didFailToConnect/didDisconnectPeripheral, trusted
         // scan resumes, periodic held-link checks retry while asleep, and a
@@ -779,12 +755,12 @@ extension NavigationProtocolTests {
             manager.setConnectionTimeoutForTesting(0.02)
             manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
             manager.setSystemHeldLinkCheckIntervalForTesting(0.02)
+            restore(manager, central, [trusted])
             powerOn(manager, driver, central)
             manager.setApplicationActive(true)
-            advertise(manager, central, trusted)
             assert(waitForMainLoop(timeout: 1) {
                 central.cancellations == [trusted.identifier]
-            }, "foreground timeout cancels a stalled fresh connecting attempt")
+            }, "foreground timeout cancels a stalled restored connecting attempt")
             assertEqual(manager.rideTransportPhase, .recovering,
                         "cancelled pending attempt enters bounded recovery")
             trusted.state = .disconnected
@@ -795,21 +771,21 @@ extension NavigationProtocolTests {
                    "confirmed silent pending-connect cancel does not wedge recovery")
             assertEqual(manager.currentScanPurpose, .trustedReconnect(trusted.identifier),
                         "settled pending-connect cancel resumes trusted reconnect scan")
-            assert(central.connections == [trusted.identifier] && central.scans == 2,
+            assert(central.connections.isEmpty && central.scans == 1,
                    "resumed trusted scan does not spin scans or connect while board is asleep")
 
             central.systemConnectedPeripherals = [extra]
             assert(waitForMainLoop(timeout: 1) {
                 central.systemConnectedQueries >= 3
             }, "system held-link check retries on a bounded cadence while scanning")
-            assert(central.connections == [trusted.identifier],
+            assert(central.connections.isEmpty,
                    "untrusted system-held peripherals are never adopted")
-            assertEqual(central.scans, 2,
+            assertEqual(central.scans, 1,
                         "repeated held-link checks do not restart the BLE scan")
 
             central.systemConnectedPeripherals = [extra, trusted]
             assert(waitForMainLoop(timeout: 1) {
-                central.connections == [trusted.identifier, trusted.identifier]
+                central.connections == [trusted.identifier]
             }, "waking bonded Bicino held by iOS is adopted by the periodic check")
             assert(!central.isScanning,
                    "adopting the system-held link stops scanning")
@@ -832,9 +808,9 @@ extension NavigationProtocolTests {
             let (manager, driver, central, trusted, _) = fixture(.connecting)
             manager.setConnectionTimeoutForTesting(0.02)
             manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
+            restore(manager, central, [trusted])
             powerOn(manager, driver, central)
             manager.setApplicationActive(true)
-            advertise(manager, central, trusted)
             assert(waitForMainLoop(timeout: 1) {
                 central.cancellations == [trusted.identifier]
             }, "timeout issues one cancellation")
@@ -843,7 +819,7 @@ extension NavigationProtocolTests {
             }, "still-connecting peripheral remains blocked after cancellation deadline")
             assertEqual(manager.rideTransportPhase, .recovering,
                         "mere timer expiry never advances recovery out of .recovering")
-            assert(!central.isScanning && central.connections == [trusted.identifier],
+            assert(!central.isScanning && central.connections.isEmpty,
                    "blocked recovery does not scan or reconnect")
 
             trusted.state = .disconnected
@@ -887,9 +863,9 @@ extension NavigationProtocolTests {
             let (manager, driver, central, trusted, _) = fixture(.connecting)
             manager.setConnectionTimeoutForTesting(0.02)
             manager.installRideRecoveryDeadlineForTesting(timeout: 5.0)
+            restore(manager, central, [trusted])
             powerOn(manager, driver, central)
             manager.setApplicationActive(true)
-            advertise(manager, central, trusted)
             assert(waitForMainLoop(timeout: 1) {
                 central.cancellations == [trusted.identifier]
             }, "timeout enters recovering and cancels")
@@ -1059,9 +1035,9 @@ extension NavigationProtocolTests {
             )
             manager.setConnectionTimeoutForTesting(0.02)
             manager.installRideRecoveryDeadlineForTesting(timeout: 5.0)
+            restore(manager, central, [trusted])
             powerOn(manager, driver, central)
             manager.setApplicationActive(true)
-            advertise(manager, central, trusted)
             assert(waitForMainLoop(timeout: 1) {
                 central.cancellations == [trusted.identifier]
             }, "foreground timeout enters .cancelling before deadline")
@@ -1072,7 +1048,7 @@ extension NavigationProtocolTests {
             powerOn(manager, driver, central)
             assertEqual(manager.rideTransportPhase, .recovering,
                         "non-deadline callers cannot settle .cancelling before the deadline")
-            assert(manager.hasActiveTransportSession && !central.isScanning && central.connections == [trusted.identifier],
+            assert(manager.hasActiveTransportSession && !central.isScanning && central.connections.isEmpty,
                    "queued callback window stays fenced without scanning or reconnecting")
             let bondLoss = NSError(
                 domain: BLEBondLossPolicy.coreBluetoothErrorDomain,
@@ -1106,7 +1082,7 @@ extension NavigationProtocolTests {
             manager.disconnect()
             assertEqual(manager.rideTransportPhase, .recovering,
                         "retired restored link never bypasses didDisconnectPeripheral")
-            assert(manager.hasActiveTransportSession && central.connections == [trusted.identifier] && !central.isScanning,
+            assert(manager.hasActiveTransportSession && central.connections.isEmpty && !central.isScanning,
                    "fenced restored link cannot start competing scans or connections")
             manager.centralManager(central, didDisconnectPeripheral: trusted, error: nil)
             assertEqual(manager.rideTransportPhase, .idle,
@@ -1119,9 +1095,9 @@ extension NavigationProtocolTests {
             let (manager, driver, central, trusted, _) = fixture(.connecting)
             manager.setConnectionTimeoutForTesting(0.02)
             manager.installRideRecoveryDeadlineForTesting(timeout: 0.05)
+            restore(manager, central, [trusted])
             powerOn(manager, driver, central)
             manager.setApplicationActive(true)
-            advertise(manager, central, trusted)
             assert(waitForMainLoop(timeout: 1) {
                 central.cancellations == [trusted.identifier]
             }, "timeout enters recovering before late didConnect")
@@ -1136,7 +1112,7 @@ extension NavigationProtocolTests {
             manager.disconnect()
             assertEqual(manager.rideTransportPhase, .recovering,
                         "late didConnect keeps generation fenced until real disconnect")
-            assert(central.connections == [trusted.identifier] && !central.isScanning,
+            assert(central.connections.isEmpty && !central.isScanning,
                    "fenced late-connected link does not scan or reconnect")
             manager.centralManager(central, didDisconnectPeripheral: trusted, error: nil)
             assertEqual(manager.rideTransportPhase, .idle,
@@ -1290,9 +1266,9 @@ extension NavigationProtocolTests {
             let (manager, driver, central, trusted, _) = fixture(.connecting)
             manager.setConnectionTimeoutForTesting(0.02)
             manager.installRideRecoveryDeadlineForTesting(timeout: 0.02)
+            restore(manager, central, [trusted])
             powerOn(manager, driver, central)
             manager.setApplicationActive(true)
-            advertise(manager, central, trusted)
             assert(waitForMainLoop(timeout: 1) {
                 manager.rideRecoveryMessage != nil
             }, "still-connecting peripheral reaches .cancellationTimedOut")
@@ -1301,7 +1277,7 @@ extension NavigationProtocolTests {
             assertEqual(manager.rideTransportPhase, .idle,
                         "explicit disconnect settles confirmed-disconnected .cancellationTimedOut immediately")
             assert(!manager.hasActiveTransportSession && manager.rideRecoveryMessage == nil &&
-                   !central.isScanning && central.connections == [trusted.identifier],
+                   !central.isScanning && central.connections.isEmpty,
                    "explicit disconnect clears recovery banner without scanning or reconnecting")
             assertEqual(central.cancellations, [trusted.identifier],
                         "reconciled explicit disconnect does not re-cancel an already-disconnected peripheral")
