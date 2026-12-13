@@ -32,7 +32,13 @@ uint32_t now=0; int sleeps=0, seals=0, drains=0, stops=0, notices=0;
 bool drainReady=false, renderReady=false, sealReady=false, storageReady=false, accepted=false;
 uint64_t progress=0;
 uint32_t millis() { return now; }
-struct SerialMock { template<class... T> void printf(const char*,T...){} } Serial;
+// Only the failed-bus recovery path can delay or exhaust its restart limit.
+// A normal shutdown or deferred drain must never enter either branch.
+void delay(uint32_t) { assert(false); }
+struct SerialMock {
+  template<class... T> void printf(const char*,T...) {}
+  void println(const char*) { assert(false); }
+} Serial;
 struct ESPMock { void restart() { assert(false); } } ESP;
 namespace sleep_audit { void recorderSealed(bool ready) { assert(ready); } }
 namespace ride_diagnostics {
