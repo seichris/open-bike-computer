@@ -421,7 +421,7 @@ static void bondAdmission() {
 
   // Closed window: NimBLE 1.4.3 (status=0, restore=0, bonded=0, desc.bonded=1) rejects.
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 100) == Proof::Reject);
+  assert(admission.observe(store, phone, true, kRpaPeer, 100, true) == Proof::Reject);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
     ++writeCalls;
@@ -435,7 +435,7 @@ static void bondAdmission() {
   assert(admission.allowRepeatPairing(phone, 101));
   assert(!admission.allowRepeatPairing(watch, 101));
   admission.enterEncEvent({phone.handle, 0, false, true, true, true, false});
-  assert(admission.observe(store, phone, true, kRpaPeer, 102) == Proof::Reject);
+  assert(admission.observe(store, phone, true, kRpaPeer, 102, true) == Proof::Reject);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
     ++writeCalls;
@@ -445,20 +445,20 @@ static void bondAdmission() {
 
   // conn_find failure fails closed.
   admission.enterEncEvent({phone.handle, 0, false, false, false, false, false});
-  assert(admission.observe(store, phone, true, kRpaPeer, 103) == Proof::Reject);
+  assert(admission.observe(store, phone, true, kRpaPeer, 103, true) == Proof::Reject);
   admission.exitEncEvent();
 
   // Watch link cannot hijack an open owner pairing window, nor mismatched handle.
   admission.enterEncEvent({watch.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, watch, true, kOtherPeer, 104) == Proof::Reject);
-  assert(admission.observe(store, phone, true, kRpaPeer, 104) == Proof::Reject);
+  assert(admission.observe(store, watch, true, kOtherPeer, 104, true) == Proof::Reject);
+  assert(admission.observe(store, phone, true, kRpaPeer, 104, true) == Proof::Reject);
   admission.exitEncEvent();
 
   // F7 regression: NimBLE-Arduino 1.4.3 fresh pairing calls ble_gap_enc_event
   // with status=0, restore=0, bonded=0 while desc.sec_state.encrypted=1 and
   // desc.sec_state.bonded=1, before resolving peer_id_addr and persisting keys.
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 105) == Proof::AwaitKeys);
+  assert(admission.observe(store, phone, true, kRpaPeer, 105, true) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.pending());
   assert(!admission.allowRepeatPairing(phone, 105));
@@ -507,7 +507,7 @@ static void bondAdmission() {
   // Reconnect restore (status=0, restore=1, bonded=1) proves the stored bond
   // without authorizing new key writes.
   admission.enterEncEvent({phone.handle, 0, true, true, true, true, true});
-  assert(admission.observe(store, phone, true, kIdentityPeer, 200) == Proof::Restored);
+  assert(admission.observe(store, phone, true, kIdentityPeer, 200, true) == Proof::Restored);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
     ++writeCalls;
@@ -519,7 +519,7 @@ static void bondAdmission() {
   // preserving the previously active bond's keys.
   assert(admission.begin(phone, false, 300));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 301) == Proof::AwaitKeys);
+  assert(admission.observe(store, phone, true, kRpaPeer, 301, true) == Proof::AwaitKeys);
   admission.exitEncEvent();
   auto noWritesLink = phone;
   noWritesLink.encrypted = false;
@@ -532,7 +532,7 @@ static void bondAdmission() {
   // while preserving the active bond's keys.
   assert(admission.begin(phone, false, 400));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 401) == Proof::AwaitKeys);
+  assert(admission.observe(store, phone, true, kRpaPeer, 401, true) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kOtherPeer, true, kAuthErr, [&] {
     store.addKey(kOtherPeer);
@@ -550,7 +550,7 @@ static void bondAdmission() {
   // while preserving the active bond's keys.
   assert(admission.begin(phone, false, 500));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 501) == Proof::AwaitKeys);
+  assert(admission.observe(store, phone, true, kRpaPeer, 501, true) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kOtherPeer, true, kAuthErr, [&] {
     store.addKey(kOtherPeer);
@@ -570,7 +570,7 @@ static void bondAdmission() {
   assert(admission.state() == State::None);
   assert(admission.begin(phone, false, 600));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 601) == Proof::AwaitKeys);
+  assert(admission.observe(store, phone, true, kRpaPeer, 601, true) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
     store.addKey(kIdentityPeer);
@@ -589,7 +589,7 @@ static void bondAdmission() {
   // lets commitProof disconnect the unapproved encrypted transport.
   assert(admission.begin(phone, false, 700));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 701) == Proof::AwaitKeys);
+  assert(admission.observe(store, phone, true, kRpaPeer, 701, true) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
     store.addKey(kIdentityPeer);
@@ -610,7 +610,7 @@ static void bondAdmission() {
   // or mutated, so a stale finishEvent never disconnects a newer link.
   assert(admission.begin(phone, false, 800));
   admission.enterEncEvent({phone.handle, 0, false, false, true, true, true});
-  assert(admission.observe(store, phone, true, kRpaPeer, 801) == Proof::AwaitKeys);
+  assert(admission.observe(store, phone, true, kRpaPeer, 801, true) == Proof::AwaitKeys);
   admission.exitEncEvent();
   assert(admission.writeOurSec(kIdentityPeer, true, kAuthErr, [&] {
     store.addKey(kIdentityPeer);
@@ -747,7 +747,7 @@ static void bondUpgradeAndRecovery() {
     // Restored encryption for the recorded legacy peer returns LegacyRestored,
     // never Restored and never authorizes key writes.
     admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, link, true, kPeer1, connectMs + 100) ==
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 100, true) ==
            Proof::LegacyRestored);
     admission.exitEncEvent();
     int writes = 0;
@@ -783,22 +783,22 @@ static void bondUpgradeAndRecovery() {
 
     // Unproven/fresh encryption or unknown peer in Legacy is rejected.
     admission.enterEncEvent({link.handle, 0, false, false, true, true, true});
-    assert(admission.observe(store, link, true, kPeer1, connectMs + 200) ==
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 200, true) ==
            Proof::Reject);
     admission.exitEncEvent();
     admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, link, true, kUnknownPeer, connectMs + 200) ==
+    assert(admission.observe(store, link, true, kUnknownPeer, connectMs + 200, true) ==
            Proof::Reject);
     admission.exitEncEvent();
     // Non-bonded encryption also rejects.
     admission.enterEncEvent({link.handle, 0, true, true, true, true, false});
-    assert(admission.observe(store, link, true, kPeer1, connectMs + 200) ==
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 200, true) ==
            Proof::Reject);
     admission.exitEncEvent();
 
     // Re-establish live LegacyRestored proof on link.
     admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, link, true, kPeer1, connectMs + 250) ==
+    assert(admission.observe(store, link, true, kPeer1, connectMs + 250, true) ==
            Proof::LegacyRestored);
     admission.exitEncEvent();
 
@@ -855,7 +855,7 @@ static void bondUpgradeAndRecovery() {
     assert(rebooted.configure(store, owner, false));
     assert(rebooted.state() == State::Active && rebooted.peer() == kPeer1);
     rebooted.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
-    assert(rebooted.observe(store, ownerLink, true, kPeer1, 2000) ==
+    assert(rebooted.observe(store, ownerLink, true, kPeer1, 2000, true) ==
            Proof::Restored);
     rebooted.exitEncEvent();
   }
@@ -878,7 +878,7 @@ static void bondUpgradeAndRecovery() {
     // Failed fresh pairing preserves kPeer1 and removes unapproved kFreshPeer.
     assert(admission.begin(ownerLink, false, 10));
     admission.enterEncEvent({ownerLink.handle, 0, false, false, true, true, true});
-    assert(admission.observe(store, ownerLink, true, kFreshPeer, 11) ==
+    assert(admission.observe(store, ownerLink, true, kFreshPeer, 11, true) ==
            Proof::AwaitKeys);
     admission.exitEncEvent();
     assert(admission.writeOurSec(kFreshPeer, true, kAuthErr, [&] {
@@ -897,7 +897,7 @@ static void bondUpgradeAndRecovery() {
     // Save error during complete() preserves Legacy and cleans up unapproved key.
     assert(admission.begin(ownerLink, false, 20));
     admission.enterEncEvent({ownerLink.handle, 0, false, false, true, true, true});
-    assert(admission.observe(store, ownerLink, true, kFreshPeer, 21) ==
+    assert(admission.observe(store, ownerLink, true, kFreshPeer, 21, true) ==
            Proof::AwaitKeys);
     admission.exitEncEvent();
     assert(admission.writeOurSec(kFreshPeer, true, kAuthErr, [&] {
@@ -918,7 +918,7 @@ static void bondUpgradeAndRecovery() {
     // Successful fresh pairing transitions Legacy -> Active and drops old kPeer1.
     assert(admission.begin(ownerLink, false, 30));
     admission.enterEncEvent({ownerLink.handle, 0, false, false, true, true, true});
-    assert(admission.observe(store, ownerLink, true, kFreshPeer, 31) ==
+    assert(admission.observe(store, ownerLink, true, kFreshPeer, 31, true) ==
            Proof::AwaitKeys);
     admission.exitEncEvent();
     assert(admission.writeOurSec(kFreshPeer, true, kAuthErr, [&] {
@@ -956,7 +956,7 @@ static void bondUpgradeAndRecovery() {
     registry.setSession(linkKey, Role::Owner, 60, 1);
     auto ownerLink = registry.find(linkKey);
     maint.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
-    assert(maint.observe(store, ownerLink, true, kPeer2, 2) ==
+    assert(maint.observe(store, ownerLink, true, kPeer2, 2, true) ==
            Proof::LegacyRestored);
     maint.exitEncEvent();
     assert(!maint.canPair(ownerLink));
@@ -968,7 +968,7 @@ static void bondUpgradeAndRecovery() {
     assert(admission.state() == State::Legacy);
     assert(admission.legacyPeers().count == static_cast<uint8_t>(count));
     admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, ownerLink, true, kPeer2, 10) ==
+    assert(admission.observe(store, ownerLink, true, kPeer2, 10, true) ==
            Proof::LegacyRestored);
     admission.exitEncEvent();
     ownerLink.encrypted = true;
@@ -992,7 +992,7 @@ static void bondUpgradeAndRecovery() {
     assert(afterRetireReboot.state() == State::LegacyRetiring);
     // LegacyRestored still works in LegacyRetiring so Erase stays blocked while encrypted.
     afterRetireReboot.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
-    assert(afterRetireReboot.observe(store, ownerLink, true, kPeer1, 20) ==
+    assert(afterRetireReboot.observe(store, ownerLink, true, kPeer1, 20, true) ==
            Proof::LegacyRestored);
     afterRetireReboot.exitEncEvent();
     assert(afterRetireReboot.change(store, Action::Erase, true) ==
@@ -1078,7 +1078,7 @@ static void bondUpgradeAndRecovery() {
     registry.setSession(linkKey, Role::Owner, 70, 1);
     auto ownerLink = registry.find(linkKey);
     admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, ownerLink, true, kPeer1, 2) ==
+    assert(admission.observe(store, ownerLink, true, kPeer1, 2, true) ==
            Proof::LegacyRestored);
     admission.exitEncEvent();
     ownerLink.encrypted = true;
@@ -1313,7 +1313,7 @@ static void bondRegressions() {
     const auto linkKey = registry.admit(1, 0, kPeer1, true);
     auto link = registry.find(linkKey);
     admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, link, true, kPeer1, 10) == Proof::Reject);
+    assert(admission.observe(store, link, true, kPeer1, 10, true) == Proof::Reject);
     admission.exitEncEvent();
   }
 
@@ -1478,7 +1478,7 @@ static void bondRegressions() {
     assert(admission.change(store, Action::Retire, false) == Result::Denied);
 
     admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, ownerLink, true, kPeer1, 105) ==
+    assert(admission.observe(store, ownerLink, true, kPeer1, 105, true) ==
            Proof::LegacyRestored);
     admission.exitEncEvent();
 
@@ -1503,7 +1503,7 @@ static void bondRegressions() {
     assert(admission.begin(unencActive, false, 200));
     assert(admission.pairing());
     admission.enterEncEvent({unencActive.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, unencActive, true, kPeer1, 205) ==
+    assert(admission.observe(store, unencActive, true, kPeer1, 205, true) ==
            Proof::Restored);
     admission.exitEncEvent();
     assert(!admission.pairing());
@@ -1528,7 +1528,7 @@ static void bondRegressions() {
     registry.setSession(ownerKey, Role::Owner, 20, 1);
     auto ownerLink = registry.find(ownerKey);
     admission.enterEncEvent({ownerLink.handle, 0, true, true, true, true, true});
-    assert(admission.observe(store, ownerLink, true, kPeer1, 10) ==
+    assert(admission.observe(store, ownerLink, true, kPeer1, 10, true) ==
            Proof::LegacyRestored);
     admission.exitEncEvent();
     ownerLink.encrypted = true;

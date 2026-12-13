@@ -1439,7 +1439,7 @@ int main() {
       assert(admission.state() == music_bond::State::Active);
       auto link = makeLink();
       admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+      assert(admission.observe(s, link, true, kBondedPeer, 10, true) ==
              music_bond::Proof::Restored);
       admission.exitEncEvent();
     }
@@ -1464,7 +1464,7 @@ int main() {
       assert(s.keyPeer == kBondedPeer);
       auto link = makeLink();
       admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+      assert(admission.observe(s, link, true, kBondedPeer, 10, true) ==
              music_bond::Proof::Reject);
       admission.exitEncEvent();
     }
@@ -1504,7 +1504,7 @@ int main() {
       assert(!admission.enabled() && s.keyPeer == kBondedPeer);
       auto link = makeLink();
       admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+      assert(admission.observe(s, link, true, kBondedPeer, 10, true) ==
              music_bond::Proof::Reject);
       admission.exitEncEvent();
     }
@@ -1530,7 +1530,7 @@ int main() {
       assert(!admission.enabled() && s.keyPeer == kBondedPeer);
       auto link = makeLink();
       admission.enterEncEvent({link.handle, 0, true, true, true, true, true});
-      assert(admission.observe(s, link, true, kBondedPeer, 10) ==
+      assert(admission.observe(s, link, true, kBondedPeer, 10, true) ==
              music_bond::Proof::Reject);
       admission.exitEncEvent();
     }

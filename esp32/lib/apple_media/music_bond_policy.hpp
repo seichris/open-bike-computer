@@ -681,7 +681,7 @@ public:
 
   template <typename Store>
   Proof observe(Store &store, const Link &link, bool encrypted,
-                uint64_t identity, uint32_t now, bool ownershipValid = true) {
+                uint64_t identity, uint32_t now, bool ownershipValid) {
     if (!ownershipValid) disable();
     if (!encrypted) {
       clearLegacyProof(link);

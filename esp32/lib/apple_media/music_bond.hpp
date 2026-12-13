@@ -14,7 +14,7 @@ void expire(const Link &owner);
 void cancel();
 void linkClosed(ble_link_snapshot::Key link);
 Proof observe(const Link &link, bool encrypted, uint64_t identity,
-              bool ownershipValid = true);
+              bool ownershipValid);
 State state();
 bool pairing();
 Result change(Action action, bool anyEncrypted);
