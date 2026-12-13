@@ -2,6 +2,7 @@
 #include "test_map_stream_install.cpp"
 #undef main
 #include "../../lib/map_transfer/map_selection_anchor.hpp"
+#include "../../lib/map_transfer/map_file_io.hpp"
 #include <cstring>
 
 #if defined(MAP_RECOVERY_INSTRUMENT_FUNCTIONS)
@@ -438,6 +439,64 @@ private:
   mutable bool done_=false;
 };
 
+void testMetadataAvoidsDirectSectorWrites() {
+  for (size_t length : {0, 1, 255, 256, 257, 511, 512, 513, 1536, 1564, 2560, 4097}) {
+    std::string source;
+    for (size_t i = 0; i < length; ++i) source.push_back(static_cast<char>(i % 251));
+    std::string received;
+    assert(map_transfer::forEachMapMetadataChunk(source.size(), [&](size_t offset, size_t size) {
+      assert(size > 0 && size < 512);
+      received.append(source.data() + offset, size);
+      return true;
+    }));
+    assert(received == source);
+  }
+  unsigned calls = 0;
+  assert(!map_transfer::forEachMapMetadataChunk(1564,
+      [&](size_t, size_t) { return ++calls != 2; }));
+  assert(calls == 2);
+}
+
+void testSavedMapSelectionVerifiesRollbackBeforeSwitching() {
+  const auto root = tempRoot();
+  MapTransferInstaller initial(root);
+  for (const auto *session : {"dubai", "another", "wadi"}) {
+    prepareReadyRoot(root, session);
+    assert(initial.activateReadyStreamMap(session).ok);
+  }
+  map_transfer::InstalledMap dubai;
+  assert(initial.readInstalledMap("dubai", dubai).ok);
+  const auto pointer = root + "/VECTMAP/active-map.json";
+  const auto before = readFile(pointer);
+  const auto latest = root + "/VECTMAP/.selection-anchor-1";
+  const auto recovery = readFile(latest);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    AnchorWriteFaultInstaller installer(root, AnchorWriteFaultInstaller::Fault::ChangedAfterClose);
+    const auto result = installer.selectInstalledMap("dubai", dubai.manifestReceipt);
+    assert(!result.ok && result.code == "library_selection");
+    const auto fault = installer.storageWriteFailure();
+    assert(fault.first && std::string(fault.first) == "file_verify" && fault.firstError == 0);
+    assert(fault.last && std::string(fault.last) == "pointer_anchor");
+    assert(readFile(pointer) == before && readFile(latest) == recovery);
+    MapTransferInstaller reboot(root);
+    assert(reboot.recoverInterruptedActivation().ok);
+    ActiveMapSelection selected;
+    assert(reboot.readActiveMap(selected).ok && selected.sessionId == "wadi");
+    for (const auto *session : {"dubai", "another", "wadi"}) {
+      map_transfer::InstalledMap saved;
+      assert(reboot.readInstalledMap(session, saved).ok);
+    }
+  }
+  MapTransferInstaller retry(root);
+  assert(retry.selectInstalledMap("dubai", dubai.manifestReceipt).ok);
+  MapTransferInstaller reboot(root);
+  assert(reboot.recoverInterruptedActivation().ok);
+  ActiveMapSelection selected;
+  assert(reboot.readActiveMap(selected).ok && selected.sessionId == "dubai" &&
+         selected.previousSessionId == "wadi");
+  std::filesystem::remove_all(root);
+}
+
 void testWriteFailureKeepsCallErrorsOnly() {
   using Fault=AnchorWriteFaultInstaller::Fault;
   for (const auto fault : {Fault::ChangedAfterClose, Fault::DirectoryAtOpen}) {
@@ -474,6 +533,8 @@ int main() {
   testOwnAnchorBehindAnotherBoardIsRenumbered();
   testAlternationRetainsFullRollbackRoots();
   testAlternatingSlotOverwriteCrashCuts();
+  testMetadataAvoidsDirectSectorWrites();
+  testSavedMapSelectionVerifiesRollbackBeforeSwitching();
   testWriteFailureKeepsCallErrorsOnly();
   std::cout << "selection anchor validation/recovery tests passed\n";
 }

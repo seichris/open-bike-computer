@@ -1,12 +1,28 @@
 """Bound real journal frames and exercise size races and workspace exhaustion."""
 from pathlib import Path
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+# Route only descriptor_file's POSIX calls to the fixture, so the host
+# compiler exercises the original sources and ordinary test I/O stays real.
+DESCRIPTOR_HOOK = f"""#include <cstddef>
+#include <fcntl.h>
+#include <unistd.h>
+ssize_t ioHook_read(int, void *, size_t);
+ssize_t ioHook_write(int, const void *, size_t);
+#define read ioHook_read
+#define write ioHook_write
+#include "{ROOT / 'lib/utils/src/descriptor_file.hpp'}"
+#undef read
+#undef write
+"""
 
 
 class MapOperationStackTests(unittest.TestCase):
@@ -110,7 +126,6 @@ int main(int argc,char **argv) {
                          'map_transfer/map_transfer.cpp',
                          'maps/src/mapFontAsset.cpp', 'maps/src/mapNearbyStorage.hpp'):
             code = (ROOT / 'lib' / relative).read_text()
-            import re
             code = re.sub(r'//[^\n]*', '', code)
             self.assertIsNone(re.search(r'\b(?:fopen|freopen|fdopen)\s*\(', code), relative)
 
@@ -277,14 +292,15 @@ int main() {
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             hook = directory / 'stat_hook.hpp'
-            hook.write_text('''#include <sys/stat.h>
-#include <cstdio>
+            hook.write_text(DESCRIPTOR_HOOK + '''#include <cstdio>
+#include <sys/stat.h>
 int journalTestStat(int, struct stat *);
 #define fstat journalTestStat
 ''')
             fixture = directory / 'test.cpp'
             fixture.write_text(r'''
 #include "map_operation_journal.hpp"
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <cstdlib>
@@ -293,6 +309,7 @@ int journalTestStat(int, struct stat *);
 #include <fstream>
 #include <new>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 namespace op=device_transfer::durable_operation;
 static std::string journal;
@@ -300,6 +317,28 @@ static int statFault=0;
 static int lastJournalFD=-1;
 static size_t rejectAllocationSize=0;
 static unsigned workspaceCall=0, failWorkspaceCall=0;
+static size_t readCalls=0, writeCalls=0, maxReadRequest=0, maxWriteRequest=0;
+static size_t shortReadLimit=0, shortWriteLimit=0;
+static int failReadAt=0, failWriteAt=0;
+static bool interruptNextRead=false, interruptNextWrite=false;
+ssize_t ioHook_read(int fd,void *buffer,size_t size) {
+  ++readCalls;
+  assert(size>0 && size<=256);
+  maxReadRequest=std::max(maxReadRequest,size);
+  if (interruptNextRead) { interruptNextRead=false; errno=EINTR; return -1; }
+  if (failReadAt && --failReadAt==0) { errno=EIO; return -1; }
+  const size_t request=shortReadLimit && size>shortReadLimit ? shortReadLimit : size;
+  return ::read(fd,buffer,request);
+}
+ssize_t ioHook_write(int fd,const void *buffer,size_t size) {
+  ++writeCalls;
+  assert(size>0 && size<=256);
+  maxWriteRequest=std::max(maxWriteRequest,size);
+  if (interruptNextWrite) { interruptNextWrite=false; errno=EINTR; return -1; }
+  if (failWriteAt && --failWriteAt==0) { errno=EIO; return -1; }
+  const size_t request=shortWriteLimit && size>shortWriteLimit ? shortWriteLimit : size;
+  return ::write(fd,buffer,request);
+}
 void *operator new(size_t size) {
   if (size==rejectAllocationSize) {
     rejectAllocationSize=0; throw std::bad_alloc();
@@ -331,6 +370,11 @@ static void write(const std::string &bytes) {
   std::ofstream stream(journal,std::ios::binary|std::ios::trunc);
   assert(stream.good()); stream.write(bytes.data(),bytes.size());
 }
+static std::vector<uint8_t> patternedBytes(size_t size) {
+  std::vector<uint8_t> out(size);
+  for (size_t i=0;i<size;++i) out[i]=static_cast<uint8_t>((i*37+11)&0xff);
+  return out;
+}
 struct MemoryStorage : op::Storage {
   std::vector<uint8_t> slots[2];
   bool read(unsigned slot,std::vector<uint8_t> &bytes) override { bytes=slots[slot];return true; }
@@ -342,10 +386,47 @@ int main(int argc,char **argv) {
   journal=root+"/VECTMAP/.operations-v1-0";
   map_transfer::MapOperationStorage storage(root); std::vector<uint8_t> bytes{9};
   assert(storage.read(0,bytes)&&bytes.empty()); // ENOENT is an empty slot.
-  for (size_t size : {size_t(0),size_t(1),size_t(4096)}) {
-    write(std::string(size,'a')); assert(storage.read(0,bytes));
+  for (size_t size : {size_t(0),size_t(1),size_t(256),size_t(512),size_t(1564),size_t(4096)}) {
+    write(std::string(size,'a'));
+    readCalls=0; maxReadRequest=0;
+    assert(storage.read(0,bytes));
     assert(bytes==std::vector<uint8_t>(size,'a'));
+    assert(readCalls==(size+255)/256+1);
+    assert(maxReadRequest==(size==0 ? size_t(1) : (size<256 ? size : size_t(256))));
   }
+  // Real writeDurable + read must bound every syscall request to <= 256 bytes.
+  for (size_t size : {size_t(1),size_t(256),size_t(512),size_t(1564),size_t(4096)}) {
+    const auto payload=patternedBytes(size);
+    writeCalls=0; maxWriteRequest=0;
+    assert(storage.writeDurable(0,payload));
+    assert(writeCalls==(size+255)/256);
+    assert(maxWriteRequest==(size<256 ? size : size_t(256)));
+    readCalls=0; maxReadRequest=0;
+    assert(storage.read(0,bytes) && bytes==payload);
+    assert(readCalls==(size+255)/256+1);
+    assert(maxReadRequest==(size<256 ? size : size_t(256)));
+  }
+  const auto payload1564=patternedBytes(1564);
+  assert(!storage.writeDurable(0,{}) && !storage.writeDurable(0,patternedBytes(4097)) &&
+         !storage.writeDurable(2,payload1564));
+  // Short I/O and EINTR keep every retry <= 256 bytes and preserve exact bytes.
+  writeCalls=0; maxWriteRequest=0; interruptNextWrite=true; shortWriteLimit=100;
+  assert(storage.writeDurable(0,payload1564));
+  shortWriteLimit=0;
+  assert(!interruptNextWrite && maxWriteRequest==256 && writeCalls>7);
+  readCalls=0; maxReadRequest=0; interruptNextRead=true; shortReadLimit=100;
+  assert(storage.read(0,bytes) && bytes==payload1564);
+  shortReadLimit=0;
+  assert(!interruptNextRead && maxReadRequest==256 && readCalls>8);
+  // Mid-transfer write/read errors and trailing EOF-probe errors fail closed.
+  failWriteAt=3;
+  assert(!storage.writeDurable(0,payload1564) && failWriteAt==0);
+  assert(storage.writeDurable(0,payload1564));
+  failReadAt=3;
+  assert(!storage.read(0,bytes) && bytes.empty() && failReadAt==0);
+  failReadAt=8; // 7 data chunks + 1 trailing EOF probe
+  assert(!storage.read(0,bytes) && bytes.empty() && failReadAt==0);
+
   for (size_t size : {size_t(4097),size_t(8192)}) {
     write(std::string(size,'a')); assert(!storage.read(0,bytes)&&bytes.empty());
   }
@@ -391,6 +472,164 @@ int main(int argc,char **argv) {
                             '-I' + str(ROOT / 'lib/map_transfer'), str(fixture),
                             str(journal_object), str(ROOT / 'lib/device_transfer/durable_operation.cpp'),
                             '-o', str(executable)], check=True)
+            subprocess.run([str(executable), str(directory)], check=True)
+
+    def test_installer_metadata_write_text_file_stays_below_sector_size(self):
+        compiler = shutil.which('g++')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            io_hook = directory / 'io_hook.hpp'
+            io_hook.write_text(DESCRIPTOR_HOOK)
+            fixture = directory / 'write_text_file_syscalls.cpp'
+            fixture.write_text(r'''
+#include "map_transfer.hpp"
+#include <algorithm>
+#include <cassert>
+#include <cerrno>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+
+static bool recordIo = false;
+static size_t writeCalls = 0, readCalls = 0;
+static size_t totalWriteBytes = 0, maxWriteRequest = 0, maxReadRequest = 0;
+static size_t shortWriteLimit = 0;
+static bool interruptNextWrite = false;
+
+ssize_t ioHook_read(int fd, void *buffer, size_t size) {
+  if (recordIo) {
+    ++readCalls;
+    assert(size > 0 && size <= 256);
+    maxReadRequest = std::max(maxReadRequest, size);
+  }
+  return ::read(fd, buffer, size);
+}
+
+ssize_t ioHook_write(int fd, const void *buffer, size_t size) {
+  if (recordIo) {
+    ++writeCalls;
+    assert(size > 0 && size <= 256);
+    maxWriteRequest = std::max(maxWriteRequest, size);
+    if (interruptNextWrite) {
+      interruptNextWrite = false;
+      errno = EINTR;
+      return -1;
+    }
+    const size_t request = shortWriteLimit && size > shortWriteLimit ? shortWriteLimit : size;
+    const ssize_t written = ::write(fd, buffer, request);
+    if (written > 0) totalWriteBytes += static_cast<size_t>(written);
+    return written;
+  }
+  return ::write(fd, buffer, size);
+}
+
+namespace {
+class MetadataInstaller final : public map_transfer::MapTransferInstaller {
+public:
+  using MapTransferInstaller::MapTransferInstaller;
+  bool publishMetadata(const std::string &path, const std::string &text) const {
+    return writeTextFileAtomic(path, text);
+  }
+};
+
+std::string readWholeFile(const std::string &path) {
+  std::ifstream input(path, std::ios::binary);
+  assert(input.good());
+  std::ostringstream buffer;
+  buffer << input.rdbuf();
+  return buffer.str();
+}
+
+std::string patternedMetadata(size_t size) {
+  std::string text;
+  text.reserve(size);
+  for (size_t i = 0; i < size; ++i)
+    text.push_back(static_cast<char>('a' + (i % 26)));
+  return text;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+  assert(argc == 2);
+  const std::string root = argv[1];
+  const std::string path = root + "/VECTMAP/.selection-anchor-0";
+  MetadataInstaller installer(root);
+
+  // Exact 1,564-byte metadata payload matching the physical 3-sector failure:
+  // real writeTextFile must never pass a >= 512-byte request to write(2).
+  const std::string first = patternedMetadata(1564);
+  recordIo = true;
+  writeCalls = readCalls = totalWriteBytes = maxWriteRequest = maxReadRequest = 0;
+  assert(installer.publishMetadata(path, first));
+  recordIo = false;
+  assert(writeCalls == 7);
+  assert(totalWriteBytes == first.size());
+  assert(maxWriteRequest == 256);
+  assert(readCalls > 0 && maxReadRequest == 256);
+  assert(readWholeFile(path) == first);
+
+  // Replacement with EINTR + short writes keeps every write(2) and verify
+  // read(2) request <= 256 bytes and publishes exact bytes.
+  const std::string second = patternedMetadata(2049);
+  recordIo = true;
+  writeCalls = readCalls = totalWriteBytes = maxWriteRequest = maxReadRequest = 0;
+  interruptNextWrite = true;
+  shortWriteLimit = 100;
+  assert(installer.publishMetadata(path, second));
+  recordIo = false;
+  shortWriteLimit = 0;
+  assert(!interruptNextWrite);
+  assert(totalWriteBytes == second.size());
+  assert(maxWriteRequest == 256);
+  assert(writeCalls > 9);
+  assert(readCalls > 0 && maxReadRequest == 256);
+  assert(readWholeFile(path) == second);
+
+  // Reopening an installed stream verifies the manifest separately from
+  // publication. Both the primary and backup must use metadata-size reads.
+  const std::string stream = root + "/VECTMAP/.maps/meta-test";
+  const auto receipt = map_transfer::sha256Hex(
+      reinterpret_cast<const uint8_t *>(first.data()), first.size());
+  const std::string marker =
+      R"({"sessionId":"meta-test","mapId":"test-map","protocolVersion":2,)"
+      R"("streamFormatVersion":1,"validationVersion":1,"fileCount":1,)"
+      R"("payloadBytes":1,"manifestReceipt":")" + receipt +
+      R"(","signedManifestReceipt":")" + std::string(64,'2') + "\"}";
+  assert(installer.publishMetadata(stream + "/.ready", marker));
+  assert(installer.publishMetadata(stream + "/.verified.sha256", receipt));
+  const auto manifest = stream + "/.manifest.json";
+  assert(installer.publishMetadata(manifest, first));
+  map_transfer::ReadyStreamMap ready;
+  for (int i = 0; i < 2; ++i) {
+    if (i) std::filesystem::rename(manifest, manifest + ".bak");
+    readCalls = maxReadRequest = 0;
+    recordIo = true;
+    assert(installer.readReadyStreamMap("meta-test", ready).ok);
+    recordIo = false;
+    assert(ready.manifestReceipt == receipt && readCalls >= 7 && maxReadRequest == 256);
+  }
+  assert(installer.publishMetadata(manifest + ".bak", second));
+  assert(!installer.readReadyStreamMap("meta-test", ready).ok);
+
+
+  std::filesystem::remove_all(root + "/VECTMAP");
+}
+''')
+            checks = json.loads((ROOT.parent / 'tools/development/checks.json').read_text())['checks']
+            command = next(c['command'] for c in checks if c['id'] == 'esp32-host-map-transfer-host-tests')
+            start = command.index('g++ -std=c++17 -DMAP_POIS_RUNTIME_ENABLED=${poi_runtime}')
+            command = command[start:command.index('\n${TMPDIR}/test_map_transfer', start)]
+            command = command.replace(
+                '-DMAP_POIS_RUNTIME_ENABLED=${poi_runtime}',
+                f'-DMAP_POIS_RUNTIME_ENABLED=0 -include "{io_hook}" -Ilib/map_transfer',
+            )
+            command = command.replace('tools/tests/test_map_transfer.cpp', f'"{fixture}"')
+            executable = directory / 'write_text_file_syscalls'
+            command = command.replace('${TMPDIR}/test_map_transfer', f'"{executable}"')
+            subprocess.run(['bash', '-c', command], cwd=ROOT, check=True)
             subprocess.run([str(executable), str(directory)], check=True)
 
 
