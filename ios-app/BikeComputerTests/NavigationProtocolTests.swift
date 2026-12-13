@@ -5183,7 +5183,11 @@ struct NavigationProtocolTests {
         let curveNorth = CLLocationCoordinate2D(latitude: 37.0009, longitude: -121.9995)
         let curveEast = CLLocationCoordinate2D(latitude: 37.0009, longitude: -121.9992)
         let firstManeuver = CLLocationCoordinate2D(latitude: 37.0003, longitude: -121.9992)
-        let replacementEnd = CLLocationCoordinate2D(latitude: 37.0003, longitude: -121.9998)
+        let returnPoint = CLLocationCoordinate2D(latitude: 37.0003, longitude: -121.9998)
+        // The rider returns near the request source while directions load.
+        // A real MapKit response still has a leg to the requested destination
+        // and a final arrival. Ending at the latest fix tests completion instead.
+        let lastLeg = CLLocationCoordinate2D(latitude: 37.0020, longitude: -121.9998)
         let replacementRoute = TestRoute(
             steps: [
                 TestRouteStep(
@@ -5200,8 +5204,13 @@ struct NavigationProtocolTests {
                     coordinates: [
                         firstManeuver,
                         offRouteLocation.coordinate,
-                        replacementEnd
+                        returnPoint,
+                        lastLeg
                     ]
+                ),
+                TestRouteStep(
+                    instructions: "Arrive at destination",
+                    coordinates: [lastLeg, destinationCoordinate]
                 )
             ],
             coordinates: [
@@ -5210,10 +5219,12 @@ struct NavigationProtocolTests {
                 curveEast,
                 firstManeuver,
                 offRouteLocation.coordinate,
-                replacementEnd
+                returnPoint,
+                lastLeg,
+                destinationCoordinate
             ]
         )
-        for coordinate in [curveNorth, curveEast, firstManeuver, replacementEnd] {
+        for coordinate in [curveNorth, curveEast, firstManeuver, returnPoint] {
             clock.advance(by: 2)
             coordinator.processNavigationLocationForTesting(freshNavigationFix(
                 testLocation(
@@ -5225,6 +5236,7 @@ struct NavigationProtocolTests {
         }
         factory.tasks[1].succeed(with: [replacementRoute])
 
+        assert(coordinator.isNavigating, "passing a maneuver while rerouting does not end navigation")
         assert(coordinator.currentRoute === replacementRoute, "reroute response replaces the map route")
         assertEqual(
             coordinator.currentInstruction,
