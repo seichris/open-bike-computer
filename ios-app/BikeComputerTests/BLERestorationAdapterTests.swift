@@ -109,10 +109,14 @@ extension NavigationProtocolTests {
         }
         final class WatchTransport: PhoneWatchControllerTransporting {
             var requests: [WatchControllerRequestV1] = []
+            var completions: [@Sendable (Result<WatchControllerResponseV1, PhoneWatchControllerTransportError>) -> Void] = []
             func sendWatchControllerRequest(
                 _ request: WatchControllerRequestV1,
                 completion: @escaping @Sendable (Result<WatchControllerResponseV1, PhoneWatchControllerTransportError>) -> Void
-            ) { requests.append(request) }
+            ) {
+                requests.append(request)
+                completions.append(completion)
+            }
             func queueWatchControllerRevocation(_ request: WatchControllerRequestV1) {}
             func queueWatchDirectRideReconciliation(_ request: WatchDirectRideReconciliationRequestV1) {}
         }
@@ -147,6 +151,133 @@ extension NavigationProtocolTests {
                        "confirmed active controller promotes once, without staging a replacement")
                 manager.clearConnectionStateForTesting()
             }
+        }
+        // Firmware ERROR| replies during WatchConnectivity-only phases must settle
+        // overlapping rename/deregister operations instead of aborting Watch work.
+        for deregister in [false, true] {
+            let (manager, _, central, trusted, _) = fixture()
+            let key = manager.watchControllerIDsKeyForTesting
+            let saved = UserDefaults.standard.object(forKey: key)
+            defer { UserDefaults.standard.set(saved, forKey: key) }
+            central.state = .poweredOn
+            let peer = WatchTransport()
+            manager.bindWatchConnectivityCoordinator(peer)
+            manager.updateWatchConnectivityState(.init(
+                isSupported: true, isActivated: true,
+                isPaired: true, isWatchAppInstalled: true, isReachable: true))
+            let auth = manager.installAdapterLinkForTesting(trusted)
+            let device = KnownBikeComputerDevice(
+                deviceID: manager.connectedDeviceID!,
+                peripheralIdentifier: trusted.identifier,
+                name: "Bicino",
+                lastConnectedAt: Date(),
+                isLegacy: false)
+            auth.value = Data(("WCTRL_STATUS|" + String(repeating: "01", count: 16)).utf8)
+            manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+            assert(peer.requests.count == 1 && peer.requests.first?.operation == .promote &&
+                   manager.watchMutationPendingForTesting,
+                   "confirmed active controller enters Watch-only promotion")
+            if deregister {
+                manager.deregister(device: device)
+                assert(!manager.autoReconnectEnabledForTesting,
+                       "deregister suspends auto-reconnect while awaiting UNPAIRED2")
+                auth.value = Data("ERROR|unpair_rejected".utf8)
+            } else {
+                manager.rename(device: device, to: "Commuter")
+                auth.value = Data("ERROR|rename_rejected".utf8)
+            }
+            assertEqual(manager.deviceOperationDeviceID, device.deviceID,
+                        "device operation starts while Watch promotion is in flight")
+            manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+            assert(manager.deviceOperationDeviceID == nil && manager.pairingStatusMessage == nil,
+                   "firmware ERROR settles rename or deregister instead of waiting for timeout")
+            assertEqual(manager.pairingError,
+                        deregister
+                            ? "Could not deregister your Bicino: unpair rejected."
+                            : "Could not rename your Bicino: rename rejected.",
+                        "firmware rejection reports the device operation error")
+            if deregister {
+                assert(manager.autoReconnectEnabledForTesting,
+                       "failed deregister restores auto-reconnect")
+            }
+            assert(manager.watchMutationPendingForTesting && manager.watchControllerOperationError == nil,
+                   "Watch-only promotion remains pending while device operation fails")
+            let requestID = peer.requests[0].requestID
+            peer.completions[0](.success(WatchControllerResponseV1(requestID: requestID, accepted: true)))
+            assert(waitForMainLoop(timeout: 1) { !manager.watchMutationPendingForTesting },
+                   "pending Watch promotion still settles when WatchConnectivity replies")
+            assert(manager.watchControllerOperationError == nil,
+                   "Watch promotion completes without error")
+            manager.clearConnectionStateForTesting()
+        }
+        do {
+            let (manager, _, central, trusted, _) = fixture()
+            central.state = .poweredOn
+            let peer = WatchTransport()
+            manager.bindWatchConnectivityCoordinator(peer)
+            let auth = manager.installAdapterLinkForTesting(trusted)
+            let device = KnownBikeComputerDevice(
+                deviceID: manager.connectedDeviceID!,
+                peripheralIdentifier: trusted.identifier,
+                name: "Bicino",
+                lastConnectedAt: Date(),
+                isLegacy: false)
+            _ = manager.beginWatchMutationForTesting(commit: false)
+            auth.value = Data(("WCTRL_STAGED|" + String(repeating: "01", count: 16) + "|" + String(repeating: "02", count: 16)).utf8)
+            manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+            assert(peer.requests.count == 1 && peer.requests.first?.operation == .proveEnrollment &&
+                   manager.watchMutationPendingForTesting,
+                   "staged challenge enters Watch-only proof request")
+            manager.rename(device: device, to: "Commuter")
+            auth.value = Data("ERROR|rename_rejected".utf8)
+            manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+            assert(manager.deviceOperationDeviceID == nil && manager.pairingStatusMessage == nil,
+                   "firmware ERROR settles rename during Watch-only proof request")
+            assertEqual(manager.pairingError, "Could not rename your Bicino: rename rejected.",
+                        "rename rejection is reported during Watch-only proof request")
+            assert(manager.watchMutationPendingForTesting && manager.watchControllerOperationError == nil,
+                   "Watch-only proof request remains pending")
+            manager.clearConnectionStateForTesting()
+        }
+        for (phase, detail) in [
+            ("staging", "watch_controller_stage_rejected"),
+            ("committing", "watch_controller_commit_rejected"),
+            ("revoking", "watch_controller_revoke_rejected"),
+        ] {
+            let (manager, _, central, trusted, _) = fixture()
+            let key = manager.watchControllerIDsKeyForTesting
+            let saved = UserDefaults.standard.object(forKey: key)
+            defer { UserDefaults.standard.set(saved, forKey: key) }
+            central.state = .poweredOn
+            let auth = manager.installAdapterLinkForTesting(trusted)
+            let device = KnownBikeComputerDevice(
+                deviceID: manager.connectedDeviceID!,
+                peripheralIdentifier: trusted.identifier,
+                name: "Bicino",
+                lastConnectedAt: Date(),
+                isLegacy: false)
+            switch phase {
+            case "staging":
+                _ = manager.beginWatchMutationForTesting(commit: false)
+            case "committing":
+                _ = manager.beginWatchMutationForTesting(commit: true)
+            default:
+                auth.value = Data(("WCTRL_STATUS|" + String(repeating: "01", count: 16)).utf8)
+                manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+                manager.revokeWatchController(for: device)
+            }
+            assert(manager.watchMutationPendingForTesting,
+                   "firmware-facing Watch phase is active before ERROR|")
+            auth.value = Data("ERROR|\(detail)".utf8)
+            manager.peripheral(trusted, didUpdateValueFor: auth, error: nil)
+            assert(!manager.watchMutationPendingForTesting,
+                   "firmware ERROR settles firmware-facing Watch phase")
+            assertEqual(manager.watchControllerOperationError,
+                        "Your Bicino rejected the Apple Watch change: \(detail.replacingOccurrences(of: "_", with: " ")).",
+                        "firmware rejection is reported on firmware-facing Watch phases")
+            assert(manager.pairingError == nil,
+                   "firmware-facing Watch error does not leak into pairingError")
+            manager.clearConnectionStateForTesting()
         }
         for ready in [false, true] {
             let (manager, _, central, trusted, _) = fixture()

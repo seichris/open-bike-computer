@@ -1541,6 +1541,15 @@ class BLEManager: NSObject, ObservableObject {
         case committing(WatchControllerCredentialV1)
         case promoting(UUID)
         case revoking(deviceID: String, controllerID: Data)
+
+        var awaitsFirmwareResponse: Bool {
+            switch self {
+            case .staging, .committing, .revoking:
+                return true
+            case .requestingProof, .promoting:
+                return false
+            }
+        }
     }
     private var pendingWatchControllerOperation:
         PendingWatchControllerOperation? {
@@ -3945,19 +3954,17 @@ class BLEManager: NSObject, ObservableObject {
                   let phase = self.pendingWatchControllerOperation else { return }
             let message = String(localized: "Keep the unlocked Apple Watch nearby, open its Bicino app, and try again.")
             self.failWatchControllerOperation(message)
-            switch phase {
-            case .promoting, .requestingProof:
+            guard phase.awaitsFirmwareResponse else {
                 // Only a WatchConnectivity callback is missing. No uncertain
                 // firmware mutation or BLE write needs to be retried.
                 return
-            case .staging, .committing, .revoking:
-                self.enrollmentTimeouts[deviceID, default: 0] += 1
-                self.hasReceivedWatchControllerStatus = false
-                // A successful ATT callback cannot tell us whether a commit
-                // persisted. The next authenticated CAP2 requests WCTRL_STATUS.
-                if let peripheral = self.connectedPeripheral {
-                    self.failAuthentication(message, peripheral: peripheral)
-                }
+            }
+            self.enrollmentTimeouts[deviceID, default: 0] += 1
+            self.hasReceivedWatchControllerStatus = false
+            // A successful ATT callback cannot tell us whether a commit
+            // persisted. The next authenticated CAP2 requests WCTRL_STATUS.
+            if let peripheral = self.connectedPeripheral {
+                self.failAuthentication(message, peripheral: peripheral)
             }
         }
     }
@@ -8493,7 +8500,7 @@ class BLEManager: NSObject, ObservableObject {
         }
         if message.hasPrefix("ERROR|") {
             let detail = message.split(separator: "|", maxSplits: 1).last.map(String.init) ?? String(localized: "unknown error")
-            if pendingWatchControllerOperation != nil {
+            if pendingWatchControllerOperation?.awaitsFirmwareResponse == true {
                 failWatchControllerOperation(
                     String(localized: "Your Bicino rejected the Apple Watch change: \(detail.replacingOccurrences(of: "_", with: " ")).")
                 )
@@ -10297,6 +10304,7 @@ class BLEManager: NSObject, ObservableObject {
         return watchControllerDeadline!
     }
     var watchMutationPendingForTesting: Bool { pendingWatchControllerOperation != nil }
+    var autoReconnectEnabledForTesting: Bool { autoReconnect }
     func fireAuthenticationTimeoutForTesting() { authTimeoutTimer?.fire() }
     func requestNameForTesting() { enqueueAuthMessage("GET_NAME") }
     func finishAuthenticationForTesting(_ peripheral: CBPeripheral) { completeAuthentication(for: peripheral) }
