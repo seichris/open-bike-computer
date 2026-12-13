@@ -10,19 +10,18 @@ namespace map_transfer {
 // metadata request below FatFs's minimum sector size so it uses its file
 // buffer even on sector boundaries. Payload streaming keeps its own I/O.
 // The caller must still sync, close and verify the complete file.
-template <typename WriteAll>
-bool writeMapMetadata(const std::string &text, WriteAll writeAll) {
-  constexpr size_t kChunkBytes = 256;
+constexpr size_t kMapMetadataChunkBytes = 256;
+template <typename Transfer>
+bool forEachMapMetadataChunk(size_t size, Transfer transfer) {
   size_t offset = 0;
-  while (offset < text.size()) {
-    const size_t remaining = text.size() - offset;
-    const size_t count = remaining < kChunkBytes ? remaining : kChunkBytes;
-    if (!writeAll(text.data() + offset, count)) return false;
+  while (offset < size) {
+    const size_t remaining = size - offset;
+    const size_t count = remaining < kMapMetadataChunkBytes ? remaining : kMapMetadataChunkBytes;
+    if (!transfer(offset, count)) return false;
     offset += count;
   }
   return true;
 }
-
 
 // Binary files use checked POSIX I/O: newlib stream-lock allocation can abort
 // under internal-memory pressure. Preserve sticky errors and exact EOF rules.
@@ -72,8 +71,12 @@ public:
     text.clear();
     if (!good()) return false;
     text.resize(expectedBytes);
-    if (expectedBytes != 0) read(&text[0], expectedBytes);
-    if (!good()) return false;
+    const bool complete = forEachMapMetadataChunk(expectedBytes, [&](size_t offset, size_t count) {
+      read(&text[offset], count);
+      return good();
+    });
+    if (!complete) return false;
+    count_ = expectedBytes;
     char trailing = 0;
     const ssize_t extra = descriptor_file::readSome(file_.get(), &trailing, 1);
     eof_ = extra == 0;

@@ -444,16 +444,16 @@ void testMetadataAvoidsDirectSectorWrites() {
     std::string source;
     for (size_t i = 0; i < length; ++i) source.push_back(static_cast<char>(i % 251));
     std::string received;
-    assert(map_transfer::writeMapMetadata(source, [&](const char *bytes, size_t size) {
+    assert(map_transfer::forEachMapMetadataChunk(source.size(), [&](size_t offset, size_t size) {
       assert(size > 0 && size < 512);
-      received.append(bytes, size);
+      received.append(source.data() + offset, size);
       return true;
     }));
     assert(received == source);
   }
   unsigned calls = 0;
-  assert(!map_transfer::writeMapMetadata(std::string(1564, 'x'),
-      [&](const char *, size_t) { return ++calls != 2; }));
+  assert(!map_transfer::forEachMapMetadataChunk(1564,
+      [&](size_t, size_t) { return ++calls != 2; }));
   assert(calls == 2);
 }
 

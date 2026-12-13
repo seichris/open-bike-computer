@@ -223,6 +223,22 @@ public:
   }
 };
 
+// Verify the closed temporary file before either rename path can retire
+// the last good checkpoint. Bound memory independently of manifest size.
+bool matchesMetadata(MapStreamStorage &storage, const std::string &path,
+                     std::string_view expected) {
+  uint64_t size = 0;
+  if (!storage.regularFileSize(path, size) || size != expected.size()) return false;
+  const int fd = storage.openRead(path);
+  if (fd < 0) return false;
+  uint8_t buffer[kMapMetadataChunkBytes];
+  const bool matches = forEachMapMetadataChunk(expected.size(), [&](size_t offset, size_t count) {
+    return storage.read(fd, buffer, count) &&
+           std::memcmp(buffer, expected.data() + offset, count) == 0;
+  });
+  return storage.closeFile(fd) && matches;
+}
+
 bool writeFileAtomic(MapStreamStorage &storage, const std::string &path,
                      std::string_view value) {
   if (!storage.createDirectories(dirnameOf(path)))
@@ -233,12 +249,13 @@ bool writeFileAtomic(MapStreamStorage &storage, const std::string &path,
   const int descriptor = storage.openWrite(temporary);
   if (descriptor < 0)
     return false;
-  const bool written =
-      storage.write(descriptor, reinterpret_cast<const uint8_t *>(value.data()),
-                    value.size());
+  const bool written = forEachMapMetadataChunk(value.size(), [&](size_t offset, size_t count) {
+    return storage.write(descriptor,
+                         reinterpret_cast<const uint8_t *>(value.data() + offset), count);
+  });
   const bool synced = written && storage.syncFile(descriptor);
   const bool closed = storage.closeFile(descriptor);
-  if (!synced || !closed) {
+  if (!synced || !closed || !matchesMetadata(storage, temporary, value)) {
     storage.removeTree(temporary);
     return false;
   }

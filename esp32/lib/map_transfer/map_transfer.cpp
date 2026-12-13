@@ -5322,7 +5322,7 @@ bool MapTransferInstaller::fileSize(const std::string &path,
 }
 
 bool MapTransferInstaller::fileSha256Hex(const std::string &path,
-                                         std::string &hex) const {
+                                         std::string &hex, bool metadata) const {
   struct Workspace {
     Sha256Hasher sha;
     std::array<uint8_t, 1024> buffer;
@@ -5334,7 +5334,8 @@ bool MapTransferInstaller::fileSha256Hex(const std::string &path,
   auto &buffer = workspace->buffer;
   size_t progressBytes = 0;
   ssize_t count = 0;
-  while ((count = descriptor_file::readSome(input.get(), buffer.data(), buffer.size())) > 0) {
+  const size_t request = metadata ? kMapMetadataChunkBytes : buffer.size();
+  while ((count = descriptor_file::readSome(input.get(), buffer.data(), request)) > 0) {
     sha.update(buffer.data(), count);
     progressBytes += count;
     if (storageProgressCallback_ != nullptr && progressBytes >= 64U * 1024U) {
@@ -5374,8 +5375,8 @@ bool MapTransferInstaller::writeTextFile(const std::string &path,
   storageMutationBoundary("write", path, false);
   // A full FAT volume can accept zero bytes without failing the call.
   errno = 0;
-  const bool written = writeMapMetadata(text, [&](const char *bytes, size_t count) {
-    return descriptor_file::writeAll(output.get(), bytes, count);
+  const bool written = forEachMapMetadataChunk(text.size(), [&](size_t offset, size_t count) {
+    return descriptor_file::writeAll(output.get(), text.data() + offset, count);
   });
   storageMutationBoundary("write", path, true);
   storageMutationBoundary("flush", path, false);
@@ -5405,7 +5406,7 @@ bool MapTransferInstaller::writeTextFile(const std::string &path,
   // silent/partial writes (including a zeroed stdio-sized prefix) while the
   // previous primary/backup is still intact. This is not SD power-loss proof.
   std::string digest;
-  if (!fileSha256Hex(path,digest)) {
+  if (!fileSha256Hex(path, digest, true)) {
     noteStorageWriteFailure("file_verify", errno);
     return false;
   }
@@ -5435,7 +5436,7 @@ bool MapTransferInstaller::writeTextFileAtomic(const std::string &path,
   const bool hadPrevious = fileExists(path);
   bool preserveBackup=fileExists(backupPath);
   std::string digest;
-  if (hadPrevious && preserveBackup && (!fileSha256Hex(backupPath,digest) || digest!=expected)) {
+  if (hadPrevious && preserveBackup && (!fileSha256Hex(backupPath, digest, true) || digest!=expected)) {
     // Both survive only after an interrupted publication, whose primary is the
     // newer version. Drop the stale backup; refusing here would fail every
     // later write of this file.
@@ -5460,7 +5461,7 @@ bool MapTransferInstaller::writeTextFileAtomic(const std::string &path,
     removeTree(temporaryPath);
     return false;
   }
-  const bool hashed = fileSha256Hex(path,digest);
+  const bool hashed = fileSha256Hex(path, digest, true);
   if (!hashed || digest!=expected) {
     noteStorageWriteFailure("atomic_verify", hashed ? 0 : errno);
     // Put back the version this call replaced rather than leaving a corrupt
