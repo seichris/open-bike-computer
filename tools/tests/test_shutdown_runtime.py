@@ -79,11 +79,19 @@ int main() {
 }
 ''')
 
+    def test_deferred_notice_refreshes_before_teardown(self):
+        source = (ROOT / "esp32/src/main.cpp").read_text()
+        start = source.index("power.configureShutdown(")
+        first = source[start:source.index("deviceTransferHttp.beginShutdown()", start)]
+        self.assertIn("shutdownDeferredNotice.refreshLanguage()", first)
+        self.assertIn("shutdownDeferredNotice.prepare()", source)
+
     def test_preallocated_deferred_notice_is_one_shot_and_storage_free(self):
         source = (ROOT / "esp32/src/main.cpp").read_text()
         start = source.index("static void showShutdownDeferredNotice(")
         function = source[start:source.index("static const char *remoteDebugStartErrorCode(", start)]
         for forbidden in ("lv_obj_create", "lv_label_create", "lv_timer_handler", "storage.",
+                          "refreshLanguage", "lv_label_set_", "lv_obj_set_style_",
                           "startRenderWorker", "power.deviceShutdown", "power.deviceRestart"):
             self.assertNotIn(forbidden, function)
         self.run_cpp(r'''
@@ -95,7 +103,7 @@ int main() {
 struct lv_obj_t {}; struct lv_timer_t {}; struct lv_display_t {};
 lv_obj_t notice, oldScene, top, bottom;
 lv_timer_t timer; lv_display_t lcd;
-static lv_obj_t *shutdownDeferredNotice=nullptr;
+static struct { lv_obj_t *panel=nullptr; } shutdownDeferredNotice;
 static bool shutdownDeferredNoticeShown=false;
 lv_timer_t *mainTimer=&timer; lv_display_t *display=&lcd;
 int hidden=0, shown=0, refreshed=0, paused=0, dimmed=0, applied=0;
@@ -120,7 +128,7 @@ void lv_refr_now(lv_display_t*) {
 int main() {
   showShutdownDeferredNotice(3); // No UI in maintenance: never initialize it here.
   assert(!shutdownDeferredNoticeShown && refreshed==0 && dimmed==0);
-  shutdownDeferredNotice=&notice;
+  shutdownDeferredNotice.panel=&notice;
   showShutdownDeferredNotice(3);
   for(int repeat=0;repeat<100;++repeat) showShutdownDeferredNotice(4);
   assert(shutdownDeferredNoticeShown && refreshed==1 && dimmed==1 && applied==1);

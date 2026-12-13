@@ -122,11 +122,12 @@ void publishBoot() {
     std::snprintf(state, sizeof(state),
         "stage=%u;request_enqueued_mask=%lu;recorder_sealed=%u;"
         "panel_off_requested=%u;panel_update_applied=%u;spi_end_called=%u;"
-        "wire_end_called=%u;requested_wake_mask=%016llX;boot_pin_level=%u",
+        "wire_end_called=%u;requested_wake_mask=%016llX;boot_pin_level=%u;imu_standby=%u",
         c.stage, static_cast<unsigned long>(c.acceptedRequestRecords),
         c.recorderSealed, c.panelOffRequested, c.panelChangeApplied,
         c.spiEndCalled, c.wireEndCalled,
-        static_cast<unsigned long long>(c.requestedWakeMask), c.bootPinLevel);
+        static_cast<unsigned long long>(c.requestedWakeMask), c.bootPinLevel,
+        c.imuStandby);
     (void)observe("wake", "checkpoint", id, state);
     std::snprintf(state, sizeof(state),
         "wifi_stop=%ld;bt_stop=%ld;bluedroid_stop=%ld;wake_config=%ld;"
@@ -204,6 +205,12 @@ void requested(const RequestContext &context) {
 void recorderSealed(bool success) {
   if (!hasRequest()) return;
   retained.recorderSealed = success;
+  policy::seal(retained);
+}
+
+void imuStandby(uint8_t outcome) {
+  if (!hasRequest()) return;
+  retained.imuStandby = outcome;
   policy::seal(retained);
 }
 

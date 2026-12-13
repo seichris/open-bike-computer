@@ -12,6 +12,10 @@ static std::vector<uint8_t> packet(uint8_t op,size_t n=11,uint32_t epoch=7) {
   std::vector<uint8_t> p(n);memcpy(p.data(),"GRUP",4);p[4]=1;p[5]=op;for(int i=0;i<4;++i)p[6+i]=epoch>>(8*i);return p;
 }
 int main() {
+  const uint8_t accents[] = {0xc5, 0x81, 0xc3, 0x89}; // ŁÉ
+  const uint8_t split[] = {'A', 'B', 'C', 0xc3};
+  const uint8_t bad[] = {0xc3, 'A', 0, 0};
+  assert(validInitials(accents) && !validInitials(split) && !validInitials(bad));
   // Global fallback needs neither a map pack nor a Mercator projection.
   const auto north=relativeLocation(0,0,1,0);
   assert(north.valid && std::abs(north.meters-111195.0802)<0.01);

@@ -72,6 +72,12 @@ public:
                                             std::memory_order_relaxed));
   }
 
+  bool empty() const { return state_.load(std::memory_order_acquire) == 0; }
+
+  bool transitionPending() const {
+    return decodeAction(state_.load(std::memory_order_acquire)) != Action::None;
+  }
+
   Request take() {
     const uint32_t state = state_.exchange(0, std::memory_order_acquire);
     return {decodeAction(state), decodeNotifications(state),

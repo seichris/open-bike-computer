@@ -15,7 +15,7 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let capabilityRequestMagic = "CAPS"
     static let capabilityResponseMagic = "CAP2"
     static let capabilitySchemaVersion: UInt8 = 1
-    static let currentClientVersion: UInt8 = 40
+    static let currentClientVersion: UInt8 = 43
     static let extendedFeatureTLVType: UInt8 = 3
     static let boardDisplayTLVType: UInt8 = 4
     static let boardDisplayVersion: UInt8 = 1
@@ -26,6 +26,12 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let positionSourceTLVType: UInt8 = 5
     static let positionSourceVersion: UInt8 = 1
     static let positionSourcePayloadBytes: UInt8 = 4
+    static let deviceLanguageTLVType: UInt8 = 7
+    static let deviceLanguageVersion: UInt8 = 1
+    static let deviceLanguagePayloadBytes: UInt8 = 5
+    static let deviceLanguageSettingID: UInt8 = 42
+    static let instructionPartSeparator: UInt8 = 31
+    static let maximumInstructionPartBytes = 120
     static let deviceSoundsFeature: UInt32 = 1 << 0
     static let deviceSoundsMinimumClientVersion: UInt8 = 1
     static let powerButtonHonkFeature: UInt32 = 1 << 1
@@ -114,6 +120,12 @@ nonisolated enum RideBLEGeneratedProtocolV1 {
     static let extendedMapNavigationStreetNameMinimumClientVersion: UInt8 = 39
     static let extendedMapNavigationGuidanceSizeFeature: UInt32 = 1 << 11
     static let extendedMapNavigationGuidanceSizeMinimumClientVersion: UInt8 = 40
+    static let extendedExplicitLeaseFeature: UInt32 = 1 << 12
+    static let extendedExplicitLeaseMinimumClientVersion: UInt8 = 41
+    static let extendedMusicLifecycleFeature: UInt32 = 1 << 13
+    static let extendedMusicLifecycleMinimumClientVersion: UInt8 = 42
+    static let extendedDeviceLanguageV1Feature: UInt32 = 1 << 14
+    static let extendedDeviceLanguageV1MinimumClientVersion: UInt8 = 43
     static let screenConfigurationSchemaVersion: UInt8 = 1
     static let screenConfigurationCapabilityTLVType: UInt8 = 2
     static let maximumScreenConfigurationInstances = 16
@@ -209,6 +221,43 @@ nonisolated enum RideBLEScreenActivationResultV1: UInt8, Equatable, Sendable {
 nonisolated enum RideBLERouteReferenceTrackOperationV1: UInt8, Equatable, Sendable {
     case clear = 0
     case set = 1
+}
+
+nonisolated enum RideBLEDeviceLanguageV1: UInt8, CaseIterable, Codable, Sendable {
+    case en = 0
+    case de = 1
+    case es = 2
+    case fr = 3
+    case it = 4
+    case zhHans = 5
+    case zhHant = 6
+
+    var code: String {
+        switch self {
+        case .en: return "en"
+        case .de: return "de"
+        case .es: return "es"
+        case .fr: return "fr"
+        case .it: return "it"
+        case .zhHans: return "zh-Hans"
+        case .zhHant: return "zh-Hant"
+        }
+    }
+}
+
+nonisolated enum RideBLEDeviceLetterSetV1: UInt8, CaseIterable, Codable, Sendable {
+    case ascii = 0
+    case westernEuropean = 1
+    case centralEuropean = 2
+
+    /// The code points the device's fonts hold for this set.
+    var codePointRanges: [ClosedRange<UInt32>] {
+        switch self {
+        case .ascii: return [32...126, 176...176, 8226...8226]
+        case .westernEuropean: return [32...126, 176...176, 8226...8226, 161...161, 171...171, 187...187, 191...191, 192...255, 338...339, 376...376]
+        case .centralEuropean: return [32...126, 176...176, 8226...8226, 161...161, 171...171, 187...187, 191...191, 192...255, 338...339, 376...376, 256...383, 536...539, 8211...8212, 8216...8218, 8220...8222]
+        }
+    }
 }
 
 nonisolated enum RideBLEScreenTypeV1: UInt8, CaseIterable, Codable, Sendable {

@@ -199,7 +199,8 @@ void process() {
       dataStateInitialized &&
       (navigationActive != lastNavigationActive ||
        nav.iconID != lastNavigation.iconID ||
-       std::strcmp(nav.instruction, lastNavigation.instruction) != 0);
+       std::strcmp(nav.action, lastNavigation.action) != 0 ||
+       std::strcmp(nav.street, lastNavigation.street) != 0);
   if (maneuverChanged) {
     // New maneuver/icon/text and navigation clear are urgent content changes,
     // but they do not invalidate a compatible map or in-flight waveform.

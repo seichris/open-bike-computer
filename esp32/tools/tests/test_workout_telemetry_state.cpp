@@ -93,7 +93,7 @@ int main() {
     const auto model = ride_telemetry_presenter::makeViewModel({}, staleGps);
     assert(!model.speedTenthsKmh.available && model.stale);
     assert(ride_telemetry_presenter::shouldShowStatus(model));
-    assert(std::strcmp(ride_telemetry_presenter::statusLabel(model), "GPS stale / unavailable") == 0);
+    assert(std::strcmp(ride_telemetry_presenter::statusLabel(model), "GPS unavailable") == 0);
     staleGps.gpsFresh = true;
     staleGps.speedAvailable = false;
     assert(!ride_telemetry_presenter::makeViewModel({}, staleGps).speedTenthsKmh.available);
@@ -846,6 +846,15 @@ int main() {
   ride_telemetry_presenter::formatDistance(pausedModel.routeRemainingMeters,
                                            formatted, sizeof(formatted));
   assertText(formatted, "1.5 km");
+
+  for (const auto language : {i18n::LanguageId::French, i18n::LanguageId::Spanish,
+                              i18n::LanguageId::German, i18n::LanguageId::Italian}) {
+    assert(i18n::setActiveLanguage(language));
+    ride_telemetry_presenter::formatDistance(pausedModel.routeRemainingMeters,
+                                             formatted, sizeof(formatted));
+    assertText(formatted, "1,5 km");
+  }
+  assert(i18n::setActiveLanguage(i18n::LanguageId::English));
 
   Reducer wrapReducer;
   const uint32_t nearWrap = std::numeric_limits<uint32_t>::max() - 5000U;

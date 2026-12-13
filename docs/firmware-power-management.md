@@ -12,7 +12,7 @@ responsive. Power saving is therefore layered:
 2. update UI, maps, and BLE data only when their inputs change;
 3. block the UI task until an event or real deadline needs it;
 4. use ESP32 dynamic frequency scaling (DFS);
-5. deep-sleep after a configurable disconnected timeout; and
+5. deep-sleep after a configurable idle timeout; and
 6. keep automatic light sleep available as an opt-in validation profile until
    its remaining hardware gates pass.
 
@@ -22,7 +22,7 @@ responsive. Power saving is therefore layered:
 - Connected display dimming and display-off behavior are enabled.
 - UI updates, map rendering, and iPhone BLE writes are change-driven and
   coalesced.
-- Disconnected deep sleep is enabled according to the user's timeout setting.
+- Automatic deep sleep is enabled according to the user's timeout setting.
 - Automatic light sleep and FreeRTOS tickless idle are **not** enabled in
   ordinary or production builds.
 - The `*_LIGHT_SLEEP` profiles are built by the weekly, release-validation, and
@@ -45,21 +45,56 @@ peripheral transaction part of the correctness boundary.
 | Connected, dimmed display | Configured dim delay without meaningful activity (15 seconds by default) | BLE and touch remain available; display brightness is capped at 20%; UI work is throttled | Meaningful activity restores the saved brightness; continued inactivity turns the display off |
 | Connected, display off | Configured panel-off delay without meaningful activity (45 seconds by default) | BLE remains connected; the display and ordinary LVGL timer work are stopped; touch wake detection remains available | Touch, BLE/UI activity, or another wake reason restores the display and forces one full refresh |
 | Transfer or attention hold | Device transfer, activation, pairing, or audio needs immediate feedback | Display stays awake and required PM locks protect the operation | Hold ends when the operation ends |
-| Disconnected countdown | BLE is disconnected and the configured timeout is nonzero | Firmware remains available for reconnection | Reconnection cancels the countdown; expiry enters deep sleep |
-| Standalone GNSS ride hold (GNSS boards) | Disconnected, and the board's own receiver confirms movement now or within the bounded hold | Display held awake while moving; firmware remains available for reconnection | Reconnection, or no movement for max(timeout, 5 minutes) (see [Standalone GNSS movement](#standalone-gnss-movement-gnss-boards)) |
-| Deep sleep | Disconnected timeout expires | Panel is commanded off; buses and radio stop; firmware does not turn off or rewrite AXP2101 output rails | BOOT/PWR button on GPIO0 |
+| Idle countdown | No active use and a nonzero timeout | BLE remains available | Rider activity restarts the timer. Expiry enters deep sleep |
+| Standalone GNSS ride hold (GNSS boards) | The board’s own receiver confirms movement now or within the bounded hold | Standalone movement holds the display awake when there is no authenticated controller | No movement for max(timeout, 5 minutes) (see [Standalone GNSS movement](#standalone-gnss-movement-gnss-boards)) |
+| Deep sleep | Idle timeout expires with no hold | Panel is commanded off; buses and radio stop; firmware does not turn off or rewrite AXP2101 output rails | BOOT/PWR button on GPIO0 |
 
 Display-off while connected is not deep sleep. The BLE connection is retained,
 and touch can wake the UI without requiring a reboot or reconnection.
 
-### Disconnected timeout
+### Automatic sleep
 
-The disconnected sleep timeout is BLE setting `15`. Supported values are 60,
-120, 300, or 600 seconds; `0` disables automatic disconnected sleep. The
-default is 120 seconds. An unclaimed device receives a minimum 600-second
-registration grace period unless the feature is disabled. On a board with its
-own GNSS receiver, confirmed standalone movement holds the countdown; see
-[Standalone GNSS movement](#standalone-gnss-movement-gnss-boards).
+BLE setting `15` controls whole-device sleep, separately from the dim and
+panel-off delays. The default is 120 seconds. Other options are 60, 300 and
+600 seconds and Never (0). An unclaimed device gets at least 600 seconds
+unless automatic sleep is disabled. The setting, stored value and capability
+bit are unchanged. Older firmware counts only disconnected time.
+
+The idle timer runs even while a phone, Watch or Music link is connected.
+A reconnect, sign-in, lease heartbeat, battery or charging report, repeated
+settings, stationary GPS or Music metadata leaves the timer alone. A rider
+action (touch, button or explicit screen request) or a change to applied
+settings resets it. The app cannot wake a sleeping device.
+
+The timer starts afresh after a live authenticated workout (including
+pauses), navigation, pairing, a device transfer or update, or map activation
+ends. Active transfer holds also cover firmware maintenance reboot handoff
+(`RebootPending`), asynchronous diagnostics transfer startup, ownership-removal
+restarts, and active user map-library mutations or rollbacks; routine status
+polling (`DSTS`, `MSTS`, operation queries) and background library refreshes or
+coverage suggestions do not hold the timer. The workout or navigation must
+belong to the current ride session and have a live ride lease. Within one
+authenticated session, retained route, maneuver, and workout state survives a
+brief (>= 15 s) owner lease expiration and silent reclaim so stationary
+navigation stays awake when the phone resumes speaking, while a silent or dead
+controller still stops holding sleep once its 15 s lease expires. Session
+boundaries, explicit lease release, and explicit clear packets clear retained
+ride activity so a retained display snapshot after a controller disappears
+does not extend the timeout. A fresh authenticated speed of at least 4 km/h
+also counts as use.
+A sample needs a known age under 2.5 seconds and a usable speed. Disconnect
+ends controller activity. The independent [standalone GNSS
+hold](#standalone-gnss-movement-gnss-boards) can extend any countdown.
+Only boards qualified for whole-device power control use this path.
+
+Before committing idle shutdown, firmware performs a bounded drain of queued
+inbound BLE inputs so just-arrived commands (routes, transfer/maintenance
+requests, screen changes, or settings) are observed without allowing continuous
+idle traffic to defeat sleep. Once `Stage::Drain` closes inbound BLE writes,
+firmware drains already-queued outbound BLE replies (deferred notifications,
+pending ride delivery acknowledgements, and screen-configuration control
+acknowledgements) within a bounded 2-second window inside the 5-second drain
+barrier before shutting down the radio.
 
 Before deep sleep, firmware commands the panel off, stops the SPI and I2C buses,
 and shuts down the radio. It does not rewrite AXP2101 output-enable or voltage
@@ -112,8 +147,8 @@ display awake:
 
 A board with its own receiver (the GNSS 1.75 variant) can be ridden with the
 phone off or out of range. Without the phone it knows it is being ridden only
-from its own fixes, so confirmed movement counts as activity for disconnected
-shutdown and display inactivity. Boards without a receiver are unchanged.
+from its own fixes, so confirmed movement counts as activity for automatic
+shutdown and display inactivity.
 
 Movement (`gnss_motion_policy.hpp`) uses only the receiver's fixes; phone
 positions, which may be simulated, never count. A stationary receiver still
@@ -129,12 +164,11 @@ reports speed and position jitter, so:
   position has progressed less than 30 m in a 30 s window. Speed alone
   therefore cannot keep it moving.
 
-Disconnected shutdown (`disconnected_shutdown_policy.hpp`): a disconnected
-GNSS board that is moving never sleeps. Once movement ends the shutdown is due
-at max(disconnect + timeout, last movement + max(timeout, 5 minutes)), so a stop
+Under `disconnected_shutdown_policy.hpp`, a GNSS board that is moving never sleeps. Once movement ends the shutdown is due
+at max(idle start + timeout, last movement + max(timeout, 5 minutes)), so a stop
 at a light or a café keeps the board on while a parked board still powers down.
 The hold is bounded: jitter can extend it by at most one 30 s progress window.
-`Never` (timeout `0`) and a connection always win. An unclaimed board keeps its
+`Never` (timeout `0`) always wins. An unclaimed board keeps its
 600-second registration grace. A shutdown that has already been announced is
 not withdrawn. Explicit power-off by the user is not affected.
 
@@ -404,7 +438,7 @@ The architecture should affect operating states differently:
 | Connected but idle | Dimming, panel off, paused LVGL/display work, event-driven scheduler, DFS | Largest expected improvement in ordinary and production builds |
 | Active navigation | Change-only UI, bounded map renders, BLE coalescing, event-driven scheduling, DFS | Smaller but continuous savings while preserving live navigation |
 | Transfer, pairing, or audio | Awake holds and PM locks prioritize correctness | Limited savings during the operation; savings resume afterward |
-| Disconnected past timeout | Peripheral/radio shutdown and deep sleep | Existing lowest-power steady state |
+| Idle past timeout, with and without a BLE connection | Peripheral/radio shutdown and deep sleep | Existing lowest-power steady state |
 | Opt-in light-sleep validation image | Tickless idle and automatic light sleep between deadlines | Additional CPU idle savings, especially with the display off; not a production benefit today |
 
 These are directional expectations, not measured battery-life results. A USB
@@ -431,7 +465,7 @@ releases:
    profiles only in a dedicated reviewed change.
 
 Until then, DFS, display policy, work coalescing, event-driven scheduling, and
-disconnected deep sleep are the production architecture; automatic light sleep
+automatic deep sleep are the production architecture. Automatic light sleep
 remains an experiment.
 
 ## Implementation history
@@ -466,7 +500,7 @@ sync:
 | Map render policy | `esp32/lib/gui/src/mapRenderPolicy.hpp` |
 | ESP32 DFS, light sleep, locks, and wake | `esp32/lib/power_management/` |
 | Board touch behavior | `esp32/lib/panel/` |
-| Disconnected deep sleep | `esp32/lib/ble_navigation/disconnected_shutdown_policy.hpp`, `esp32/lib/power/` |
+| Automatic deep sleep | `esp32/lib/ble_navigation/disconnected_shutdown_policy.hpp`, `esp32/lib/power/` |
 | BLE queue/coalescing | `ios-app/BikeComputer/BikeComputer/Utilities/NavigationWriteQueue.swift`, `ios-app/BikeComputer/BikeComputer/Managers/BLEManager.swift` |
 | Settings protocol | `docs/ble-protocol.md` |
 | Test and measurement procedure | `docs/firmware-battery-life-hardware-validation.md` |

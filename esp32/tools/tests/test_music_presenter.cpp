@@ -230,53 +230,49 @@ void testReadyModel() {
   assert(model.canToggle && !model.playing && !model.canNext);
 }
 
-void testTextFoldsToWhatTheFontsCanDraw() {
+void testTextPreservesDrawableLetters() {
   char out[96];
-  // Every letter of both folded blocks maps to a plain ASCII letter or is
-  // dropped: nothing outside ASCII reaches a label.
-  for (uint32_t codePoint = 0x80; codePoint <= 0x2100; ++codePoint) {
-    char single[2];
-    for (const char *form = music_screen::displayForm(codePoint, single);
-         *form != '\0'; ++form)
-      assert(*form >= 0x20 && *form < 0x7F);
-  }
-  char single[2];
-  assert(std::strcmp(music_screen::displayForm(0x00C9, single), "E") == 0); // É
-  assert(std::strcmp(music_screen::displayForm(0x00F1, single), "n") == 0); // ñ
-  assert(std::strcmp(music_screen::displayForm(0x00FF, single), "y") == 0); // ÿ
-  assert(std::strcmp(music_screen::displayForm(0x0141, single), "L") == 0); // Ł
-  assert(std::strcmp(music_screen::displayForm(0x0161, single), "s") == 0); // š
-  assert(std::strcmp(music_screen::displayForm(0x017E, single), "z") == 0); // ž
-  assert(std::strcmp(music_screen::displayForm(0x017F, single), "s") == 0); // ſ
-  assert(std::strcmp(music_screen::displayForm(0x0131, single), "i") == 0); // ı
-  assert(std::strcmp(music_screen::displayForm(0x0148, single), "n") == 0); // ň
-  assert(std::strcmp(music_screen::displayForm(0x0159, single), "r") == 0); // ř
-  assert(std::strcmp(music_screen::displayForm(0x016F, single), "u") == 0); // ů
-  assert(std::strcmp(music_screen::displayForm(0x0178, single), "Y") == 0); // Ÿ
-
+  char small[4];
+  assert(music_screen::copyDisplayText(small, "Łódź"));
+  assert(std::strcmp(small, "Ł") == 0);
+  assert(music_screen::copyDisplayText(out, "Łódź Șosea Œuvre"));
+  assert(std::strcmp(out, "Łódź Șosea Œuvre") == 0);
   assert(music_screen::copyDisplayText(
       out, "Beyonc\xC3\xA9 \xE2\x80\x93 D\xC3\xA9j\xC3\xA0 Vu"));
-  assert(std::strcmp(out, "Beyonce - Deja Vu") == 0);
+  assert(std::strcmp(out, "Beyoncé – Déjà Vu") == 0);
   assert(music_screen::copyDisplayText(
       out, "F\xC3\xBCr Elise \xE2\x80\x9CStra\xC3\x9F" "e\xE2\x80\x9D\xE2\x80\xA6"));
-  assert(std::strcmp(out, "Fur Elise \"Strasse\"...") == 0);
-  // Mixed scripts keep the Latin part without a doubled or trailing space.
-  assert(music_screen::copyDisplayText(out, "Live \xE6\x97\xA5\xE6\x9C\xAC 2026 \xF0\x9F\x8E\xB5"));
-  assert(std::strcmp(out, "Live 2026") == 0);
-  // Nothing drawable: the caller is told, so it can substitute a line.
-  assert(!music_screen::copyDisplayText(out, "\xE6\x97\xA5\xE6\x9C\xAC"));
+  assert(std::strcmp(out, "Für Elise “Straße”…") == 0);
+  assert(music_screen::copyDisplayText(out, "Live 夜曲 2026 🎵"));
+  assert(std::strcmp(out, "Live ye qu 2026") == 0);
+  assert(music_screen::copyDisplayText(out, "周杰倫 / 周杰伦"));
+  assert(std::strcmp(out, "zhou jie lun / zhou jie lun") == 0);
+  assert(music_screen::copyDisplayText(out, "Москва — Χαρά — موسيقى"));
+  assert(std::strcmp(out, "Moskva — Chara — mwsyqy") == 0);
+  assert(music_screen::copyDisplayText(out, "Тверская улица\nПушкин"));
+  assert(std::strcmp(out, "Tverskaya ulitsa Pushkin") == 0);
+  assert(music_screen::copyDisplayText(small, "夜曲"));
+  assert(std::strcmp(small, "ye") == 0);
+  assert(music_screen::copyDisplayText(out, "One \xE6\x97"));
+  assert(std::strcmp(out, "One") == 0);
+  assert(!music_screen::copyDisplayText(out, "🎵"));
   assert(out[0] == '\0');
   assert(music_screen::copyDisplayText(out, ""));
 
   music_screen::Input input;
   input.link = Link::Ready;
-  apply(input.now, 2, 2, "\xE6\x97\xA5\xE6\x9C\xAC");
-  apply(input.now, 2, 0, "\xE5\x9D\x82\xE6\x9C\xAC");
+  apply(input.now, 2, 2, "夜曲");
+  apply(input.now, 2, 0, "周杰倫");
   apply(input.now, 2, 1, "Caf\xC3\xA9 del Mar");
   apply(input.now, 0, 0, "Spotify");
   auto model = music_screen::present(input);
+  assert(std::strcmp(model.title, "ye qu") == 0);
+  assert(std::strcmp(model.subtitle, "zhou jie lun") == 0);
+  apply(input.now, 2, 2, "🎵");
+  apply(input.now, 2, 0, "🎼");
+  model = music_screen::present(input);
   assert(std::strcmp(model.title, "Now playing") == 0);
-  assert(std::strcmp(model.subtitle, "Cafe del Mar") == 0);
+  assert(std::strcmp(model.subtitle, "Café del Mar") == 0);
 }
 
 void testClockFormatting() {
@@ -299,7 +295,7 @@ int main() {
   testSupportedCommands();
   testLinkStatesExplainThemselves();
   testReadyModel();
-  testTextFoldsToWhatTheFontsCanDraw();
+  testTextPreservesDrawableLetters();
   testClockFormatting();
   std::puts("music presenter tests passed");
   return 0;

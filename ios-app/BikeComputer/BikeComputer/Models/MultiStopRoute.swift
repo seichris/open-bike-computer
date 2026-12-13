@@ -463,16 +463,21 @@ enum MultiStopRouteStitcher {
     /// Connector vertices stay far inside the device's 16-bit delta window.
     private static let maximumConnectorStepDegrees = 0.02
 
-    /// Route instructions stay English (see `RouteInstructionLanguage`): the
-    /// app's own placeholder stop names are written in English here, while a
-    /// place's real name is kept as it is.
-    static func arrivalInstruction(stopLabel: String) -> String {
-        let label = switch stopLabel {
-        case MultiStopRoutePlace.currentLocationLabel: "Current Location"
-        case MultiStopRoutePlace.droppedPinLabel: "Dropped Pin"
-        default: stopLabel
+    /// The step data of an intermediate stop, which the rider passes
+    /// straight through. The app's own names for a dropped pin and the
+    /// rider's location become their own kinds, written in each reader's
+    /// language; a name the rider or the map gave is kept as it is.
+    static func arrivalTurn(stopLabel: String) -> NavigationTurnV1 {
+        switch stopLabel {
+        case MultiStopRoutePlace.currentLocationLabel: NavigationTurnV1(kind: .arriveAtCurrentLocation)
+        case MultiStopRoutePlace.droppedPinLabel: NavigationTurnV1(kind: .arriveAtDroppedPin)
+        default: NavigationTurnV1(kind: .arriveAt, place: stopLabel)
         }
-        return "Arrive at \(label)"
+    }
+
+    /// The stop step's English sentence, "Arrive at …".
+    static func arrivalInstruction(stopLabel: String) -> String {
+        NavigationInstructionWriterV1.sentence(for: arrivalTurn(stopLabel: stopLabel), in: .english)
     }
 
     static func stitch(
@@ -525,12 +530,8 @@ enum MultiStopRouteStitcher {
                     points.append(contentsOf: connector(from: junction, to: legStart))
                     // The stop's arrival step absorbs the join, so the next
                     // leg's first step still begins where this one ends.
-                    steps.append(NavigationRouteStepV1(
-                        id: arrival.id,
-                        geometryStartIndex: arrival.geometryStartIndex,
+                    steps.append(arrival.with(
                         geometryEndIndex: points.count - 1,
-                        instruction: arrival.instruction,
-                        maneuver: arrival.maneuver,
                         distanceMeters: arrival.distanceMeters + gap
                     ))
                     distance += gap
@@ -547,16 +548,35 @@ enum MultiStopRouteStitcher {
                 // An intermediate stop is passed through, never a finish:
                 // only the final leg may keep MapKit's arrival maneuver.
                 let isStopArrival = !isFinalLeg && stepIndex == leg.steps.count - 1
-                steps.append(NavigationRouteStepV1(
-                    id: UInt32(steps.count + 1),
-                    geometryStartIndex: step.geometryStartIndex + offset,
-                    geometryEndIndex: step.geometryEndIndex + offset,
-                    instruction: isStopArrival
-                        ? arrivalInstruction(stopLabel: labels[legIndex + 1])
-                        : step.instruction,
-                    maneuver: isStopArrival ? .straight : step.maneuver,
-                    distanceMeters: step.distanceMeters
-                ))
+                if isStopArrival {
+                    steps.append(NavigationRouteStepV1(
+                        id: UInt32(steps.count + 1),
+                        geometryStartIndex: step.geometryStartIndex + offset,
+                        geometryEndIndex: step.geometryEndIndex + offset,
+                        turn: arrivalTurn(stopLabel: labels[legIndex + 1]),
+                        maneuver: .straight,
+                        distanceMeters: step.distanceMeters
+                    ))
+                } else if legIndex > 0, stepIndex == 0, step.resolvedTurn.kind == .depart {
+                    // A later leg's first step goes on from the stop.
+                    var turn = step.resolvedTurn
+                    turn.kind = .straight
+                    turn.heading = nil
+                    steps.append(NavigationRouteStepV1(
+                        id: UInt32(steps.count + 1),
+                        geometryStartIndex: step.geometryStartIndex + offset,
+                        geometryEndIndex: step.geometryEndIndex + offset,
+                        turn: turn,
+                        maneuver: step.maneuver,
+                        distanceMeters: step.distanceMeters
+                    ))
+                } else {
+                    steps.append(step.with(
+                        id: UInt32(steps.count + 1),
+                        geometryStartIndex: step.geometryStartIndex + offset,
+                        geometryEndIndex: step.geometryEndIndex + offset
+                    ))
+                }
             }
             distance += leg.distanceMeters
             travelTime = travelTime.flatMap { total in

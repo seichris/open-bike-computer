@@ -747,16 +747,31 @@ extension OfflineRouteSaveTests {
         check(lisbon.stretches.count == 2 && lisbon.stretches[0].points == pierPoints &&
             lisbon.stretches[1].points == crossingPoints,
             "A stretch carries its own points")
-        let notice: String = RouteStretchFormat.walkNotice(meters: 140)
+        func walkNotice(_ meters: Double) -> String {
+            NavigationInstructionWriterV1.walkNotice(meters: meters, in: .english, usesMetricSystem: true)
+        }
         let lisbonSteps: [String] = lisbon.route.steps.map(\.instruction)
+        // The steps are data; their English is written from the templates.
+        // "the walkway" is not a street name. The ferry's name and the walk
+        // off it, south, are read from the service's sentences.
         let expectedLisbonSteps: [String] = [
-            "Turn left onto the walkway. " + notice,
-            "Turn right onto the walkway.",
-            "Take the Cacilhas – Cais do Sodré Ferry.",
-            "Walk south on the walkway.",
-            "Turn left onto Rua do Ginjal.",
-            "Your destination is on the right."
+            "Turn left. " + walkNotice(140),
+            "Turn right",
+            "Take the ferry (Cacilhas – Cais do Sodré Ferry)",
+            "Walk your bike south",
+            "Turn left onto Rua do Ginjal",
+            "Your destination is on the right"
         ]
+        let lisbonTurns: [NavigationTurnV1?] = lisbon.route.steps.map(\.resolvedTurn)
+        let expectedLisbonTurns: [NavigationTurnV1?] = [
+            NavigationTurnV1(kind: .left, walkAfterMeters: 140),
+            NavigationTurnV1(kind: .right),
+            NavigationTurnV1(kind: .ferry, street: "Cacilhas – Cais do Sodré Ferry"),
+            NavigationTurnV1(kind: .walk, heading: .south),
+            NavigationTurnV1(kind: .left, street: "Rua do Ginjal"),
+            NavigationTurnV1(kind: .arriveRight)
+        ]
+        check(lisbonTurns == expectedLisbonTurns, "Each step keeps its turn as data: \(lisbonTurns)")
         check(lisbonSteps == expectedLisbonSteps,
             "The rider is told to walk where the walk begins, once: \(lisbonSteps)")
 
@@ -771,25 +786,25 @@ extension OfflineRouteSaveTests {
         ], points: 6)[0]
         let florenceSteps: [String] = florence.route.steps.map(\.instruction)
         let expectedFlorenceSteps: [String] = [
-            RouteStretchFormat.walkNotice(meters: 164) + " Turn left to stay on Piazza dei Pitti.",
-            "Turn right.",
-            "Continue on Ponte Vecchio. " + RouteStretchFormat.walkNotice(meters: 102),
-            "Turn right onto Via Lambertesca.",
-            "Your destination is on the right."
+            walkNotice(164) + ". Turn left to stay on Piazza dei Pitti",
+            "Turn right",
+            "Continue onto Ponte Vecchio. " + walkNotice(102),
+            "Turn right onto Via Lambertesca",
+            "Your destination is on the right"
         ]
         let florenceMeters: [Double] = florence.stretches.map(\.meters)
         check(florenceSteps == expectedFlorenceSteps && florenceMeters == [164, 102],
             "A route that starts on foot opens with the walk: \(florenceSteps)")
 
         // A route ridden all the way, a service that sends no modes and a
-        // detour keep Valhalla's words.
+        // detour add no walk notice.
         let ridden = try options([
             maneuver(2, "Bike north.", 0, 1, 110),
             maneuver(10, "Turn right onto Canal Street.", 1, 2, 150),
             maneuver(4, "You have arrived at your destination.", 2, 2, 0)
         ], points: 3)[0]
         let riddenSteps: [String] = ridden.route.steps.map(\.instruction)
-        let expectedRiddenSteps: [String] = ["Turn right onto Canal Street.", "You have arrived at your destination."]
+        let expectedRiddenSteps: [String] = ["Turn right onto Canal Street", "Arrive at the destination"]
         check(ridden.stretches.isEmpty && riddenSteps == expectedRiddenSteps,
             "A ridden route has no stretches and no added words")
         let detourManeuvers: [Maneuver] = [
@@ -809,8 +824,8 @@ extension OfflineRouteSaveTests {
             from: detourRoute,
             localeIdentifier: "en_PT"
         )
-        check(detour.steps.first?.instruction == "Turn right onto the walkway.",
-            "The detour conversion adds nothing unless it is given the words")
+        check(detour.steps.first?.instruction == "Turn right" && detour.steps.first?.resolvedTurn.walkAfterMeters == nil,
+            "The detour conversion adds no walk notice unless asked")
 
         // Lengths read in the rider's units.
         let english = Locale(identifier: "en_US")
@@ -822,20 +837,17 @@ extension OfflineRouteSaveTests {
         check(metricLengths == ["100 m", "160 m", "990 m", "1.0 km", "1.8 km"],
             "A stretch's length is metres to the nearest ten, then kilometres: \(metricLengths)")
         check(milesLengths == ["450 ft", "1.1 mi"], "Or feet, then miles: \(milesLengths)")
-        check(RouteStretchFormat.walkNotice(meters: 140, usesMetricSystem: true, locale: english) ==
-            "Walk your bike 140 m.", "The notice names the length of the walk")
+        check(walkNotice(140) == "Walk your bike 140 m", "The notice names the length of the walk")
+        check(NavigationInstructionWriterV1.walkNotice(meters: 1_842, in: .german, usesMetricSystem: true) ==
+            "Fahrrad 1,8 km schieben", "and is written in the reader's language")
         // The longest step of the two phone legs still fits the bike computer's 63 bytes.
-        let onDevice: String = "Turn left onto the walkway. " +
-            RouteStretchFormat.walkNotice(meters: 140, usesMetricSystem: true, locale: english)
+        let onDevice: String = NavigationInstructionWriterV1.sentence(
+            for: NavigationTurnV1(kind: .left, street: "Rua do Ginjal", walkAfterMeters: 140),
+            in: .english, usesMetricSystem: true
+        )
         // NavigationProtocol.instructionMaxBytes, which this host build does not compile.
         check(onDevice.utf8.count <= 63,
-            "A turn onto a walkway and its notice fit the bike computer: \(onDevice.utf8.count) bytes")
-
-        // Valhalla answers in the request's language; the words are English.
-        let germanWriter = RouteStretchFormat.walkNoticeWriter(localeIdentifier: "de_DE")
-        let britishWriter = RouteStretchFormat.walkNoticeWriter(localeIdentifier: "en_GB@calendar=gregorian")
-        check(germanWriter == nil && britishWriter?(140) == RouteStretchFormat.walkNotice(meters: 140),
-            "Only an English leg gets the sentence")
+            "A named turn and its notice fit the bike computer: \(onDevice.utf8.count) bytes")
         let germanQuery = BicycleRouteQueryV1(
             origin: query.origin, destination: query.destination,
             originLabel: "Cais do Sodré", destinationLabel: "Cacilhas", profile: .everyday, localeIdentifier: "de_DE"
@@ -856,18 +868,18 @@ extension OfflineRouteSaveTests {
               let german = germanOptions.first else { preconditionFailure("Expected the German route") }
         let germanSteps: [String] = german.route.steps.map(\.instruction)
         let germanKinds: [RouteStretchV1.Kind] = german.stretches.map(\.kind)
-        check(germanSteps == ["Links auf den Gehweg abbiegen.", "Das Ziel befindet sich auf der rechten Seite."] &&
+        check(germanSteps == ["Turn left. " + walkNotice(140), "Your destination is on the right"] &&
             germanKinds == [RouteStretchV1.Kind.walk],
-            "A German leg keeps Valhalla's text and still marks the walk: \(germanSteps)")
+            "A leg asked in German keeps its data, not Valhalla's text, and marks the walk: \(germanSteps)")
 
-        // A step the words would push past the route contract keeps Valhalla's text.
+        // A street too long to keep is dropped; the rider keeps the route.
         let longName: String = "Turn left onto " + String(repeating: "Rua ", count: 220) + "."
         let longRoute = try options([
             maneuver(2, "Bike east.", 0, 1, 110),
             maneuver(15, longName, 1, 2, 140, mode: "walk"),
             maneuver(5, "Your destination is on the right.", 2, 2, 0)
         ], points: 3)
-        check(longRoute.count == 1 && longRoute[0].route.steps[0].instruction == longName &&
+        check(longRoute.count == 1 && longRoute[0].route.steps[0].instruction == "Turn left. " + walkNotice(140) &&
             longRoute[0].stretches.count == 1,
             "The words never cost the rider the route")
         func summary(_ stretches: [RouteStretchV1]) -> String? {
@@ -1529,8 +1541,8 @@ extension OfflineRouteSaveTests {
         check(route.points == first.points + second.points.dropFirst(),
             "Leg geometry is joined in stop order without duplicating the stop vertex")
         check(route.steps.map(\.instruction) == [
-            "Continue", "Turn right onto Canal Street", "Arrive at Bakery",
-            "Continue", "Turn left onto Station Road", "The destination is on your left"
+            "Start", "Turn right onto Canal Street", "Arrive at Bakery",
+            "Continue", "Turn left onto Station Road", "Your destination is on the left"
         ], "Every leg's instructions survive, with the stop announced by name")
         check(route.steps.map(\.maneuver) == [.straight, .right, .straight, .straight, .left, .arrive],
             "Only the final destination keeps an arrival maneuver")
@@ -1958,7 +1970,7 @@ extension OfflineRouteSaveTests {
         ride(points[2])
         ride(points[3])
         check(engine.isNavigating &&
-            engine.offlineSnapshotForTesting?.instruction == "The destination is on your left",
+            engine.offlineSnapshotForTesting?.instruction == "Your destination is on the left",
             "Reaching a stop continues with the next leg")
         ride(points[4])
         check(!engine.isNavigating, "Passing a stop never ends navigation; the final destination does")

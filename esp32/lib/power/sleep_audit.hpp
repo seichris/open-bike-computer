@@ -18,6 +18,7 @@ void begin();
 void requested(const RequestContext &context);
 // These final-stage functions update RTC memory only. No log, I2C or SD work.
 void recorderSealed(bool sealed);
+void imuStandby(uint8_t outcome);
 void panelRequested(bool applied);
 void peripheralsReturned();
 void entering(int32_t wifiStop, int32_t bluetoothStop, int32_t bluedroidStop,
@@ -26,6 +27,7 @@ void entering(int32_t wifiStop, int32_t bluetoothStop, int32_t bluedroidStop,
 inline void begin() {}
 inline void requested(const RequestContext &) {}
 inline void recorderSealed(bool) {}
+inline void imuStandby(uint8_t) {}
 inline void panelRequested(bool) {}
 inline void peripheralsReturned() {}
 inline void entering(int32_t, int32_t, int32_t, int32_t, uint64_t, uint8_t) {}

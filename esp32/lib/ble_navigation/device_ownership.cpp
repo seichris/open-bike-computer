@@ -1,4 +1,5 @@
 #include "device_ownership.hpp"
+#include "device_language_setting.hpp"
 
 #include <Preferences.h>
 #include <esp_mac.h>
@@ -451,6 +452,11 @@ bool DeviceOwnership::begin() {
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;
   }
+  // If power was lost between deleting the owner and clearing the
+  // preference, a first pairing must still start in English.
+  if (!claimed_) {
+    (void)device_language_setting::resetToEnglish();
+  }
   if (!loadWatchController()) {
     // Owner authentication remains available for recovery, but the scoped
     // controller capability must not be advertised or accepted when its
@@ -482,14 +488,101 @@ bool DeviceOwnership::begin() {
   return true;
 }
 
-void DeviceOwnership::resetConnection() {
-  clearAuthenticatedSession(true);
-  pendingAuthNonce_[0] = '\0';
-  pendingServerAuthNonce_[0] = '\0';
-  pendingAuthenticationRole_ = SessionRole::None;
-  pendingAuthenticationControllerId_.fill(0);
-  clearPairing();
-  pairingAttemptedOnConnection_ = false;
+const DeviceOwnership::Connection *DeviceOwnership::connection(LinkKey key) const {
+  if (key.valid()) {
+    for (const auto &entry : connections_)
+      if (entry.link == key) return &entry;
+  }
+  return nullptr;
+}
+
+DeviceOwnership::Connection *DeviceOwnership::connection(LinkKey key) {
+  return const_cast<Connection *>(
+      static_cast<const DeviceOwnership *>(this)->connection(key));
+}
+
+bool DeviceOwnership::openLink(LinkKey link) {
+  if (!link.valid()) return false;
+  if (connection(link)) return true;
+  for (const auto &entry : connections_) {
+    if (entry.link.valid() &&
+        (entry.link.handle == link.handle || !claimed_ || !allowWatch_))
+      return false;
+  }
+  for (auto &entry : connections_) {
+    if (entry.link.valid()) continue;
+    entry.link = link;
+    return true;
+  }
+  return false;
+}
+
+void DeviceOwnership::closeLink(LinkKey link, uint32_t nowMs) {
+  auto *entry = connection(link);
+  if (!entry) return;
+  endSession(*entry, nowMs, false);
+  *entry = {};
+  if (!claimed_) {
+    clearPairing();
+    pairingAttemptedOnConnection_ = false;
+  }
+}
+
+LinkKey DeviceOwnership::linkFor(SessionRole role) const {
+  if (role != SessionRole::None) {
+    for (const auto &c : connections_)
+      if (c.session.role == role) return c.link;
+  }
+  return {};
+}
+
+LinkKey DeviceOwnership::rideWriter(uint32_t nowMs) {
+  const auto holder = rideLease_.holder(nowMs);
+  if (!holder.isValid()) return {};
+  for (const auto &c : connections_)
+    if (c.session.id == holder.sessionId &&
+        rideLease_.allows(c.session.identity(), nowMs)) return c.link;
+  return {};
+}
+
+bool DeviceOwnership::isExplicit(LinkKey key) const {
+  const auto *c = connection(key);
+  return c && c->session.explicitLease;
+}
+
+void DeviceOwnership::declareExplicitLease(LinkKey key) {
+  auto *c = connection(key);
+  if (explicitLeaseProtocol_ && c && c->session.role == SessionRole::Owner)
+    c->session.explicitLease = true;
+}
+
+SessionRole DeviceOwnership::sessionRole(LinkKey link) const {
+  const auto *c = connection(link);
+  return c ? c->session.role : SessionRole::None;
+}
+
+uint64_t DeviceOwnership::sessionId(LinkKey link) const {
+  const auto *c = connection(link);
+  return c ? c->session.id : 0;
+}
+
+void DeviceOwnership::clearSessions() {
+  rideLease_.reset();
+  for (auto &c : connections_) {
+    c.session = {};
+    c.pending = {};
+  }
+}
+
+void DeviceOwnership::endSession(Connection &c, uint32_t nowMs, bool requested) {
+  if (c.session.id != 0) {
+    if (requested)
+      rideLease_.release(c.session.identity());
+    else
+      rideLease_.lost(c.session.identity(), nowMs);
+  }
+  c.session = {};
+  c.pending = {};
 }
 
 void DeviceOwnership::process(uint32_t nowMs) {
@@ -501,9 +594,14 @@ void DeviceOwnership::process(uint32_t nowMs) {
 }
 
 CommandResult DeviceOwnership::handle(const std::string &payload,
-                                      uint32_t nowMs) {
-  const std::vector<std::string> parts = split(payload);
+                                      uint32_t nowMs, LinkKey link,
+                                      bool ownerBusy) {
   CommandResult result;
+  auto *entry = connection(link);
+  if (!entry) return result;
+  auto &session = entry->session;
+  auto &pending = entry->pending;
+  const std::vector<std::string> parts = split(payload);
   if (parts.empty()) {
     return result;
   }
@@ -630,7 +728,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
         claimed_ = true;
         ownerRecordValid_ = false;
         legacyAuthenticationAllowed_ = false;
-        sessionAuthenticated_ = false;
+        clearSessions();
       }
       clearPairing();
       return result;
@@ -649,35 +747,31 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
 
   if (parts[0] == "OWNER" && parts.size() == 3) {
     result.matched = true;
-    clearAuthenticatedSession(true);
-    pendingAuthNonce_[0] = '\0';
-    pendingServerAuthNonce_[0] = '\0';
-    pendingAuthenticationRole_ = SessionRole::None;
-    pendingAuthenticationControllerId_.fill(0);
+    if (!explicitLeaseProtocol_) endSession(*entry, nowMs, false);
+    pending = {};
     if (!claimed_ || !ownerRecordValid_ ||
         !ownerMatches(ownerId_, parts[1]) ||
         !isHexNonce(parts[2])) {
       result.response = "DENIED|" + deviceIdHex();
       return result;
     }
-    strncpy(pendingAuthNonce_, parts[2].c_str(),
-            sizeof(pendingAuthNonce_) - 1);
-    pendingAuthNonce_[sizeof(pendingAuthNonce_) - 1] = '\0';
+    strncpy(pending.clientNonce, parts[2].c_str(),
+            sizeof(pending.clientNonce) - 1);
+    pending.clientNonce[sizeof(pending.clientNonce) - 1] = '\0';
     std::array<uint8_t, 16> serverNonce{};
     esp_fill_random(serverNonce.data(), serverNonce.size());
     const std::string serverNonceHex =
         hexEncode(serverNonce.data(), serverNonce.size());
-    strncpy(pendingServerAuthNonce_, serverNonceHex.c_str(),
-            sizeof(pendingServerAuthNonce_) - 1);
-    pendingServerAuthNonce_[sizeof(pendingServerAuthNonce_) - 1] = '\0';
-    pendingAuthenticationRole_ = SessionRole::Owner;
-    pendingAuthenticationControllerId_ = ownerId_;
+    strncpy(pending.serverNonce, serverNonceHex.c_str(),
+            sizeof(pending.serverNonce) - 1);
+    pending.serverNonce[sizeof(pending.serverNonce) - 1] = '\0';
+    pending.role = SessionRole::Owner;
+    pending.controllerId = ownerId_;
     const std::string message = "server2|" + deviceIdHex() + "|" + parts[1] +
                                 "|" + parts[2] + "|" + serverNonceHex;
     std::array<uint8_t, 32> proof{};
     if (!stringProofFor(ownerKey_, message, proof)) {
-      pendingAuthNonce_[0] = '\0';
-      pendingServerAuthNonce_[0] = '\0';
+      pending = {};
       result.response = "DENIED|" + deviceIdHex();
       return result;
     }
@@ -689,40 +783,34 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
 
   if (parts[0] == "WATCH" && parts.size() == 3) {
     result.matched = true;
-    clearAuthenticatedSession(true);
-    pendingAuthNonce_[0] = '\0';
-    pendingServerAuthNonce_[0] = '\0';
-    pendingAuthenticationRole_ = SessionRole::None;
-    pendingAuthenticationControllerId_.fill(0);
+    if (!explicitLeaseProtocol_) endSession(*entry, nowMs, false);
+    pending = {};
     if (!claimed_ || !ownerRecordValid_ || !watchControllerStorageValid_ ||
-        !watchControllerActive_ ||
+        !allowWatch_ || !watchControllerActive_ ||
         !controllerMatches(watchControllerId_, parts[1]) ||
         !isHexNonce(parts[2])) {
       result.response = "DENIED|" + deviceIdHex();
       return result;
     }
 
-    strncpy(pendingAuthNonce_, parts[2].c_str(),
-            sizeof(pendingAuthNonce_) - 1);
-    pendingAuthNonce_[sizeof(pendingAuthNonce_) - 1] = '\0';
+    strncpy(pending.clientNonce, parts[2].c_str(),
+            sizeof(pending.clientNonce) - 1);
+    pending.clientNonce[sizeof(pending.clientNonce) - 1] = '\0';
     std::array<uint8_t, 16> serverNonce{};
     esp_fill_random(serverNonce.data(), serverNonce.size());
     const std::string serverNonceHex =
         hexEncode(serverNonce.data(), serverNonce.size());
-    strncpy(pendingServerAuthNonce_, serverNonceHex.c_str(),
-            sizeof(pendingServerAuthNonce_) - 1);
-    pendingServerAuthNonce_[sizeof(pendingServerAuthNonce_) - 1] = '\0';
-    pendingAuthenticationRole_ = SessionRole::WatchRide;
-    pendingAuthenticationControllerId_ = watchControllerId_;
+    strncpy(pending.serverNonce, serverNonceHex.c_str(),
+            sizeof(pending.serverNonce) - 1);
+    pending.serverNonce[sizeof(pending.serverNonce) - 1] = '\0';
+    pending.role = SessionRole::WatchRide;
+    pending.controllerId = watchControllerId_;
     const std::string message =
         "watch-server1|" + deviceIdHex() + "|" + parts[1] + "|" +
         parts[2] + "|" + serverNonceHex;
     std::array<uint8_t, 32> proof{};
     if (!stringProofFor(watchControllerKey_, message, proof)) {
-      pendingAuthNonce_[0] = '\0';
-      pendingServerAuthNonce_[0] = '\0';
-      pendingAuthenticationRole_ = SessionRole::None;
-      pendingAuthenticationControllerId_.fill(0);
+      pending = {};
       result.response = "DENIED|" + deviceIdHex();
       return result;
     }
@@ -742,47 +830,38 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
         parts[2] + "|" + parts[3];
     std::array<uint8_t, 32> expectedProof{};
     if (!claimed_ || !ownerRecordValid_ || !watchControllerStorageValid_ ||
-        !watchControllerActive_ ||
-        pendingAuthenticationRole_ != SessionRole::WatchRide ||
+        !allowWatch_ || !watchControllerActive_ ||
+        pending.role != SessionRole::WatchRide ||
         !controllerMatches(watchControllerId_, parts[1]) ||
-        !controllerMatches(pendingAuthenticationControllerId_, parts[1]) ||
+        !controllerMatches(pending.controllerId, parts[1]) ||
         parts[2].size() != 32 || parts[3].size() != 32 ||
         !constantTimeEquals(
-            reinterpret_cast<const uint8_t *>(pendingAuthNonce_),
+            reinterpret_cast<const uint8_t *>(pending.clientNonce),
             reinterpret_cast<const uint8_t *>(parts[2].c_str()), 32) ||
-        pendingAuthNonce_[32] != '\0' ||
+        pending.clientNonce[32] != '\0' ||
         !constantTimeEquals(
-            reinterpret_cast<const uint8_t *>(pendingServerAuthNonce_),
+            reinterpret_cast<const uint8_t *>(pending.serverNonce),
             reinterpret_cast<const uint8_t *>(parts[3].c_str()), 32) ||
-        pendingServerAuthNonce_[32] != '\0' ||
+        pending.serverNonce[32] != '\0' ||
         !stringProofFor(watchControllerKey_, message, expectedProof) ||
         !hexDecode(parts[4], suppliedProof.data(), suppliedProof.size()) ||
         !constantTimeEquals(expectedProof.data(), suppliedProof.data(),
                             expectedProof.size())) {
       result.response = "DENIED|" + deviceIdHex();
-      pendingAuthNonce_[0] = '\0';
-      pendingServerAuthNonce_[0] = '\0';
-      pendingAuthenticationRole_ = SessionRole::None;
-      pendingAuthenticationControllerId_.fill(0);
+      pending = {};
       return result;
     }
     const std::string sessionContext = deviceIdHex() + "|" + parts[1] + "|" +
                                        parts[2] + "|" + parts[3];
     if (!beginAuthenticatedSession(
-            SessionRole::WatchRide, watchControllerId_, watchControllerKey_,
+            *entry, SessionRole::WatchRide, watchControllerId_, watchControllerKey_,
             "watch-session-write", "watch-session-notify", sessionContext,
             false, nowMs)) {
       result.response = "DENIED|" + deviceIdHex();
-      pendingAuthNonce_[0] = '\0';
-      pendingServerAuthNonce_[0] = '\0';
-      pendingAuthenticationRole_ = SessionRole::None;
-      pendingAuthenticationControllerId_.fill(0);
+      pending = {};
       return result;
     }
-    pendingAuthNonce_[0] = '\0';
-    pendingServerAuthNonce_[0] = '\0';
-    pendingAuthenticationRole_ = SessionRole::None;
-    pendingAuthenticationControllerId_.fill(0);
+    pending = {};
     result.event = Event::Authenticated;
     result.response = "WOK2|" + parts[2] + "|" + parts[3];
     return result;
@@ -796,50 +875,48 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
     std::array<uint8_t, 32> expectedProof{};
     if (!claimed_ || !ownerRecordValid_ || parts[2].size() != 32 ||
         parts[3].size() != 32 ||
-        pendingAuthenticationRole_ != SessionRole::Owner ||
+        pending.role != SessionRole::Owner ||
         !ownerMatches(ownerId_, parts[1]) ||
         !constantTimeEquals(reinterpret_cast<const uint8_t *>(
-                                pendingAuthNonce_),
+                                pending.clientNonce),
                             reinterpret_cast<const uint8_t *>(
                                 parts[2].c_str()),
                             32) ||
-        pendingAuthNonce_[32] != '\0' ||
+        pending.clientNonce[32] != '\0' ||
         !constantTimeEquals(reinterpret_cast<const uint8_t *>(
-                                pendingServerAuthNonce_),
+                                pending.serverNonce),
                             reinterpret_cast<const uint8_t *>(
                                 parts[3].c_str()),
                             32) ||
-        pendingServerAuthNonce_[32] != '\0' ||
+        pending.serverNonce[32] != '\0' ||
         !stringProofFor(ownerKey_, message, expectedProof) ||
         !hexDecode(parts[4], suppliedProof.data(), suppliedProof.size()) ||
         !constantTimeEquals(expectedProof.data(), suppliedProof.data(),
                             expectedProof.size())) {
       result.response = "DENIED|" + deviceIdHex();
-      pendingAuthNonce_[0] = '\0';
-      pendingServerAuthNonce_[0] = '\0';
-      pendingAuthenticationRole_ = SessionRole::None;
-      pendingAuthenticationControllerId_.fill(0);
+      pending = {};
       return result;
     }
     const std::string sessionContext =
         deviceIdHex() + "|" + parts[2] + "|" + parts[3];
-    if (!beginAuthenticatedSession(SessionRole::Owner, ownerId_, ownerKey_,
+    if (!beginAuthenticatedSession(*entry, SessionRole::Owner, ownerId_, ownerKey_,
                                    "session2-write", "session2-notify",
                                    sessionContext, true, nowMs)) {
       result.response = "DENIED|" + deviceIdHex();
-      pendingAuthNonce_[0] = '\0';
-      pendingServerAuthNonce_[0] = '\0';
-      pendingAuthenticationRole_ = SessionRole::None;
-      pendingAuthenticationControllerId_.fill(0);
+      pending = {};
       return result;
     }
-    pendingAuthNonce_[0] = '\0';
-    pendingServerAuthNonce_[0] = '\0';
-    pendingAuthenticationRole_ = SessionRole::None;
-    pendingAuthenticationControllerId_.fill(0);
+    pending = {};
     result.event = Event::Authenticated;
     result.response = "OK2|" + deviceIdHex() + "|" + parts[2] + "|" +
                       parts[3];
+    return result;
+  }
+
+  if ((parts[0] == "WCTRL_STAGE" || parts[0] == "WCTRL_COMMIT") &&
+      explicitLeaseProtocol_ && isOwnerSession(link) && watchLeads(nowMs)) {
+    result.matched = true;
+    result.response = "ERROR|ride_active";
     return result;
   }
 
@@ -847,7 +924,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
     result.matched = true;
     std::array<uint8_t, 16> requestedControllerId{};
     OwnerKey requestedControllerKey{};
-    if (!isOwnerSession() || !watchControllerStorageValid_ ||
+    if (!isOwnerSession(link) || !watchControllerStorageValid_ ||
         !hexDecode(parts[1], requestedControllerId.data(),
                    requestedControllerId.size()) ||
         !isNonzeroControllerId(requestedControllerId) ||
@@ -885,7 +962,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
     const std::string message = "watch-enroll1|" + deviceIdHex() + "|" +
                                 stagedIdHex + "|" + challengeHex;
     std::array<uint8_t, 32> expectedProof{};
-    if (!isOwnerSession() || !watchControllerStorageValid_ ||
+    if (!isOwnerSession(link) || !watchControllerStorageValid_ ||
         !stagedWatchControllerValid_ || parts[1] != stagedIdHex ||
         parts[2] != challengeHex ||
         !stringProofFor(stagedWatchControllerKey_, message, expectedProof) ||
@@ -907,7 +984,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
   if (parts[0] == "WCTRL_REVOKE" && parts.size() == 2) {
     result.matched = true;
     std::array<uint8_t, 16> requestedControllerId{};
-    if (!isOwnerSession() || !watchControllerStorageValid_ ||
+    if (!isOwnerSession(link) || !watchControllerStorageValid_ ||
         !hexDecode(parts[1], requestedControllerId.data(),
                    requestedControllerId.size()) ||
         !isNonzeroControllerId(requestedControllerId) ||
@@ -929,7 +1006,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
 
   if (parts[0] == "WCTRL_STATUS" && parts.size() == 1) {
     result.matched = true;
-    if (!isOwnerSession() || !watchControllerStorageValid_) {
+    if (!isOwnerSession(link) || !watchControllerStorageValid_) {
       result.response = "ERROR|watch_controller_status_rejected";
       return result;
     }
@@ -941,20 +1018,26 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
     return result;
   }
 
-  if ((parts[0] == "LEASE_CLAIM" || parts[0] == "LEASE_RENEW") &&
-      parts.size() == 1) {
+  const bool handback = explicitLeaseProtocol_ && parts.size() == 2 &&
+                        parts[0] == "LEASE_CLAIM" && parts[1] == "handback";
+  if (handback || ((parts[0] == "LEASE_CLAIM" || parts[0] == "LEASE_RENEW") &&
+                   parts.size() == 1)) {
     result.matched = true;
-    if (!sessionAuthenticated_) {
+    if (!session.id) {
       result.response = "ERROR|lease_rejected";
       return result;
     }
     const auto claimResult =
-        rideLease_.claim(currentControllerIdentity(), nowMs);
+        rideLease_.claim(session.identity(), nowMs, handback, ownerBusy);
     if (claimResult == ride_controller_lease::ClaimResult::Granted ||
         claimResult == ride_controller_lease::ClaimResult::Renewed) {
       result.response = "LEASE_OK";
     } else if (claimResult == ride_controller_lease::ClaimResult::Busy) {
       result.response = "ERROR|lease_busy";
+    } else if (claimResult == ride_controller_lease::ClaimResult::Reserved) {
+      result.response = "ERROR|lease_reserved";
+    } else if (claimResult == ride_controller_lease::ClaimResult::OwnerBusy) {
+      result.response = "ERROR|owner_busy";
     } else {
       result.response = "ERROR|lease_rejected";
     }
@@ -964,8 +1047,8 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
   if (parts[0] == "LEASE_HEARTBEAT" && parts.size() == 1) {
     result.matched = true;
     result.response =
-        sessionAuthenticated_ &&
-                rideLease_.recordActivity(currentControllerIdentity(), nowMs)
+        session.id &&
+                rideLease_.recordActivity(session.identity(), nowMs)
             ? "LEASE_OK"
             : "ERROR|lease_not_held";
     return result;
@@ -973,18 +1056,30 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
 
   if (parts[0] == "LEASE_RELEASE" && parts.size() == 1) {
     result.matched = true;
-    const bool released = sessionAuthenticated_ &&
-                          rideLease_.release(currentControllerIdentity());
+    const bool released = session.id &&
+                          rideLease_.release(session.identity());
     result.response = released ? "LEASE_RELEASED" : "ERROR|lease_not_held";
     if (released)
       result.event = Event::LeaseReleased;
     return result;
   }
 
+  if (parts[0] == "SESSION_END" && parts.size() == 1 &&
+      explicitLeaseProtocol_) {
+    result.matched = true;
+    if (!session.id) {
+      result.response = "ERROR|session_end_rejected";
+      return result;
+    }
+    endSession(*entry, nowMs, true);
+    result.event = Event::SessionEnded;
+    return result;
+  }
+
   if (parts[0] == "NAME" && parts.size() == 2) {
     result.matched = true;
     std::array<uint8_t, MAX_DEVICE_NAME_BYTES> nameBytes{};
-    if (!isOwnerSession() || parts[1].empty() ||
+    if (!isOwnerSession(link) || parts[1].empty() ||
         parts[1].size() > MAX_DEVICE_NAME_BYTES * 2 ||
         parts[1].size() % 2 != 0 ||
         !hexDecode(parts[1], nameBytes.data(), parts[1].size() / 2)) {
@@ -1000,7 +1095,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
     result.event = Event::Renamed;
     const std::string response = "NAME_OK|" + parts[1];
     if (!protectAuthenticatedPayload(AuthenticatedChannel::Auth, response,
-                                     result.response)) {
+                                     result.response, link)) {
       result.response = "ERROR|response_authentication_failed";
       result.event = Event::None;
     }
@@ -1009,7 +1104,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
 
   if (parts[0] == "GET_NAME" && parts.size() == 1) {
     result.matched = true;
-    if (!isOwnerSession()) {
+    if (!isOwnerSession(link)) {
       result.response = "ERROR|name_read_rejected";
       return result;
     }
@@ -1018,7 +1113,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
         hexEncode(reinterpret_cast<const uint8_t *>(deviceName_.data()),
                   deviceName_.size());
     if (!protectAuthenticatedPayload(AuthenticatedChannel::Auth, response,
-                                     result.response)) {
+                                     result.response, link)) {
       result.response = "ERROR|response_authentication_failed";
     }
     return result;
@@ -1026,7 +1121,7 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
 
   if (parts[0] == "UNPAIR" && parts.size() == 1) {
     result.matched = true;
-    if (!isOwnerSession()) {
+    if (!isOwnerSession(link)) {
       result.response = "ERROR|unpair_rejected";
       return result;
     }
@@ -1052,8 +1147,15 @@ CommandResult DeviceOwnership::handle(const std::string &payload,
                                          receiptNonceHex + "|" +
                                          hexEncode(receiptProof.data(),
                                                    receiptProof.size()),
-                                     protectedResponse) ||
-        !clearOwnerStorage(false, true)) {
+                                     protectedResponse, link)) {
+      result.response = "ERROR|unpair_persistence_failed";
+      return result;
+    }
+    // A durable, signed revocation tombstone is the point of no return.
+    // Queue the caller-only encrypted receipt before clearing keys. Reboot
+    // finishes any interrupted storage cleanup using the same tombstone.
+    if (receiptSink_) receiptSink_(link, protectedResponse);
+    if (!clearOwnerStorage(false, true)) {
       result.response = "ERROR|unpair_persistence_failed";
       return result;
     }
@@ -1085,13 +1187,16 @@ bool DeviceOwnership::confirmPairingOnDevice() {
 
 bool DeviceOwnership::unwrapAuthenticatedPayload(
     AuthenticatedChannel channel, const std::string &frame,
-    std::string &payload) {
+    std::string &payload, LinkKey link) {
+  auto *entry = connection(link);
+  payload.clear();
+  if (!entry) return false;
+  auto &session = entry->session;
   constexpr size_t headerSize = 6;
   constexpr size_t tagSize = 16;
   const size_t channelIndex = static_cast<size_t>(channel);
-  payload.clear();
-  if (!sessionAuthenticated_ || channelIndex == 0 ||
-      channelIndex >= lastInboundSequence_.size() ||
+  if (!session.id || channelIndex == 0 ||
+      channelIndex >= session.inbound.size() ||
       frame.size() < headerSize + tagSize || frame[0] != 'S' ||
       frame[1] != '2') {
     return false;
@@ -1101,39 +1206,42 @@ bool DeviceOwnership::unwrapAuthenticatedPayload(
                             (static_cast<uint32_t>(bytes[3]) << 16) |
                             (static_cast<uint32_t>(bytes[4]) << 8) |
                             static_cast<uint32_t>(bytes[5]);
-  if (sequence == 0 || sequence <= lastInboundSequence_[channelIndex]) {
+  if (sequence == 0 || sequence <= session.inbound[channelIndex]) {
     return false;
   }
   const size_t payloadSize = frame.size() - headerSize - tagSize;
-  if (!decryptFrame(sessionWriteKey_, channel, sequence, bytes + headerSize,
+  if (!decryptFrame(session.writeKey, channel, sequence, bytes + headerSize,
                     payloadSize, bytes + headerSize + payloadSize, "write2|",
                     payload)) {
     return false;
   }
-  lastInboundSequence_[channelIndex] = sequence;
+  session.inbound[channelIndex] = sequence;
   return true;
 }
 
 bool DeviceOwnership::protectAuthenticatedPayload(
     AuthenticatedChannel channel, const std::string &payload,
-    std::string &frame) {
+    std::string &frame, LinkKey link) {
+  auto *entry = connection(link);
+  frame.clear();
+  if (!entry) return false;
+  auto &session = entry->session;
   constexpr size_t headerSize = 6;
   constexpr size_t tagSize = 16;
   const size_t channelIndex = static_cast<size_t>(channel);
-  frame.clear();
-  if (!sessionAuthenticated_ || channelIndex == 0 ||
-      channelIndex >= nextOutboundSequence_.size() ||
-      nextOutboundSequence_[channelIndex] == UINT32_MAX) {
+  if (!session.id || channelIndex == 0 ||
+      channelIndex >= session.outbound.size() ||
+      session.outbound[channelIndex] == UINT32_MAX) {
     return false;
   }
-  const uint32_t sequence = ++nextOutboundSequence_[channelIndex];
+  const uint32_t sequence = ++session.outbound[channelIndex];
   const uint8_t sequenceBytes[4] = {
       static_cast<uint8_t>(sequence >> 24),
       static_cast<uint8_t>(sequence >> 16),
       static_cast<uint8_t>(sequence >> 8), static_cast<uint8_t>(sequence)};
   std::array<uint8_t, 16> tag{};
   std::string ciphertext;
-  if (!encryptFrame(sessionNotifyKey_, channel, sequence, payload, "notify2|",
+  if (!encryptFrame(session.notifyKey, channel, sequence, payload, "notify2|",
                     ciphertext, tag)) {
     return false;
   }
@@ -1147,105 +1255,94 @@ bool DeviceOwnership::protectAuthenticatedPayload(
 }
 
 ride_controller_lease::ControllerIdentity
-DeviceOwnership::currentControllerIdentity() const {
-  ride_controller_lease::ControllerIdentity identity{};
-  identity.controllerId = leaseControllerId(sessionControllerId_);
-  identity.sessionId = sessionId_;
-  identity.role = sessionRole_ == SessionRole::WatchRide
-                      ? ride_controller_lease::ControllerRole::ScopedWatch
-                      : ride_controller_lease::ControllerRole::Owner;
-  return identity;
-}
-
-void DeviceOwnership::clearAuthenticatedSession(bool releaseLease) {
-  if (releaseLease && sessionAuthenticated_) {
-    rideLease_.disconnect(currentControllerIdentity());
-  }
-  sessionAuthenticated_ = false;
-  sessionRole_ = SessionRole::None;
-  sessionControllerId_.fill(0);
-  sessionId_ = 0;
-  sessionWriteKey_.fill(0);
-  sessionNotifyKey_.fill(0);
-  lastInboundSequence_.fill(0);
-  nextOutboundSequence_.fill(0);
+DeviceOwnership::Session::identity() const {
+  ride_controller_lease::ControllerIdentity result{};
+  result.controllerId = leaseControllerId(controllerId);
+  result.sessionId = id;
+  result.role = role == SessionRole::WatchRide
+                    ? ride_controller_lease::ControllerRole::ScopedWatch
+                    : ride_controller_lease::ControllerRole::Owner;
+  return result;
 }
 
 bool DeviceOwnership::beginAuthenticatedSession(
-    SessionRole role, const std::array<uint8_t, 16> &controllerId,
+    Connection &c, SessionRole role, const std::array<uint8_t, 16> &controllerId,
     const OwnerKey &credentialKey, const char *writeLabel,
     const char *notifyLabel, const std::string &sessionContext,
     bool claimOwnerLease, uint32_t nowMs) {
-  clearAuthenticatedSession(true);
+  // No destructive work until both proofs and key derivations succeeded.
+  // A second application process may replace the same role on a held link.
   if (role == SessionRole::None || !isNonzeroControllerId(controllerId) ||
-      writeLabel == nullptr || notifyLabel == nullptr ||
-      !stringProofFor(credentialKey,
-                      std::string(writeLabel) + "|" + sessionContext,
-                      sessionWriteKey_) ||
-      !stringProofFor(credentialKey,
-                      std::string(notifyLabel) + "|" + sessionContext,
-                      sessionNotifyKey_)) {
-    clearAuthenticatedSession(false);
+      (c.session.id && c.session.role != role) || !writeLabel || !notifyLabel)
     return false;
-  }
+  Session next{};
+  if (!stringProofFor(credentialKey, std::string(writeLabel) + "|" +
+                      sessionContext, next.writeKey) ||
+      !stringProofFor(credentialKey, std::string(notifyLabel) + "|" +
+                      sessionContext, next.notifyKey))
+    return false;
   do {
-    esp_fill_random(&sessionId_, sizeof(sessionId_));
-  } while (sessionId_ == 0);
-  sessionRole_ = role;
-  sessionControllerId_ = controllerId;
-  lastInboundSequence_.fill(0);
-  nextOutboundSequence_.fill(0);
-  sessionAuthenticated_ = true;
-  if (claimOwnerLease) {
-    const auto claimResult =
-        rideLease_.claim(currentControllerIdentity(), nowMs);
-    if (claimResult != ride_controller_lease::ClaimResult::Granted &&
-        claimResult != ride_controller_lease::ClaimResult::Renewed) {
-      clearAuthenticatedSession(false);
+    esp_fill_random(&next.id, sizeof(next.id));
+  } while (next.id == 0 || next.id == connections_[0].session.id ||
+           next.id == connections_[1].session.id);
+  next.role = role;
+  next.controllerId = controllerId;
+  next.explicitLease = role == SessionRole::WatchRide;
+  if (claimOwnerLease && !explicitLeaseProtocol_) {
+    const auto result = rideLease_.claim(next.identity(), nowMs);
+    if (result != ride_controller_lease::ClaimResult::Granted &&
+        result != ride_controller_lease::ClaimResult::Renewed)
       return false;
-    }
   }
+  for (auto &other : connections_)
+    if (other.session.role == role) endSession(other, nowMs, false);
+  c.session = next;
+  c.pending = {};
   return true;
 }
 
 bool DeviceOwnership::authorizeRideWrite(AuthenticatedChannel channel,
-                                         uint32_t nowMs) {
-  if (!sessionAuthenticated_) {
-    return false;
-  }
-  if (channel == AuthenticatedChannel::ScreenConfiguration) {
-    return sessionRole_ == SessionRole::Owner;
-  }
-  if (sessionRole_ == SessionRole::WatchRide &&
-      channel == AuthenticatedChannel::Settings) {
-    return false;
-  }
+                                         uint32_t nowMs, LinkKey link,
+                                         WriteKind kind) {
+  const auto *entry = connection(link);
+  if (!entry || !entry->session.id) return false;
+  const auto &session = entry->session;
+  const bool owner = session.role == SessionRole::Owner;
+  if (kind == WriteKind::Capabilities && explicitLeaseProtocol_)
+    return owner || channel == AuthenticatedChannel::Navigation;
+  if (channel == AuthenticatedChannel::ScreenConfiguration)
+    return owner && (!explicitLeaseProtocol_ || !watchLeads(nowMs));
+  if (channel == AuthenticatedChannel::Settings && !owner) return false;
   if (channel != AuthenticatedChannel::Navigation &&
       channel != AuthenticatedChannel::Route &&
       channel != AuthenticatedChannel::Gps &&
       channel != AuthenticatedChannel::Settings &&
       channel != AuthenticatedChannel::Workout &&
-      channel != AuthenticatedChannel::RideAutomation) {
+      channel != AuthenticatedChannel::RideAutomation)
     return false;
+
+  const auto identity = session.identity();
+  if (explicitLeaseProtocol_) {
+    if (kind == WriteKind::OwnerOperation)
+      return owner && !watchLeads(nowMs);
+    if (channel == AuthenticatedChannel::Settings || kind == WriteKind::OwnerControl)
+      return owner;
+    if (channel == AuthenticatedChannel::Gps && kind == WriteKind::MapPosition &&
+        owner && !rideLease_.isActive(nowMs))
+      return !rideLease_.reserved(nowMs);
   }
-  if (rideLease_.recordActivity(currentControllerIdentity(), nowMs)) {
-    return true;
-  }
-  // Owner sessions predate the lease protocol. They may reclaim an expired
-  // lease on their first protected ride write, preserving compatibility while
-  // scoped Watch sessions still require an explicit claim.
-  if (sessionRole_ == SessionRole::Owner) {
-    const auto claimResult = rideLease_.claim(currentControllerIdentity(), nowMs);
-    return claimResult == ride_controller_lease::ClaimResult::Granted ||
-           claimResult == ride_controller_lease::ClaimResult::Renewed;
-  }
-  return false;
+  if (rideLease_.recordActivity(identity, nowMs)) return true;
+  if (!owner || session.explicitLease) return false;
+  const auto claim = rideLease_.claim(identity, nowMs);
+  return claim == ride_controller_lease::ClaimResult::Granted ||
+         claim == ride_controller_lease::ClaimResult::Renewed;
 }
 
-uint32_t DeviceOwnership::authenticatedRideLeaseGeneration(uint32_t nowMs) {
-  if (!sessionAuthenticated_ ||
-      !rideLease_.allows(currentControllerIdentity(), nowMs))
-    return 0;
+uint32_t DeviceOwnership::authenticatedRideLeaseGeneration(uint32_t nowMs,
+                                                           LinkKey link) {
+  const auto *entry = connection(link);
+  if (!entry || !entry->session.id ||
+      !rideLease_.allows(entry->session.identity(), nowMs)) return 0;
   return rideLease_.generation();
 }
 
@@ -1258,10 +1355,11 @@ void DeviceOwnership::clearStagedWatchControllerMemory() {
 
 void DeviceOwnership::clearActiveWatchControllerMemory() {
   if (watchControllerActive_) {
-    rideLease_.revoke(leaseControllerId(watchControllerId_));
+    rideLease_.revokeWatch(leaseControllerId(watchControllerId_));
   }
-  if (isWatchRideSession()) {
-    clearAuthenticatedSession(true);
+  for (auto &c : connections_) {
+    if (c.session.role == SessionRole::WatchRide) c.session = {};
+    if (c.pending.role == SessionRole::WatchRide) c.pending = {};
   }
   watchControllerId_.fill(0);
   watchControllerKey_.fill(0);
@@ -1425,9 +1523,7 @@ bool DeviceOwnership::commitStagedWatchController() {
   removeIfPresent(WATCH_STAGED_VERSION_KEY);
   preferences.end();
 
-  if (watchControllerActive_) {
-    rideLease_.revoke(leaseControllerId(watchControllerId_));
-  }
+  clearActiveWatchControllerMemory();
   watchControllerId_ = stagedWatchControllerId_;
   watchControllerKey_ = stagedWatchControllerKey_;
   watchControllerActive_ = true;
@@ -1533,19 +1629,23 @@ bool DeviceOwnership::clearOwnerStorage(bool preserveSession,
     claimed_ = true;
     ownerRecordValid_ = false;
     legacyAuthenticationAllowed_ = false;
-    clearAuthenticatedSession(true);
+    clearSessions();
     return false;
   }
   ownerId_.fill(0);
   ownerKey_.fill(0);
   if (!preserveSession) {
-    clearAuthenticatedSession(true);
+    clearSessions();
   }
   claimed_ = false;
   ownerRecordValid_ = false;
   legacyAuthenticationAllowed_ = false;
   deviceName_ = defaultDeviceName();
   clearPairing();
+  // The next owner meets the Welcome and code screens in English, not in the
+  // previous owner's language (map setting 42). The owner is already gone, so
+  // a failure to clear the stored language does not undo that.
+  (void)device_language_setting::resetToEnglish();
   return true;
 }
 

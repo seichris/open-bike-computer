@@ -1,7 +1,13 @@
 {
   "schema_version": 1,
   "languages": [
-    "en"
+    "en",
+    "de",
+    "es",
+    "fr",
+    "it",
+    "zh-Hans",
+    "zh-Hant"
   ],
   "boards": {
     "round466": {
@@ -542,115 +548,115 @@
     "MapDownloadHint": {
       "round466": {
         "font": 16,
-        "x": 0,
-        "y": 227,
-        "width": 466,
+        "x": 73,
+        "y": 124,
+        "width": 320,
         "lines": 2,
         "align": "center",
         "centerX": 233,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
-        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "rect410x502": {
         "font": 16,
-        "x": 0,
-        "y": 245,
-        "width": 410,
+        "x": 45,
+        "y": 131,
+        "width": 320,
         "lines": 2,
         "align": "center",
         "centerX": 205,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
-        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "epaper480x800": {
         "font": 16,
-        "x": 0,
-        "y": 394,
-        "width": 480,
+        "x": 80,
+        "y": 185,
+        "width": 320,
         "lines": 2,
         "align": "center",
         "centerX": 240,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); 2 lines kept as designed although the draw area allows 3",
-        "source": "hint lv_font_montserrat_16, area x 16..w-17, y h/2-6..h/2+58 (65 px = 3 lines max; English uses 2 by hand-placed \\n); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       }
     },
     "MapInsertSdHint": {
       "round466": {
         "font": 16,
-        "x": 0,
-        "y": 227,
-        "width": 466,
+        "x": 73,
+        "y": 124,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred)",
-        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "rect410x502": {
         "font": 16,
-        "x": 0,
-        "y": 245,
-        "width": 410,
+        "x": 45,
+        "y": 131,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred)",
-        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "epaper480x800": {
         "font": 16,
-        "x": 0,
-        "y": 394,
-        "width": 480,
+        "x": 80,
+        "y": 185,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 240,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred)",
-        "source": "hint lv_font_montserrat_16; code comment maps.cpp:5196-5197: keep on one line, a second line sits under the rider marker; Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       }
     },
     "MapNoMapTitle": {
       "round466": {
         "font": 24,
-        "x": 0,
-        "y": 187,
-        "width": 466,
+        "x": 73,
+        "y": 91,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
-        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "rect410x502": {
         "font": 24,
-        "x": 0,
-        "y": 205,
-        "width": 410,
+        "x": 45,
+        "y": 98,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
-        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       },
       "epaper480x800": {
         "font": 24,
-        "x": 0,
-        "y": 354,
-        "width": 480,
+        "x": 80,
+        "y": 152,
+        "width": 320,
         "lines": 1,
         "align": "center",
         "centerX": 240,
         "confidence": "derived",
-        "assumption": "canvas at rest (centred); a pinch/drag presentation transform moves it",
-        "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
+        "assumption": "Allow 320 px for the widest line. The content-sized notice adds 8 px of padding per side and stays inside the 1.75 circle.",
+        "source": "mapAvailabilityMessage.hpp Message::update, LV_ALIGN_TOP_MID at 18% of the screen height, 8 px padding, 29 px title and 4 px row gap. See map-availability renders."
       }
     },
     "MapShutdownDeferred": {
@@ -664,7 +670,7 @@
         "centerX": 233,
         "confidence": "derived",
         "assumption": "lines = content height / 16; only the notice is shown",
-        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+        "source": "mapOperationViews.hpp DeferredShutdown: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14) or 16 px for Chinese; y for the 3-line English text, centerY fixed"
       },
       "rect410x502": {
         "font": 14,
@@ -676,7 +682,7 @@
         "centerX": 205,
         "confidence": "derived",
         "assumption": "lines = content height / 16; only the notice is shown",
-        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+        "source": "mapOperationViews.hpp DeferredShutdown: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14) or 16 px for Chinese; y for the 3-line English text, centerY fixed"
       },
       "epaper480x800": {
         "font": 14,
@@ -688,20 +694,20 @@
         "centerX": 240,
         "confidence": "derived",
         "assumption": "lines = content height / 16; only the notice is shown",
-        "source": "prepareShutdownDeferredNotice main.cpp:516-534: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14, lv_conf.h:566); y for the 3-line English text, centerY fixed"
+        "source": "mapOperationViews.hpp DeferredShutdown: full-screen obj on lv_layer_sys with the theme card padding (PAD_DEF 16, border set 0), label width TFT_WIDTH-48 centred, LV_FONT_DEFAULT (lv_font_montserrat_14) or 16 px for Chinese; y for the 3-line English text, centerY fixed"
       }
     },
     "MapUploadProgress": {
       "round466": {
         "font": 24,
-        "x": 32,
-        "y": 336,
-        "width": 402,
+        "x": 48,
+        "y": 227,
+        "width": 370,
         "lines": 2,
         "align": "center",
         "centerX": 233,
         "confidence": "exact",
-        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+        "source": "mapOperationViews.hpp: panel (W-64)x120 on lv_layer_top, CENTER +40, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
       },
       "rect410x502": {
         "font": 24,
@@ -712,7 +718,7 @@
         "align": "center",
         "centerX": 205,
         "confidence": "exact",
-        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+        "source": "mapOperationViews.hpp: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
       },
       "epaper480x800": {
         "font": 24,
@@ -723,7 +729,7 @@
         "align": "center",
         "centerX": 240,
         "confidence": "exact",
-        "source": "main.cpp:133-163: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
+        "source": "mapOperationViews.hpp: panel (W-32)x120 on lv_layer_top, BOTTOM_MID -24, border 2 + pad 14; label width 100% of content (W-64), TOP_MID -2, lv_font_montserrat_24; 12 px bar bottom-aligned leaves 78 px = 2 lines"
       }
     },
     "MusicNeedsTouchScreen": {
@@ -881,44 +887,6 @@
         "source": "heading mainScr.cpp:1064-1073: width 100%, height 34, lv_font_montserrat_24, LONG_WRAP clipped to 34 px; destination picker container mainScr.cpp:3049-3062 + createDestinationPickerContainer :975-987: (W-2*inset)x(H-2*inset) centred, pad 4; inset = (W+8)/9 on the round panel else 16 (destinationPickerLayout.hpp:18-26)"
       }
     },
-    "NavigationInstructionOnto": {
-      "round466": {
-        "font": 24,
-        "preferredFont": 48,
-        "x": 12,
-        "y": 72,
-        "width": 442,
-        "lines": 6,
-        "align": "center",
-        "centerX": 233,
-        "confidence": "exact",
-        "source": "nameNav navScr.cpp:186-198,101-179: width TFT_WIDTH-24, TOP_MID; font fit 48/38/32/24 (navScr.cpp:55-57) picking the first that ends above the distance with whole words (navigationInstructionLayout.hpp:111-124); available height = distanceTop-4-72 with distanceTop=(H-50)/2+38 (:33-41); text centred vertically in that band (centredTop); round panel narrows the wrap width per first-line chord (navScr.cpp:134-160); else the 24 px label is cut to whole lines (clippedHeight)"
-      },
-      "rect410x502": {
-        "font": 24,
-        "preferredFont": 48,
-        "x": 12,
-        "y": 72,
-        "width": 386,
-        "lines": 6,
-        "align": "center",
-        "centerX": 205,
-        "confidence": "exact",
-        "source": "nameNav navScr.cpp:186-198,101-179: width TFT_WIDTH-24, TOP_MID; font fit 48/38/32/24 (navScr.cpp:55-57) picking the first that ends above the distance with whole words (navigationInstructionLayout.hpp:111-124); available height = distanceTop-4-72 with distanceTop=(H-50)/2+38 (:33-41); text centred vertically in that band (centredTop); round panel narrows the wrap width per first-line chord (navScr.cpp:134-160); else the 24 px label is cut to whole lines (clippedHeight)"
-      },
-      "epaper480x800": {
-        "font": 24,
-        "preferredFont": 48,
-        "x": 12,
-        "y": 72,
-        "width": 456,
-        "lines": 12,
-        "align": "center",
-        "centerX": 240,
-        "confidence": "exact",
-        "source": "nameNav navScr.cpp:186-198,101-179: width TFT_WIDTH-24, TOP_MID; font fit 48/38/32/24 (navScr.cpp:55-57) picking the first that ends above the distance with whole words (navigationInstructionLayout.hpp:111-124); available height = distanceTop-4-72 with distanceTop=(H-50)/2+38 (:33-41); text centred vertically in that band (centredTop); round panel narrows the wrap width per first-line chord (navScr.cpp:134-160); else the 24 px label is cut to whole lines (clippedHeight)"
-      }
-    },
     "NavigationNoSavedDestinations": {
       "round466": {
         "font": 18,
@@ -1042,7 +1010,7 @@
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
@@ -1052,7 +1020,7 @@
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryGasStations": {
@@ -1064,17 +1032,17 @@
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
         "x": 261,
         "y": 217,
-        "width": 106,
+        "width": 120,
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryRestaurants": {
@@ -1086,17 +1054,17 @@
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
         "x": 261,
         "y": 121,
-        "width": 106,
+        "width": 120,
         "lines": 2,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 2; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryShops": {
@@ -1108,17 +1076,17 @@
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
-        "x": 89,
+        "x": 75,
         "y": 134,
-        "width": 106,
+        "width": 120,
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyCategoryToilets": {
@@ -1130,17 +1098,17 @@
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       },
       "rect410x502": {
         "font": 18,
-        "x": 89,
+        "x": 75,
         "y": 217,
-        "width": 106,
+        "width": 120,
         "lines": 1,
         "align": "left",
         "confidence": "exact",
-        "source": "category tile label mainScr.cpp:2142-2166: tile x/y from leftX/rightX/rowY (:2122-2130), label pos (52, 22 for one-line tiles / 9 for tiles 1 and 4), width tileWidth-58 (252-58 for tile 4), lv_font_montserrat_18, LONG_WRAP; lines as designed (y offset assumes 1; tile height 64 clips a third)"
+        "source": "nearbyScr.cpp createNearbyScreen: 178x64 category button (252x64 for the last one), Montserrat 18 at x +52 with 6 px on the right. Two-line labels start 9 px below the top, one-line labels 22 px."
       }
     },
     "NearbyChooseCategories": {
@@ -1171,72 +1139,72 @@
       "round466": {
         "font": 14,
         "x": 209,
-        "y": 368,
+        "y": 363,
         "width": 48,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "exact",
-        "source": "close button mainScr.cpp:2081-2088: lv_btn 80x34 BOTTOM_MID -7 in the chooser; label (14) centred; width = button content (pad_hor 16), button 80 is the clip"
+        "source": "nearbyScr.cpp nearbyMarkerTap: centred label in an 80x34 button at BOTTOM_MID -7, 16 px horizontal button padding."
       },
       "rect410x502": {
         "font": 14,
         "x": 181,
-        "y": 404,
+        "y": 423,
         "width": 48,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "exact",
-        "source": "close button mainScr.cpp:2081-2088: lv_btn 80x34 BOTTOM_MID -7; label (14) centred; width = button content"
+        "source": "nearbyScr.cpp nearbyMarkerTap: centred label in an 80x34 button at BOTTOM_MID -7, 16 px horizontal button padding."
       }
     },
     "NearbyChooserRow": {
       "round466": {
         "font": 14,
         "x": 101,
-        "y": 109,
-        "width": 260,
+        "y": 115,
+        "width": 262,
         "lines": 1,
         "align": "center",
-        "centerX": 231,
+        "centerX": 232,
         "confidence": "exact",
-        "source": "chooser row mainScr.cpp:2049-2079: list (chooser width-20) at TOP_MID +34, rows lv_btn (list width-8)x37 at (2,row*42); label \"%s  %s\" (name + two spaces + distance) content-sized, centred, no font (14); width = row button content (292-32); y for row 0"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 300 px list at TOP_MID +34, 294x37 rows at (2, row*42), centred label with 16 px horizontal button padding. First visible row."
       },
       "rect410x502": {
         "font": 14,
         "x": 73,
-        "y": 109,
-        "width": 260,
+        "y": 92,
+        "width": 262,
         "lines": 1,
         "align": "center",
-        "centerX": 203,
+        "centerX": 204,
         "confidence": "exact",
-        "source": "chooser row mainScr.cpp:2049-2079: list (chooser width-20) at TOP_MID +34, rows lv_btn (list width-8)x37 at (2,row*42); label \"%s  %s\" (name + two spaces + distance) content-sized, centred, no font (14); width = row button content (292-32); y for row 0"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 300 px list at TOP_MID +34, 294x37 rows at (2, row*42), centred label with 16 px horizontal button padding. First visible row."
       }
     },
     "NearbyChooserTitle": {
       "round466": {
         "font": 14,
-        "x": 91,
-        "y": 73,
-        "width": 284,
+        "x": 83,
+        "y": 79,
+        "width": 300,
         "lines": 1,
         "align": "center",
         "centerX": 233,
         "confidence": "exact",
-        "source": "chooser heading mainScr.cpp:2044-2048: chooser card min(W-70,320) x min(H-95,430) centred (mainScr.cpp:2243-2246), theme card pad 16 + border 2; heading content-sized (no font -> 14), TOP_MID +8; width = chooser content width"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 320 px chooser with 10 px horizontal padding, title at TOP_MID +8."
       },
       "rect410x502": {
         "font": 14,
-        "x": 63,
-        "y": 73,
-        "width": 284,
+        "x": 55,
+        "y": 56,
+        "width": 300,
         "lines": 1,
         "align": "center",
         "centerX": 205,
         "confidence": "exact",
-        "source": "chooser heading mainScr.cpp:2044-2048: chooser card 320x407 centred, theme card pad 16 + border 2; heading content-sized (14), TOP_MID +8; width = chooser content width"
+        "source": "nearbyScr.cpp nearbyMarkerTap: 320 px chooser with 10 px horizontal padding, title at TOP_MID +8."
       }
     },
     "NearbySearchFurther": {
@@ -1879,15 +1847,16 @@
     },
     "RideStartWorkoutButton": {
       "round466": {
-        "font": 24,
-        "x": 122,
+        "font": 18,
+        "preferredFont": 24,
+        "x": 132,
         "y": 334,
-        "width": 268,
+        "width": 248,
         "lines": 1,
         "align": "center",
         "centerX": 256,
         "confidence": "exact",
-        "source": "rideStartWorkoutLabel rideTelemetryScr.cpp:1034-1075: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=76 w=314 h=68, pad 0, flex row centred with a 34 px icon + 12 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap, which centres exactly where the flex group puts the label; font 24 round / 18 otherwise (:1069-1073); y for NavigationOnly placement, altY for Idle"
+        "source": "rideStartWorkoutLabel in rideTelemetryScr.cpp: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=76 w=314 h=68, pad 0, flex row centred with a 34 px icon + 12 px gap; content-sized label (no wrap), clipped by the button; box = button minus the icon, gap and 10 px at each end. setStartWorkoutCaption shrinks from 24 px to 18 px when the label would exceed this width; y for NavigationOnly placement, altY for Idle"
       },
       "rect410x502": {
         "font": 18,
@@ -1898,7 +1867,7 @@
         "align": "center",
         "centerX": 223.5,
         "confidence": "exact",
-        "source": "rideStartWorkoutLabel rideTelemetryScr.cpp:1034-1075: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=42 w=326 h=68, pad 0, flex row centred with a 28 px icon + 9 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap, which centres exactly where the flex group puts the label; font 24 round / 18 otherwise (:1069-1073); y for NavigationOnly placement, altY for Idle"
+        "source": "rideStartWorkoutLabel in rideTelemetryScr.cpp: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=42 w=326 h=68, pad 0, flex row centred with a 28 px icon + 9 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap. setStartWorkoutCaption uses 18 px on rectangular panels; y for NavigationOnly placement, altY for Idle"
       },
       "epaper480x800": {
         "font": 18,
@@ -1909,7 +1878,7 @@
         "align": "center",
         "centerX": 258.5,
         "confidence": "exact",
-        "source": "rideStartWorkoutLabel rideTelemetryScr.cpp:1034-1075: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=42 w=396 h=68, pad 0, flex row centred with a 28 px icon + 9 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap, which centres exactly where the flex group puts the label; font 24 round / 18 otherwise (:1069-1073); y for NavigationOnly placement, altY for Idle"
+        "source": "rideStartWorkoutLabel in rideTelemetryScr.cpp: button = makeMetricPlacement startWorkoutButton (rideTelemetryLayout.hpp:441-476) x=42 w=396 h=68, pad 0, flex row centred with a 28 px icon + 9 px gap; content-sized label (no wrap), clipped by the button; box = button minus icon+gap. setStartWorkoutCaption uses 18 px on rectangular panels; y for NavigationOnly placement, altY for Idle"
       }
     },
     "RideStatus": {
@@ -2063,15 +2032,15 @@
       "round466": {
         "font": 10,
         "preferredFont": 14,
-        "x": 94,
+        "x": 93,
         "y": 349,
-        "width": 42,
+        "width": 44,
         "lines": 1,
         "align": "center",
         "centerX": 115,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 5 (157 px cell, row 2), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 5 (157 px cell, row 2), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+2 left and 4 right; x for active zone 1 (moves with the zone index)"
       },
       "rect410x502": {
         "font": 10,
@@ -2084,7 +2053,7 @@
         "centerX": 63,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (181 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (181 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
       },
       "epaper480x800": {
         "font": 10,
@@ -2097,7 +2066,7 @@
         "centerX": 73.5,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (222 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (222 px cell), 5 zones (heart icon shown only for HR with zoneCount==5): active segment width = (cell-16) - 4*((cell-16)/8); label = segment minus 5+14+3 left and 5 right; x for active zone 1 (moves with the zone index)"
       }
     },
     "RideZoneStripLabelShort": {
@@ -2112,7 +2081,7 @@
         "centerX": 104.5,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 5 (157 px cell, row 2), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 5 (157 px cell, row 2), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side; x for active zone 1"
       },
       "rect410x502": {
         "font": 10,
@@ -2125,7 +2094,7 @@
         "centerX": 50.5,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (181 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (181 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side; x for active zone 1"
       },
       "epaper480x800": {
         "font": 10,
@@ -2138,7 +2107,7 @@
         "centerX": 63,
         "confidence": "derived",
         "assumption": "x/y shown for active zone 1 of the slot; x moves with the active zone index, width does not",
-        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp:295-381; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp:549-555 (configurable) / :387-394 (legacy); Role::Zone fonts 14,12,10 tabular (rideMetricTypography.hpp:138-145); fit width label.width-4, label height 17; slot 1 (222 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side (rideTelemetryLayout.hpp:375-378); x for active zone 1"
+        "source": "makeZoneStripLayout/makeZonePresentation rideTelemetryLayout.hpp; drawn by setMetricValueIfChanged(Role::Zone) rideTelemetryScr.cpp (configurable and legacy); Role::Zone uses tabular digits at 16 px in Chinese and 14/12/10 px elsewhere (rideMetricTypography.hpp). Fit width label.width-4, label height 18; slot 1 (222 px cell), 9 zones (narrowest active segment: (cell-32) - 8*((cell-32)/16)); label = segment minus 2 px each side; x for active zone 1"
       }
     },
     "WorldRadioConnectIphone": {
@@ -2182,14 +2151,14 @@
     "WorldRadioNext": {
       "round466": {
         "font": 14,
-        "x": 18,
+        "x": 206,
         "y": 25,
         "width": 54,
         "lines": 1,
         "align": "center",
-        "centerX": 45,
+        "centerX": 233,
         "confidence": "exact",
-        "source": "cycle button worldRadioScr.cpp:353-366,421-422: lv_btn 54x42 TOP_LEFT (18,12), label lv_font_montserrat_14 centred; theme pad_hor 16 leaves 22 px content, the label overflows it and is clipped only by the 54 px button"
+        "source": "worldRadioScr.cpp cycle button centred at the top of the round screen, y 12, height 42"
       },
       "rect410x502": {
         "font": 14,
@@ -2257,7 +2226,14 @@
       "en": "Welcome",
       "note": "Pairing and waiting screen (before the phone is connected). Headline of the add-device screen on a new, unpaired Bicino.",
       "label": "PairingWelcomeTitle",
-      "translations": {}
+      "translations": {
+        "de": "Willkommen",
+        "es": "Bienvenido",
+        "fr": "Bienvenue",
+        "it": "Benvenuto",
+        "zh-Hans": "欢迎",
+        "zh-Hant": "歡迎"
+      }
     },
     {
       "name": "PairingWelcomeBody",
@@ -2265,7 +2241,14 @@
       "en": "Download the Bicino app\nand add your new device!",
       "note": "Pairing and waiting screen (before the phone is connected). Copy under the Welcome headline. \\n is a hand-placed line break.",
       "label": "PairingWelcomeBody",
-      "translations": {}
+      "translations": {
+        "de": "Bicino laden und das\nneue Gerät hinzufügen!",
+        "es": "Descarga Bicino y añade\ntu nuevo dispositivo.",
+        "fr": "Téléchargez Bicino et ajoutez\nvotre appareil.",
+        "it": "Scarica Bicino e aggiungi\nil nuovo dispositivo.",
+        "zh-Hans": "下载 Bicino 应用\n并添加新设备",
+        "zh-Hant": "下載 Bicino App\n並加入新裝置"
+      }
     },
     {
       "name": "PairingConfirmCodeTitle",
@@ -2273,7 +2256,14 @@
       "en": "Confirm this code",
       "note": "Pairing and waiting screen (before the phone is connected). Headline above the six-digit pairing code shown on the device.",
       "label": "PairingConfirmCodeTitle",
-      "translations": {}
+      "translations": {
+        "de": "Code bestätigen",
+        "es": "Confirma el código",
+        "fr": "Confirmez le code",
+        "it": "Conferma il codice",
+        "zh-Hans": "确认此代码",
+        "zh-Hant": "確認此代碼"
+      }
     },
     {
       "name": "PairingConfirmCodeBodyButtons",
@@ -2281,7 +2271,14 @@
       "en": "If it matches your iPhone,\npress either device button.",
       "note": "Pairing and waiting screen (before the phone is connected). AMOLED boards: the rider confirms the code with either hardware button. \\n is a line break.",
       "label": "PairingConfirmCodeBodyButtons",
-      "translations": {}
+      "translations": {
+        "de": "Wie auf dem iPhone? Dann\neine Gerätetaste drücken.",
+        "es": "Si coincide con el del iPhone,\npulsa cualquier botón.",
+        "fr": "Même code sur l'iPhone ?\nAppuyez sur un bouton.",
+        "it": "Se è uguale a quello su iPhone,\npremi uno dei due tasti.",
+        "zh-Hans": "若与 iPhone 上的代码相同\n请按设备任一按钮",
+        "zh-Hant": "若與 iPhone 上的代碼相同\n請按裝置任一按鈕"
+      }
     },
     {
       "name": "PairingConfirmCodeBodyCenterKey",
@@ -2289,7 +2286,14 @@
       "en": "If it matches your iPhone,\nclick the center key.",
       "note": "Pairing and waiting screen (before the phone is connected). E-paper board: the rider confirms the code with the center side key. \\n is a line break.",
       "label": "PairingConfirmCodeBodyCenterKey",
-      "translations": {}
+      "translations": {
+        "de": "Wie auf dem iPhone? Dann\nmittlere Taste drücken.",
+        "es": "Si coincide con el del iPhone,\npulsa el botón central.",
+        "fr": "Même code sur l'iPhone ?\nAppuyez sur le bouton central.",
+        "it": "Se è uguale a quello su iPhone,\npremi il tasto centrale.",
+        "zh-Hans": "若与 iPhone 上的代码相同\n请按中间键",
+        "zh-Hant": "若與 iPhone 上的代碼相同\n請按中間鍵"
+      }
     },
     {
       "name": "PairingConfirmedTitle",
@@ -2297,7 +2301,14 @@
       "en": "Confirmed here",
       "note": "Pairing and waiting screen (before the phone is connected). Headline after the rider confirmed the code on the device.",
       "label": "PairingStatusHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Hier bestätigt",
+        "es": "Confirmado aquí",
+        "fr": "Confirmé ici",
+        "it": "Confermato qui",
+        "zh-Hans": "已在此确认",
+        "zh-Hant": "已在此確認"
+      }
     },
     {
       "name": "PairingConfirmedBody",
@@ -2305,7 +2316,14 @@
       "en": "Tap Codes Match\non your iPhone.",
       "note": "Pairing and waiting screen (before the phone is connected). \"Codes Match\" is the button title in the iPhone app; use the app's translation of that button. \\n is a line break.",
       "label": "PairingStatusCopy",
-      "translations": {}
+      "translations": {
+        "de": "Auf dem iPhone gleiche\nCodes bestätigen.",
+        "es": "Confirma en el iPhone que\nlos códigos coinciden.",
+        "fr": "Confirmez sur l'iPhone que\nles codes correspondent.",
+        "it": "Conferma su iPhone che\ni codici coincidono.",
+        "zh-Hans": "请在 iPhone 上确认\n代码一致",
+        "zh-Hant": "請在 iPhone 上確認\n代碼相同"
+      }
     },
     {
       "name": "PairingWaitingForIphoneTitle",
@@ -2313,7 +2331,14 @@
       "en": "Waiting for iPhone",
       "note": "Pairing and waiting screen (before the phone is connected). Headline while the paired iPhone is not connected.",
       "label": "PairingStatusHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Warte auf iPhone",
+        "es": "Esperando iPhone",
+        "fr": "Attente de l'iPhone",
+        "it": "Attendo iPhone",
+        "zh-Hans": "等待 iPhone",
+        "zh-Hant": "等待 iPhone"
+      }
     },
     {
       "name": "PairingWaitingForIphoneBody",
@@ -2321,7 +2346,14 @@
       "en": "Open Bicino on your iPhone.",
       "note": "Pairing and waiting screen (before the phone is connected). Copy under \"Waiting for iPhone\".",
       "label": "PairingStatusCopy",
-      "translations": {}
+      "translations": {
+        "de": "Bicino auf dem iPhone öffnen.",
+        "es": "Abre Bicino en el iPhone.",
+        "fr": "Ouvrez Bicino sur l'iPhone.",
+        "it": "Apri Bicino su iPhone.",
+        "zh-Hans": "在 iPhone 上打开 Bicino",
+        "zh-Hant": "在 iPhone 上打開 Bicino"
+      }
     },
     {
       "name": "PairingConnectingTitle",
@@ -2329,7 +2361,14 @@
       "en": "Connecting...",
       "note": "Pairing and waiting screen (before the phone is connected). Headline while the secure Bluetooth link is set up. The ASCII \"...\" is used, not the ellipsis character.",
       "label": "PairingStatusHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Verbinden...",
+        "es": "Conectando...",
+        "fr": "Connexion...",
+        "it": "Connessione...",
+        "zh-Hans": "正在连接...",
+        "zh-Hant": "連線中..."
+      }
     },
     {
       "name": "PairingConnectingBody",
@@ -2337,7 +2376,14 @@
       "en": "Creating a secure connection.",
       "note": "Pairing and waiting screen (before the phone is connected). Copy under \"Connecting...\".",
       "label": "PairingStatusCopy",
-      "translations": {}
+      "translations": {
+        "de": "Sichere Verbindung wird aufgebaut.",
+        "es": "Creando una conexión segura.",
+        "fr": "Connexion sécurisée en cours.",
+        "it": "Connessione sicura in corso.",
+        "zh-Hans": "正在建立安全连接",
+        "zh-Hant": "正在建立安全連線"
+      }
     },
     {
       "name": "PairingIphoneConnectedTitle",
@@ -2345,7 +2391,14 @@
       "en": "iPhone connected",
       "note": "Pairing and waiting screen (before the phone is connected). Headline once the iPhone is connected, before the first GPS position.",
       "label": "PairingStatusHeadline",
-      "translations": {}
+      "translations": {
+        "de": "iPhone verbunden",
+        "es": "iPhone conectado",
+        "fr": "iPhone connecté",
+        "it": "iPhone connesso",
+        "zh-Hans": "iPhone 已连接",
+        "zh-Hant": "iPhone 已連線"
+      }
     },
     {
       "name": "PairingGettingLocationBody",
@@ -2353,7 +2406,14 @@
       "en": "Getting your location...",
       "note": "Pairing and waiting screen (before the phone is connected). Copy under \"iPhone connected\".",
       "label": "PairingStatusCopy",
-      "translations": {}
+      "translations": {
+        "de": "Standort wird ermittelt...",
+        "es": "Obteniendo tu ubicación...",
+        "fr": "Localisation en cours...",
+        "it": "Localizzazione in corso...",
+        "zh-Hans": "正在定位...",
+        "zh-Hant": "正在定位..."
+      }
     },
     {
       "name": "RideSpeed",
@@ -2361,7 +2421,14 @@
       "en": "Speed",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Geschwindigkeit",
+        "es": "Velocidad",
+        "fr": "Vitesse",
+        "it": "Velocità",
+        "zh-Hans": "速度",
+        "zh-Hant": "速度"
+      }
     },
     {
       "name": "RideAverageSpeed",
@@ -2369,7 +2436,14 @@
       "en": "Average speed",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. Shown instead of \"Speed\" after the workout ended.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Tempo Ø",
+        "es": "Vel. media",
+        "fr": "Vit. moy.",
+        "it": "Vel. media",
+        "zh-Hans": "平均速度",
+        "zh-Hant": "平均速度"
+      }
     },
     {
       "name": "RideHeartRate",
@@ -2377,7 +2451,20 @@
       "en": "Heart rate",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Puls",
+        "es": "Frec. card.",
+        "fr": "Fréq. card.",
+        "it": "Freq. card.",
+        "zh-Hans": "心率",
+        "zh-Hant": "心率"
+      },
+      "shortForms": {
+        "de": "Compact heart-rate caption above the metric",
+        "es": "Compact heart-rate caption above the metric",
+        "fr": "Compact heart-rate caption above the metric",
+        "it": "Compact heart-rate caption above the metric"
+      }
     },
     {
       "name": "RideAverageHeartRate",
@@ -2385,7 +2472,14 @@
       "en": "Average HR",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. HR is heart rate.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Ø Herzfrequenz",
+        "es": "FC media",
+        "fr": "FC moyenne",
+        "it": "FC media",
+        "zh-Hans": "平均心率",
+        "zh-Hant": "平均心率"
+      }
     },
     {
       "name": "RideHeartRateZone",
@@ -2393,7 +2487,14 @@
       "en": "HR zone",
       "note": "Ride Stats screen. Tile title of the heart-rate zone strip before zones are known.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Pulszone",
+        "es": "Zona FC",
+        "fr": "Zone FC",
+        "it": "Zona FC",
+        "zh-Hans": "心率区间",
+        "zh-Hant": "心率區間"
+      }
     },
     {
       "name": "RidePowerZone",
@@ -2401,7 +2502,14 @@
       "en": "Power zone",
       "note": "Ride Stats screen. Tile title of the power zone strip before zones are known.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Leist.zone",
+        "es": "Zona pot.",
+        "fr": "Zone puiss.",
+        "it": "Zona pot.",
+        "zh-Hans": "功率区间",
+        "zh-Hant": "功率區間"
+      }
     },
     {
       "name": "RideHeartRateZoneHealth",
@@ -2409,7 +2517,14 @@
       "en": "HR: Health",
       "note": "Ride Stats screen. Tile title of the heart-rate zone strip when the zones come from Apple Health (\"Health\").",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Puls: Health",
+        "es": "FC: Salud",
+        "fr": "FC: Santé",
+        "it": "FC: Salute",
+        "zh-Hans": "心率: 健康",
+        "zh-Hant": "心率: 健康"
+      }
     },
     {
       "name": "RidePowerZoneHealth",
@@ -2417,7 +2532,14 @@
       "en": "Power: Health",
       "note": "Ride Stats screen. Tile title of the power zone strip when the zones come from Apple Health (\"Health\").",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "W: Health",
+        "es": "W: Salud",
+        "fr": "W: Santé",
+        "it": "W: Salute",
+        "zh-Hans": "功率: 健康",
+        "zh-Hant": "功率: 健康"
+      }
     },
     {
       "name": "RideHeartRateZoneBicino",
@@ -2425,7 +2547,14 @@
       "en": "HR: Bicino",
       "note": "Ride Stats screen. Tile title of the heart-rate zone strip with the Bicino's own five zones. Bicino is the product name.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Puls: Bicino",
+        "es": "FC: Bicino",
+        "fr": "FC: Bicino",
+        "it": "FC: Bicino",
+        "zh-Hans": "心率: Bicino",
+        "zh-Hant": "心率: Bicino"
+      }
     },
     {
       "name": "RideHeartRateZoneTime",
@@ -2433,7 +2562,14 @@
       "en": "HR zone time",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Zeit in PZ",
+        "es": "Tiempo FC",
+        "fr": "Durée FC",
+        "it": "Tempo FC",
+        "zh-Hans": "心率区时间",
+        "zh-Hant": "心率區時間"
+      }
     },
     {
       "name": "RidePowerZoneTime",
@@ -2441,7 +2577,14 @@
       "en": "Power zone time",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Zeit in LZ",
+        "es": "Tiempo pot.",
+        "fr": "Durée W",
+        "it": "Tempo pot.",
+        "zh-Hans": "功率区时间",
+        "zh-Hant": "功率區時間"
+      }
     },
     {
       "name": "RideHeartRateZoneRange",
@@ -2449,7 +2592,14 @@
       "en": "HR zone bpm",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit bpm is part of the title; keep it.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Pulszone bpm",
+        "es": "Zona FC bpm",
+        "fr": "Zone FC bpm",
+        "it": "Zona FC bpm",
+        "zh-Hans": "心率区 bpm",
+        "zh-Hant": "心率區 bpm"
+      }
     },
     {
       "name": "RidePowerZoneRange",
@@ -2457,7 +2607,14 @@
       "en": "Power zone W",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit W is part of the title; keep it.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Zone W",
+        "es": "Zona W",
+        "fr": "Zone W",
+        "it": "Zona W",
+        "zh-Hans": "功率区 W",
+        "zh-Hant": "功率區 W"
+      }
     },
     {
       "name": "RideZoneRangeBelow",
@@ -2473,7 +2630,14 @@
         ]
       },
       "label": "RideZoneRangeValue",
-      "translations": {}
+      "translations": {
+        "de": "bis %.5g",
+        "es": "hasta %.5g",
+        "fr": "à %.5g",
+        "it": "fino a %.5g",
+        "zh-Hans": "至 %.5g",
+        "zh-Hant": "至 %.5g"
+      }
     },
     {
       "name": "RideZoneRangeAbove",
@@ -2489,7 +2653,14 @@
         ]
       },
       "label": "RideZoneRangeValue",
-      "translations": {}
+      "translations": {
+        "de": "ab %.5g",
+        "es": "desde %.5g",
+        "fr": "dès %.5g",
+        "it": "da %.5g",
+        "zh-Hans": "从 %.5g",
+        "zh-Hant": "從 %.5g"
+      }
     },
     {
       "name": "RideZoneStripLabel",
@@ -2505,7 +2676,14 @@
         ]
       },
       "label": "RideZoneStripLabel",
-      "translations": {}
+      "translations": {
+        "de": "ZONE %u",
+        "es": "ZONA %u",
+        "fr": "ZONE %u",
+        "it": "ZONA %u",
+        "zh-Hans": "区间%u",
+        "zh-Hant": "區間%u"
+      }
     },
     {
       "name": "RideZoneStripLabelShort",
@@ -2521,7 +2699,14 @@
         ]
       },
       "label": "RideZoneStripLabelShort",
-      "translations": {}
+      "translations": {
+        "de": "Z%u",
+        "es": "Z%u",
+        "fr": "Z%u",
+        "it": "Z%u",
+        "zh-Hans": "Z%u",
+        "zh-Hant": "Z%u"
+      }
     },
     {
       "name": "RideDistance",
@@ -2529,7 +2714,14 @@
       "en": "Distance",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Distanz",
+        "es": "Distancia",
+        "fr": "Distance",
+        "it": "Distanza",
+        "zh-Hans": "距离",
+        "zh-Hant": "距離"
+      }
     },
     {
       "name": "RideMovingTime",
@@ -2537,7 +2729,14 @@
       "en": "Moving",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. Means moving time.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Bewegt",
+        "es": "En mov.",
+        "fr": "En mouv.",
+        "it": "In mov.",
+        "zh-Hans": "运动中",
+        "zh-Hant": "移動中"
+      }
     },
     {
       "name": "RideElapsedTime",
@@ -2545,7 +2744,14 @@
       "en": "Elapsed",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideElapsedTime",
-      "translations": {}
+      "translations": {
+        "de": "Gesamt",
+        "es": "Transcurrido",
+        "fr": "Écoulé",
+        "it": "Trascorso",
+        "zh-Hans": "总时长",
+        "zh-Hant": "總時長"
+      }
     },
     {
       "name": "RideAltitude",
@@ -2553,7 +2759,14 @@
       "en": "Altitude m",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit m is part of the title; keep it.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Höhe m",
+        "es": "Altitud m",
+        "fr": "Altitude m",
+        "it": "Quota m",
+        "zh-Hans": "海拔 m",
+        "zh-Hant": "海拔 m"
+      }
     },
     {
       "name": "RideRouteRemaining",
@@ -2561,7 +2774,22 @@
       "en": "Route left",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. Distance left on the route.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Restweg",
+        "es": "Resta",
+        "fr": "Reste",
+        "it": "Rimanente",
+        "zh-Hans": "剩余距离",
+        "zh-Hant": "剩餘距離"
+      },
+      "shortForms": {
+        "de": "Only the remaining distance is shown in this tile",
+        "es": "Only the remaining distance is shown in this tile",
+        "fr": "Only the remaining distance is shown in this tile",
+        "it": "Only the remaining distance is shown in this tile",
+        "zh-Hans": "Only the remaining distance is shown in this tile",
+        "zh-Hant": "Only the remaining distance is shown in this tile"
+      }
     },
     {
       "name": "RidePower",
@@ -2569,7 +2797,14 @@
       "en": "Power W",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit W is part of the title; keep it.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Leistung W",
+        "es": "Potencia W",
+        "fr": "Puiss. W",
+        "it": "Potenza W",
+        "zh-Hans": "功率 W",
+        "zh-Hant": "功率 W"
+      }
     },
     {
       "name": "RideCadence",
@@ -2577,7 +2812,20 @@
       "en": "Cadence rpm",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one. The unit rpm is part of the title; keep it.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Kadenz rpm",
+        "es": "Cad. rpm",
+        "fr": "Cad. rpm",
+        "it": "Cad. rpm",
+        "zh-Hans": "踏频 rpm",
+        "zh-Hant": "踏頻 rpm"
+      },
+      "shortForms": {
+        "de": "Reserve room for the rpm unit in the metric caption",
+        "es": "Reserve room for the rpm unit in the metric caption",
+        "fr": "Reserve room for the rpm unit in the metric caption",
+        "it": "Reserve room for the rpm unit in the metric caption"
+      }
     },
     {
       "name": "RideMaximumSpeed",
@@ -2585,7 +2833,14 @@
       "en": "Max speed",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Max. Tempo",
+        "es": "Vel. máx.",
+        "fr": "Vit. max.",
+        "it": "Vel. max.",
+        "zh-Hans": "最高速度",
+        "zh-Hant": "最高速度"
+      }
     },
     {
       "name": "RideCalories",
@@ -2593,18 +2848,29 @@
       "en": "Calories",
       "note": "Ride Stats screen. Title of a Ride Stats tile. The rider can put any tile in any slot, so it must fit the smallest one.",
       "label": "RideTileTitle",
-      "translations": {}
+      "translations": {
+        "de": "Kalorien",
+        "es": "Calorías",
+        "fr": "Calories",
+        "it": "Calorie",
+        "zh-Hans": "卡路里",
+        "zh-Hant": "卡路里"
+      }
     },
     {
       "name": "RideStatusGpsStale",
       "group": "RideStats",
-      "en": "GPS stale / unavailable",
+      "en": "GPS unavailable",
       "note": "Ride Stats screen. Status line at the top of Ride Stats when the phone's GPS stopped arriving.",
       "label": "RideStatus",
-      "knownOverflow": {
-        "round466": "Already clipped in English: 164 px in the 132 px round-screen status band (LV_LABEL_LONG_CLIP); shown only while GPS is stale."
-      },
-      "translations": {}
+      "translations": {
+        "de": "Kein GPS",
+        "es": "Sin GPS",
+        "fr": "Sans GPS",
+        "it": "GPS assente",
+        "zh-Hans": "GPS 无信号",
+        "zh-Hant": "GPS 無訊號"
+      }
     },
     {
       "name": "RideStatusLinkLost",
@@ -2612,7 +2878,14 @@
       "en": "LINK LOST",
       "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
       "label": "RideStatus",
-      "translations": {}
+      "translations": {
+        "de": "GETRENNT",
+        "es": "SIN ENLACE",
+        "fr": "DÉCONNECTÉ",
+        "it": "DISCONNESSO",
+        "zh-Hans": "连接中断",
+        "zh-Hant": "連線中斷"
+      }
     },
     {
       "name": "RideStatusStarting",
@@ -2620,7 +2893,14 @@
       "en": "STARTING",
       "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
       "label": "RideStatus",
-      "translations": {}
+      "translations": {
+        "de": "START...",
+        "es": "INICIANDO",
+        "fr": "DÉMARRAGE",
+        "it": "AVVIO",
+        "zh-Hans": "正在开始",
+        "zh-Hant": "正在開始"
+      }
     },
     {
       "name": "RideStatusAutoPaused",
@@ -2628,7 +2908,14 @@
       "en": "AUTO-PAUSED",
       "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
       "label": "RideStatus",
-      "translations": {}
+      "translations": {
+        "de": "AUTO-PAUSE",
+        "es": "PAUSA AUTO",
+        "fr": "PAUSE AUTO",
+        "it": "PAUSA AUTO",
+        "zh-Hans": "自动暂停",
+        "zh-Hant": "自動暫停"
+      }
     },
     {
       "name": "RideStatusPaused",
@@ -2636,7 +2923,14 @@
       "en": "PAUSED",
       "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
       "label": "RideStatus",
-      "translations": {}
+      "translations": {
+        "de": "PAUSE",
+        "es": "EN PAUSA",
+        "fr": "EN PAUSE",
+        "it": "IN PAUSA",
+        "zh-Hans": "已暂停",
+        "zh-Hant": "已暫停"
+      }
     },
     {
       "name": "RideStatusEnding",
@@ -2644,7 +2938,14 @@
       "en": "ENDING",
       "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
       "label": "RideStatus",
-      "translations": {}
+      "translations": {
+        "de": "ENDE...",
+        "es": "FINALIZANDO",
+        "fr": "ARRÊT...",
+        "it": "FINE...",
+        "zh-Hans": "正在结束",
+        "zh-Hant": "正在結束"
+      }
     },
     {
       "name": "RideStatusEnded",
@@ -2652,7 +2953,14 @@
       "en": "ENDED",
       "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
       "label": "RideStatus",
-      "translations": {}
+      "translations": {
+        "de": "BEENDET",
+        "es": "FINALIZADO",
+        "fr": "TERMINÉ",
+        "it": "TERMINATO",
+        "zh-Hans": "已结束",
+        "zh-Hant": "已結束"
+      }
     },
     {
       "name": "RideStatusFailed",
@@ -2660,7 +2968,14 @@
       "en": "FAILED",
       "note": "Ride Stats screen. Upper-case status word at the top of Ride Stats for the Apple Watch workout.",
       "label": "RideStatus",
-      "translations": {}
+      "translations": {
+        "de": "FEHLER",
+        "es": "ERROR",
+        "fr": "ÉCHEC",
+        "it": "ERRORE",
+        "zh-Hans": "失败",
+        "zh-Hant": "失敗"
+      }
     },
     {
       "name": "RideAverageSpeedUnit",
@@ -2668,7 +2983,14 @@
       "en": "average km/h",
       "note": "Ride Stats screen. Caption under the average speed value on the older (non-workout) Ride Stats layout.",
       "label": "RideAverageSpeedUnit",
-      "translations": {}
+      "translations": {
+        "de": "Ø km/h",
+        "es": "media km/h",
+        "fr": "moy. km/h",
+        "it": "media km/h",
+        "zh-Hans": "平均 km/h",
+        "zh-Hant": "平均 km/h"
+      }
     },
     {
       "name": "RideDetectionNotNow",
@@ -2676,7 +2998,14 @@
       "en": "Not Now",
       "note": "Ride Stats screen. Button in the ride-detection prompt; two buttons sit side by side.",
       "label": "RideDetectionNotNow",
-      "translations": {}
+      "translations": {
+        "de": "Nicht jetzt",
+        "es": "Ahora no",
+        "fr": "Plus tard",
+        "it": "Non ora",
+        "zh-Hans": "以后",
+        "zh-Hant": "稍後"
+      }
     },
     {
       "name": "RideDetectionStartRide",
@@ -2684,7 +3013,17 @@
       "en": "Start Ride",
       "note": "Ride Stats screen. Button in the ride-detection prompt; two buttons sit side by side.",
       "label": "RideDetectionStartRide",
-      "translations": {}
+      "translations": {
+        "de": "Fahrt starten",
+        "es": "Iniciar recorrido",
+        "fr": "Démarrer",
+        "it": "Avvia uscita",
+        "zh-Hans": "开始骑行",
+        "zh-Hant": "開始騎行"
+      },
+      "shortForms": {
+        "fr": "Single-line control on the 410 px panel"
+      }
     },
     {
       "name": "RideStartWorkout",
@@ -2692,7 +3031,14 @@
       "en": "Start Workout",
       "note": "Ride Stats screen. Button that starts a workout on the Apple Watch.",
       "label": "RideStartWorkoutButton",
-      "translations": {}
+      "translations": {
+        "de": "Training starten",
+        "es": "Iniciar entrenamiento",
+        "fr": "Démarrer la séance",
+        "it": "Avvia allenamento",
+        "zh-Hans": "开始体能训练",
+        "zh-Hant": "開始體能訓練"
+      }
     },
     {
       "name": "RideStartOnAppleWatch",
@@ -2700,7 +3046,14 @@
       "en": "Start on Apple Watch",
       "note": "Ride Stats screen. Button caption after a workout start was requested; Apple Watch is a product name.",
       "label": "RideStartWorkoutButton",
-      "translations": {}
+      "translations": {
+        "de": "Start auf Apple Watch",
+        "es": "Inicia en Apple Watch",
+        "fr": "Via Apple Watch",
+        "it": "Avvia su Apple Watch",
+        "zh-Hans": "在 Apple Watch 上开始",
+        "zh-Hant": "在 Apple Watch 上開始"
+      }
     },
     {
       "name": "RideDetectionDetecting",
@@ -2708,7 +3061,14 @@
       "en": "Detecting ride",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Fahrt erkennen",
+        "es": "Detectando recorrido",
+        "fr": "Détection de sortie",
+        "it": "Rilevo uscita",
+        "zh-Hans": "正在检测骑行",
+        "zh-Hant": "正在偵測騎行"
+      }
     },
     {
       "name": "RideDetectionDetectingDetail",
@@ -2716,7 +3076,14 @@
       "en": "Checking sustained cycling evidence",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetailAboveProgress",
-      "translations": {}
+      "translations": {
+        "de": "Prüfe, ob du weiterfährst",
+        "es": "Comprobando si sigues pedaleando",
+        "fr": "Vérification du pédalage continu",
+        "it": "Verifico se continui a pedalare",
+        "zh-Hans": "正在确认是否持续骑行",
+        "zh-Hant": "正在確認是否持續騎乘"
+      }
     },
     {
       "name": "RideDetectionStartPrompt",
@@ -2724,7 +3091,14 @@
       "en": "Start Ride?",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Fahrt starten?",
+        "es": "¿Iniciar recorrido?",
+        "fr": "Démarrer la sortie ?",
+        "it": "Avvia uscita?",
+        "zh-Hans": "开始骑行？",
+        "zh-Hant": "開始騎行？"
+      }
     },
     {
       "name": "RideDetectionStartPromptDetail",
@@ -2740,7 +3114,14 @@
         ]
       },
       "label": "RideDetectionStartPromptDetail",
-      "translations": {}
+      "translations": {
+        "de": "Fahrt erkannt. Auf Apple Watch starten? Noch %u s",
+        "es": "Ciclismo detectado. ¿Iniciar en Apple Watch? Quedan %u s",
+        "fr": "Vélo détecté. Démarrer sur Apple Watch ? Encore %u s",
+        "it": "Giro rilevato. Avviare su Apple Watch? Restano %u s",
+        "zh-Hans": "检测到骑行。在 Apple Watch 上开始？剩余 %u 秒",
+        "zh-Hant": "偵測到騎乘。在 Apple Watch 上開始？剩餘 %u 秒"
+      }
     },
     {
       "name": "RideDetectionStarting",
@@ -2748,7 +3129,14 @@
       "en": "Starting",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Wird gestartet",
+        "es": "Iniciando",
+        "fr": "Démarrage",
+        "it": "Avvio",
+        "zh-Hans": "正在开始",
+        "zh-Hant": "正在開始"
+      }
     },
     {
       "name": "RideDetectionStartingDetail",
@@ -2756,7 +3144,14 @@
       "en": "Waiting for Apple Watch to confirm the workout",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetailAboveProgress",
-      "translations": {}
+      "translations": {
+        "de": "Warte auf Trainingsbestätigung der Apple Watch",
+        "es": "Esperando que el Apple Watch confirme el entrenamiento",
+        "fr": "Séance à confirmer sur Apple Watch",
+        "it": "Attendo conferma allenamento da Apple Watch",
+        "zh-Hans": "等待 Apple Watch 确认体能训练",
+        "zh-Hant": "等待 Apple Watch 確認體能訓練"
+      }
     },
     {
       "name": "RideDetectionCheckingStop",
@@ -2764,7 +3159,14 @@
       "en": "Checking stop",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Halt prüfen",
+        "es": "Verificando parada",
+        "fr": "Arrêt à confirmer",
+        "it": "Verifico sosta",
+        "zh-Hans": "正在确认停车",
+        "zh-Hant": "正在確認停車"
+      }
     },
     {
       "name": "RideDetectionCheckingStopDetail",
@@ -2772,7 +3174,14 @@
       "en": "The ride stays running until Apple Watch confirms",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetailAboveProgress",
-      "translations": {}
+      "translations": {
+        "de": "Fahrt läuft bis zur Bestätigung der Apple Watch weiter",
+        "es": "El recorrido sigue hasta que confirme el Apple Watch",
+        "fr": "La sortie continue jusqu'à confirmation de l'Apple Watch",
+        "it": "L'uscita continua finché Apple Watch non conferma",
+        "zh-Hans": "Apple Watch 确认前继续记录骑行",
+        "zh-Hant": "Apple Watch 確認前繼續記錄騎行"
+      }
     },
     {
       "name": "RideDetectionPausing",
@@ -2780,7 +3189,14 @@
       "en": "Pausing",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Pausieren",
+        "es": "Pausando",
+        "fr": "Mise en pause",
+        "it": "In pausa",
+        "zh-Hans": "正在暂停",
+        "zh-Hant": "正在暫停"
+      }
     },
     {
       "name": "RideDetectionAwaitingWatch",
@@ -2788,7 +3204,14 @@
       "en": "Waiting for Apple Watch confirmation",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetailAboveProgress",
-      "translations": {}
+      "translations": {
+        "de": "Warte auf Bestätigung der Apple Watch",
+        "es": "Esperando confirmación del Apple Watch",
+        "fr": "En attente de confirmation de l'Apple Watch",
+        "it": "Attendo conferma da Apple Watch",
+        "zh-Hans": "等待 Apple Watch 确认",
+        "zh-Hant": "等待 Apple Watch 確認"
+      }
     },
     {
       "name": "RideDetectionCheckingMotion",
@@ -2796,7 +3219,14 @@
       "en": "Checking motion",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Bewegung prüfen",
+        "es": "Verificando marcha",
+        "fr": "Mouvement ?",
+        "it": "Verifico movimento",
+        "zh-Hans": "正在检测移动",
+        "zh-Hant": "正在偵測移動"
+      }
     },
     {
       "name": "RideDetectionCheckingMotionDetail",
@@ -2804,7 +3234,14 @@
       "en": "Confirming that the ride has resumed",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetailAboveProgress",
-      "translations": {}
+      "translations": {
+        "de": "Prüfe, ob die Fahrt weitergeht",
+        "es": "Comprobando si se reanudó el recorrido",
+        "fr": "Vérification de la reprise de la sortie",
+        "it": "Verifico se l'uscita è ripresa",
+        "zh-Hans": "正在确认是否恢复骑行",
+        "zh-Hant": "正在確認是否恢復騎行"
+      }
     },
     {
       "name": "RideDetectionResuming",
@@ -2812,7 +3249,14 @@
       "en": "Resuming",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Fortsetzen",
+        "es": "Reanudando",
+        "fr": "Reprise",
+        "it": "Ripresa",
+        "zh-Hans": "正在恢复",
+        "zh-Hant": "正在恢復"
+      }
     },
     {
       "name": "RideDetectionResumed",
@@ -2820,7 +3264,14 @@
       "en": "Ride resumed",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Fahrt fortgesetzt",
+        "es": "Recorrido reanudado",
+        "fr": "Sortie reprise",
+        "it": "Uscita ripresa",
+        "zh-Hans": "骑行已恢复",
+        "zh-Hant": "騎行已恢復"
+      }
     },
     {
       "name": "RideDetectionResumedDetail",
@@ -2828,7 +3279,14 @@
       "en": "Apple Watch confirmed moving time is running",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetail",
-      "translations": {}
+      "translations": {
+        "de": "Apple Watch zählt die Fahrzeit wieder",
+        "es": "El Apple Watch vuelve a contar el tiempo en marcha",
+        "fr": "L'Apple Watch compte de nouveau le temps en mouvement",
+        "it": "Apple Watch conta di nuovo il tempo in movimento",
+        "zh-Hans": "Apple Watch 已恢复记录移动时间",
+        "zh-Hant": "Apple Watch 已恢復記錄移動時間"
+      }
     },
     {
       "name": "RideDetectionErrorTitle",
@@ -2836,7 +3294,14 @@
       "en": "Ride not started",
       "note": "Ride Stats screen. Title of the automatic ride-detection panel.",
       "label": "RideDetectionTitle",
-      "translations": {}
+      "translations": {
+        "de": "Fahrt nicht gestartet",
+        "es": "Sin iniciar recorrido",
+        "fr": "Sortie non lancée",
+        "it": "Uscita non avviata",
+        "zh-Hans": "骑行未开始",
+        "zh-Hant": "騎行未開始"
+      }
     },
     {
       "name": "RideDetectionErrorPhoneUnavailable",
@@ -2844,7 +3309,14 @@
       "en": "Open Bicino on iPhone to start the Watch workout",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetail",
-      "translations": {}
+      "translations": {
+        "de": "Fürs Watch-Training Bicino auf dem iPhone öffnen",
+        "es": "Abre Bicino en el iPhone para iniciar el entrenamiento del Watch",
+        "fr": "Ouvrez Bicino sur l'iPhone pour lancer la séance sur la Watch",
+        "it": "Apri Bicino su iPhone per avviare l’allenamento su Apple Watch",
+        "zh-Hans": "在 iPhone 上打开 Bicino 以开始手表体能训练",
+        "zh-Hant": "在 iPhone 上打開 Bicino 以開始手錶體能訓練"
+      }
     },
     {
       "name": "RideDetectionErrorSessionMismatch",
@@ -2852,7 +3324,14 @@
       "en": "Reconnect Bicino to the current Watch workout",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetail",
-      "translations": {}
+      "translations": {
+        "de": "Bicino wieder mit dem Watch-Training verbinden",
+        "es": "Vuelve a conectar Bicino al entrenamiento del Watch",
+        "fr": "Reconnectez Bicino à la séance de la Watch",
+        "it": "Ricollega Bicino all'allenamento su Apple Watch",
+        "zh-Hans": "将 Bicino 重新连接至当前手表体能训练",
+        "zh-Hant": "將 Bicino 重新連接至目前的手錶體能訓練"
+      }
     },
     {
       "name": "RideDetectionErrorRejected",
@@ -2860,7 +3339,14 @@
       "en": "The ride request was not accepted",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetail",
-      "translations": {}
+      "translations": {
+        "de": "Fahrtanfrage abgelehnt",
+        "es": "Se rechazó la solicitud de recorrido",
+        "fr": "Demande de sortie refusée",
+        "it": "Richiesta di uscita rifiutata",
+        "zh-Hans": "骑行请求未获接受",
+        "zh-Hant": "騎行要求未獲接受"
+      }
     },
     {
       "name": "RideDetectionErrorNoConfirmation",
@@ -2868,7 +3354,14 @@
       "en": "Apple Watch did not confirm the request",
       "note": "Ride Stats screen. Detail line of the automatic ride-detection panel (wraps over several lines).",
       "label": "RideDetectionDetail",
-      "translations": {}
+      "translations": {
+        "de": "Apple Watch hat die Anfrage nicht bestätigt",
+        "es": "El Apple Watch no confirmó la solicitud",
+        "fr": "L'Apple Watch n'a pas confirmé la demande",
+        "it": "Apple Watch non ha confermato la richiesta",
+        "zh-Hans": "Apple Watch 未确认请求",
+        "zh-Hant": "Apple Watch 未確認要求"
+      }
     },
     {
       "name": "RideTileTitleWithUnit",
@@ -2913,7 +3406,14 @@
         ]
       },
       "label": "RideTileTitleWithUnit",
-      "translations": {}
+      "translations": {
+        "de": "%s %s",
+        "es": "%s %s",
+        "fr": "%s %s",
+        "it": "%s %s",
+        "zh-Hans": "%s %s",
+        "zh-Hant": "%s %s"
+      }
     },
     {
       "name": "GaugePower",
@@ -2921,7 +3421,14 @@
       "en": "Power",
       "note": "Speed, Power and Cadence gauge faces. Title on the Power and Cadence gauge face.",
       "label": "GaugePower",
-      "translations": {}
+      "translations": {
+        "de": "Leistung",
+        "es": "Potencia",
+        "fr": "Puissance",
+        "it": "Potenza",
+        "zh-Hans": "功率",
+        "zh-Hant": "功率"
+      }
     },
     {
       "name": "GaugeCadence",
@@ -2929,7 +3436,14 @@
       "en": "Cadence",
       "note": "Speed, Power and Cadence gauge faces. Title on the Power and Cadence gauge face.",
       "label": "GaugeCadence",
-      "translations": {}
+      "translations": {
+        "de": "Trittfrequenz",
+        "es": "Cadencia",
+        "fr": "Cadence",
+        "it": "Cadenza",
+        "zh-Hans": "踏频",
+        "zh-Hant": "踏頻"
+      }
     },
     {
       "name": "GaugeAverageSpeedUnit",
@@ -2937,7 +3451,14 @@
       "en": "avg km/h",
       "note": "Speed, Power and Cadence gauge faces. Caption above the average-speed pill on the Speed gauge: abbreviation of \"average\" plus the unit.",
       "label": "GaugeAverageSpeedUnit",
-      "translations": {}
+      "translations": {
+        "de": "Ø km/h",
+        "es": "med. km/h",
+        "fr": "moy. km/h",
+        "it": "med. km/h",
+        "zh-Hans": "平均 km/h",
+        "zh-Hant": "平均 km/h"
+      }
     },
     {
       "name": "GaugeAverageCadence",
@@ -2945,7 +3466,14 @@
       "en": "Avg rpm",
       "note": "Speed, Power and Cadence gauge faces. Caption on the Power and Cadence gauge face: abbreviation of \"average\" plus the unit rpm.",
       "label": "GaugeAverageCadence",
-      "translations": {}
+      "translations": {
+        "de": "Ø rpm",
+        "es": "Med. rpm",
+        "fr": "Moy. rpm",
+        "it": "Med. rpm",
+        "zh-Hans": "平均 rpm",
+        "zh-Hant": "平均 rpm"
+      }
     },
     {
       "name": "GaugeElapsed",
@@ -2953,7 +3481,14 @@
       "en": "Elapsed",
       "note": "Speed, Power and Cadence gauge faces. Caption of the elapsed ride time on the Power and Cadence gauge face.",
       "label": "GaugeElapsed",
-      "translations": {}
+      "translations": {
+        "de": "Gesamt",
+        "es": "Transcurrido",
+        "fr": "Écoulé",
+        "it": "Trascorso",
+        "zh-Hans": "总时长",
+        "zh-Hant": "總時長"
+      }
     },
     {
       "name": "ClockWeekdaySun",
@@ -2961,7 +3496,14 @@
       "en": "Sun",
       "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "So",
+        "es": "dom",
+        "fr": "dim.",
+        "it": "dom",
+        "zh-Hans": "周日",
+        "zh-Hant": "週日"
+      }
     },
     {
       "name": "ClockWeekdayMon",
@@ -2969,7 +3511,14 @@
       "en": "Mon",
       "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Mo",
+        "es": "lun",
+        "fr": "lun.",
+        "it": "lun",
+        "zh-Hans": "周一",
+        "zh-Hant": "週一"
+      }
     },
     {
       "name": "ClockWeekdayTue",
@@ -2977,7 +3526,14 @@
       "en": "Tue",
       "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Di",
+        "es": "mar",
+        "fr": "mar.",
+        "it": "mar",
+        "zh-Hans": "周二",
+        "zh-Hant": "週二"
+      }
     },
     {
       "name": "ClockWeekdayWed",
@@ -2985,7 +3541,14 @@
       "en": "Wed",
       "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Mi",
+        "es": "mié",
+        "fr": "mer.",
+        "it": "mer",
+        "zh-Hans": "周三",
+        "zh-Hant": "週三"
+      }
     },
     {
       "name": "ClockWeekdayThu",
@@ -2993,7 +3556,14 @@
       "en": "Thu",
       "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Do",
+        "es": "jue",
+        "fr": "jeu.",
+        "it": "gio",
+        "zh-Hans": "周四",
+        "zh-Hant": "週四"
+      }
     },
     {
       "name": "ClockWeekdayFri",
@@ -3001,7 +3571,14 @@
       "en": "Fri",
       "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Fr",
+        "es": "vie",
+        "fr": "ven.",
+        "it": "ven",
+        "zh-Hans": "周五",
+        "zh-Hant": "週五"
+      }
     },
     {
       "name": "ClockWeekdaySat",
@@ -3009,7 +3586,14 @@
       "en": "Sat",
       "note": "Clock face. Weekday abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Sa",
+        "es": "sáb",
+        "fr": "sam.",
+        "it": "sab",
+        "zh-Hans": "周六",
+        "zh-Hant": "週六"
+      }
     },
     {
       "name": "ClockMonthJan",
@@ -3017,7 +3601,14 @@
       "en": "Jan",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Jan",
+        "es": "ene",
+        "fr": "janv.",
+        "it": "gen",
+        "zh-Hans": "1月",
+        "zh-Hant": "1月"
+      }
     },
     {
       "name": "ClockMonthFeb",
@@ -3025,7 +3616,14 @@
       "en": "Feb",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Feb",
+        "es": "feb",
+        "fr": "févr.",
+        "it": "feb",
+        "zh-Hans": "2月",
+        "zh-Hant": "2月"
+      }
     },
     {
       "name": "ClockMonthMar",
@@ -3033,7 +3631,14 @@
       "en": "Mar",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Mär",
+        "es": "mar",
+        "fr": "mars",
+        "it": "mar",
+        "zh-Hans": "3月",
+        "zh-Hant": "3月"
+      }
     },
     {
       "name": "ClockMonthApr",
@@ -3041,7 +3646,14 @@
       "en": "Apr",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Apr",
+        "es": "abr",
+        "fr": "avr.",
+        "it": "apr",
+        "zh-Hans": "4月",
+        "zh-Hant": "4月"
+      }
     },
     {
       "name": "ClockMonthMay",
@@ -3049,7 +3661,14 @@
       "en": "May",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Mai",
+        "es": "may",
+        "fr": "mai",
+        "it": "mag",
+        "zh-Hans": "5月",
+        "zh-Hant": "5月"
+      }
     },
     {
       "name": "ClockMonthJun",
@@ -3057,7 +3676,14 @@
       "en": "Jun",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Jun",
+        "es": "jun",
+        "fr": "juin",
+        "it": "giu",
+        "zh-Hans": "6月",
+        "zh-Hant": "6月"
+      }
     },
     {
       "name": "ClockMonthJul",
@@ -3065,7 +3691,14 @@
       "en": "Jul",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Jul",
+        "es": "jul",
+        "fr": "juil.",
+        "it": "lug",
+        "zh-Hans": "7月",
+        "zh-Hant": "7月"
+      }
     },
     {
       "name": "ClockMonthAug",
@@ -3073,7 +3706,14 @@
       "en": "Aug",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Aug",
+        "es": "ago",
+        "fr": "août",
+        "it": "ago",
+        "zh-Hans": "8月",
+        "zh-Hant": "8月"
+      }
     },
     {
       "name": "ClockMonthSep",
@@ -3081,7 +3721,14 @@
       "en": "Sep",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Sep",
+        "es": "sept",
+        "fr": "sept.",
+        "it": "set",
+        "zh-Hans": "9月",
+        "zh-Hant": "9月"
+      }
     },
     {
       "name": "ClockMonthOct",
@@ -3089,7 +3736,14 @@
       "en": "Oct",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Okt",
+        "es": "oct",
+        "fr": "oct.",
+        "it": "ott",
+        "zh-Hans": "10月",
+        "zh-Hant": "10月"
+      }
     },
     {
       "name": "ClockMonthNov",
@@ -3097,7 +3751,14 @@
       "en": "Nov",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Nov",
+        "es": "nov",
+        "fr": "nov.",
+        "it": "nov",
+        "zh-Hans": "11月",
+        "zh-Hant": "11月"
+      }
     },
     {
       "name": "ClockMonthDec",
@@ -3105,7 +3766,14 @@
       "en": "Dec",
       "note": "Clock face. Month abbreviation in the date line (\"Fri 11 Dec\").",
       "partOf": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Dez",
+        "es": "dic",
+        "fr": "déc.",
+        "it": "dic",
+        "zh-Hans": "12月",
+        "zh-Hant": "12月"
+      }
     },
     {
       "name": "ClockWaitingForTime",
@@ -3113,7 +3781,14 @@
       "en": "Waiting for time",
       "note": "Clock face. Shown in the date line until the phone has supplied the time.",
       "label": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "Warte auf Uhrzeit",
+        "es": "Esperando la hora",
+        "fr": "Heure en attente",
+        "it": "Attendo l'ora",
+        "zh-Hans": "等待时间同步",
+        "zh-Hant": "等待時間同步"
+      }
     },
     {
       "name": "ClockDate",
@@ -3152,7 +3827,14 @@
         ]
       },
       "label": "ClockDate",
-      "translations": {}
+      "translations": {
+        "de": "%s %u. %s",
+        "es": "%s %u %s",
+        "fr": "%s %u %s",
+        "it": "%s %u %s",
+        "zh-Hans": "%s%u日 %s",
+        "zh-Hant": "%s%u日 %s"
+      }
     },
     {
       "name": "ElevationRouteElevation",
@@ -3160,7 +3842,20 @@
       "en": "ROUTE ELEV",
       "note": "Elevation screen (route elevation profile). Upper-case title over the current route elevation value.",
       "label": "ElevationRouteElevation",
-      "translations": {}
+      "translations": {
+        "de": "HÖHE",
+        "es": "ALTITUD",
+        "fr": "ALTITUDE",
+        "it": "QUOTA",
+        "zh-Hans": "路线海拔",
+        "zh-Hant": "路線海拔"
+      },
+      "shortForms": {
+        "de": "Route is implicit in the elevation profile",
+        "es": "Route is implicit in the elevation profile",
+        "fr": "Route is implicit in the elevation profile",
+        "it": "Route is implicit in the elevation profile"
+      }
     },
     {
       "name": "ElevationRouteGrade",
@@ -3168,7 +3863,20 @@
       "en": "ROUTE GRADE",
       "note": "Elevation screen (route elevation profile). Upper-case title over the current route grade (%).",
       "label": "ElevationRouteGrade",
-      "translations": {}
+      "translations": {
+        "de": "STEIGUNG",
+        "es": "PENDIENTE",
+        "fr": "PENTE",
+        "it": "PENDENZA",
+        "zh-Hans": "路线坡度",
+        "zh-Hant": "路線坡度"
+      },
+      "shortForms": {
+        "de": "Route is implicit in the grade panel",
+        "es": "Route is implicit in the grade panel",
+        "fr": "Route is implicit in the grade panel",
+        "it": "Route is implicit in the grade panel"
+      }
     },
     {
       "name": "ElevationTotalAscent",
@@ -3176,7 +3884,14 @@
       "en": "TOTAL ASCENT",
       "note": "Elevation screen (route elevation profile). Upper-case title over the total ascent of the route.",
       "label": "ElevationTotalAscent",
-      "translations": {}
+      "translations": {
+        "de": "ANSTIEG",
+        "es": "ASCENSO",
+        "fr": "DÉNIVELÉ +",
+        "it": "DISLIVELLO +",
+        "zh-Hans": "累计爬升",
+        "zh-Hant": "累計爬升"
+      }
     },
     {
       "name": "ElevationToClimb",
@@ -3184,7 +3899,14 @@
       "en": "TO CLIMB",
       "note": "Elevation screen (route elevation profile). Upper-case title over the ascent still to climb.",
       "label": "ElevationToClimb",
-      "translations": {}
+      "translations": {
+        "de": "NOCH HOCH",
+        "es": "POR SUBIR",
+        "fr": "À MONTER",
+        "it": "DA SALIRE",
+        "zh-Hans": "剩余爬升",
+        "zh-Hant": "剩餘爬升"
+      }
     },
     {
       "name": "ElevationConnectAppTitle",
@@ -3192,7 +3914,14 @@
       "en": "Connect the Bicino app",
       "note": "Elevation screen (route elevation profile).",
       "label": "ElevationHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Bicino verbinden",
+        "es": "Conecta Bicino",
+        "fr": "Connectez Bicino",
+        "it": "Connetti Bicino",
+        "zh-Hans": "连接 Bicino 应用",
+        "zh-Hant": "連接 Bicino App"
+      }
     },
     {
       "name": "ElevationConnectAppDetail",
@@ -3200,7 +3929,14 @@
       "en": "Elevation comes from your phone",
       "note": "Elevation screen (route elevation profile).",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Höhendaten kommen vom Telefon",
+        "es": "El móvil envía la altitud",
+        "fr": "L'altitude vient du téléphone",
+        "it": "La quota arriva dal telefono",
+        "zh-Hans": "海拔数据来自手机",
+        "zh-Hant": "海拔資料來自手機"
+      }
     },
     {
       "name": "ElevationUpdateAppTitle",
@@ -3208,7 +3944,14 @@
       "en": "Update the Bicino app",
       "note": "Elevation screen (route elevation profile). First half of one sentence split over two lines: \"Update the Bicino app\" / \"for route elevation\". Translate both together.",
       "label": "ElevationHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Bicino aktualisieren",
+        "es": "Actualiza Bicino",
+        "fr": "Mettez Bicino à jour",
+        "it": "Aggiorna Bicino",
+        "zh-Hans": "更新 Bicino 应用",
+        "zh-Hant": "更新 Bicino App"
+      }
     },
     {
       "name": "ElevationUpdateAppDetail",
@@ -3216,7 +3959,20 @@
       "en": "for route elevation",
       "note": "Elevation screen (route elevation profile). Second half of the sentence above, shown on the line below it.",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "für das Höhenprofil",
+        "es": "para ver el perfil de altitud",
+        "fr": "pour voir le profil d'altitude",
+        "it": "per il profilo altimetrico",
+        "zh-Hans": "以查看路线海拔",
+        "zh-Hant": "以查看路線海拔"
+      },
+      "shortForms": {
+        "de": "The two-line message identifies the elevation profile directly",
+        "es": "The two-line message identifies the elevation profile directly",
+        "fr": "The two-line message identifies the elevation profile directly",
+        "it": "The two-line message identifies the elevation profile directly"
+      }
     },
     {
       "name": "ElevationLoading",
@@ -3224,7 +3980,14 @@
       "en": "Loading elevation...",
       "note": "Elevation screen (route elevation profile). Shown while the route elevation profile loads.",
       "label": "ElevationHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Lade Höhenprofil...",
+        "es": "Cargando altitud...",
+        "fr": "Chargement du profil...",
+        "it": "Carico il profilo...",
+        "zh-Hans": "正在加载海拔...",
+        "zh-Hant": "正在載入海拔..."
+      }
     },
     {
       "name": "ElevationUnavailable",
@@ -3232,7 +3995,14 @@
       "en": "Elevation unavailable",
       "note": "Elevation screen (route elevation profile). Headline when the elevation profile cannot be shown; one of the reasons below is the line under it.",
       "label": "ElevationHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Keine Höhendaten",
+        "es": "Altitud no disponible",
+        "fr": "Altitude indisponible",
+        "it": "Quota non disponibile",
+        "zh-Hans": "暂无海拔数据",
+        "zh-Hant": "無海拔資料"
+      }
     },
     {
       "name": "ElevationNoRoute",
@@ -3240,7 +4010,14 @@
       "en": "No route",
       "note": "Elevation screen (route elevation profile).",
       "label": "ElevationHeadline",
-      "translations": {}
+      "translations": {
+        "de": "Keine Route",
+        "es": "Sin ruta",
+        "fr": "Aucun itinéraire",
+        "it": "Nessun percorso",
+        "zh-Hans": "暂无路线",
+        "zh-Hant": "無路線"
+      }
     },
     {
       "name": "ElevationNoRouteDetail",
@@ -3248,7 +4025,14 @@
       "en": "Start navigation to see elevation",
       "note": "Elevation screen (route elevation profile).",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Für Höhenprofil Navigation starten",
+        "es": "Inicia la navegación para ver la altitud",
+        "fr": "Lancez le guidage pour voir le profil",
+        "it": "Avvia la guida per vedere il profilo",
+        "zh-Hans": "开始导航以查看海拔",
+        "zh-Hant": "開始導航以查看海拔"
+      }
     },
     {
       "name": "ElevationReasonOffline",
@@ -3256,7 +4040,14 @@
       "en": "Phone is offline",
       "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Telefon offline",
+        "es": "Móvil sin conexión",
+        "fr": "Téléphone hors ligne",
+        "it": "Telefono offline",
+        "zh-Hans": "手机离线",
+        "zh-Hant": "手機離線"
+      }
     },
     {
       "name": "ElevationReasonNotPermitted",
@@ -3264,7 +4055,14 @@
       "en": "Not available for this route",
       "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Für diese Route nicht verfügbar",
+        "es": "No disponible para esta ruta",
+        "fr": "Indisponible pour cet itinéraire",
+        "it": "Non disponibile su questo percorso",
+        "zh-Hans": "此路线不支持",
+        "zh-Hant": "此路線不支援"
+      }
     },
     {
       "name": "ElevationReasonServiceUnavailable",
@@ -3272,7 +4070,14 @@
       "en": "Elevation service unavailable",
       "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Höhendienst nicht verfügbar",
+        "es": "Servicio de altitud no disponible",
+        "fr": "Service d'altitude indisponible",
+        "it": "Servizio quote non disponibile",
+        "zh-Hans": "海拔服务不可用",
+        "zh-Hant": "海拔服務無法使用"
+      }
     },
     {
       "name": "ElevationReasonQuota",
@@ -3280,7 +4085,14 @@
       "en": "Daily limit reached",
       "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Tageslimit erreicht",
+        "es": "Límite diario alcanzado",
+        "fr": "Limite du jour atteinte",
+        "it": "Limite giornaliero raggiunto",
+        "zh-Hans": "已达每日上限",
+        "zh-Hant": "已達每日上限"
+      }
     },
     {
       "name": "ElevationReasonNoCoverage",
@@ -3288,7 +4100,14 @@
       "en": "No elevation data here",
       "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Hier keine Höhendaten",
+        "es": "Sin altitud en esta zona",
+        "fr": "Aucune altitude ici",
+        "it": "Nessuna quota qui",
+        "zh-Hans": "此处无海拔数据",
+        "zh-Hant": "此處無海拔資料"
+      }
     },
     {
       "name": "ElevationReasonTransferFailed",
@@ -3296,7 +4115,14 @@
       "en": "Transfer failed",
       "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Übertragung fehlgeschlagen",
+        "es": "Error de transferencia",
+        "fr": "Échec du transfert",
+        "it": "Trasferimento fallito",
+        "zh-Hans": "传输失败",
+        "zh-Hant": "傳輸失敗"
+      }
     },
     {
       "name": "ElevationReasonRouteTooLong",
@@ -3304,7 +4130,14 @@
       "en": "Route too long",
       "note": "Elevation screen (route elevation profile). Reason shown under \"Elevation unavailable\".",
       "label": "ElevationDetail",
-      "translations": {}
+      "translations": {
+        "de": "Route zu lang",
+        "es": "Ruta demasiado larga",
+        "fr": "Itinéraire trop long",
+        "it": "Percorso troppo lungo",
+        "zh-Hans": "路线过长",
+        "zh-Hant": "路線過長"
+      }
     },
     {
       "name": "ElevationQualityUncertainBridges",
@@ -3312,7 +4145,14 @@
       "en": "Uncertain bridges",
       "note": "Elevation screen (route elevation profile). Footer note on the quality of the elevation profile.",
       "label": "ElevationFooter",
-      "translations": {}
+      "translations": {
+        "de": "Brücken unklar",
+        "es": "Puentes dudosos",
+        "fr": "Ponts incertains",
+        "it": "Ponti incerti",
+        "zh-Hans": "桥梁高度不确定",
+        "zh-Hant": "橋梁高度不確定"
+      }
     },
     {
       "name": "ElevationQualityPartial",
@@ -3320,7 +4160,14 @@
       "en": "Partial elevation",
       "note": "Elevation screen (route elevation profile). Footer note on the quality of the elevation profile.",
       "label": "ElevationFooter",
-      "translations": {}
+      "translations": {
+        "de": "Profil lückenhaft",
+        "es": "Perfil parcial",
+        "fr": "Profil partiel",
+        "it": "Profilo parziale",
+        "zh-Hans": "部分海拔",
+        "zh-Hant": "部分海拔"
+      }
     },
     {
       "name": "ElevationQualitySomeEstimated",
@@ -3328,7 +4175,14 @@
       "en": "Some estimated",
       "note": "Elevation screen (route elevation profile). Footer note on the quality of the elevation profile.",
       "label": "ElevationFooter",
-      "translations": {}
+      "translations": {
+        "de": "Teils geschätzt",
+        "es": "Parte estimada",
+        "fr": "Estimation partielle",
+        "it": "Stima parziale",
+        "zh-Hans": "部分为估算值",
+        "zh-Hant": "部分為估算值"
+      }
     },
     {
       "name": "NavigationChooseDestination",
@@ -3336,18 +4190,29 @@
       "en": "Choose Destination",
       "note": "Navigation screen and its destination list. Heading of the destination list.",
       "label": "NavigationChooseDestination",
-      "translations": {}
+      "translations": {
+        "de": "Ziel wählen",
+        "es": "Elige destino",
+        "fr": "Choisir la destination",
+        "it": "Scegli la meta",
+        "zh-Hans": "选择目的地",
+        "zh-Hant": "選擇目的地"
+      }
     },
     {
       "name": "NavigationNoSavedDestinations",
       "group": "Navigation",
-      "en": "Add saved destinations in the app",
+      "en": "Save destinations in the app",
       "note": "Navigation screen and its destination list. Shown in the destination list when the rider has no saved destinations.",
       "label": "NavigationNoSavedDestinations",
-      "knownOverflow": {
-        "round466": "English is 308 px on one line; at the picker's top row (y 56) the circle is 304 px wide, so the line's box reaches 2 px past it at both ends."
-      },
-      "translations": {}
+      "translations": {
+        "de": "Gespeicherte Ziele in der App",
+        "es": "Destinos guardados en la app",
+        "fr": "Destinations enregistrées",
+        "it": "Destinazioni salvate",
+        "zh-Hans": "在应用中添加已存目的地",
+        "zh-Hant": "在 App 中加入已存目的地"
+      }
     },
     {
       "name": "NavigationStarting",
@@ -3355,7 +4220,14 @@
       "en": "Starting navigation...",
       "note": "Navigation screen and its destination list. Shown after a destination was chosen, while the phone calculates the route.",
       "label": "NavigationStarting",
-      "translations": {}
+      "translations": {
+        "de": "Navigation wird gestartet …",
+        "es": "Iniciando navegación…",
+        "fr": "Lancement de la navigation…",
+        "it": "Avvio della navigazione…",
+        "zh-Hans": "正在开始导航…",
+        "zh-Hant": "正在開始導航…"
+      }
     },
     {
       "name": "NavigationDestinationListChanged",
@@ -3363,7 +4235,14 @@
       "en": "Destination list changed",
       "note": "Navigation screen and its destination list. Status after a tap on a destination that the phone has since removed.",
       "label": "NavigationStatus",
-      "translations": {}
+      "translations": {
+        "de": "Zielliste geändert",
+        "es": "Lista de destinos actualizada",
+        "fr": "Destinations modifiées",
+        "it": "Elenco mete aggiornato",
+        "zh-Hans": "目的地列表已更新",
+        "zh-Hant": "目的地清單已更新"
+      }
     },
     {
       "name": "NavigationOpenApp",
@@ -3371,7 +4250,14 @@
       "en": "Open app to start navigation",
       "note": "Navigation screen and its destination list. Status when no authenticated phone is connected.",
       "label": "NavigationStatus",
-      "translations": {}
+      "translations": {
+        "de": "Zum Start die App öffnen",
+        "es": "Abre la app para navegar",
+        "fr": "Ouvrez l'app pour démarrer",
+        "it": "Apri l'app per iniziare",
+        "zh-Hans": "打开应用以开始导航",
+        "zh-Hant": "打開 App 以開始導航"
+      }
     },
     {
       "name": "NavigationOpenIphone",
@@ -3379,7 +4265,14 @@
       "en": "Open iPhone to start navigation",
       "note": "Navigation screen and its destination list. Status when only the Apple Watch is connected.",
       "label": "NavigationStatus",
-      "translations": {}
+      "translations": {
+        "de": "Zum Start iPhone öffnen",
+        "es": "Abre el iPhone para navegar",
+        "fr": "Ouvrez l'iPhone pour démarrer",
+        "it": "Apri iPhone per iniziare",
+        "zh-Hans": "打开 iPhone 以开始导航",
+        "zh-Hant": "打開 iPhone 以開始導航"
+      }
     },
     {
       "name": "NavigationNotificationFailed",
@@ -3387,7 +4280,14 @@
       "en": "Secure notification failed",
       "note": "Navigation screen and its destination list. Status when the request could not be sent to the phone.",
       "label": "NavigationStatus",
-      "translations": {}
+      "translations": {
+        "de": "Sichere Mitteilung fehlgeschlagen",
+        "es": "Error de aviso seguro",
+        "fr": "Échec de notification sécurisée",
+        "it": "Notifica sicura non riuscita",
+        "zh-Hans": "安全通知失败",
+        "zh-Hant": "安全通知失敗"
+      }
     },
     {
       "name": "NavigationStarted",
@@ -3395,7 +4295,14 @@
       "en": "Navigation started",
       "note": "Navigation screen and its destination list. Status when the phone started the route.",
       "label": "NavigationStatus",
-      "translations": {}
+      "translations": {
+        "de": "Navigation gestartet",
+        "es": "Navegación iniciada",
+        "fr": "Guidage lancé",
+        "it": "Navigazione avviata",
+        "zh-Hans": "导航已开始",
+        "zh-Hant": "導航已開始"
+      }
     },
     {
       "name": "NavigationCouldNotStart",
@@ -3403,25 +4310,14 @@
       "en": "Could not start navigation",
       "note": "Navigation screen and its destination list. Status when the phone could not start the route.",
       "label": "NavigationStatus",
-      "translations": {}
-    },
-    {
-      "name": "NavigationInstructionOnto",
-      "group": "Navigation",
-      "en": "%.*s\nonto\n%s",
-      "format": "c",
-      "note": "Navigation screen and its destination list. Turn instruction split over lines. %.*s is the action part of the phone's instruction (e.g. \"Turn right\"), %s the street name; \"onto\" sits on its own line between them.",
-      "measure": {
-        "args": [
-          [
-            10,
-            "Turn right",
-            "Main Street"
-          ]
-        ]
-      },
-      "label": "NavigationInstructionOnto",
-      "translations": {}
+      "translations": {
+        "de": "Navigationsstart fehlgeschlagen",
+        "es": "No se pudo iniciar la navegación",
+        "fr": "Guidage impossible",
+        "it": "Impossibile avviare la guida",
+        "zh-Hans": "无法开始导航",
+        "zh-Hant": "無法開始導航"
+      }
     },
     {
       "name": "MapNoMapForArea",
@@ -3429,7 +4325,14 @@
       "en": "No map for this area",
       "note": "Map screen messages. Headline on the map when no installed map covers the position. Keep it on one line.",
       "label": "MapNoMapTitle",
-      "translations": {}
+      "translations": {
+        "de": "Hier keine Karte",
+        "es": "Sin mapa de la zona",
+        "fr": "Pas de carte ici",
+        "it": "Mappa assente",
+        "zh-Hans": "此区域无地图",
+        "zh-Hant": "此區域無地圖"
+      }
     },
     {
       "name": "MapNoSdCard",
@@ -3437,7 +4340,14 @@
       "en": "No microSD card",
       "note": "Map screen messages. Headline on the map when no microSD card is inserted. Keep it on one line.",
       "label": "MapNoMapTitle",
-      "translations": {}
+      "translations": {
+        "de": "Keine microSD-Karte",
+        "es": "Sin tarjeta microSD",
+        "fr": "Pas de carte microSD",
+        "it": "Nessuna microSD",
+        "zh-Hans": "无 microSD 卡",
+        "zh-Hant": "無 microSD 卡"
+      }
     },
     {
       "name": "MapDownloadHint",
@@ -3445,7 +4355,14 @@
       "en": "Download a map\nin the Bicino app",
       "note": "Map screen messages. Hint under \"No map for this area\". \\n is a line break; keep it to two lines.",
       "label": "MapDownloadHint",
-      "translations": {}
+      "translations": {
+        "de": "Karte in Bicino\nherunterladen",
+        "es": "Descarga un mapa\nen Bicino",
+        "fr": "Téléchargez une carte\ndans Bicino",
+        "it": "Scarica una mappa\nin Bicino",
+        "zh-Hans": "在 Bicino 应用中\n下载地图",
+        "zh-Hant": "在 Bicino App 中\n下載地圖"
+      }
     },
     {
       "name": "MapInsertSdHint",
@@ -3453,7 +4370,14 @@
       "en": "Insert a microSD card and restart",
       "note": "Map screen messages. Hint under \"No microSD card\". Keep it to one line: a second line would sit under the rider marker.",
       "label": "MapInsertSdHint",
-      "translations": {}
+      "translations": {
+        "de": "microSD einlegen und neu starten",
+        "es": "Inserta una microSD y reinicia",
+        "fr": "Insérez une microSD et redémarrez",
+        "it": "Inserisci la microSD e riavvia",
+        "zh-Hans": "插入 microSD 卡并重启",
+        "zh-Hant": "插入 microSD 卡並重新啟動"
+      }
     },
     {
       "name": "MapUploadProgress",
@@ -3470,7 +4394,14 @@
         ]
       },
       "label": "MapUploadProgress",
-      "translations": {}
+      "translations": {
+        "de": "Kartenübertragung:\nSchritt %u - %u%%",
+        "es": "Envío de mapa:\nPaso %u - %u%%",
+        "fr": "Envoi de la carte :\nÉtape %u - %u%%",
+        "it": "Invio mappa:\nFase %u - %u%%",
+        "zh-Hans": "地图上传进度:\n步骤 %u - %u%%",
+        "zh-Hant": "地圖上傳進度:\n步驟 %u - %u%%"
+      }
     },
     {
       "name": "MapShutdownDeferred",
@@ -3478,7 +4409,14 @@
       "en": "Shutdown deferred\n\nLeave device powered on",
       "note": "Map screen messages. Shown when the device delays switching off to finish writing. \\n\\n is an empty line.",
       "label": "MapShutdownDeferred",
-      "translations": {}
+      "translations": {
+        "de": "Abschalten verzögert\n\nGerät eingeschaltet lassen",
+        "es": "Apagado aplazado\n\nMantén el equipo encendido",
+        "fr": "Arrêt différé\n\nLaissez l'appareil allumé",
+        "it": "Spegnimento rinviato\n\nLascia il dispositivo acceso",
+        "zh-Hans": "已推迟关机\n\n请保持设备开启",
+        "zh-Hant": "已延後關機\n\n請保持裝置開啟"
+      }
     },
     {
       "name": "FriendsCourseUp",
@@ -3486,7 +4424,14 @@
       "en": "Friends: course up",
       "note": "Friends (group ride) layer on the map. Orientation hint of the friends layer when the map turns with the rider.",
       "label": "FriendsOrientation",
-      "translations": {}
+      "translations": {
+        "de": "Freunde: Fahrtrichtung",
+        "es": "Amigos: rumbo arriba",
+        "fr": "Amis : cap en haut",
+        "it": "Amici: direzione in alto",
+        "zh-Hans": "好友: 前进方向朝上",
+        "zh-Hant": "好友: 行進方向朝上"
+      }
     },
     {
       "name": "FriendsNorthUp",
@@ -3494,7 +4439,14 @@
       "en": "Friends: north up",
       "note": "Friends (group ride) layer on the map. Orientation hint of the friends layer when north is up.",
       "label": "FriendsOrientation",
-      "translations": {}
+      "translations": {
+        "de": "Freunde: Norden oben",
+        "es": "Amigos: norte arriba",
+        "fr": "Amis : nord en haut",
+        "it": "Amici: nord in alto",
+        "zh-Hans": "好友: 北朝上",
+        "zh-Hant": "好友: 北朝上"
+      }
     },
     {
       "name": "EpaperActionsTitle",
@@ -3502,7 +4454,14 @@
       "en": "Actions",
       "note": "E-paper board only: key menu and bottom status line. Heading of the key menu.",
       "label": "EpaperActionsTitle",
-      "translations": {}
+      "translations": {
+        "de": "Aktionen",
+        "es": "Acciones",
+        "fr": "Actions",
+        "it": "Azioni",
+        "zh-Hans": "操作",
+        "zh-Hant": "操作"
+      }
     },
     {
       "name": "EpaperZoomIn",
@@ -3510,7 +4469,14 @@
       "en": "Zoom in",
       "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
       "label": "EpaperZoomIn",
-      "translations": {}
+      "translations": {
+        "de": "Vergrößern",
+        "es": "Acercar",
+        "fr": "Agrandir",
+        "it": "Ingrandisci",
+        "zh-Hans": "放大",
+        "zh-Hant": "放大"
+      }
     },
     {
       "name": "EpaperZoomOut",
@@ -3518,7 +4484,14 @@
       "en": "Zoom out",
       "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
       "label": "EpaperZoomOut",
-      "translations": {}
+      "translations": {
+        "de": "Verkleinern",
+        "es": "Alejar",
+        "fr": "Réduire",
+        "it": "Riduci",
+        "zh-Hans": "缩小",
+        "zh-Hant": "縮小"
+      }
     },
     {
       "name": "EpaperRecenterMap",
@@ -3526,7 +4499,14 @@
       "en": "Recenter map",
       "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
       "label": "EpaperRecenterMap",
-      "translations": {}
+      "translations": {
+        "de": "Karte zentrieren",
+        "es": "Centrar mapa",
+        "fr": "Recentrer",
+        "it": "Centra mappa",
+        "zh-Hans": "地图居中",
+        "zh-Hant": "地圖置中"
+      }
     },
     {
       "name": "EpaperScreenControls",
@@ -3534,7 +4514,14 @@
       "en": "Screen controls",
       "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
       "label": "EpaperScreenControls",
-      "translations": {}
+      "translations": {
+        "de": "Steuerung",
+        "es": "Controles",
+        "fr": "Commandes",
+        "it": "Comandi",
+        "zh-Hans": "屏幕控制",
+        "zh-Hant": "螢幕控制"
+      }
     },
     {
       "name": "EpaperBack",
@@ -3542,7 +4529,14 @@
       "en": "Back",
       "note": "E-paper board only: key menu and bottom status line. Row of the e-paper key menu.",
       "label": "EpaperBack",
-      "translations": {}
+      "translations": {
+        "de": "Zurück",
+        "es": "Atrás",
+        "fr": "Retour",
+        "it": "Indietro",
+        "zh-Hans": "返回",
+        "zh-Hant": "返回"
+      }
     },
     {
       "name": "EpaperStatusDisplayFault",
@@ -3550,7 +4544,14 @@
       "en": "Display fault - retrying",
       "note": "E-paper board only: key menu and bottom status line.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Anzeige defekt - neuer Versuch",
+        "es": "Fallo de pantalla - reintento",
+        "fr": "Écran en erreur - nouvel essai",
+        "it": "Errore schermo - riprovo",
+        "zh-Hans": "显示故障，正在重试",
+        "zh-Hant": "顯示異常，正在重試"
+      }
     },
     {
       "name": "EpaperStatusPairingKeys",
@@ -3558,7 +4559,14 @@
       "en": "Center: confirm   Hold up/down: cancel",
       "note": "E-paper board only: key menu and bottom status line. Key hints during pairing; the three spaces separate the hints.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Mitte: OK   Hoch/tief halten: Abbruch",
+        "es": "Centro: OK   Mantén arriba/abajo: salir",
+        "fr": "Centre : OK   Haut/bas long : annuler",
+        "it": "Centro: OK   Tieni su/giù: annulla",
+        "zh-Hans": "中键确认，长按上下键取消",
+        "zh-Hant": "中鍵確認，長按上下鍵取消"
+      }
     },
     {
       "name": "EpaperStatusDisconnected",
@@ -3566,7 +4574,14 @@
       "en": "Disconnected - image may be old",
       "note": "E-paper board only: key menu and bottom status line.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Getrennt - evtl. altes Bild",
+        "es": "Sin conexión - imagen anterior",
+        "fr": "Déconnecté - image peut-être ancienne",
+        "it": "Disconnesso - immagine non aggiornata",
+        "zh-Hans": "已断开，图像可能过时",
+        "zh-Hant": "已斷線，畫面可能過時"
+      }
     },
     {
       "name": "EpaperStatusWaitingRegistration",
@@ -3574,7 +4589,14 @@
       "en": "Waiting for phone registration",
       "note": "E-paper board only: key menu and bottom status line.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Warte auf Telefonregistrierung",
+        "es": "Esperando registro del móvil",
+        "fr": "En attente du téléphone",
+        "it": "Attendo registrazione telefono",
+        "zh-Hans": "等待手机注册",
+        "zh-Hant": "等待手機註冊"
+      }
     },
     {
       "name": "EpaperStatusControlsKeys",
@@ -3582,7 +4604,14 @@
       "en": "Up/down: focus   Center: select   Hold: back",
       "note": "E-paper board only: key menu and bottom status line. Key hints in the screen-controls menu; the three spaces separate the hints.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Hoch/tief: Wahl   Mitte: OK   Lang: zurück",
+        "es": "Arriba/abajo: elegir   Centro: OK   Largo: atrás",
+        "fr": "Haut/bas : choix   Centre : OK   Long : retour",
+        "it": "Su/giù: scegli   Centro: OK   Lungo: indietro",
+        "zh-Hans": "上下选择，中键确认，长按返回",
+        "zh-Hant": "上下選擇，中鍵確認，長按返回"
+      }
     },
     {
       "name": "EpaperStatusGpsStale",
@@ -3590,7 +4619,14 @@
       "en": "GPS stale - waiting for current position",
       "note": "E-paper board only: key menu and bottom status line.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "GPS veraltet - warte auf Position",
+        "es": "GPS antiguo - esperando posición",
+        "fr": "GPS ancien - attente de position",
+        "it": "GPS obsoleto - attendo posizione",
+        "zh-Hans": "GPS 已过时，等待定位",
+        "zh-Hant": "GPS 已過時，等待定位"
+      }
     },
     {
       "name": "EpaperStatusMapUpdateFailed",
@@ -3598,7 +4634,14 @@
       "en": "Map update failed - retrying",
       "note": "E-paper board only: key menu and bottom status line.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Kartenfehler - neuer Versuch",
+        "es": "Error de mapa - reintento",
+        "fr": "Erreur de carte - nouvel essai",
+        "it": "Errore mappa - riprovo",
+        "zh-Hans": "地图更新失败，正在重试",
+        "zh-Hant": "地圖更新失敗，正在重試"
+      }
     },
     {
       "name": "EpaperStatusNoCoverage",
@@ -3606,7 +4649,14 @@
       "en": "No map here - install coverage for this area",
       "note": "E-paper board only: key menu and bottom status line.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Keine Karte - Gebiet installieren",
+        "es": "Sin mapa - instala la zona",
+        "fr": "Pas de carte - installez la zone",
+        "it": "Mappa assente - installa la zona",
+        "zh-Hans": "无地图，请安装此区域",
+        "zh-Hant": "無地圖，請安裝此區域"
+      }
     },
     {
       "name": "EpaperStatusMapUnavailable",
@@ -3614,7 +4664,14 @@
       "en": "Map unavailable - recentering",
       "note": "E-paper board only: key menu and bottom status line.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Keine Karte - zentriere neu",
+        "es": "Sin mapa - centrando",
+        "fr": "Carte absente - recentrage",
+        "it": "Mappa assente - ricentro",
+        "zh-Hans": "地图不可用，正在居中",
+        "zh-Hant": "地圖無法使用，正在置中"
+      }
     },
     {
       "name": "EpaperStatusDefaultKeys",
@@ -3622,7 +4679,14 @@
       "en": "Up/down: screen   Center: actions",
       "note": "E-paper board only: key menu and bottom status line. Key hints on the map; the three spaces separate the hints.",
       "label": "EpaperStatus",
-      "translations": {}
+      "translations": {
+        "de": "Hoch/tief: Ansicht   Mitte: Aktionen",
+        "es": "Arriba/abajo: vista   Centro: acciones",
+        "fr": "Haut/bas : écran   Centre : actions",
+        "it": "Su/giù: vista   Centro: azioni",
+        "zh-Hans": "上下切屏，中键操作",
+        "zh-Hant": "上下切換，中鍵操作"
+      }
     },
     {
       "name": "MusicNoIphone",
@@ -3630,7 +4694,14 @@
       "en": "No iPhone",
       "note": "Music screen (developer images only).",
       "label": "MusicTitle",
-      "translations": {}
+      "translations": {
+        "de": "Kein iPhone",
+        "es": "Sin iPhone",
+        "fr": "Aucun iPhone",
+        "it": "Nessun iPhone",
+        "zh-Hans": "未连接 iPhone",
+        "zh-Hant": "未連接 iPhone"
+      }
     },
     {
       "name": "MusicNoIphoneDetail",
@@ -3638,7 +4709,14 @@
       "en": "Connect to see music",
       "note": "Music screen (developer images only).",
       "label": "MusicSubtitle",
-      "translations": {}
+      "translations": {
+        "de": "Für Musik verbinden",
+        "es": "Conéctate para ver música",
+        "fr": "Connectez votre iPhone",
+        "it": "Connetti per la musica",
+        "zh-Hans": "连接后查看音乐",
+        "zh-Hant": "連線後查看音樂"
+      }
     },
     {
       "name": "MusicPairWithIphone",
@@ -3646,7 +4724,14 @@
       "en": "Pair with iPhone",
       "note": "Music screen (developer images only).",
       "label": "MusicTitle",
-      "translations": {}
+      "translations": {
+        "de": "iPhone koppeln",
+        "es": "Enlaza el iPhone",
+        "fr": "Jumeler l'iPhone",
+        "it": "Abbina iPhone",
+        "zh-Hans": "与 iPhone 配对",
+        "zh-Hant": "與 iPhone 配對"
+      }
     },
     {
       "name": "MusicPairDetail",
@@ -3654,7 +4739,14 @@
       "en": "To show and control music",
       "note": "Music screen (developer images only).",
       "label": "MusicSubtitle",
-      "translations": {}
+      "translations": {
+        "de": "Zur Musiksteuerung",
+        "es": "Para controlar la música",
+        "fr": "Pour gérer la musique",
+        "it": "Per gestire la musica",
+        "zh-Hans": "以查看和控制音乐",
+        "zh-Hant": "以查看和控制音樂"
+      }
     },
     {
       "name": "MusicConfirmOnIphone",
@@ -3662,7 +4754,14 @@
       "en": "Confirm on iPhone",
       "note": "Music screen (developer images only).",
       "label": "MusicTitle",
-      "translations": {}
+      "translations": {
+        "de": "Bitte bestätigen",
+        "es": "Confirma",
+        "fr": "Confirmez",
+        "it": "Conferma",
+        "zh-Hans": "在 iPhone 上确认",
+        "zh-Hant": "在 iPhone 上確認"
+      }
     },
     {
       "name": "MusicConfirmDetail",
@@ -3670,7 +4769,14 @@
       "en": "Tap Pair on the iPhone",
       "note": "Music screen (developer images only). \"Pair\" is the iOS system button title, which iOS translates.",
       "label": "MusicSubtitle",
-      "translations": {}
+      "translations": {
+        "de": "Am iPhone „Koppeln“",
+        "es": "Pulsa Enlazar en el iPhone",
+        "fr": "Sur l’iPhone : Jumeler",
+        "it": "Tocca Abbina su iPhone",
+        "zh-Hans": "在 iPhone 上轻点配对",
+        "zh-Hant": "在 iPhone 上點選配對"
+      }
     },
     {
       "name": "MusicConnecting",
@@ -3678,7 +4784,14 @@
       "en": "Connecting",
       "note": "Music screen (developer images only).",
       "label": "MusicTitle",
-      "translations": {}
+      "translations": {
+        "de": "Verbinden",
+        "es": "Conectando",
+        "fr": "Connexion",
+        "it": "Connessione",
+        "zh-Hans": "正在连接",
+        "zh-Hant": "連線中"
+      }
     },
     {
       "name": "MusicUnavailable",
@@ -3686,7 +4799,14 @@
       "en": "Music unavailable",
       "note": "Music screen (developer images only).",
       "label": "MusicUnavailable",
-      "translations": {}
+      "translations": {
+        "de": "Keine Musik",
+        "es": "Sin música",
+        "fr": "Pas de musique",
+        "it": "Musica assente",
+        "zh-Hans": "音乐不可用",
+        "zh-Hant": "音樂無法使用"
+      }
     },
     {
       "name": "MusicReconnectIphone",
@@ -3694,7 +4814,14 @@
       "en": "Reconnect the iPhone",
       "note": "Music screen (developer images only).",
       "label": "MusicSubtitle",
-      "translations": {}
+      "translations": {
+        "de": "iPhone neu verbinden",
+        "es": "Reconecta el iPhone",
+        "fr": "Reconnectez l'iPhone",
+        "it": "Riconnetti iPhone",
+        "zh-Hans": "重新连接 iPhone",
+        "zh-Hant": "重新連接 iPhone"
+      }
     },
     {
       "name": "MusicNeedsTouchScreen",
@@ -3702,7 +4829,14 @@
       "en": "Needs a touch screen",
       "note": "Music screen (developer images only).",
       "label": "MusicNeedsTouchScreen",
-      "translations": {}
+      "translations": {
+        "de": "Touchscreen nötig",
+        "es": "Requiere pantalla táctil",
+        "fr": "Écran tactile requis",
+        "it": "Serve un touch screen",
+        "zh-Hans": "需要触摸屏",
+        "zh-Hant": "需要觸控螢幕"
+      }
     },
     {
       "name": "MusicNothingPlaying",
@@ -3710,7 +4844,14 @@
       "en": "Nothing playing",
       "note": "Music screen (developer images only).",
       "label": "MusicTitle",
-      "translations": {}
+      "translations": {
+        "de": "Keine Wiedergabe",
+        "es": "Sin reproducción",
+        "fr": "Aucune lecture",
+        "it": "Niente in ascolto",
+        "zh-Hans": "未在播放",
+        "zh-Hant": "未在播放"
+      }
     },
     {
       "name": "MusicNowPlaying",
@@ -3718,7 +4859,14 @@
       "en": "Now playing",
       "note": "Music screen (developer images only). Shown instead of a track title the device fonts cannot draw.",
       "label": "MusicTitle",
-      "translations": {}
+      "translations": {
+        "de": "Läuft gerade",
+        "es": "En reproducción",
+        "fr": "En lecture",
+        "it": "In ascolto",
+        "zh-Hans": "正在播放",
+        "zh-Hant": "正在播放"
+      }
     },
     {
       "name": "MusicPairButton",
@@ -3726,7 +4874,14 @@
       "en": "Pair",
       "note": "Music screen (developer images only). Button that starts pairing for music control.",
       "label": "MusicPairButton",
-      "translations": {}
+      "translations": {
+        "de": "Koppeln",
+        "es": "Enlazar",
+        "fr": "Jumeler",
+        "it": "Abbina",
+        "zh-Hans": "配对",
+        "zh-Hant": "配對"
+      }
     },
     {
       "name": "NearbyTitle",
@@ -3734,7 +4889,14 @@
       "en": "Nearby",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyTitle",
-      "translations": {}
+      "translations": {
+        "de": "In der Nähe",
+        "es": "Cerca",
+        "fr": "À proximité",
+        "it": "Nelle vicinanze",
+        "zh-Hans": "附近",
+        "zh-Hant": "附近"
+      }
     },
     {
       "name": "NearbyCategoryShops",
@@ -3742,40 +4904,72 @@
       "en": "Shops",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyCategoryShops",
-      "translations": {}
+      "translations": {
+        "de": "Geschäfte",
+        "es": "Tiendas",
+        "fr": "Magasins",
+        "it": "Negozi",
+        "zh-Hans": "商店",
+        "zh-Hant": "商店"
+      },
+      "shortForms": {
+        "fr": "Single-line control on the 410 px panel"
+      }
     },
     {
       "name": "NearbyCategoryRestaurants",
       "group": "Nearby",
-      "en": "Restaurants\n& Cafes",
+      "en": "Dining\n& Cafes",
       "note": "Nearby places on the map (developer and POI images only). Category tile. \\n is a line break; the tile has room for two lines.",
       "label": "NearbyCategoryRestaurants",
-      "knownOverflow": {
-        "rect410x502": "On the 2.06 the tile label is 106 px wide, so \"Restaurants\" (109 px) wraps and the text takes 3 lines in a tile laid out for 2."
-      },
-      "translations": {}
+      "translations": {
+        "de": "Essen\n& Cafés",
+        "es": "Bares y\ncafés",
+        "fr": "Restos\net cafés",
+        "it": "Ristoro\ne bar",
+        "zh-Hans": "餐厅和咖啡馆",
+        "zh-Hant": "餐廳和咖啡店"
+      }
     },
     {
       "name": "NearbyCategoryToilets",
       "group": "Nearby",
-      "en": "Public Toilets",
+      "en": "Toilets",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyCategoryToilets",
-      "knownOverflow": {
-        "rect410x502": "On the 2.06 the tile label is 106 px wide; \"Public Toilets\" (120 px) wraps to 2 lines in a tile laid out for 1."
+      "translations": {
+        "de": "WC",
+        "es": "Aseos",
+        "fr": "Toilettes",
+        "it": "Bagni",
+        "zh-Hans": "公共厕所",
+        "zh-Hant": "公共廁所"
       },
-      "translations": {}
+      "shortForms": {
+        "de": "Single-line control on the 410 px panel",
+        "es": "Single-line control on the 410 px panel",
+        "fr": "Single-line control on the 410 px panel",
+        "it": "Single-line control on the 410 px panel"
+      }
     },
     {
       "name": "NearbyCategoryGasStations",
       "group": "Nearby",
-      "en": "Gas Stations",
+      "en": "Fuel",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyCategoryGasStations",
-      "knownOverflow": {
-        "rect410x502": "On the 2.06 the tile label is 106 px wide; \"Gas Stations\" (112 px) wraps to 2 lines in a tile laid out for 1."
+      "translations": {
+        "de": "Tankstellen",
+        "es": "Gasolineras",
+        "fr": "Essence",
+        "it": "Benzina",
+        "zh-Hans": "加油站",
+        "zh-Hant": "加油站"
       },
-      "translations": {}
+      "shortForms": {
+        "fr": "Single-line control on the 410 px panel",
+        "it": "Single-line control on the 410 px panel"
+      }
     },
     {
       "name": "NearbyCategoryBicycleShops",
@@ -3783,7 +4977,14 @@
       "en": "Bicycle Shops\n& Repair",
       "note": "Nearby places on the map (developer and POI images only). Category tile. \\n is a line break; the tile has room for two lines.",
       "label": "NearbyCategoryBicycleShops",
-      "translations": {}
+      "translations": {
+        "de": "Radläden\n& Service",
+        "es": "Talleres\nde bicis",
+        "fr": "Vélos et\natelier",
+        "it": "Bici e\nofficine",
+        "zh-Hans": "车店和维修",
+        "zh-Hant": "車店和維修"
+      }
     },
     {
       "name": "NearbyShowButton",
@@ -3791,7 +4992,14 @@
       "en": "Show nearby",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyShowButton",
-      "translations": {}
+      "translations": {
+        "de": "In der Nähe suchen",
+        "es": "Buscar cerca",
+        "fr": "Chercher à proximité",
+        "it": "Cerca vicino",
+        "zh-Hans": "显示附近地点",
+        "zh-Hant": "顯示附近地點"
+      }
     },
     {
       "name": "NearbyChooseCategories",
@@ -3799,7 +5007,14 @@
       "en": "Choose one or more categories",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyChooseCategories",
-      "translations": {}
+      "translations": {
+        "de": "Kategorien wählen",
+        "es": "Elige una o más categorías",
+        "fr": "Choisissez des catégories",
+        "it": "Scegli una o più categorie",
+        "zh-Hans": "选择一个或多个类别",
+        "zh-Hant": "選擇一或多個類別"
+      }
     },
     {
       "name": "NearbySearchFurther",
@@ -3807,7 +5022,14 @@
       "en": "Search further",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbySearchFurther",
-      "translations": {}
+      "translations": {
+        "de": "Weiter suchen",
+        "es": "Más lejos",
+        "fr": "Élargir la zone",
+        "it": "Più lontano",
+        "zh-Hans": "扩大搜索范围",
+        "zh-Hant": "擴大搜尋範圍"
+      }
     },
     {
       "name": "NearbyChooserTitle",
@@ -3815,7 +5037,14 @@
       "en": "Nearby places",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyChooserTitle",
-      "translations": {}
+      "translations": {
+        "de": "Orte in der Nähe",
+        "es": "Lugares cercanos",
+        "fr": "Lieux proches",
+        "it": "Luoghi vicini",
+        "zh-Hans": "附近地点",
+        "zh-Hant": "附近地點"
+      }
     },
     {
       "name": "NearbyChooserClose",
@@ -3823,7 +5052,18 @@
       "en": "Close",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyChooserClose",
-      "translations": {}
+      "translations": {
+        "de": "OK",
+        "es": "Cerrar",
+        "fr": "OK",
+        "it": "Chiudi",
+        "zh-Hans": "关闭",
+        "zh-Hant": "關閉"
+      },
+      "shortForms": {
+        "de": "Single-line control on the 410 px panel",
+        "fr": "Single-line control on the 410 px panel"
+      }
     },
     {
       "name": "NearbyPlaceShop",
@@ -3831,7 +5071,14 @@
       "en": "Shop",
       "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
       "label": "NearbyChooserRow",
-      "translations": {}
+      "translations": {
+        "de": "Laden",
+        "es": "Tienda",
+        "fr": "Magasin",
+        "it": "Negozio",
+        "zh-Hans": "商店",
+        "zh-Hant": "商店"
+      }
     },
     {
       "name": "NearbyPlaceRestaurant",
@@ -3839,7 +5086,14 @@
       "en": "Restaurant / cafe",
       "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
       "label": "NearbyChooserRow",
-      "translations": {}
+      "translations": {
+        "de": "Restaurant / Café",
+        "es": "Restaurante / café",
+        "fr": "Restaurant / café",
+        "it": "Ristorante / bar",
+        "zh-Hans": "餐厅或咖啡馆",
+        "zh-Hant": "餐廳或咖啡店"
+      }
     },
     {
       "name": "NearbyPlaceToilet",
@@ -3847,7 +5101,14 @@
       "en": "Public toilet",
       "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
       "label": "NearbyChooserRow",
-      "translations": {}
+      "translations": {
+        "de": "Öffentliche Toilette",
+        "es": "Baño público",
+        "fr": "Toilettes publiques",
+        "it": "Bagno pubblico",
+        "zh-Hans": "公共厕所",
+        "zh-Hant": "公共廁所"
+      }
     },
     {
       "name": "NearbyPlaceGasStation",
@@ -3855,7 +5116,14 @@
       "en": "Gas station",
       "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
       "label": "NearbyChooserRow",
-      "translations": {}
+      "translations": {
+        "de": "Tankstelle",
+        "es": "Gasolinera",
+        "fr": "Station-service",
+        "it": "Distributore",
+        "zh-Hans": "加油站",
+        "zh-Hant": "加油站"
+      }
     },
     {
       "name": "NearbyPlaceBicycleService",
@@ -3863,7 +5131,14 @@
       "en": "Bicycle service",
       "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
       "label": "NearbyChooserRow",
-      "translations": {}
+      "translations": {
+        "de": "Radservice",
+        "es": "Taller de bicis",
+        "fr": "Atelier vélo",
+        "it": "Officina bici",
+        "zh-Hans": "自行车维修",
+        "zh-Hant": "單車維修"
+      }
     },
     {
       "name": "NearbyPlaceMixed",
@@ -3871,7 +5146,14 @@
       "en": "Mixed places",
       "note": "Nearby places on the map (developer and POI images only). Place type at the start of a row in the nearby-places list, followed by its distance.",
       "label": "NearbyChooserRow",
-      "translations": {}
+      "translations": {
+        "de": "Verschiedene Orte",
+        "es": "Varios lugares",
+        "fr": "Divers lieux",
+        "it": "Luoghi vari",
+        "zh-Hans": "多种地点",
+        "zh-Hant": "多種地點"
+      }
     },
     {
       "name": "NearbyChooserRow",
@@ -3908,7 +5190,14 @@
         ]
       },
       "label": "NearbyChooserRow",
-      "translations": {}
+      "translations": {
+        "de": "%s  %s",
+        "es": "%s  %s",
+        "fr": "%s  %s",
+        "it": "%s  %s",
+        "zh-Hans": "%s  %s",
+        "zh-Hant": "%s  %s"
+      }
     },
     {
       "name": "NearbyWaitingForGps",
@@ -3916,7 +5205,14 @@
       "en": "Waiting for GPS",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Warte auf GPS",
+        "es": "Esperando GPS",
+        "fr": "Attente du GPS",
+        "it": "Attendo GPS",
+        "zh-Hans": "等待 GPS",
+        "zh-Hant": "等待 GPS"
+      }
     },
     {
       "name": "NearbyWaitingForGpsStale",
@@ -3924,7 +5220,14 @@
       "en": "Waiting for GPS - results stale",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Warte auf GPS - alte Treffer",
+        "es": "Esperando GPS - datos antiguos",
+        "fr": "Attente GPS - anciens résultats",
+        "it": "Attendo GPS - dati obsoleti",
+        "zh-Hans": "等待 GPS，结果已过时",
+        "zh-Hant": "等待 GPS，結果已過時"
+      }
     },
     {
       "name": "NearbySearchUnavailable",
@@ -3932,7 +5235,14 @@
       "en": "Nearby search unavailable",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Suche nicht verfügbar",
+        "es": "Búsqueda no disponible",
+        "fr": "Recherche indisponible",
+        "it": "Ricerca non disponibile",
+        "zh-Hans": "附近搜索不可用",
+        "zh-Hant": "附近搜尋無法使用"
+      }
     },
     {
       "name": "NearbyUpdating",
@@ -3940,7 +5250,14 @@
       "en": "Updating nearby places...",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Aktualisiere Orte...",
+        "es": "Actualizando lugares...",
+        "fr": "Mise à jour des lieux...",
+        "it": "Aggiorno i luoghi...",
+        "zh-Hans": "正在更新附近地点...",
+        "zh-Hant": "正在更新附近地點..."
+      }
     },
     {
       "name": "NearbyFinding",
@@ -3948,7 +5265,14 @@
       "en": "Finding nearby places...",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Suche in der Nähe...",
+        "es": "Buscando cerca...",
+        "fr": "Recherche à proximité...",
+        "it": "Cerco nelle vicinanze...",
+        "zh-Hans": "正在查找附近地点...",
+        "zh-Hant": "正在尋找附近地點..."
+      }
     },
     {
       "name": "NearbyNoMatchesComplete",
@@ -3964,7 +5288,14 @@
         ]
       },
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Keine Treffer im Umkreis von %u km",
+        "es": "Sin resultados en %u km en este mapa",
+        "fr": "Aucun lieu à %u km sur cette carte",
+        "it": "Nessun luogo entro %u km sulla mappa",
+        "zh-Hans": "此地图 %u km 内无结果",
+        "zh-Hant": "此地圖 %u km 內無結果"
+      }
     },
     {
       "name": "NearbyNoMatchesPartial",
@@ -3980,7 +5311,14 @@
         ]
       },
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Keine Treffer (%u km)\nKartenrand in der Nähe",
+        "es": "Sin resultados (%u km)\nCerca del borde del mapa",
+        "fr": "Aucun résultat (%u km)\nLimite de carte proche",
+        "it": "Nessun risultato (%u km)\nBordo mappa vicino",
+        "zh-Hans": "下载区域内无结果 (%u km)\n接近地图边缘",
+        "zh-Hant": "下載區域內無結果 (%u km)\n接近地圖邊緣"
+      }
     },
     {
       "name": "NearbyResultsSummary",
@@ -4013,7 +5351,14 @@
         ]
       },
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "%u Orte - %u km%s%s%s",
+        "es": "%u lugares - %u km%s%s%s",
+        "fr": "%u lieux - %u km%s%s%s",
+        "it": "%u luoghi - %u km%s%s%s",
+        "zh-Hans": "%u 个地点 - %u km%s%s%s",
+        "zh-Hant": "%u 個地點 - %u km%s%s%s"
+      }
     },
     {
       "name": "NearbyPartialCoverage",
@@ -4021,7 +5366,14 @@
       "en": "\nDownloaded area only; map edge nearby",
       "note": "Nearby places on the map (developer and POI images only). Appended to the result line; starts with a line break (\\n).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "\nNur Kartenbereich; Rand nah",
+        "es": "\nSolo zona descargada; borde cerca",
+        "fr": "\nZone téléchargée ; limite proche",
+        "it": "\nSolo area scaricata; bordo vicino",
+        "zh-Hans": "\n仅限下载区域，接近地图边缘",
+        "zh-Hant": "\n僅限下載區域，接近地圖邊緣"
+      }
     },
     {
       "name": "NearbyMapUpdateRequired",
@@ -4029,7 +5381,14 @@
       "en": "Updated offline map required - download on phone",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Offlinekarte am Telefon aktualisieren",
+        "es": "Actualiza el mapa sin conexión en el móvil",
+        "fr": "Actualisez la carte sur le téléphone",
+        "it": "Aggiorna la mappa offline sul telefono",
+        "zh-Hans": "请在手机上更新离线地图",
+        "zh-Hant": "請在手機上更新離線地圖"
+      }
     },
     {
       "name": "NearbyPoiCorrupt",
@@ -4037,7 +5396,14 @@
       "en": "Map POI data is corrupt",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Ortsdaten beschädigt",
+        "es": "Datos de lugares dañados",
+        "fr": "Données des lieux corrompues",
+        "it": "Dati dei luoghi danneggiati",
+        "zh-Hans": "地图地点数据损坏",
+        "zh-Hant": "地圖地點資料損壞"
+      }
     },
     {
       "name": "NearbyPoiReadFailed",
@@ -4045,7 +5411,14 @@
       "en": "Cannot read map POI data",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Ortsdaten nicht lesbar",
+        "es": "Error al leer lugares",
+        "fr": "Lecture des lieux impossible",
+        "it": "Lettura luoghi non riuscita",
+        "zh-Hans": "无法读取地图地点",
+        "zh-Hant": "無法讀取地圖地點"
+      }
     },
     {
       "name": "NearbyOutOfMemory",
@@ -4053,7 +5426,14 @@
       "en": "Not enough memory for Nearby",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Zu wenig Speicher für die Suche",
+        "es": "Falta memoria para buscar",
+        "fr": "Mémoire insuffisante",
+        "it": "Memoria insufficiente",
+        "zh-Hans": "内存不足，无法搜索",
+        "zh-Hant": "記憶體不足，無法搜尋"
+      }
     },
     {
       "name": "NearbyInterruptedStale",
@@ -4061,7 +5441,14 @@
       "en": "Search interrupted - retrying; results stale",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Neuer Versuch - alte Treffer",
+        "es": "Reintentando - datos antiguos",
+        "fr": "Nouvel essai - anciens résultats",
+        "it": "Riprovo - risultati obsoleti",
+        "zh-Hans": "搜索中断，正在重试，结果已过时",
+        "zh-Hant": "搜尋中斷，正在重試，結果已過時"
+      }
     },
     {
       "name": "NearbyInterrupted",
@@ -4069,7 +5456,14 @@
       "en": "Search interrupted - retrying",
       "note": "Nearby places on the map (developer and POI images only).",
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Suche unterbrochen - neuer Versuch",
+        "es": "Búsqueda interrumpida - reintento",
+        "fr": "Recherche interrompue - nouvel essai",
+        "it": "Ricerca interrotta - riprovo",
+        "zh-Hans": "搜索中断，正在重试",
+        "zh-Hant": "搜尋中斷，正在重試"
+      }
     },
     {
       "name": "NearbyAbsentCategories",
@@ -4090,7 +5484,14 @@
         ]
       },
       "label": "NearbyStatus",
-      "translations": {}
+      "translations": {
+        "de": "Keine %s in %.0f km",
+        "es": "Sin %s en %.0f km",
+        "fr": "Sans %s à %.0f km",
+        "it": "Niente %s entro %.0f km",
+        "zh-Hans": "未找到%s (%.0f km)",
+        "zh-Hant": "未找到%s (%.0f km)"
+      }
     },
     {
       "name": "NearbyAbsentListSeparator",
@@ -4098,7 +5499,14 @@
       "en": ", ",
       "note": "Nearby places on the map (developer and POI images only). Separator between category names in the absent-category sentence.",
       "partOf": "NearbyAbsentCategories",
-      "translations": {}
+      "translations": {
+        "de": ", ",
+        "es": ", ",
+        "fr": ", ",
+        "it": ", ",
+        "zh-Hans": "、",
+        "zh-Hant": "、"
+      }
     },
     {
       "name": "NearbyAbsentShops",
@@ -4106,7 +5514,14 @@
       "en": "shops",
       "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
       "partOf": "NearbyAbsentCategories",
-      "translations": {}
+      "translations": {
+        "de": "Läden",
+        "es": "tiendas",
+        "fr": "magasins",
+        "it": "negozi",
+        "zh-Hans": "商店",
+        "zh-Hant": "商店"
+      }
     },
     {
       "name": "NearbyAbsentRestaurants",
@@ -4114,7 +5529,14 @@
       "en": "restaurants",
       "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
       "partOf": "NearbyAbsentCategories",
-      "translations": {}
+      "translations": {
+        "de": "Lokale",
+        "es": "restaurantes",
+        "fr": "restaurants",
+        "it": "ristoranti",
+        "zh-Hans": "餐厅",
+        "zh-Hant": "餐廳"
+      }
     },
     {
       "name": "NearbyAbsentToilets",
@@ -4122,7 +5544,14 @@
       "en": "toilets",
       "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
       "partOf": "NearbyAbsentCategories",
-      "translations": {}
+      "translations": {
+        "de": "WCs",
+        "es": "aseos",
+        "fr": "toilettes",
+        "it": "bagni",
+        "zh-Hans": "公厕",
+        "zh-Hant": "公廁"
+      }
     },
     {
       "name": "NearbyAbsentGasStations",
@@ -4130,7 +5559,14 @@
       "en": "gas stations",
       "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
       "partOf": "NearbyAbsentCategories",
-      "translations": {}
+      "translations": {
+        "de": "Tankstellen",
+        "es": "gasolineras",
+        "fr": "stations-service",
+        "it": "distributori",
+        "zh-Hans": "加油站",
+        "zh-Hant": "加油站"
+      }
     },
     {
       "name": "NearbyAbsentBikeShops",
@@ -4138,7 +5574,14 @@
       "en": "bike shops",
       "note": "Nearby places on the map (developer and POI images only). Lower-case plural category name inside the absent-category sentence (\"No shops, toilets within 10 km\").",
       "partOf": "NearbyAbsentCategories",
-      "translations": {}
+      "translations": {
+        "de": "Radläden",
+        "es": "talleres de bicis",
+        "fr": "ateliers vélo",
+        "it": "officine bici",
+        "zh-Hans": "自行车店",
+        "zh-Hant": "單車店"
+      }
     },
     {
       "name": "WorldRadioConnectIphone",
@@ -4165,10 +5608,1220 @@
       "englishOnly": true,
       "note": "World Radio screen (diagnostics images only; stays English). Upper-case button that moves to the next station.",
       "label": "WorldRadioNext",
-      "knownOverflow": {
-        "round466": "The NEXT button sits at the top-left corner (18, 12), outside the 1.75-inch circle; developer image only."
-      },
       "translations": {}
     }
-  ]
+  ],
+  "glossary": {
+    "Ride": {
+      "de": "Fahrt",
+      "es": "Recorrido",
+      "fr": "Sortie",
+      "it": "Uscita",
+      "zh-Hans": "骑行",
+      "zh-Hant": "騎行"
+    },
+    "Group Ride": {
+      "de": "Gruppenfahrt",
+      "es": "Salida en grupo",
+      "fr": "Sortie de groupe",
+      "it": "Uscita di gruppo",
+      "zh-Hans": "团体骑行",
+      "zh-Hant": "團體騎行"
+    },
+    "Workout": {
+      "de": "Training",
+      "es": "Entrenamiento",
+      "fr": "Séance",
+      "it": "Allenamento",
+      "zh-Hans": "体能训练",
+      "zh-Hant": "體能訓練"
+    },
+    "Auto-Pause": {
+      "de": "Auto-Pause",
+      "es": "Pausa automática",
+      "fr": "Pause automatique",
+      "it": "Pausa automatica",
+      "zh-Hans": "自动暂停",
+      "zh-Hant": "自動暫停"
+    },
+    "Heart Rate": {
+      "de": "Herzfrequenz",
+      "es": "Frecuencia cardiaca",
+      "fr": "Fréquence cardiaque",
+      "it": "Frequenza cardiaca",
+      "zh-Hans": "心率",
+      "zh-Hant": "心率"
+    },
+    "Cadence": {
+      "de": "Trittfrequenz",
+      "es": "Cadencia",
+      "fr": "Cadence",
+      "it": "Cadenza",
+      "zh-Hans": "踏频",
+      "zh-Hant": "踏頻"
+    },
+    "Route": {
+      "de": "Route",
+      "es": "Ruta",
+      "fr": "Itinéraire",
+      "it": "Percorso",
+      "zh-Hans": "路线",
+      "zh-Hant": "路線"
+    },
+    "Saved Destination": {
+      "de": "gespeichertes Ziel",
+      "es": "destino guardado",
+      "fr": "destination enregistrée",
+      "it": "destinazione salvata",
+      "zh-Hans": "已存目的地",
+      "zh-Hant": "已存目的地"
+    }
+  },
+  "instructionTemplates": {
+    "languages": [
+      "en",
+      "de",
+      "es",
+      "fr",
+      "it",
+      "zh-Hans",
+      "zh-Hant"
+    ],
+    "note": "Turn instructions and spoken directions the iPhone and Watch write themselves, in the reader's language, from route steps kept as data (docs/firmware-localization-plan.md section 4). Not compiled into the firmware: generate_device_strings.py writes them as ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift. Placeholders are {name}; a translation uses exactly the English one's. Text sent to the Bicino uses plain ASCII punctuation (no typographic quotes).",
+    "exitOrdinals": {
+      "en": [
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "sixth",
+        "seventh",
+        "eighth",
+        "ninth",
+        "tenth"
+      ],
+      "de": [
+        "erste",
+        "zweite",
+        "dritte",
+        "vierte",
+        "fünfte",
+        "sechste",
+        "siebte",
+        "achte",
+        "neunte",
+        "zehnte"
+      ],
+      "es": [
+        "primera",
+        "segunda",
+        "tercera",
+        "cuarta",
+        "quinta",
+        "sexta",
+        "séptima",
+        "octava",
+        "novena",
+        "décima"
+      ],
+      "fr": [
+        "première",
+        "deuxième",
+        "troisième",
+        "quatrième",
+        "cinquième",
+        "sixième",
+        "septième",
+        "huitième",
+        "neuvième",
+        "dixième"
+      ],
+      "it": [
+        "prima",
+        "seconda",
+        "terza",
+        "quarta",
+        "quinta",
+        "sesta",
+        "settima",
+        "ottava",
+        "nona",
+        "decima"
+      ],
+      "zh-Hans": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10"
+      ],
+      "zh-Hant": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10"
+      ]
+    },
+    "compassHeadings": {
+      "en": [
+        "north",
+        "northeast",
+        "east",
+        "southeast",
+        "south",
+        "southwest",
+        "west",
+        "northwest"
+      ],
+      "de": [
+        "Norden",
+        "Nordosten",
+        "Osten",
+        "Südosten",
+        "Süden",
+        "Südwesten",
+        "Westen",
+        "Nordwesten"
+      ],
+      "es": [
+        "norte",
+        "noreste",
+        "este",
+        "sureste",
+        "sur",
+        "suroeste",
+        "oeste",
+        "noroeste"
+      ],
+      "fr": [
+        "nord",
+        "nord-est",
+        "est",
+        "sud-est",
+        "sud",
+        "sud-ouest",
+        "ouest",
+        "nord-ouest"
+      ],
+      "it": [
+        "nord",
+        "nord-est",
+        "est",
+        "sud-est",
+        "sud",
+        "sud-ovest",
+        "ovest",
+        "nord-ovest"
+      ],
+      "zh-Hans": [
+        "北",
+        "东北",
+        "东",
+        "东南",
+        "南",
+        "西南",
+        "西",
+        "西北"
+      ],
+      "zh-Hant": [
+        "北",
+        "東北",
+        "東",
+        "東南",
+        "南",
+        "西南",
+        "西",
+        "西北"
+      ]
+    },
+    "templates": [
+      {
+        "name": "Depart",
+        "en": "Start",
+        "note": "First step of a route, the rider sets off. No street known.",
+        "translations": {
+          "de": "Losfahren",
+          "es": "Inicia la ruta",
+          "fr": "Départ",
+          "it": "Parti",
+          "zh-Hans": "出发",
+          "zh-Hant": "出發"
+        }
+      },
+      {
+        "name": "DepartHeading",
+        "en": "Head {heading}",
+        "note": "First step of a route, the rider sets off in a compass direction. No street known. {heading} is a compass direction from compassHeadings (north, southeast).",
+        "translations": {
+          "de": "Nach {heading} losfahren",
+          "es": "Inicia la ruta hacia el {heading}",
+          "fr": "Départ vers le {heading}",
+          "it": "Parti verso {heading}",
+          "zh-Hans": "向{heading}出发",
+          "zh-Hant": "向{heading}出發"
+        }
+      },
+      {
+        "name": "DepartHeadingOnto",
+        "en": "Head {heading} on {street}",
+        "note": "First step of a route, the rider sets off along {street} in a compass direction. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Auf {street} nach {heading} losfahren",
+          "es": "Inicia la ruta hacia el {heading} por {street}",
+          "fr": "Départ vers le {heading} sur {street}",
+          "it": "Parti verso {heading} su {street}",
+          "zh-Hans": "沿{street}向{heading}出发",
+          "zh-Hant": "沿{street}向{heading}出發"
+        }
+      },
+      {
+        "name": "DepartOnto",
+        "en": "Start on {street}",
+        "note": "First step of a route, the rider sets off along {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Losfahren auf {street}",
+          "es": "Inicia en {street}",
+          "fr": "Départ sur {street}",
+          "it": "Parti da {street}",
+          "zh-Hans": "从{street}出发",
+          "zh-Hant": "從{street}出發"
+        }
+      },
+      {
+        "name": "Continue",
+        "en": "Continue",
+        "note": "Go on straight ahead; no street known.",
+        "translations": {
+          "de": "Weiter",
+          "es": "Continúa",
+          "fr": "Continuez",
+          "it": "Continua",
+          "zh-Hans": "继续前行",
+          "zh-Hant": "繼續前進"
+        }
+      },
+      {
+        "name": "ContinueOnto",
+        "en": "Continue onto {street}",
+        "note": "Go on straight ahead along {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Weiter auf {street}",
+          "es": "Continúa por {street}",
+          "fr": "Continuez sur {street}",
+          "it": "Continua su {street}",
+          "zh-Hans": "继续前行进入{street}",
+          "zh-Hant": "繼續往{street}前進"
+        }
+      },
+      {
+        "name": "BearLeft",
+        "en": "Bear left",
+        "note": "A slight left turn (about 20 to 50 degrees).",
+        "translations": {
+          "de": "Halb links abbiegen",
+          "es": "Gira ligeramente a la izquierda",
+          "fr": "Tournez légèrement à gauche",
+          "it": "Gira leggermente a sinistra",
+          "zh-Hans": "稍向左转",
+          "zh-Hant": "稍向左轉"
+        }
+      },
+      {
+        "name": "BearLeftOnto",
+        "en": "Bear left onto {street}",
+        "note": "A slight left turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Halb links abbiegen auf {street}",
+          "es": "Gira ligeramente a la izquierda por {street}",
+          "fr": "Tournez légèrement à gauche sur {street}",
+          "it": "Gira leggermente a sinistra su {street}",
+          "zh-Hans": "稍向左转进入{street}",
+          "zh-Hant": "稍向左轉進入{street}"
+        }
+      },
+      {
+        "name": "BearRight",
+        "en": "Bear right",
+        "note": "A slight right turn (about 20 to 50 degrees).",
+        "translations": {
+          "de": "Halb rechts abbiegen",
+          "es": "Gira ligeramente a la derecha",
+          "fr": "Tournez légèrement à droite",
+          "it": "Gira leggermente a destra",
+          "zh-Hans": "稍向右转",
+          "zh-Hant": "稍向右轉"
+        }
+      },
+      {
+        "name": "BearRightOnto",
+        "en": "Bear right onto {street}",
+        "note": "A slight right turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Halb rechts abbiegen auf {street}",
+          "es": "Gira ligeramente a la derecha por {street}",
+          "fr": "Tournez légèrement à droite sur {street}",
+          "it": "Gira leggermente a destra su {street}",
+          "zh-Hans": "稍向右转进入{street}",
+          "zh-Hant": "稍向右轉進入{street}"
+        }
+      },
+      {
+        "name": "TurnLeft",
+        "en": "Turn left",
+        "note": "An ordinary left turn.",
+        "translations": {
+          "de": "Links abbiegen",
+          "es": "Gira a la izquierda",
+          "fr": "Tournez à gauche",
+          "it": "Gira a sinistra",
+          "zh-Hans": "左转",
+          "zh-Hant": "左轉"
+        }
+      },
+      {
+        "name": "TurnLeftOnto",
+        "en": "Turn left onto {street}",
+        "note": "An ordinary left turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Links abbiegen auf {street}",
+          "es": "Gira a la izquierda por {street}",
+          "fr": "Tournez à gauche sur {street}",
+          "it": "Gira a sinistra su {street}",
+          "zh-Hans": "左转进入{street}",
+          "zh-Hant": "左轉進入{street}"
+        }
+      },
+      {
+        "name": "TurnRight",
+        "en": "Turn right",
+        "note": "An ordinary right turn.",
+        "translations": {
+          "de": "Rechts abbiegen",
+          "es": "Gira a la derecha",
+          "fr": "Tournez à droite",
+          "it": "Gira a destra",
+          "zh-Hans": "右转",
+          "zh-Hant": "右轉"
+        }
+      },
+      {
+        "name": "TurnRightOnto",
+        "en": "Turn right onto {street}",
+        "note": "An ordinary right turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Rechts abbiegen auf {street}",
+          "es": "Gira a la derecha por {street}",
+          "fr": "Tournez à droite sur {street}",
+          "it": "Gira a destra su {street}",
+          "zh-Hans": "右转进入{street}",
+          "zh-Hant": "右轉進入{street}"
+        }
+      },
+      {
+        "name": "SharpLeft",
+        "en": "Turn sharp left",
+        "note": "A sharp left turn, back almost the way the rider came.",
+        "translations": {
+          "de": "Scharf links abbiegen",
+          "es": "Gira bruscamente a la izquierda",
+          "fr": "Tournez fortement à gauche",
+          "it": "Gira tutto a sinistra",
+          "zh-Hans": "向左急转",
+          "zh-Hant": "向左急轉"
+        }
+      },
+      {
+        "name": "SharpLeftOnto",
+        "en": "Turn sharp left onto {street}",
+        "note": "A sharp left turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Scharf links abbiegen auf {street}",
+          "es": "Gira bruscamente a la izquierda por {street}",
+          "fr": "Tournez fortement à gauche sur {street}",
+          "it": "Gira tutto a sinistra su {street}",
+          "zh-Hans": "向左急转进入{street}",
+          "zh-Hant": "向左急轉進入{street}"
+        }
+      },
+      {
+        "name": "SharpRight",
+        "en": "Turn sharp right",
+        "note": "A sharp right turn, back almost the way the rider came.",
+        "translations": {
+          "de": "Scharf rechts abbiegen",
+          "es": "Gira bruscamente a la derecha",
+          "fr": "Tournez fortement à droite",
+          "it": "Gira tutto a destra",
+          "zh-Hans": "向右急转",
+          "zh-Hant": "向右急轉"
+        }
+      },
+      {
+        "name": "SharpRightOnto",
+        "en": "Turn sharp right onto {street}",
+        "note": "A sharp right turn onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Scharf rechts abbiegen auf {street}",
+          "es": "Gira bruscamente a la derecha por {street}",
+          "fr": "Tournez fortement à droite sur {street}",
+          "it": "Gira tutto a destra su {street}",
+          "zh-Hans": "向右急转进入{street}",
+          "zh-Hant": "向右急轉進入{street}"
+        }
+      },
+      {
+        "name": "UTurn",
+        "en": "Make a U-turn",
+        "note": "Turn around and ride back the way the rider came.",
+        "translations": {
+          "de": "Wenden",
+          "es": "Cambia de sentido",
+          "fr": "Faites demi-tour",
+          "it": "Fai inversione a U",
+          "zh-Hans": "掉头",
+          "zh-Hant": "迴轉"
+        }
+      },
+      {
+        "name": "UTurnOnto",
+        "en": "Make a U-turn onto {street}",
+        "note": "Turn around onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Wenden auf {street}",
+          "es": "Cambia de sentido por {street}",
+          "fr": "Faites demi-tour sur {street}",
+          "it": "Fai inversione a U su {street}",
+          "zh-Hans": "掉头进入{street}",
+          "zh-Hant": "迴轉進入{street}"
+        }
+      },
+      {
+        "name": "UTurnAt",
+        "en": "Make a U-turn at {place}",
+        "note": "Turn around at {place}, the crossing street or landmark where the rider turns back; the rider stays on the same road. {place} is a name as the route gives it (Chinese keeps Latin names as given).",
+        "translations": {
+          "de": "Bei {place} wenden",
+          "es": "Cambia de sentido en {place}",
+          "fr": "Faites demi-tour à {place}",
+          "it": "Fai inversione a U a {place}",
+          "zh-Hans": "在{place}掉头",
+          "zh-Hant": "在{place}迴轉"
+        }
+      },
+      {
+        "name": "KeepLeft",
+        "en": "Keep left",
+        "note": "At a fork, stay on the left branch.",
+        "translations": {
+          "de": "Links halten",
+          "es": "Mantente a la izquierda",
+          "fr": "Restez à gauche",
+          "it": "Mantieni la sinistra",
+          "zh-Hans": "靠左行驶",
+          "zh-Hant": "靠左行駛"
+        }
+      },
+      {
+        "name": "KeepLeftOnto",
+        "en": "Keep left onto {street}",
+        "note": "At a fork, stay on the left branch, which is {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Links halten auf {street}",
+          "es": "Mantente a la izquierda por {street}",
+          "fr": "Restez à gauche sur {street}",
+          "it": "Mantieni la sinistra su {street}",
+          "zh-Hans": "靠左行驶进入{street}",
+          "zh-Hant": "靠左行駛進入{street}"
+        }
+      },
+      {
+        "name": "KeepRight",
+        "en": "Keep right",
+        "note": "At a fork, stay on the right branch.",
+        "translations": {
+          "de": "Rechts halten",
+          "es": "Mantente a la derecha",
+          "fr": "Restez à droite",
+          "it": "Mantieni la destra",
+          "zh-Hans": "靠右行驶",
+          "zh-Hant": "靠右行駛"
+        }
+      },
+      {
+        "name": "KeepRightOnto",
+        "en": "Keep right onto {street}",
+        "note": "At a fork, stay on the right branch, which is {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Rechts halten auf {street}",
+          "es": "Mantente a la derecha por {street}",
+          "fr": "Restez à droite sur {street}",
+          "it": "Mantieni la destra su {street}",
+          "zh-Hans": "靠右行驶进入{street}",
+          "zh-Hant": "靠右行駛進入{street}"
+        }
+      },
+      {
+        "name": "StayOnStreet",
+        "en": "{instruction} to stay on {street}",
+        "note": "The maneuver keeps the rider on the named road. {instruction} is an action such as Keep left or Turn right.",
+        "translations": {
+          "de": "{instruction}, um auf {street} zu bleiben",
+          "es": "{instruction} para seguir por {street}",
+          "fr": "{instruction} pour rester sur {street}",
+          "it": "{instruction} per rimanere su {street}",
+          "zh-Hans": "{instruction}，继续沿{street}行驶",
+          "zh-Hant": "{instruction}，繼續沿{street}前進"
+        }
+      },
+      {
+        "name": "StayOnRoad",
+        "en": "{instruction} to stay on this road",
+        "note": "The action stays complete when the bike draws the street name separately or the name cannot fit.",
+        "translations": {
+          "de": "{instruction}, um auf dieser Straße zu bleiben",
+          "es": "{instruction} para seguir por esta vía",
+          "fr": "{instruction} pour rester sur cette route",
+          "it": "{instruction} per rimanere su questa strada",
+          "zh-Hans": "{instruction}，沿路继续前行",
+          "zh-Hant": "{instruction}，沿路繼續前進"
+        }
+      },
+      {
+        "name": "Merge",
+        "en": "Merge",
+        "note": "Join a larger road from a side road or a slip road.",
+        "translations": {
+          "de": "Einfädeln",
+          "es": "Incorpórate",
+          "fr": "Insérez-vous",
+          "it": "Immettiti",
+          "zh-Hans": "并入",
+          "zh-Hant": "併入"
+        }
+      },
+      {
+        "name": "MergeOnto",
+        "en": "Merge onto {street}",
+        "note": "Join {street} from a side road or a slip road. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Einfädeln auf {street}",
+          "es": "Incorpórate a {street}",
+          "fr": "Insérez-vous sur {street}",
+          "it": "Immettiti su {street}",
+          "zh-Hans": "并入{street}",
+          "zh-Hant": "併入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutEnter",
+        "en": "Enter the roundabout",
+        "note": "Ride into a roundabout; the exit is not known.",
+        "translations": {
+          "de": "In den Kreisverkehr einfahren",
+          "es": "Entra en la rotonda",
+          "fr": "Entrez dans le rond-point",
+          "it": "Entra nella rotonda",
+          "zh-Hans": "进入环岛",
+          "zh-Hant": "進入圓環"
+        }
+      },
+      {
+        "name": "RoundaboutEnterOnto",
+        "en": "At the roundabout, exit onto {street}",
+        "note": "Ride through a roundabout and leave it onto {street}; the exit number is not known. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr auf {street} ausfahren",
+          "es": "En la rotonda, sal por {street}",
+          "fr": "Au rond-point, sortez sur {street}",
+          "it": "Alla rotonda, esci su {street}",
+          "zh-Hans": "在环岛处驶出，进入{street}",
+          "zh-Hant": "在圓環駛出，進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutTakeExit",
+        "en": "At the roundabout, take the {exit} exit",
+        "note": "Ride into a roundabout and leave it by the numbered exit. {exit} is the ordinal word from exitOrdinals of the same language (second, zweite, segunda, deuxième, seconda; 2 in Chinese).",
+        "translations": {
+          "de": "Im Kreisverkehr die {exit} Ausfahrt nehmen",
+          "es": "En la rotonda, toma la {exit} salida",
+          "fr": "Au rond-point, prenez la {exit} sortie",
+          "it": "Alla rotonda, prendi la {exit} uscita",
+          "zh-Hans": "在环岛处，从第{exit}个出口驶出",
+          "zh-Hant": "在圓環，從第{exit}個出口駛出"
+        }
+      },
+      {
+        "name": "RoundaboutTakeExitOnto",
+        "en": "At the roundabout, take the {exit} exit onto {street}",
+        "note": "Ride into a roundabout and leave it by the numbered exit onto {street}. {exit} is the ordinal word from exitOrdinals of the same language. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Im Kreisverkehr die {exit} Ausfahrt auf {street} nehmen",
+          "es": "En la rotonda, toma la {exit} salida por {street}",
+          "fr": "Au rond-point, prenez la {exit} sortie sur {street}",
+          "it": "Alla rotonda, prendi la {exit} uscita su {street}",
+          "zh-Hans": "在环岛处，从第{exit}个出口驶出，进入{street}",
+          "zh-Hant": "在圓環，從第{exit}個出口駛出，進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutStraight",
+        "en": "At the roundabout, continue straight",
+        "note": "Apple Maps wording for a roundabout passed straight across, exit number unknown.",
+        "translations": {
+          "de": "Am Kreisverkehr weiter geradeaus",
+          "es": "En la rotonda, sigue recto",
+          "fr": "Au rond-point, continuez tout droit",
+          "it": "Alla rotonda, prosegui dritto",
+          "zh-Hans": "在环岛处，继续直行",
+          "zh-Hant": "在圓環，繼續直行"
+        }
+      },
+      {
+        "name": "RoundaboutStraightOnto",
+        "en": "At the roundabout, continue straight onto {street}",
+        "note": "A roundabout passed straight across onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr weiter geradeaus auf {street}",
+          "es": "En la rotonda, sigue recto por {street}",
+          "fr": "Au rond-point, continuez tout droit sur {street}",
+          "it": "Alla rotonda, prosegui dritto su {street}",
+          "zh-Hans": "在环岛处，继续直行进入{street}",
+          "zh-Hant": "在圓環，繼續直行進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutLeft",
+        "en": "At the roundabout, turn left",
+        "note": "Apple Maps wording for a roundabout left towards the left, exit number unknown.",
+        "translations": {
+          "de": "Am Kreisverkehr links abbiegen",
+          "es": "En la rotonda, gira a la izquierda",
+          "fr": "Au rond-point, tournez à gauche",
+          "it": "Alla rotonda, gira a sinistra",
+          "zh-Hans": "在环岛处，左转",
+          "zh-Hant": "在圓環，左轉"
+        }
+      },
+      {
+        "name": "RoundaboutLeftOnto",
+        "en": "At the roundabout, turn left onto {street}",
+        "note": "A roundabout left towards the left onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr links abbiegen auf {street}",
+          "es": "En la rotonda, gira a la izquierda por {street}",
+          "fr": "Au rond-point, tournez à gauche sur {street}",
+          "it": "Alla rotonda, gira a sinistra su {street}",
+          "zh-Hans": "在环岛处，左转进入{street}",
+          "zh-Hant": "在圓環，左轉進入{street}"
+        }
+      },
+      {
+        "name": "RoundaboutRight",
+        "en": "At the roundabout, turn right",
+        "note": "Apple Maps wording for a roundabout left towards the right, exit number unknown.",
+        "translations": {
+          "de": "Am Kreisverkehr rechts abbiegen",
+          "es": "En la rotonda, gira a la derecha",
+          "fr": "Au rond-point, tournez à droite",
+          "it": "Alla rotonda, gira a destra",
+          "zh-Hans": "在环岛处，右转",
+          "zh-Hant": "在圓環，右轉"
+        }
+      },
+      {
+        "name": "RoundaboutRightOnto",
+        "en": "At the roundabout, turn right onto {street}",
+        "note": "A roundabout left towards the right onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Am Kreisverkehr rechts abbiegen auf {street}",
+          "es": "En la rotonda, gira a la derecha por {street}",
+          "fr": "Au rond-point, tournez à droite sur {street}",
+          "it": "Alla rotonda, gira a destra su {street}",
+          "zh-Hans": "在环岛处，右转进入{street}",
+          "zh-Hant": "在圓環，右轉進入{street}"
+        }
+      },
+      {
+        "name": "ExitRoundabout",
+        "en": "Exit the roundabout",
+        "note": "The rider is in a roundabout and leaves it now.",
+        "translations": {
+          "de": "Kreisverkehr verlassen",
+          "es": "Sal de la rotonda",
+          "fr": "Sortez du rond-point",
+          "it": "Esci dalla rotonda",
+          "zh-Hans": "驶出环岛",
+          "zh-Hant": "駛出圓環"
+        }
+      },
+      {
+        "name": "ExitRoundaboutOnto",
+        "en": "Exit the roundabout onto {street}",
+        "note": "The rider is in a roundabout and leaves it onto {street}. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Kreisverkehr verlassen auf {street}",
+          "es": "Sal de la rotonda por {street}",
+          "fr": "Sortez du rond-point sur {street}",
+          "it": "Esci dalla rotonda su {street}",
+          "zh-Hans": "驶出环岛，进入{street}",
+          "zh-Hant": "駛出圓環，進入{street}"
+        }
+      },
+      {
+        "name": "Ferry",
+        "en": "Take the ferry",
+        "note": "The route continues on a ferry; the rider boards it with the bike.",
+        "translations": {
+          "de": "Fähre nehmen",
+          "es": "Toma el ferry",
+          "fr": "Prenez le ferry",
+          "it": "Prendi il traghetto",
+          "zh-Hans": "乘坐轮渡",
+          "zh-Hant": "搭乘渡輪"
+        }
+      },
+      {
+        "name": "FerryTo",
+        "en": "Take the ferry to {place}",
+        "note": "The route continues on a ferry; {place} is where the ferry goes, as the map gives it.",
+        "translations": {
+          "de": "Fähre nach {place} nehmen",
+          "es": "Toma el ferry a {place}",
+          "fr": "Prenez le ferry pour {place}",
+          "it": "Prendi il traghetto per {place}",
+          "zh-Hans": "乘坐轮渡前往{place}",
+          "zh-Hant": "搭乘渡輪前往{place}"
+        }
+      },
+      {
+        "name": "Walk",
+        "en": "Walk your bike",
+        "note": "A step the rider walks, pushing the bike (after a ferry, or where riding is not allowed). No street or direction known.",
+        "translations": {
+          "de": "Fahrrad schieben",
+          "es": "Camina con la bici",
+          "fr": "Poussez votre vélo",
+          "it": "Porta la bici a mano",
+          "zh-Hans": "推车步行",
+          "zh-Hant": "牽車步行"
+        }
+      },
+      {
+        "name": "WalkOnto",
+        "en": "Walk your bike on {street}",
+        "note": "A step the rider walks along {street}, pushing the bike. {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Fahrrad auf {street} schieben",
+          "es": "Camina con la bici por {street}",
+          "fr": "Poussez votre vélo sur {street}",
+          "it": "Porta la bici a mano su {street}",
+          "zh-Hans": "沿{street}推车步行",
+          "zh-Hant": "沿{street}牽車步行"
+        }
+      },
+      {
+        "name": "WalkHeading",
+        "en": "Walk your bike {heading}",
+        "note": "A step the rider walks in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast).",
+        "translations": {
+          "de": "Fahrrad nach {heading} schieben",
+          "es": "Camina con la bici hacia el {heading}",
+          "fr": "Poussez votre vélo vers le {heading}",
+          "it": "Porta la bici a mano verso {heading}",
+          "zh-Hans": "向{heading}推车步行",
+          "zh-Hant": "向{heading}牽車步行"
+        }
+      },
+      {
+        "name": "WalkHeadingOnto",
+        "en": "Walk your bike {heading} on {street}",
+        "note": "A step the rider walks along {street} in a compass direction, pushing the bike. {heading} is a compass direction from compassHeadings (north, southeast). {street} is the street the turn leads onto, as the route gives it (Chinese keeps Latin names as given, for example 右转进入 Zhongshan Lu).",
+        "translations": {
+          "de": "Fahrrad auf {street} nach {heading} schieben",
+          "es": "Camina con la bici hacia el {heading} por {street}",
+          "fr": "Poussez votre vélo vers le {heading} sur {street}",
+          "it": "Porta la bici a mano verso {heading} su {street}",
+          "zh-Hans": "沿{street}向{heading}推车步行",
+          "zh-Hant": "沿{street}向{heading}牽車步行"
+        }
+      },
+      {
+        "name": "FerryOnto",
+        "en": "Take the ferry ({street})",
+        "note": "The route continues on a ferry; {street} is the ferry line's name as the route gives it.",
+        "translations": {
+          "de": "Fähre nehmen ({street})",
+          "es": "Toma el ferry ({street})",
+          "fr": "Prenez le ferry ({street})",
+          "it": "Prendi il traghetto ({street})",
+          "zh-Hans": "乘坐轮渡（{street}）",
+          "zh-Hant": "搭乘渡輪（{street}）"
+        }
+      },
+      {
+        "name": "Arrive",
+        "en": "Arrive at the destination",
+        "note": "The last step of a route: the rider reaches the destination.",
+        "translations": {
+          "de": "Ankunft am Ziel",
+          "es": "Llegada al destino",
+          "fr": "Arrivée à destination",
+          "it": "Arrivo a destinazione",
+          "zh-Hans": "到达目的地",
+          "zh-Hant": "抵達目的地"
+        }
+      },
+      {
+        "name": "ArriveLeft",
+        "en": "Your destination is on the left",
+        "note": "The last step of a route, when the destination is on the left side of the street.",
+        "translations": {
+          "de": "Dein Ziel befindet sich links",
+          "es": "Tu destino está a la izquierda",
+          "fr": "Votre destination est à gauche",
+          "it": "La destinazione è sulla sinistra",
+          "zh-Hans": "目的地在左侧",
+          "zh-Hant": "目的地在左側"
+        }
+      },
+      {
+        "name": "ArriveRight",
+        "en": "Your destination is on the right",
+        "note": "The last step of a route, when the destination is on the right side of the street.",
+        "translations": {
+          "de": "Dein Ziel befindet sich rechts",
+          "es": "Tu destino está a la derecha",
+          "fr": "Votre destination est à droite",
+          "it": "La destinazione è sulla destra",
+          "zh-Hans": "目的地在右侧",
+          "zh-Hant": "目的地在右側"
+        }
+      },
+      {
+        "name": "ArriveAt",
+        "en": "Arrive at {place}",
+        "note": "Reaching a named stop of a planned route, or the named end of an imported route. {place} is the stop's name as the rider or the map gives it.",
+        "translations": {
+          "de": "Ankunft: {place}",
+          "es": "Llegada a {place}",
+          "fr": "Arrivée à {place}",
+          "it": "Arrivo a {place}",
+          "zh-Hans": "到达{place}",
+          "zh-Hant": "抵達{place}"
+        }
+      },
+      {
+        "name": "ContinueTo",
+        "en": "Continue to {place}",
+        "note": "An imported route's named point (a cue, not a stop). {place} is the point's name from the file.",
+        "translations": {
+          "de": "Weiter zu {place}",
+          "es": "Continúa hasta {place}",
+          "fr": "Continuez jusqu'à {place}",
+          "it": "Prosegui fino a {place}",
+          "zh-Hans": "继续前往{place}",
+          "zh-Hant": "繼續前往{place}"
+        }
+      },
+      {
+        "name": "FollowGPXRoute",
+        "en": "Follow imported GPX route",
+        "note": "A stretch of an imported GPX route without a named point; the file has no turn instructions.",
+        "translations": {
+          "de": "Der importierten GPX-Route folgen",
+          "es": "Sigue la ruta GPX importada",
+          "fr": "Suivez l'itinéraire GPX importé",
+          "it": "Segui il percorso GPX importato",
+          "zh-Hans": "沿导入的 GPX 路线骑行",
+          "zh-Hant": "沿匯入的 GPX 路線騎行"
+        }
+      },
+      {
+        "name": "FollowStravaRoute",
+        "en": "Follow Strava route",
+        "note": "A stretch of a Strava route without a named point; Strava gives no turn instructions.",
+        "translations": {
+          "de": "Der Strava-Route folgen",
+          "es": "Sigue la ruta de Strava",
+          "fr": "Suivez l'itinéraire Strava",
+          "it": "Segui il percorso Strava",
+          "zh-Hans": "沿 Strava 路线骑行",
+          "zh-Hant": "沿 Strava 路線騎行"
+        }
+      },
+      {
+        "name": "PlaceDroppedPin",
+        "en": "Dropped Pin",
+        "note": "The name of a route stop the rider set by dropping a pin on the map, used as {place} in ArriveAt. Use the app's own word for a dropped pin.",
+        "translations": {
+          "de": "Markierung",
+          "es": "Marcador",
+          "fr": "Épingle",
+          "it": "Segnaposto",
+          "zh-Hans": "已放置的大头针",
+          "zh-Hant": "已放置的大頭針"
+        }
+      },
+      {
+        "name": "PlaceCurrentLocation",
+        "en": "Current Location",
+        "note": "The name of a route stop at the rider's location when the route was planned, used as {place} in ArriveAt. Use the app's own words.",
+        "translations": {
+          "de": "Aktueller Ort",
+          "es": "Ubicación actual",
+          "fr": "Position actuelle",
+          "it": "Posizione attuale",
+          "zh-Hans": "当前位置",
+          "zh-Hant": "目前位置"
+        }
+      },
+      {
+        "name": "RejoinRoute",
+        "en": "Rejoin saved route",
+        "note": "The last step of a bike detour: the rider is back where the detour meets the saved route.",
+        "translations": {
+          "de": "Zurück zur gespeicherten Route",
+          "es": "Vuelve a la ruta guardada",
+          "fr": "Rejoignez l'itinéraire enregistré",
+          "it": "Torna al percorso salvato",
+          "zh-Hans": "返回已存路线",
+          "zh-Hant": "返回已儲存路線"
+        }
+      },
+      {
+        "name": "OffRoute",
+        "en": "Off route — return to saved route",
+        "note": "Shown instead of the next turn while the rider is off a saved route.",
+        "translations": {
+          "de": "Abseits der Route – zurück zur gespeicherten Route",
+          "es": "Fuera de ruta: vuelve a la ruta guardada",
+          "fr": "Hors itinéraire : rejoignez l'itinéraire enregistré",
+          "it": "Fuori percorso: torna al percorso salvato",
+          "zh-Hans": "已偏离路线，请返回已存路线",
+          "zh-Hant": "已偏離路線，請返回已儲存路線"
+        }
+      },
+      {
+        "name": "Toward",
+        "en": "{instruction} toward {toward}",
+        "note": "An instruction with the place or road it heads for, from the road signs. {instruction} is a whole instruction such as \"Bear right onto Main Street\"; {toward} is a place or road name as the route gives it.",
+        "translations": {
+          "de": "{instruction}, Richtung {toward}",
+          "es": "{instruction} hacia {toward}",
+          "fr": "{instruction} vers {toward}",
+          "it": "{instruction} verso {toward}",
+          "zh-Hans": "{instruction}，朝{toward}方向",
+          "zh-Hant": "{instruction}，朝{toward}方向"
+        }
+      },
+      {
+        "name": "UseCrosswalk",
+        "en": "Use the crosswalk",
+        "note": "Said before a turn the rider makes by crossing the road at a pedestrian crossing.",
+        "translations": {
+          "de": "Fußgängerüberweg benutzen",
+          "es": "Usa el paso de peatones",
+          "fr": "Utilisez le passage piéton",
+          "it": "Usa le strisce pedonali",
+          "zh-Hans": "走人行横道",
+          "zh-Hant": "走行人穿越道"
+        }
+      },
+      {
+        "name": "WalkNotice",
+        "en": "Walk your bike {distance}",
+        "note": "Added after a turn where the route continues on foot, pushing the bike (a path or steps where riding is not allowed). {distance} is a length with its unit: 200 m, 1.2 km, 650 ft, 0.5 mi.",
+        "translations": {
+          "de": "Fahrrad {distance} schieben",
+          "es": "Camina con la bici {distance}",
+          "fr": "Poussez votre vélo sur {distance}",
+          "it": "Porta la bici a mano per {distance}",
+          "zh-Hans": "推车步行 {distance}",
+          "zh-Hant": "牽車步行 {distance}"
+        }
+      },
+      {
+        "name": "Sentences",
+        "en": "{first}. {second}",
+        "note": "Joins two instructions into one text, such as a turn and the walk notice after it. Keep the language's sentence punctuation.",
+        "translations": {
+          "de": "{first}. {second}",
+          "es": "{first}. {second}",
+          "fr": "{first}. {second}",
+          "it": "{first}. {second}",
+          "zh-Hans": "{first}。{second}",
+          "zh-Hant": "{first}。{second}"
+        }
+      },
+      {
+        "name": "SpeechIn",
+        "en": "In {distance}, {instruction}",
+        "note": "Spoken only: an alert before the turn. {distance} is a spoken length from the Distance templates; {instruction} is the turn's sentence, ending with a full stop, its first letter lowercased where that is right.",
+        "translations": {
+          "de": "In {distance} {instruction}",
+          "es": "En {distance}, {instruction}",
+          "fr": "Dans {distance}, {instruction}",
+          "it": "Tra {distance}, {instruction}",
+          "zh-Hans": "{distance}后，{instruction}",
+          "zh-Hant": "{distance}後，{instruction}"
+        }
+      },
+      {
+        "name": "SpeechDestinationIn",
+        "en": "Your destination is in {distance}.",
+        "note": "Spoken only: alert before the arrival. {distance} is a spoken length from the Distance templates.",
+        "translations": {
+          "de": "In {distance} erreichst du dein Ziel.",
+          "es": "Tu destino está a {distance}.",
+          "fr": "Vous arriverez à destination dans {distance}.",
+          "it": "La destinazione è tra {distance}.",
+          "zh-Hans": "{distance}后到达目的地。",
+          "zh-Hant": "{distance}後抵達目的地。"
+        }
+      },
+      {
+        "name": "SpeechArrived",
+        "en": "You have arrived.",
+        "note": "Spoken only: the rider has reached the destination.",
+        "translations": {
+          "de": "Du bist angekommen.",
+          "es": "Has llegado.",
+          "fr": "Vous êtes arrivé.",
+          "it": "Sei arrivato.",
+          "zh-Hans": "已到达目的地。",
+          "zh-Hant": "已抵達目的地。"
+        }
+      },
+      {
+        "name": "SpeechRerouting",
+        "en": "Rerouting.",
+        "note": "Spoken only: a new route replaced the one being followed.",
+        "translations": {
+          "de": "Route wird neu berechnet.",
+          "es": "Recalculando la ruta.",
+          "fr": "Recalcul de l'itinéraire.",
+          "it": "Ricalcolo del percorso.",
+          "zh-Hans": "正在重新规划路线。",
+          "zh-Hant": "正在重新規劃路線。"
+        }
+      },
+      {
+        "name": "SpeechBackOnRoute",
+        "en": "Back on route.",
+        "note": "Spoken only: a bike detour ended back on the saved route.",
+        "translations": {
+          "de": "Wieder auf der Route.",
+          "es": "De nuevo en la ruta.",
+          "fr": "De retour sur l'itinéraire.",
+          "it": "Di nuovo sul percorso.",
+          "zh-Hans": "已回到路线。",
+          "zh-Hant": "已回到路線。"
+        }
+      },
+      {
+        "name": "SpeechOffRoute",
+        "en": "Off route. Return to the saved route.",
+        "note": "Spoken only, once: the rider left a saved route, which does not reroute.",
+        "translations": {
+          "de": "Abseits der Route. Kehre zur gespeicherten Route zurück.",
+          "es": "Fuera de ruta. Vuelve a la ruta guardada.",
+          "fr": "Hors itinéraire. Rejoignez l'itinéraire enregistré.",
+          "it": "Fuori percorso. Torna al percorso salvato.",
+          "zh-Hans": "已偏离路线。请返回已存路线。",
+          "zh-Hant": "已偏離路線。請返回已儲存路線。"
+        }
+      },
+      {
+        "name": "DistanceMeters",
+        "en": "{number} meters",
+        "note": "Spoken length in metres, always 10 or more. In German it follows \"in\" (dative).",
+        "translations": {
+          "de": "{number} Metern",
+          "es": "{number} metros",
+          "fr": "{number} mètres",
+          "it": "{number} metri",
+          "zh-Hans": "{number}米",
+          "zh-Hant": "{number}公尺"
+        }
+      },
+      {
+        "name": "DistanceKilometer",
+        "en": "1 kilometer",
+        "note": "Spoken length of exactly one kilometre. In German it follows \"in\" (dative).",
+        "translations": {
+          "de": "einem Kilometer",
+          "es": "1 kilómetro",
+          "fr": "1 kilomètre",
+          "it": "1 chilometro",
+          "zh-Hans": "1公里",
+          "zh-Hant": "1公里"
+        }
+      },
+      {
+        "name": "DistanceKilometers",
+        "en": "{number} kilometers",
+        "note": "Spoken length in kilometres other than exactly one, such as 1.5 or 12. In German it follows \"in\".",
+        "translations": {
+          "de": "{number} Kilometern",
+          "es": "{number} kilómetros",
+          "fr": "{number} kilomètres",
+          "it": "{number} chilometri",
+          "zh-Hans": "{number}公里",
+          "zh-Hant": "{number}公里"
+        }
+      },
+      {
+        "name": "DistanceFeet",
+        "en": "{number} feet",
+        "note": "Spoken length in feet, always 50 or more.",
+        "translations": {
+          "de": "{number} Fuß",
+          "es": "{number} pies",
+          "fr": "{number} pieds",
+          "it": "{number} piedi",
+          "zh-Hans": "{number}英尺",
+          "zh-Hant": "{number}英尺"
+        }
+      },
+      {
+        "name": "DistanceMile",
+        "en": "1 mile",
+        "note": "Spoken length of exactly one mile. In German it follows \"in\" (dative).",
+        "translations": {
+          "de": "einer Meile",
+          "es": "1 milla",
+          "fr": "1 mile",
+          "it": "1 miglio",
+          "zh-Hans": "1英里",
+          "zh-Hant": "1英里"
+        }
+      },
+      {
+        "name": "DistanceMiles",
+        "en": "{number} miles",
+        "note": "Spoken length in miles other than exactly one, such as 0.2 or 12.",
+        "translations": {
+          "de": "{number} Meilen",
+          "es": "{number} millas",
+          "fr": "{number} miles",
+          "it": "{number} miglia",
+          "zh-Hans": "{number}英里",
+          "zh-Hant": "{number}英里"
+        }
+      }
+    ]
+  }
 }

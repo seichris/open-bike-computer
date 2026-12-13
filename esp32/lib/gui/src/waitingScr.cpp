@@ -41,6 +41,10 @@ lv_obj_t *fullBrand = nullptr;
 lv_obj_t *compactBrand = nullptr;
 lv_obj_t *welcomeGroup = nullptr;
 lv_obj_t *pairingGroup = nullptr;
+lv_obj_t *welcomeTitle = nullptr;
+lv_obj_t *welcomeDetail = nullptr;
+lv_obj_t *pairingTitle = nullptr;
+lv_obj_t *pairingDetail = nullptr;
 lv_obj_t *pairingCodeLabel = nullptr;
 lv_obj_t *statusGroup = nullptr;
 lv_obj_t *statusHeadline = nullptr;
@@ -139,8 +143,7 @@ void refreshWaitingBatteryIndicator() {
   bool charging = false;
   char text[48];
   if (!battery.readBatteryStatus(percentage, charging)) {
-    std::snprintf(text, sizeof(text), LV_SYMBOL_BATTERY_EMPTY " --%%");
-    setLabelTextIfChanged(waitingBattery, text);
+    setLabelTextIfChanged(waitingBattery, "--%");
     return;
   }
 
@@ -182,7 +185,9 @@ void showStatusArtwork(pre_connection_icons::Artwork artwork) {
 }
 
 void applyPhase(Phase phase, uint32_t pairingCode) {
-  if (!pre_connection_presentation::needsUpdate(
+  static auto drawnLanguage = i18n::Language::English;
+  const auto language = i18n::activeLanguage();
+  if (language == drawnLanguage && !pre_connection_presentation::needsUpdate(
           hasDisplayedPhase, displayedPhase, displayedPairingCode, phase,
           pairingCode)) {
     return;
@@ -190,6 +195,7 @@ void applyPhase(Phase phase, uint32_t pairingCode) {
 
   const pre_connection_presentation::Content content =
       pre_connection_presentation::content(phase, kPairingConfirmInput);
+  drawnLanguage = language;
   const bool welcome = content.group == Group::Welcome;
   const bool pairing = content.group == Group::Pairing;
   const bool status = content.group == Group::Status;
@@ -199,6 +205,10 @@ void applyPhase(Phase phase, uint32_t pairingCode) {
   setVisible(pairingGroup, pairing);
   setVisible(statusGroup, status);
 
+  if (welcome || pairing) {
+    setLabelTextIfChanged(welcome ? welcomeTitle : pairingTitle, content.headline);
+    setLabelTextIfChanged(welcome ? welcomeDetail : pairingDetail, content.copy);
+  }
   if (pairing && pairingCode != displayedPairingCode) {
     char codeText[8];
     pre_connection_presentation::formatPairingCode(pairingCode, codeText);
@@ -258,12 +268,12 @@ void createWaitingScr() {
   const pre_connection_presentation::Content welcomeContent =
       pre_connection_presentation::content(Phase::Welcome,
                                            kPairingConfirmInput);
-  createLabel(welcomeGroup, layout.welcomeHeadline, &lv_font_montserrat_38,
+  welcomeTitle = createLabel(welcomeGroup, layout.welcomeHeadline, &lv_font_montserrat_38,
               lv_color_white(), welcomeContent.headline);
   lv_obj_t *qr = lv_image_create(welcomeGroup);
   lv_image_set_src(qr, &bicino_app_qr);
   lv_obj_set_pos(qr, layout.qr.x, layout.qr.y);
-  createLabel(welcomeGroup, layout.welcomeCopy, &lv_font_montserrat_18,
+  welcomeDetail = createLabel(welcomeGroup, layout.welcomeCopy, &lv_font_montserrat_18,
               lv_color_hex(bicino_visual_style::SECONDARY_TEXT_RGB888),
               welcomeContent.copy);
 
@@ -271,13 +281,13 @@ void createWaitingScr() {
   const pre_connection_presentation::Content pairingContent =
       pre_connection_presentation::content(Phase::PairingComparison,
                                            kPairingConfirmInput);
-  createLabel(pairingGroup, layout.pairingHeadline,
+  pairingTitle = createLabel(pairingGroup, layout.pairingHeadline,
               &lv_font_montserrat_38, lv_color_white(),
               pairingContent.headline);
   pairingCodeLabel = createLabel(
       pairingGroup, layout.pairingCode, &lv_font_montserrat_48,
       lv_color_hex(bicino_visual_style::PAIRING_AMBER_RGB888), "000 000");
-  createLabel(pairingGroup, layout.pairingCopy, &lv_font_montserrat_18,
+  pairingDetail = createLabel(pairingGroup, layout.pairingCopy, &lv_font_montserrat_18,
               lv_color_hex(bicino_visual_style::SECONDARY_TEXT_RGB888),
               pairingContent.copy);
 

@@ -21,15 +21,22 @@ def custom_font_data(path: Path, symbol: str) -> str:
     table = re.search(r"glyph_dsc\[\]\s*=\s*\{(.*?)\n\};", source, re.S).group(1)
     rows = [dict((k, int(v)) for k, v in re.findall(r"\.(\w+)\s*=\s*(-?\d+)", row))
             for row in re.findall(r"\{([^}]+)\}", table)]
-    start = int(re.search(r"\.range_start\s*=\s*(\d+)", source).group(1))
-    sparse = re.search(r"unicode_list_0\[\]\s*=\s*\{(.*?)\};", source, re.S)
-    if sparse:
-        offsets = [int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", sparse.group(1))]
-        mapping = [(start + offset, i + 1) for i, offset in enumerate(offsets)]
-    else:
-        full = re.search(r"glyph_id_ofs_list_0\[\]\s*=\s*\{(.*?)\};", source, re.S)
-        offsets = [int(x) for x in re.findall(r"\d+", full.group(1))]
-        mapping = [(start + i, offset + 1) for i, offset in enumerate(offsets)]
+    # The converter may split a font into several contiguous and sparse maps.
+    mapping = []
+    for start, length, base, sparse, full in re.findall(
+        r"\.range_start = (\d+), \.range_length = (\d+), \.glyph_id_start = (\d+),\s*"
+        r"\.unicode_list = (\w+), \.glyph_id_ofs_list = (\w+)", source
+    ):
+        def offsets(name):
+            values = re.search(rf"{name}\[\]\s*=\s*\{{(.*?)\}};", source, re.S).group(1)
+            return [int(x, 0) for x in re.findall(r"0x[0-9a-fA-F]+|\d+", values)]
+        if sparse != "NULL":
+            mapping.extend((int(start) + off, int(base) + i) for i, off in enumerate(offsets(sparse)))
+        else:
+            indexes = range(int(length)) if full == "NULL" else offsets(full)
+            mapping.extend((int(start) + i, int(base) + off)
+                           for i, off in enumerate(indexes) if i == 0 or off)
+    assert len(mapping) == len(rows) - 1 and ord(",") in dict(mapping), path
     height = int(re.search(r"\.line_height\s*=\s*(\d+)", source).group(1))
     baseline = int(re.search(r"\.base_line\s*=\s*(\d+)", source).group(1))
     entries = []
@@ -127,6 +134,7 @@ inline const lv_font_t lv_font_montserrat_48 = syntheticFont(48);
 inline const lv_font_t lv_font_montserrat_38 = syntheticFont(38);
 inline const lv_font_t lv_font_montserrat_24 = syntheticFont(24);
 inline const lv_font_t lv_font_montserrat_18 = syntheticFont(18);
+inline const lv_font_t lv_font_montserrat_16 = syntheticFont(16);
 inline const lv_font_t lv_font_montserrat_14 = syntheticFont(14);
 inline const lv_font_t lv_font_montserrat_12 = syntheticFont(12);
 inline const lv_font_t lv_font_montserrat_10 = syntheticFont(10);

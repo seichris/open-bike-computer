@@ -5,6 +5,7 @@ enum NavigationWriteClass: String, CaseIterable, Equatable {
     case gpsPosition = "gps"
     case route
     case settingsControl = "settings"
+    case rideControl = "ride-control"
     case transfer
     case workoutTelemetry = "workout"
     case other
@@ -126,6 +127,12 @@ nonisolated struct RendererBenchmarkBLETransportEvidence: Codable,
 #endif
 
 struct NavigationWrite {
+    var requiresRideLease: Bool {
+        switch writeClass {
+        case .navigationSnapshot, .route, .workoutTelemetry, .rideControl: return true
+        case .gpsPosition, .transfer, .settingsControl, .other: return false
+        }
+    }
     var isStillValid: (() -> Bool)?
     let data: Data
     let prepareData: (() -> Data?)?
@@ -747,9 +754,27 @@ struct NavigationWriteQueue {
         )
     }
 
+    var containsOwnerControl: Bool {
+        pendingPriorityWrites.contains { !$0.requiresRideLease } ||
+            pendingWrites.contains { !$0.requiresRideLease }
+    }
+
+    var containsRide: Bool {
+        pendingPriorityWrites.contains { $0.requiresRideLease } ||
+            pendingWrites.contains { $0.requiresRideLease }
+    }
+
+    mutating func removeRideWrites() {
+        removeMatching { $0.requiresRideLease || $0.writeClass == .gpsPosition }
+    }
+
     mutating func removePendingWrites(ofClass writeClass: NavigationWriteClass) {
+        removeMatching { $0.writeClass == writeClass }
+    }
+
+    private mutating func removeMatching(_ matches: (NavigationWrite) -> Bool) {
         let priorityMatches = pendingPriorityWrites.indices.reversed().filter {
-            pendingPriorityWrites[$0].writeClass == writeClass
+            matches(pendingPriorityWrites[$0])
         }
         for index in priorityMatches {
             let removed = pendingPriorityWrites.remove(at: index)
@@ -758,7 +783,7 @@ struct NavigationWriteQueue {
         }
 
         let regularMatches = pendingWrites.indices.reversed().filter {
-            pendingWrites[$0].writeClass == writeClass
+            matches(pendingWrites[$0])
         }
         for index in regularMatches {
             let removed = pendingWrites.remove(at: index)
@@ -812,15 +837,22 @@ struct NavigationWriteQueue {
 
     mutating func flush(
         canSend: (NavigationWrite) -> Bool,
+        holdingRide: Bool = false,
         maxWrites: Int = .max,
         write: (NavigationWrite) -> Void
     ) {
         var writesRemaining = max(0, maxWrites)
         while writesRemaining > 0 && count > 0 {
-            let nextWrite = pendingPriorityWrites.first ?? pendingWrites.first!
+            // A held priority ride must not starve a capability retry or an
+            // unrelated owner control. Preserve FIFO within each eligible lane.
+            let eligible: (NavigationWrite) -> Bool = { !holdingRide || !$0.requiresRideLease }
+            let priority = pendingPriorityWrites.firstIndex(where: eligible)
+            let regular = priority == nil ? pendingWrites.firstIndex(where: eligible) : nil
+            guard let index = priority ?? regular else { break }
+            let nextWrite = priority == nil ? pendingWrites[index] : pendingPriorityWrites[index]
             if nextWrite.isStillValid?() == false {
-                let retired = pendingPriorityWrites.isEmpty
-                    ? pendingWrites.removeFirst() : pendingPriorityWrites.removeFirst()
+                let retired = priority == nil
+                    ? pendingWrites.remove(at: index) : pendingPriorityWrites.remove(at: index)
                 recordDropped(write: retired)
                 recordDepth()
                 retired.onDrop?()
@@ -830,9 +862,9 @@ struct NavigationWriteQueue {
                 recordBackpressureStop()
                 break
             }
-            let dequeued = pendingPriorityWrites.isEmpty
-                ? pendingWrites.removeFirst()
-                : pendingPriorityWrites.removeFirst()
+            let dequeued = priority == nil
+                ? pendingWrites.remove(at: index)
+                : pendingPriorityWrites.remove(at: index)
             recordFlushedFrames(1)
             recordDepth()
             write(dequeued)

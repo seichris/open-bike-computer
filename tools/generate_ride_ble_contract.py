@@ -99,6 +99,46 @@ def load_contract() -> dict:
         raise SystemExit("navigation battery saving must have a distinct CAP2 TLV type")
     if battery_saving["payload_bytes"] != 1 or not 1 <= battery_saving["setting_id"] <= 255:
         raise SystemExit("navigation battery saving requires a byte setting ID and payload")
+    language = contract["device_language"]
+    if language["tlv_type"] in (
+        1,
+        contract["screen_configuration"]["capability_tlv_type"],
+        caps["extended_feature_tlv_type"],
+        board_display["tlv_type"],
+        position_source["tlv_type"],
+        battery_saving["tlv_type"],
+    ) or not 1 <= language["tlv_type"] <= 255:
+        raise SystemExit("device language must have a distinct CAP2 TLV type")
+    if language["version"] != 1 or language["payload_bytes"] != 5:
+        raise SystemExit("device language v1 requires a five-byte payload")
+    if (not 1 <= language["setting_id"] <= 255
+            or language["setting_id"] == battery_saving["setting_id"]):
+        raise SystemExit("device language needs its own byte setting ID")
+    if "device_language_v1" not in caps["extended_features"]:
+        raise SystemExit("device language needs its extended capability bit")
+    languages = language["languages"]
+    # Language IDs are stored in NVS and sent as a setting value: append-only.
+    if list(languages.items())[:7] != [("en", 0), ("de", 1), ("es", 2), ("fr", 3),
+                                        ("it", 4), ("zh-Hans", 5), ("zh-Hant", 6)]:
+        raise SystemExit("device language IDs 0...6 must remain unchanged")
+    if sorted(languages.values()) != list(range(len(languages))) or len(languages) > 16:
+        raise SystemExit("device language IDs must be dense and fit the 16-bit set")
+    letter_sets = language["letter_sets"]
+    if [entry["id"] for entry in letter_sets.values()] != list(range(len(letter_sets))):
+        raise SystemExit("letter set IDs must be dense and in order")
+    previous = None
+    for name, entry in letter_sets.items():
+        if entry.get("extends") != previous:
+            raise SystemExit(f"letter set {name} must extend the one before it")
+        if any(len(pair) != 2 or not 0x20 <= pair[0] <= pair[1] <= 0x10FFFF
+               for pair in entry["ranges"]):
+            raise SystemExit(f"letter set {name} has an invalid range")
+        previous = name
+    if language["instruction_part_separator"] not in range(0x01, 0x20) or \
+            language["instruction_part_separator"] in (0x09, 0x0A, 0x0D):
+        raise SystemExit("the instruction separator must be an unprintable control byte")
+    if not 63 <= language["maximum_instruction_part_bytes"] <= 200:
+        raise SystemExit("an instruction part must hold 63...200 bytes")
     requests = contract["device_requests"]
     for key, value in requests.items():
         if len(value.encode("ascii")) != 4:
@@ -258,6 +298,17 @@ def render_swift(contract: dict) -> str:
             f"    static let positionSourcePayloadBytes: UInt8 = {position_source['payload_bytes']}",
         ]
     )
+    language = contract["device_language"]
+    lines.extend(
+        [
+            f"    static let deviceLanguageTLVType: UInt8 = {language['tlv_type']}",
+            f"    static let deviceLanguageVersion: UInt8 = {language['version']}",
+            f"    static let deviceLanguagePayloadBytes: UInt8 = {language['payload_bytes']}",
+            f"    static let deviceLanguageSettingID: UInt8 = {language['setting_id']}",
+            f"    static let instructionPartSeparator: UInt8 = {language['instruction_part_separator']}",
+            f"    static let maximumInstructionPartBytes = {language['maximum_instruction_part_bytes']}",
+        ]
+    )
     for name, entry in caps["features"].items():
         lines.append(
             f"    static let {camel(name)}Feature: UInt32 = 1 << {entry['bit']}"
@@ -346,6 +397,25 @@ def render_swift(contract: dict) -> str:
     for name, value in contract["route_reference_track"]["operations"].items():
         lines.append(f"    case {camel(name)} = {value}")
     lines.extend(["}", ""])
+    # Language IDs travel in CAP2 record 7 and map setting 42 (docs/ble-protocol.md).
+    lines.append("nonisolated enum RideBLEDeviceLanguageV1: UInt8, CaseIterable, Codable, Sendable {")
+    for code, value in contract["device_language"]["languages"].items():
+        lines.append(f"    case {camel(code.replace('-', '_'))} = {value}")
+    lines.extend(["", "    var code: String {", "        switch self {"])
+    for code in contract["device_language"]["languages"]:
+        lines.append(f'        case .{camel(code.replace("-", "_"))}: return "{code}"')
+    lines.extend(["        }", "    }", "}", ""])
+    # Each set holds the code points of the one it extends plus its own ranges.
+    lines.append("nonisolated enum RideBLEDeviceLetterSetV1: UInt8, CaseIterable, Codable, Sendable {")
+    for name, entry in contract["device_language"]["letter_sets"].items():
+        lines.append(f"    case {camel(name)} = {entry['id']}")
+    lines.extend(["", "    /// The code points the device's fonts hold for this set.",
+                  "    var codePointRanges: [ClosedRange<UInt32>] {", "        switch self {"])
+    accumulated = []
+    for name, entry in contract["device_language"]["letter_sets"].items():
+        accumulated = accumulated + [f"{low}...{high}" for low, high in entry["ranges"]]
+        lines.append(f"        case .{camel(name)}: return [{', '.join(accumulated)}]")
+    lines.extend(["        }", "    }", "}", ""])
     # The legacy screen-settings channel carries the released screens through
     # Elevation. Newer types are configurable-screen only and must never leak
     # into the old screen-settings channel.
@@ -411,6 +481,11 @@ def render_cpp(contract: dict) -> str:
         lines.append(f"inline constexpr uint8_t POSITION_SOURCE_{upper(name)} = {contract['position_source_metadata'][name]};")
     for name in ("tlv_type", "payload_bytes", "setting_id"):
         lines.append(f"inline constexpr uint8_t NAVIGATION_BATTERY_SAVING_{upper(name)} = {contract['navigation_battery_saving'][name]};")
+    for name in ("tlv_type", "version", "payload_bytes", "setting_id"):
+        lines.append(f"inline constexpr uint8_t DEVICE_LANGUAGE_{upper(name)} = {contract['device_language'][name]};")
+    lines.append(f"inline constexpr uint8_t DEVICE_LANGUAGE_COUNT = {len(contract['device_language']['languages'])};")
+    lines.append(f"inline constexpr char INSTRUCTION_PART_SEPARATOR = '\\x{contract['device_language']['instruction_part_separator']:02X}';")
+    lines.append(f"inline constexpr std::size_t MAXIMUM_INSTRUCTION_PART_BYTES = {contract['device_language']['maximum_instruction_part_bytes']};")
     for name, entry in caps["features"].items():
         lines.append(
             f"inline constexpr uint32_t {upper(name)}_FEATURE = 1UL << {entry['bit']};"
@@ -504,6 +579,12 @@ def render_cpp(contract: dict) -> str:
     lines.extend(["};", "", "enum class RouteReferenceTrackOperation : uint8_t {"])
     for name, value in contract["route_reference_track"]["operations"].items():
         lines.append(f"  {pascal(name)} = {value},")
+    lines.extend(["};", "", "enum class DeviceLanguage : uint8_t {"])
+    for code, value in contract["device_language"]["languages"].items():
+        lines.append(f"  {pascal(code.replace('-', '_'))} = {value},")
+    lines.extend(["};", "", "enum class DeviceLetterSet : uint8_t {"])
+    for name, entry in contract["device_language"]["letter_sets"].items():
+        lines.append(f"  {pascal(name)} = {entry['id']},")
     lines.extend(["};", "", "enum class ScreenType : uint8_t {"])
     for name, value in contract["screen_types"].items():
         lines.append(f"  {pascal(name)} = {value},")

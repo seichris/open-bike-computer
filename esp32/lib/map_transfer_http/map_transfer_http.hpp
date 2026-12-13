@@ -58,6 +58,10 @@ public:
   void process();
   void beginShutdown();
   bool shutdownQuiescent() const;
+  // True during active user map-library mutations, rollbacks, activations,
+  // commits, or stream installs; false during idle refreshes, coverage
+  // suggestions, and routine operation-status queries.
+  bool hasActiveSleepHoldWork() const;
   uint32_t storageProgressSequence() const {
     return storageProgressSequence_.load(std::memory_order_relaxed);
   }
