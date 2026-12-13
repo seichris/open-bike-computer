@@ -10104,8 +10104,11 @@ extension NavigationProtocolTests {
         let engine = NavigationEngine()
         engine.setBLEManager(manager)
         engine.startNavigation(with: route, initialLocation: start)
-        engine.processExternalLocation(start)
-        engine.processExternalLocation(pastEndpoint)
+        let captured = Date()
+        assert(engine.processExternalLocation(freshNavigationFix(start, at: captured.addingTimeInterval(-1))),
+               "the start observation is accepted")
+        assert(engine.processExternalLocation(freshNavigationFix(pastEndpoint, at: captured)),
+               "the beyond-endpoint observation is accepted")
 
         assertEqual(engine.currentInstruction, "Turn left", "passing far from the endpoint does not skip the maneuver")
         assert(
@@ -10147,19 +10150,21 @@ extension NavigationProtocolTests {
             CLLocationCoordinate2D(latitude: 37.0100, longitude: -122.0000),
         ])
         let base = Date()
+        let observationClock = TestClock(base)
         func fix(northMeters: Double, second: Int) -> CLLocation {
-            CLLocation(
+            observationClock.date = base.addingTimeInterval(Double(second))
+            return CLLocation(
                 coordinate: CLLocationCoordinate2D(
                     latitude: start.coordinate.latitude + northMeters / 111_000,
                     longitude: start.coordinate.longitude),
                 altitude: 0, horizontalAccuracy: 5, verticalAccuracy: -1,
                 course: 0, speed: -1,
-                timestamp: base.addingTimeInterval(Double(second) - 600))
+                timestamp: observationClock.date)
         }
         let manager = TestBLEManager()
         manager.isConnected = true
         manager.isNavigationReady = true
-        let engine = NavigationEngine()
+        let engine = NavigationEngine(now: observationClock.now)
         engine.setBLEManager(manager)
         engine.startNavigation(with: route, initialLocation: start)
         let jitter = [0.0, 2.5, -1.5, 3.0, -2.0, 4.0, -3.5]
@@ -10202,9 +10207,11 @@ extension NavigationProtocolTests {
 
         let engine = NavigationEngine()
         engine.startNavigation(with: route, initialLocation: start)
-        engine.processExternalLocation(start)
-        engine.processExternalLocation(finalSegmentStart)
-        engine.processExternalLocation(crossing)
+        let captured = Date()
+        for (offset, point) in [start, finalSegmentStart, crossing].enumerated() {
+            let fix = freshNavigationFix(point, at: captured.addingTimeInterval(Double(offset) - 2))
+            assert(engine.processExternalLocation(fix), "each crossing observation is accepted")
+        }
 
         assert(
             abs(engine.distanceToManeuver - expectedDistance) <= 2,
@@ -10683,7 +10690,8 @@ extension NavigationProtocolTests {
         manager.isConnected = true
         manager.isNavigationReady = true
 
-        let engine = NavigationEngine()
+        let clock = TestClock()
+        let engine = NavigationEngine(now: clock.now)
         engine.setBLEManager(manager)
 
         let idleLocation = CLLocation(
@@ -10693,10 +10701,11 @@ extension NavigationProtocolTests {
             verticalAccuracy: 5,
             course: 90,
             speed: 5,
-            timestamp: Date()
+            timestamp: clock.now()
         )
         engine.processExternalLocation(idleLocation)
 
+        clock.advance(by: 3)
         let updatedIdleLocation = CLLocation(
             coordinate: CLLocationCoordinate2D(latitude: 37.0001, longitude: -122.0001),
             altitude: 43,
@@ -10704,7 +10713,7 @@ extension NavigationProtocolTests {
             verticalAccuracy: 5,
             course: 95,
             speed: 6,
-            timestamp: Date()
+            timestamp: clock.now()
         )
         engine.processExternalLocation(updatedIdleLocation)
 
@@ -11177,7 +11186,7 @@ extension NavigationProtocolTests {
         manager.isConnected = true
         manager.isNavigationReady = true
 
-        let clock = TestClock()
+        let clock = TestClock(Date())
         let engine = NavigationEngine(now: clock.now)
         engine.setBLEManager(manager)
 
@@ -11195,8 +11204,9 @@ extension NavigationProtocolTests {
 
         engine.startNavigation(with: originalRoute, initialLocation: start)
         clock.advance(by: 10)
-        engine.processExternalLocation(progress)
-        engine.processExternalLocation(latest)
+        engine.processExternalLocation(freshNavigationFix(progress, at: clock.date.addingTimeInterval(-1)))
+        let latestFix = freshNavigationFix(latest, at: clock.date)
+        engine.processExternalLocation(latestFix)
         guard let telemetryBeforeReplacement = manager.sentGPSPositions.last else {
             assert(false, "navigation should send telemetry before rerouting")
             return
@@ -11227,7 +11237,7 @@ extension NavigationProtocolTests {
         clock.advance(by: 5)
         engine.replaceRoute(
             with: replacementRoute,
-            currentLocation: latest
+            currentLocation: latestFix
         )
 
         // MapKit's last step is the arrival, whatever its wording.
@@ -11262,7 +11272,9 @@ extension NavigationProtocolTests {
         assertEqual(elapsedAfterReplacement, 15, "route replacement preserves elapsed ride time")
 
         clock.advance(by: 1)
-        engine.processExternalLocation(testLocation(latitude: 37.0010, longitude: -121.9995))
+        assert(engine.processExternalLocation(freshNavigationFix(
+            testLocation(latitude: 37.0010, longitude: -121.9995), at: clock.date
+        )), "the post-reroute observation is accepted")
         guard let telemetryAfterMoreProgress = manager.sentGPSPositions.last else {
             assert(false, "navigation should continue sending telemetry after rerouting")
             return

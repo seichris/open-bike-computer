@@ -246,8 +246,22 @@ struct WorkoutRecordingOwnershipTests {
         let beforeStart = continuation.absorbing(.init(
             capturedAt: handoff.addingTimeInterval(1), movingTime: 3_000
         ), phoneStartedAt: nil)
-        check(beforeStart.watch.recordedPastHandoff && beforeStart.watch.movingTime == 2_400,
-              "Before iPhone confirms its start, the rider's choice is the boundary")
+        check(!beforeStart.watch.recordedPastHandoff && beforeStart.watch.movingTime == 2_400,
+              "Evidence after the tap waits for the actual start boundary")
+        var reservation = WorkoutRecordingRecord(owner: .iphone, sessionID: UUID(), requestedAt: handoff)
+        reservation.continuation = beforeStart
+        reservation.proposedStart = handoff.addingTimeInterval(2)
+        let interrupted = try JSONDecoder().decode(WorkoutRecordingRecord.self, from: JSONEncoder().encode(reservation))
+        check(interrupted.unstartedPhoneReservation, "Preparing a session does not establish collection")
+        reservation.confirmStart(at: handoff.addingTimeInterval(2))
+        check(!reservation.unstartedPhoneReservation && reservation.proposedStart == nil
+              && reservation.continuation?.watch.movingTime == 3_000,
+              "Confirmed collection resolves the pending Watch observation")
+        check(beforeStart.resolvingBoundary(at: handoff).watch.recordedPastHandoff,
+              "Evidence after a recovered earlier start remains excluded")
+        var attempted = try require(interrupted.finishing(.save))
+        attempted.saveAttempted = true
+        check(!attempted.unstartedPhoneReservation, "A save attempt always requires reconciliation")
         var skewed = part
         skewed.endedAt = phoneStart.addingTimeInterval(2)
         check(WorkoutRideContinuation(watch: skewed, handoffAt: handoff)

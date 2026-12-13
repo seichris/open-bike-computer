@@ -130,6 +130,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         }
     }
 
+    private let cleanup: StravaDisconnectJournal
     private let client: StravaIntegrationClient
     private let routeLibrary: PhoneRouteLibrary
     private let authorizer: any StravaOAuthAuthorizing
@@ -142,6 +143,8 @@ final class StravaIntegrationCoordinator: ObservableObject {
     private var routeCatalogTask: Task<Void, Never>?
     private var routeCatalogGeneration: UInt = 0
     private var isRouteCatalogActive = false
+    var accountGeneration: () -> UUID? = { nil }
+    private var importGeneration: UUID?
     private var pendingOperation: PendingOperation?
     private var oauthSessionID: String?
     private var authorizationGeneration: UInt = 0
@@ -158,12 +161,14 @@ final class StravaIntegrationCoordinator: ObservableObject {
         routeLibrary: PhoneRouteLibrary,
         callbackScheme: String,
         authorizer: (any StravaOAuthAuthorizing)? = nil,
+        cleanup: StravaDisconnectJournal? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.client = client
         self.routeLibrary = routeLibrary
         self.callbackScheme = callbackScheme
         self.authorizer = authorizer ?? SystemStravaOAuthAuthorizer()
+        self.cleanup = cleanup ?? StravaDisconnectJournal()
         self.now = now
     }
 
@@ -176,7 +181,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
     }
 
     var isImportAvailable: Bool {
-        isConfigured && capability?.isUsable == true
+        !cleanup.pending && isConfigured && capability?.isUsable == true
     }
 
     var isConnected: Bool {
@@ -187,8 +192,16 @@ final class StravaIntegrationCoordinator: ObservableObject {
         connectionStatus.connected && connectionStatus.canReadPrivateRoutes
     }
 
-    var shouldShowManagement: Bool {
-        isConfigured || connectionStatus.connected ||
+    var shouldShowManagement: Bool { isConfigured || canDisconnect || cleanup.requested }
+    var disconnectPending: Bool { cleanup.pending }
+    var disconnectTarget: String? { connectionStatus.authorizationID ?? cleanup.authorizationID }
+    var hasDisconnectTarget: Bool { disconnectTarget != nil }
+    var hasDisconnectRequest: Bool { cleanup.requested }
+    var localCleanupComplete: Bool { cleanup.localRemoved }
+    var disconnectReceipt: StravaDisconnectReceipt? { cleanup.receipt }
+
+    var canDisconnect: Bool {
+        cleanup.pending || hasDisconnectTarget || connectionStatus.connected ||
             !routeLibrary.stravaReloadBookmarks.isEmpty ||
             routeLibrary.routes.contains {
                 $0.providerID == RouteProviderPolicyV1.strava.providerID
@@ -234,6 +247,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
     }
 
     func refreshAndRevalidate() {
+        if cleanup.pending {
+            retryDisconnect()
+            return
+        }
         guard task == nil, isConfigured else { return }
         let shouldResumeAuthorization = activity == .authorizing
         activity = .checking
@@ -333,48 +350,64 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     /// Strava is connected and the rider allowed this app to upload rides.
     var canUploadRides: Bool {
-        connectionStatus.connected && connectionStatus.canUploadActivities
+        connectionStatus.uploadAuthorizationID != nil
     }
 
-    func disconnectAndDeleteData() {
-        guard task == nil, activity == .idle else { return }
+    func disconnectAndDeleteData(confirmedTarget: String?) {
+        guard task == nil, activity == .idle, canDisconnect else { return }
+        guard cleanup.pending || confirmedTarget == disconnectTarget else {
+            errorMessage = String(localized: "The connection changed. Review it before confirming cleanup.")
+            return
+        }
+        do {
+            try cleanup.request(authorizationID: confirmedTarget)
+        } catch {
+            // retryDisconnect must save the intent before attempting either leg.
+        }
+        retryDisconnect()
+    }
+
+    private func retryDisconnect() {
+        guard task == nil, cleanup.pending else { return }
         cancelRevalidation()
         cancelRouteCatalog()
         cancelAuthorizationOnly()
         pendingOperation = nil
         didAuthorizePendingOperation = false
+        connectionStatus = .unavailable
+        athleteRoutes = []
+        routeCatalogState = .idle
         activity = .disconnecting
         errorMessage = nil
         let generation = nextTaskGeneration()
         task = Task { @MainActor [weak self] in
             guard let self else { return }
-            do {
-                _ = try self.routeLibrary.purge(
-                    providerID: RouteProviderPolicyV1.strava.providerID
-                )
-                try await self.client.disconnect()
-                guard self.isCurrentTask(generation), !Task.isCancelled else {
-                    return
+            let disposition = await self.cleanup.completePendingCleanup(
+                local: {
+                    _ = try self.routeLibrary.purge(
+                        providerID: RouteProviderPolicyV1.strava.providerID
+                    )
+                },
+                remote: { id in
+                    try await self.client.disconnect(authorizationID: id)
                 }
-                self.connectionStatus = .unavailable
-                let capability = try? await self.client.capability()
-                guard self.isCurrentTask(generation), !Task.isCancelled else {
-                    return
-                }
-                self.capability = capability
-                self.finishTask(generation)
-                self.activity = .idle
-                self.athleteRoutes = []
-                self.routeCatalogState = .idle
-            } catch {
-                guard self.isCurrentTask(generation) else { return }
-                self.finishTask(generation)
-                self.fail(error)
+            )
+            guard self.isCurrentTask(generation), !Task.isCancelled else {
+                return
+            }
+            self.finishTask(generation)
+            self.activity = .idle
+            switch disposition {
+            case .reloadAuthoritativeState:
+                self.refreshAndRevalidate()
+            case .remainPaused:
+                self.errorMessage = String(localized: "Cleanup is incomplete. Check storage and your connection, then retry. Strava access is paused on this phone.")
             }
         }
     }
 
     func cancelUserOperation() {
+        guard !cleanup.pending else { return }
         cancelPrimaryTask()
         cancelRevalidation()
         cancelRouteCatalog()
@@ -406,8 +439,10 @@ final class StravaIntegrationCoordinator: ObservableObject {
     }
 
     private func begin(_ operation: PendingOperation) {
+        guard !cleanup.pending else { return }
         guard task == nil, activity == .idle else { return }
         cancelRevalidation()
+        importGeneration = accountGeneration()
         pendingOperation = operation
         didAuthorizePendingOperation = false
         errorMessage = nil
@@ -442,6 +477,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
         for operation: PendingOperation?,
         purpose: StravaOAuthPurposeV1 = .routeImport
     ) {
+        guard !cleanup.pending else { return }
         guard task == nil, isConfigured else {
             if !isConfigured { fail(StravaIntegrationClientError.unavailable) }
             return
@@ -567,6 +603,9 @@ final class StravaIntegrationCoordinator: ObservableObject {
                 let download = try await self.client.downloadRoute(routeURL)
                 guard self.isCurrentTask(generation),
                       !Task.isCancelled else { return }
+                guard self.importGeneration == self.accountGeneration() else {
+                    throw StravaIntegrationClientError.unavailable
+                }
                 let summary: PlannedRouteSummaryV1
                 switch operation {
                 case .firstImport:
@@ -628,6 +667,13 @@ final class StravaIntegrationCoordinator: ObservableObject {
     private func applyAuthoritativeState(_ state: AuthoritativeState) {
         capability = state.capability
         connectionStatus = state.connection
+        if state.connection.enabled {
+            do {
+                try cleanup.remember(state.connection.authorizationID)
+            } catch {
+                errorMessage = String(localized: "Bicino could not save this connection for offline disconnect. Check available storage.")
+            }
+        }
     }
 
     private func startRouteCatalogIfNeeded(resetRoutes: Bool = false) {

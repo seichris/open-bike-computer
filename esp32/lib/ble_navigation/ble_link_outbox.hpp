@@ -92,6 +92,18 @@ public:
       queue.depth = queue.head = 0;
     }
   }
+  // Retire queued frames for one disconnected link without disturbing the
+  // other link or rewinding monotonic frame tickets.
+  void retire(ble_link_snapshot::Key link) {
+    if (!link.valid()) return;
+    for (auto &queue : queues_) {
+      if (queue.link != link) continue;
+      queue.stats.drops += queue.depth;
+      queue.depth = queue.head = 0;
+      queue.link = {};
+      queue.session = 0;
+    }
+  }
 
   uint8_t depth() const {
     uint8_t result = 0;

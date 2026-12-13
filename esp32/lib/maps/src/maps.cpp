@@ -5436,14 +5436,8 @@ void Maps::updatePresentedPoseForScreen(uint32_t nowMs, bool mapVisible) {
   gpsPositionSignature =
       fnvMix64(gpsPositionSignature, doubleBits(gps.gpsData.longitude));
   gpsPositionSignature = fnvMix64(gpsPositionSignature, gps.gpsData.speed);
-  // Identical coordinates are still a new physical fix. Packet timing and
-  // count belong to the position signature; route-derived headings do not.
-  gpsPositionSignature =
-      fnvMix64(gpsPositionSignature, bleStats.lastGpsPacketMs);
-  gpsPositionSignature =
-      fnvMix64(gpsPositionSignature, bleStats.gpsPacketCount);
-  gpsPositionSignature = fnvMix64(gpsPositionSignature, sourceSample.capturedAtMs);
-  gpsPositionSignature = fnvMix64(gpsPositionSignature, sourceSample.ageKnown ? 1U : 0U);
+  gpsPositionSignature = map_pose_input_policy::mixSource(
+      gpsPositionSignature, sourceSample, bleStats.lastGpsPacketMs, bleStats.gpsPacketCount);
   uint64_t gpsSignature = gpsPositionSignature;
   gpsSignature = fnvMix64(gpsSignature, headingValid ? 1U : 0U);
   gpsSignature = fnvMix64(gpsSignature, doubleBits(resolvedHeading));
@@ -5855,14 +5849,20 @@ bool Maps::submitRenderRequest(const RenderRequest &immutableRequest) {
     xSemaphoreGive(renderStateMutex);
     return true;
   }
-  // The upgrade follows its accepted preview with the exact same projection.
-  // New map semantics still invalidate it via the existing render epochs.
+  // Coalesce subpixel motion only. A queued refinement must follow a
+  // different camera without making it go through another cold preview.
   if (latestRenderRequestValid &&
       latestRenderRequest.detail == RenderDetail::UpgradeStreetPreview &&
       latestRenderRequest.version.sequence > lastTakenRenderSequence &&
       map_render_job::Version::sameFrame(latestRenderRequest.version, request.version)) {
-    xSemaphoreGive(renderStateMutex);
-    return true;
+    if (map_camera::streetPreviewServes(
+            makeRequestProjection(latestRenderRequest), request.center, request.rotationRad,
+            request.cameraTurn.has_value(), isExitPreviewPair(request.detail))) {
+      xSemaphoreGive(renderStateMutex);
+      return true;
+    }
+    if (request.detail == RenderDetail::TryStreetPreview)
+      request.detail = RenderDetail::UpgradeStreetPreview;
   }
   // Give an already planned turn a chance to start after the active job
   // yields. A late ordinary request can otherwise overwrite the turn as the
@@ -6635,8 +6635,18 @@ void Maps::renderWorkerLoop() {
               (unsigned long)result.psramFree,
               (unsigned long)result.psramLargest);
           result.readyAtMs = millis();
-          if (result.detail == RenderDetail::TryStreetPreview ||
-              result.detail == RenderDetail::TryExitPreview) {
+          if (result.detail == RenderDetail::TryStreetPreview &&
+              latestRenderRequestValid &&
+              latestRenderRequest.version.sequence > request.version.sequence &&
+              !map_camera::streetPreviewServes(
+                  result.projection, latestRenderRequest.center, latestRenderRequest.rotationRad,
+                  latestRenderRequest.cameraTurn.has_value(), isExitPreviewPair(latestRenderRequest.detail))) {
+            // Keep the already submitted newest version. Publish the usable
+            // preview below while the worker prepares that camera in full.
+            if (latestRenderRequest.detail == RenderDetail::TryStreetPreview)
+              latestRenderRequest.detail = RenderDetail::UpgradeStreetPreview;
+          } else if (result.detail == RenderDetail::TryStreetPreview ||
+                     result.detail == RenderDetail::TryExitPreview) {
             RenderRequest upgrade = request;
             upgrade.detail = result.detail == RenderDetail::TryExitPreview
                 ? RenderDetail::UpgradeExitPreview : RenderDetail::UpgradeStreetPreview;

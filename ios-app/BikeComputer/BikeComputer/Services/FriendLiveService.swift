@@ -266,9 +266,9 @@ final class FriendLiveService: ObservableObject {
         let requestedConsents = remembered
         let requestedAt = uptime()
         do {
-            let data = try await client.request("friend-sharing", method: "GET", body: nil, contentType: "application/json", query: [])
+            let response = try await client.timedRequest("friend-sharing", method: "GET", body: nil, contentType: "application/json", query: [])
             guard expected == generation, !Task.isCancelled else { return }
-            let snapshot = try JSONDecoder().decode(SocialFriendSnapshot.self, from: data)
+            let snapshot = try JSONDecoder().decode(SocialFriendSnapshot.self, from: response.data)
             let remote = Dictionary(uniqueKeysWithValues: snapshot.outgoing.map { ($0.profileID, $0.epoch) })
             for (id, epoch) in requestedEpochs where leases[id]?.epoch == epoch && remote[id] != epoch {
                 leases[id] = nil
@@ -278,7 +278,8 @@ final class FriendLiveService: ObservableObject {
             }
             persistRemoval()
             updateSharing()
-            updateRiders(snapshot.riders.filter { $0.age(at: Date()) < 60 })
+            let clock = SocialSnapshotClock(requestedAt: response.startedAt, serverTime: snapshot.serverTime)
+            updateRiders(clock.fresh(snapshot.riders))
             let candidates = snapshot.outgoing.filter {
                 requestedConsents[$0.profileID] == remembered[$0.profileID] && remembered[$0.profileID]?.epoch == $0.epoch
                     && leases[$0.profileID] == nil && !busyIDs.contains($0.profileID)

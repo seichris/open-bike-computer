@@ -57,6 +57,8 @@ nonisolated struct WorkoutRideContinuation: Codable, Equatable, Sendable {
         var activeKilocalories: Double?
         var averageHeartRate: Double?
         var savedInFitness = false
+        // A terminal mirror proves a save, but may have incomplete totals.
+        var fitnessReconciled: Bool?
         /// Apple Watch kept recording after iPhone took over. Its Fitness
         /// workout is left intact; Bicino counts it only up to `endedAt`.
         var recordedPastHandoff = false
@@ -67,7 +69,7 @@ nonisolated struct WorkoutRideContinuation: Codable, Equatable, Sendable {
     }
 
     /// Late Watch data: a mirrored snapshot or the saved Fitness workout.
-    struct WatchEvidence: Equatable, Sendable {
+    struct WatchEvidence: Codable, Equatable, Sendable {
         let capturedAt: Date
         var movingTime: TimeInterval?
         var distanceMeters: Double?
@@ -82,6 +84,15 @@ nonisolated struct WorkoutRideContinuation: Codable, Equatable, Sendable {
     var watch: WatchPart
     /// When the rider chose Continue on iPhone (iPhone clock).
     let handoffAt: Date
+    // One cumulative observation can arrive while Health authorization is open.
+    private(set) var pendingEvidence: WatchEvidence? = nil
+
+    func resolvingBoundary(at start: Date) -> Self {
+        guard let pendingEvidence else { return self }
+        var next = self
+        next.pendingEvidence = nil
+        return next.absorbing(pendingEvidence, phoneStartedAt: start)
+    }
 
     var isValid: Bool {
         schemaVersion == 1
@@ -103,7 +114,8 @@ nonisolated struct WorkoutRideContinuation: Codable, Equatable, Sendable {
     /// over can only extend the Watch part (each total keeps its largest
     /// value). Data captured afterwards overlaps the iPhone part: it is
     /// recorded as overlap and left only in the Watch's own Fitness workout.
-    func absorbing(_ evidence: WatchEvidence, phoneStartedAt: Date?) -> Self {
+    func absorbing(_ evidence: WatchEvidence, phoneStartedAt: Date?, fromFitness: Bool = false) -> Self {
+        guard watch.fitnessReconciled != true else { return self }
         var next = self
         if evidence.savedInFitness { next.watch.savedInFitness = true }
         if evidence.discardedOnWatch {
@@ -114,13 +126,22 @@ nonisolated struct WorkoutRideContinuation: Codable, Equatable, Sendable {
         }
         guard evidence.capturedAt.timeIntervalSinceReferenceDate.isFinite,
               evidence.capturedAt >= watch.startedAt else { return next }
-        // Before the iPhone recorder confirms its start, the rider's choice
-        // is the boundary.
-        if evidence.capturedAt > (phoneStartedAt ?? handoffAt) {
+        if phoneStartedAt == nil, evidence.capturedAt > handoffAt {
+            if pendingEvidence == nil || evidence.savedInFitness
+                || (pendingEvidence?.savedInFitness == false && evidence.capturedAt > (pendingEvidence?.capturedAt ?? handoffAt)) {
+                next.pendingEvidence = evidence
+            }
+            return next
+        }
+        if fromFitness {
+            next.watch.fitnessReconciled = true
+            next.watch.recordedPastHandoff = false
+        }
+        if let phoneStartedAt, evidence.capturedAt > phoneStartedAt {
             next.watch.recordedPastHandoff = true
             return next.isValid ? next : self
         }
-        if let endedAt = watch.endedAt, evidence.capturedAt < endedAt { return next }
+        if !fromFitness, let endedAt = watch.endedAt, evidence.capturedAt < endedAt { return next }
         func larger(_ value: Double?, _ current: Double?) -> Double? {
             guard let value, value.isFinite, value >= 0 else { return current }
             return max(value, current ?? 0)
@@ -196,6 +217,9 @@ nonisolated struct WorkoutRecordingRecord: Codable, Equatable, Sendable {
     var sessionID: UUID
     var requestedAt: Date
     var startedAt: Date?
+    // Saved before prepare. Only a matching native session or successful
+    // collection establishes startedAt. Old confirmed starts keep their meaning.
+    var proposedStart: Date?
     var phase: Phase = .starting
     var finishChoice: WorkoutRecordingDisposition?
     var finishedChoice: WorkoutRecordingDisposition?
@@ -205,8 +229,20 @@ nonisolated struct WorkoutRecordingRecord: Codable, Equatable, Sendable {
     /// Present only on an iPhone recording that continues a Watch-owned ride.
     var continuation: WorkoutRideContinuation?
 
+    var unstartedPhoneReservation: Bool {
+        owner == .iphone && startedAt == nil && finishChoice == nil && !saveAttempted
+            && pendingNativeTransitions?.isEmpty != false
+    }
+
+    mutating func confirmStart(at start: Date) {
+        startedAt = start
+        proposedStart = nil
+        continuation = continuation?.resolvingBoundary(at: start)
+    }
+
     var isValid: Bool {
         schemaVersion == 1
+            && (proposedStart.map { owner == .iphone && $0.timeIntervalSinceReferenceDate.isFinite } ?? true)
             && (continuation.map {
                 owner == .iphone && $0.isValid && $0.watch.sessionID != sessionID
             } ?? true)

@@ -293,8 +293,7 @@ class StravaEventService:
                     settler._settle_from_elsewhere(item, activity_id)
                     break
             return True
-        # A delete event: the ride's upload status decides.
-        now = self._clock()
+        # An event is a reason to check the current claim, never proof.
         with self.rides._immediate() as connection:
             ride = connection.execute(
                 """
@@ -303,10 +302,9 @@ class StravaEventService:
                 """,
                 (event["authorization_id"], activity_id),
             ).fetchone()
-        if ride is None or not self._take_event_read(event["authorization_id"]):
+        if ride is None:
             return True
-        with self._refund_unless_read(event["authorization_id"]):
-            return self._look_at(client, record, ride["ride_id"], counts, deleted_event=True)
+        return self._look_at(client, record, ride["ride_id"], counts, deleted_activity=activity_id)
 
     def _take_event_read(self, authorization_id: str) -> bool:
         """Whether events may still cost this rider a read today."""
@@ -363,17 +361,17 @@ class StravaEventService:
 
     def _look_at(
         self, client: StravaClient, record, ride_id: str, counts: dict[str, int],
-        *, deleted_event: bool = False,
+        *, deleted_activity: str | None = None,
     ) -> bool:
-        """One look at a ride's claim: its upload status, or the activity list
-        where there is no upload ID."""
+        """Only the upload known to have created a claim can prove its deletion."""
         settler = self.settler
         with self.rides._immediate() as connection:
             row = connection.execute(
                 """
                 SELECT strava_rides.*,
                        (SELECT upload_id FROM strava_ride_sends
-                        WHERE ride_id = strava_rides.ride_id AND upload_id IS NOT NULL
+                        WHERE ride_id = strava_rides.ride_id AND status_gone = 0
+                          AND (strava_rides.state != 'onStrava' OR send_id = strava_rides.confirmed_send_id)
                         ORDER BY attempt DESC LIMIT 1) AS upload_id,
                        (SELECT send_id FROM strava_ride_sends
                         WHERE ride_id = strava_rides.ride_id
@@ -391,8 +389,22 @@ class StravaEventService:
                 )
             )
         state = row["state"]
+        if deleted_activity is not None and (state != "onStrava" or row["activity_id"] != deleted_activity):
+            return True
+
+        def take_read() -> bool:
+            if deleted_activity is None:
+                settler._take_read(counts)
+            else:
+                if not self._take_event_read(row["authorization_id"]):
+                    return False
+                with self._refund_unless_read(row["authorization_id"]):
+                    settler._take_read(counts)
+            return True
+
         if row["upload_id"] is not None:
-            settler._take_read(counts)
+            if not take_read():
+                return True
             try:
                 answer = client.upload_status(row["upload_id"], record.bundle.access_token)
             except StravaClientError:
@@ -405,16 +417,19 @@ class StravaEventService:
                 settler._check_token(record)
                 return False
             if outcome.outcome == "onStrava" and outcome.activity_id is not None:
-                return self._confirm(ride_id, state, outcome.activity_id)
+                if row["activity_id"] is None or row["activity_id"] == outcome.activity_id:
+                    return self._confirm(row, outcome.activity_id)
             if outcome.outcome == "deletedOnStrava":
-                return self._deleted(ride_id, state)
-            return outcome.outcome not in ("readAgain", "unclear")
-        if state == "onStrava" and deleted_event and row["activity_id"] is not None:
-            # Settled by a list read, so there is no upload to ask. Only a rider
-            # who may read every activity can learn the deletion from "not found".
-            if "activity:read_all" not in record.bundle.granted_scopes:
+                return self._deleted(row)
+            if outcome.outcome in ("readAgain", "unclear"):
+                return False
+            if state != "onStrava":
                 return True
-            settler._take_read(counts)
+        if state == "onStrava" and row["activity_id"] is not None:
+            # Duplicate and list confirmations, pre-migration rows and unavailable
+            # statuses require the actual activity, with full visibility.
+            if "activity:read_all" not in record.bundle.granted_scopes or not take_read():
+                return True
             try:
                 answer = client.activity_identity(row["activity_id"], record.bundle.access_token)
             except StravaClientError:
@@ -422,10 +437,13 @@ class StravaEventService:
             settler._observe(answer.limits, answer.status_code)
             if answer.status_code == 429:
                 raise _Stop
+            if answer.status_code == 401:
+                settler._check_token(record)
+                return False
             if answer.status_code == 404:
-                return self._deleted(ride_id, state)
-            if answer.activity is not None:
-                return self._confirm(ride_id, state, row["activity_id"])
+                return self._deleted(row)
+            if answer.status_code == 200 and answer.activity and answer.activity.activity_id == row["activity_id"]:
+                return self._confirm(row, row["activity_id"])
             return answer.status_code == 403
         if state == "couldNotConfirm":
             item = _Work(
@@ -439,37 +457,45 @@ class StravaEventService:
                 return True
             found = settler._search(client, record, item, counts)
             if isinstance(found, StravaActivityIdentity) and found.activity_id is not None:
-                return self._confirm(ride_id, state, found.activity_id)
+                return self._confirm(row, found.activity_id)
             return found is None
         return True
 
-    def _confirm(self, ride_id: str, state: str, activity_id: str) -> bool:
+    @staticmethod
+    def _same_claim(connection: sqlite3.Connection, observed: sqlite3.Row) -> bool:
+        current = connection.execute(
+            """
+            SELECT state, activity_id, activity_confirmed_at, confirmed_send_id,
+                   (SELECT send_id FROM strava_ride_sends WHERE ride_id = strava_rides.ride_id
+                    ORDER BY attempt DESC LIMIT 1) AS send_id
+            FROM strava_rides WHERE ride_id = ?
+            """,
+            (observed["ride_id"],),
+        ).fetchone()
+        return current is not None and all(current[key] == observed[key] for key in current.keys())
+
+    def _confirm(self, observed: sqlite3.Row, activity_id: str) -> bool:
         """Strava confirmed the ride's activity: the claim holds 24 hours again."""
         now = self._clock()
         with self.rides._immediate() as connection:
-            current = connection.execute(
-                "SELECT state, activity_id, strava_ids_given_at FROM strava_rides WHERE ride_id = ?",
-                (ride_id,),
-            ).fetchone()
-            if current is None or current["state"] != state:
+            if not self._same_claim(connection, observed):
                 return True
             # Strava's number keeps the seven days from when it was first
             # given; a number new to the ride starts them now.
-            same = current["activity_id"] == activity_id and current["strava_ids_given_at"] is not None
+            same = observed["activity_id"] == activity_id and observed["strava_ids_given_at"] is not None
             self.rides._set(
-                connection, ride_id, now, state="onStrava", reason=None, activity_id=activity_id,
+                connection, observed["ride_id"], now, state="onStrava", reason=None, activity_id=activity_id,
                 activity_confirmed_at=now, settled_at=now,
-                strava_ids_given_at=current["strava_ids_given_at"] if same else now,
+                strava_ids_given_at=observed["strava_ids_given_at"] if same else now,
+                confirmed_send_id=observed["confirmed_send_id"] if same else None,
             )
         return True
 
-    def _deleted(self, ride_id: str, state: str) -> bool:
+    def _deleted(self, observed: sqlite3.Row) -> bool:
         now = self._clock()
+        ride_id = observed["ride_id"]
         with self.rides._immediate() as connection:
-            current = connection.execute(
-                "SELECT state FROM strava_rides WHERE ride_id = ?", (ride_id,),
-            ).fetchone()
-            if current is None or current["state"] != state:
+            if not self._same_claim(connection, observed):
                 return True
             self.rides._forget_strava_ids(connection, ride_id)
             self.rides._set(connection, ride_id, now, state="deletedOnStrava", reason=None,

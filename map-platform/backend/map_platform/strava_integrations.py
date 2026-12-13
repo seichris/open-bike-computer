@@ -966,6 +966,44 @@ class StravaIntegrationStore:
                     return str(row[0]), bool(row[1])
         return None
 
+    @staticmethod
+    def linked_authorization(
+        connection: sqlite3.Connection,
+        channel: str,
+        installation_id: str,
+        authorization_id: str,
+        *,
+        allow_owned: bool = False,
+    ) -> sqlite3.Row | None:
+        """Check the phone and its grant in the same transaction as the ride."""
+        for table in _LINK_TABLES:
+            link = connection.execute(
+                f"""
+                SELECT c.authorization_id, c.token_revision, l.grant_id,
+                       l.sign_in_confirmed, l.allows_private_routes
+                FROM {table} l LEFT JOIN connections c
+                  ON l.grant_id = c.installation_id AND c.state = 'active'
+                WHERE l.deployment_channel = ? AND l.installation_id = ?
+                """,
+                (channel, installation_id),
+            ).fetchone()
+            if link is not None:
+                return link if link["authorization_id"] == authorization_id else None
+        if allow_owned:
+            return connection.execute(
+                """
+                SELECT authorization_id, token_revision, installation_id AS grant_id,
+                       0 AS sign_in_confirmed, 0 AS allows_private_routes
+                FROM connections
+                WHERE installation_id = ? AND authorization_id = ? AND state = 'active'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM strava_installation_links WHERE grant_id = connections.installation_id
+                  )
+                """,
+                (installation_id, authorization_id),
+            ).fetchone()
+        return None
+
     def use_connection_link_access(
         self, channel: str, installation_id: str,
     ) -> tuple[str, bool, bool, bool] | None:
@@ -1272,6 +1310,26 @@ class StravaIntegrationStore:
                 "SELECT 1 FROM connections WHERE installation_id = ?",
                 (installation_id,),
             ).fetchone() is not None
+
+    def connection_authorization_id(
+        self,
+        installation_id: str,
+        *,
+        include_pending: bool = False,
+    ) -> str | None:
+        state_clause = "state IN ('active', 'pending_revocation')" if include_pending else "state = 'active'"
+        with self._transaction() as connection:
+            row = connection.execute(
+                f"""
+                SELECT authorization_id
+                FROM connections
+                WHERE installation_id = ? AND {state_clause}
+                """,
+                (installation_id,),
+            ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return str(row[0])
 
     def touch_connection(self, installation_id: str, *, now: float) -> None:
         with self._transaction() as connection:
@@ -1680,6 +1738,8 @@ class StravaIntegrationStore:
                 _create_ride_tables(connection)
                 # Where the server's reads of a send stand.
                 for column, definition in (
+                    ("request_id", "TEXT"),
+                    ("origin_workout_id", "TEXT"),
                     ("status_reads", "INTEGER NOT NULL DEFAULT 0"),
                     ("list_reads", "INTEGER NOT NULL DEFAULT 0"),
                     ("status_gone", "INTEGER NOT NULL DEFAULT 0 CHECK (status_gone IN (0, 1))"),
@@ -1690,6 +1750,13 @@ class StravaIntegrationStore:
                     ("upload_id_given_at", "REAL"),
                 ):
                     self._add_column_if_missing(connection, "strava_ride_sends", column, definition)
+                connection.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS strava_send_request
+                    ON strava_ride_sends(deployment_channel, installation_id, record_id, request_id)
+                    WHERE request_id IS NOT NULL
+                    """
+                )
                 # Sends from before the column: Strava gave their upload ID no
                 # later than the report, so their seven days start there.
                 connection.execute(
@@ -1700,6 +1767,7 @@ class StravaIntegrationStore:
                     """
                 )
                 _create_settle_tables(connection)
+                self._add_column_if_missing(connection, "strava_rides", "confirmed_send_id", "TEXT")
                 # When the rider's open rides section last asked to look again.
                 for column in ("look_requested_at", "looked_at"):
                     self._add_column_if_missing(connection, "strava_rides", column, "REAL")
@@ -2457,6 +2525,37 @@ class StravaIntegrationService:
         with self.store.serialize_provider_mutations():
             return self._disconnect(installation_id, development)
 
+    def disconnect_bound(
+        self, installation_id: str, authorization_id: str, *, development: bool = False,
+    ) -> dict[str, object]:
+        # Serialize comparison with unlink, including when the first reply was lost.
+        with self.store.serialize_provider_mutations():
+            grant, _ = self._connection_access(installation_id, development)
+            current_authorization_id = (
+                self.store.connection_authorization_id(grant, include_pending=True)
+                if grant
+                else None
+            )
+            if current_authorization_id is not None and current_authorization_id == authorization_id:
+                return self._disconnect(installation_id, development)
+
+            channel = self._caller_channel(installation_id, development)
+            ending = self.store.ending(authorization_id)
+            prior = self.store.active_grant_for_authorization(authorization_id)
+            has_current = grant is not None and self.store.connection_exists(grant)
+            outcome: dict[str, object] = {
+                "authorizationId": authorization_id,
+                "disconnected": True,  # Only the requested authorization.
+                "connectionChanged": has_current,
+                "revocationPending": ending is not None and ending.deleted_at is None,
+                "serverDeleted": ending is not None and ending.deleted_at is not None,
+            }
+            if prior and self.store.departure(channel, installation_id, authorization_id):
+                outcome["otherPhones"] = self.store.other_link_count(
+                    prior, channel, installation_id,
+                )
+            return outcome
+
     def _disconnect(self, installation_id: str, development: bool) -> dict[str, object]:
         """Disconnect this phone.
 
@@ -2468,8 +2567,9 @@ class StravaIntegrationService:
         connection_id, _ = self._connection_access(installation_id, development)
         if connection_id is not None and connection_id != installation_id:
             channel = self._caller_channel(installation_id, development)
-            record = self._readable_connection(connection_id)
-            authorization_id = None if record is None else record.authorization_id
+            authorization_id = self.store.connection_authorization_id(
+                connection_id, include_pending=True,
+            )
             last = self.store.unlink_connection(channel, installation_id)
             if not last:
                 return {
@@ -2493,13 +2593,15 @@ class StravaIntegrationService:
             # Nothing is held for this phone. What became of an authorization
             # it knew is answered by the connection status.
             return {"disconnected": True, "revocationPending": False}
-        record = self._readable_connection(installation_id)
+        authorization_id = self.store.connection_authorization_id(
+            installation_id, include_pending=True,
+        )
         self.store.mark_pending_revocation(installation_id)
         deleted = self._revoke_and_delete(installation_id)
         return {
             "disconnected": True,
             "revocationPending": not deleted,
-            "authorizationId": None if record is None else record.authorization_id,
+            "authorizationId": authorization_id,
             "otherPhones": 0,
             "serverDeleted": deleted,
         }

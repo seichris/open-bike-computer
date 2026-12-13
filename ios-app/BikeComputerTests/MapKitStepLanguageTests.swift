@@ -184,6 +184,65 @@ enum MapKitStepLanguageTests {
         assertEqual(MapKitStepLanguageV1.kind(fromWording: "Keep left at the fork"), .keepLeft,
                     "English keep left is a fork, not a turn")
         assertEqual(MapKitStepLanguageV1.kind(fromWording: "Bear right"), .bearRight, "English bear right")
+        assert(NavigationTurnReaderV1.isEnglish("Turn right onto Grimburgwal"), "English is recognised")
+        assert(NavigationTurnReaderV1.isEnglish("On Main St, turn left"),
+               "leading English street clause is recognised")
+        assert(!NavigationTurnReaderV1.isEnglish("Continuez sur Falmouth Place"),
+               "French Continuez is not the English word continue")
+        assert(!NavigationTurnReaderV1.isEnglish("Vous arriverez à destination"),
+               "a word French shares with English does not make a step English")
+
+        // Terminal vs intermediate arrivals and English maneuver cues (NAV-019).
+        for (side, expectedKind) in [("left", NavigationTurnKindV1.arriveLeft), ("right", .arriveRight)] {
+            for announcement in [
+                "The destination is on your \(side)",
+                "The destination will be on the \(side)",
+                "Destination will be on the \(side)",
+                "Your destination will be on the \(side)"
+            ] {
+                let terminal = normalize(["Continue on Main St", announcement])
+                assertEqual(terminal.map(\.maneuver), [.straight, .arrive],
+                            "terminal destination-side announcement arrives: \(announcement)")
+                assertEqual(terminal.last?.resolvedTurn, NavigationTurnV1(kind: expectedKind),
+                            "terminal destination-side announcement keeps side: \(announcement)")
+                assertEqual(terminal.last?.maneuver.deviceIconID, NavigationIconID.straight,
+                            "destination-side arrival maps to arrival icon rather than turn: \(announcement)")
+                let saved = NavigationTurnReaderV1.turn(fromStored: announcement, maneuver: .arrive)
+                assertEqual(saved, NavigationTurnV1(kind: expectedKind),
+                            "legacy saved destination-side announcement keeps side: \(announcement)")
+            }
+        }
+        let nonTerminalFutureArrival = normalize(["The destination will be on the left", "Arrive at destination"])
+        assert(nonTerminalFutureArrival.first?.maneuver != .arrive,
+               "non-terminal future-tense destination text cannot finish navigation early")
+        assert(normalize(["Arrive at destination", "Arrive at destination"]).first?.maneuver != .arrive,
+               "only a terminal maneuver may finish navigation")
+        let mixed = normalize(["Continue on Wright Street", "Turn right onto Left Bank Road",
+                               "Turn left onto Destination Drive", "Arrive at destination"])
+        assertEqual(mixed.map(\.maneuver), [.straight, .right, .left, .arrive],
+                    "street text cannot supply an action or an arrival")
+        let navCues: [(String, NavigationTurnV1, ManeuverV1)] = [
+            ("Take the exit on the left", .init(kind: .left), .left),
+            ("Take the ramp on the right", .init(kind: .right), .right),
+            ("Take exit 2 on the right onto Oak St", .init(kind: .right, street: "Oak St"), .right),
+            ("Take exit 2 on the left onto Right Ave", .init(kind: .left, street: "Right Ave"), .left),
+            ("On Main St, turn left", .init(kind: .left), .left),
+            ("On Right Bank Road, turn left", .init(kind: .left), .left),
+            ("On Left Bank Road, turn right", .init(kind: .right), .right),
+            ("On Left Bank Road, turn right onto Oak St", .init(kind: .right, street: "Oak St"), .right),
+            ("Continue on The Left Bank", .init(kind: .straight, street: "The Left Bank"), .straight),
+            ("Head north on The Right Way", .init(kind: .depart, street: "The Right Way", heading: .north), .straight),
+            ("Continue toward Marlborough, Left Bank", .init(kind: .straight, toward: "Marlborough, Left Bank"), .straight),
+            ("Continue onto The Destination Drive", .init(kind: .straight, street: "The Destination Drive"), .straight),
+            ("Make uturn when possible", .init(kind: .uTurn), .uTurn)
+        ]
+        for (cue, expectedTurn, expectedManeuver) in navCues {
+            let step = normalize(["Start", cue, "Arrive"])[1]
+            assertEqual(step.maneuver, expectedManeuver, "maneuver cue in \(cue)")
+            assertEqual(step.resolvedTurn, expectedTurn, "parsed turn in \(cue)")
+            let saved = NavigationTurnReaderV1.turn(fromStored: cue, maneuver: expectedManeuver)
+            assertEqual(saved, expectedTurn, "legacy saved cue in \(cue)")
+        }
     }
 
     static func testAppLanguagesClassifyLikeEnglish() {

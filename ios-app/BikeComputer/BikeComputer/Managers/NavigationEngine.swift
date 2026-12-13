@@ -83,10 +83,15 @@ class NavigationEngine: NSObject, ObservableObject {
     private var initialNavigationLocation: CLLocation?
     private var lastDeviceGpsLocation: (location: CLLocation, convertFromMapKitRoute: Bool)?
     private var latestExternalGpsLocation: CLLocation?
+    private var lastLiveFixAt: Date?
     private var hasAcceptedLiveLocation = false
-    private var lastSentGeometrySegmentIndex: Int?
+    private struct SentRouteGeometryState: Equatable {
+        let routeID: UUID
+        let navigationGeneration: UInt32
+        let segmentIndex: Int
+    }
+    private var lastSentGeometry: SentRouteGeometryState?
     private var routeCoordinatesCache: [CLLocationCoordinate2D] = []
-    private var routeProgressMatcher = RouteProgressMatcher()
     private(set) var routeCoordinateExtractionCount = 0
     private var geometrySendInterval: TimeInterval = 2.0
     private var lastGeometrySendTime: Date = .distantPast
@@ -224,8 +229,11 @@ class NavigationEngine: NSObject, ObservableObject {
 
     @discardableResult
     func processExternalLocation(_ location: CLLocation) -> Bool {
-        latestExternalGpsLocation = location
         expireOfflineNavigationIfNeeded()
+        guard NavigationLocationSampleV1(location: location).isUsableLiveFix(at: now(), after: lastLiveFixAt)
+        else { return false }
+        lastLiveFixAt = location.timestamp
+        latestExternalGpsLocation = location
         guard !isSimulationMode else { return false }
         let acceptedRouteLocation: CLLocation?
         if shouldAcceptLiveLocation(location) {
@@ -246,7 +254,8 @@ class NavigationEngine: NSObject, ObservableObject {
     }
     
     /// Start navigation with a given route
-    func startNavigation(with route: MKRoute, isTestMode: Bool = false, initialLocation: CLLocation? = nil) {
+    @discardableResult
+    func startNavigation(with route: MKRoute, isTestMode: Bool = false, initialLocation: CLLocation? = nil) -> Bool {
         // A start taken from GPS comes back to the same fix, even where a
         // mainland-China border makes its MapKit coordinate ambiguous.
         let normalizedInitialLocation = initialLocation.map {
@@ -265,7 +274,7 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Navigation route conversion failed: \(error)")
-            return
+            return false
         }
         do {
             try beginNavigation(
@@ -275,7 +284,9 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Navigation runtime failed to start: \(error)")
+            return false
         }
+        return isNavigating
     }
 
     /// Consume a verified canonical archive directly. No MKDirections, GPX
@@ -285,10 +296,14 @@ class NavigationEngine: NSObject, ObservableObject {
         initialLocation: CLLocation? = nil
     ) throws {
         try archive.validate(purpose: .offlineNavigation, now: now())
+        let usableStart = initialLocation.flatMap { location in
+            NavigationLocationSampleV1(location: location).isUsableLiveFix(at: now(), after: nil)
+                ? location : nil
+        }
         try beginNavigation(
             route: archive.route, mode: .offline, contentHash: archive.contentHash,
             deleteAfter: archive.deleteAfter, isTestMode: false,
-            normalizedInitialLocation: initialLocation
+            normalizedInitialLocation: usableStart
         )
     }
 
@@ -327,6 +342,7 @@ class NavigationEngine: NSObject, ObservableObject {
         stopSimulation()
         stopRideTelemetryTimer()
         navigationRuntime = runtime
+        lastLiveFixAt = mode == .offline ? normalizedInitialLocation?.timestamp : nil
         offlineDeleteAfter = deleteAfter
         usesOfflineArchive = mode == .offline
         currentRoute = sharedRoute
@@ -354,7 +370,7 @@ class NavigationEngine: NSObject, ObservableObject {
         sendTracker.reset()
         initialNavigationLocation = normalizedInitialLocation
         hasAcceptedLiveLocation = normalizedInitialLocation == nil
-        lastSentGeometrySegmentIndex = nil
+        lastSentGeometry = nil
         lastGeometrySendTime = .distantPast
         resetRideTelemetry(startingAt: normalizedInitialLocation)
         updateNavigationSummary(
@@ -365,7 +381,9 @@ class NavigationEngine: NSObject, ObservableObject {
         resetDetourState()
         if mode == .offline, !isTestMode,
            let source = RouteProviderPolicyV1.bicycleDetourRouteSource(sharedRoute.provider) {
-            var engine = SavedRouteDetourEngineV1(route: sharedRoute)
+            var engine = SavedRouteDetourEngineV1(
+                route: sharedRoute, confirmedProgress: runtime.snapshot?.distanceAlongGeometryMeters ?? 0
+            )
             _ = engine.networkChanged(available: detourNetworkAvailable, latestSample: nil, now: now())
             detourEngine = engine
             detourRouteSource = source
@@ -401,11 +419,12 @@ class NavigationEngine: NSObject, ObservableObject {
     }
 
     /// Replace an active route after rerouting without resetting ride telemetry.
+    @discardableResult
     func replaceRoute(
         with route: MKRoute,
         currentLocation: CLLocation
-    ) {
-        guard isNavigating, !isSimulationMode, !usesOfflineArchive else { return }
+    ) -> Bool {
+        guard isNavigating, !isSimulationMode, !usesOfflineArchive else { return false }
 
         let normalizedCurrentLocation = MapKitRouteAdapter.normalizedLocation(
             currentLocation,
@@ -422,7 +441,7 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Replacement route conversion failed: \(error)")
-            return
+            return false
         }
 
         let replacementSnapshot: NavigationSnapshotV1
@@ -436,9 +455,10 @@ class NavigationEngine: NSObject, ObservableObject {
             )
         } catch {
             print("Navigation runtime failed to replace route: \(error)")
-            return
+            return false
         }
         currentRoute = sharedRoute
+        lastLiveFixAt = normalizedCurrentLocation.timestamp
         // A reroute is a different geometry: its profile is resolved anew.
         elevationProgress = nil
         elevationRoute = NavigationElevationRouteV1(
@@ -456,7 +476,7 @@ class NavigationEngine: NSObject, ObservableObject {
         sendTracker.reset()
         initialNavigationLocation = nil
         hasAcceptedLiveLocation = true
-        lastSentGeometrySegmentIndex = nil
+        lastSentGeometry = nil
         lastGeometrySendTime = .distantPast
         onSpokenDirectionsEvent?(.rerouted)
         applyRuntimeSnapshot(
@@ -464,10 +484,11 @@ class NavigationEngine: NSObject, ObservableObject {
             route: sharedRoute,
             currentLocation: normalizedCurrentLocation
         )
-        guard isNavigating else { return }
+        guard isNavigating else { return false }
         resendCurrentDeviceGpsPosition()
 
         print("Navigation route replaced with \(sharedRoute.steps.count) steps")
+        return true
     }
 
     func distanceToCurrentStep(from location: CLLocation) -> CLLocationDistance? {
@@ -517,7 +538,6 @@ class NavigationEngine: NSObject, ObservableObject {
         elevationRoute = nil
         elevationProgress = nil
         routeCoordinatesCache.removeAll(keepingCapacity: false)
-        routeProgressMatcher.reset()
         currentStepIndex = 0
         currentSnapshot = nil
         lastManeuverStepIndex = nil
@@ -526,7 +546,7 @@ class NavigationEngine: NSObject, ObservableObject {
         initialNavigationLocation = nil
         lastDeviceGpsLocation = nil
         hasAcceptedLiveLocation = false
-        lastSentGeometrySegmentIndex = nil
+        lastSentGeometry = nil
         lastGeometrySendTime = .distantPast
         routeRemainingDistance = nil
         routeRemainingTime = nil
@@ -568,7 +588,6 @@ class NavigationEngine: NSObject, ObservableObject {
     }
 
     #if HOST_TESTING
-#if HOST_TESTING
     struct DeviceCourseResolutionForTesting {
         let segmentIndex: Int?
         let fraction: Double?
@@ -578,7 +597,6 @@ class NavigationEngine: NSObject, ObservableObject {
         let cacheCount: Int
     }
     private(set) var lastDeviceCourseForTesting: DeviceCourseResolutionForTesting?
-#endif
 
     func updateSimulationForTesting(timeInterval: TimeInterval) {
         guard isSimulationMode else { return }
@@ -745,7 +763,8 @@ class NavigationEngine: NSObject, ObservableObject {
                                         longitude: currentLocation.coordinate.longitude),
                 to: route.destination.coordinate
             ) < 35
-        if runtimeSnapshot.maneuver == .arrive,
+        if runtimeSnapshot.currentStepIndex == route.steps.count - 1,
+           runtimeSnapshot.maneuver == .arrive,
            runtimeSnapshot.distanceToManeuverMeters < 20,
            isNearOfflineFinish {
             print("Navigation complete!")
@@ -808,13 +827,17 @@ class NavigationEngine: NSObject, ObservableObject {
         location: CLLocation
     ) {
         guard let onSpokenDirectionsEvent else { return }
+        // Give the imminent cue this fix. The planner deduplicates by step,
+        // and a second cue on the same fix could interrupt the turn.
+        let imminent = snapshot.imminentStep
         onSpokenDirectionsEvent(.progress(SpokenDirectionsProgressV1(
             routeID: snapshot.routeID,
             navigationGeneration: snapshot.navigationGeneration,
-            stepIndex: snapshot.currentStepIndex,
-            turn: snapshot.turn ?? NavigationTurnV1(kind: NavigationTurnKindV1(maneuver: snapshot.maneuver)),
-            maneuver: snapshot.maneuver,
-            distanceToManeuverMeters: snapshot.distanceToManeuverMeters,
+            stepIndex: snapshot.currentStepIndex - (imminent == nil ? 0 : 1),
+            turn: imminent?.resolvedTurn ?? snapshot.turn ??
+                NavigationTurnV1(kind: NavigationTurnKindV1(maneuver: snapshot.maneuver)),
+            maneuver: imminent?.maneuver ?? snapshot.maneuver,
+            distanceToManeuverMeters: snapshot.imminentDistanceMeters ?? snapshot.distanceToManeuverMeters,
             speedMetersPerSecond: location.speed,
             isOffRoute: snapshot.offRouteDistanceMeters != nil,
             announcesOffRoute: snapshot.mode == .offline
@@ -979,9 +1002,10 @@ class NavigationEngine: NSObject, ObservableObject {
     /// while detouring (all firmware), the saved route otherwise.
     private func switchDeviceGeometry(to route: NavigationRouteV1) {
         cacheRouteCoordinates(from: route)
-        lastSentGeometrySegmentIndex = nil
+        lastSentGeometry = nil
         lastGeometrySendTime = .distantPast
         sendTracker.reset()
+        courseResolver.reset(epoch: navigationEpoch)
     }
 
     private func applyDetourGuidance(
@@ -990,7 +1014,7 @@ class NavigationEngine: NSObject, ObservableObject {
         savedSnapshot: NavigationSnapshotV1?
     ) {
         if detourEngine?.phase == .following, let detour = detourRuntime.snapshot {
-            applyDetourSnapshot(detour, savedRoute: route, currentLocation: location)
+            applyDetourSnapshot(detour, currentLocation: location)
         } else if let snapshot = savedSnapshot ?? navigationRuntime.snapshot {
             applyRuntimeSnapshot(snapshot, route: route, currentLocation: location)
         }
@@ -998,7 +1022,6 @@ class NavigationEngine: NSObject, ObservableObject {
 
     private func applyDetourSnapshot(
         _ detour: NavigationSnapshotV1,
-        savedRoute: NavigationRouteV1,
         currentLocation: CLLocation
     ) {
         let maneuverSnapshot = NavigationManeuverSnapshot(
@@ -1011,13 +1034,13 @@ class NavigationEngine: NSObject, ObservableObject {
         currentInstruction = Self.displayInstruction(detour, in: .app)
         distanceToManeuver = maneuverSnapshot.distance
         currentIconID = maneuverSnapshot.iconID
-        // Remaining = rest of the detour + saved route beyond the rejoin point.
-        let geometryTotal = detourEngine?.geometry.totalMeters ?? savedRoute.distanceMeters
-        let scale = geometryTotal > 0 ? savedRoute.distanceMeters / geometryTotal : 1
-        let rejoinAlong = (detourEngine?.detourTarget?.distanceAlongMeters ?? 0) * scale
-        let remaining = detour.routeRemainingDistanceMeters + max(savedRoute.distanceMeters - rejoinAlong, 0)
-        lastRouteRemainingMeters = remaining
-        updateNavigationSummary(route: savedRoute, remainingDistance: remaining)
+        if let engine = detourEngine {
+            let trip = engine.tripSnapshot(for: detour, at: currentLocation.timestamp)
+            lastRouteRemainingMeters = trip.routeRemainingDistanceMeters
+            routeRemainingDistance = trip.routeRemainingDistanceMeters
+            expectedArrivalDate = trip.expectedArrival
+            routeRemainingTime = trip.expectedArrival.map { max(0, $0.timeIntervalSince(currentLocation.timestamp)) }
+        }
         if let held = navigationRuntime.snapshot, let along = held.distanceAlongGeometryMeters {
             let progress = NavigationElevationProgressV1(
                 navigationGeneration: held.navigationGeneration,
@@ -1097,7 +1120,7 @@ class NavigationEngine: NSObject, ObservableObject {
     private func resendCurrentRouteGeometry() {
         guard isNavigating, let route = currentRoute, !route.points.isEmpty else { return }
 
-        lastSentGeometrySegmentIndex = nil
+        lastSentGeometry = nil
         lastGeometrySendTime = .distantPast
         sendRouteGeometryIfNeeded(currentLocation: routeGeometryResendLocation(for: route))
     }
@@ -1195,6 +1218,8 @@ class NavigationEngine: NSObject, ObservableObject {
             lastRideLocation = gpsLocation
         }
 
+        // The saved runtime is held during a detour. Its summary is stale.
+        guard detourEngine?.phase != .following else { return }
         if isNavigating, let route = currentRoute, routeLocation != nil,
            let runtimeSnapshot = navigationRuntime.snapshot {
             let remaining = runtimeSnapshot.routeRemainingDistanceMeters
@@ -1260,16 +1285,17 @@ class NavigationEngine: NSObject, ObservableObject {
         let wgsCoordinate = convertFromMapKitRoute
             ? CoordinateConverter.gcj02ToWGS84(coordinate: location.coordinate)
             : location.coordinate
-        let routeProjection = isNavigating
-            ? routeProgressMatcher.projection(
-                to: wgsCoordinate,
-                on: routeCoordinatesCache
-            )
-            : nil
-        let routeBearing = routeProjection.flatMap {
-            RouteGeometryMath.bearing(
-                for: $0,
-                routePoints: routeCoordinatesCache
+        let activeGuidance = activeDeviceGuidance
+        let routeProjection = activeGuidance?.snapshot.projection
+        let routeBearing = routeProjection.flatMap { projection -> CLLocationDirection? in
+            guard let points = activeGuidance?.route.points else { return nil }
+            let index = projection.segmentIndex
+            guard points.indices.contains(index), points.indices.contains(index + 1) else { return nil }
+            let start = points[index]
+            let end = points[index + 1]
+            return NavigationHeading.bearing(
+                from: CLLocationCoordinate2D(latitude: start.latitude, longitude: start.longitude),
+                to: CLLocationCoordinate2D(latitude: end.latitude, longitude: end.longitude)
             )
         }
         let heading = courseResolver.resolve(
@@ -1284,7 +1310,7 @@ class NavigationEngine: NSObject, ObservableObject {
             routeBearing: routeBearing,
             measuredCourse: location.course,
             heading: heading,
-            cacheCount: routeCoordinatesCache.count
+            cacheCount: activeGuidance?.route.points.count ?? routeCoordinatesCache.count
         )
 #endif
         bleManager?.sendGPSPosition(lat: wgsCoordinate.latitude,
@@ -1328,7 +1354,6 @@ extension NavigationEngine {
     private func cacheRouteCoordinates(from route: NavigationRouteV1) {
         guard !route.points.isEmpty else {
             routeCoordinatesCache = []
-            routeProgressMatcher.reset()
             return
         }
         routeCoordinatesCache = route.points.map {
@@ -1337,61 +1362,28 @@ extension NavigationEngine {
                 longitude: $0.longitude
             )
         }
-        routeProgressMatcher.reset()
         routeCoordinateExtractionCount += 1
     }
 
-    func extractSlidingWindowGeometry(currentLocation: CLLocation) -> Data? {
-        guard currentRoute != nil,
-              !routeCoordinatesCache.isEmpty,
-              let projection = routeProgressMatcher.projection(
-                to: currentLocation.coordinate,
-                on: routeCoordinatesCache
-              ) else { return nil }
-        return extractSlidingWindowGeometry(
-            currentLocation: currentLocation,
-            projection: projection
-        )
-    }
-
-    private func extractSlidingWindowGeometry(
-        currentLocation: CLLocation,
-        projection: RouteGeometryProjection
-    ) -> Data? {
-        let windowPoints = RouteGeometryMath.slidingWindow(
-            riderCoordinate: currentLocation.coordinate,
-            routePoints: routeCoordinatesCache,
-            maximumPointCount: geometryWindowSize,
-            projection: projection
-        )
-        guard !windowPoints.isEmpty else { return nil }
-
-        return compressRoutePoints(windowPoints)
-    }
-
-    private func compressRoutePoints(_ points: [CLLocationCoordinate2D]) -> Data {
-        guard let first = points.first else { return Data() }
-
-        var data = Data()
-        let startLat = Int32(first.latitude * 1_000_000)
-        let startLon = Int32(first.longitude * 1_000_000)
-        withUnsafeBytes(of: startLat.littleEndian) { data.append(contentsOf: $0) }
-        withUnsafeBytes(of: startLon.littleEndian) { data.append(contentsOf: $0) }
-
-        var previousLat = startLat
-        var previousLon = startLon
-        for point in points.dropFirst() {
-            let lat = Int32(point.latitude * 1_000_000)
-            let lon = Int32(point.longitude * 1_000_000)
-            let deltaLat = Int16(clamping: lat - previousLat)
-            let deltaLon = Int16(clamping: lon - previousLon)
-            withUnsafeBytes(of: deltaLat.littleEndian) { data.append(contentsOf: $0) }
-            withUnsafeBytes(of: deltaLon.littleEndian) { data.append(contentsOf: $0) }
-            previousLat = lat
-            previousLon = lon
+    private var activeDeviceGuidance: (route: NavigationRouteV1, snapshot: NavigationSnapshotV1)? {
+        guard isNavigating else { return nil }
+        if detourEngine?.phase == .following {
+            guard let route = detourRuntime.route,
+                  let snapshot = detourRuntime.snapshot else { return nil }
+            return (route, snapshot)
         }
+        guard let route = navigationRuntime.route,
+              let snapshot = navigationRuntime.snapshot else { return nil }
+        return (route, snapshot)
+    }
 
-        return data
+    private var activeDeviceSnapshot: NavigationSnapshotV1? {
+        activeDeviceGuidance?.snapshot
+    }
+
+    func extractSlidingWindowGeometry(currentLocation _: CLLocation) -> Data? {
+        guard let window = activeDeviceSnapshot?.routeWindow, !window.isEmpty else { return nil }
+        return window
     }
 
     func sendRouteGeometryIfNeeded(currentLocation: CLLocation) {
@@ -1402,24 +1394,26 @@ extension NavigationEngine {
             return
         }
 
+        guard let snapshot = activeDeviceSnapshot,
+              let projection = snapshot.projection else { return }
+        let sameGeometrySpace = lastSentGeometry?.routeID == snapshot.routeID &&
+            lastSentGeometry?.navigationGeneration == snapshot.navigationGeneration
         let currentTime = now()
-        guard currentTime.timeIntervalSince(lastGeometrySendTime) >= geometrySendInterval else { return }
-        guard let projection = routeProgressMatcher.projection(
-            to: currentLocation.coordinate,
-            on: routeCoordinatesCache
-        ) else { return }
+        if sameGeometrySpace {
+            guard currentTime.timeIntervalSince(lastGeometrySendTime) >= geometrySendInterval else { return }
+        }
         guard RouteGeometryTransmissionPolicy.shouldSend(
             currentSegmentIndex: projection.segmentIndex,
-            lastSentSegmentIndex: lastSentGeometrySegmentIndex,
+            lastSentSegmentIndex: sameGeometrySpace ? lastSentGeometry?.segmentIndex : nil,
             maximumPointCount: geometryWindowSize
         ) else { return }
-        guard let geometryData = extractSlidingWindowGeometry(
-            currentLocation: currentLocation,
-            projection: projection
-        ) else { return }
-
+        guard let geometryData = extractSlidingWindowGeometry(currentLocation: currentLocation) else { return }
         guard bleManager.sendRouteGeometry(geometryData) else { return }
         lastGeometrySendTime = currentTime
-        lastSentGeometrySegmentIndex = projection.segmentIndex
+        lastSentGeometry = SentRouteGeometryState(
+            routeID: snapshot.routeID,
+            navigationGeneration: snapshot.navigationGeneration,
+            segmentIndex: projection.segmentIndex
+        )
     }
 }

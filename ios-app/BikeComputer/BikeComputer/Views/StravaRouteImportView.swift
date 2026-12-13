@@ -5,6 +5,7 @@ struct StravaRouteImportView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var routeURLText = ""
     @State private var showDisconnectConfirmation = false
+    @State private var confirmedTarget: String?
     @State private var initialCompletionSequence: UInt?
 
     private var parsedRouteURL: StravaRouteURLV1? {
@@ -15,9 +16,9 @@ struct StravaRouteImportView: View {
         NavigationView {
             Form {
                 if coordinator.isRouteCatalogAuthorized {
+                    privacySection
                     routeCatalogSection
                     routeURLSection
-                    privacySection
 
                     if let error = coordinator.errorMessage {
                         Section {
@@ -30,22 +31,35 @@ struct StravaRouteImportView: View {
                         }
                     }
 
-                    Section {
-                        Button(
-                            "Disconnect Strava and Delete Data",
-                            role: .destructive
-                        ) {
-                            showDisconnectConfirmation = true
-                        }
-                        .disabled(coordinator.activity.isBusy)
-                    } footer: {
-                        Text(
-                            "This removes every Strava route and reload reference from Bicino on iPhone and Apple Watch."
-                        )
-                    }
                 } else {
                     connectSection
                 }
+                if coordinator.canDisconnect {
+                    Section {
+                        Button(role: .destructive) {
+                            if coordinator.disconnectPending {
+                                coordinator.disconnectAndDeleteData(confirmedTarget: nil)
+                            } else {
+                                confirmedTarget = coordinator.disconnectTarget
+                                showDisconnectConfirmation = true
+                            }
+                        } label: {
+                            if coordinator.disconnectPending {
+                                Text("Retry cleanup")
+                            } else if coordinator.hasDisconnectTarget {
+                                Text("Disconnect Strava and Delete Data")
+                            } else {
+                                Text("Delete cached Strava data")
+                            }
+                        }
+                        .disabled(coordinator.activity.isBusy)
+                    } footer: {
+                        if !coordinator.hasDisconnectTarget && !coordinator.disconnectPending {
+                            Text("No verified connection is available. Reopen this screen online to check for a connection and disconnect it.")
+                        }
+                    }
+                }
+                if coordinator.hasDisconnectRequest { cleanupStatus }
             }
             .navigationTitle("Import from Strava")
             .navigationBarTitleDisplayMode(.inline)
@@ -75,17 +89,47 @@ struct StravaRouteImportView: View {
             dismiss()
         }
         .alert(
-            "Disconnect Strava and Delete Data?",
+            confirmedTarget != nil ? "Disconnect Strava and Delete Data?" : "Delete cached Strava data?",
             isPresented: $showDisconnectConfirmation
         ) {
             Button("Cancel", role: .cancel) {}
-            Button("Disconnect and Delete", role: .destructive) {
-                coordinator.disconnectAndDeleteData()
+            Button("Confirm", role: .destructive) {
+                coordinator.disconnectAndDeleteData(confirmedTarget: confirmedTarget)
             }
         } message: {
-            Text(
-                "Bicino will remove its Strava connection, cached routes, and reload references. This does not delete routes on Strava."
-            )
+            if confirmedTarget != nil {
+                Text("Disconnect this phone, remove its cached Strava routes and reload references, and queue Watch and linked library deletions. Check your Bicino library for other copies. Other phones can stay connected. Routes on Strava are unchanged.")
+            } else {
+                Text("Remove cached routes and reload references, and queue Watch and linked library deletions. This leaves any Strava connection intact.")
+            }
+        }
+    }
+
+    private var cleanupStatus: some View {
+        Section("Last cleanup request") {
+            if coordinator.localCleanupComplete {
+                Text("Phone data removed. Watch and linked library deletions depend on sync.")
+            } else {
+                Text("Phone cleanup is pending.")
+            }
+            if let result = coordinator.disconnectReceipt {
+                if result.connectionChanged == true {
+                    Text("A different connection was left unchanged.")
+                }
+                if let count = result.otherPhones, count > 0 {
+                    Text("\(count) other phones remained connected.")
+                } else if result.revocationPending {
+                    Text("This phone was disconnected. Strava revocation was queued for retry.")
+                } else if result.serverDeleted == true {
+                    Text("Bicino deleted the server authorization.")
+                } else {
+                    Text("The previous connection is absent. Server deletion is unconfirmed.")
+                }
+            } else if coordinator.disconnectPending {
+                Text("Cleanup is incomplete. Bicino will retry when the app opens.")
+            } else {
+                Text("Local cleanup only. No connection was revoked.")
+            }
         }
     }
 
@@ -285,7 +329,7 @@ struct StravaRouteImportView: View {
     private var privacySection: some View {
         Section {
             Text(
-                "Bicino reads the selected route's name and geometry, keeps it on this iPhone and paired Apple Watch for seven days for offline navigation, then deletes the route data. You can reload it or disconnect and delete it sooner."
+                "This iPhone and paired Watch cache imported routes for seven days. When signed in, eligible imports sync privately to your Bicino library on bicino.com. The server keeps the name, route, directions and Strava link until deleted. Delete the copy in Saved Routes and sync, or remove it on the website."
             )
             Link("Bicino Privacy Policy", destination: AppPrivacyPolicy.url)
         } header: {

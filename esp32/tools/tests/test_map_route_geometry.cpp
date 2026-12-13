@@ -36,6 +36,16 @@ int main() {
   assert(anchored.size() == 4);
   assert(anchored[3].x == 30.0 && anchored[3].y == 10.0);
 
+  const std::vector<WorldPoint> loop = {
+      {0, 0}, {20, 0}, {20, 0}, {0, 0}, {0, 0}, {0, 20}};
+  anchored.clear();
+  map_route_geometry::emitAnchored(
+      {0, 0}, loop.size(), [&](size_t i) { return loop[i]; },
+      [&](WorldPoint p) { anchored.push_back(p); });
+  assert(anchored.size() == 4);
+  assert(anchored[1].x == 20 && anchored[2].x == 0 && anchored[2].y == 0);
+  assert(anchored[3].x == 0 && anchored[3].y == 20);
+
   assert(!map_route_geometry::closestSegment(
               current, 1, [&](size_t index) { return route[index]; })
               .valid);
