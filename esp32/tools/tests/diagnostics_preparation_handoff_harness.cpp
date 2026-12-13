@@ -1,6 +1,7 @@
 #include "ride_diagnostics_transfer_policy.hpp"
 #include "device_transfer_network_owner.hpp"
 #include "ble_link_snapshot.hpp"
+#include "disconnected_shutdown_policy.hpp"
 #include <atomic>
 #include <cassert>
 #include <cstdio>
@@ -10,7 +11,10 @@ using Seal = ride_diagnostics::transfer_policy::SealPreparation;
 using TaskHandle_t = void *;
 enum eTaskState { eRunning, eSuspended };
 constexpr int pdTRUE = 1, portMAX_DELAY = 0;
-static int mutex, task;
+static int mutex, task, idleAdmissionMux;
+static void portENTER_CRITICAL(int *) {}
+static void portEXIT_CRITICAL(int *) {}
+static disconnected_shutdown_policy::Link idleShutdownLink;
 static void *diagnosticsSessionMutex = &mutex;
 static TaskHandle_t diagnosticsSessionStartTaskHandle = &task;
 static std::atomic<bool> diagnosticsSessionPreparationComplete{true};
@@ -83,6 +87,7 @@ void reset() {
   diagnosticsStorageResult = Storage::ReadyRemovable; diagnosticsSealResult = Seal::Ready;
   deviceTransferHttp.state = {};
   shutdownWritesClosed = false; shutdownWritesInFlight = 0;
+  idleShutdownLink = {};
 }
 int main() {
   processCompletedDiagnosticsSessionStart();
@@ -118,4 +123,14 @@ int main() {
   repliesQuiescent = true;
   assert(pollShutdownQuiescence());
   assert(deletes == 1 && enables == 0 && released == 1);
+  // Manual shutdown closes future admission and waits for in-flight link work.
+  reset(); taskState = eSuspended;
+  assert(idleShutdownLink.reserve(2));
+  assert(!pollShutdownQuiescence());
+  assert(idleShutdownLink.committed && !idleShutdownLink.reserve(2));
+  idleShutdownLink.finishAdmission(true);
+  assert(idleShutdownLink.beginDisconnect());
+  assert(!pollShutdownQuiescence());
+  idleShutdownLink.finishDisconnect(100);
+  assert(pollShutdownQuiescence());
 }

@@ -18,6 +18,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include "ble_radio_policy.hpp"
+#include "disconnected_shutdown_policy.hpp"
 #include "gps_input_freshness.hpp"
 #include "destination_picker_protocol.hpp"
 #include "map_profile_protocol.hpp"
@@ -316,8 +317,10 @@ public:
   void process();
   // Bounded drain of queued inbound BLE commands on the UI task before idle
   // shutdown evaluates whether the device is still in use.
-  uint32_t drainPendingInputsForShutdownCheck();
-  bool tryCommitIdleShutdown(uint32_t observed);
+  disconnected_shutdown_policy::Observation
+  drainPendingInputsForShutdownCheck();
+  bool tryCommitIdleShutdown(
+      disconnected_shutdown_policy::Observation observed);
   bool pollShutdownQuiescence();
 
   /** Queue a fresh map-status snapshot after the renderer learns whether the

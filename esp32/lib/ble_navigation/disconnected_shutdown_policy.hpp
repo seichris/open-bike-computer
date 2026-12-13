@@ -64,6 +64,81 @@ inline uint32_t effectiveTimeoutSeconds(uint32_t configuredTimeoutSeconds,
   return registrationGraceSeconds;
 }
 
+// Up to kMaxSlots accepted connections (1 on single-link profiles, 2 on
+// two-link builds). Serialize admission, teardown, and the irreversible
+// shutdown commit together. Never hold the lock across ownership or BLE IO.
+struct Link {
+  static constexpr uint8_t kMaxSlots = 2;
+
+  uint32_t generation = 0;
+  uint32_t disconnectedMs = 0;
+  uint8_t accepting = 0;
+  uint8_t connected = 0;
+  uint8_t disconnecting = 0;
+  bool committed = false;
+
+  bool reserve(uint8_t maxSlots = 1) {
+    const uint8_t limit = maxSlots > kMaxSlots ? kMaxSlots : maxSlots;
+    if (committed || limit == 0 ||
+        static_cast<uint16_t>(connected) + accepting >= limit) {
+      return false;
+    }
+    ++accepting;
+    return true;
+  }
+
+  void finishAdmission(bool accepted) {
+    if (accepting > 0) --accepting;
+    if (accepted) {
+      if (connected < kMaxSlots) ++connected;
+      ++generation;
+    }
+  }
+
+  bool beginDisconnect() {
+    if (disconnecting >= connected) return false;
+    ++disconnecting;
+    return true;
+  }
+
+  void finishDisconnect(uint32_t nowMs) {
+    if (disconnecting > 0) --disconnecting;
+    if (connected > 0) --connected;
+    disconnectedMs = nowMs;
+    ++generation;
+  }
+
+  void disconnected(uint32_t nowMs) {
+    if (connected > 0) --connected;
+    disconnectedMs = nowMs;
+    ++generation;
+  }
+
+  bool quiescent() const {
+    return accepting == 0 && disconnecting == 0;
+  }
+
+  // Idle shutdown may commit even while a parked device is connected,
+  // provided no admission or teardown is in flight and no link transition
+  // raced the sampled generation.
+  bool commit(uint32_t expected) {
+    if (committed || !quiescent() || generation != expected) return false;
+    committed = true;
+    return true;
+  }
+
+  // Explicit/manual shutdown closes future admission immediately; the barrier
+  // still waits for quiescent() before radio/diagnostics teardown.
+  void closeAdmission() {
+    committed = true;
+  }
+};
+
+struct Observation {
+  uint32_t completedWrites = 0;
+  uint32_t linkGeneration = 0;
+};
+
 // Protocol traffic alone (including repeated settings, status, lease renewals
 // and stationary positions) is deliberately absent from the activity inputs.
 struct Settings {
