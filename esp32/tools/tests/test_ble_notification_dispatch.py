@@ -315,8 +315,13 @@ class BLENotificationDispatchTests(unittest.TestCase):
         self.assertIn("onNimbleHostTask()", scope)
 
     def test_all_resumable_bursts_leave_room_for_control_replies(self):
+        pump = function_body(
+            BLE_SOURCE, "static void pumpPendingDeviceTransferStatusChunks() {"
+        )
+        self.assertIn("sendPendingDeviceTransferStatusChunks();", pump)
+        self.assertNotIn(".nextFrame(", pump)
         for name in ("pumpPendingMapTransferStatusChunks",
-                     "pumpPendingDeviceTransferStatusChunks",
+                     "sendPendingDeviceTransferStatusChunks",
                      "pumpPendingRendererDiagnosticsChunks",
                      "pumpScreenConfigurationNotifications"):
             with self.subTest(producer=name):
