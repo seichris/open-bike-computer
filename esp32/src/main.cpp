@@ -533,6 +533,7 @@ static uint32_t lastPowerButtonHousekeepingMs = 0;
 // be unmounting or a worker may be stuck. The built-in LVGL font needs no SD.
 static lv_obj_t *shutdownDeferredNotice = nullptr;
 static bool shutdownDeferredNoticeShown = false;
+static bool bleStartupAborted = false;
 
 static void prepareShutdownDeferredNotice() {
   shutdownDeferredNotice = lv_obj_create(lv_layer_sys());
@@ -2026,9 +2027,10 @@ void setup() {
   bleNavServer.init("Bicino");
   if (!bleNavServer.ready()) {
     // Leave Stage::Ble incomplete for the retained boot failure counter.
+    bleStartupAborted = true;
     Serial.println("BLE: startup incomplete, rejecting boot");
     firmwareUpdateHttp.rejectRunningApp();
-    power.deviceRestart();
+    power.deviceStartupAbortRestart();
     return;
   }
   boot_diagnostics::completeStage(boot_diagnostics::Stage::Ble);
@@ -2081,7 +2083,7 @@ void loop() {
   usb_recovery_status::process();
   runtime_watchdog_diagnostics::heartbeat(
       runtime_watchdog_diagnostics::Role::Ui);
-  if (power.processShutdown()) {
+  if (power.processShutdown() || bleStartupAborted) {
     delay(shutdownDeferredNoticeShown ? 50 : 5);
     return;
   }

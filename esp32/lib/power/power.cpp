@@ -146,6 +146,11 @@ void Power::deviceRestart() {
   deviceShutdown();
 }
 
+void Power::deviceStartupAbortRestart() {
+  startupAbortRestart_.store(true, std::memory_order_release);
+  deviceRestart();
+}
+
 void Power::configureShutdown(bool (*begin)(), bool (*drain)(),
                               bool (*renderer)(), bool (*accepted)(),
                               bool (*storage)(), uint64_t (*progress)()) {
@@ -193,8 +198,16 @@ bool Power::processShutdown() {
     sealed = ride_diagnostics::pollShutdownQuiescence();
   if (stage == Stage::Storage && stopStorage_ != nullptr)
     storageStopped = stopStorage_();
-  shutdownBarrier_.poll(millis(), drained, renderer, sealed, storageStopped,
-                       acceptedWork_ != nullptr && acceptedWork_());
+  const bool accepted = acceptedWork_ != nullptr && acceptedWork_();
+  const uint32_t now = millis();
+  if (stage == Stage::Deferred &&
+      shutdownBarrier_.failedStage() == Stage::Drain &&
+      drained && !accepted &&
+      startupAbortRestart_.load(std::memory_order_acquire)) {
+    shutdownBarrier_.resumeDeferredDrain(now);
+  }
+  shutdownBarrier_.poll(now, drained, renderer, sealed, storageStopped,
+                       accepted);
   if (shutdownBarrier_.stage() == Stage::Deferred && stage != Stage::Deferred) {
     ride_diagnostics::noteShutdownDeferred(
         static_cast<uint8_t>(shutdownBarrier_.failedStage()));

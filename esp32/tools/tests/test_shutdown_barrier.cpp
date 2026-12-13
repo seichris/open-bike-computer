@@ -66,5 +66,37 @@ int main() {
   wrapped.request(UINT32_MAX - 20U);
   wrapped.poll(4980U, false, false, false, false, false);
   assert(wrapped.stage() == Stage::Deferred && !wrapped.permit());
+
+  // Startup-abort-only deferred-drain recovery: only Deferred(Drain) resumes,
+  // re-entering Renderer with a fresh budget so every remaining stage must ACK.
+  Barrier idle;
+  assert(!idle.resumeDeferredDrain(10U));
+  Barrier deferredDrain;
+  deferredDrain.request(0U);
+  assert(!deferredDrain.resumeDeferredDrain(1U));
+  deferredDrain.poll(5000U, false, false, false, false, false);
+  assert(deferredDrain.stage() == Stage::Deferred &&
+         deferredDrain.failedStage() == Stage::Drain);
+  assert(deferredDrain.resumeDeferredDrain(9000U));
+  assert(deferredDrain.stage() == Stage::Renderer &&
+         deferredDrain.failedStage() == Stage::Idle && !deferredDrain.permit());
+  deferredDrain.poll(9001U, true, true, true, true, false);
+  assert(deferredDrain.stage() == Stage::Diagnostics && !deferredDrain.permit());
+  deferredDrain.poll(9002U, true, true, true, true, false);
+  assert(deferredDrain.stage() == Stage::Storage && !deferredDrain.permit());
+  deferredDrain.poll(9003U, true, true, true, true, false);
+  assert(deferredDrain.permit());
+  assert(!deferredDrain.resumeDeferredDrain(9004U));
+
+  // A later-stage deferral after resuming from Drain remains terminal.
+  Barrier laterFail;
+  laterFail.request(0U);
+  laterFail.poll(5000U, false, false, false, false, false);
+  assert(laterFail.resumeDeferredDrain(7000U));
+  laterFail.poll(12000U, true, false, true, true, false);
+  assert(laterFail.stage() == Stage::Deferred &&
+         laterFail.failedStage() == Stage::Renderer && !laterFail.permit());
+  assert(!laterFail.resumeDeferredDrain(12001U));
+
   std::cout << "shutdown barrier sequencing/fault tests passed\n";
 }

@@ -153,10 +153,12 @@ struct BLENavigationServer {
   (void)deviceName;
   initialized=serverReady;
 } catch (...) {assert(false);}
+bool bleStartupAborted=false;
 int rejected=0, restarted=0, confirmed=0;
 struct {void rejectRunningApp(){++rejected;}} firmwareUpdateHttp;
-struct {void deviceRestart(){++restarted;}} power;
+struct {void deviceStartupAbortRestart(){++restarted;}} power;
 void setup() {
+  bleStartupAborted=false;
 ''' + gate + r'''
   ++confirmed;
 }
@@ -168,21 +170,332 @@ int main() {
   assert(bleNavServer.ready() && !pendingMapInputMutex && !pendingSettingInputs);
   firmware_maintenance::maintenance=bleNavServer.initialized=false;
   setup();
-  assert(!pendingSettingInputs && !confirmed);
+  assert(!pendingSettingInputs && !confirmed && bleStartupAborted);
   psram=true;
   setup();
-  assert(!pendingMapInputMutex && !confirmed && !queueMapInput(Type::Gps,data,8,"native"));
+  assert(!pendingMapInputMutex && !confirmed && bleStartupAborted && !queueMapInput(Type::Gps,data,8,"native"));
   mutexReady=true; serverReady=false;
   setup();
-  assert(!confirmed && rejected==3 && restarted==3);
+  assert(!confirmed && bleStartupAborted && rejected==3 && restarted==3);
   serverReady=true;
   setup();
-  assert(confirmed==1 && bleNavServer.ready());
+  assert(confirmed==1 && !bleStartupAborted && bleNavServer.ready());
   for (auto type:{Type::Gps, Type::Setting, Type::Route})
     assert(queueMapInput(type,data,8,"native"));
   assert(pendingMapInputCount==3 && pendingSettingInputs[42].pending);
   free(pendingGpsInput.data); free(pendingRouteInput.data);
   free(pendingSettingInputs[42].data); free(pendingSettingInputs);
+}
+''')
+
+    def test_ble_init_abort_drains_and_defers_without_ordinary_loop_work(self):
+        gate = section("src/main.cpp", '  bleNavServer.init("Bicino");',
+                       "  boot_diagnostics::completeStage(boot_diagnostics::Stage::Ble)")
+        loop_guard = section("src/main.cpp", "void loop() {",
+                             "  uint32_t now = millis();")
+        power_src = source("lib/power/power.cpp")
+        power_shutdown = power_src[power_src.index("void Power::deviceShutdown() {"):]
+        self.run_cpp(r'''
+#include <cassert>
+#include <cstdint>
+#include "power/power.hpp"
+struct Restarted {};
+struct { void println(const char*) {} void printf(const char*, ...) {} } Serial;
+uint32_t nowMs = 100U;
+uint32_t lastDelayMs = 0U;
+uint32_t millis() { return nowMs; }
+void delay(uint32_t ms) { lastDelayMs = ms; nowMs += ms; }
+int usbRecoveryPolls = 0, watchdogHeartbeats = 0, ordinaryLoopRuns = 0;
+int rejected = 0, confirmed = 0, espRestarts = 0;
+int powerOffCalls = 0, deepSleepCalls = 0;
+int recorderSealedCalls = 0;
+bool recorderSealedOk = false;
+int diagnosticsPolls = 0, diagnosticsPollsRemaining = 0;
+int deferredNotes = 0;
+uint8_t deferredStage = 0;
+namespace usb_recovery_status { void process() { ++usbRecoveryPolls; } }
+namespace runtime_watchdog_diagnostics {
+enum class Role { Ui };
+void heartbeat(Role) { ++watchdogHeartbeats; }
+}
+namespace boot_diagnostics {
+bool safeMode = false;
+bool safeModeActive() { return safeMode; }
+}
+namespace board::startup {
+bool processFirmwareMaintenance() { return false; }
+}
+namespace ride_diagnostics {
+bool pollShutdownQuiescence() {
+  ++diagnosticsPolls;
+  if (diagnosticsPollsRemaining < 0) return false;
+  if (diagnosticsPollsRemaining > 0) {
+    --diagnosticsPollsRemaining;
+    return false;
+  }
+  return true;
+}
+void noteShutdownDeferred(uint8_t stage) {
+  deferredStage = stage;
+  ++deferredNotes;
+}
+}
+namespace sleep_audit {
+void recorderSealed(bool sealed) {
+  recorderSealedOk = sealed;
+  ++recorderSealedCalls;
+}
+}
+struct {
+  void restart() {
+    ++espRestarts;
+    throw Restarted{};
+  }
+} ESP;
+void Power::powerOffPeripherals() { ++powerOffCalls; }
+void Power::powerDeepSleep() { ++deepSleepCalls; }
+''' + power_shutdown + r'''
+static bool shutdownDeferredNoticeShown = false;
+static bool bleStartupAborted = false;
+bool bleReady = false;
+struct {
+  bool initialized = false;
+  void init(const char*) { initialized = bleReady; }
+  bool ready() const { return initialized; }
+} bleNavServer;
+struct {
+  void rejectRunningApp() { ++rejected; }
+} firmwareUpdateHttp;
+static Power *activePower = nullptr;
+#define power (*activePower)
+void setup() {
+''' + gate + r'''
+  ++confirmed;
+}
+''' + loop_guard + r'''
+  ++ordinaryLoopRuns;
+}
+#undef power
+int beginCalls = 0, drainCalls = 0, rendererCalls = 0, storageCalls = 0;
+int drainPollsRemaining = 0, rendererPollsRemaining = 0, storagePollsRemaining = 0;
+int noticeCalls = 0;
+uint8_t noticeStage = 0;
+bool acceptedWork = false;
+bool beginShutdownCb() { ++beginCalls; return true; }
+bool drainShutdownCb() {
+  ++drainCalls;
+  if (drainPollsRemaining < 0) return false;
+  if (drainPollsRemaining > 0) {
+    --drainPollsRemaining;
+    return false;
+  }
+  return true;
+}
+bool rendererShutdownCb() {
+  ++rendererCalls;
+  if (rendererPollsRemaining < 0) return false;
+  if (rendererPollsRemaining > 0) {
+    --rendererPollsRemaining;
+    return false;
+  }
+  return true;
+}
+bool acceptedWorkCb() { return acceptedWork; }
+bool storageShutdownCb() {
+  ++storageCalls;
+  if (storagePollsRemaining < 0) return false;
+  if (storagePollsRemaining > 0) {
+    --storagePollsRemaining;
+    return false;
+  }
+  return true;
+}
+uint64_t progressCb() { return 0; }
+void deferredNoticeCb(uint8_t stage) {
+  noticeStage = stage;
+  ++noticeCalls;
+  shutdownDeferredNoticeShown = true;
+}
+void resetState(Power &instance) {
+  activePower = &instance;
+  instance.configureShutdown(beginShutdownCb, drainShutdownCb,
+                             rendererShutdownCb, acceptedWorkCb,
+                             storageShutdownCb, progressCb);
+  instance.setShutdownDeferredCallback(deferredNoticeCb);
+  nowMs = 100U;
+  lastDelayMs = 0U;
+  usbRecoveryPolls = watchdogHeartbeats = ordinaryLoopRuns = 0;
+  rejected = confirmed = espRestarts = 0;
+  powerOffCalls = deepSleepCalls = recorderSealedCalls = 0;
+  recorderSealedOk = false;
+  diagnosticsPolls = diagnosticsPollsRemaining = 0;
+  deferredNotes = 0;
+  deferredStage = 0;
+  shutdownDeferredNoticeShown = false;
+  bleStartupAborted = false;
+  bleReady = false;
+  bleNavServer.initialized = false;
+  boot_diagnostics::safeMode = false;
+  beginCalls = drainCalls = rendererCalls = storageCalls = 0;
+  drainPollsRemaining = rendererPollsRemaining = storagePollsRemaining = 0;
+  noticeCalls = 0;
+  noticeStage = 0;
+  acceptedWork = false;
+}
+int main() {
+  // 1. Failed BLE init on an already-validated image with delayed drain/stages:
+  //    services essential shutdown polling, prevents ordinary loop work, and
+  //    restarts only after drain, renderer, diagnostics, and storage quiesce.
+  {
+    Power instance;
+    resetState(instance);
+    drainPollsRemaining = 3;
+    rendererPollsRemaining = 2;
+    diagnosticsPollsRemaining = 2;
+    storagePollsRemaining = 2;
+    setup();
+    assert(!bleNavServer.ready() && bleStartupAborted && rejected == 1 &&
+           confirmed == 0 && instance.shutdownPending());
+    bool restarted = false;
+    for (int i = 0; i < 30; ++i) {
+      try {
+        loop();
+      } catch (const Restarted&) {
+        restarted = true;
+        break;
+      }
+      assert(ordinaryLoopRuns == 0 && lastDelayMs == 5U);
+    }
+    assert(restarted && espRestarts == 1 && powerOffCalls == 0 && deepSleepCalls == 0);
+    assert(beginCalls == 1 && drainCalls == 4 && rendererCalls == 3 &&
+           diagnosticsPolls == 3 && storageCalls == 3);
+    assert(recorderSealedCalls == 1 && recorderSealedOk);
+    assert(noticeCalls == 0 && !shutdownDeferredNoticeShown && deferredNotes == 0);
+    assert(ordinaryLoopRuns == 0 && usbRecoveryPolls == 13 &&
+           watchdogHeartbeats == 13 && nowMs < 5000U);
+  }
+  // 2. Failed BLE init with permanently stalled drain (no ACK ever):
+  //    bounds drain via shutdown_barrier, never bypasses storage safety or
+  //    forces ESP.restart(), shows deferred notice once, keeps servicing drain
+  //    polling, and never falls through to ordinary loop work.
+  {
+    Power instance;
+    resetState(instance);
+    drainPollsRemaining = -1;
+    setup();
+    assert(bleStartupAborted && rejected == 1 && confirmed == 0 &&
+           instance.shutdownPending());
+    for (int i = 0; i < 1020; ++i) {
+      loop();
+      assert(ordinaryLoopRuns == 0 && espRestarts == 0);
+    }
+    assert(beginCalls == 1 && drainCalls == 1020);
+    assert(rendererCalls == 0 && diagnosticsPolls == 0 && storageCalls == 0);
+    assert(recorderSealedCalls == 0 && powerOffCalls == 0 && deepSleepCalls == 0);
+    assert(deferredNotes == 1 &&
+           deferredStage == static_cast<uint8_t>(shutdown_barrier::Stage::Drain));
+    assert(noticeCalls == 1 &&
+           noticeStage == static_cast<uint8_t>(shutdown_barrier::Stage::Drain));
+    assert(shutdownDeferredNoticeShown && lastDelayMs == 50U);
+    assert(usbRecoveryPolls == 1020 && watchdogHeartbeats == 1020);
+  }
+  // 3. Failed BLE init with temporarily stalled drain followed by a late ACK:
+  //    defers at the drain deadline, waits for active work to clear, then
+  //    resumes Renderer -> Diagnostics -> Storage and restarts only once every
+  //    shutdown stage acknowledges, without running ordinary loop work.
+  {
+    Power instance;
+    resetState(instance);
+    drainPollsRemaining = -1;
+    rendererPollsRemaining = 1;
+    diagnosticsPollsRemaining = 1;
+    storagePollsRemaining = 1;
+    setup();
+    assert(bleStartupAborted && rejected == 1 && confirmed == 0 &&
+           instance.shutdownPending());
+    for (int i = 0; i < 1005; ++i) {
+      loop();
+      assert(ordinaryLoopRuns == 0 && espRestarts == 0);
+    }
+    assert(deferredNotes == 1 && noticeCalls == 1 && shutdownDeferredNoticeShown);
+    assert(drainCalls == 1005 && rendererCalls == 0 &&
+           diagnosticsPolls == 0 && storageCalls == 0);
+    acceptedWork = true;
+    drainPollsRemaining = 0;
+    loop();
+    assert(drainCalls == 1006 && rendererCalls == 0 && storageCalls == 0 &&
+           espRestarts == 0 && ordinaryLoopRuns == 0);
+    acceptedWork = false;
+    loop();
+    assert(drainCalls == 1007 && rendererCalls == 0 && diagnosticsPolls == 0 &&
+           storageCalls == 0 && espRestarts == 0 && ordinaryLoopRuns == 0);
+    bool restarted = false;
+    for (int i = 0; i < 10; ++i) {
+      try {
+        loop();
+      } catch (const Restarted&) {
+        restarted = true;
+        break;
+      }
+      assert(ordinaryLoopRuns == 0 && espRestarts == 0);
+    }
+    assert(restarted && espRestarts == 1 && powerOffCalls == 0 && deepSleepCalls == 0);
+    assert(drainCalls == 1007 && rendererCalls == 2 &&
+           diagnosticsPolls == 2 && storageCalls == 2);
+    assert(recorderSealedCalls == 1 && recorderSealedOk && ordinaryLoopRuns == 0);
+    assert(deferredNotes == 1 && noticeCalls == 1);
+  }
+  // 4. Normal boot runtime shutdown still services ordinary loop mailboxes
+  //    during Drain, pauses them once Drain completes, and keeps a runtime
+  //    Drain deferral terminal even after a late drain ACK.
+  {
+    Power instance;
+    resetState(instance);
+    bleReady = true;
+    drainPollsRemaining = -1;
+    setup();
+    assert(bleNavServer.ready() && !bleStartupAborted && confirmed == 1 &&
+           !instance.shutdownPending());
+    instance.deviceRestart();
+    loop();
+    assert(ordinaryLoopRuns == 1 && drainCalls == 1);
+    nowMs = 5100U;
+    loop();
+    assert(ordinaryLoopRuns == 2 && drainCalls == 2 &&
+           deferredNotes == 1 && noticeCalls == 1);
+    drainPollsRemaining = 0;
+    for (int i = 0; i < 5; ++i) {
+      loop();
+    }
+    assert(drainCalls == 7 && rendererCalls == 0 &&
+           diagnosticsPolls == 0 && storageCalls == 0);
+    assert(espRestarts == 0 && recorderSealedCalls == 0 &&
+           deferredNotes == 1 && noticeCalls == 1 && ordinaryLoopRuns == 7);
+  }
+  {
+    Power instance;
+    resetState(instance);
+    bleReady = true;
+    drainPollsRemaining = 1;
+    setup();
+    instance.deviceRestart();
+    loop();
+    assert(ordinaryLoopRuns == 1 && drainCalls == 1);
+    loop();
+    assert(ordinaryLoopRuns == 1 && drainCalls == 2 && lastDelayMs == 5U);
+    bool restarted = false;
+    for (int i = 0; i < 10; ++i) {
+      try {
+        loop();
+      } catch (const Restarted&) {
+        restarted = true;
+        break;
+      }
+      assert(ordinaryLoopRuns == 1);
+    }
+    assert(restarted && espRestarts == 1 && rendererCalls == 1 &&
+           diagnosticsPolls == 1 && storageCalls == 1);
+  }
 }
 ''')
 

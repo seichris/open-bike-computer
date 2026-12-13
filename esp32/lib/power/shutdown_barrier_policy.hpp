@@ -21,6 +21,16 @@ public:
     stage_ = Stage::Deferred;
   }
   Stage failedStage() const { return failed_; }
+  // Narrow startup-abort-only recovery: once a deferred drain quiesces, enter
+  // Renderer under a fresh bounded barrier; later stages must still ACK.
+  bool resumeDeferredDrain(uint32_t now) {
+    if (stage_ != Stage::Deferred || failed_ != Stage::Drain) return false;
+    stage_ = Stage::Renderer;
+    failed_ = Stage::Idle;
+    acceptedSeen_ = false;
+    started_ = progress_ = now;
+    return true;
+  }
   void noteProgress(uint32_t now) {
     if (stage_ == Stage::Drain) progress_ = now;
   }
