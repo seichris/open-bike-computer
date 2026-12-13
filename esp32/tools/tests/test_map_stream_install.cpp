@@ -2872,6 +2872,341 @@ void testStartingNewStreamPrunesAbandonedPausedSessions() {
   assert(!exists(root + "/VECTMAP/.maps/abandoned-stream"));
 }
 
+enum class MetadataVerifyFault {
+  None,
+  ZeroSectors,
+  TruncateShort,
+  ReadBackError,
+  SizeMismatch,
+};
+
+class MetadataCheckStorage final : public MapStreamStorage {
+public:
+  MetadataCheckStorage(MetadataVerifyFault fault = MetadataVerifyFault::None,
+                       std::string targetSuffix = {},
+                       size_t zeroBytes = 512,
+                       bool rejectReplace = false)
+      : delegate_(map_transfer::makeDefaultMapStreamStorage()),
+        fault_(fault),
+        targetSuffix_(std::move(targetSuffix)),
+        zeroBytes_(zeroBytes),
+        rejectReplace_(rejectReplace) {}
+
+  bool createDirectories(const std::string &path) override {
+    return delegate_->createDirectories(path);
+  }
+  bool removeTree(const std::string &path) override {
+    closedSyncedTmp_.erase(path);
+    return delegate_->removeTree(path);
+  }
+  bool regularFileSize(const std::string &path, uint64_t &bytes) override {
+    if (endsWith(path, ".tmp")) {
+      assert(closedSyncedTmp_.count(path) != 0);
+      if (endsWith(path, "/.manifest.json.tmp"))
+        sawManifestVerify = true;
+      if (endsWith(path, "/.stream-checkpoint.tmp"))
+        sawCheckpointVerify = true;
+      if (!faultFired_ && fault_ == MetadataVerifyFault::SizeMismatch &&
+          matchesTarget(path)) {
+        faultFired_ = true;
+        if (!delegate_->regularFileSize(path, bytes))
+          return false;
+        bytes = bytes > 0 ? bytes - 1 : 1;
+        return true;
+      }
+    }
+    return delegate_->regularFileSize(path, bytes);
+  }
+  bool readText(const std::string &path, std::string &value,
+                size_t maximumBytes) override {
+    return delegate_->readText(path, value, maximumBytes);
+  }
+  bool forEachDirectoryEntry(
+      const std::string &path,
+      const std::function<bool(
+          const map_transfer::MapStreamDirectoryEntry &)> &callback) override {
+    return delegate_->forEachDirectoryEntry(path, callback);
+  }
+  int openWrite(const std::string &path) override {
+    const int fd = delegate_->openWrite(path);
+    if (fd >= 0) {
+      writePaths_[fd] = path;
+      syncedWriteFds_.erase(fd);
+      closedSyncedTmp_.erase(path);
+    }
+    return fd;
+  }
+  int openRead(const std::string &path) override {
+    if (endsWith(path, ".part"))
+      ++partReadOpens;
+    if (endsWith(path, ".tmp")) {
+      assert(closedSyncedTmp_.count(path) != 0);
+      if (endsWith(path, "/.manifest.json.tmp"))
+        sawManifestVerify = true;
+      if (endsWith(path, "/.stream-checkpoint.tmp"))
+        sawCheckpointVerify = true;
+    }
+    const int fd = delegate_->openRead(path);
+    if (fd >= 0)
+      readPaths_[fd] = path;
+    return fd;
+  }
+  bool read(int descriptor, uint8_t *data, size_t size) override {
+    const auto found = readPaths_.find(descriptor);
+    const std::string path =
+        found == readPaths_.end() ? std::string() : found->second;
+    if (endsWith(path, ".tmp")) {
+      assert(size > 0 && size <= 256 && size < 512);
+      ++metadataReadCalls;
+      maxMetadataRead = std::max(maxMetadataRead, size);
+      if (!faultFired_ && fault_ == MetadataVerifyFault::ReadBackError &&
+          matchesTarget(path)) {
+        faultFired_ = true;
+        return false;
+      }
+    }
+    return delegate_->read(descriptor, data, size);
+  }
+  bool write(int descriptor, const uint8_t *data, size_t size) override {
+    const auto found = writePaths_.find(descriptor);
+    const std::string path =
+        found == writePaths_.end() ? std::string() : found->second;
+    if (endsWith(path, ".tmp")) {
+      assert(size > 0 && size <= 256 && size < 512);
+      ++metadataWriteCalls;
+      maxMetadataWrite = std::max(maxMetadataWrite, size);
+    }
+    return delegate_->write(descriptor, data, size);
+  }
+  bool syncFile(int descriptor) override {
+    const bool ok = delegate_->syncFile(descriptor);
+    if (ok && writePaths_.count(descriptor) != 0)
+      syncedWriteFds_[descriptor] = true;
+    return ok;
+  }
+  bool closeFile(int descriptor) override {
+    const bool ok = delegate_->closeFile(descriptor);
+    const auto writeIt = writePaths_.find(descriptor);
+    if (writeIt != writePaths_.end()) {
+      const std::string path = writeIt->second;
+      writePaths_.erase(writeIt);
+      const bool wasSynced = syncedWriteFds_.erase(descriptor) != 0;
+      if (ok && wasSynced && endsWith(path, ".tmp")) {
+        closedSyncedTmp_[path] = true;
+        if (!faultFired_ && matchesTarget(path)) {
+          if (fault_ == MetadataVerifyFault::ZeroSectors) {
+            faultFired_ = true;
+            std::string content = readFile(path);
+            const size_t zeroCount = std::min(zeroBytes_, content.size());
+            std::fill_n(content.begin(), zeroCount, '\0');
+            writeFile(path, content);
+          } else if (fault_ == MetadataVerifyFault::TruncateShort) {
+            faultFired_ = true;
+            std::string content = readFile(path);
+            assert(!content.empty());
+            content.pop_back();
+            writeFile(path, content);
+          }
+        }
+      }
+    }
+    readPaths_.erase(descriptor);
+    return ok;
+  }
+  bool renamePath(const std::string &from, const std::string &to) override {
+    if (faultFired_ && matchesTarget(from))
+      publishedFaultedTemporary = true;
+    if (rejectReplace_ && exists(to))
+      return false;
+    return delegate_->renamePath(from, to);
+  }
+  bool syncDirectory(const std::string &path) override {
+    return delegate_->syncDirectory(path);
+  }
+
+  bool faultFired() const { return faultFired_; }
+  size_t openDescriptorCount() const {
+    return writePaths_.size() + readPaths_.size();
+  }
+
+  size_t metadataWriteCalls = 0;
+  size_t metadataReadCalls = 0;
+  size_t maxMetadataWrite = 0;
+  size_t maxMetadataRead = 0;
+  size_t partReadOpens = 0;
+  bool sawManifestVerify = false;
+  bool sawCheckpointVerify = false;
+  bool publishedFaultedTemporary = false;
+
+private:
+  static bool endsWith(const std::string &text, const std::string &suffix) {
+    return text.size() >= suffix.size() &&
+           text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
+  }
+  bool matchesTarget(const std::string &path) const {
+    return !targetSuffix_.empty() && endsWith(path, targetSuffix_);
+  }
+
+  std::shared_ptr<MapStreamStorage> delegate_;
+  MetadataVerifyFault fault_;
+  std::string targetSuffix_;
+  size_t zeroBytes_;
+  bool rejectReplace_;
+  bool faultFired_ = false;
+  std::unordered_map<int, std::string> writePaths_;
+  std::unordered_map<int, std::string> readPaths_;
+  std::unordered_map<int, bool> syncedWriteFds_;
+  std::unordered_map<std::string, bool> closedSyncedTmp_;
+};
+
+void testStreamMetadataWritesStaySubSectorAndRejectSilentCorruption() {
+  std::string largeManifestText = "{\"files\":[";
+  constexpr size_t kLargeFileCount = 12;
+  for (size_t i = 0; i < kLargeFileCount; ++i) {
+    if (i != 0)
+      largeManifestText.push_back(',');
+    const std::string name = (i < 10 ? "0" : "") + std::to_string(i);
+    largeManifestText +=
+        "{\"bytes\":8,\"path\":\"VECTMAP/multi/+0000+0000/" + name +
+        ".fmb\",\"sha256\":"
+        "\"8b359fbdc6bda4e7f061783a8ed844e7733d6573881cf302b7d2833981848f7b\"}";
+  }
+  largeManifestText +=
+      "],\"mapId\":\"multi\",\"schemaVersion\":1,\"target\":{\"formatVersion\":1,"
+      "\"minFirmwareVersion\":\"0.0.0\",\"renderer\":\"esp32-fmb\"}}";
+  assert(largeManifestText.size() > 1564);
+
+  VerifiedMapStreamManifest largeManifest;
+  {
+    MapStreamHeader header;
+    header.fileCount = kLargeFileCount;
+    header.payloadBytes = kLargeFileCount * kPayload0.size();
+    assert(map_transfer::parseMapStreamManifest(largeManifestText, header,
+                                                largeManifest.manifest));
+    largeManifest.manifestReceipt = map_transfer::mapStreamManifestReceipt(
+        reinterpret_cast<const uint8_t *>(largeManifestText.data()),
+        largeManifestText.size());
+    largeManifest.signedManifestReceipt = std::string(64, '2');
+    largeManifest.signatureKeyId = "test-key";
+    largeManifest.payloadBytes = header.payloadBytes;
+  }
+  const auto consumeLargeAll = [&](MapStreamInstallSession &session) {
+    for (size_t i = 0; i < kLargeFileCount; ++i) {
+      MapStreamFileView file;
+      assert(map_transfer::mapStreamFileView(largeManifest.manifest,
+                                             largeManifestText, i, file));
+      assert(session.onFileBegin(file, i) ==
+             MapStreamFileAction::VerifyAndConsume);
+      assert(session.onFileData(
+          file, reinterpret_cast<const uint8_t *>(kPayload0.data()),
+          kPayload0.size()));
+      assert(session.onFileEnd(file, i));
+    }
+  };
+
+  // Happy path: every metadata write and post-close verification read stays
+  // <= 256 bytes, while streaming payload .part files are not reread here.
+  {
+    const std::string root = tempRoot();
+    auto storage = std::make_shared<MetadataCheckStorage>();
+    MapStreamInstallSession session(root, "meta-ok", {1, 10000}, {}, storage);
+    assert(session.onManifest(largeManifest, largeManifestText));
+    consumeLargeAll(session);
+    assert(session.onComplete(largeManifest));
+    assert(session.snapshot().state == MapStreamInstallState::Ready);
+    assert(readFile(session.inactiveRoot() + "/.manifest.json") ==
+           largeManifestText);
+    assert(storage->maxMetadataWrite == 256 && storage->maxMetadataRead == 256);
+    assert(storage->metadataWriteCalls > 7 && storage->metadataReadCalls > 7);
+    assert(storage->sawManifestVerify && storage->sawCheckpointVerify);
+    assert(storage->partReadOpens == 0);
+    assert(storage->openDescriptorCount() == 0);
+    std::filesystem::remove_all(root);
+  }
+
+  // Silent multi-sector zeroing (3 full 512-byte sectors zeroed, tail intact)
+  // on a >1,564-byte manifest temporary must be rejected before publication.
+  {
+    const std::string root = tempRoot();
+    std::filesystem::create_directories(root + "/VECTMAP");
+    const std::string oldPointer = "{\"mapId\":\"old\",\"root\":\"/VECTMAP\"}\n";
+    writeFile(root + "/VECTMAP/active-map.json", oldPointer);
+    auto storage = std::make_shared<MetadataCheckStorage>(
+        MetadataVerifyFault::ZeroSectors, "/.manifest.json.tmp", 1536);
+    MapStreamInstallSession session(root, "meta-zero-manifest",
+                                    {UINT64_MAX, UINT64_MAX}, {}, storage);
+    assert(session.onManifest(largeManifest, largeManifestText));
+    consumeLargeAll(session);
+    assert(!session.onComplete(largeManifest));
+    assert(storage->faultFired() && !storage->publishedFaultedTemporary);
+    assert(storage->openDescriptorCount() == 0);
+    assert(session.snapshot().state == MapStreamInstallState::Failed);
+    assert(session.snapshot().errorCode == "stream_manifest_write");
+    assert(!exists(session.inactiveRoot() + "/.manifest.json"));
+    assert(!exists(session.inactiveRoot() + "/.manifest.json.tmp"));
+    assert(!exists(session.inactiveRoot() + "/.ready"));
+    assert(!exists(root + "/VECTMAP/.pending-stream-activation.json"));
+    assert(readFile(root + "/VECTMAP/active-map.json") == oldPointer);
+    std::filesystem::remove_all(root);
+  }
+
+  // Replacing an existing checkpoint: silent zeroing, short truncation,
+  // readback I/O error, and size mismatch must all reject before rename and
+  // preserve the prior verified checkpoint for recovery.
+  const auto manifest = verified();
+  for (const MetadataVerifyFault fault :
+       {MetadataVerifyFault::ZeroSectors, MetadataVerifyFault::TruncateShort,
+        MetadataVerifyFault::ReadBackError, MetadataVerifyFault::SizeMismatch}) {
+    const std::string root = tempRoot();
+    {
+      MapStreamInstallSession first(root, "meta-fault", {1, 10000});
+      assert(first.onManifest(manifest, kManifest));
+      consumeFile(first, manifest, 0, kPayload0,
+                  MapStreamFileAction::VerifyAndConsume);
+      assert(first.snapshot().durableFilePrefix == 1);
+    }
+    const std::string checkpointPath =
+        root + "/VECTMAP/.maps/meta-fault/.stream-checkpoint";
+    const std::string previousCheckpoint = readFile(checkpointPath);
+    {
+      auto storage = std::make_shared<MetadataCheckStorage>(
+          fault, "/.stream-checkpoint.tmp", 512, true);
+      MapStreamInstallSession resumed(root, "meta-fault", {1, 10000}, {},
+                                      storage);
+      assert(resumed.onManifest(manifest, kManifest));
+      assert(resumed.snapshot().durableFilePrefix == 1);
+      consumeFile(resumed, manifest, 0, kPayload0,
+                  MapStreamFileAction::VerifyAndConsume);
+      const MapStreamFileView file1 = fileView(manifest, 1);
+      assert(resumed.onFileBegin(file1, 1) ==
+             MapStreamFileAction::VerifyAndConsume);
+      assert(resumed.onFileData(
+          file1, reinterpret_cast<const uint8_t *>(kPayload1.data()),
+          kPayload1.size()));
+      assert(!resumed.onFileEnd(file1, 1));
+      assert(storage->faultFired() && !storage->publishedFaultedTemporary);
+      assert(storage->openDescriptorCount() == 0);
+      assert(resumed.snapshot().state == MapStreamInstallState::Failed);
+      assert(resumed.snapshot().errorCode == "stream_checkpoint_write");
+      assert(resumed.snapshot().durableFilePrefix == 1);
+      assert(readFile(checkpointPath) == previousCheckpoint);
+      assert(!exists(checkpointPath + ".tmp") &&
+             !exists(checkpointPath + ".bak"));
+    }
+    MapStreamInstallSnapshot recoverable;
+    assert(map_transfer::readRecoverableMapStreamInstall(root, recoverable) ==
+           MapStreamRecoveryResult::Found);
+    assert(recoverable.durableFilePrefix == 1);
+    MapStreamInstallSession retry(root, "meta-fault", {1, 10000});
+    assert(retry.onManifest(manifest, kManifest));
+    assert(retry.snapshot().durableFilePrefix == 1);
+    assert(consumeAll(retry, manifest));
+    assert(retry.onComplete(manifest));
+    assert(retry.snapshot().state == MapStreamInstallState::Ready);
+    std::filesystem::remove_all(root);
+  }
+}
+
 } // namespace
 
 int main() {
@@ -2879,6 +3214,7 @@ int main() {
   testDamagedPreparedPayloadNeverWinsSelection();
   testTransactionRecoveryKeepsCompletedReactivation();
   testMetadataPublicationRejectsSilentCorruption();
+  testStreamMetadataWritesStaySubSectorAndRejectSilentCorruption();
   testActivationSurvivesEverySinglePowerCut();
   testCorruptTerminalJournalRecoveryIsFencedAndPreserved();
   testContourPoiSelectionPointerBeyondTwoKiB();

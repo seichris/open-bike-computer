@@ -1,5 +1,5 @@
 #include "map_operation_journal.hpp"
-#include "../utils/src/descriptor_file.hpp"
+#include "map_file_io.hpp"
 #include <cerrno>
 #include <cstdio>
 #include <memory>
@@ -25,7 +25,9 @@ bool MapOperationStorage::read(unsigned slot,std::vector<uint8_t> &bytes) {
   if (ok) {
     const size_t expected=static_cast<size_t>(status.st_size);
     bytes.resize(expected);
-    const bool complete=descriptor_file::readExact(owner.get(),bytes.data(),expected);
+    const bool complete=forEachMapMetadataChunk(expected, [&](size_t offset, size_t count) {
+      return descriptor_file::readExact(owner.get(),bytes.data()+offset,count);
+    });
     uint8_t trailing=0;
     const ssize_t extra=descriptor_file::readSome(owner.get(),&trailing,1);
     // Size discovery is not authority: reject a short read or later growth.
@@ -41,7 +43,9 @@ bool MapOperationStorage::writeDurable(unsigned slot,const std::vector<uint8_t> 
   if (::mkdir(directory.c_str(),0755)!=0 && errno!=EEXIST) return false;
   descriptor_file::File file(path(slot).c_str(), O_WRONLY|O_CREAT|O_TRUNC);
   if (!file) return false;
-  bool ok=descriptor_file::writeAll(file.get(),bytes.data(),bytes.size());
+  bool ok=forEachMapMetadataChunk(bytes.size(), [&](size_t offset, size_t count) {
+    return descriptor_file::writeAll(file.get(),bytes.data()+offset,count);
+  });
   ok=::fsync(file.get())==0 && ok;
   ok=file.close()==0 && ok;
   // ESP32 FAT/SD fsync + close does NOT prove card-controller persistence.
