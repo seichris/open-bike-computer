@@ -123,6 +123,8 @@ class StravaSendRequest:
     rider_asked: bool = False
     # The rider chose the account connected now for this ride.
     rider_chose_account: bool = False
+    # Persisted before requesting a grant. Older phones omit this.
+    request_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -147,7 +149,7 @@ def parse_send_request(body: bytes, *, now: float) -> StravaSendRequest:
     document = _json_object(body)
     _only_keys(document, {
         "workoutId", "startedAt", "endedAt", "authorizationId", "recordId",
-        "earlierSendStarted", "riderAsked", "riderChoseAccount",
+        "earlierSendStarted", "riderAsked", "riderChoseAccount", "requestId",
     })
     started_at, ended_at = _ride_times(document, now=now)
     authorization_id = document.get("authorizationId")
@@ -165,6 +167,7 @@ def parse_send_request(body: bytes, *, now: float) -> StravaSendRequest:
         ended_at=ended_at,
         authorization_id=authorization_id,
         record_id=record_id,
+        request_id=_workout_id(document["requestId"]) if "requestId" in document else None,
         earlier_send_started=_flag(document, "earlierSendStarted"),
         rider_asked=_flag(document, "riderAsked"),
         rider_chose_account=_flag(document, "riderChoseAccount"),
@@ -265,7 +268,7 @@ class StravaRideService:
         if record is None or record.authorization_id is None:
             raise StravaIntegrationError("strava_not_connected", status_code=401)
         current = record.authorization_id
-        if request.authorization_id != current and not request.rider_chose_account:
+        if request.authorization_id != current:
             # The ride was queued under an authorization this phone no longer
             # stands under. Nothing goes out without the rider's answer.
             return {"answer": "needsRiderOK", "authorizationId": current}
@@ -292,15 +295,16 @@ class StravaRideService:
             # The authorization may have ended, or its token been replaced,
             # while this call read or refreshed it. Its rows are gone then, and
             # nothing may be created under it again.
-            live = connection.execute(
-                "SELECT token_revision FROM connections WHERE authorization_id = ? AND state = 'active'",
-                (current,),
-            ).fetchone()
-            if live is None:
+            link = self.store.linked_authorization(connection, channel, installation_id, current)
+            if link is None or link["grant_id"] != access.connection_id:
                 raise StravaIntegrationError("strava_not_connected", status_code=401)
-            if token_record is not None and int(live[0]) != token_record.token_revision:
-                raise StravaIntegrationError(
-                    "strava_temporarily_unavailable", status_code=503, retry_after_seconds=1,
+            if token_record is not None:
+                if int(link["token_revision"]) != token_record.token_revision:
+                    raise StravaIntegrationError(
+                        "strava_temporarily_unavailable", status_code=503, retry_after_seconds=1,
+                    )
+                permitted = permitted and bool(link["sign_in_confirmed"]) and (
+                    "read_all" not in token_record.bundle.granted_scopes or bool(link["allows_private_routes"])
                 )
             answer = self._decide(
                 connection,
@@ -339,6 +343,27 @@ class StravaRideService:
             connection, authorization_id, request.workout_id,
             request.started_at, request.ended_at,
         )
+        if request.request_id is not None:
+            prior = connection.execute(
+                """
+                SELECT * FROM strava_ride_sends
+                WHERE deployment_channel = ? AND installation_id = ? AND record_id = ? AND request_id = ?
+                """,
+                (channel, installation_id, request.record_id, request.request_id),
+            ).fetchone()
+            if prior is not None:
+                if (ride is None or prior["ride_id"] != ride["ride_id"]
+                        or prior["origin_workout_id"] != request.workout_id):
+                    raise _invalid()
+                if (prior["open"] and permitted and prior["token_revision"] == token_revision
+                        and not request.earlier_send_started and ride["state"] == "sending"):
+                    return {
+                        "answer": "grant", "sendId": prior["send_id"],
+                        "attempt": prior["attempt"], "externalId": ride["external_id"],
+                        "requestId": request.request_id,
+                    }
+                # Closed requests never allocate another send, even on a late replay.
+                return self._answer(ride, now=now)
         if ride is None:
             if request.earlier_send_started and not request.rider_asked:
                 # The phone sent this ride before and the server knows nothing
@@ -369,17 +394,9 @@ class StravaRideService:
             "SELECT * FROM strava_ride_sends WHERE ride_id = ? AND open = 1", (ride["ride_id"],),
         ).fetchone()
         if open_send is not None:
-            same_record = (
-                open_send["deployment_channel"] == channel
-                and open_send["installation_id"] == installation_id
-                and open_send["record_id"] == request.record_id
-            )
-            if not (same_record and not request.earlier_send_started):
-                return self._answer(ride, now=now)
-            # The record that holds this grant shows no send started: the
-            # grant never reached it, or nothing left. The ride is free.
-            self._close_send(connection, open_send, "neverStarted", now=now)
-            ride = self._restore_after_nothing_taken(connection, ride, open_send, now=now)
+            # A second UUID, or a delayed request from the same file, says
+            # nothing about bytes sent under the open grant. Require a report.
+            return self._answer(ride, now=now)
 
         state = ride["state"]
         if state in ("onStrava", "confirming", "sending"):
@@ -456,13 +473,13 @@ class StravaRideService:
             INSERT INTO strava_ride_sends(
                 send_id, ride_id, attempt, deployment_channel, installation_id, record_id,
                 rider_asked, token_revision, prior_state, prior_reason,
-                granted_at, closes_at, open
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                granted_at, closes_at, request_id, origin_workout_id, open
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
             """,
             (
                 send_id, ride["ride_id"], attempt, channel, installation_id, request.record_id,
                 request.rider_asked, token_revision, prior_state, prior_reason,
-                now, now + STRAVA_GRANT_OPEN_SECONDS,
+                now, now + STRAVA_GRANT_OPEN_SECONDS, request.request_id, request.workout_id,
             ),
         )
         connection.execute(
@@ -485,6 +502,7 @@ class StravaRideService:
         return {
             "answer": "grant",
             "sendId": send_id,
+            **({"requestId": request.request_id} if request.request_id else {}),
             "attempt": attempt,
             "externalId": ride["external_id"],
         }
@@ -521,6 +539,10 @@ class StravaRideService:
                 # Only the record file the grant was given to can report on it.
                 raise StravaIntegrationError("strava_send_unknown", status_code=404)
             ride = self._ride(connection, send["ride_id"])
+            link = self.store.linked_authorization(
+                connection, channel, installation_id, send["authorization_id"],
+            )
+            same_account = link is not None and link["grant_id"] == access.connection_id
             latest = connection.execute(
                 "SELECT MAX(attempt) FROM strava_ride_sends WHERE ride_id = ?", (send["ride_id"],),
             ).fetchone()[0]
@@ -528,18 +550,30 @@ class StravaRideService:
                 not send["open"] and send["outcome"] == "noReport"
                 and send["attempt"] == latest and ride["state"] in ("confirming", "couldNotConfirm")
             )
-            if not send["open"] and not late:
-                # Already reported, or a later send decides the ride now.
-                return self._answer(ride, now=now)
+            # Old servers could infer neverStarted from another UUID in
+            # the same file. Preserve a late success across that replacement.
+            if (send["outcome"] in ("neverStarted", "noReport") and send["attempt"] < latest
+                    and report.outcome == "onStrava" and ride["state"] not in ("onStrava", "deletedOnStrava")):
+                connection.execute(
+                    """UPDATE strava_ride_sends SET open = 0, outcome = 'superseded'
+                       WHERE ride_id = ? AND open = 1""",
+                    (send["ride_id"],),
+                )
+            elif not send["open"] and not late:
+                return self._answer(ride, now=now) if same_account else {"answer": "needsRiderOK"}
             self._close_send(connection, send, report.outcome, now=now, upload_id=report.upload_id)
             ride = self._apply(connection, ride, send, report, now=now)
+            if not same_account:
+                # The original athlete keeps the evidence. A different
+                # athlete gets neither the claim nor a token check.
+                return {"answer": "needsRiderOK"}
             if report.outcome == "tokenRefused":
                 check_token_revision = int(send["token_revision"])
             answer = self._answer(ride, now=now)
         if check_token_revision is not None:
             # Strava refused the token: ask it whether the connection stands.
             # A refused refresh deletes everything held for the rider.
-            self._check_connection(access.connection_id, check_token_revision)
+            self._check_connection(access.connection_id, send["authorization_id"], check_token_revision)
         return answer
 
     def _apply(
@@ -584,6 +618,7 @@ class StravaRideService:
         elif outcome == "onStrava":
             self._set(connection, ride_id, now, state="onStrava", reason=None,
                       activity_id=report.activity_id, activity_confirmed_at=now,
+                      confirmed_send_id=send["send_id"] if report.upload_id else None,
                       duplicate_of=None, settled_at=now, strava_ids_given_at=now, **reset)
         elif outcome == "duplicate":
             if report.activity_id is not None and report.activity_id == ride["activity_id"]:
@@ -662,14 +697,14 @@ class StravaRideService:
             self._set(connection, ride["ride_id"], now, state="pending", reason=None)
         return self._ride(connection, ride["ride_id"])
 
-    def _check_connection(self, grant_id: str, token_revision: int) -> None:
-        record = self.store.connection(grant_id)
-        if record is None or record.token_revision != token_revision:
-            # The token was replaced since the grant; the next grant has a new one.
-            return
+    def _check_connection(self, grant_id: str, authorization_id: str, token_revision: int) -> None:
         integration = self.integration
         try:
             with self.store.serialize_provider_mutations():
+                record = self.store.connection(grant_id)
+                if (record is None or record.authorization_id != authorization_id
+                        or record.token_revision != token_revision):
+                    return
                 integration._read_or_refresh_connection(
                     grant_id, refresh_margin_seconds=10 * 365 * 24 * 60 * 60,
                 )
@@ -711,6 +746,9 @@ class StravaRideService:
         rides = []
         with self._immediate() as connection:
             self._close_expired_sends(connection, now=now)
+            channel = integration._caller_channel(installation_id, development)
+            if self.store.linked_authorization(connection, channel, installation_id, current) is None:
+                raise StravaIntegrationError("strava_not_connected", status_code=401)
             for query in queries:
                 ride = self._find_ride(
                     connection, current, query.workout_id, query.started_at, query.ended_at,
@@ -837,7 +875,7 @@ class StravaRideService:
             """
             UPDATE strava_rides
             SET activity_id = NULL, activity_confirmed_at = NULL, duplicate_of = NULL,
-                strava_ids_given_at = NULL
+                strava_ids_given_at = NULL, confirmed_send_id = NULL
             WHERE ride_id = ?
             """,
             (ride_id,),

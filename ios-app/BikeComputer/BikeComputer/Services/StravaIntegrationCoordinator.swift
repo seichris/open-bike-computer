@@ -348,7 +348,7 @@ final class StravaIntegrationCoordinator: ObservableObject {
 
     /// Strava is connected and the rider allowed this app to upload rides.
     var canUploadRides: Bool {
-        connectionStatus.connected && connectionStatus.canUploadActivities
+        connectionStatus.uploadAuthorizationID != nil
     }
 
     func disconnectAndDeleteData(confirmedTarget: String?) {

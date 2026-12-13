@@ -795,7 +795,8 @@ private:
       pausePath_ = PausePath::None;
     }
     if (pausePath_ != PausePath::None &&
-        pauseLatch_.update(nowMs, condition, requiredMs)) {
+        pauseLatch_.update(nowMs, condition, requiredMs,
+                           profile_.maximumFallbackTickGapMs)) {
       return emit(Transition::Pause, nowMs, evidence.mask,
                   evidence.sourceHealthMask,
                   pauseLatch_.beganAtMs());
@@ -847,7 +848,8 @@ private:
     const uint32_t requiredMs =
         directPath ? profile_.sensorResumeMs : profile_.gpsImuResumeMs;
     const bool fallbackReady = resumeLatch_.update(
-        nowMs, directPath || gpsPath, requiredMs);
+        nowMs, directPath || gpsPath, requiredMs,
+        profile_.maximumFallbackTickGapMs);
     if (!watchReady && !fallbackReady && watchSpeedImuSpan &&
         evidence.watchSpeedFresh) {
       return emit(Transition::Resume, nowMs,

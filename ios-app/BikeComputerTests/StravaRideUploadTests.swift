@@ -57,6 +57,10 @@ private nonisolated final class UploadWorld: @unchecked Sendable {
     private var _saved: StravaRideUploadLedger?
     private var _creator = StravaRideCreator.bicinoOne
     private var _storeWorks = true
+    private var _grants: [StravaGrantRequest] = []
+    private var _reports: [StravaSendReport] = []
+    var grants: [StravaGrantRequest] { locked { _grants } }
+    var reports: [StravaSendReport] { locked { _reports } }
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
@@ -98,7 +102,22 @@ private nonisolated final class UploadWorld: @unchecked Sendable {
     func environment(for workoutID: UUID) -> StravaRideUploadEnvironment {
         StravaRideUploadEnvironment(
             now: { self.now },
-            ride: { _ in try self.ride.get() },
+            ride: { id in
+                var ride = try self.ride.get()
+                ride.workoutID = id
+                return ride
+            },
+            currentAuthorization: { "auth_" + String(repeating: "a", count: 32) },
+            grant: { query in
+                self.locked { self._grants.append(query) }
+                return StravaSendGrant(
+                    requestID: query.requestId, authorizationID: query.authorizationId,
+                    sendID: "send_" + String(repeating: "z", count: 32),
+                    externalID: StravaRideUploadAPI.externalID(for: query.workoutId),
+                    credential: .init(accessToken: try self.token.get(), expiresAt: self.now.addingTimeInterval(3600))
+                )
+            },
+            report: { report in self.locked { self._reports.append(report) } },
             accessToken: { try self.token.get() },
             send: { request, body in
                 try self.locked {
@@ -108,9 +127,12 @@ private nonisolated final class UploadWorld: @unchecked Sendable {
                 }.get()
             },
             creator: { _, _ in self.creator },
-            save: { ledger in
+            save: { ledger, previous in
                 self.locked {
                     guard self._storeWorks else { return false }
+                    if self._saved?.recordID == ledger.recordID, self._saved?.revision != previous {
+                        return false
+                    }
                     self._saved = ledger
                     return true
                 }
@@ -141,6 +163,7 @@ private func ledgerWithRides(_ ids: [UUID]) -> StravaRideUploadLedger {
     var ledger = StravaRideUploadLedger()
     var settings = StravaRideUploadSettings()
     settings.enabledSince = at(-60)
+    settings.authorizationID = "auth_" + String(repeating: "a", count: 32)
     ledger.note(ids.enumerated().map { offset, id in
         .init(workoutID: id, startDate: at(Double(offset)), endDate: at(120 + Double(offset)),
               activeDuration: 90, distanceMeters: 500)
@@ -169,9 +192,31 @@ private func gunzip(_ data: Data) -> Data? {
 
 @main
 struct StravaRideUploadTests {
+    static func testLinkedAccountPermissions() throws {
+        var linked = StravaConnectionStatusV1(
+            enabled: true, connected: true, grantedScopes: ["read"],
+            canReadPrivateRoutes: false, connectedAt: rideStart,
+            activityUploadAvailable: true, canUploadActivities: true
+        )
+        for flag in ["", #","signInConfirmed":false"#, #","signInConfirmed":true"#] {
+            let payload = #"{"id":"account-A"\#(flag)}"#
+            linked.authorization = try JSONDecoder().decode(StravaAuthorizationV1.self, from: Data(payload.utf8))
+            expectEqual(linked.authorizationID, "account-A", "disconnect retains linked identity")
+            expectEqual(linked.uploadAuthorizationID, flag.hasSuffix("true") ? "account-A" : nil,
+                        "upload requires confirmed sign-in")
+        }
+        linked.canUploadActivities = false
+        expectEqual(linked.authorizationID, "account-A", "disconnect remains available after revocation")
+        expectEqual(linked.uploadAuthorizationID, nil, "revocation prevents new sends")
+        expectEqual(StravaConnectionStatusV1.unavailable.authorizationID, nil, "no link when disconnected")
+    }
+
     static func main() async {
+        do { try testLinkedAccountPermissions() }
+        catch { expect(false, "authorization decoding failed") }
         await testRunnerSendsOnceAndFollowsStravaToTheActivity()
         await testRunnerNeverRepeatsAnUnansweredUpload()
+        await testGrantAndReportRecovery()
         await testRunnerWaitsForHealthStravaPermissionAndTheRoute()
         await testRunnerSendsNothingWhenItsRecordCannotBeStored()
         await testRunnerStopsAskingAboutAFileStravaNeverFinishes()
@@ -245,10 +290,80 @@ struct StravaRideUploadTests {
         expectEqual(world.requests.filter { $0.request.httpMethod == "POST" }.count, 1, "and was sent exactly once")
     }
 
+    static func testGrantAndReportRecovery() async {
+        let id = sampleRide().workoutID
+        let world = UploadWorld()
+        var ledger = ledgerWithOneRide(id)
+        var env = world.environment(for: id)
+        let original = env.grant
+        world.token = .failure(.unavailable(retryAfterSeconds: nil))
+        await StravaRideUploadRunner.advance(id, in: &ledger, environment: env)
+        guard let saved = world.saved, let first = world.grants.first else {
+            expect(false, "request must be durable before asking")
+            return
+        }
+        expectEqual(first.requestId, saved[id]?.requestID, "grant identity saved before request")
+        ledger = saved
+        world.token = .success("token")
+        env.grant = { query in
+            let response = try await original(query)
+            return StravaSendGrant(requestID: response.requestID, authorizationID: "another",
+                                   sendID: response.sendID, externalID: response.externalID,
+                                   credential: response.credential)
+        }
+        await StravaRideUploadRunner.advance(id, in: &ledger, environment: env)
+        expectEqual(world.grants.last?.requestId, first.requestId, "lost grant reuses the same request")
+        expectEqual(world.uploads, 0, "a grant for another athlete is unusable")
+        env = world.environment(for: id)
+        env.currentAuthorization = { world.grants.count < 3 ? first.authorizationId : "changed" }
+        await StravaRideUploadRunner.advance(id, in: &ledger, environment: env)
+        expectEqual(world.uploads, 0, "account swap after request blocks the file")
+        let stale = ledger
+        env = world.environment(for: id)
+        env.report = { _ in throw StravaRideUploadTransportError.noAnswer }
+        let canonical = StravaRideUploadAPI.externalID(for: UUID())
+        env.grant = { query in
+            let response = try await original(query)
+            return StravaSendGrant(requestID: response.requestID, authorizationID: response.authorizationID,
+                                   sendID: response.sendID, externalID: canonical, credential: response.credential)
+        }
+        world.answer(201, #"{"activity_id":88}"#)
+        await StravaRideUploadRunner.advance(id, in: &ledger, environment: env)
+        expectEqual(world.saved?[id]?.pendingReport?.activityId, "88", "undelivered evidence persisted")
+        expect(world.requests.first?.body?.range(of: Data(canonical.utf8)) != nil, "canonical external ID used")
+        var crossed = stale
+        await StravaRideUploadRunner.advance(id, in: &crossed, environment: env)
+        expectEqual(world.uploads, 1, "a stale copy cannot send again")
+        ledger = world.saved ?? ledger
+        await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: world.environment(for: id))
+        expectEqual(world.reports.last?.outcome, "onStrava", "retry reports after restart")
+        expectEqual(world.uploads, 1, "no second file")
+        expect(ledger[id]?.pendingReport == nil, "acknowledgement stored")
+        var crashed = ledgerWithOneRide(id)
+        let recovery = UploadWorld()
+        crashed.apply(.sendStarted(creator: .appOnly), to: id, now: world.now)
+        crashed.records[0].pendingReport = StravaSendReport(
+            sendId: "send_" + String(repeating: "a", count: 32), recordId: first.recordId, outcome: "unclear"
+        )
+        await StravaRideUploadRunner.runAutomaticWork(on: &crashed, environment: recovery.environment(for: id))
+        expect(recovery.reports.isEmpty, "a second worker cannot report over the live sender")
+        crashed.recoverInterruptedSends(now: world.now)
+        await StravaRideUploadRunner.runAutomaticWork(on: &crashed, environment: recovery.environment(for: id))
+        expectEqual(recovery.reports.last?.outcome, "unclear", "relaunch preserves uncertainty")
+        expectEqual(recovery.uploads, 0, "an interrupted send cannot post on relaunch")
+        var unbound = ledgerWithOneRide(id)
+        unbound.records[0].authorizationID = nil
+        await StravaRideUploadRunner.advance(id, in: &unbound, environment: env)
+        expectEqual(world.uploads, 1, "unbound old record needs a choice")
+        expect(unbound.chooseAccount(first.authorizationId, for: id, now: world.now), "bind explicit choice")
+        expectEqual(unbound[id]?.authorizationID, first.authorizationId, "bind exact destination")
+    }
+
     static func testRunnerNeverRepeatsAnUnansweredUpload() async {
         let id = sampleRide().workoutID
         for (label, script) in [
             ("no answer", { (world: UploadWorld) in world.fail(.noAnswer) }),
+            ("service unavailable", { (world: UploadWorld) in world.answer(503, "{}") }),
             ("a gateway error", { (world: UploadWorld) in world.answer(502, "<html>") }),
             ("Strava's own error", { (world: UploadWorld) in world.answer(500, "{}") }),
             ("an unreadable success", { (world: UploadWorld) in world.answer(201, "<html>") }),
@@ -271,14 +386,13 @@ struct StravaRideUploadTests {
             fresh.now = world.now
             fresh.answer(201, #"{"id":2,"error":"ride.tcx.gz duplicate of activity 21234316","activity_id":null}"#)
             await StravaRideUploadRunner.advance(id, in: &ledger, environment: fresh.environment(for: id))
-            expectEqual(ledger[id]?.state, .done, "\(label): Strava's duplicate answer settles it")
-            expectEqual(ledger[id]?.activityID, 21_234_316, "\(label): with the existing activity")
+            expectEqual(ledger[id]?.state, .checkStrava, "\(label): a duplicate needs verification")
+            expectEqual(fresh.reports.last?.activityId, "21234316", "\(label): report the candidate")
         }
 
         // Requests that provably created nothing are repeated later, unasked.
         for (label, script, wait) in [
             ("not sent", { (world: UploadWorld) in world.fail(.notSent) }, 600.0),
-            ("Strava failed", { (world: UploadWorld) in world.answer(503, "{}") }, 1_800.0),
             ("rate limited", { (world: UploadWorld) in world.answer(429, "{}", retryAfter: "120") }, 120.0),
         ] as [(String, (UploadWorld) -> Void, TimeInterval)] {
             let world = UploadWorld()
@@ -454,8 +568,7 @@ struct StravaRideUploadTests {
         world.now = at(710)
         world.answer(200, #"{"id":7,"error":"There was an error processing your activity.","activity_id":null}"#)
         await StravaRideUploadRunner.runAutomaticWork(on: &ledger, environment: environment)
-        expectEqual(ledger[id]?.state, .failed, "a refusal while processing is a failure")
-        expectEqual(ledger[id]?.detail, "There was an error processing your activity.", "with Strava's reason")
+        expectEqual(ledger[id]?.state, .checkStrava, "unknown wording cannot authorize another file")
 
         typealias Runner = StravaRideUploadRunner
         expectEqual(Runner.wait(nil, otherwise: 600), 600, "no wait given")
@@ -639,6 +752,14 @@ struct StravaRideUploadTests {
             try Data(older.utf8).write(to: store.fileURL)
             expectEqual(try store.load().ledger[id]?.state, .done, "a file without the newer values still opens")
 
+            var next = state.ledger
+            next.recordID = UUID()
+            next.revision = UUID()
+            expect(store.replaceLedger(next, expectedRevision: nil), "first worker acquires a revision")
+            var crossed = next
+            crossed.revision = UUID()
+            expect(!store.replaceLedger(crossed, expectedRevision: nil), "stale worker cannot overwrite it")
+            expectEqual(try store.load().ledger, next, "the winning revision survives")
             try Data("{".utf8).write(to: store.fileURL)
             expectEqual(try store.load(), StravaRideUploadStoredState(),
                         "a damaged file means upload is off, not that every ride is new")
@@ -1107,22 +1228,29 @@ struct StravaRideUploadTests {
         )
         expectEqual(
             outcome(200, #"{"id":5,"error":"ride.tcx.gz duplicate of activity 21234316","status":"There was an error processing your activity.","activity_id":null}"#),
-            .finished(activityID: 21_234_316), "a ride Strava already has is done, not failed"
+            .duplicate(activityID: 21_234_316), "a duplicate needs verification"
         )
         expectEqual(
             outcome(200, #"{"id":5,"error":"ride.tcx.gz duplicate of <a href='/activities/21234316' target='_blank'>Evening Ride</a>","activity_id":null}"#),
-            .finished(activityID: 21_234_316), "the same with a link"
+            .duplicate(activityID: 21_234_316), "the same with a link"
         )
         expectEqual(
             outcome(200, #"{"id":5,"error":"duplicate of an earlier upload","activity_id":null}"#),
-            .finished(activityID: nil), "a duplicate without a number is still on Strava"
+            .duplicate(activityID: nil), "a duplicate without a number needs verification"
         )
         expectEqual(
             outcome(200, #"{"id":5,"error":"The file is <b>empty</b>.","activity_id":null}"#),
-            .refused("The file is empty."), "an error is shown as plain text"
+            .unclear, "unrecognized wording cannot prove refusal"
         )
         expectEqual(outcome(400, #"{"message":"Bad Request","errors":[{"resource":"Upload","field":"file","code":"invalid"}]}"#),
                     .refused("Bad Request"), "a rejected request")
+        expectEqual(outcome(201, #"{"id":7.1}"#), .unavailable, "fractional identifiers are invalid")
+        expectEqual(outcome(201, #"{"id_str":"9007199254740997","id":7}"#),
+                    .processing(uploadID: 9_007_199_254_740_997), "prefer exact identifiers")
+        expectEqual(outcome(404, "{}"), .unclear, "not found cannot authorize another file")
+        expectEqual(outcome(200, #"{"id":7,"status":"The created activity has been deleted."}"#),
+                    .deleted, "deletion takes precedence over processing")
+        expectEqual(outcome(429, #"{"error":"unknown wording"}"#), .unclear, "no blind retry")
         expectEqual(outcome(400, "not json"), .refused("Strava did not accept the ride (400)."), "no message at all")
         expectEqual(outcome(401, #"{"message":"Authorization Error"}"#), .unauthorized, "token not accepted")
         expectEqual(outcome(403, "{}"), .unauthorized, "no permission to upload")

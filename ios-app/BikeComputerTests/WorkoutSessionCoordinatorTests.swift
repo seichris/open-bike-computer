@@ -34,7 +34,7 @@ private final class MemoryHandoffLedger: WorkoutHandoffLedgerPersisting {
     /// The file exists but cannot be read, while writes would still succeed.
     var readFails = false
     func load() throws -> WorkoutHandoffLedger {
-        if fails || readFails { throw WorkoutRecordingStore.StoreError.invalidRecord }
+        if readFails { throw WorkoutRecordingStore.StoreError.invalidRecord }
         return ledger
     }
     func save(_ ledger: WorkoutHandoffLedger) throws {
@@ -122,7 +122,8 @@ private final class FakeWatch: WorkoutWatchRecording {
     func requestAutomaticStartAnnotation(context: WorkoutControlContextV1) -> Bool { true }
 
     func emit(id: UUID, state: WorkoutSessionStateV1, outcome: WorkoutTerminalOutcomeV1? = nil,
-              capturedAt: Date = Date(), moving: Double? = nil, distance: Double? = nil) {
+              capturedAt: Date = Date(), moving: Double? = nil, distance: Double? = nil,
+              terminalEnd: Date? = nil) {
         sequence += 1
         if startDates[id] == nil {
             startDates[id] = date.addingTimeInterval(Double(startDates.count))
@@ -139,7 +140,10 @@ private final class FakeWatch: WorkoutWatchRecording {
                 availability: WorkoutAvailabilityMaskV1()
                     .union(moving == nil ? [] : .elapsedTime)
                     .union(distance == nil ? [] : .cyclingDistance),
-                terminalOutcome: outcome)
+                terminalOutcome: outcome,
+                wallElapsedTime: terminalEnd.map {
+                    WorkoutMetricV1(value: $0.timeIntervalSince(startDates[id]!), unit: .seconds, capturedAt: $0)
+                })
         )], receivedAt: Date())
         precondition(result.rejections.isEmpty && result.acceptedEnvelopes.count == 1,
                      "Fixture must pass real contract and chronological session validation")
@@ -171,7 +175,7 @@ private final class FakePhone: PhoneWorkoutRecording {
         recoveries += 1
         if recoveryFails { throw WorkoutRecordingStore.StoreError.invalidRecord }
         guard let expected, expected.owner == .iphone else { return }
-        let unstarted = expected.startedAt == nil && expected.finishChoice == nil
+        let unstarted = expected.unstartedPhoneReservation
         if recoversMirror, !unstarted { throw WorkoutRecordingStore.StoreError.identityMismatch }
         if unstarted {
             // As in the real recorder: a reservation that never started has
@@ -201,7 +205,7 @@ private final class FakePhone: PhoneWorkoutRecording {
             return
         }
         // Built from the current record, as in the real recorder.
-        next.startedAt = Date()
+        next.confirmStart(at: Date())
         next.phase = .running
         try! persistence.save(next)
         self.record = next
@@ -794,6 +798,88 @@ struct WorkoutSessionCoordinatorTests {
                 persistence: disk, phone: phone, handoffLedger: ledger), watch, phone, disk, ledger)
         }
 
+        for outcome in [WorkoutTerminalOutcomeV1.saved, .discarded] {
+            let (co, ww, _, disk, ledger) = harness()
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            let id = UUID()
+            ww.emit(id: id, state: .running, capturedAt: Date().addingTimeInterval(-10))
+            ww.emit(id: id, state: .ending, capturedAt: Date().addingTimeInterval(-2))
+            check(disk.record?.phase == .finishing, "The Watch is finishing")
+            let (again, mirror, _, _, _) = harness(disk, ledger: ledger)
+            again.recoverIfNeeded()
+            await spin { again.recoveryComplete }
+            check(again.canResolveMissingWatchFinish && !again.continueOnIPhone()
+                  && again.canCheckFitness, "Idle at restart cannot revive a finishing ride")
+            mirror.emit(id: id, state: .ended, outcome: outcome)
+            check(again.record?.phase == .finished && again.record?.finishedChoice ==
+                  (outcome == .saved ? .save : .discard), "The Watch outcome still resolves the finish")
+        }
+
+        for failedMerge in [false, true] {
+            let ledger = MemoryHandoffLedger()
+            let oldID = UUID()
+            ledger.ledger = ledger.ledger.inserting(oldID, at: Date())
+            ledger.readFails = failedMerge
+            let (co, ww, pp, disk, _) = harness(ledger: ledger)
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            let id = UUID()
+            ww.emit(id: id, state: .running, moving: 25, distance: 200)
+            ww.store.disconnect(error: .watchUnavailable)
+            ledger.fails = true
+            check(co.continueOnIPhone(), "Owner guards an uncommitted ledger receipt")
+            await spin { pp.starts == 1 }
+            ledger.readFails = false
+            co.endAndSave()
+            check(!co.resetTerminalPresentation() && !co.requestStart() && disk.record?.phase == .finished,
+                  "Both dismissal paths preserve the only durable receipt")
+            ledger.fails = false
+            check(co.resetTerminalPresentation() && ledger.ledger.contains(oldID)
+                && ledger.ledger.contains(id), "Done retries the receipt before clearing ownership")
+            let (again, mirror, _, _, _) = harness(disk, ledger: ledger)
+            again.recoverIfNeeded()
+            await spin { again.recoveryComplete }
+            mirror.emit(id: id, state: .running, moving: 40, distance: 300)
+            check(again.record == nil, "A late Watch cannot displace the completed handoff")
+        }
+
+        for duringAuthorization in [false, true] {
+            let (co, ww, pp, disk, _) = harness()
+            co.recoverIfNeeded()
+            await spin { co.recoveryComplete }
+            let id = UUID()
+            ww.emit(id: id, state: .running, capturedAt: Date().addingTimeInterval(-10), moving: 25, distance: 200)
+            ww.store.disconnect(error: .watchUnavailable)
+            var suspended: CheckedContinuation<Void, Never>?
+            pp.startWindow = { await withCheckedContinuation { suspended = $0 } }
+            check(co.continueOnIPhone(), "Start with delayed terminal evidence")
+            await spin { suspended != nil }
+            let end = duringAuthorization ? Date() : Date().addingTimeInterval(-2)
+            if !duringAuthorization {
+                suspended?.resume()
+                await spin { pp.starts == 1 }
+            }
+            ww.emit(id: id, state: .ended, outcome: .saved, moving: 40, distance: 300, terminalEnd: end)
+            if duringAuthorization {
+                suspended?.resume()
+                await spin { pp.starts == 1 }
+            }
+            let part = try require(disk.record?.continuation?.watch)
+            check(part.savedInFitness && !part.recordedPastHandoff && part.distanceMeters == 300
+                  && part.endedAt == end, "Terminal evidence counts by end time even across authorization")
+            ww.fitnessLookup = { _, _ in
+                WorkoutSavedInFitness(sessionID: id, startDate: part.startedAt, endDate: end,
+                    duration: 41, distanceMeters: 310, activeKilocalories: 15)
+            }
+            co.checkFitness()
+            await spin { disk.record?.continuation?.watch.fitnessReconciled == true }
+            ww.emit(id: id, state: .ended, outcome: .saved, moving: 40, distance: 300)
+            check(disk.record?.continuation?.watch.distanceMeters == 310 && !co.canCheckFitness
+                  && disk.record?.continuation?.watch.recordedPastHandoff == false,
+                  "A matching Fitness read can complete the saved mirror exactly once")
+        }
+
         // Transient disconnect: Apple Watch stays the recorder.
         let (ride, watch, phone, disk, ledger) = harness()
         ride.recoverIfNeeded()
@@ -963,6 +1049,7 @@ struct WorkoutSessionCoordinatorTests {
             startedAt: Date().addingTimeInterval(-590))
         crashedPart.endedAt = Date().addingTimeInterval(-60)
         var pending = WorkoutRecordingRecord(owner: .iphone, sessionID: UUID(), requestedAt: Date())
+        pending.proposedStart = Date()
         pending.continuation = WorkoutRideContinuation(watch: crashedPart, handoffAt: Date())
         try crashDisk.save(pending)
         crashLedger.ledger = crashLedger.ledger.inserting(crashedWatchID, at: Date())
