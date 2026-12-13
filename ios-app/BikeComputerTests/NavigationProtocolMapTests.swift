@@ -6442,18 +6442,24 @@ extension NavigationProtocolTests {
 
     @MainActor
     static func testCachedMapInstalledIdentityUsesManifestSession() {
-        let url = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("map-1.zip")
+        // Keep the map ID as the filename while isolating concurrent test runs.
+        let suite = "cached-map-identity-\(UUID().uuidString)"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let url = directory.appendingPathComponent("map-1.zip")
         let newManifest = Data("{\"schemaVersion\":1,\"mapId\":\"map-1\",\"revision\":2}".utf8)
         let oldManifest = Data("{\"schemaVersion\":1,\"mapId\":\"map-1\",\"revision\":1}".utf8)
         let zip = makeStoredZip(entries: [
             ("manifest.json", newManifest),
             ("VECTMAP/map-1/+0032+0008/123_456.fmb", Data("map-block".utf8))
         ])
-        try? zip.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try zip.write(to: url)
+        } catch {
+            fatalError("Could not create cached map identity fixture: \(error)")
+        }
 
-        let suite = "cached-map-identity-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let manager = OfflineMapManager(defaults: defaults)
