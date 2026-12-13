@@ -91,6 +91,11 @@ void setupFirmwareMaintenanceMode() {
   // matching the normal startup ordering contract.
   (void)std::fflush(stdout);
   bleNavServer.init("Bicino");
+  if (!bleNavServer.ready()) {
+    Serial.println("FIRMWARE_MAINTENANCE: BLE unavailable, exiting");
+    firmware_maintenance::requestExit();
+    return;
+  }
   power_management::completeStartup();
   Serial.printf(
       "FIRMWARE_MAINTENANCE: ready correlation=%lu internal_free=%u "

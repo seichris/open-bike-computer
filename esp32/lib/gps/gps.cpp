@@ -65,9 +65,9 @@ double Gps::getLon()
  * @brief Apply the parsed fix and an interval's satellite table to gpsData
  *
  */
-void Gps::getGPSData(const GpsSatelliteSnapshot &satellites)
+void Gps::getGPSData(const GpsSatelliteSnapshot &satellites,
+                     uint32_t capturedAtMs)
 {
-  const uint32_t capturedAtMs = millis();
   GpsRideObservation ride;
   ride.source = RidePositionSource::HardwareNmea;
   ride.capturedAtMs = capturedAtMs;

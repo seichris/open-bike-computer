@@ -653,6 +653,41 @@
         "source": "title lv_font_montserrat_24, area y h/2-46..h/2-16 (31 px, one line); Maps::showNoMap maps.cpp:5164-5207 draws into the map canvas, which is centred on the full-screen mapTile (maps.cpp:9019-9024, lv_obj_center) and is the viewport plus >=16 px overscan per side (maps.cpp:5673-5676, maps.hpp:237-244, insets keep a gutter >=16); so the draw areas are at least as wide as the screen and the visible width is the screen width"
       }
     },
+    "MapMemoryLow": {
+      "round466": {
+        "font": 18,
+        "x": 53,
+        "y": 222,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 233,
+        "confidence": "derived",
+        "source": "mainScr.cpp createMainScr centres mapMemoryNotice on mainScreen at width 360 with Montserrat 18."
+      },
+      "rect410x502": {
+        "font": 18,
+        "x": 25,
+        "y": 240,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 205,
+        "confidence": "derived",
+        "source": "mainScr.cpp createMainScr centres mapMemoryNotice on mainScreen at width 360 with Montserrat 18."
+      },
+      "epaper480x800": {
+        "font": 18,
+        "x": 60,
+        "y": 389,
+        "width": 360,
+        "lines": 1,
+        "align": "center",
+        "centerX": 240,
+        "confidence": "derived",
+        "source": "mainScr.cpp createMainScr centres mapMemoryNotice on mainScreen at width 360 with Montserrat 18."
+      }
+    },
     "MapShutdownDeferred": {
       "round466": {
         "font": 14,
@@ -3478,6 +3513,14 @@
       "en": "Shutdown deferred\n\nLeave device powered on",
       "note": "Map screen messages. Shown when the device delays switching off to finish writing. \\n\\n is an empty line.",
       "label": "MapShutdownDeferred",
+      "translations": {}
+    },
+    {
+      "name": "MapMemoryLow",
+      "group": "MapMessages",
+      "en": "Map memory low - retrying",
+      "note": "Map screen. Not enough working memory to show the map. The device will try again automatically.",
+      "label": "MapMemoryLow",
       "translations": {}
     },
     {

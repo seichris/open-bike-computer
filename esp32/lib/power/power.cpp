@@ -9,7 +9,7 @@
 #include "power.hpp"
 #include <SPI.h>
 #include <WiFi.h>
-#include <Wire.h>
+#include "../waveshare_board/i2c_bus.hpp"
 #include <driver/rtc_io.h>
 #include <esp_bt.h>
 #ifndef CONFIG_BT_NIMBLE_ENABLED
@@ -116,7 +116,11 @@ void Power::powerOffPeripherals() {
   // Last use of the PMIC before the bus goes away: only a PWR press from here
   // on may wake the board.
   pwr_key_wake::prepareBeforeBusRelease();
-  Wire.end();
+  if (!waveshare_board::i2c::closeForShutdown()) {
+    shutdownBarrier_.failBusRelease();
+    Serial.println("POWER_BARRIER: bus release failed, sleep inhibited");
+    return;
+  }
   sleep_audit::peripheralsReturned();
 }
 

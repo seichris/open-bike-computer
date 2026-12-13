@@ -16,6 +16,8 @@ enum class Code : uint8_t {
   FontReferencesInvalid,
   RootSwitchFailed,
   WorkerRestartFailed,
+  ResourceRejected,
+  Cancelled,
 };
 
 constexpr const char *name(Code code) {
@@ -40,6 +42,10 @@ constexpr const char *name(Code code) {
     return "font_references_invalid";
   case Code::RootSwitchFailed:
     return "root_switch_failed";
+  case Code::ResourceRejected:
+    return "resource_rejected";
+  case Code::Cancelled:
+    return "cancelled";
   case Code::WorkerRestartFailed:
     return "worker_restart_failed";
   }

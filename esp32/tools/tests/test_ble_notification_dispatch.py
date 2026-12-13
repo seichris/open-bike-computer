@@ -315,13 +315,15 @@ class BLENotificationDispatchTests(unittest.TestCase):
         lock = function_body(
             http, "__attribute__((noinline)) void HttpTransferServer::lockState() const"
         )
-        self.assertIn("xSemaphoreGetMutexHolder(stateMutex_)", lock)
+        self.assertNotIn("xSemaphoreGetMutexHolder", lock)
+        self.assertIn("previous = stateOwner_", lock)
+        self.assertIn("pcTaskGetName(nullptr)", lock)
         self.assertIn("__builtin_return_address(0)", lock)
         self.assertNotIn("recordStateLock(", lock)
         self.assertNotIn("ride_diagnostics::record(", lock)
         unlock = function_body(
             http,
-            "__attribute__((noinline)) void HttpTransferServer::unlockState() const",
+            "__attribute__((noinline)) void HttpTransferServer::unlockState(bool report) const",
         )
         self.assertLess(
             unlock.index("xSemaphoreGive(stateMutex_)"),

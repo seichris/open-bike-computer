@@ -153,6 +153,7 @@ enum class Text : uint16_t {
   MapInsertSdHint,
   MapUploadProgress,
   MapShutdownDeferred,
+  MapMemoryLow,
   FriendsCourseUp,
   FriendsNorthUp,
   EpaperActionsTitle,
@@ -232,7 +233,7 @@ enum class Text : uint16_t {
 
 namespace generated {
 
-// en: 211 strings, 3890 bytes.
+// en: 212 strings, 3916 bytes.
 inline constexpr char kEnglishText[] =
     "Welcome" "\0"  // PairingWelcomeTitle
     "Download the Bicino app\nand add your new device!" "\0"  // PairingWelcomeBody
@@ -371,6 +372,7 @@ inline constexpr char kEnglishText[] =
     "Insert a microSD card and restart" "\0"  // MapInsertSdHint
     "Map Upload Progress:\nStep %u - %u%%" "\0"  // MapUploadProgress
     "Shutdown deferred\n\nLeave device powered on" "\0"  // MapShutdownDeferred
+    "Map memory low - retrying" "\0"  // MapMemoryLow
     "Friends: course up" "\0"  // FriendsCourseUp
     "Friends: north up" "\0"  // FriendsNorthUp
     "Actions" "\0"  // EpaperActionsTitle
@@ -457,13 +459,13 @@ inline constexpr uint16_t kEnglishOffsets[] = {
     1479, 1483, 1500, 1509, 1520, 1532, 1545, 1554, 1577, 1609, 1631, 1651,
     1672, 1694, 1703, 1737, 1754, 1783, 1813, 1833, 1856, 1872, 1887, 1905,
     1923, 1938, 1957, 1991, 2014, 2039, 2068, 2100, 2127, 2146, 2173, 2186,
-    2207, 2223, 2256, 2290, 2326, 2369, 2388, 2406, 2414, 2422, 2431, 2444,
-    2460, 2465, 2490, 2529, 2561, 2592, 2637, 2678, 2707, 2752, 2782, 2816,
-    2826, 2847, 2864, 2890, 2908, 2931, 2942, 2960, 2981, 3002, 3018, 3030,
-    3035, 3042, 3048, 3068, 3083, 3096, 3119, 3131, 3161, 3176, 3190, 3196,
-    3201, 3219, 3233, 3245, 3261, 3274, 3281, 3297, 3329, 3355, 3381, 3406,
-    3450, 3504, 3528, 3567, 3616, 3640, 3665, 3694, 3739, 3769, 3790, 3793,
-    3799, 3811, 3819, 3832, 3843, 3858, 3885,
+    2207, 2223, 2256, 2290, 2326, 2369, 2395, 2414, 2432, 2440, 2448, 2457,
+    2470, 2486, 2491, 2516, 2555, 2587, 2618, 2663, 2704, 2733, 2778, 2808,
+    2842, 2852, 2873, 2890, 2916, 2934, 2957, 2968, 2986, 3007, 3028, 3044,
+    3056, 3061, 3068, 3074, 3094, 3109, 3122, 3145, 3157, 3187, 3202, 3216,
+    3222, 3227, 3245, 3259, 3271, 3287, 3300, 3307, 3323, 3355, 3381, 3407,
+    3432, 3476, 3530, 3554, 3593, 3642, 3666, 3691, 3720, 3765, 3795, 3816,
+    3819, 3825, 3837, 3845, 3858, 3869, 3884, 3911,
 };
 
 struct Table {

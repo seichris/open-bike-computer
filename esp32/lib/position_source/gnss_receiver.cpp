@@ -8,6 +8,7 @@
 #include <HardwareSerial.h>
 
 #include <type_traits>
+#include <atomic>
 
 #include "../gps/gps.hpp"
 #include "../waveshare_board/i2c_bus.hpp"
@@ -24,6 +25,26 @@ static_assert(kUart || kI2c, "a fitted receiver needs a transport");
 
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 GnssStatus state;
+gnss_motion::Detector detector; // sole writer is the reader task
+gnss_motion::Snapshot publishedMotion;
+std::atomic<bool> stopRequested{false};
+std::atomic<bool> stopped{false};
+// Setup and loop own the handle. After the terminal ACK the task stays
+// parked until reset, so a concurrent wake never addresses a deleted task.
+TaskHandle_t readerHandle = nullptr;
+uint32_t lastAttemptMs = 0;
+uint32_t retryMs = 0;
+bool resetNeedsRelease = false; // setup, then reader, then UI after ACK
+
+bool stopping() { return stopRequested.load(std::memory_order_acquire); }
+
+bool waitForStop(uint32_t ms) {
+  if (!stopping()) {
+    const TickType_t ticks = pdMS_TO_TICKS(ms);
+    ulTaskNotifyTake(pdTRUE, ticks ? ticks : 1);
+  }
+  return stopping();
+}
 NmeaLineValidator validator;
 bool probeReported = false;
 uint8_t firstBytes[32] = {};
@@ -145,7 +166,7 @@ void printBoot(const char *probeState) {
              static_cast<unsigned long>(s.fixes),
              static_cast<unsigned>(s.satellites),
              static_cast<unsigned>(GPS.sat_count),
-             static_cast<unsigned>(fix.status),
+             static_cast<unsigned>(s.fixStatus),
              static_cast<unsigned long>(decodeCompleted),
              static_cast<unsigned long>(decodeInvalid),
              static_cast<unsigned long>(typeCounts[kRmc]),
@@ -173,16 +194,22 @@ void releaseReset() {
                    : "not controllable (expander write failed)");
 }
 
-// Pulses the receiver's RESET (active low) through the expander: a module
-// that never produced a byte may be held by a stale reset or need a restart.
+// The reader owns the line until it publishes stopped.
+bool finishReset() {
+  if (resetNeedsRelease)
+    resetNeedsRelease = !waveshare_board::tca9554::setPin(
+        board::gnss::resetExpanderPin, true);
+  return !resetNeedsRelease;
+}
+
 void pulseReset(const char *reason) {
-  if (!board::gnss::resetViaExpander)
+  if (stopping() || !board::gnss::resetViaExpander)
     return;
   const bool ok =
       waveshare_board::tca9554::setPin(board::gnss::resetExpanderPin, false);
-  delay(100);
-  const bool released =
-      waveshare_board::tca9554::setPin(board::gnss::resetExpanderPin, true);
+  resetNeedsRelease = true;
+  delay(100); // Always complete the pulse, including during shutdown.
+  const bool released = finishReset();
   portENTER_CRITICAL(&mux);
   ++state.resetPulses;
   const uint32_t pulses = state.resetPulses;
@@ -267,10 +294,9 @@ uint32_t consume(const uint8_t *data, size_t len) {
 // record (gps.gpsData) and the parser's `fix` global that getGPSData()
 // reads; the reader writes neither. A fix without a valid position is never handed over,
 // so the phone keeps the record while the receiver has none.
-portMUX_TYPE handoffMux = portMUX_INITIALIZER_UNLOCKED;
 gps_fix pendingFix;
 GpsSatelliteSnapshot pendingSatellites;
-bool pendingFixReady = false;
+uint32_t consumedGeneration = 0;
 
 // Takes every fix the parser completed: counts it, tells the arbiter, and
 // hands a valid one to the main loop.
@@ -280,16 +306,22 @@ void drainFixes() {
     const bool fixValid = parsed.status >= gps_fix::STATUS_STD &&
                           static_cast<bool>(parsed.valid.location);
     const uint32_t nowMs = millis();
+    // Observe every interval before coalescing the map mailbox. Expire
+    // prior motion first so a long outage cannot join two moving runs.
+    detector.tick(nowMs);
+    detector.observe({nowMs, fixValid, fixValid && parsed.valid.speed,
+                      parsed.valid.speed ? float(parsed.speed_kph()) : 0.0F,
+                      fixValid ? double(parsed.latitude()) : 0.0,
+                      fixValid ? double(parsed.longitude()) : 0.0});
     portENTER_CRITICAL(&mux);
+    publishedMotion = detector.snapshot();
     ++state.fixes;
+    state.fixStatus = static_cast<uint8_t>(parsed.status);
     state.fixValid = fixValid;
     state.satellites = parsed.satellites;
-    if (fixValid)
-      state.lastFixMs = nowMs;
-    portEXIT_CRITICAL(&mux);
     if (fixValid) {
+      state.lastFixMs = nowMs;
       // The satellite table belongs to this interval until the next starts.
-      portENTER_CRITICAL(&handoffMux);
       pendingFix = parsed;
 #ifdef NMEAGPS_PARSE_SATELLITES
       const uint8_t count = GPS.sat_count < NMEAGPS_MAX_SATELLITES
@@ -299,10 +331,8 @@ void drainFixes() {
       for (uint8_t i = 0; i < count; ++i)
         pendingSatellites.views[i] = GPS.satellites[i];
 #endif
-      pendingFixReady = true;
-      portEXIT_CRITICAL(&handoffMux);
     }
-    position_source::noteGnssFix(nowMs, fixValid);
+    portEXIT_CRITICAL(&mux);
     if (fixValid && (!fixReported ||
                      static_cast<uint32_t>(nowMs - lastFixLogMs) >= kFixLogIntervalMs)) {
 #if FIRMWARE_DIAGNOSTICS
@@ -356,7 +386,7 @@ struct UartTransport {
   // next pass (0 while bytes keep arriving) and whether the probe locked.
   uint32_t service(uint32_t nowMs, bool &locked) {
     bool readAny = false;
-    for (;;) {
+    while (!stopping()) {
       uint8_t chunk[64];
       size_t n = 0;
       while (n < sizeof(chunk) && port.available() > 0)
@@ -436,7 +466,7 @@ struct I2cTransport {
   bool step(Step which, uint8_t attempts, uint32_t &waitedMs,
             Fn &&transaction) {
     for (uint8_t attempt = 0; attempt < attempts; ++attempt) {
-      vTaskDelay(pdMS_TO_TICKS(kStepGapMs));
+      if (waitForStop(kStepGapMs)) return false;
       waitedMs += kStepGapMs;
       if (transaction())
         return true;
@@ -478,7 +508,7 @@ struct I2cTransport {
   bool exchange(Step answerStep, const uint8_t (&bytes)[8], uint8_t *data,
                 size_t len) {
     uint32_t waitedMs = 0;
-    for (uint8_t round = 0; round < kRequestRounds; ++round) {
+    for (uint8_t round = 0; round < kRequestRounds && !stopping(); ++round) {
       if (round != 0) {
         portENTER_CRITICAL(&mux);
         ++state.requestRepeats;
@@ -545,6 +575,7 @@ struct I2cTransport {
       return Outcome::noAnswer;
     uint32_t remaining = available;
     while (remaining != 0) {
+      if (stopping()) return Outcome::partial;
       const uint32_t want = remaining < kChunkBytes
                                 ? remaining
                                 : static_cast<uint32_t>(kChunkBytes);
@@ -558,6 +589,7 @@ struct I2cTransport {
                                       static_cast<uint8_t>(want >> 24)};
       if (!exchange(Step::data, dataRequest, chunk, want))
         return received != 0 ? Outcome::partial : Outcome::noAnswer;
+      if (stopping()) return Outcome::partial;
       if (consume(chunk, want) != 0)
         sawValidSentence = true;
       received += want;
@@ -572,6 +604,7 @@ struct I2cTransport {
   uint32_t service(uint32_t /*nowMs*/, bool &locked) {
     size_t received = 0;
     const Outcome outcome = poll(received);
+    if (stopping()) return 0;
     const bool answered = outcome != Outcome::noAnswer;
     portENTER_CRITICAL(&mux);
     ++state.polls;
@@ -599,7 +632,11 @@ using Transport = std::conditional_t<kI2c, I2cTransport, UartTransport>;
 Transport transport;
 
 void readerTask(void *) {
-  for (;;) {
+  while (!stopping()) {
+    if (!finishReset()) {
+      waitForStop(1000);
+      continue;
+    }
     bool locked = false;
     const uint32_t delayMs = transport.service(millis(), locked);
     drainFixes();
@@ -612,8 +649,12 @@ void readerTask(void *) {
       printBoot("ok");
     }
 #endif
-    vTaskDelay(delayMs == 0 ? 1 : pdMS_TO_TICKS(delayMs));
+    waitForStop(delayMs);
   }
+  // No more peripheral accesses. The UI may retry a failed reset release
+  // after observing this handoff, but must keep Drain closed until it succeeds.
+  stopped.store(true, std::memory_order_release);
+  for (;;) vTaskSuspend(nullptr);
 }
 }  // namespace
 
@@ -682,33 +723,75 @@ void begin() {
 }
 
 void startTask() {
-  xTaskCreatePinnedToCore(readerTask, "GNSS", kTaskStackBytes, nullptr, 1,
-                          nullptr, 0);
+  if (readerHandle || stopping()) return;
+  const uint32_t now = millis();
+  if (now - lastAttemptMs < retryMs) return;
+  lastAttemptMs = now;
+  TaskHandle_t task = nullptr;
+  const bool started = xTaskCreatePinnedToCore(
+      readerTask, "GNSS", kTaskStackBytes, nullptr, 1, &task, 0) == pdPASS;
+  if (started) readerHandle = task;
+  portENTER_CRITICAL(&mux);
+  state.readerStarted = started;
+  if (!started) ++state.startFailures;
+  portEXIT_CRITICAL(&mux);
+  if (!started) {
+    retryMs = retryMs == 0 ? 1000U : retryMs >= 30000U ? 60000U : 2U * retryMs;
+    Serial.println("GNSS: reader unavailable, retry scheduled");
+  }
+}
+
+bool pollShutdownQuiescence() {
+  if (!stopRequested.exchange(true, std::memory_order_acq_rel) && readerHandle)
+    xTaskNotifyGive(readerHandle);
+  if (readerHandle && !stopped.load(std::memory_order_acquire)) return false;
+  if (!resetNeedsRelease) return true;
+  static uint8_t attempts = 0;
+  if (attempts >= 3) return false; // Drain times out without permission
+  ++attempts;
+  return finishReset();
 }
 
 GnssStatus status() { return snapshot(); }
 
+gnss_motion::Snapshot motion() {
+  portENTER_CRITICAL(&mux);
+  auto current = publishedMotion;
+  portEXIT_CRITICAL(&mux);
+  current.expire(millis());
+  return current;
+}
+
 bool applyPendingFix() {
+  if (stopping()) return false;
+  if (!readerHandle) startTask();
   GpsSatelliteSnapshot satellites;
   gps_fix parsed;
-  bool ready = false;
-  portENTER_CRITICAL(&handoffMux);
-  if (pendingFixReady) {
+  // This is the commit point. Only the UI owner writes gpsData. A newer
+  // invalid interval retires the old generation even with no valid payload.
+  portENTER_CRITICAL(&mux);
+  Arbiter current;
+  current.gnssFitted = true;
+  current.noteGnss(state.lastFixMs, state.fixValid);
+  const bool held = current.gnssHolds(millis());
+  const bool ready = held && consumedGeneration != state.fixes;
+  const uint32_t capturedAtMs = state.lastFixMs;
+  consumedGeneration = state.fixes;
+  if (ready) {
     parsed = pendingFix;
     satellites = pendingSatellites;
-    pendingFixReady = false;
-    ready = true;
   }
-  portEXIT_CRITICAL(&handoffMux);
+  portEXIT_CRITICAL(&mux);
   if (ready) {
-    // getGPSData() and getLat()/getLon() read the parser's `fix` global,
-    // which only this task writes.
     fix = parsed;
-    gps.getGPSData(satellites);
-  } else if (!snapshot().fixValid) {
-    // The receiver lost its fix: clear its indicator. The phone's positions
-    // own the record again once the arbiter's hold has passed.
-    isGpsFixed = false;
+    gps.getGPSData(satellites, capturedAtMs);
+  } else if (!held) {
+    if (isGpsFixed) {
+      isGpsFixed = false;
+      publishHardwareGpsRideObservation({});
+      if (gps.presentationSample.source == RidePositionSource::HardwareNmea)
+        gps.presentationSample = {};
+    }
   }
   return ready;
 }
@@ -721,6 +804,8 @@ namespace position_source::gnss_receiver {
 
 void begin() {}
 void startTask() {}
+bool pollShutdownQuiescence() { return true; }
+gnss_motion::Snapshot motion() { return {}; }
 GnssStatus status() { return GnssStatus{}; }
 bool applyPendingFix() { return false; }
 

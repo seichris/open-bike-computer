@@ -8,6 +8,7 @@
 
 #include "mainScr.hpp"
 #include "../../battery/battery.hpp"
+#include "../../power/power.hpp"
 #include "../../gps/gps.hpp"
 #include "../../tft/tft.hpp"
 #include "mainScreenRegistry.hpp"
@@ -60,6 +61,7 @@ uint8_t activeTile = 0;       // Current active tile
 
 extern Gps gps;
 extern Battery battery;
+extern Power power;
 
 
 lv_obj_t *navTile;
@@ -73,6 +75,7 @@ lv_obj_t *worldRadioTile;
 lv_obj_t *elevationTile;
 lv_obj_t *mapTile;
 
+static lv_obj_t *mapMemoryNotice;
 static lv_obj_t *mapGuidanceOverlay;
 static lv_obj_t *mapGuidanceStreet;
 static lv_obj_t *mapGuidanceArrow;
@@ -932,10 +935,29 @@ static void updateMapGuidanceOverlay() {
   }
 }
 
+static void showMapMemoryNotice(bool visible) {
+  if (!mapMemoryNotice ||
+      visible != lv_obj_has_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN))
+    return;
+  if (visible) {
+    lv_obj_move_foreground(mapMemoryNotice);
+    lv_obj_clear_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
 static bool prepareVisibleMapUpdate(uint32_t nowMs) {
-  if (!isMapBackedTile(activeTile) || !mapView.hasMapCanvas()) {
+  if (!isMapBackedTile(activeTile) || power.shutdownPending()) {
+    showMapMemoryNotice(false);
     return false;
   }
+  if (!mapView.hasMapCanvas() || mapView.surfaceRetryPending())
+    mapView.createMapScrSprites();
+  const bool waiting = !mapView.hasMapCanvas() || mapView.surfaceRetryPending();
+  showMapMemoryNotice(waiting || (mapView.blockMemoryPressure() &&
+      (mapTileTransition.pending || !mapView.hasPublishedMapFrame())));
+  if (waiting) return false;
 
   applyMapRotationForTile(static_cast<tileName>(activeTile));
 
@@ -2200,6 +2222,21 @@ void createMainScr() {
 #if MAP_POIS_RUNTIME_ENABLED
   nearby_screen::createNearbyScreen();
 #endif
+
+  // Reserve the failure message before PSRAM is under pressure. It must
+  // remain visible even while the destination tile awaits its first frame.
+  mapMemoryNotice = lv_label_create(mainScreen);
+  if (mapMemoryNotice) {
+    lv_obj_set_style_text_font(mapMemoryNotice, &lv_font_montserrat_18, 0);
+    lv_obj_set_style_text_color(mapMemoryNotice, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(mapMemoryNotice, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(mapMemoryNotice, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_align(mapMemoryNotice, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(mapMemoryNotice, 360);
+    lv_label_set_text_static(mapMemoryNotice, tr(Text::MapMemoryLow));
+    lv_obj_center(mapMemoryNotice);
+    lv_obj_add_flag(mapMemoryNotice, LV_OBJ_FLAG_HIDDEN);
+  }
 
   // Map Tile Events
   lv_obj_add_event_cb(mapTile, updateMap, LV_EVENT_VALUE_CHANGED, NULL);

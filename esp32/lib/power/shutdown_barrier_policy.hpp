@@ -5,7 +5,7 @@
 // Pure, host-tested policy. A deadline NEVER grants permission. A failed boot
 // remains closed to new transfers; continuing ordinary UI work cannot reset it.
 namespace shutdown_barrier {
-enum class Stage : uint8_t { Idle, Drain, Renderer, Diagnostics, Storage, Ready, Deferred };
+enum class Stage : uint8_t { Idle, Drain, Renderer, Diagnostics, Storage, Ready, Deferred, Bus };
 class Barrier {
 public:
   void request(uint32_t now) {
@@ -16,6 +16,10 @@ public:
   Stage stage() const { return stage_; }
   bool requested() const { return stage_ != Stage::Idle; }
   bool permit() const { return stage_ == Stage::Ready; }
+  void failBusRelease() {
+    failed_ = Stage::Bus;
+    stage_ = Stage::Deferred;
+  }
   Stage failedStage() const { return failed_; }
   void noteProgress(uint32_t now) {
     if (stage_ == Stage::Drain) progress_ = now;

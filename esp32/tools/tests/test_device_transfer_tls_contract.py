@@ -29,11 +29,11 @@ BLE_SOURCE = (
 class DeviceTransferTLSContractTests(unittest.TestCase):
     def test_generic_status_resumes_when_notification_queue_is_full(self):
         notify = BLE_SOURCE[
-            BLE_SOURCE.index("static void notifyGenericTransferStatus(") :
+            BLE_SOURCE.index("static void sendGenericTransferStatus(") :
             BLE_SOURCE.index("static void notifyRendererDiagnosticsStatus(")
         ]
         pump = notify[
-            notify.index("static void pumpPendingDeviceTransferStatusChunks(") :
+            notify.index("static void sendPendingDeviceTransferStatusChunks(") :
         ]
         self.assertIn("pendingDeviceTransferStatusChunks.active()", notify)
         self.assertIn(

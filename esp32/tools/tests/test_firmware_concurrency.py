@@ -39,6 +39,263 @@ class FirmwareConcurrencyTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_transfer_snapshot_allocation_unwinds_server_and_tls_locks(self):
+        http = section("lib/device_transfer/device_transfer_http.cpp",
+                       "HttpTransferStatus HttpTransferServer::status() const",
+                       "  std::string baseUrl;")
+        self.run_cpp(r'''
+#include "device_transfer/snapshot_lock.hpp"
+#include <cassert>
+#include <cstdint>
+#include <cstdlib>
+#include <new>
+#include <string>
+int fault=-1;
+void *operator new(size_t bytes) {
+  if(fault>=0 && fault--==0) throw std::bad_alloc();
+  if(void *p=std::malloc(bytes)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept {std::free(p);}
+#if defined(__cpp_sized_deallocation)
+void operator delete(void *p,size_t) noexcept {std::free(p);}
+#endif
+using TransferFailureRecord=int;
+using NetworkStartResult=int;
+using NetworkOperationOwner=int;
+using HttpTransferStatus=void;
+struct HttpTransferServer {
+  mutable int lock=0;
+  void lockState() const {assert(!lock); lock=1;}
+  void unlockState() const {assert(lock==1); lock=0;}
+  void lockTlsIdentity() const {assert(!lock); lock=2;}
+  void unlockTlsIdentity() const {assert(lock==2); lock=0;}
+  int configured_=0, enabled_=0, startedAp_=0, startedStation_=0, port_=0,
+      hotspotFallback_=0, transferGeneration_=0, errorSequence_=0, lastTransferFailure_=0,
+      lastUsefulTrafficMs_=0, statusRevision_=0, minimumInternalFree_=0, minimumInternalLargest_=0,
+      minimumDmaFree_=0, minimumDmaLargest_=0, minimumPsramFree_=0, minimumPsramLargest_=0,
+      workerStackHighWaterBytes_=0, networkStart_=0, requestInProgress_=0, currentRequestAuthorized_=0;
+  NetworkOperationOwner *networkOperationOwner_=nullptr;
+  std::string mode_=std::string(80,'x'), apSsid_=mode_, apPassphrase_=mode_, networkTransport_=mode_,
+      networkSsid_=mode_, hotspotFallbackReason_=mode_, sessionToken_=mode_, lastErrorCode_=mode_,
+      lastErrorMessage_=mode_, resourcePhase_=mode_;
+  struct Identity {
+    std::string certificateSha256=std::string(80,'y');
+    uint32_t version=1;
+    const Identity &active() const {return *this;}
+    const Identity &pending() const {return *this;}
+  } tlsIdentityStore_;
+  void status() const;
+};
+''' + http + r'''
+}
+int main() {
+  HttpTransferServer s;
+  for(int i=0;i<12;++i) {
+    fault=i;
+    try { s.status(); assert(false); } catch(const std::bad_alloc&) {}
+    assert(!s.lock);
+    s.status();
+    assert(!s.lock);
+  }
+}
+''')
+
+    def test_ble_boot_requires_riding_mailboxes_before_confirmation(self):
+        ble = "lib/ble_navigation/ble_navigation.cpp"
+        prefix = section(ble, "void BLENavigationServer::init(",
+                         '  Serial.println("BLE: Initializing NimBLE server...')
+        gate = section("src/main.cpp", '  bleNavServer.init("Bicino");',
+                       "  boot_diagnostics::completeStage(boot_diagnostics::Stage::Ble)")
+        self.assertLess(source("src/main.cpp").index(gate),
+                        source("src/main.cpp").index("firmwareUpdateHttp.markRunningAppValid()"))
+        self.run_cpp(r'''
+#include <new>
+#include <atomic>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+#include "ble_navigation/ride_delivery_protocol.hpp"
+#include "ble_navigation/gps_input_freshness.hpp"
+using StaticSemaphore_t=int;
+using SemaphoreHandle_t=int*;
+int screenConfigurationMutexStorage=0, mapRenderSettings=0;
+int *screenConfigurationMutex=nullptr;
+bool psram=false, mutexReady=false, serverReady=false;
+namespace firmware_maintenance {bool maintenance=false; bool active(){return maintenance;}}
+void loadSettingsFromNVS() {}
+namespace screen_configuration {bool initialize(int){return true;}}
+constexpr int MALLOC_CAP_SPIRAM=1, MALLOC_CAP_8BIT=2, portMAX_DELAY=-1;
+void *heap_caps_malloc(size_t n,int) {return psram ? malloc(n) : nullptr;}
+struct { void println(const char*) {} void printf(const char*,...) {} } Serial;
+''' + section(ble, "enum class PendingMapInputType", "static void noteRideDeliveryMember") + r'''
+int *xSemaphoreCreateMutexStatic(int *p) {
+  return p==&pendingMapInputMutexStorage && !mutexReady ? nullptr : p;
+}
+void xSemaphoreGive(int*) {}
+bool takeTrackedMutex(int *p,int,const char*) {return p!=nullptr;}
+struct DeliveryCallbackScope {
+  void beginMailbox(){} void allocated(){} void locked(){} void released(){}
+};
+namespace power_metrics {enum class BlePacketClass{Gps}; void noteBlePacket(BlePacketClass){}}
+namespace ui_scheduler {enum class WakeReason{Ble}; void notify(WakeReason){}}
+uint32_t millis(){return 10;}
+std::atomic<unsigned> ridePayloadGeneration{1};
+bool pendingRouteDeliveryMatchesCurrentLease(const PendingRouteRideDelivery&){return false;}
+void noteRideDeliveryMember(ride_delivery_protocol::CommandMember,ride_delivery_protocol::Result,unsigned){}
+struct BLENavigationServer {
+  bool initialized=false;
+  void init(const char*);
+  bool ready() const {return initialized;}
+} bleNavServer;
+''' + section(ble, "static bool queueMapInput(", "#if defined(WAVESHARE_AMOLED_175)") +
+            prefix + r'''
+  (void)deviceName;
+  initialized=serverReady;
+} catch (...) {assert(false);}
+int rejected=0, restarted=0, confirmed=0;
+struct {void rejectRunningApp(){++rejected;}} firmwareUpdateHttp;
+struct {void deviceRestart(){++restarted;}} power;
+void setup() {
+''' + gate + r'''
+  ++confirmed;
+}
+int main() {
+  using Type=PendingMapInputType;
+  uint8_t data[8]={42};
+  firmware_maintenance::maintenance=serverReady=true;
+  bleNavServer.init("test");
+  assert(bleNavServer.ready() && !pendingMapInputMutex && !pendingSettingInputs);
+  firmware_maintenance::maintenance=bleNavServer.initialized=false;
+  setup();
+  assert(!pendingSettingInputs && !confirmed);
+  psram=true;
+  setup();
+  assert(!pendingMapInputMutex && !confirmed && !queueMapInput(Type::Gps,data,8,"native"));
+  mutexReady=true; serverReady=false;
+  setup();
+  assert(!confirmed && rejected==3 && restarted==3);
+  serverReady=true;
+  setup();
+  assert(confirmed==1 && bleNavServer.ready());
+  for (auto type:{Type::Gps, Type::Setting, Type::Route})
+    assert(queueMapInput(type,data,8,"native"));
+  assert(pendingMapInputCount==3 && pendingSettingInputs[42].pending);
+  free(pendingGpsInput.data); free(pendingRouteInput.data);
+  free(pendingSettingInputs[42].data); free(pendingSettingInputs);
+}
+''')
+
+    def test_wait_report_survives_worker_retirement_and_label_reuse(self):
+        http = "lib/device_transfer/device_transfer_http"
+        self.run_cpp(r'''
+#include <cassert>
+#include <cstdint>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+using portMUX_TYPE=int;
+constexpr int portMUX_INITIALIZER_UNLOCKED=0, configMAX_TASK_NAME_LEN=16;
+constexpr int pdTRUE=1, portMAX_DELAY=-1;
+int depth=0;
+void portENTER_CRITICAL(int*) {assert(++depth==1);}
+void portEXIT_CRITICAL(int*) {assert(--depth==0);}
+uint32_t now=1;
+uint32_t millis() {return now;}
+bool locked=false;
+char name[16]="worker";
+const char *pcTaskGetName(void *task) {assert(!task); return name;}
+namespace ride_diagnostics {
+enum class Level {Warning,Info};
+std::string records;
+void record(Level,const char*,const char*,const char *fields) {
+  assert(!locked && depth==0);
+  records+=fields;
+}
+}
+struct HttpTransferServer {
+  void *stateMutex_=this;
+  void lockState() const;
+  void unlockState(bool report=true) const;
+''' + section(http+".hpp", "  struct StateOwner", "  std::string lastErrorCode_;") + r'''
+} server;
+int xSemaphoreTake(void*,int wait) {
+  if(locked && !wait) return 0;
+  if(locked) {
+    now+=150;
+    std::strcpy(name,"worker");
+    server.unlockState(false);
+    assert(ride_diagnostics::records.empty());
+    std::strcpy(name,"loop");
+  }
+  locked=true;
+  return pdTRUE;
+}
+void xSemaphoreGive(void*) {assert(locked && !depth); locked=false;}
+''' + section(http+".cpp", "static constexpr uint32_t kStateLockReportMs",
+              "void HttpTransferServer::lockTlsIdentity") + r'''
+int main() {
+  server.lockState();
+  std::strcpy(name,"loop");
+  server.lockState();
+  server.unlockState();
+  const auto saved=ride_diagnostics::records;
+  assert(saved.find("worker")!=std::string::npos && saved.find("loop")!=std::string::npos);
+  recordStateLock(false, 150, "other", nullptr);
+  assert(ride_diagnostics::records==saved);
+  recordStateLock(true, 150, "other", nullptr);
+  assert(ride_diagnostics::records!=saved);
+}
+''')
+
+    def test_bus_close_is_exclusive_and_terminal(self):
+        bus = "lib/waveshare_board/i2c_bus.cpp"
+        self.run_cpp(r'''
+#include <cassert>
+#include <cstdint>
+#include "power/shutdown_barrier_policy.hpp"
+bool busy=true, busConfigured=true, busClosed=false, succeed=false;
+int takes=0, ends=0;
+int *busMutex=&takes;
+constexpr int pdTRUE=1, TRANSACTION_TIMEOUT_MS=150;
+void ensureMutex() {}
+int pdMS_TO_TICKS(int ms) { return ms; }
+int xSemaphoreTake(int*,int) { if(busy) return 0; ++takes; return 1; }
+void xSemaphoreGive(int*) { --takes; }
+namespace power_management {
+enum class LockDomain { I2c };
+struct ScopedLock { explicit ScopedLock(LockDomain) {} };
+}
+struct { bool end() { assert(takes==1 && busClosed); ++ends; return succeed; } } Wire;
+''' + section(bus, "class BusLock", "void logFailure") +
+            section(bus, "bool closeForShutdown()", "void configureBus") + r'''
+int main() {
+  assert(!closeForShutdown() && !ends && !busClosed);
+  busy=false;
+  shutdown_barrier::Barrier b;
+  b.request(0);
+  for(int i=1;i<=4;++i) b.poll(i,true,true,true,true,false);
+  assert(b.permit());
+  if (!closeForShutdown()) b.failBusRelease();
+  assert(!b.permit() && b.failedStage()==shutdown_barrier::Stage::Bus);
+  assert(!BusLock().ok());
+  assert(!closeForShutdown() && ends==1 && !busConfigured && !takes);
+  busClosed=false; succeed=true;
+  assert(closeForShutdown() && ends==2);
+  assert(!BusLock().ok());
+}
+''')
+
+    def test_gnss_lifetime_and_delayed_handoff(self):
+        receiver = section("lib/position_source/gnss_receiver.cpp",
+                           "namespace position_source::gnss_receiver {",
+                           "#else  // No receiver")
+        arbiter = source("lib/position_source/position_source.cpp")
+        arbiter = arbiter[arbiter.index("namespace position_source {"):]
+        self.run_cpp(source("tools/tests/gnss_runtime_harness.cpp").replace(
+            "// RECEIVER", receiver + arbiter))
+
     def test_settings_drain_is_bounded_and_fair_under_refill(self):
         drain = section("lib/ble_navigation/ble_navigation.cpp",
                         "static void processPendingMapInputs()", "// ============================================================================")
@@ -345,7 +602,7 @@ int main() { Storage store; assert(store.mountMutex!=nullptr && creations==1); }
                 self.binary_allocation_case(fault)
 
     def test_binary_poi_allocation_failure_and_success(self):
-        for fault in ("poi-allocation", "poi-success"):
+        for fault in ("poi-allocation", "poi-success", "grid", "offset"):
             with self.subTest(fault=fault):
                 self.binary_allocation_case(fault)
 
@@ -356,6 +613,106 @@ int main() { Storage store; assert(store.mountMutex!=nullptr && creations==1); }
         fixture = Path(__file__).with_name("map_read_allocation_harness.cpp").read_text()
         self.run_cpp("#define REAL_BINARY_READER 1\n" +
                      fixture.replace("// PRODUCTION_READER", reader), fault)
+
+    def test_map_surface_admission_retries_without_partial_bindings(self):
+        maps = "lib/maps/src/maps.cpp"
+        production = section(maps, "class MapSurfaceReservation",
+                             "static bool ensureMapForegroundBuffer")
+        production += section(maps, "void Maps::createMapScrSprites()",
+                              "bool Maps::shouldUseRollingRasterWindow")
+        self.run_cpp(source("tools/tests/map_surface_admission_harness.cpp")
+                     .replace("// PRODUCTION", production))
+        owner = section("lib/gui/src/mainScr.cpp", "static bool prepareVisibleMapUpdate",
+                        "  applyMapRotationForTile(")
+        self.assertLess(owner.index("power.shutdownPending()"),
+                        owner.index("mapView.createMapScrSprites()"))
+        self.assertIn("mapView.blockMemoryPressure()", owner)
+
+    def test_viewport_allocation_pressure_never_publishes_partial_coverage(self):
+        blocks = section("lib/maps/src/maps.cpp", "bool Maps::getMapBlocks(",
+                         "bool Maps::admitContours")
+        self.run_cpp(r'''
+#include "maps/src/mapProbeDiagnostics.hpp"
+#include <array>
+#include <atomic>
+#include <cassert>
+#include <memory>
+#include <vector>
+#define MAPIO_TIME_MS() 0
+#define MAPIO_LOG(...) ((void)0)
+#define ESP_LOGI(...) ((void)0)
+#define ESP_LOGE(...) ((void)0)
+#define ESP_LOGW(...) ((void)0)
+constexpr int MAPBLOCK_SIZE_BITS=12, MAPBLOCK_MASK=4095, MAPBLOCKS_MAX=4;
+struct Point32 {
+  int x,y;
+  Point32(int x=0,int y=0):x(x),y(y){}
+};
+struct BBox {Point32 min,max;};
+namespace map_projection { double mercatorScaleForLatitude(double) {return 1;} }
+bool shouldCancelMapRenderWork() {return false;}
+void logMapMemorySnapshot(const char*) {}
+uint32_t millis() {return 7;}
+int live=0, attempts=0;
+bool persist=false;
+struct Maps {
+  struct MapBlock {
+    bool inView=false;
+    Point32 offset;
+    int mercatorScale=1;
+    map_probe_diagnostics::Code readCode=map_probe_diagnostics::Code::Ok;
+    size_t geometryBytes() const {return 4096;}
+    MapBlock(){++live;}
+    ~MapBlock(){--live;}
+  };
+  struct MemCache {
+    std::vector<MapBlock*> blocks;
+    ~MemCache(){for(auto *b:blocks) delete b;}
+  };
+  struct {void invalidate(){}} preparedScene;
+  std::atomic<size_t> cachedBlockCount{0};
+  std::atomic<bool> isMapFound{false},blockMemoryPressure_{false};
+  std::atomic<uint32_t> blockRetrySinceMs_{0};
+  double mercatorY2lat(double v){return v;}
+  int mapBlockBasePath(Point32 p) {return p.x;}
+  MapBlock *readMapBlock(int x) {
+    if(!x && (++attempts==1 || persist)) throw std::bad_alloc();
+    return new MapBlock();
+  }
+  bool getMapBlocks(BBox&,MemCache&);
+};
+''' + blocks + r'''
+int main() {
+  for(int count:{1,2,4}) {
+    for(bool persistent:{false,true}) {
+      Maps m;
+      Maps::MemCache cache;
+      BBox bounds{{0,0},{(count-1)*4096,0}};
+      assert(live==0);
+      for(int i=1;i<count;++i) {
+        auto *b=new Maps::MapBlock;
+        b->offset.x=i*4096;
+        cache.blocks.push_back(b);
+      }
+      auto *offscreen=new Maps::MapBlock;
+      offscreen->offset.x=-4096;
+      cache.blocks.push_back(offscreen);
+      attempts=0; persist=persistent;
+      m.isMapFound=count==1;
+      assert(m.getMapBlocks(bounds,cache)==!persistent);
+      assert(attempts==2 && live==count-int(persistent));
+      assert(m.blockMemoryPressure_==persistent && m.cachedBlockCount==unsigned(live));
+      if(persistent) {
+        assert(m.isMapFound==(count==1));
+        persist=false;
+        assert(m.getMapBlocks(bounds,cache) && live==count);
+      }
+      assert(m.isMapFound);
+      for(auto *b:cache.blocks) assert(b->inView && b->offset.x>=0);
+    }
+  }
+}
+''')
 
     def test_map_read_ordinary_and_cancelled_ownership(self):
         for fault in ("success", "cancel", "buffer", "missing"):

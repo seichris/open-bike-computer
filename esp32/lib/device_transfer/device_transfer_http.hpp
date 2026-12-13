@@ -199,15 +199,17 @@ private:
   WiFiServer server_{8080};
   mutable SemaphoreHandle_t stateMutex_ = nullptr;
   mutable SemaphoreHandle_t tlsIdentityMutex_ = nullptr;
-  // State-lock probe: the code address that took the lock and when. Written
-  // under the lock; a waiter reads them before taking it.
+  // Waiters can sample the current owner before they own stateMutex_.
+  // The label is copied by its own task while still alive.
+  struct StateOwner {
+    char name[configMAX_TASK_NAME_LEN] = {};
+    const void *site = nullptr;
+  };
+  mutable portMUX_TYPE stateProbeMux_ = portMUX_INITIALIZER_UNLOCKED;
+  mutable StateOwner stateOwner_;
+  mutable StateOwner stateWaitOwner_;
   mutable uint32_t stateLockedMs_ = 0;
-  mutable const void *stateLockSite_ = nullptr;
-  // A wait the current holder went through before taking the lock; reported
-  // by unlockState() after the give, never under the lock.
   mutable uint32_t stateLockWaitMs_ = 0;
-  mutable TaskHandle_t stateLockWaitHolder_ = nullptr;
-  mutable const void *stateLockWaitSite_ = nullptr;
   std::string lastErrorCode_;
   std::string lastErrorMessage_;
   uint32_t errorSequence_ = 0;
@@ -270,7 +272,7 @@ private:
   void observeTransport(const char *phase, int32_t error = 0);
   void signalStatusChanged();
   void lockState() const;
-  void unlockState() const;
+  void unlockState(bool report = true) const;
   void lockTlsIdentity() const;
   void unlockTlsIdentity() const;
   void interruptActiveClientLocked() const;

@@ -72,9 +72,22 @@ inline float distanceMeters(double latitudeA, double longitudeA,
 
 enum class Transition : uint8_t { None = 0, Started = 1, Stopped = 2 };
 
+// The UI can age the last publication even while the reader is blocked.
+struct Snapshot {
+  bool moving = false;
+  bool moved = false;
+  uint32_t lastMovementMs = 0;
+  uint32_t movementStartedMs = 0;
+
+  void expire(uint32_t nowMs) {
+    if (moving && elapsedMs(nowMs, lastMovementMs) >= kStopMs)
+      moving = false;
+  }
+};
+
 class Detector {
 public:
-  // Every receiver fix, in order (main loop).
+  // Every receiver fix, in order (receiver task).
   void observe(const Sample &sample) {
     const bool consecutive =
         haveLastSample_ &&
@@ -120,6 +133,10 @@ public:
   // The last fix that still counted as movement.
   uint32_t lastMovementMs() const { return lastMovementMs_; }
   uint32_t movementStartedMs() const { return movementStartedMs_; }
+
+  Snapshot snapshot() const {
+    return {moving_, moved_, lastMovementMs_, movementStartedMs_};
+  }
 
   Transition takeTransition() {
     const Transition transition = transition_;

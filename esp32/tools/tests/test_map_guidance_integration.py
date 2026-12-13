@@ -901,7 +901,11 @@ class MapGuidanceIntegrationTests(unittest.TestCase):
         )
         self.assertIn("activateVectorMapFolderOnStorageOwner(request.folder)",
                       control)
-        self.assertIn("map_probe_diagnostics::Code::RootSwitchFailed", control)
+        self.assertIn("map_probe_diagnostics::Code::ResourceRejected", control)
+        boot = function_body(MAIN_SOURCE, "void setup()")
+        self.assertLess(boot.index("probeDeferred = true"),
+                        boot.index("mapInstaller.rollbackActiveMap("))
+        self.assertIn("if (!probeDeferred)", boot)
         # Boot and runtime share one probe-then-switch path that validates the
         # label font once and keeps the old root when the switch fails.
         activate = function_body(

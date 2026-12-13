@@ -62,6 +62,8 @@ static uint16_t activeConnHandle = 1;
 static std::atomic<uint32_t> ridePayloadGeneration{5};
 static uint32_t currentLease = 3;
 static bool lockAvailable = true;
+static bool failProtection = false;
+static int locks = 0;
 static int lockAttempts = 0;
 // Runs while the lock is being granted: another task replacing the session
 // or lease after the caller's last look, before the admission check.
@@ -74,9 +76,10 @@ static int xSemaphoreTake(void *, int) {
     whileTakingLock = nullptr;
     replace();
   }
+  if (lockAvailable) assert(++locks == 1);
   return lockAvailable ? pdTRUE : 0;
 }
-static void xSemaphoreGive(void *) {}
+static void xSemaphoreGive(void *) { assert(--locks == 0); }
 static bool isNimbleCallbackContext() { return false; }
 static uint32_t millis() { return 1000; }
 
@@ -86,6 +89,7 @@ struct OwnershipStub {
   bool protectAuthenticatedPayload(device_ownership::AuthenticatedChannel,
                                    const std::string &payload,
                                    std::string &frame) {
+    if (failProtection) throw std::bad_alloc();
     frame = payload;
     return true;
   }
@@ -173,6 +177,15 @@ static bool lastRecordIs(const char *phase) {
 }
 
 int main() {
+  failProtection = true;
+  NimBLECharacteristic target;
+  try {
+    notifyAuthenticatedPayloadResult(&target, device_ownership::AuthenticatedChannel::Navigation,
+        reinterpret_cast<const uint8_t *>("test"), 4, {});
+    assert(false);
+  } catch (const std::bad_alloc &) {}
+  assert(locks==0 && queued.empty());
+  failProtection = false;
   // A new link and lease replace the old ones between the loop's last look
   // and the lock that admits the notification.
   reset(5, 3);

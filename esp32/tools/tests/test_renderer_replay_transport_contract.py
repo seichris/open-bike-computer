@@ -14,6 +14,7 @@ class RendererReplayTransportContractTests(unittest.TestCase):
         self.assertRegex(BLE, re.compile(
             r"pGPSCharacteristic\s*=\s*pService->createCharacteristic\(\s*"
             r"GPS_CHAR_UUID, NIMBLE_PROPERTY::WRITE \| NIMBLE_PROPERTY::WRITE_NR\);"
+            r"\s*if \(!pGPSCharacteristic\) return;"
             # Maintenance rejects both write modes; normal riding still uses
             # the same authenticated GPS callback for both modes.
             r"\s*if \(maintenanceBoot\) \{"

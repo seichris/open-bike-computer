@@ -41,6 +41,7 @@ struct Counters {
 // Written and read only with the bus lock held: another task's recovery may
 // be reinstalling the driver while this task decides whether to transact.
 bool busConfigured = false;
+bool busClosed = false; // protected by busMutex
 uint32_t activeClockHz = DEFAULT_CLOCK_HZ;
 uint32_t lastFailureLogMs = 0;
 SemaphoreHandle_t busMutex = nullptr;
@@ -85,7 +86,7 @@ public:
     }
   }
 
-  bool ok() const { return locked; }
+  bool ok() const { return locked && !busClosed; }
 
 private:
   bool locked = false;
@@ -247,6 +248,15 @@ bool withRetries(uint8_t address, uint16_t reg, const char *label,
 }
 
 } // namespace
+
+bool closeForShutdown() {
+  power_management::ScopedLock powerLock(power_management::LockDomain::I2c);
+  BusLock lock;
+  if (!lock.ok()) return false;
+  busClosed = true;
+  busConfigured = false;
+  return Wire.end();
+}
 
 void configureBus(uint32_t clockHz) {
   power_management::ScopedLock powerLock(

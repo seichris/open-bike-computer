@@ -9,6 +9,8 @@ namespace position_source::gnss_receiver {
 
 void begin();
 void startTask();
+bool pollShutdownQuiescence();
+gnss_motion::Snapshot motion();
 GnssStatus status();
 // Main loop only: see position_source::applyPendingGnssFix().
 bool applyPendingFix();

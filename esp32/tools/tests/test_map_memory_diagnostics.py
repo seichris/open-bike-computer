@@ -27,9 +27,16 @@ class MapMemoryDiagnosticsTests(unittest.TestCase):
         self.assertIn("worldToScreenScale_", ground_body)
         self.assertNotIn("map_transform::worldToScreen", ground_body)
 
+    def test_viewport_offsets_are_bounded_before_the_first_write(self):
+        offsets = MAP_RENDERER_SOURCE.index(
+            "std::array<Point32, MAPBLOCKS_MAX> requiredOffsets"
+        )
+        write = MAP_RENDERER_SOURCE.index("requiredOffsets[requiredCount++]", offsets)
+        guard = MAP_RENDERER_SOURCE.index("if (requiredCount >= MAPBLOCKS_MAX)", offsets)
+        self.assertIn("return false;", MAP_RENDERER_SOURCE[guard:write])
+
     def test_variable_frame_scratch_uses_psram(self):
         for declaration in (
-            "std::vector<Point32, PsramAllocator<Point32>> requiredOffsets",
             "PsramAllocator<map_projection::GroundPoint>>",
             "std::vector<uint8_t, PsramAllocator<uint8_t>> visited",
             "std::vector<uint8_t, PsramAllocator<uint8_t>> admission",

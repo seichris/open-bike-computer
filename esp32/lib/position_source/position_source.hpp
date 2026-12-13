@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "position_source_policy.hpp"
+#include "gnss_motion_policy.hpp"
 
 // The position-source part: the phone's positions arrive over BLE on every
 // board; a board whose data declares a fitted GNSS receiver also reads that
@@ -15,6 +16,9 @@ namespace position_source {
 
 struct GnssStatus {
   bool fitted = false;
+  bool readerStarted = false;
+  uint32_t startFailures = 0;
+  uint8_t fixStatus = 0;
   // UART: the port opened. I2C: the receiver answered its latest poll.
   bool portOpen = false;
   // Checksum-valid sentences arrived (on a UART, at the rate now in use).
@@ -61,12 +65,13 @@ struct GnssStatus {
 void begin();
 // Starts the receiver reader task where one is fitted; a no-op elsewhere.
 void startTask();
+// Terminal shutdown, polled only by the UI owner. No new reader may start.
+bool pollShutdownQuiescence();
+gnss_motion::Snapshot motion();
 
 // Whether a phone position may populate the shared record right now.
 bool acceptsPhonePosition(uint32_t nowMs);
 void notePhonePosition(uint32_t nowMs);
-// Receiver side: the reader parsed a fix (valid or not).
-void noteGnssFix(uint32_t nowMs, bool fixValid);
 // Main loop only: applies the receiver's latest valid fix to the shared
 // position record, which the reader task never writes, and returns whether
 // one was applied; the loop treats it as navigation input like a phone
