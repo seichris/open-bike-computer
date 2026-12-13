@@ -9072,6 +9072,35 @@ extension NavigationProtocolTests {
 
     static func testNavigationPacketBuilder() {
         let separator = "\u{1F}"
+        for letterSet in RideBLEDeviceLetterSetV1.allCases {
+            let capabilities = WatchDeviceCapabilitiesV1(
+                featureFlags: 0,
+                extendedFeatureFlags: RideBLEGeneratedProtocolV1.extendedDeviceLanguageV1Feature,
+                letterSet: letterSet
+            )
+            for name in ["南京路", "Тверская улица", "Straße", "🚲", "° •", String(repeating: "南京路", count: 30)] {
+                let snapshot = NavigationSnapshotV1(
+                    navigationGeneration: 1, routeID: UUID(), revision: 1, contentHash: nil,
+                    currentStepIndex: 0, maneuver: .left, instruction: name, distanceToManeuverMeters: 150,
+                    routeRemainingDistanceMeters: 450, expectedArrival: nil, offRouteDistanceMeters: nil,
+                    mode: .online, routeWindow: Data()
+                )
+                let watch = WatchRidePacketEncoderV1.maneuver(snapshot, capabilities: capabilities, maximumBytes: 96)
+                let phone = NavigationPacketBuilder.data(from: "2|150|\(name)", maxLength: 96, letterSet: letterSet)
+                assert(phone == watch && watch.count <= 96 && snapshot.instruction == name,
+                       "both controllers spell and bound the cue for \(letterSet) without changing native text")
+                let text = String(decoding: watch.dropFirst(6), as: UTF8.self)
+                assert(!text.isEmpty && text.unicodeScalars.allSatisfy(letterSet.contains),
+                       "live and replay maneuver uses glyphs in \(letterSet)")
+                if name == "🚲" { assertEqual(text, "Continue", "an empty spelling uses the fallback") }
+            }
+        }
+        assertEqual(NavigationPacketBuilder.data(from: "1|0|•", maxLength: 5), nil,
+                    "a multibyte character that cannot fit fails closed without an oversized fallback")
+        assertEqual(NavigationPacketBuilder.data(from: "1|0|🚲", maxLength: 5), Data("1|0|C".utf8),
+                    "an empty-spelling fallback cannot exceed the byte limit")
+        assertEqual(NavigationPacketBuilder.data(from: "1|0|•", maxLength: 7), Data("1|0|•".utf8),
+                    "a multibyte character encodes once the byte limit fits it")
         let shortPacket = "2|150|Turn left"
         guard let shortData = NavigationPacketBuilder.data(from: shortPacket, maxLength: NavigationPacketBuilder.protocolMaxBytes) else {
             assert(false, "short packet should encode")

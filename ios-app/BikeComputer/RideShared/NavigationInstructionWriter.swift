@@ -626,10 +626,12 @@ nonisolated enum NavigationTurnReaderV1 {
         if let place = remainder(of: bare, after: "Continue to ") {
             return make(.continueTo, place: place)
         }
-        if wording.contains("destination is on the left") || wording.contains("destination is on your left") {
+        if wording.contains("destination is on the left") || wording.contains("destination is on your left") ||
+            wording.contains("destination will be on the left") || wording.contains("destination will be on your left") {
             return make(.arriveLeft)
         }
-        if wording.contains("destination is on the right") || wording.contains("destination is on your right") {
+        if wording.contains("destination is on the right") || wording.contains("destination is on your right") ||
+            wording.contains("destination will be on the right") || wording.contains("destination will be on your right") {
             return make(.arriveRight)
         }
         if let place = remainder(of: bare, after: "Arrive at ") {
@@ -659,7 +661,8 @@ nonisolated enum NavigationTurnReaderV1 {
         if lower.hasPrefix("merge") { return make(.merge, street: street) }
         // "Make a U-turn onto Main Street"; "Make a U-turn at Midsummer
         // Boulevard" turns back at a crossing street and stays on the road.
-        if wording.contains("u-turn") || wording.contains("u turn") {
+        if wording.contains("u-turn") || wording.contains("u turn") ||
+            MapKitStepLanguageV1.kind(fromWording: wording) == .uTurn {
             if let street { return make(.uTurn, street: street) }
             let at = bare.range(of: " at ", options: .backwards).flatMap {
                 NavigationTurnV1.name(String(bare[$0.upperBound...]))
@@ -700,7 +703,14 @@ nonisolated enum NavigationTurnReaderV1 {
 
     static func isEnglish(_ instruction: String) -> Bool {
         let first = firstWord(instruction)
-        return englishActions.contains(first) || ["at", "the", "your", "you"].contains(first)
+        if englishActions.contains(first) || ["at", "the", "your", "you"].contains(first) {
+            return true
+        }
+        if first == "on" {
+            let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            return command(inEnglish: trimmed) != trimmed
+        }
+        return false
     }
 
     /// A location can come before the action and contain commas, numbers,
@@ -708,18 +718,27 @@ nonisolated enum NavigationTurnReaderV1 {
     /// clause before reading *either* the action or its names. A generic
     /// roundabout is part of the action and carries the exit number.
     private static func command(inEnglish text: String) -> String {
-        guard let at = text.range(of: "At ", options: [.anchored, .caseInsensitive]) else { return text }
-        for comma in text.indices where text[comma] == "," {
-            let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
-            guard englishActions.contains(firstWord(rest)) else { continue }
-            let junction = text[at.upperBound..<comma].lowercased().split(separator: " ")
-                .drop(while: { ["a", "the", "next", "this"].contains($0) ||
-                    englishOrdinals.contains(String($0)) || numericOrdinals.contains(String($0)) })
-                .joined(separator: " ")
-            if ["roundabout", "mini-roundabout", "mini roundabout", "traffic circle", "rotary"].contains(junction) {
-                return text
+        if let at = text.range(of: "At ", options: [.anchored, .caseInsensitive]) {
+            for comma in text.indices where text[comma] == "," {
+                let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
+                guard englishActions.contains(firstWord(rest)) else { continue }
+                let junction = text[at.upperBound..<comma].lowercased().split(separator: " ")
+                    .drop(while: { ["a", "the", "next", "this"].contains($0) ||
+                        englishOrdinals.contains(String($0)) || numericOrdinals.contains(String($0)) })
+                    .joined(separator: " ")
+                if ["roundabout", "mini-roundabout", "mini roundabout", "traffic circle", "rotary"].contains(junction) {
+                    return text
+                }
+                return rest.prefix(1).uppercased() + rest.dropFirst()
             }
-            return rest.prefix(1).uppercased() + rest.dropFirst()
+            return text
+        }
+        if text.range(of: "On ", options: [.anchored, .caseInsensitive]) != nil {
+            for comma in text.indices where text[comma] == "," {
+                let rest = text[text.index(after: comma)...].trimmingCharacters(in: .whitespaces)
+                guard englishActions.contains(firstWord(rest)) else { continue }
+                return rest.prefix(1).uppercased() + rest.dropFirst()
+            }
         }
         return text
     }

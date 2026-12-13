@@ -225,6 +225,14 @@ inline bool needsRefresh(const map_projection::Projection &camera,
              kBearingToleranceDegrees;
 }
 
+// Only a compatible ordinary camera can reuse a street-preview refinement.
+// Planned turns and recovery pairs own a different rendering sequence.
+inline bool streetPreviewServes(const map_projection::Projection &preview,
+                                map_transform::WorldPoint center, double rotation,
+                                bool cameraTurn, bool exitPair) {
+  return !cameraTurn && !exitPair && !needsRefresh(preview, center, rotation);
+}
+
 // A single worker owns the actual decoded blocks. This descriptor is a lease
 // over that worker's current complete rectangular block set, not a second
 // geometry cache. It is invalidated BEFORE any loader/evictor mutates the set.

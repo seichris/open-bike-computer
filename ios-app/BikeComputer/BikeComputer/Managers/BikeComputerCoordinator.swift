@@ -1025,17 +1025,18 @@ class BikeComputerCoordinator: ObservableObject {
               }) else {
             return
         }
-        self.pendingRoutePlan = nil
-        routeAlternatives = []
-        selectedRouteAlternativeID = nil
-        routePreview = nil
-        beginNavigation(
+        guard beginNavigation(
             with: alternative.route,
             destination: pendingRoutePlan.destination,
             transportType: pendingRoutePlan.transportType,
             isTestMode: pendingRoutePlan.isTestMode,
             initialLocation: pendingRoutePlan.initialLocation
-        )
+        ) else {
+            alert.message = String(localized: "The returned routes could not be prepared safely.")
+            alert.isShowing = true
+            return
+        }
+        cancelRoutePlan()
     }
 
     func cancelRoutePlan() {
@@ -1077,12 +1078,7 @@ class BikeComputerCoordinator: ObservableObject {
             }
         // No live GPS fix is needed to load a route. Navigation waits for a valid
         // fix; do not fabricate the rider's position from the route's start.
-        let location = currentLocation.flatMap { location -> CLLocation? in
-            guard location.horizontalAccuracy >= 0,
-                  abs(now().timeIntervalSince(location.timestamp)) <= 30 else { return nil }
-            return location
-        }
-        try navEngine.startOfflineNavigation(archive: archive, initialLocation: location)
+        try navEngine.startOfflineNavigation(archive: archive, initialLocation: currentLocation)
         guard navEngine.isNavigating else { throw OfflineNavigationStartError.alreadyAtDestination }
         ongoingSourceSearch?.cancel()
         ongoingSourceSearch = nil
@@ -1970,13 +1966,19 @@ extension BikeComputerCoordinator {
                     self.routeCalculation.status = String(localized: "Starting navigation...")
                 }
 
-                self.beginNavigation(
+                guard self.beginNavigation(
                     with: route,
                     destination: destinationItem,
                     transportType: requestedTransportType,
                     isTestMode: isTestMode,
                     initialLocation: initialLocation
-                )
+                ) else {
+                    let message = String(localized: "The returned routes could not be prepared safely.")
+                    self.routeCalculation.status = message
+                    self.routeCalculation.isCalculating = false
+                    self.completeNavigationStart(.failed(message), generation: generation)
+                    return
+                }
 
                 self.completeNavigationStart(.started, generation: generation)
 
@@ -1995,7 +1997,10 @@ extension BikeComputerCoordinator {
         transportType: MKDirectionsTransportType,
         isTestMode: Bool,
         initialLocation: CLLocation
-    ) {
+    ) -> Bool {
+        guard navEngine.startNavigation(
+            with: route, isTestMode: isTestMode, initialLocation: initialLocation
+        ) else { return false }
         offlineRouteSummary = nil
         offlineRoutePolyline = nil
         offlineRouteStretches = []
@@ -2005,14 +2010,10 @@ extension BikeComputerCoordinator {
         self.transportType = transportType
         routeDeviationDetector.reset()
         lastRerouteRequestDate = .distantPast
-        navEngine.startNavigation(
-            with: route,
-            isTestMode: isTestMode,
-            initialLocation: initialLocation
-        )
         if startServices {
             locationManager.setNavigating(!isTestMode)
         }
+        return true
     }
 
     private func evaluateRerouting(for gpsLocation: CLLocation) {
@@ -2104,12 +2105,15 @@ extension BikeComputerCoordinator {
                     return
                 }
 
-                self.currentRoute = route
-                self.routeDeviationDetector.reset()
-                self.navEngine.replaceRoute(
+                guard self.navEngine.replaceRoute(
                     with: route,
                     currentLocation: latestRouteLocation
-                )
+                ) else {
+                    self.routeDeviationDetector.reset()
+                    return
+                }
+                self.currentRoute = route
+                self.routeDeviationDetector.reset()
                 print("Reroute applied: \(Int(route.distance.rounded()))m, \(route.steps.count) steps")
             }
         }

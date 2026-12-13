@@ -1,5 +1,6 @@
 #include "../../lib/maps/src/mapRenderJob.hpp"
 
+#include "../../lib/maps/src/mapCamera.hpp"
 #include <cassert>
 #include <cstdint>
 #include <initializer_list>
@@ -13,6 +14,29 @@ int main() {
   assert(shouldCancelWorkerOperation(false, false, 7, 8));
   assert(!shouldCancelWorkerOperation(false, true, 7, 8));
   assert(shouldCancelWorkerOperation(true, true, 7, 7));
+
+  // A useful completed cold preview may publish while a different camera
+  // waits, but its refinement must not replace the queued fix or turn.
+  LatestWins cold;
+  const auto a = cold.submit({});
+  assert(cold.beginLatest());
+  const auto b = cold.submit(a);
+  map_projection::Config config;
+  config.viewportWidth = config.viewportHeight = 480;
+  config.anchorX = config.anchorY = 240;
+  config.worldOrigin = {10000, 20000};
+  config.zoom = 17;
+  const map_projection::Projection preview(config);
+  assert(map_camera::streetPreviewServes(preview, config.worldOrigin, 0, false, false));
+  assert(!map_camera::streetPreviewServes(preview, {11000, 20000}, 0, false, false));
+  assert(!map_camera::streetPreviewServes(preview, config.worldOrigin, 0, true, false));
+  assert(!map_camera::streetPreviewServes(preview, config.worldOrigin, 0, false, true));
+  assert(cold.completeActive());
+  Version front;
+  assert(cold.takeReady(front) && front == a);
+  assert(!map_camera::streetPreviewServes(preview, config.worldOrigin, 0.5, false, false));
+  const auto c = cold.submit(b);
+  assert(cold.beginLatest() && cold.active() == c);
 
   // A diagnostics-window transition is an evidence boundary even when the
   // visible map semantics are otherwise identical. Work from the old window

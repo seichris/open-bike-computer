@@ -40,6 +40,7 @@ nonisolated enum MapKitStepLanguageV1 {
                     from: step.instruction,
                     isFirstStep: lastIndex > 0 && index == 0,
                     isLastStep: index == lastIndex && (lastIndex > 0 || step.maneuver == .arrive),
+                    allowArrival: index == lastIndex,
                     turnDegrees: lastIndex > 0 ? turnDegrees(at: step.geometryEndIndex, in: points) : nil
                 ),
                 distanceMeters: step.distanceMeters
@@ -52,6 +53,7 @@ nonisolated enum MapKitStepLanguageV1 {
         from instruction: String,
         isFirstStep: Bool,
         isLastStep: Bool,
+        allowArrival: Bool = true,
         turnDegrees: Double?
     ) -> NavigationTurnV1 {
         let street = streetName(in: instruction)
@@ -70,7 +72,7 @@ nonisolated enum MapKitStepLanguageV1 {
             case .right?, .slightRight?, .sharpRight?: kind = .arriveRight
             default: kind = .arrive
             }
-        } else if let worded = Self.kind(fromWording: wording) {
+        } else if let worded = Self.kind(fromWording: wording), allowArrival || worded.maneuver != .arrive {
             kind = worded
         } else if let turnDegrees {
             kind = NavigationTurnKindV1(maneuver: maneuver(forTurnDegrees: turnDegrees))
@@ -94,6 +96,10 @@ nonisolated enum MapKitStepLanguageV1 {
         // destination, a merge, the street of a U-turn and a crossing.
         if english, !isLastStep {
             var read = NavigationTurnReaderV1.providerTurn(fromEnglish: instruction, maneuver: kind.maneuver)
+            if !allowArrival, read.kind.maneuver == .arrive {
+                read.kind = kind
+                read.place = nil
+            }
             if isFirstStep, read.kind == .straight { read.kind = .depart }
             return read
         }
@@ -131,7 +137,7 @@ nonisolated enum MapKitStepLanguageV1 {
     /// come before the plain one that their wording also contains.
     private static let wordingRules: [(NavigationTurnKindV1, [String])] = [
         (.uTurn, [
-            "u-turn", "u turn", "cambio de sentido", "media vuelta", "demi-tour", "wenden",
+            "u-turn", "u turn", "uturn", "cambio de sentido", "media vuelta", "demi-tour", "wenden",
             "inversione a u", "掉头", "掉頭", "调头", "調頭", "迴轉", "回转", "uターン",
             "유턴"
         ]),

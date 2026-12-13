@@ -2933,9 +2933,132 @@ enum RideSharedTests {
             return route
         }
         var timestamp: TimeInterval = 1_700_000_000
-        func fix(_ latitude: Double, _ longitude: Double) -> NavigationLocationSampleV1 {
+        func fix(
+            _ latitude: Double,
+            _ longitude: Double,
+            accuracy: Double = 5
+        ) -> NavigationLocationSampleV1 {
             timestamp += 5
-            return sample(latitude: latitude, longitude: longitude, timestamp: timestamp)
+            return sample(
+                latitude: latitude,
+                longitude: longitude,
+                horizontalAccuracy: accuracy,
+                timestamp: timestamp
+            )
+        }
+
+        let straight = try route(
+            [0, 100, 150, 180, 500].map { point(0, Double($0) / 111_195) },
+            [(0, 1, "Continue", .straight), (1, 2, "Left", .left),
+             (2, 3, "Right", .right), (3, 4, "Arrive", .arrive)]
+        )
+        var gap = NavigationRuntimeV1()
+        _ = try gap.start(route: straight, mode: .offline, initialLocation: fix(0, 60 / 111_195))
+        for meters in [220.0, 235, 305, 500] {
+            let result = try gap.process(fix(0, meters / 111_195))
+            expect(result.currentStepIndex == 3 && result.imminentStep == nil,
+                   "one delayed fix crosses all proven endpoints without obsolete voice cues")
+        }
+
+        // Noisy on-route fixes (25 m lateral error with 30 m accuracy) must
+        // advance past crossed endpoints instead of stalling once accurate
+        // fixes resume.
+        let noisyRoute = try route(
+            [0, 100, 300, 500].map { point(0, Double($0) / 111_195) },
+            [(0, 1, "Continue", .straight), (1, 2, "Continue", .straight),
+             (2, 3, "Arrive at the destination", .arrive)]
+        )
+        var noisyRuntime = NavigationRuntimeV1()
+        _ = try noisyRuntime.start(
+            route: noisyRoute,
+            mode: .offline,
+            initialLocation: fix(25 / 111_195, 50 / 111_195, accuracy: 30)
+        )
+        expect(noisyRuntime.snapshot?.currentStepIndex == 0,
+               "noisy start stays on the first step before crossing its endpoint")
+        let crossedNoisy = try noisyRuntime.process(
+            fix(25 / 111_195, 150 / 111_195, accuracy: 30)
+        )
+        expect(crossedNoisy.currentStepIndex == 1,
+               "crossing an endpoint within horizontal accuracy advances the step")
+        let recoveredMid = try noisyRuntime.process(fix(0, 200 / 111_195))
+        expect(recoveredMid.currentStepIndex == 1,
+               "accurate fixes continue progressing on the second step")
+        let recoveredArriveStep = try noisyRuntime.process(fix(0, 350 / 111_195))
+        expect(recoveredArriveStep.currentStepIndex == 2,
+               "crossing the next endpoint advances to arrival")
+        let arrived = try noisyRuntime.process(fix(0, 500 / 111_195))
+        expect(
+            arrived.currentStepIndex == 2 &&
+                arrived.maneuver == .arrive &&
+                arrived.distanceToManeuverMeters < 20 &&
+                arrived.routeRemainingDistanceMeters < 1,
+            "route reaches Arrive at 500 m after noisy crossing recovery"
+        )
+
+        // Anti-shortcut bend guard: accuracy tolerance stays bounded so a
+        // straight shortcut across a 60 m bend never skips the uncrossed step.
+        let bendRoute = try route(
+            [
+                point(0, 0),
+                point(0, 100 / 111_195),
+                point(60 / 111_195, 150 / 111_195),
+                point(0, 200 / 111_195),
+                point(0, 400 / 111_195),
+            ],
+            [(0, 1, "Continue", .straight), (1, 3, "Follow bend", .left),
+             (3, 4, "Arrive at the destination", .arrive)]
+        )
+        for shortcutAccuracy in [5.0, 30.0, 100.0] {
+            var bendRuntime = NavigationRuntimeV1()
+            _ = try bendRuntime.start(
+                route: bendRoute,
+                mode: .offline,
+                initialLocation: fix(0, 50 / 111_195, accuracy: shortcutAccuracy)
+            )
+            let shortcut = try bendRuntime.process(
+                fix(0, 250 / 111_195, accuracy: shortcutAccuracy)
+            )
+            expect(shortcut.currentStepIndex == 1,
+                   "shortcutting past an uncrossed 60 m bend never skips to Arrive (accuracy: \(shortcutAccuracy))")
+        }
+
+        // Anti-shortcut ordered-crossing guard: vertices seen out of travel
+        // order along the chord (such as a backtrack/loop) never skip ahead.
+        let orderedLoopRoute = try route(
+            [
+                point(0, 0),
+                point(0, 100 / 111_195),
+                point(0, 160 / 111_195),
+                point(0, 120 / 111_195),
+                point(0, 300 / 111_195),
+            ],
+            [(0, 1, "Continue", .straight), (1, 3, "Make a U-turn", .uTurn),
+             (3, 4, "Arrive at the destination", .arrive)]
+        )
+        var orderedLoopRuntime = NavigationRuntimeV1()
+        _ = try orderedLoopRuntime.start(
+            route: orderedLoopRoute,
+            mode: .offline,
+            initialLocation: fix(0, 50 / 111_195, accuracy: 30)
+        )
+        let skippedLoop = try orderedLoopRuntime.process(
+            fix(0, 220 / 111_195, accuracy: 30)
+        )
+        expect(skippedLoop.currentStepIndex == 1,
+               "out-of-order loop vertices along a chord never skip the intervening step")
+
+        let sparse = try route([point(0, 0), point(0, 0.01)], [(0, 1, "Arrive", .arrive)])
+        var window = NavigationRuntimeV1()
+        _ = try window.start(route: sparse, mode: .offline)
+        for percentage in [49, 50, 51, 99] {
+            let result = try window.process(fix(0, Double(percentage) / 10_000))
+            let bytes = result.routeWindow
+            expect(bytes.count == 12, "a sparse final edge remains drawable")
+            let start = bytes.withUnsafeBytes { Int32(littleEndian: $0.loadUnaligned(fromByteOffset: 4, as: Int32.self)) }
+            let delta = bytes.withUnsafeBytes { Int16(littleEndian: $0.loadUnaligned(fromByteOffset: 10, as: Int16.self)) }
+            expect(abs(Int(start) - percentage * 100) <= 1 && Int(start) + Int(delta) == 10_000,
+                   "device window begins at the projection and ends at the destination")
         }
 
         // Home is both start and finish; the fix is nearer the closing street.
