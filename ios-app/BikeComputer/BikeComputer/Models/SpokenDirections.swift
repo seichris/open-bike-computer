@@ -34,20 +34,20 @@ nonisolated enum SpokenDirectionsEventV1: Equatable {
     case rerouted
     /// A detour ended back on the saved route.
     case rejoinedRoute
-    /// The rider reached the destination. `instruction` is the provider's
-    /// arrival text, which may say on which side the destination is.
-    case arrived(instruction: String?)
+    /// The rider reached the destination. `turn` is the arrival step,
+    /// which may say on which side the destination is.
+    case arrived(turn: NavigationTurnV1?)
     /// Navigation ended.
     case stopped
 }
 
-/// One fix's guidance. The instruction is the provider's full text (Apple
-/// Maps or Valhalla), not the shortened text shown on the bike computer.
+/// One fix's guidance. The step is data, spoken as a full sentence in the
+/// app's language, not the shortened text shown on the bike computer.
 nonisolated struct SpokenDirectionsProgressV1: Equatable {
     let routeID: UUID
     let navigationGeneration: UInt32
     let stepIndex: Int
-    let instruction: String
+    let turn: NavigationTurnV1
     let maneuver: ManeuverV1
     let distanceToManeuverMeters: Double
     /// Core Location speed; negative when unknown.
@@ -134,14 +134,21 @@ nonisolated struct SpokenDirectionsPlannerV1 {
     static let nowPromptDistanceRange = 30.0...80.0
 
     let usesMetricSystem: Bool
+    /// What the announcements are written in: the app's language.
+    let language: NavigationInstructionLanguageV1
     private(set) var spokenPhases: [StepKey: Phase] = [:]
     private var needsPreview = true
     private var pendingPrefix: (text: String, kind: SpokenDirectionsAnnouncementV1.Kind)?
     private var offRouteAnnounced = false
     private var hasArrived = false
 
-    init(usesMetricSystem: Bool) {
+    init(usesMetricSystem: Bool, language: NavigationInstructionLanguageV1) {
         self.usesMetricSystem = usesMetricSystem
+        self.language = language
+    }
+
+    private func phrase(_ template: NavigationInstructionTemplateV1, _ values: [String: String] = [:]) -> String {
+        NavigationInstructionWriterV1.text(template, in: language, values)
     }
 
     static func effectiveSpeed(_ speedMetersPerSecond: Double) -> Double {
@@ -176,24 +183,24 @@ nonisolated struct SpokenDirectionsPlannerV1 {
             return nil
         case .rerouted:
             guard !hasArrived else { return nil }
-            pendingPrefix = ("Rerouting.", .reroute)
+            pendingPrefix = (phrase(.speechRerouting), .reroute)
             needsPreview = true
             offRouteAnnounced = false
             return nil
         case .rejoinedRoute:
             guard !hasArrived else { return nil }
-            pendingPrefix = ("Back on route.", .rejoin)
+            pendingPrefix = (phrase(.speechBackOnRoute), .rejoin)
             needsPreview = true
             offRouteAnnounced = false
             return nil
         case .progress(let progress):
             return handle(progress)
-        case .arrived(let instruction):
+        case .arrived(let turn):
             guard !hasArrived else { return nil }
             hasArrived = true
             pendingPrefix = nil
             return .speak(SpokenDirectionsAnnouncementV1(
-                text: Self.arrivalText(instruction: instruction),
+                text: arrivalText(turn: turn),
                 kind: .arrival
             ))
         case .stopped:
@@ -214,7 +221,7 @@ nonisolated struct SpokenDirectionsPlannerV1 {
             guard progress.announcesOffRoute, !offRouteAnnounced else { return nil }
             offRouteAnnounced = true
             return .speak(SpokenDirectionsAnnouncementV1(
-                text: "Off route. Return to the saved route.",
+                text: phrase(.speechOffRoute),
                 kind: .offRoute
             ))
         }
@@ -248,7 +255,7 @@ nonisolated struct SpokenDirectionsPlannerV1 {
         if let prefix {
             // Back on a route whose next maneuver was already announced:
             // say only that guidance resumed, never the same step again.
-            let text = [prefix.text, body].compactMap { $0 }.joined(separator: " ")
+            let text = Self.joined([prefix.text, body].compactMap { $0 }, in: language)
             return .speak(SpokenDirectionsAnnouncementV1(text: text, kind: prefix.kind))
         }
         guard let body, let kind else { return nil }
@@ -265,39 +272,59 @@ nonisolated struct SpokenDirectionsPlannerV1 {
 
     /// nil when the phase says nothing: arrival is announced on `.arrived`.
     private func text(for phase: Phase, progress: SpokenDirectionsProgressV1) -> String? {
-        let instruction = Self.sentence(progress.instruction)
         let distance = SpokenDirectionsDistancePhrase.text(
             meters: progress.distanceToManeuverMeters,
-            usesMetricSystem: usesMetricSystem
+            usesMetricSystem: usesMetricSystem,
+            language: language
         )
         if progress.maneuver == .arrive {
-            return phase == .now ? nil : "Your destination is in \(distance)."
+            return phase == .now ? nil : phrase(.speechDestinationIn, ["distance": distance])
         }
+        let instruction = NavigationInstructionWriterV1.sentence(
+            for: progress.turn,
+            in: language,
+            usesMetricSystem: usesMetricSystem
+        )
         switch phase {
         case .preview, .early:
-            return "In \(distance), \(Self.continuation(instruction))"
+            return Self.sentence(
+                phrase(.speechIn, ["distance": distance, "instruction": Self.continuation(instruction, in: language)]),
+                in: language
+            )
         case .now:
-            return instruction
+            return Self.sentence(instruction, in: language)
         }
     }
 
-    static func arrivalText(instruction: String?) -> String {
-        guard let instruction else { return "You have arrived." }
-        let lowercased = instruction.lowercased()
-        let namesSide = lowercased.contains("left") || lowercased.contains("right")
-        return namesSide ? "You have arrived. \(sentence(instruction))" : "You have arrived."
+    /// "You have arrived.", followed by the side of the road the
+    /// destination is on when the route says so.
+    func arrivalText(turn: NavigationTurnV1?) -> String {
+        let arrived = phrase(.speechArrived)
+        guard let turn, turn.kind == .arriveLeft || turn.kind == .arriveRight else { return arrived }
+        let side = NavigationInstructionWriterV1.sentence(for: NavigationTurnV1(kind: turn.kind), in: language)
+        return Self.joined([arrived, Self.sentence(side, in: language)], in: language)
+    }
+
+    /// Sentences one after another: a space between them, none in Chinese.
+    static func joined(_ sentences: [String], in language: NavigationInstructionLanguageV1) -> String {
+        sentences.joined(separator: language.isChinese ? "" : " ")
     }
 
     /// Trimmed, non-empty and ending with punctuation.
-    static func sentence(_ instruction: String) -> String {
+    static func sentence(_ instruction: String, in language: NavigationInstructionLanguageV1) -> String {
         let trimmed = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let last = trimmed.last else { return "Continue." }
-        return ".!?".contains(last) ? trimmed : trimmed + "."
+        let stop = language.isChinese ? "。" : "."
+        guard let last = trimmed.last else {
+            return NavigationInstructionWriterV1.sentence(for: NavigationTurnV1(kind: .straight), in: language) + stop
+        }
+        return ".!?。！？".contains(last) ? trimmed : trimmed + stop
     }
 
-    /// "Turn left onto Main Street." → "turn left onto Main Street." so it
-    /// can follow "In 200 meters,". Words like "US-101" keep their case.
-    static func continuation(_ sentence: String) -> String {
+    /// "Turn left onto Main Street" → "turn left onto Main Street" so it
+    /// can follow "In 200 meters,". Words like "US-101" keep their case,
+    /// German keeps its capitals and Chinese has none.
+    static func continuation(_ sentence: String, in language: NavigationInstructionLanguageV1) -> String {
+        guard [.english, .spanish, .french, .italian].contains(language) else { return sentence }
         guard let first = sentence.first, first.isUppercase else { return sentence }
         let firstWord = sentence.prefix { !$0.isWhitespace }
         guard firstWord.dropFirst().allSatisfy({ !$0.isUppercase && !$0.isNumber }) else {
@@ -307,37 +334,56 @@ nonisolated struct SpokenDirectionsPlannerV1 {
     }
 }
 
-/// Rounded distances read aloud: metres/kilometres or feet/miles.
+/// Rounded distances read aloud: metres/kilometres or feet/miles, in the
+/// announcement's language.
 nonisolated enum SpokenDirectionsDistancePhrase {
-    static func text(meters: Double, usesMetricSystem: Bool) -> String {
+    static func text(
+        meters: Double,
+        usesMetricSystem: Bool,
+        language: NavigationInstructionLanguageV1
+    ) -> String {
         let meters = max(meters, 0)
-        return usesMetricSystem ? metric(meters) : imperial(meters)
+        return usesMetricSystem ? metric(meters, language) : imperial(meters, language)
     }
 
-    private static func metric(_ meters: Double) -> String {
+    private static func metric(_ meters: Double, _ language: NavigationInstructionLanguageV1) -> String {
         let step = meters < 100 ? 10.0 : 50.0
         let rounded = max((meters / step).rounded() * step, 10)
         if rounded < 1_000 {
-            return "\(Int(rounded)) meters"
+            return whole(rounded, .distanceMeters, language)
         }
-        return count(meters / 1_000, unit: "kilometer")
+        return count(meters / 1_000, one: .distanceKilometer, many: .distanceKilometers, language)
     }
 
-    private static func imperial(_ meters: Double) -> String {
+    private static func imperial(_ meters: Double, _ language: NavigationInstructionLanguageV1) -> String {
         let feet = meters / 0.3048
         let rounded = max((feet / 50).rounded() * 50, 50)
         if rounded < 1_000 {
-            return "\(Int(rounded)) feet"
+            return whole(rounded, .distanceFeet, language)
         }
-        return count(meters / 1_609.344, unit: "mile")
+        return count(meters / 1_609.344, one: .distanceMile, many: .distanceMiles, language)
     }
 
-    /// One decimal below 10 ("1.5 kilometers", "0.2 miles"), whole above.
-    private static func count(_ value: Double, unit: String) -> String {
+    private static func whole(
+        _ value: Double,
+        _ template: NavigationInstructionTemplateV1,
+        _ language: NavigationInstructionLanguageV1
+    ) -> String {
+        NavigationInstructionWriterV1.text(template, in: language, ["number": String(Int(value))])
+    }
+
+    /// One decimal below 10 ("1.5 kilometers", "1,5 Kilometern"), whole above.
+    private static func count(
+        _ value: Double,
+        one: NavigationInstructionTemplateV1,
+        many: NavigationInstructionTemplateV1,
+        _ language: NavigationInstructionLanguageV1
+    ) -> String {
         let rounded = value < 10 ? (value * 10).rounded() / 10 : value.rounded()
-        let number = rounded == rounded.rounded()
-            ? String(Int(rounded))
-            : String(format: "%.1f", rounded)
-        return "\(number) \(unit)\(rounded == 1 ? "" : "s")"
+        if rounded == 1 { return NavigationInstructionWriterV1.text(one, in: language) }
+        let number = rounded.formatted(
+            .number.precision(.fractionLength(0...1)).grouping(.never).locale(language.numberLocale)
+        )
+        return NavigationInstructionWriterV1.text(many, in: language, ["number": number])
     }
 }

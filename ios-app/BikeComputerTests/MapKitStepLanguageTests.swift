@@ -6,13 +6,16 @@ import Foundation
 /// list is the Milton Keynes route with Berlin's sharp left spliced in.
 enum MapKitStepLanguageTests {
     static func run() {
-        testEnglishStepsStayExactlyAsMapKitWroteThem()
+        testEnglishStepsAreReadLikeEveryLanguage()
         testAppLanguagesClassifyLikeEnglish()
         testJapaneseAndKoreanWording()
         testRoundaboutExitsAndDirections()
         testStreetNames()
+        testEnglishNamesCannotSupplyDirections()
+        testLeadingLocationsKeepTheCommand()
         testTurnAngleFallbackForUnknownWording()
         testLastStepArrivesAndLoneStepIsKept()
+        testEnglishWordsInNamesDecideNothing()
         print("MapKit step language tests passed")
     }
 
@@ -29,7 +32,7 @@ enum MapKitStepLanguageTests {
                 geometryStartIndex: index,
                 geometryEndIndex: index + 1,
                 instruction: instruction,
-                maneuver: ManeuverV1.infer(from: instruction),
+                maneuver: .unknown,
                 distanceMeters: 50
             )
         }
@@ -134,79 +137,122 @@ enum MapKitStepLanguageTests {
         ]
     ]
 
-    static func testEnglishStepsStayExactlyAsMapKitWroteThem() {
-        for side in ["left", "right"] {
-            assert(ManeuverV1.infer(from: "The destination is on your \(side)") == .arrive,
-                   "A destination-side announcement is an arrival")
-            assert(ManeuverV1.infer(from: "The destination will be on the \(side)") == .arrive,
-                   "Future-tense destination announcement is an arrival")
-            assert(ManeuverV1.infer(from: "Destination will be on the \(side)") == .arrive,
-                   "Short future-tense destination announcement is an arrival")
-            assert(ManeuverV1.infer(from: "Your destination will be on the \(side)") == .arrive,
-                   "Possessive future-tense destination announcement is an arrival")
+    /// The route as data, the same from MapKit's wording in every language.
+    private static let expectedTurns = [
+        NavigationTurnV1(kind: .depart, street: "Saxon Gate West"),
+        NavigationTurnV1(kind: .uTurn),
+        NavigationTurnV1(kind: .left, street: "Avebury Boulevard"),
+        NavigationTurnV1(kind: .left),
+        NavigationTurnV1(kind: .straight, street: "Falmouth Place"),
+        NavigationTurnV1(kind: .right),
+        NavigationTurnV1(kind: .roundaboutStraight),
+        NavigationTurnV1(kind: .bearRight, street: "Pear Tree Lane"),
+        NavigationTurnV1(kind: .sharpLeft, street: "Ebertstraße"),
+        NavigationTurnV1(kind: .arrive)
+    ]
+    /// The English sentences the templates write for that route.
+    private static let englishInstructions = [
+        "Start on Saxon Gate West",
+        "Make a U-turn",
+        "Turn left onto Avebury Boulevard",
+        "Turn left",
+        "Continue onto Falmouth Place",
+        "Turn right",
+        "At the roundabout, continue straight",
+        "Bear right onto Pear Tree Lane",
+        "Turn sharp left onto Ebertstraße",
+        "Arrive at the destination"
+    ]
+
+    /// English is read like the other languages; the stored sentence comes
+    /// from the templates, not MapKit's text.
+    static func testEnglishStepsAreReadLikeEveryLanguage() {
+        let output = normalize(english)
+        // English, the language the app asks MapKit for, also keeps the
+        // crossing street the U-turn is made at and the crosswalk.
+        var englishTurns = expectedTurns
+        englishTurns[1].place = "Midsummer Boulevard"
+        englishTurns[8].usesCrosswalk = true
+        var englishSentences = englishInstructions
+        englishSentences[1] = "Make a U-turn at Midsummer Boulevard"
+        englishSentences[8] = "Use the crosswalk. Turn sharp left onto Ebertstraße"
+        assertEqual(output.map(\.resolvedTurn), englishTurns.map(Optional.some), "English MapKit steps become data")
+        assertEqual(output.map(\.maneuver), expected, "English maneuvers")
+        assertEqual(output.map(\.instruction), englishSentences, "English sentences from the templates")
+        assertEqual(MapKitStepLanguageV1.kind(fromWording: "Continuez sur Falmouth Place"), .straight,
+                    "French Continuez reads as continue")
+        assertEqual(MapKitStepLanguageV1.kind(fromWording: "Keep left at the fork"), .keepLeft,
+                    "English keep left is a fork, not a turn")
+        assertEqual(MapKitStepLanguageV1.kind(fromWording: "Bear right"), .bearRight, "English bear right")
+        assert(NavigationTurnReaderV1.isEnglish("Turn right onto Grimburgwal"), "English is recognised")
+        assert(NavigationTurnReaderV1.isEnglish("On Main St, turn left"),
+               "leading English street clause is recognised")
+        assert(!NavigationTurnReaderV1.isEnglish("Continuez sur Falmouth Place"),
+               "French Continuez is not the English word continue")
+        assert(!NavigationTurnReaderV1.isEnglish("Vous arriverez à destination"),
+               "a word French shares with English does not make a step English")
+
+        // Terminal vs intermediate arrivals and English maneuver cues (NAV-019).
+        for (side, expectedKind) in [("left", NavigationTurnKindV1.arriveLeft), ("right", .arriveRight)] {
+            for announcement in [
+                "The destination is on your \(side)",
+                "The destination will be on the \(side)",
+                "Destination will be on the \(side)",
+                "Your destination will be on the \(side)"
+            ] {
+                let terminal = normalize(["Continue on Main St", announcement])
+                assertEqual(terminal.map(\.maneuver), [.straight, .arrive],
+                            "terminal destination-side announcement arrives: \(announcement)")
+                assertEqual(terminal.last?.resolvedTurn, NavigationTurnV1(kind: expectedKind),
+                            "terminal destination-side announcement keeps side: \(announcement)")
+                assertEqual(terminal.last?.maneuver.deviceIconID, NavigationIconID.straight,
+                            "destination-side arrival maps to arrival icon rather than turn: \(announcement)")
+                let saved = NavigationTurnReaderV1.turn(fromStored: announcement, maneuver: .arrive)
+                assertEqual(saved, NavigationTurnV1(kind: expectedKind),
+                            "legacy saved destination-side announcement keeps side: \(announcement)")
+            }
         }
-        assertEqual(ManeuverV1.infer(from: "Take the exit on the left"), .left,
-                    "exit direction after 'on' is preserved")
-        assertEqual(ManeuverV1.infer(from: "Take the ramp on the right"), .right,
-                    "ramp direction after 'on' is preserved")
-        assertEqual(ManeuverV1.infer(from: "Take exit 2 on the right onto Oak St"), .right,
-                    "numbered exit direction after 'on' is preserved before street name")
-        assertEqual(ManeuverV1.infer(from: "Take exit 2 on the left onto Right Ave"), .left,
-                    "street name after 'onto' cannot override exit side")
-        assertEqual(ManeuverV1.infer(from: "On Main St, turn left"), .left,
-                    "leading street phrase does not hide the turn action")
-        assertEqual(ManeuverV1.infer(from: "On Right Bank Road, turn left"), .left,
-                    "leading street name cannot supply the maneuver")
-        assertEqual(ManeuverV1.infer(from: "Continue on The Left Bank"), .straight,
-                    "street name starting with 'The Left' cannot supply a turn")
-        assertEqual(ManeuverV1.infer(from: "Head north on The Right Way"), .straight,
-                    "street name starting with 'The Right' cannot supply a turn")
-        assertEqual(ManeuverV1.infer(from: "Continue toward Marlborough, Left Bank"), .straight,
-                    "comma-separated heading tail cannot supply a turn")
-        assert(ManeuverV1.infer(from: "Continue onto The Destination Drive") == .straight,
-               "A street name cannot turn a continuation into an arrival")
-        let futureArrival = normalize(["Continue on Main St", "The destination will be on the left"])
-        assertEqual(futureArrival.map(\.maneuver), [.straight, .arrive],
-                    "terminal future-tense arrival stays an arrival in normalized English steps")
-        assertEqual(futureArrival.last?.instruction, "The destination will be on the left",
-                    "terminal English future-tense arrival keeps its wording")
         let nonTerminalFutureArrival = normalize(["The destination will be on the left", "Arrive at destination"])
         assert(nonTerminalFutureArrival.first?.maneuver != .arrive,
                "non-terminal future-tense destination text cannot finish navigation early")
-        let mixed = normalize(["Continue on Wright Street", "Turn right onto Left Bank Road",
-                               "Turn left onto Destination Drive", "Arrive at destination"])
-        assertEqual(mixed.map { $0.maneuver }, [.straight, .right, .left, .arrive],
-                    "street text cannot supply an action or an arrival")
         assert(normalize(["Arrive at destination", "Arrive at destination"]).first?.maneuver != .arrive,
                "only a terminal maneuver may finish navigation")
-        let input = steps(english)
-        let output = MapKitStepLanguageV1.normalized(input, points: straightPoints(english.count + 2))
-        assertEqual(output, input, "English MapKit steps keep their text and inferred maneuver")
-        assert(MapKitStepLanguageV1.isEnglish("Turn right onto Grimburgwal"), "English is recognised")
-        assert(!MapKitStepLanguageV1.isEnglish("Continuez sur Falmouth Place"),
-               "French Continuez is not the English word continue")
-        assert(!MapKitStepLanguageV1.isEnglish("Vous arriverez à destination"),
-               "a word French shares with English does not make a step English")
+        let mixed = normalize(["Continue on Wright Street", "Turn right onto Left Bank Road",
+                               "Turn left onto Destination Drive", "Arrive at destination"])
+        assertEqual(mixed.map(\.maneuver), [.straight, .right, .left, .arrive],
+                    "street text cannot supply an action or an arrival")
+        let navCues: [(String, NavigationTurnV1, ManeuverV1)] = [
+            ("Take the exit on the left", .init(kind: .left), .left),
+            ("Take the ramp on the right", .init(kind: .right), .right),
+            ("Take exit 2 on the right onto Oak St", .init(kind: .right, street: "Oak St"), .right),
+            ("Take exit 2 on the left onto Right Ave", .init(kind: .left, street: "Right Ave"), .left),
+            ("On Main St, turn left", .init(kind: .left), .left),
+            ("On Right Bank Road, turn left", .init(kind: .left), .left),
+            ("On Left Bank Road, turn right", .init(kind: .right), .right),
+            ("On Left Bank Road, turn right onto Oak St", .init(kind: .right, street: "Oak St"), .right),
+            ("Continue on The Left Bank", .init(kind: .straight, street: "The Left Bank"), .straight),
+            ("Head north on The Right Way", .init(kind: .depart, street: "The Right Way", heading: .north), .straight),
+            ("Continue toward Marlborough, Left Bank", .init(kind: .straight, toward: "Marlborough, Left Bank"), .straight),
+            ("Continue onto The Destination Drive", .init(kind: .straight, street: "The Destination Drive"), .straight),
+            ("Make uturn when possible", .init(kind: .uTurn), .uTurn)
+        ]
+        for (cue, expectedTurn, expectedManeuver) in navCues {
+            let step = normalize(["Start", cue, "Arrive"])[1]
+            assertEqual(step.maneuver, expectedManeuver, "maneuver cue in \(cue)")
+            assertEqual(step.resolvedTurn, expectedTurn, "parsed turn in \(cue)")
+            let saved = NavigationTurnReaderV1.turn(fromStored: cue, maneuver: expectedManeuver)
+            assertEqual(saved, expectedTurn, "legacy saved cue in \(cue)")
+        }
     }
 
     static func testAppLanguagesClassifyLikeEnglish() {
-        let englishInstructions = [
-            "Start on Saxon Gate West",
-            "Make a U-turn",
-            "Turn left onto Avebury Boulevard",
-            "Turn left",
-            "Continue onto Falmouth Place",
-            "Turn right",
-            "At the roundabout, continue straight",
-            "Take a slight right turn onto Pear Tree Lane",
-            "Take a sharp left turn onto Ebertstraße",
-            "Arrive at the destination"
-        ]
         for (language, instructions) in translations.sorted(by: { $0.key < $1.key }) {
             let output = normalize(instructions)
             assertEqual(output.map(\.maneuver), expected, "\(language) maneuvers match English")
+            assertEqual(output.map(\.resolvedTurn), expectedTurns.map(Optional.some),
+                        "\(language) steps become the same data")
             assertEqual(output.map(\.instruction), englishInstructions,
-                        "\(language) steps become English instructions with their street names")
+                        "\(language) steps store English sentences with their street names")
             assertEqual(output.map(\.id), Array(1...UInt32(instructions.count)),
                         "\(language) steps keep their ids")
             assert(output.allSatisfy { $0.distanceMeters == 50 }, "\(language) steps keep their distances")
@@ -307,8 +353,10 @@ enum MapKitStepLanguageTests {
         }
         assertEqual(MapKitStepLanguageV1.roundaboutExit(in: "toma la tercera salida"), 3, "Spanish ordinal")
         assertEqual(MapKitStepLanguageV1.roundaboutExit(in: "从第4个出口驶出"), 4, "Chinese ordinal")
-        assertEqual(MapKitStepLanguageV1.englishInstruction(for: .roundabout, street: "Drove Road",
-                                                            isFirstStep: false),
+        assertEqual(MapKitStepLanguageV1.roundaboutExit(in: "take the 3rd exit"), 3, "English ordinal")
+        assertEqual(MapKitStepLanguageV1.roundaboutExit(in: "prendi la decima uscita"), 10, "Italian tenth")
+        assertEqual(NavigationInstructionWriterV1.sentence(
+                        for: NavigationTurnV1(kind: .roundabout, street: "Drove Road"), in: .english),
                     "At the roundabout, exit onto Drove Road",
                     "a roundabout with no exit or direction never says continue")
     }
@@ -366,11 +414,162 @@ enum MapKitStepLanguageTests {
         assertEqual(MapKitStepLanguageV1.maneuver(forTurnDegrees: 175), .uTurn, "175° is a U-turn")
     }
 
+    static func testEnglishNamesCannotSupplyDirections() {
+        let samples: [(String, NavigationTurnV1)] = [
+            ("Continue on Left Bank Road", .init(kind: .straight, street: "Left Bank Road")),
+            ("Keep right to stay on Rotary Drive", .init(kind: .keepRight, street: "Rotary Drive")),
+            ("Continue on Destination Drive", .init(kind: .straight, street: "Destination Drive")),
+            ("Continue toward Roundabout Terrace", .init(kind: .straight, toward: "Roundabout Terrace")),
+            ("Turn right onto U-Turn Road", .init(kind: .right, street: "U-Turn Road")),
+            ("Turn right onto Left Bank Road toward Rotary Drive",
+             .init(kind: .right, street: "Left Bank Road", toward: "Rotary Drive")),
+            ("At Left Bank Road, turn right onto Main Street", .init(kind: .right, street: "Main Street")),
+            ("At Right Bank Road, turn left onto Main Street", .init(kind: .left, street: "Main Street")),
+            ("At the roundabout, take the third exit onto Left Bank Road",
+             .init(kind: .roundabout, street: "Left Bank Road", exit: 3)),
+            ("Make a U-turn at Left Bank Road", .init(kind: .uTurn, place: "Left Bank Road"))
+        ]
+        for (instruction, turn) in samples {
+            let step = normalize(["Start", instruction, "Arrive"])[1]
+            assertEqual(step.maneuver, turn.kind.maneuver, "the arrow comes from the command in \(instruction)")
+            assertEqual(step.resolvedTurn, turn, "the saved step keeps the action and names in \(instruction)")
+        }
+        let at = normalize(["Start", "Turn right at Left Bank Road", "Arrive"])[1]
+        assertEqual(at.maneuver, .right, "a landmark at the junction does not set the arrow")
+    }
+
+    static func testLeadingLocationsKeepTheCommand() {
+        // A leading location must not change either a new step or an older
+        // saved instruction. Include names that could contaminate the street,
+        // destination, heading or type of maneuver as well as its direction.
+        let commands = [
+            "Turn right onto Main Street", "Turn right", "Keep right toward Lisbon", "Continue on Main Street",
+            "Take the ferry to Central Pier", "Merge onto Main Street", "Head north on Main Street",
+            "Continue to Lisbon", "Make a U-turn at Main Street", "Turn right to stay on Main Street"
+        ]
+        for command in commands {
+            let expected = normalize(["Start", command, "Arrive"])[1].resolvedTurn
+            for name in ["1 Left Bank Road", "the junction with Left Bank Road", "Avenue, Left Bank",
+                         "Centro toward Left Wharf", "Café on Left Bank", "一号 Left Bank Road", "Rotary Drive"] {
+                let text = "At \(name), " + command.prefix(1).lowercased() + command.dropFirst()
+                let step = normalize(["Start", text, "Arrive"])[1]
+                assertEqual(step.resolvedTurn, expected, "a location changes no command in \(text)")
+                let saved = NavigationTurnReaderV1.turn(fromStored: text, maneuver: expected.kind.maneuver)
+                assertEqual(saved, expected, "a saved location changes no command in \(text)")
+            }
+        }
+        let junctions: [(String, NavigationTurnV1)] = [
+            ("At the 2nd roundabout, take the 1st exit onto Main Street",
+             .init(kind: .roundabout, street: "Main Street", exit: 1)),
+            ("At the 2nd roundabout, continue straight onto Main Street",
+             .init(kind: .roundaboutStraight, street: "Main Street")),
+            ("At Old Street Roundabout, take the 2nd exit onto City Road",
+             .init(kind: .roundabout, street: "City Road", exit: 2)),
+            ("At Magic Roundabout, turn left onto Main Street",
+             .init(kind: .left, street: "Main Street"))
+        ]
+        for (text, expected) in junctions {
+            assertEqual(normalize(["Start", text, "Arrive"])[1].resolvedTurn, expected, text)
+        }
+        for context in ["the roundabout", "The Roundabout", "the fourth roundabout", "the rotary",
+                        "the traffic circle", "the mini-roundabout"] {
+            let text = "At \(context), take the third exit onto Main Street"
+            assertEqual(normalize(["Start", text, "Arrive"])[1].resolvedTurn,
+                        NavigationTurnV1(kind: .roundabout, street: "Main Street", exit: 3),
+                        "a roundabout keeps its exit in \(text)")
+        }
+        for text in ["Turn right onto the Left Bank Road", "Keep right to stay on the Rotary Drive",
+                     "Turn right toward the Left Bank"] {
+            let expected: ManeuverV1 = text.hasPrefix("Keep") ? .slightRight : .right
+            assertEqual(normalize(["Start", text, "Arrive"])[1].maneuver, expected, "a lowercase name in \(text)")
+        }
+    }
+
     static func testLastStepArrivesAndLoneStepIsKept() {
         let output = normalize(["Inicia en A", "目的地は右側"])
         assertEqual(output.last?.maneuver, .arrive, "MapKit's last step is the arrival in any language")
-        let lone = steps(["Ren'ai Rd Sec 4"])
-        assertEqual(MapKitStepLanguageV1.normalized(lone, points: straightPoints(3)), lone,
-                    "a single step built from the route name is left alone")
+        func fallback(_ name: String) -> [NavigationRouteStepV1] {
+            MapKitStepLanguageV1.normalized([], points: straightPoints(3), fallback: (name, 147))
+        }
+        let lone = fallback("Ren'ai Rd Sec 4")
+        assertEqual(lone.first?.geometryStartIndex, 0, "a route without instructions starts on its first point")
+        assertEqual(lone.first?.geometryEndIndex, 2, "a fallback covers the full line")
+        assertEqual(lone.first?.distanceMeters, 147, "a fallback has the route distance")
+        assertEqual(lone.map(\.resolvedTurn), [NavigationTurnV1(kind: .straight, street: "Ren'ai Rd Sec 4")],
+                    "a single step built from the route name follows that road")
+        assertEqual(lone.map(\.maneuver), [.straight], "and keeps going straight")
+        let unnamed = fallback("  ")
+        assertEqual(unnamed.map(\.instruction), ["Continue"], "an unnamed route's lone step is no street")
+        // A route name with a maneuver's word in it is still the road.
+        for name in ["Straight Road", "Beachy Head Road", "Rotary Way", "Destination Drive", "Left Bank Road",
+                     "Keep Right Lane", "Arrive Street", "Turn Right Lane", "Turn left", "Continue",
+                     "Continue on Main", "Arrive at Home", "Gira a la izquierda por Avebury Boulevard"] {
+            let named = fallback(name)
+            assertEqual(named.map(\.resolvedTurn), [NavigationTurnV1(kind: .straight, street: name)],
+                        "the lone step \(name) follows that road")
+            assertEqual(named.map(\.maneuver), [.straight], "\(name) keeps going straight")
+        }
+        // Even a single real step uses the instruction reader for its language.
+        for (sentence, turn) in [
+            ("Continue on Main Street", NavigationTurnV1(kind: .straight, street: "Main Street")),
+            ("Turn left onto Main St", NavigationTurnV1(kind: .left, street: "Main St")),
+            ("Turn right onto Left Bank Road", NavigationTurnV1(kind: .right, street: "Left Bank Road")),
+            ("Tournez à gauche sur Avebury Boulevard", NavigationTurnV1(kind: .left, street: "Avebury Boulevard")),
+            ("Gira a la izquierda por Avebury Boulevard", NavigationTurnV1(kind: .left, street: "Avebury Boulevard"))
+        ] {
+            let read = MapKitStepLanguageV1.normalized(
+                steps([sentence]), points: straightPoints(3), fallback: ("Other road", 147)
+            )
+            assertEqual(read.first?.distanceMeters, 50, "the provider supplied geometry and distance")
+            assertEqual(read.map(\.resolvedTurn), [turn], "the lone step \(sentence) is read as a step")
+        }
+        let endpoint = NavigationRouteStepV1(
+            id: 1, geometryStartIndex: 2, geometryEndIndex: 2, instruction: "Arrive at destination",
+            maneuver: .arrive, distanceMeters: 0
+        )
+        let arrival = MapKitStepLanguageV1.normalized([endpoint], points: straightPoints(3))
+        assertEqual(arrival.first?.maneuver, .arrive, "an explicit endpoint without a line still arrives")
+    }
+
+    /// Apple Maps' English names the street after "on", "onto", "at",
+    /// "toward" and "to stay on"; a maneuver's word in that name ("Left",
+    /// "Rotary", "Destination", "Ferry", "Third") decides nothing.
+    static func testEnglishWordsInNamesDecideNothing() {
+        let english = [
+            "Start on Saxon Gate West",
+            "Continue on Left Bank Road",
+            "Keep right to stay on Rotary Drive",
+            "Continue on Destination Drive",
+            "Turn left onto Main St",
+            "Take the exit onto Ferry Road",
+            "At the roundabout, take the second exit onto Third Avenue",
+            "Make a U-turn at Roundabout Way",
+            "Turn right toward Left Bank",
+            "Arrive at destination"
+        ]
+        let output = normalize(english)
+        assertEqual(output.map(\.resolvedTurn), [
+            NavigationTurnV1(kind: .depart, street: "Saxon Gate West"),
+            NavigationTurnV1(kind: .straight, street: "Left Bank Road"),
+            NavigationTurnV1(kind: .keepRight, street: "Rotary Drive"),
+            NavigationTurnV1(kind: .straight, street: "Destination Drive"),
+            NavigationTurnV1(kind: .left, street: "Main St"),
+            NavigationTurnV1(kind: .straight, street: "Ferry Road"),
+            NavigationTurnV1(kind: .roundabout, street: "Third Avenue", exit: 2),
+            NavigationTurnV1(kind: .uTurn, place: "Roundabout Way"),
+            NavigationTurnV1(kind: .right, toward: "Left Bank"),
+            NavigationTurnV1(kind: .arrive)
+        ], "a keyword in a name is the name's")
+        assertEqual(output.map(\.maneuver), [
+            .straight, .straight, .slightRight, .straight, .left, .straight, .roundabout, .uTurn, .right, .arrive
+        ], "the arrows follow the wording")
+        // The same sentences as an earlier app saved them read the same way.
+        for (index, (sentence, step)) in zip(english, output).enumerated() {
+            let read = NavigationTurnReaderV1.turn(fromStored: sentence, maneuver: step.maneuver, isFirstStep: index == 0)
+            assertEqual(read, step.resolvedTurn, "\(sentence), as saved, reads the same")
+        }
+        let last = MapKitStepLanguageV1.normalized(
+            steps(["Start on Main St", "Arrive at Left Bank Road"]), points: straightPoints(4))
+        assertEqual(last.last?.maneuver, .arrive, "a stop named Left is no left-side arrival")
     }
 }

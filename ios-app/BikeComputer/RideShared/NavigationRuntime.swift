@@ -31,6 +31,8 @@ struct NavigationSnapshotV1: Equatable {
     let contentHash: String?
     let currentStepIndex: Int
     let maneuver: ManeuverV1
+    /// The step's sentence for the Bicino, written from the templates in
+    /// the device's language (`NavigationInstructionLanguageV1.device`).
     let instruction: String
     let distanceToManeuverMeters: Double
     var routeRemainingDistanceMeters: Double
@@ -45,6 +47,9 @@ struct NavigationSnapshotV1: Equatable {
     /// A step entered the arrival band but is still ahead on this fix.
     var imminentStep: NavigationRouteStepV1? = nil
     var imminentDistanceMeters: Double? = nil
+    /// The step as data, for the iPhone and Watch to show and speak in the
+    /// app's language.
+    var turn: NavigationTurnV1? = nil
 }
 
 enum NavigationRuntimeError: Error, Equatable {
@@ -238,7 +243,10 @@ struct NavigationRuntimeV1 {
                 mode: mode,
                 routeWindow: snapshot.routeWindow,
                 distanceAlongGeometryMeters: snapshot.distanceAlongGeometryMeters,
-                projection: snapshot.projection
+                projection: snapshot.projection,
+                imminentStep: snapshot.imminentStep,
+                imminentDistanceMeters: snapshot.imminentDistanceMeters,
+                turn: snapshot.turn
             )
         }
     }
@@ -376,6 +384,7 @@ struct NavigationRuntimeV1 {
             }
         }
 
+        let turn = step.resolvedTurn
         let next = NavigationSnapshotV1(
             navigationGeneration: generation,
             routeID: route.routeID,
@@ -383,7 +392,7 @@ struct NavigationRuntimeV1 {
             contentHash: contentHash,
             currentStepIndex: currentStepIndex,
             maneuver: step.maneuver,
-            instruction: step.instruction,
+            instruction: NavigationInstructionWriterV1.sentence(for: turn, in: .device),
             distanceToManeuverMeters: maneuverDistance,
             routeRemainingDistanceMeters: remainingDistance,
             expectedArrival: expectedArrival,
@@ -395,7 +404,8 @@ struct NavigationRuntimeV1 {
             distanceAlongGeometryMeters: distanceAlongGeometry,
             projection: selectedProjection,
             imminentStep: imminent,
-            imminentDistanceMeters: imminentDistance
+            imminentDistanceMeters: imminentDistance,
+            turn: turn
         )
         snapshot = next
         lastProcessedSample = sample

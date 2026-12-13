@@ -78,8 +78,8 @@ struct WatchNavigationStatusView: View {
         VStack(spacing: 8) {
             if let snapshot = navigationManager.snapshot {
                 Text(
-                    "\(instructionText(snapshot.instruction)) in " +
-                    compactDistance(snapshot.distanceToManeuverMeters)
+                    "\(instructionText(snapshot)) in \(compactDistance(snapshot.distanceToManeuverMeters))",
+                    comment: "Watch navigation: the next instruction and the distance to it, e.g. \"Turn left onto Main Street in 200m\"."
                 )
                 .font(.headline)
                 .multilineTextAlignment(.center)
@@ -199,14 +199,9 @@ struct WatchNavigationStatusView: View {
             : "\(Int(meters.rounded()))m"
     }
 
-    private func instructionText(_ instruction: String) -> String {
-        let trimmed = instruction.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-        let suffix = " checkpoint"
-        guard trimmed.lowercased().hasSuffix(suffix) else {
-            return trimmed
-        }
-        return String(trimmed.dropLast(suffix.count))
+    /// The step in the app's language, written from its data.
+    private func instructionText(_ snapshot: NavigationSnapshotV1) -> String {
+        guard let turn = snapshot.turn else { return snapshot.instruction }
+        return NavigationInstructionWriterV1.sentence(for: turn, in: .app)
     }
 }

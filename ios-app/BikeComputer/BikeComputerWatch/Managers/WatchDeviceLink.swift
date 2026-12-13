@@ -1507,7 +1507,8 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 writes: [.init(
                     target: .navigation,
                     payload: WatchRidePacketEncoderV1.maneuver(
-                        latestNavigationSnapshot
+                        latestNavigationSnapshot,
+                        maximumBytes: maneuverPacketLimit
                     ),
                     navigationSnapshot: latestNavigationSnapshot
                 )]
@@ -1550,7 +1551,10 @@ final class WatchDeviceLink: NSObject, ObservableObject {
                 coalescingKey: "maneuver",
                 writes: [.init(
                     target: .navigation,
-                    payload: WatchRidePacketEncoderV1.maneuver(snapshot),
+                    payload: WatchRidePacketEncoderV1.maneuver(
+                        snapshot,
+                        maximumBytes: maneuverPacketLimit
+                    ),
                     navigationSnapshot: snapshot
                 )]
             )
@@ -1712,6 +1716,18 @@ final class WatchDeviceLink: NSObject, ObservableObject {
             return false
         }
         return true
+    }
+
+    /// What the negotiated write length leaves for a maneuver packet once
+    /// it is protected and, for a critical group, wrapped as a command.
+    private var maneuverPacketLimit: Int {
+        guard let peripheral else { return WatchRidePacketEncoderV1.maximumPacketBytes }
+        let length = min(
+            peripheral.maximumWriteValueLength(for: .withResponse),
+            peripheral.maximumWriteValueLength(for: .withoutResponse)
+        )
+        return length - RideBLEGeneratedProtocolV1.protectedFrameOverhead -
+            RideBLEGeneratedProtocolV1.applicationCommandHeaderBytes
     }
 
     private func drainQueue() {

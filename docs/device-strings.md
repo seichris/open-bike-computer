@@ -57,11 +57,88 @@ are not strings: they stay literals in the code.
    translated text is sized for about 1.67 times the English.
 4. Run the tests below.
 
+## Instruction templates
+
+Turn instructions are not drawn from `strings`: the app writes them and sends
+the sentence. Their wording lives in the same file, in the separate
+`instructionTemplates` section (localization plan, step 2), so one table
+serves the Bicino, the iPhone and the Watch.
+
+- `languages`: `en` first, then the app's six other languages.
+- `templates`: one entry per sentence form, with `name`, `en`, `note` and
+  `translations` like a string. Placeholders are named, not printf:
+  `{street}`, `{exit}`, `{place}`, `{heading}`, `{toward}`, `{distance}`,
+  `{instruction}`, `{first}`, `{second}`, `{number}`. Each appears at most
+  once and may move within the sentence. Every turn has a form without a
+  street (`TurnLeft`) and one with it (`TurnLeftOnto`). Street and place names
+  are inserted as the route gives them; in Chinese the app sets a Latin name
+  off with a space ("右转进入 Zhongshan Lu").
+- `exitOrdinals`: the ten roundabout exit words per language ("second",
+  "zweite", "2").
+- `compassHeadings`: the eight compass words per language, north first and
+  clockwise, for a start or a walk that sets off in a direction ("Head
+  north on Main Street").
+
+The generator also writes
+`ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift`, shared
+by the iPhone and Watch targets: `NavigationInstructionLanguageV1`,
+`NavigationInstructionTemplateV1` and `NavigationInstructionTemplatesV1.text`.
+`NavigationInstructionWriterV1` (in `NavigationInstructionWriter.swift`) turns
+a step's data (`NavigationTurnV1`: kind, street, exit, place, heading, a
+sign's destination, a crossing and walk lengths) into a sentence. The iPhone
+and Watch show and speak the app's language, the whole sentence; the Bicino
+gets English from the same templates until the firmware reports a language of
+its own, fitted to the packet (the street and place give way before the
+maneuver, the exit and a walk notice). These texts are not in `glyphs.json`
+yet: that comes with the device language setting.
+
+### How a route stores its steps
+
+When MapKit supplies no steps, both adapters pass the route name as a
+fallback. Even a name like "Turn left" is a road in that case. A single
+provider step keeps its maneuver in the language MapKit used. In "At Left
+Bank Road, turn right onto Main Street", the junction names the location
+and the command supplies the direction.
+
+Walk notices below 10 m use the nearest whole metre or foot, with a minimum
+of one displayed unit. A 4 m walk is saved as 4 m and shown as 13 ft in US
+units. Older "0 m" and "0 ft" notices lost their precise length and read as
+one of the original units. An invalid distance leaves the saved sentence
+intact. These rules leave the original archive bytes unchanged.
+
+A route step stores no data beside its English sentence: the step format, the
+route archive and its content hash are unchanged, so every app version, the
+Watch, the route library and the server's archive check read routes the new
+app writes, and the new app reads theirs. The sentence is written from the
+English templates (`storedSentence`), with walks always in metres so it does
+not depend on the phone that saved it, and `NavigationTurnReaderV1` reads
+every field back from it exactly. When a name would make the plain sentence
+read otherwise (a name ending in a period such as "Hauptstr.", one containing
+" toward ", a stop the rider named "Dropped Pin" or "Destination"), the step's
+names are stored in quotation marks, a quotation mark inside a name doubled:
+`Turn left onto "Hauptstr."`. Ordinary names store the plain sentence; an
+earlier app version shows a quoted one as it is. A sentence an earlier app
+version or the route service wrote (ending with a period) or Apple Maps'
+English is read as well as it can be, and Apple Maps' wording in another
+language, saved by an earlier app version, is read by `MapKitStepLanguageV1`.
+A saved sentence no reader understands, or one with a name the reader cannot
+place, is kept as it is (`NavigationTurnV1.verbatim`): the iPhone, the Watch,
+spoken directions and the Bicino show and say it as saved.
+
+The saved-route tests run `ios-app/scripts/check-route-archive-compatibility.py`
+against this tree and the commit in `protocol/fixtures/route-archive-v1/SOURCE`.
+Each reader must accept both versions of the GPX and saved-route archives.
+A shallow checkout fetches that exact commit when needed. Refreshing fixtures
+only writes `new-*.json` after both readers pass and the original writer
+reproduces the archived bytes. The archive schema is unchanged. This change
+keeps the existing single-field Bluetooth format.
+
 ## Tests
 
 | Test | Where | Checks |
 | --- | --- | --- |
-| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with a word (two or more letters) anywhere in display code: all of `lib/gui/src`, `social_riders_view.cpp`, `mapNearbyLayout.hpp`, and the display functions and `setDestinationPickerStatus` calls in `maps.cpp`, `main.cpp` and `ble_navigation.cpp`. Log and assert arguments, comments and include paths are skipped; units, GPS fix codes and a few never-drawn literals are allowlisted with a reason |
+| `test_device_strings.py` | fast suite (`esp32-host-gui-layout-host-tests`) | the file validates; generated files are fresh; every language has every string; placeholders match English in kind and order; every character is in the font that draws it (`BASE_RANGE` today); the English equals the literals the code drew before the table (`fixtures/device-strings-english-2fa04a5f.json`); every entry is used and every `Text::` name exists; no string literal with a word (two or more letters) anywhere in display code: all of `lib/gui/src`, `social_riders_view.cpp`, `mapNearbyLayout.hpp`, and the display functions and `setDestinationPickerStatus` calls in `maps.cpp`, `main.cpp` and `ble_navigation.cpp`. Log and assert arguments, comments and include paths are skipped; units, GPS fix codes and a few never-drawn literals are allowlisted with a reason; every instruction template exists in every language with English's named placeholders, each turn has a form with and without a street, the exit and compass words are complete, broken templates are rejected and the Swift table is fresh |
+| `NavigationInstructionWriterTests.swift` | Swift navigation tests (`navigation-5`) | every kind in every language; stored sentences read back to exactly the same data, also for names holding the templates' words and punctuation; earlier Apple Maps steps in every language become data or stay as saved, on the phone, the Watch and the Bicino; walks stored in metres and shown in the rider's units; Apple Maps and route-service English keep their meaning; placeholder stops are localized; the phone shows whole sentences; the Bicino's and the Watch's packets keep the maneuver, exit and walk within the write length; archives of `main` and this code read with each other's rules |
 | `test_lvgl_format_strings.py` | fast suite | a `tr(Text::X)` passed to an LVGL formatter is an `lvgl` entry, and no language of it has a float conversion |
 | `measure_device_strings.py` | full level, `device-strings-measure` | every string, language and board in its box, measured with `lv_text_get_size`, the firmware's Montserrat fonts and the production `lv_conf.h`; on the 1.75 the text must also stay inside the circle |
 | `render_device_screens.py` | full level, `device-screens-render` | every screen in the list below rendered on all three panels from the firmware's own screen files, fonts and production `lv_conf.h`; each frame's pixel hash must equal `esp32/i18n/renders/baseline-en.json`, and four checks run on every frame: no lit pixel outside the 1.75 circle, no label whose text is larger than its box, no two labels whose drawn text overlaps, no shown label clipped entirely out of view by its parents or the panel. A self-check frame with labels pushed out of view must be flagged on every run |

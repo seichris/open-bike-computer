@@ -77,67 +77,199 @@ nonisolated enum ManeuverV1: String, Codable, CaseIterable, Equatable {
             1
         }
     }
+}
 
-    static func infer(from instruction: String) -> ManeuverV1 {
-        // Only the action supplies a direction. Street names can themselves
-        // contain whole instructions ("Left Bank", "Destination Drive").
-        let clause = actionWords(in: instruction)
-        if clause.contains("u-turn") || clause.contains("uturn") { return .uTurn }
-        if clause.contains("roundabout") { return .roundabout }
-        if clause.contains("arrive") || clause.contains("arrived") ||
-            clause.starts(with: ["your", "destination"]) ||
-            clause.starts(with: ["the", "destination", "is"]) ||
-            clause.starts(with: ["the", "destination", "will"]) ||
-            clause.starts(with: ["destination", "is"]) ||
-            clause.starts(with: ["destination", "will"]) {
-            return .arrive
+/// What a step asks of the rider. With the street, the roundabout exit and
+/// the special cases in `NavigationTurnV1`, the sentence is written from the
+/// instruction templates in the reader's language when it is shown, spoken
+/// or sent to the Bicino (`NavigationInstructionWriterV1`).
+nonisolated enum NavigationTurnKindV1: String, CaseIterable, Hashable, Sendable {
+    /// The first step: the rider sets off, in `heading` when it is known.
+    case depart
+    /// A step the rider walks, pushing the bike (after a ferry, on a
+    /// pedestrian way), in `heading` when it is known.
+    case walk
+    /// Go on ahead ("Continue").
+    case straight
+    case bearLeft
+    case bearRight
+    case left
+    case right
+    case sharpLeft
+    case sharpRight
+    case uTurn
+    /// Stay on the left branch of a fork.
+    case keepLeft
+    case keepRight
+    case merge
+    /// Into a roundabout; `exit` names the exit to take when it is known.
+    case roundabout
+    /// Apple Maps' roundabout forms that give a direction instead of an exit.
+    case roundaboutStraight
+    case roundaboutLeft
+    case roundaboutRight
+    /// Out of the roundabout the rider is in.
+    case exitRoundabout
+    case ferry
+    case arrive
+    case arriveLeft
+    case arriveRight
+    /// A named stop of a planned route, or the named end of an imported
+    /// one; `place` is the name.
+    case arriveAt
+    /// A planned stop the rider set with a dropped pin or at their
+    /// location; the app's own name for it is written in the reader's
+    /// language.
+    case arriveAtDroppedPin
+    case arriveAtCurrentLocation
+    /// An imported route's named point, a cue rather than a stop.
+    case continueTo
+    /// A stretch of an imported route with no named point.
+    case followGPXRoute
+    case followStravaRoute
+    /// The end of a bike detour, back on the saved route.
+    case rejoinRoute
+
+    /// The arrow for this kind. A step may still carry another one: a
+    /// planned stop is passed straight through, a detour's rejoin points
+    /// the way onto the saved route.
+    var maneuver: ManeuverV1 {
+        switch self {
+        case .depart, .walk, .straight, .merge, .exitRoundabout, .ferry, .continueTo,
+             .followGPXRoute, .followStravaRoute, .rejoinRoute:
+            .straight
+        case .bearLeft, .keepLeft: .slightLeft
+        case .bearRight, .keepRight: .slightRight
+        case .left: .left
+        case .right: .right
+        case .sharpLeft: .sharpLeft
+        case .sharpRight: .sharpRight
+        case .uTurn: .uTurn
+        case .roundabout, .roundaboutStraight, .roundaboutLeft, .roundaboutRight: .roundabout
+        case .arrive, .arriveLeft, .arriveRight, .arriveAt, .arriveAtDroppedPin,
+             .arriveAtCurrentLocation: .arrive
         }
-        for (index, word) in clause.enumerated() where word == "left" || word == "right" {
-            let modifier = index > 0 ? clause[index - 1] : nil
-            if word == "left" {
-                return modifier == "slight" ? .slightLeft : modifier == "sharp" ? .sharpLeft : .left
-            }
-            return modifier == "slight" ? .slightRight : modifier == "sharp" ? .sharpRight : .right
-        }
-        return .straight
     }
 
-    private static func actionWords(in instruction: String) -> [Substring] {
-        let streetPrepositions: Set<Substring> = ["onto", "on", "toward", "towards", "into"]
-        let sideBoundaries: Set<Substring> = ["onto", "toward", "towards", "into", "to", "for", "at"]
-        var result: [Substring] = []
+    /// A planned route's stop, passed straight through when it is not the end.
+    var isStopArrival: Bool {
+        self == .arriveAt || self == .arriveAtDroppedPin || self == .arriveAtCurrentLocation
+    }
 
-        for segment in instruction.lowercased().split(separator: ",") {
-            let words = segment.split { !$0.isLetter && $0 != "-" }
-            var index = 0
-            var truncated = false
-            while index < words.count {
-                let word = words[index]
-                if word == "on",
-                   index + 2 < words.count,
-                   (words[index + 1] == "the" || words[index + 1] == "your"),
-                   (words[index + 2] == "left" || words[index + 2] == "right"),
-                   (index + 3 == words.count || sideBoundaries.contains(words[index + 3])) {
-                    result.append(contentsOf: words[index...(index + 2)])
-                    index += 3
-                    continue
-                }
-                if streetPrepositions.contains(word) {
-                    truncated = true
-                    break
-                }
-                result.append(word)
-                index += 1
-            }
-            // Once an action has introduced a street or heading tail, later
-            // comma-separated items belong to that tail ("toward A, Left Bank").
-            // A leading street phrase ("On Main St, turn left") leaves no
-            // action words before its comma, so the following clause still counts.
-            if truncated, !result.isEmpty {
-                break
-            }
+    /// The kind an arrow stands for when nothing more is known.
+    init(maneuver: ManeuverV1) {
+        switch maneuver {
+        case .straight, .unknown: self = .straight
+        case .slightLeft: self = .bearLeft
+        case .left: self = .left
+        case .sharpLeft: self = .sharpLeft
+        case .slightRight: self = .bearRight
+        case .right: self = .right
+        case .sharpRight: self = .sharpRight
+        case .uTurn: self = .uTurn
+        case .roundabout: self = .roundabout
+        case .arrive: self = .arrive
         }
-        return result
+    }
+}
+
+/// A compass direction, in the order of the templates' `compassHeadings`.
+nonisolated enum NavigationCompassHeadingV1: Int, CaseIterable, Hashable, Sendable {
+    case north, northeast, east, southeast, south, southwest, west, northwest
+
+    /// "north", "southeast": the English word, as the route service and
+    /// Apple Maps write it.
+    init?(english word: String) {
+        let lower = word.lowercased()
+        guard let heading = Self.allCases.first(where: {
+            NavigationInstructionTemplatesV1.compassHeading($0, in: .english) == lower
+        }) else { return nil }
+        self = heading
+    }
+}
+
+/// A step's instruction as data. A route stores it as the step's English
+/// sentence, written from the templates (`NavigationRouteStepV1`), so
+/// archives keep the form every app version reads; the data is read back
+/// from that sentence.
+nonisolated struct NavigationTurnV1: Equatable, Hashable, Sendable {
+    /// Longest street or place name kept, in Unicode scalars (the route
+    /// service sends at most 256; the server checks the same count).
+    static let maximumNameCharacters = 256
+    static let exitRange = 1...10
+
+    var kind: NavigationTurnKindV1
+    /// The street the step leads onto, as the route gives it ("/" joins a
+    /// street's names).
+    var street: String?
+    /// The roundabout exit to take, counted from the entry.
+    var exit: Int?
+    /// The stop or point `arriveAt` and `continueTo` name, where a ferry
+    /// goes, or where a U-turn without a street is made.
+    var place: String?
+    /// The compass direction a `depart` or `walk` step sets off in.
+    var heading: NavigationCompassHeadingV1?
+    /// The place or road the step heads for, from the road signs.
+    var toward: String?
+    /// The turn is made by crossing the road at a pedestrian crossing.
+    var usesCrosswalk: Bool
+    /// The route starts on foot for this long, said before the step.
+    var walkBeforeMeters: Double?
+    /// A walk of this length begins where the step ends, said after it.
+    var walkAfterMeters: Double?
+    /// A saved sentence no reader understands (an earlier app version's
+    /// Apple Maps step in a language the readers do not know). It is shown,
+    /// spoken and sent as it is, in place of a sentence from the templates;
+    /// `kind` is only the step's arrow.
+    var verbatim: String?
+
+    init(
+        kind: NavigationTurnKindV1,
+        street: String? = nil,
+        exit: Int? = nil,
+        place: String? = nil,
+        heading: NavigationCompassHeadingV1? = nil,
+        toward: String? = nil,
+        usesCrosswalk: Bool = false,
+        walkBeforeMeters: Double? = nil,
+        walkAfterMeters: Double? = nil,
+        verbatim: String? = nil
+    ) {
+        self.kind = kind
+        self.street = Self.name(street)
+        self.exit = exit.flatMap { Self.exitRange.contains($0) ? $0 : nil }
+        self.place = Self.name(place)
+        self.heading = heading
+        self.toward = Self.name(toward)
+        self.usesCrosswalk = usesCrosswalk
+        self.walkBeforeMeters = walkBeforeMeters
+        self.walkAfterMeters = walkAfterMeters
+        self.verbatim = verbatim.flatMap {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    /// A usable name: trimmed, nonempty and not longer than the route
+    /// contract keeps.
+    static func name(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty, trimmed.unicodeScalars.count <= maximumNameCharacters else { return nil }
+        return trimmed
+    }
+
+    static func validWalkMeters(_ value: Double) -> Bool {
+        value.isFinite && value > 0 && value <= 1_000_000
+    }
+
+    var isValid: Bool {
+        (street.map { Self.name($0) == $0 } ?? true) &&
+            (place.map { Self.name($0) == $0 } ?? true) &&
+            (toward.map { Self.name($0) == $0 } ?? true) &&
+            (exit.map { Self.exitRange.contains($0) } ?? true) &&
+            [walkBeforeMeters, walkAfterMeters].allSatisfy { meters in
+                meters.map(Self.validWalkMeters) ?? true
+            }
     }
 }
 
@@ -145,9 +277,77 @@ nonisolated struct NavigationRouteStepV1: Codable, Equatable, Identifiable {
     let id: UInt32
     let geometryStartIndex: Int
     let geometryEndIndex: Int
+    /// The step's sentence. A step made from data stores the English
+    /// sentence the templates write (`NavigationInstructionWriterV1
+    /// .storedSentence`), which `resolvedTurn` reads back exactly; a step
+    /// saved earlier keeps the provider's sentence, which it reads as well
+    /// as it can. The data itself is never stored, so a route archive has
+    /// the same fields for every app version.
     let instruction: String
     let maneuver: ManeuverV1
     let distanceMeters: Double
+
+    /// A step whose sentence is given as is.
+    init(
+        id: UInt32,
+        geometryStartIndex: Int,
+        geometryEndIndex: Int,
+        instruction: String,
+        maneuver: ManeuverV1,
+        distanceMeters: Double
+    ) {
+        self.id = id
+        self.geometryStartIndex = geometryStartIndex
+        self.geometryEndIndex = geometryEndIndex
+        self.instruction = instruction
+        self.maneuver = maneuver
+        self.distanceMeters = distanceMeters
+    }
+
+    /// A step written from its data: the English sentence from the
+    /// templates and, unless given, the kind's arrow.
+    init(
+        id: UInt32,
+        geometryStartIndex: Int,
+        geometryEndIndex: Int,
+        turn: NavigationTurnV1,
+        maneuver: ManeuverV1? = nil,
+        distanceMeters: Double
+    ) {
+        self.init(
+            id: id,
+            geometryStartIndex: geometryStartIndex,
+            geometryEndIndex: geometryEndIndex,
+            instruction: NavigationInstructionWriterV1.storedSentence(for: turn),
+            maneuver: maneuver ?? turn.kind.maneuver,
+            distanceMeters: distanceMeters
+        )
+    }
+
+    /// The same step over other geometry or with another arrow; the
+    /// sentence goes with it.
+    func with(
+        id: UInt32? = nil,
+        geometryStartIndex: Int? = nil,
+        geometryEndIndex: Int? = nil,
+        maneuver: ManeuverV1? = nil,
+        distanceMeters: Double? = nil
+    ) -> NavigationRouteStepV1 {
+        NavigationRouteStepV1(
+            id: id ?? self.id,
+            geometryStartIndex: geometryStartIndex ?? self.geometryStartIndex,
+            geometryEndIndex: geometryEndIndex ?? self.geometryEndIndex,
+            instruction: instruction,
+            maneuver: maneuver ?? self.maneuver,
+            distanceMeters: distanceMeters ?? self.distanceMeters
+        )
+    }
+
+    /// The step as data, read from its sentence (`NavigationTurnReaderV1
+    /// .turn(fromStored:maneuver:isFirstStep:)`).
+    var resolvedTurn: NavigationTurnV1 {
+        NavigationTurnReaderV1.turn(fromStored: instruction, maneuver: maneuver, isFirstStep: geometryStartIndex == 0)
+    }
 }
 
 nonisolated enum RouteStorageScopeV1: String, Codable, Equatable {

@@ -420,12 +420,6 @@ private extension Data {
     }
 }
 
-enum NavigationInstructionMapper {
-    static func iconID(for instruction: String) -> Int {
-        ManeuverV1.infer(from: instruction).deviceIconID
-    }
-}
-
 enum RoutePolylineEndpoint {
     static func location(for polyline: MKPolyline) -> CLLocation? {
         let pointCount = polyline.pointCount
@@ -1037,7 +1031,11 @@ enum NavigationPacketBuilder {
     static let protocolMaxBytes = 96
     static let instructionMaxBytes = 63
 
-    static func data(from packet: String, maxLength: Int) -> Data? {
+    /// The packet in at most `maxLength` bytes (the negotiated write length
+    /// or the protocol's 96). With the step's `turn`, the instruction is
+    /// written to fit: the street gives way before the maneuver, the exit or
+    /// a walk notice. Without one (off route, a fixed text) it is cut.
+    static func data(from packet: String, maxLength: Int, turn: NavigationTurnV1? = nil) -> Data? {
         guard maxLength > 0 else { return nil }
 
         let parts = packet.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
@@ -1051,7 +1049,14 @@ enum NavigationPacketBuilder {
         let maxInstructionBytes = min(instructionMaxBytes, maxLength - prefixData.count)
         guard maxInstructionBytes > 0 else { return nil }
 
-        guard let instruction = DeviceText.legacyInstruction(String(parts[2]), byteLimit: maxInstructionBytes)
+        // Spelled for the Bicino's fonts before the cut, so the 63 bytes hold
+        // as much of the instruction as they can.
+        let raw = turn.map {
+            NavigationInstructionWriterV1.deviceSentence(
+                for: $0, maximumBytes: maxInstructionBytes, spelling: DeviceText.drawable
+            )
+        } ?? String(parts[2])
+        guard let instruction = DeviceText.legacyInstruction(raw, byteLimit: maxInstructionBytes)
         else { return nil }
         return "\(prefix)\(instruction)".data(using: .utf8)
     }
@@ -1063,6 +1068,9 @@ struct NavigationManeuverSnapshot: Equatable {
     let iconID: Int
     let distance: Int
     let instruction: String
+    /// The step as data, so the packet's instruction can be fitted to the
+    /// write length; nil for a fixed text such as off route.
+    var turn: NavigationTurnV1? = nil
 
     var packet: String {
         let transportDistance = min(max(distance, 0), Self.maximumTransportDistance)
