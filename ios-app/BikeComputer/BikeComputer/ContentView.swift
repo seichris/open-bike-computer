@@ -2092,7 +2092,9 @@ struct ContentView: View {
     }
 
     private var hasFirmwareUpdateAvailable: Bool {
-        guard let manifest = firmwareUpdateManager.latestManifest else {
+        guard let manifest = firmwareUpdateManager.offeredManifest(
+            for: coordinator.bleManager
+        ) else {
             return false
         }
         return firmwareUpdateManager.isNewerUpdateAvailable(

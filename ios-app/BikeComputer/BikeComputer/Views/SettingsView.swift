@@ -784,24 +784,63 @@ private struct MainFirmwareUpdateSection: View {
             }
         }
 
-        if let manifest = manager.latestManifest,
-           manager.isNewerUpdateAvailable(manifest, bleManager: bleManager) {
+        if let transaction = manager.transactionDisplay(for: bleManager) {
+            // Active/pending transaction display stays decoupled from offer
+            // authorization so maintenance disconnects and unresolved outcomes
+            // remain visible without re-enabling Install.
+            Section(header: Text("Firmware Update")) {
+                if let version = transaction.versionSummary {
+                    SettingsValueRow(
+                        title: transaction.isBusy
+                            ? String(localized: "Installing")
+                            : String(localized: "Pending Update"),
+                        value: version
+                    )
+                }
+
+                StatusValueRow(
+                    status: transaction.statusMessage,
+                    isBusy: transaction.isBusy
+                )
+
+                if transaction.isBusy {
+                    if manager.downloadProgress > 0 && manager.downloadProgress < 1 {
+                        ProgressView(value: manager.downloadProgress)
+                    }
+                    if manager.uploadProgress > 0 && manager.uploadProgress < 1 {
+                        ProgressView(value: manager.uploadProgress)
+                    }
+                }
+
+                if let error = manager.errorMessage(for: bleManager) {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                }
+
+                if !transaction.isBusy {
+                    Button {
+                        manager.refreshDeviceFirmwareStatus(
+                            bleManager: bleManager,
+                            refreshOfferIfResolved: true
+                        )
+                    } label: {
+                        Label("Check Device Status", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(manager.isBusy || !bleManager.isNavigationReady)
+
+                    ForgetUnfinishedFirmwareUpdateButton(manager: manager)
+                }
+            }
+        } else if let manifest = manager.offeredManifest(for: bleManager),
+                  manager.isNewerUpdateAvailable(manifest, bleManager: bleManager) {
             Section(header: Text("Firmware Update")) {
                 SettingsValueRow(
                     title: String(localized: "Available"),
                     value: "\(manifest.version) (\(manifest.build))"
                 )
 
-                if manager.isBusy, !manager.statusMessage.isEmpty {
-                    StatusValueRow(status: manager.statusMessage, isBusy: true)
-                }
-                if manager.downloadProgress > 0 && manager.downloadProgress < 1 {
-                    ProgressView(value: manager.downloadProgress)
-                }
-                if manager.uploadProgress > 0 && manager.uploadProgress < 1 {
-                    ProgressView(value: manager.uploadProgress)
-                }
-                if let error = manager.errorMessage {
+                if let error = manager.errorMessage(for: bleManager) {
                     Text(error)
                         .font(.caption)
                         .foregroundColor(.red)
@@ -816,7 +855,7 @@ private struct MainFirmwareUpdateSection: View {
 
                 ForgetUnfinishedFirmwareUpdateButton(manager: manager)
             }
-        } else if let error = manager.errorMessage, bleManager.isNavigationReady {
+        } else if let error = manager.errorMessage(for: bleManager), bleManager.isNavigationReady {
             // Refresh failures invalidate the offer. Keep a way to check again
             // even though the old Install button has gone away.
             Section(header: Text("Firmware Update")) {
@@ -827,6 +866,8 @@ private struct MainFirmwareUpdateSection: View {
                     Label("Check for Firmware Update", systemImage: "square.and.arrow.down")
                 }
                 .disabled(manager.isBusy)
+
+                ForgetUnfinishedFirmwareUpdateButton(manager: manager)
             }
         }
     }
@@ -2418,7 +2459,7 @@ private struct FirmwareUpdateSettingsSection: View {
     private var canInstall: Bool {
         guard !manager.isBusy,
               bleManager.isNavigationReady,
-              let manifest = manager.latestManifest else {
+              let manifest = manager.offeredManifest(for: bleManager) else {
             return false
         }
         return manager.isUpdateAllowed(manifest, bleManager: bleManager)

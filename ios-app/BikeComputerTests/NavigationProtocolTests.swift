@@ -871,6 +871,7 @@ struct NavigationProtocolTests {
             testFirmwareLocalPreparationRecovery()
             await testFirmwareStalePendingRecordRecovery()
             await testFirmwareInstallRetainsOriginalDevice()
+            await testFirmwareTransactionDisplaySeparatedFromOffer()
             await testFirmwareMaintenancePreparationFlow()
             print("Firmware install intent regressions passed")
             return
@@ -1267,6 +1268,7 @@ struct NavigationProtocolTests {
         testFirmwareLocalPreparationRecovery()
         await testFirmwareStalePendingRecordRecovery()
         await testFirmwareInstallRetainsOriginalDevice()
+        await testFirmwareTransactionDisplaySeparatedFromOffer()
         await testOfflineMapRecoveryRoutes()
         print("NavigationProtocolTests passed")
     }
