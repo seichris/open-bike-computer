@@ -155,6 +155,9 @@ private:
   struct MapBlock // Map square area of aprox 4096 meters side. Correspond to
                   // one single map file.
   {
+    map_probe_diagnostics::Code readCode = map_probe_diagnostics::Code::BlockInvalid;
+    size_t retainedFileBytes = 0;
+    size_t geometryBytes() const;
     Point32 offset;
     double mercatorScale = 1.0;
     bool inView = false;
@@ -670,7 +673,14 @@ private:
   uint32_t lastTakenRenderSequence = 0;
   bool readyRenderResultValid = false;
   bool framePublicationPending = false;
+  // UI owner only. Zero delay means no surface creation retry is pending.
+  uint32_t surfaceAttemptMs_ = 0;
+  uint32_t surfaceRetryMs_ = 0;
+  static constexpr uint8_t kPersistentBlockMemoryPressureFailures = 2;
   bool renderFailurePending = false;
+  std::atomic<bool> blockMemoryPressure_{false};
+  std::atomic<uint8_t> blockMemoryPressureFailures_{0};
+  std::atomic<uint32_t> blockRetrySinceMs_{0};
   VectorMapActivationRequest pendingVectorMapActivation{};
   VectorMapActivationCompletion completedVectorMapActivation{};
   bool pendingVectorMapActivationValid = false;
@@ -963,6 +973,15 @@ public:
   // Set while a screen switch keeps the map hidden until a frame built for
   // the new screen is published (see showMainTile in mainScr.cpp).
   void setScreenEntryPending(bool pending) { screenEntryPending_ = pending; }
+  bool blockMemoryPressure() const {
+    return blockMemoryPressure_.load(std::memory_order_acquire);
+  }
+  bool persistentBlockMemoryPressure() const {
+    return blockMemoryPressure_.load(std::memory_order_acquire) &&
+           blockMemoryPressureFailures_.load(std::memory_order_acquire) >=
+               kPersistentBlockMemoryPressureFailures;
+  }
+  bool surfaceRetryPending() const { return surfaceRetryMs_ != 0; }
   bool hasMapCanvas() const { return canvasMap != nullptr; }
 #if DEVICE_REMOTE_DEBUG
   bool positionMarkerArea(lv_area_t &area) const;

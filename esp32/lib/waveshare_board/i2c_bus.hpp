@@ -15,6 +15,9 @@ namespace waveshare_board::i2c {
 constexpr uint32_t DEFAULT_CLOCK_HZ = 100000;
 constexpr uint16_t DEFAULT_TIMEOUT_MS = 50;
 
+// Terminal, exclusive handoff. No transaction may reopen the driver.
+bool closeForShutdown();
+
 struct Stats {
   uint32_t recoveryAttempts = 0;
   uint32_t failedTransactions = 0;

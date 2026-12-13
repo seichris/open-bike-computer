@@ -318,7 +318,7 @@ class DeviceStringTableTests(unittest.TestCase):
             self.assertEqual(self.entries[name]["en"], text, name)
         # Entries the move added; each is pinned to the output it replaces.
         added = sorted(set(self.entries) - set(fixture))
-        self.assertEqual(added, ["NearbyAbsentCategories", "RideZoneStripLabel",
+        self.assertEqual(added, ["MapMemoryLow", "NearbyAbsentCategories", "RideZoneStripLabel",
                                  "RideZoneStripLabelShort"])
         self.assertEqual(generator.printf(self.entries["RideZoneStripLabel"]["en"], [3]), "ZONE 3")
         self.assertEqual(generator.printf(self.entries["RideZoneStripLabelShort"]["en"], [3]), "Z3")

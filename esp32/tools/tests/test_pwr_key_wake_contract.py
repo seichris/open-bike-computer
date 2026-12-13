@@ -86,9 +86,12 @@ class PwrKeyWakeContract(unittest.TestCase):
         peripherals = body(power, "void Power::powerOffPeripherals()")
         self.assertLess(
             peripherals.index("pwr_key_wake::prepareBeforeBusRelease()"),
-            peripherals.index("Wire.end()"),
+            peripherals.index("i2c::closeForShutdown()"),
         )
-        self.assertEqual(peripherals.count("Wire.end()"), 1)
+        self.assertIn("shutdownBarrier_.failBusRelease()", peripherals)
+        close = body(source("lib/waveshare_board/i2c_bus.cpp"), "bool closeForShutdown()")
+        self.assertLess(close.index("BusLock lock"), close.index("Wire.end()"))
+        self.assertLess(close.index("busClosed = true"), close.index("Wire.end()"))
 
     def test_boot_wake_is_configured_first_and_unconditionally(self):
         power = source("lib/power/power.cpp")

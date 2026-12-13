@@ -271,13 +271,15 @@ class BLENotificationDispatchTests(unittest.TestCase):
         lock = function_body(
             http, "__attribute__((noinline)) void HttpTransferServer::lockState() const"
         )
-        self.assertIn("xSemaphoreGetMutexHolder(stateMutex_)", lock)
+        self.assertNotIn("xSemaphoreGetMutexHolder", lock)
+        self.assertIn("previous = stateOwner_", lock)
+        self.assertIn("pcTaskGetName(nullptr)", lock)
         self.assertIn("__builtin_return_address(0)", lock)
         self.assertNotIn("recordStateLock(", lock)
         self.assertNotIn("ride_diagnostics::record(", lock)
         unlock = function_body(
             http,
-            "__attribute__((noinline)) void HttpTransferServer::unlockState() const",
+            "__attribute__((noinline)) void HttpTransferServer::unlockState(bool report) const",
         )
         self.assertLess(
             unlock.index("xSemaphoreGive(stateMutex_)"),
@@ -313,8 +315,13 @@ class BLENotificationDispatchTests(unittest.TestCase):
         self.assertIn("onNimbleHostTask()", scope)
 
     def test_all_resumable_bursts_leave_room_for_control_replies(self):
+        pump = function_body(
+            BLE_SOURCE, "static void pumpPendingDeviceTransferStatusChunks() {"
+        )
+        self.assertIn("sendPendingDeviceTransferStatusChunks();", pump)
+        self.assertNotIn(".nextFrame(", pump)
         for name in ("pumpPendingMapTransferStatusChunks",
-                     "pumpPendingDeviceTransferStatusChunks",
+                     "sendPendingDeviceTransferStatusChunks",
                      "pumpPendingRendererDiagnosticsChunks",
                      "pumpScreenConfigurationNotifications"):
             with self.subTest(producer=name):

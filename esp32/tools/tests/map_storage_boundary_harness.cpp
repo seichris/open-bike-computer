@@ -92,6 +92,7 @@ class String {
 public:
   String() = default;
   String(const char *text) : text_(text) {}
+  size_t length() const {return text_.size();}
   const char *c_str() const { return text_.c_str(); }
   bool endsWith(const char *suffix) const {
     const size_t length = std::strlen(suffix);
@@ -112,7 +113,8 @@ private:
 };
 
 constexpr unsigned MALLOC_CAP_SPIRAM = 1;
-void *heap_caps_malloc(size_t bytes, unsigned) { return std::malloc(bytes); }
+bool failBuffer = false;
+void *heap_caps_malloc(size_t bytes, unsigned) { return failBuffer ? nullptr : std::malloc(bytes); }
 template <class T> using PsramAllocator = std::allocator<T>;
 constexpr uint8_t MAX_ZOOM = 18;
 using TaskHandle_t = void *;
@@ -271,6 +273,7 @@ public:
     bool referencesResolve(uint16_t, uint8_t) const { return true; }
   };
   struct MapBlock {
+    map_probe_diagnostics::Code readCode = map_probe_diagnostics::Code::BlockInvalid;
     bool inView = false;
     uint8_t formatVersion = 1;
     LabelData labelData;
@@ -358,7 +361,7 @@ public:
   MapBlock *readMapBlockBinary(std::unique_ptr<char, decltype(&free)>, size_t) {
     auto *block = new MapBlock();
     block->formatVersion = binaryFormatVersion;
-    isMapFound = true;
+    block->readCode = map_probe_diagnostics::Code::Ok;
     return block;
   }
   void parseStrUntil(char *, char, char *out) { out[0] = '\0'; }
@@ -423,18 +426,26 @@ Outcome exercise(const std::string &root, bool mapStorage) {
 
   std::unique_ptr<Maps::MapBlock> block(
       maps.readMapBlock(String((tree + "/+000+000/0_0").c_str())));
-  outcome.blockFound = block != nullptr && maps.isMapFound.load();
+  outcome.blockFound = block && block->readCode == map_probe_diagnostics::Code::Ok;
   if (outcome.blockFound && mapStorage) {
     CHECK(block->terrain.size() == 1);
     CHECK(block->fineShade.size() == 1);
   }
   std::unique_ptr<Maps::MapBlock> missing(
       maps.readMapBlock(String((tree + "/+000+000/9_9").c_str())));
-  outcome.missingFound = maps.isMapFound.load();
+  outcome.missingFound = missing->readCode == map_probe_diagnostics::Code::Ok;
 
   std::string base;
   size_t visited = 0;
   outcome.directoryFound = findMapBlock(tree, base, visited, 0);
+  if (mapStorage) {
+    failBuffer = true;
+    maps.isMapFound = true;
+    CHECK(maps.activateVectorMapFolderOnStorageOwner(tree).code ==
+          map_probe_diagnostics::Code::ResourceRejected);
+    CHECK(maps.isMapFound && maps.vectorMapFolder == String((root + "/VECTMAP/").c_str()));
+    failBuffer = false;
+  }
   outcome.probe = maps.probeVectorMapFolderOnStorageOwner(tree).code;
   outcome.switched = maps.switchVectorMapFolderOnStorageOwner(tree);
   if (!outcome.switched)

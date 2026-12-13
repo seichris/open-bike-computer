@@ -1,4 +1,6 @@
+#include "snapshot_lock.hpp"
 #include "device_transfer_http.hpp"
+#include <atomic>
 #include "transfer_link_grace_policy.hpp"
 #include "commit_boundary_policy.hpp"
 #include "lifecycle_resource_event.hpp"
@@ -1214,7 +1216,7 @@ void HttpTransferServer::workerTaskThunk(void *arg) {
     server->runWorker();
     server->lockState();
     server->workerStopped_ = true;
-    server->unlockState();
+    server->unlockState(false);
   }
   // No callouts or owned resources remain after publishing the stopped bit.
   // Keep the handle alive until process() has actually reclaimed its storage.
@@ -1224,6 +1226,7 @@ void HttpTransferServer::workerTaskThunk(void *arg) {
 
 HttpTransferStatus HttpTransferServer::status() const {
   lockState();
+  device_transfer::SnapshotLock stateLock([this] { unlockState(); });
   const bool configured = configured_;
   const bool enabled = enabled_;
   const bool startedAp = startedAp_;
@@ -1258,8 +1261,9 @@ HttpTransferStatus HttpTransferServer::status() const {
   // stalls before authorization must not keep the AP awake indefinitely.
   const bool authorizedRequestInProgress =
       requestInProgress_ && currentRequestAuthorized_;
-  unlockState();
+  stateLock.release();
   lockTlsIdentity();
+  device_transfer::SnapshotLock tlsLock([this] { unlockTlsIdentity(); });
   const std::string tlsCertificateSha256 =
       tlsIdentityStore_.active().certificateSha256;
   const uint32_t tlsIdentityVersion = tlsIdentityStore_.active().version;
@@ -1267,7 +1271,7 @@ HttpTransferStatus HttpTransferServer::status() const {
       tlsIdentityStore_.pending().certificateSha256;
   const uint32_t pendingTlsIdentityVersion =
       tlsIdentityStore_.pending().version;
-  unlockTlsIdentity();
+  tlsLock.release();
 
   std::string baseUrl;
   if (enabled) {
@@ -1865,7 +1869,7 @@ void HttpTransferServer::signalStatusChanged() {
 // and second is kept.
 static constexpr uint32_t kStateLockReportMs = 100;
 static constexpr uint32_t kStateLockWarningMs = 1000;
-static uint32_t stateLockLastReportMs[2] = {0, 0};
+static std::atomic<uint32_t> stateLockLastReportMs[2]{};
 
 static uintptr_t callSiteAddress(const void *returnAddress) {
   uintptr_t pc = reinterpret_cast<uintptr_t>(returnAddress);
@@ -1881,14 +1885,18 @@ static uintptr_t callSiteAddress(const void *returnAddress) {
 }
 
 static void recordStateLock(bool held, uint32_t durationMs,
-                            TaskHandle_t holder, const void *site) {
+                            const char *holderName, const void *site) {
   const uint32_t nowMs = millis();
-  uint32_t &lastReportMs = stateLockLastReportMs[held ? 1 : 0];
-  if (durationMs < kStateLockWarningMs && lastReportMs != 0 &&
-      static_cast<uint32_t>(nowMs - lastReportMs) < 1000)
-    return;
-  lastReportMs = nowMs == 0 ? 1 : nowMs;
-  const char *holderName = holder == nullptr ? "none" : pcTaskGetName(holder);
+  auto &limiter = stateLockLastReportMs[held ? 1 : 0];
+  uint32_t previous = limiter.load(std::memory_order_relaxed);
+  const uint32_t stamp = nowMs == 0 ? 1 : nowMs;
+  if (durationMs < kStateLockWarningMs) {
+    if ((previous && stamp - previous < 1000) ||
+        !limiter.compare_exchange_strong(previous, stamp, std::memory_order_relaxed))
+      return;
+  } else {
+    limiter.store(stamp, std::memory_order_relaxed);
+  }
   const char *selfName = pcTaskGetName(nullptr);
   char fields[192] = {};
   const int written = std::snprintf(
@@ -1896,7 +1904,7 @@ static void recordStateLock(bool held, uint32_t durationMs,
       "{\"phase\":\"%s\",\"durationMs\":%lu,\"state\":\"%s\","
       "\"origin\":\"%s\",\"code\":\"0x%08lx\"}",
       held ? "held" : "wait", static_cast<unsigned long>(durationMs),
-      holderName == nullptr ? "unknown" : holderName,
+      holderName[0] ? holderName : "none",
       selfName == nullptr ? "unknown" : selfName,
       static_cast<unsigned long>(callSiteAddress(site)));
   if (written > 0 && static_cast<size_t>(written) < sizeof(fields)) {
@@ -1912,40 +1920,46 @@ __attribute__((noinline)) void HttpTransferServer::lockState() const {
   if (stateMutex_ == nullptr)
     return;
   uint32_t waitedMs = 0;
-  TaskHandle_t holder = nullptr;
-  const void *holderSite = nullptr;
+  StateOwner previous;
   if (xSemaphoreTake(stateMutex_, 0) != pdTRUE) {
-    holder = xSemaphoreGetMutexHolder(stateMutex_);
-    holderSite = stateLockSite_;
+    portENTER_CRITICAL(&stateProbeMux_);
+    previous = stateOwner_;
+    portEXIT_CRITICAL(&stateProbeMux_);
     const uint32_t startedMs = millis();
     xSemaphoreTake(stateMutex_, portMAX_DELAY);
     waitedMs = millis() - startedMs;
   }
-  // The wait is kept for unlockState(): nothing is recorded under the lock.
   stateLockedMs_ = millis();
-  stateLockSite_ = __builtin_return_address(0);
   stateLockWaitMs_ = waitedMs;
-  stateLockWaitHolder_ = holder;
-  stateLockWaitSite_ = holderSite;
+  stateWaitOwner_ = previous;
+  StateOwner self;
+  self.site = __builtin_return_address(0);
+  if (const char *name = pcTaskGetName(nullptr))
+    for (size_t i = 0; i + 1 < sizeof(self.name) && name[i]; ++i)
+      self.name[i] = name[i];
+  portENTER_CRITICAL(&stateProbeMux_);
+  stateOwner_ = self;
+  portEXIT_CRITICAL(&stateProbeMux_);
 }
 
-__attribute__((noinline)) void HttpTransferServer::unlockState() const {
+__attribute__((noinline)) void HttpTransferServer::unlockState(bool report) const {
   if (stateMutex_ == nullptr)
     return;
   const uint32_t heldMs = millis() - stateLockedMs_;
-  const void *site = stateLockSite_;
   const uint32_t waitedMs = stateLockWaitMs_;
-  const TaskHandle_t waitHolder = stateLockWaitHolder_;
-  const void *waitSite = stateLockWaitSite_;
-  stateLockSite_ = nullptr;
-  stateLockWaitMs_ = 0;
-  stateLockWaitHolder_ = nullptr;
-  stateLockWaitSite_ = nullptr;
+  const StateOwner previous = stateWaitOwner_;
+  portENTER_CRITICAL(&stateProbeMux_);
+  const StateOwner self = stateOwner_;
+  stateOwner_ = {};
+  portEXIT_CRITICAL(&stateProbeMux_);
   xSemaphoreGive(stateMutex_);
+  // The worker's final give publishes reclamation permission. Even logging
+  // here could be interrupted by deletion while holding another lock.
+  if (!report) return;
   if (waitedMs >= kStateLockReportMs)
-    recordStateLock(false, waitedMs, waitHolder, waitSite);
+    recordStateLock(false, waitedMs, previous.name, previous.site);
   if (heldMs >= kStateLockReportMs)
-    recordStateLock(true, heldMs, xTaskGetCurrentTaskHandle(), site);
+    recordStateLock(true, heldMs, self.name, self.site);
 }
 
 void HttpTransferServer::lockTlsIdentity() const {
