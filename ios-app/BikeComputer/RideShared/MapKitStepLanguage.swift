@@ -17,17 +17,23 @@ nonisolated enum MapKitStepLanguageV1 {
         points: [RouteCoordinateV1]
     ) -> [NavigationRouteStepV1] {
         // A lone step is made from the route's name when MapKit gave no
-        // steps: the rider follows that road to the end. Wording in it is
-        // read like any step's.
+        // steps: the rider follows that road to the end. It is a name, even
+        // one with a maneuver's word in it ("Straight Road", "Rotary Way",
+        // "Keep Right Lane"); only English instruction syntax, a leading
+        // verb and then nothing or a lowercase word ("Continue", "Continue
+        // on Main Street"), is read as a step.
         if steps.count == 1, let step = steps.first {
-            let worded = kind(fromWording: step.instruction) != nil
+            let text = step.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = text.split(separator: " ", maxSplits: 2)
+            let isSentence = NavigationTurnReaderV1.isEnglish(text) &&
+                (words.count == 1 || words[1].first?.isLowercase == true)
             return [NavigationRouteStepV1(
                 id: step.id,
                 geometryStartIndex: step.geometryStartIndex,
                 geometryEndIndex: step.geometryEndIndex,
-                turn: worded
-                    ? turn(from: step.instruction, isFirstStep: false, isLastStep: false, turnDegrees: nil)
-                    : NavigationTurnV1(kind: .straight, street: step.instruction),
+                turn: isSentence
+                    ? turn(from: text, isFirstStep: false, isLastStep: false, turnDegrees: nil)
+                    : NavigationTurnV1(kind: .straight, street: text),
                 distanceMeters: step.distanceMeters
             )]
         }
@@ -58,9 +64,13 @@ nonisolated enum MapKitStepLanguageV1 {
         let street = streetName(in: instruction)
         // The maneuver ignores only a real name: a rejected place such as
         // "el paso de peatones y realiza un cambio de sentido" carries the
-        // turn, and an English word in a name ("the Magic Roundabout")
-        // cannot decide it.
-        let wording = removing(street, from: instruction)
+        // turn, and an English word in a name ("the Magic Roundabout",
+        // "Continue on Left Bank Road", "Keep right to stay on Rotary
+        // Drive") cannot decide it.
+        var wording = removing(street, from: instruction)
+        if NavigationTurnReaderV1.isEnglish(instruction) {
+            wording = NavigationTurnReaderV1.wording(inEnglish: wording)
+        }
         var kind: NavigationTurnKindV1
         if isLastStep {
             // "The destination is on your left", "目的地は右側".
@@ -111,7 +121,10 @@ nonisolated enum MapKitStepLanguageV1 {
         isFirstStep: Bool
     ) -> NavigationTurnV1? {
         let street = streetName(in: instruction)
-        let wording = removing(street, from: instruction)
+        var wording = removing(street, from: instruction)
+        if NavigationTurnReaderV1.isEnglish(instruction) {
+            wording = NavigationTurnReaderV1.wording(inEnglish: wording)
+        }
         guard kind(fromWording: wording) != nil else { return nil }
         if street == nil, wording.dropFirst().contains(where: \.isUppercase) { return nil }
         return turn(from: instruction, isFirstStep: isFirstStep, isLastStep: maneuver == .arrive, turnDegrees: nil)

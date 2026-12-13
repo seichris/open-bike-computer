@@ -3,13 +3,18 @@
 this tree's writers, and the other way round.
 
 Builds ios-app/tests/route-archive-compatibility/main.swift twice, against
-the shared route sources of `--ref` (default origin/main, read with
-`git archive`) and against this working tree, using each tree's own
+the shared route sources of `--ref` and against this working tree, using each tree's own
 `saved-route-detour-acceptance` source list. Each build writes the archives
 its version makes from the same inputs (an imported GPX route and a saved
 route-service route), then each build decodes all of them: old->old,
 old->new, new->old and new->new. Every archive must pass the decoder's
 integrity check unchanged.
+
+`--ref` defaults to the commit protocol/fixtures/route-archive-v1/SOURCE
+records: the app version before steps were written from the templates. It
+is a fixed commit, not a branch, so the baseline stays that version after
+this change reaches main; the commit is fetched when a shallow checkout
+lacks it. Each tree is read with `git archive`.
 
 With `--update-fixtures`, the two versions' archives are copied to
 protocol/fixtures/route-archive-v1/ (main-*.json from the ref, new-*.json
@@ -58,8 +63,23 @@ def build(root: Path, output: Path) -> Path:
     return binary
 
 
+def recorded_baseline() -> str:
+    """The commit that wrote main-*.json, as SOURCE records it."""
+    return (FIXTURES / "SOURCE").read_text().split()[-1]
+
+
+def ensure_commit(ref: str) -> None:
+    """Fetch `ref` when it is a commit this checkout does not have (CI checks
+    out shallowly)."""
+    present = subprocess.run(["git", "cat-file", "-e", f"{ref}^{{commit}}"], cwd=REPO,
+                             capture_output=True).returncode == 0
+    if not present:
+        subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", ref], check=True, cwd=REPO)
+
+
 def extract(ref: str, destination: Path) -> str:
-    sha = subprocess.run(["git", "rev-parse", ref], check=True, cwd=REPO,
+    ensure_commit(ref)
+    sha = subprocess.run(["git", "rev-parse", f"{ref}^{{commit}}"], check=True, cwd=REPO,
                          capture_output=True, text=True).stdout.strip()
     archive = subprocess.run(["git", "archive", sha, "ios-app/BikeComputer", "tools/development"],
                              check=True, cwd=REPO, capture_output=True).stdout
@@ -70,7 +90,7 @@ def extract(ref: str, destination: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ref", default="origin/main")
+    parser.add_argument("--ref", help="the earlier version (default: the commit SOURCE records)")
     parser.add_argument("--new-ref", help="build the new side from this commit instead of the working tree")
     parser.add_argument("--update-fixtures", action="store_true")
     args = parser.parse_args()
@@ -79,7 +99,7 @@ def main() -> int:
         scratch_path = Path(scratch)
         old_root = scratch_path / "old"
         old_root.mkdir()
-        sha = extract(args.ref, old_root)
+        sha = extract(args.ref or recorded_baseline(), old_root)
         new_root = REPO
         if args.new_ref:
             new_root = scratch_path / "new"

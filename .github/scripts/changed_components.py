@@ -108,6 +108,10 @@ FIRMWARE_MANIFEST_PATHS = {
     "ios-app/BikeComputer/BikeComputer/Managers/FirmwareUpdateManager.swift",
 }
 RIDE_DIAGNOSTICS_TOOL_PATHS = {"tools/ride_diagnostics.py", "tools/bicino"}
+# esp32/tools/generate_device_strings.py writes this from esp32/i18n; the
+# firmware host tests (test_device_strings.py, the generator's --check) keep
+# it fresh, so an edit to it alone still runs them.
+DEVICE_STRINGS_GENERATED_PATHS = {"ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift"}
 SHARED_RIDE_BLE_CONTRACT_PATHS = {
     "protocol/ride-ble-contract-v1.json",
     "tools/generate_ride_ble_contract.py",
@@ -315,6 +319,8 @@ def _classify_known_paths(paths: Iterable[str], *, run_all=False, registry_compo
 
         if path.startswith("ios-app/") or path in IOS_CONTRACT_PATHS:
             selected["ios"] = True
+        if path in DEVICE_STRINGS_GENERATED_PATHS:
+            selected["firmware_host"] = True
 
         if path in FIRMWARE_MANIFEST_PATHS:
             # The release producer and the shipped iOS verifier share this contract.

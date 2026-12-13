@@ -13,6 +13,7 @@ enum MapKitStepLanguageTests {
         testStreetNames()
         testTurnAngleFallbackForUnknownWording()
         testLastStepArrivesAndLoneStepIsKept()
+        testEnglishWordsInNamesDecideNothing()
         print("MapKit step language tests passed")
     }
 
@@ -361,5 +362,63 @@ enum MapKitStepLanguageTests {
         assertEqual(lone.map(\.maneuver), [.straight], "and keeps going straight")
         let unnamed = MapKitStepLanguageV1.normalized(steps(["Continue"]), points: straightPoints(3))
         assertEqual(unnamed.map(\.instruction), ["Continue"], "an unnamed route's lone step is no street")
+        // A route name with a maneuver's word in it is still the road.
+        for name in ["Straight Road", "Beachy Head Road", "Rotary Way", "Destination Drive", "Left Bank Road",
+                     "Keep Right Lane", "Arrive Street"] {
+            let named = MapKitStepLanguageV1.normalized(steps([name]), points: straightPoints(3))
+            assertEqual(named.map(\.resolvedTurn), [NavigationTurnV1(kind: .straight, street: name)],
+                        "the lone step \(name) follows that road")
+            assertEqual(named.map(\.maneuver), [.straight], "\(name) keeps going straight")
+        }
+        // English instruction syntax is still read as a step.
+        for (sentence, turn) in [
+            ("Continue on Main Street", NavigationTurnV1(kind: .straight, street: "Main Street")),
+            ("Turn left onto Main St", NavigationTurnV1(kind: .left, street: "Main St"))
+        ] {
+            let read = MapKitStepLanguageV1.normalized(steps([sentence]), points: straightPoints(3))
+            assertEqual(read.map(\.resolvedTurn), [turn], "the lone step \(sentence) is read as a step")
+        }
+    }
+
+    /// Apple Maps' English names the street after "on", "onto", "at",
+    /// "toward" and "to stay on"; a maneuver's word in that name ("Left",
+    /// "Rotary", "Destination", "Ferry", "Third") decides nothing.
+    static func testEnglishWordsInNamesDecideNothing() {
+        let english = [
+            "Start on Saxon Gate West",
+            "Continue on Left Bank Road",
+            "Keep right to stay on Rotary Drive",
+            "Continue on Destination Drive",
+            "Turn left onto Main St",
+            "Take the exit onto Ferry Road",
+            "At the roundabout, take the second exit onto Third Avenue",
+            "Make a U-turn at Roundabout Way",
+            "Turn right toward Left Bank",
+            "Arrive at destination"
+        ]
+        let output = normalize(english)
+        assertEqual(output.map(\.resolvedTurn), [
+            NavigationTurnV1(kind: .depart, street: "Saxon Gate West"),
+            NavigationTurnV1(kind: .straight, street: "Left Bank Road"),
+            NavigationTurnV1(kind: .keepRight, street: "Rotary Drive"),
+            NavigationTurnV1(kind: .straight, street: "Destination Drive"),
+            NavigationTurnV1(kind: .left, street: "Main St"),
+            NavigationTurnV1(kind: .straight, street: "Ferry Road"),
+            NavigationTurnV1(kind: .roundabout, street: "Third Avenue", exit: 2),
+            NavigationTurnV1(kind: .uTurn, place: "Roundabout Way"),
+            NavigationTurnV1(kind: .right, toward: "Left Bank"),
+            NavigationTurnV1(kind: .arrive)
+        ], "a keyword in a name is the name's")
+        assertEqual(output.map(\.maneuver), [
+            .straight, .straight, .slightRight, .straight, .left, .straight, .roundabout, .uTurn, .right, .arrive
+        ], "the arrows follow the wording")
+        // The same sentences as an earlier app saved them read the same way.
+        for (index, (sentence, step)) in zip(english, output).enumerated() {
+            let read = NavigationTurnReaderV1.turn(fromStored: sentence, maneuver: step.maneuver, isFirstStep: index == 0)
+            assertEqual(read, step.resolvedTurn, "\(sentence), as saved, reads the same")
+        }
+        let last = MapKitStepLanguageV1.normalized(
+            steps(["Start on Main St", "Arrive at Left Bank Road"]), points: straightPoints(4))
+        assertEqual(last.last?.maneuver, .arrive, "a stop named Left is no left-side arrival")
     }
 }

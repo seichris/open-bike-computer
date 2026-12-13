@@ -112,8 +112,10 @@ language, saved by an earlier app version, is read by `MapKitStepLanguageV1`.
 A saved sentence no reader understands, or one with a name the reader cannot
 place, is kept as it is (`NavigationTurnV1.verbatim`): the iPhone, the Watch,
 spoken directions and the Bicino show and say it as saved. `ios-app/scripts/check-route-archive-compatibility.py`
-builds `origin/main`'s and this tree's readers and checks each version's
-archives with both; `protocol/fixtures/route-archive-v1/` keeps the archives
+builds the readers of the app version before templates (the fixed commit
+`protocol/fixtures/route-archive-v1/SOURCE` records, fetched if a shallow
+checkout lacks it; `--ref` picks another) and of this tree, and checks each
+version's archives with both; `protocol/fixtures/route-archive-v1/` keeps the archives
 each version writes for the host tests. No rollout order is needed: there is
 no new field for an older reader or the server to accept.
 

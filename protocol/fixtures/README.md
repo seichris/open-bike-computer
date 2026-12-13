@@ -68,6 +68,9 @@ imported GPX route and a saved route-service route, the Dubai answer in
 (`main-*.json`, commit in `SOURCE`) and by the current code (`new-*.json`).
 `ios-app/scripts/check-route-archive-compatibility.py` builds both versions'
 readers and decodes every archive with each, then compares the checked-in
-files with what each version writes; `--update-fixtures` rewrites them.
+files with what each version writes; `--update-fixtures` rewrites them. The
+earlier version is the commit in `SOURCE` by default, not a branch, so the
+baseline does not move when this code reaches `main`; the script fetches the
+commit when a shallow checkout lacks it.
 `NavigationInstructionWriterTests.swift` reads both with the current code and
 requires the new archives to have no field the old ones lack.

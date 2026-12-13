@@ -358,6 +358,15 @@ class ChangedComponentsTests(unittest.TestCase):
                 self.assertTrue(selected["map_backend"])
                 self.assertFalse(selected["firmware_build"])
 
+    def test_generated_instruction_templates_run_the_device_strings_check(self) -> None:
+        path = "ios-app/BikeComputer/RideShared/InstructionTemplates.generated.swift"
+        selected = changed_components.classify_paths([path])
+        self.assertTrue(selected["ios"])
+        self.assertTrue(selected["firmware_host"], "test_device_strings.py keeps the generated table fresh")
+        self.assertFalse(selected["firmware_build"])
+        checks = changed_components.ci_scopes.firmware_host_checks([path], selected=True)
+        self.assertIn("esp32-host-gui-layout-host-tests", checks)
+
     def test_route_elevation_fixtures_select_every_consumer(self) -> None:
         for path in (
             "protocol/fixtures/route-elevation-v1/transfer-v1.txt",
