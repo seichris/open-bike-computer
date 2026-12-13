@@ -551,7 +551,7 @@ final class RideAutomationCoordinator: ObservableObject {
         }
         let settings = settingsStore.settings
         let presentation = workoutManager.rideAutomationPresentation
-        _ = bleManager.sendRideAutomationFrame(
+        let sentResynchronize = bleManager.sendRideAutomationFrame(
             RideAutomationFrame(
                 kind: .resynchronize,
                 rideGeneration: baseGeneration,
@@ -563,6 +563,11 @@ final class RideAutomationCoordinator: ObservableObject {
                 alertMode: settings.alertMode
             )
         )
+        if !sentResynchronize,
+           lastRideGenerationByDevice[deviceID] == nil,
+           confirmedConfigurationGenerationByDevice[deviceID] != settingsStore.generation {
+            sendConfiguration(rideGeneration: baseGeneration)
+        }
     }
 
     @discardableResult

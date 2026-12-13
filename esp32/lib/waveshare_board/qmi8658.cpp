@@ -22,8 +22,6 @@ constexpr uint8_t REG_CTRL3 = 0x04;
 constexpr uint8_t REG_CTRL5 = 0x06;
 constexpr uint8_t REG_CTRL7 = 0x08;
 constexpr uint8_t REG_STATUS_INT = 0x2D;
-constexpr uint8_t REG_STATUS0 = 0x2E;
-constexpr uint8_t REG_STATUS1 = 0x2F;
 constexpr uint8_t REG_TIMESTAMP_L = 0x30;
 constexpr uint8_t REG_AX_L = 0x35;
 constexpr uint8_t REG_GX_L = 0x3B;
@@ -297,7 +295,18 @@ bool configureSensor() {
   logRawDiagnostic("config-failed");
   return false;
 }
+bool powerDown(uint8_t address);
 } // namespace
+
+Standby prepareForSleep() {
+  // A partial configuration may already have enabled both sensors.
+  if (!imuStatus.present) return Standby::Missing;
+  imuStatus.configured = false;
+  imuStatus.dataValid = false;
+  uint8_t whoAmI = 0;
+  if (!identifySensorAt(imuStatus.address, whoAmI)) return Standby::Failed;
+  return powerDown(imuStatus.address) ? Standby::Verified : Standby::Failed;
+}
 
 bool disable() {
   uint8_t whoAmI = 0;
@@ -310,6 +319,11 @@ bool disable() {
     }
   }
 
+  return powerDown(address);
+}
+
+namespace {
+bool powerDown(uint8_t address) {
   uint8_t ctrl1Before = 0;
   const bool ctrl1ReadOk =
       i2c::readRegister8(address, REG_CTRL1, ctrl1Before,
@@ -351,6 +365,7 @@ bool disable() {
   }
   return disabled;
 }
+} // namespace
 
 const Status &status() { return imuStatus; }
 

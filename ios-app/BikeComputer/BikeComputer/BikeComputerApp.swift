@@ -359,6 +359,20 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         bleManager.bindWatchConnectivityCoordinator(
             watchConnectivityCoordinator
         )
+        workoutSessionCoordinator.onPhoneContinuation = { [weak bleManager] in
+            bleManager?.continueOnPhone()
+        }
+        // A mirrored workout can use the phone as its BLE relay. The stored
+        // direct-ride yield still takes precedence over any local demand.
+        workoutSessionCoordinator.$record
+            .combineLatest(workoutSessionCoordinator.store.$presentation)
+            .map { record, presentation in
+                presentation.isWorkoutActive ||
+                    (record?.owner == .iphone && record?.phase != .finished)
+            }
+            .removeDuplicates()
+            .sink { [weak bleManager] active in bleManager?.setPhoneRecording(active) }
+            .store(in: &cancellables)
         watchConnectivityCoordinator.onDirectRidePreparationRequest = {
             [weak self, weak bleManager] request in
             guard let self, let bleManager else {
@@ -368,8 +382,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
                     errorCode: "handler_unavailable"
                 )
             }
+            let flow = await bleManager.freshWatchHandoffFlow(request)
             return bleManager.handleWatchDirectRidePreparationRequest(
                 request,
+                flow: flow,
                 phoneNavigationActive: self.coordinator.isNavigating,
                 phoneRecordingBlocksHandoff:
                     self.workoutSessionCoordinator.blocksBikeComputerHandoff

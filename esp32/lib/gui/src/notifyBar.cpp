@@ -43,7 +43,7 @@ void setLabelTextIfChanged(lv_obj_t *label, const char *text) {
 
 const char *batterySymbol(const ui_update_policy::StatusSnapshot &status) {
   if (!status.batteryAvailable) {
-    return LV_SYMBOL_BATTERY_EMPTY;
+    return "--";
   }
   if (status.batteryCharging) {
     return LV_SYMBOL_CHARGE;
@@ -243,7 +243,7 @@ void createNotifyBar() {
   lv_label_set_text_static(gpsFixMode, "----");
 
   battIcon = lv_label_create(notifyBarIcons);
-  lv_label_set_text_static(battIcon, LV_SYMBOL_BATTERY_EMPTY);
+  lv_label_set_text_static(battIcon, "--");
 
   clockTimer = lv_timer_create(refreshClock, 60000, nullptr);
   statusTimer = lv_timer_create(refreshStatus,
